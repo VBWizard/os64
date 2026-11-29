@@ -92,8 +92,23 @@ The measurement is a first look and the copy a second. The string can change bet
 
 Outside a program racing its own memory, as `/tests/copyrace` does on purpose, none is the expected number.
 
+## The check's refusals
+
+**Read `/sys/memory/usercopy` FIRST when a syscall answers -2 (BAD_USER_DATA) or BAD_ARGS for a pointer you believe.** A recovery is a copy that faulted after the check passed; a REFUSAL is the check itself saying no, with nothing faulting, so the recovery count stays 0. The file lists the refusals after its counts: the last `USER_REFUSAL_KEEP` (32), most recent first.
+
+Each refusal records:
+- the time, the CPU, the task and thread (and the thread's own task when it is not the one whose tables were walked: `OF TASK n`), and the syscall it was in;
+- the door: a copy in, a copy out, a string's scan, or a NULL refused before the check;
+- the address, the length and the direction;
+- which test failed: the first page, above the ceiling or wrapping, present without USER, no mapping covers it, or a mapping that is not writable for a copy out;
+- the page that failed, and the entries the reachability walk read on it, with where it stopped. The walk hands back what it judged (`paging_user_page_walk`), rather than a second walk reading something else.
+- When the table and the mappings both said no, the walk read once more on the spot: `second walk: REACHABLE` is a race caught, a page the first read missed and the second found.
+
+The ring is in the kernel's image (`user_refusal.c`, pure, `tools/test_user_refusal_host.sh` under TSan and ASan). A refusal is written with no lock: one atomic add for a sequence number, a compare-and-swap that claims its slot, the record stored with release stores, and the slot's stamp published. So it is safe wherever the check runs: in any syscall, with interrupts masked, holding nothing, and with nothing taken under the frame lock or a task's mapLock. A slot another writer still holds is not overwritten (that refusal is counted as not kept). A reader copies a slot between two reads of its stamp and drops one written meanwhile. Nothing is logged, so a program passing wild pointers in a loop costs a slot write each, and cannot flood the log.
+
 ## The proof
 
+- **`/tests/rangecheck`** (in `testrun`) has each refusal it causes listed in `/sys/memory/usercopy`, by its test: a kernel stack both ways, its own text for a write, the exit window and a wild address (both read again and still not reachable), and NULL.
 - **`/tests/copyrace`** races both doors for thousands of rounds and passes when every call answered a count or -2 and the machine lived. It prints each door's recoveries (the kernel's count read before, between and after); a door's count above zero is what shows that door reached the net. A -2 alone does not: the check also refuses memory already gone, with no fault.
 - **A kernel with the recovery off panics on it in QEMU.**
 - **The pure rule** has its host test and mutants.

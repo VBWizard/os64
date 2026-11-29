@@ -14,7 +14,13 @@
 //   4. a read() into this program's own text, present and read-only, is
 //      refused;
 //   5. a read() into the exit window, present, read-only and covered by no
-//      mapping, is refused.
+//      mapping, is refused;
+//   6. a read() into a wild address and into NULL are refused;
+//   7. /sys/memory/usercopy lists each refusal of steps 3 to 6 for this
+//      task, most recent first, by the test that failed: present without
+//      USER (both ways), mapping not writable, no mapping covers it (the
+//      exit window and the wild address, with the walk read again and still
+//      not reachable), a NULL pointer.
 //
 // Exit codes: 0x3C4E0000 success, 0x3C4E00NN the step that failed.
 
@@ -23,6 +29,7 @@
 #include "os64/io.h"
 #include "os64/mem.h"
 #include "os64/str.h"
+#include "os64/proc.h"
 
 #define FAIL(step) return (int)(0x3C4E0000u | (step))
 #define REFUSED (-2)
@@ -41,6 +48,16 @@ static int64_t slurp(const char *path)
     os64_close((int32_t)h);
     s_text[have] = 0;
     return have;
+}
+
+// Whether `word` occurs in `text`.
+static bool has(const char *text, const char *word)
+{
+    size_t k = os64_strlen(word);
+    for (; *text; text++)
+        if (os64_memcmp(text, word, k) == 0)
+            return true;
+    return false;
 }
 
 // The first line of `text` that holds `word`, or NULL.
@@ -144,7 +161,54 @@ int main(int argc, char **argv)
         os64_printf("rangecheck: read() into the exit window answered %ld\n", (long)got);
         FAIL(5);
     }
+    // 6. A wild address, in no mapping and no page table, and NULL.
+    got = read_into((void *)(uintptr_t)0x500000000000ull, 64);
+    if (got != REFUSED) {
+        os64_printf("rangecheck: read() into a wild address answered %ld\n", (long)got);
+        FAIL(6);
+    }
+    got = read_into(NULL, 64);
+    if (got != REFUSED) {
+        os64_printf("rangecheck: read() into NULL answered %ld\n", (long)got);
+        FAIL(6);
+    }
+
+    // 7. Each refusal kept, for this task, by the test that failed.
+    if (slurp("/sys/memory/usercopy") <= 0)
+        FAIL(7);
+    char me[32];
+    os64_snprintf(me, sizeof(me), " task %ld ", (long)os64_taskid());
+    static const char *const want[] = {
+        "copy-out write", "present without USER",   // read() into the kernel stack
+        "copy-in read", "present without USER",     // write() out of it
+        "copy-out write", "mapping not writable",   // read() into the text
+        "copy-out write", "no mapping covers it",   // read() into the exit window, and the wild address
+        "null write", "null pointer",               // read() into NULL
+    };
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i += 2) {
+        bool found = false;
+        for (const char *line = s_text; line && *line && !found;) {
+            const char *end = os64_strchr(line, '\n');
+            size_t n = end ? (size_t)(end - line) : os64_strlen(line);
+            char row[400];
+            if (n >= sizeof(row))
+                n = sizeof(row) - 1;
+            os64_memcpy(row, line, n);
+            row[n] = 0;
+            found = has(row, me) && has(row, want[i]) && has(row, want[i + 1]);
+            line = end ? end + 1 : NULL;
+        }
+        if (!found) {
+            os64_printf("rangecheck: /sys/memory/usercopy has no %s refusal (%s) for this task:\n%s\n", want[i + 1],
+                        want[i], s_text);
+            FAIL(7);
+        }
+    }
+    if (!has(s_text, "second walk: still not reachable")) {
+        os64_printf("rangecheck: no refusal there was read again:\n%s\n", s_text);
+        FAIL(7);
+    }
     os64_printf("rangecheck: a stack buffer and a fresh mapping taken; a kernel stack (both ways), "
-                "text and the exit window refused\n");
+                "text, the exit window, a wild address and NULL refused, and each kept in /sys/memory/usercopy\n");
     return (int)0x3C4E0000u;
 }
