@@ -15095,6 +15095,36 @@ static void plane_hide_free(int32_t i)
     s_plane_hides[i] = (__typeof__(s_plane_hides[0])){0};
 }
 
+// Leaving (main, before yonder_media_stop): no publish follows, so each
+// hide owed by a closed session is made here, on its own, with the last
+// picture written back into the window where the hole was. A plane left
+// placed keeps its player's show thread until the closing bound
+// (os64/media_show.h), and yonder_media_stop waits for every player to
+// finish while the window is still up: a close that seemed frozen.
+static void planes_hides_leaving(void)
+{
+    os64_gui_surface_t *s = &g.ui.ctx->surf;
+    os64_gui_rect_t window = {0, 0, (int32_t)s->width, (int32_t)s->height};
+    for (int32_t i = 0; i < PLANE_HIDES_MAX; i++) {
+        if (!s_plane_hides[i].owed)
+            continue;
+        const __typeof__(s_plane_hides[0]) *h = &s_plane_hides[i];
+        os64_gui_rect_t met, in;
+        if (h->copy != NULL && os64_rect_intersect(h->clip, window, &met) &&
+            os64_rect_intersect(met, h->origin, &in)) {
+            for (int32_t y = in.y; y < in.y + in.h; y++)
+                os64_memcpy(s->pixels + (size_t)y * s->pitch_px + in.x,
+                            h->copy + (size_t)(y - h->origin.y) * h->copy_w + (in.x - h->origin.x),
+                            (size_t)in.w * sizeof(uint32_t));
+        }
+        // A plane already gone (its bound passed) answers NO_PLANE: nothing
+        // is owed either way.
+        os64_gui_plane_edit_t hide = {.plane = h->name, .hide = 1};
+        (void)os64_gui_window_publish_edits(g.win, &h->clip, &hide, 1);
+        plane_hide_free(i);
+    }
+}
+
 // The edits this publish carries: the places that change, then (with
 // `owed`) the hides owed by closed sessions. What the kernel's rule 2 asks
 // the publish's damage to cover grows `*all`: a place whose overlays alone
@@ -27194,9 +27224,12 @@ int main(int argc, char **argv)
     page_clear(&g.page);
     page_clear(&g.coming.page);
     way_history_clear(&g.way);
-    // Every page's binding has closed its media sessions by here; the
-    // sessions' threads use the jar, the cache and the preflight cache,
-    // all freed below.
+    // Every page's binding has closed its media sessions by here, each
+    // video's plane hide owed (video_remove): made now, so no player
+    // waits out its closing bound in yonder_media_stop.
+    planes_hides_leaving();
+    // The sessions' threads use the jar, the cache and the preflight
+    // cache, all freed below.
     yonder_media_stop();
     // After the departure write (page_clear), which reads its counts.
     yonder_paint_cache_free(g.paint_cache);
