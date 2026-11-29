@@ -2595,6 +2595,7 @@ typedef enum
 	SYS_HANDLE_SNAPSHOT = 0,   // the ordinary case: text generated at open
 	SYS_HANDLE_MOUSE_WRITE,
 	SYS_HANDLE_MEDIAKEYS_WRITE,   // /sys/mediakeys opened "w" — each line is a press
+	SYS_HANDLE_WIFI_WRITE,        // /sys/net/wifi rate experiment commands
 	SYS_HANDLE_GUI_WRITE,         // /sys/gui opened "w" — each line sets the frame clock's dial
 	SYS_HANDLE_APPEARANCE_WRITE,
 	SYS_HANDLE_DECORATIONS_WRITE,
@@ -2624,14 +2625,14 @@ typedef struct
 	decoration_pending_t *decoration;
 	console_font_pending_t *font; // FONTWRITE: the image being accumulated
 	// One writer at a time in the command being assembled below (bt_* and
-	// mk_*): two threads may write one handle at once, and a length checked
+	// line buffer): two threads may write one handle at once, and a length checked
 	// by one and advanced by the other indexes past the buffer.
 	spinlock_t cmd_lock;
 	char bt_command[64];
 	bool bt_connection;
 	uint8_t bt_length;
 	bool bt_refused;
-	char mk_line[32];         // MEDIAKEYS_WRITE and GUI_WRITE: the line so far
+	char mk_line[32];         // Partial line for a newline-delimited command handle
 	uint8_t mk_length;
 	bool mk_refused;          // the line outgrew mk_line: refused at its newline
 } sys_file_handle_t;
@@ -2654,10 +2655,11 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	bool is_font = (sp.type == SYS_NODE_CONSOLEFONT);
 	bool is_bt = (sp.type == SYS_NODE_BTSCAN || sp.type == SYS_NODE_BTCONNECTION);
 	bool is_gui = (sp.type == SYS_NODE_GUIFILE);
+	bool is_wifi = (sp.type == SYS_NODE_NETWIFI);
 	if (mode == NULL || mode[0] == '\0' || mode[1] != '\0' || (mode[0] != 'r' && mode[0] != 'w'))
 		return -1;
 	if (mode[0] == 'w' && !is_probe && !is_clip && !is_appearance && !is_font && !is_decoration && !is_bt && !is_mouse
-	    && !is_mediakeys && !is_gui)
+	    && !is_mediakeys && !is_gui && !is_wifi)
 		return -1;
 
 	if (sp.type == SYS_NODE_BOOTKERNEL)
@@ -2675,17 +2677,15 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		return 0;
 	}
 
-	// /sys/gui written: the frame clock's lines (gui_frame_clock_command:
-	// the reservation's dial, and the stall tripwire's proof). Read, it is
-	// the report below, like any snapshot.
-	if (is_gui && mode[0] == 'w')
+	// Both files publish a snapshot on read and accept complete command lines on write.
+	if ((is_gui || is_wifi) && mode[0] == 'w')
 	{
 		synth_text_t text = {0};
 		sys_file_handle_t *gh = synth_snapshot_publish(vfs_file, &text, path, vfs_fs,
 		                                              sizeof(sys_file_handle_t), FILETYPE_SYSFILE);
 		if (gh == NULL)
 			return -1;
-		gh->kind = SYS_HANDLE_GUI_WRITE;
+		gh->kind = is_wifi ? SYS_HANDLE_WIFI_WRITE : SYS_HANDLE_GUI_WRITE;
 		return 0;
 	}
 
@@ -2886,7 +2886,7 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		return -1;   // directories go through dops; everything else is not a file
 
 	synth_text_t text;
-	if (!synth_text_init(&text, sp.type == SYS_NODE_NETWIFI ? 8192 : 512))
+	if (!synth_text_init(&text, sp.type == SYS_NODE_NETWIFI ? AX210_REPORT_SIZE : 512))
 		return -1;
 
 	if (sp.type == SYS_NODE_PCIFILE)
@@ -2958,7 +2958,7 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	return 0;
 }
 
-// /sys/mediakeys and /sys/gui take a line a command. echo writes its words,
+// Line-oriented controls accept one command per newline. echo writes its words,
 // the spaces between and the newline separately, so the bytes are gathered
 // until a newline and the line is carried out by the write that brought it —
 // never at close, which can run with interrupts off or inside a burial: text
@@ -3034,6 +3034,9 @@ static int sys_write(vfs_file_t *vfs_file, const void *buffer, size_t size)
 
 	if (h->kind == SYS_HANDLE_MEDIAKEYS_WRITE)
 		return sys_line_write(h, buffer, size, media_keys_command);
+
+	if (h->kind == SYS_HANDLE_WIFI_WRITE)
+		return sys_line_write(h, buffer, size, ax210_rate_command);
 
 	if (h->kind == SYS_HANDLE_GUI_WRITE)
 		return sys_line_write(h, buffer, size, gui_frame_clock_command);

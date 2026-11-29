@@ -9,6 +9,7 @@
 #include "driver/net/net_wire.h"
 #include "driver/net/tcp.h"
 #include "driver/system/pci.h"
+#include "kernel.h"
 #include "knet.h"
 #include "memcmp.h"
 #include "memory/allocator.h"
@@ -464,6 +465,35 @@ static bool disable_message_irq(uint8_t cap_id, uint32_t enable_bit)
 static uint32_t csr_read(unsigned offset)
 {
     return s_mmio[offset / sizeof(uint32_t)];
+}
+
+// Each site has one writer (the BSP worker or the AX210 interrupt handler).
+// The fences keep the volatile device load between the two TSC samples.
+typedef struct {
+    uint64_t reads, cycles, max_cycles;
+} ax210_read_timing_t;
+
+static ax210_read_timing_t s_radio_time, s_irq_fh_time, s_irq_hw_time;
+static bool s_try_rate54;
+static uint64_t s_rate54_frames;
+
+static inline uint64_t ordered_tsc(void)
+{
+    uint32_t low, high;
+    __asm__ volatile("lfence\n\trdtsc\n\tlfence" : "=a"(low), "=d"(high) :: "memory");
+    return ((uint64_t)high << 32) | low;
+}
+
+static uint32_t timed_csr_read(unsigned offset, ax210_read_timing_t *timing)
+{
+    uint64_t start = ordered_tsc();
+    uint32_t value = csr_read(offset);
+    uint64_t cycles = ordered_tsc() - start;
+    __atomic_add_fetch(&timing->cycles, cycles, __ATOMIC_RELAXED);
+    if (cycles > __atomic_load_n(&timing->max_cycles, __ATOMIC_RELAXED))
+        __atomic_store_n(&timing->max_cycles, cycles, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&timing->reads, 1, __ATOMIC_RELAXED);
+    return value;
 }
 
 static void csr_write(unsigned offset, uint32_t value)
@@ -1095,8 +1125,8 @@ void ax210_isr(void)
     if (!__atomic_load_n(&s_msix_armed, __ATOMIC_ACQUIRE))
         return;
 
-    uint32_t fh = csr_read(AX210_MSIX_FH_CAUSE);
-    uint32_t hw = csr_read(AX210_MSIX_HW_CAUSE);
+    uint32_t fh = timed_csr_read(AX210_MSIX_FH_CAUSE, &s_irq_fh_time);
+    uint32_t hw = timed_csr_read(AX210_MSIX_HW_CAUSE, &s_irq_hw_time);
     if (fh != 0)
         csr_write(AX210_MSIX_FH_CAUSE, fh);
     if (hw != 0)
@@ -1458,7 +1488,7 @@ static bool scan_running(void)
 
 static bool radio_enabled(void)
 {
-    uint32_t value = csr_read(AX210_CSR_GP_CTRL);
+    uint32_t value = timed_csr_read(AX210_CSR_GP_CTRL, &s_radio_time);
     return value != UINT32_MAX && (value & AX210_RADIO_ENABLED) != 0;
 }
 
@@ -3139,6 +3169,14 @@ static void post_station_data(size_t offset, bool protected_frame, const uint8_t
     unsigned index = sequence % AX210_MGMT_TFD_COUNT;
     unsigned rate_index = __builtin_ctz((unsigned)link.target->basic_rates);
     unsigned antenna = link.nvm.tx_chains & -link.nvm.tx_chains;
+    // The rate experiment begins after DHCP and follows the current peer's
+    // advertised legacy set across a reconnect. Preserve control and group traffic.
+    if (__atomic_load_n(&s_try_rate54, __ATOMIC_RELAXED) && link.live_lease_reported &&
+        link.phy_channel > 14 && protected_frame && ethertype == 0x0800 &&
+        !(destination[0] & 1) && (link.target->legacy_rates & (1u << 11))) {
+        rate_index = 11;  // 54 Mbit/s in the negotiated legacy rate mask.
+        __atomic_add_fetch(&s_rate54_frames, 1, __ATOMIC_RELAXED);
+    }
     unsigned rate = rate_index >= 4 ? (1u << 8) | (rate_index - 4) : rate_index;
     unsigned body_bytes = 8 + length;
     *cmd = (ax210_mgmt_tx_t) {
@@ -3676,6 +3714,26 @@ void ax210_probe(void)
            s_firmware.api, s_firmware.build, s_firmware.revision);
 }
 
+long ax210_rate_command(const char *line, size_t length)
+{
+    if (!s_wpa2_live)
+        return -1;
+    bool fast = length == 7 && memcmp(line, "rate 54", 7) == 0;
+    if (!fast && !(length == 10 && memcmp(line, "rate basic", 10) == 0))
+        return -1;
+    __atomic_store_n(&s_try_rate54, fast, __ATOMIC_RELAXED);
+    return 0;
+}
+
+static void format_read_timing(char *out, size_t capacity, const char *name,
+                               const ax210_read_timing_t *t)
+{
+    snprintf(out, capacity, "%s: reads=%lu cycles=%lu max_cycles=%lu\n", name,
+             (unsigned long)__atomic_load_n(&t->reads, __ATOMIC_RELAXED),
+             (unsigned long)__atomic_load_n(&t->cycles, __ATOMIC_RELAXED),
+             (unsigned long)__atomic_load_n(&t->max_cycles, __ATOMIC_RELAXED));
+}
+
 size_t ax210_copy_report(char *out, size_t capacity)
 {
     if (!capacity)
@@ -3694,6 +3752,19 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_live_tx_full, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_live_tx_radio_errors, __ATOMIC_RELAXED),
                  (unsigned long)wakes, (unsigned long)coalesced);
+        size += strnlen(out + size, capacity - size - 1);
+    }
+    if (s_wpa2_live && size < capacity - 1) {
+        snprintf(out + size, capacity - size, "tx_rate_test: requested=%s posted_54=%lu tsc_hz=%lu\n",
+                 __atomic_load_n(&s_try_rate54, __ATOMIC_RELAXED) ? "54" : "basic",
+                 (unsigned long)__atomic_load_n(&s_rate54_frames, __ATOMIC_RELAXED),
+                 (unsigned long)kCPUCyclesPerSecond);
+        size += strnlen(out + size, capacity - size - 1);
+        format_read_timing(out + size, capacity - size, "radio_switch", &s_radio_time);
+        size += strnlen(out + size, capacity - size - 1);
+        format_read_timing(out + size, capacity - size, "irq_fh", &s_irq_fh_time);
+        size += strnlen(out + size, capacity - size - 1);
+        format_read_timing(out + size, capacity - size, "irq_hw", &s_irq_hw_time);
         size += strnlen(out + size, capacity - size - 1);
     }
     return size;

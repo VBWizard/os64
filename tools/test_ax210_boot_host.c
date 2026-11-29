@@ -34,7 +34,7 @@ static uint64_t now_us;
 static void *allocations[4];
 static const char *ax210_probe_report(void)
 {
-    static char snapshot[8192];
+    static char snapshot[AX210_REPORT_SIZE];
     ax210_copy_report(snapshot, sizeof(snapshot));
     return snapshot;
 }
@@ -67,6 +67,7 @@ uint16_t kPCIDeviceCount = 1, kPCIFunctionCount;
 pci_device_t *kPCIDeviceHeaders = &board, *kPCIDeviceFunctions;
 pt_entry_t kKernelPML4v;
 uint64_t kHHDMOffset;
+uint64_t kCPUCyclesPerSecond = 3000000000ull;
 cpu_t kCPUs[MAX_CPUS];
 doorbell_t kNetDoorbell;
 
@@ -841,10 +842,24 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     uint8_t frame[60] = { 255, 255, 255, 255, 255, 255 };
     memcpy(frame + 6, sta, 6);
     net_write16(frame + 12, 0x0806);
+    const char *rate_before = strstr(ax210_probe_report(), "requested=basic posted_54=");
+    unsigned long fast_before;
+    assert(rate_before && sscanf(rate_before, "requested=basic posted_54=%lu", &fast_before) == 1);
+    assert(ax210_rate_command("rate 540", 8) < 0);
+    const ax210_command_tfd_t *data_ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
     for (unsigned i = 0; i < 260; ++i) {
+        if (i == 1)
+            assert(ax210_rate_command("rate 54", 7) == 0);
+        if (i == 4)
+            assert(ax210_rate_command("rate basic", 10) == 0);
+        frame[0] = i == 3 ? 0xff : 0x02;
+        net_write16(frame + 12, i == 2 ? 0x0806 : 0x0800);
         assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
         ++station_wakes;
         advance(1);
+        const uint8_t *cmd = (const void *)(uintptr_t)(data_ring[index % 256].address + kHHDMOffset);
+        assert(cmd[20] == (station_channel > 14 && i == 1 ? 7 : 0));
+        assert(cmd[21] == (station_channel > 14 ? 0x41 : 0x40));
         // The hardware cursor advances through 256 while the DMA slots wrap.
         assert(registers[0x460 / 4] == (0x10000u | (uint16_t)(index + 1)));
         inject_eapol_tx_completion(dma, ++index);
@@ -852,6 +867,15 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         assert(live_device->tx_frames == initial_tx + 3 + i);
     }
     assert(live_device->tx_frames == initial_tx + 262);
+    const char *rate_report = ax210_probe_report();
+    const char *rate_after = strstr(rate_report, "requested=basic posted_54=");
+    unsigned long fast_after;
+    assert(rate_after && sscanf(rate_after, "requested=basic posted_54=%lu", &fast_after) == 1);
+    assert(fast_after == fast_before + (station_channel > 14));
+    unsigned long reads, cycles, peak;
+    const char *radio = strstr(rate_report, "radio_switch:");
+    assert(radio && sscanf(radio, "radio_switch: reads=%lu cycles=%lu max_cycles=%lu", &reads, &cycles, &peak) == 3);
+    assert(reads >= 260 && peak > 0 && cycles >= peak);
     if (tx_burst) {
         const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
         // The first producer rings before park; followers share its wake.

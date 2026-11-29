@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#define AX210_REPORT_SIZE (8192 + 1024)  // Published scan plus live counters.
 #define AX210_MODE_SIZE 16
 #define AX210_SSID_MAX 32
 #define AX210_MSIX_VECTOR 0x48
@@ -16,6 +17,7 @@ void ax210_probe(void);
 // Advance the probe in knet without waiting for hardware.
 void ax210_service(void);
 void ax210_isr(void);
+long ax210_rate_command(const char *line, size_t length);
 size_t ax210_copy_report(char *out, size_t capacity);
 void ax210_shutdown_begin(void);
 bool ax210_shutdown_waiting(void);

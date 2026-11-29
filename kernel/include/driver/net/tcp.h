@@ -87,6 +87,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "CONFIG.h"
 #include "thread.h"
 #include "spinlock.h"
 #include "driver/net/net_device.h"
