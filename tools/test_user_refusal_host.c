@@ -97,6 +97,21 @@ static void ring_cases(void)
         skipped = skipped && out[i].task != 100 + 100 && out[i].task != 100 + (next - USER_REFUSAL_KEEP);
     CHECK(skipped && n == USER_REFUSAL_KEEP - 1, "the reader leaves the slot being written out (%zu)", n);
     busy->stamp = was;
+
+    // A writer that stalled between taking sequence 0 and claiming its slot,
+    // while the ring went round and sequence 32 was published there: its
+    // late claim is dropped, and the newer record stays.
+    static user_refusal_ring_t round;
+    memset(&round, 0, sizeof(round));
+    user_refusal_t newer = made(32);
+    round.slot[0].r = newer;
+    round.slot[0].stamp = 2 * (32 + 1);
+    round.next = 0;                 // the stalled writer's sequence
+    user_refusal_t older = made(0);
+    user_refusal_push(&round, &older);
+    user_refusal_counts(&round, &total, &since, &dropped);
+    CHECK(dropped == 1 && round.slot[0].stamp == 2 * (32 + 1) && round.slot[0].r.task == 132,
+          "a stalled writer finding a newer record is dropped, not written over it");
 }
 
 static void line_cases(void)
@@ -136,6 +151,22 @@ static void line_cases(void)
     CHECK(strstr(line, "thread 7 OF TASK 43 call") != NULL, "a thread of another task than the walked one, said: %s",
           line);
     r.owner = 41;
+    // The worst case: every number at its widest, a name escaped to four
+    // bytes a byte, the walk read to the leaf and a second walk.
+    user_refusal_t worst = {
+        .at_us = UINT64_MAX, .cpu = UINT64_MAX, .task = UINT64_MAX, .thread = UINT64_MAX, .owner = UINT64_MAX - 1,
+        .syscall = INT64_MIN, .door = USER_REFUSAL_COPY_OUT, .test = USER_REFUSAL_CEILING,
+        .second = USER_REFUSAL_SECOND_STILL_NO, .for_write = true, .addr = UINT64_MAX, .length = UINT64_MAX,
+        .page = UINT64_MAX, .walked = 4, .walk = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX},
+    };
+    char escaped[4 * USER_REFUSAL_NAME + 1];
+    for (int i = 0; i < 4 * USER_REFUSAL_NAME; i += 4)
+        memcpy(escaped + i, "\\x20", 4);
+    escaped[4 * USER_REFUSAL_NAME] = '\0';
+    char big[USER_REFUSAL_LINE_MAX];
+    n = user_refusal_format(&worst, escaped, big, sizeof(big));
+    CHECK(n + 1 < sizeof(big) && big[n - 1] == '\n' && strstr(big, "second walk: still not reachable\n") != NULL,
+          "the worst case fits USER_REFUSAL_LINE_MAX whole (%zu)", n);
     char small[20];
     n = user_refusal_format(&r, "yonder", small, sizeof(small));
     CHECK(n == sizeof(small) - 1 && small[sizeof(small) - 1] == '\0', "cut at the buffer's end, terminated");

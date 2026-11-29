@@ -10,7 +10,9 @@
 // with one atomic add and its slot with a compare-and-swap of the slot's
 // stamp to an odd (being written) value, fills it, and publishes the stamp
 // even. A slot a second writer still holds (USER_REFUSAL_KEEP refusals in
-// flight at once) is not overwritten: that refusal is counted dropped. A
+// flight at once), or one already holding a newer record (a writer that
+// stalled between its add and its claim while the ring went round), is not
+// overwritten: that refusal is counted dropped. A
 // reader copies a slot between two reads of its stamp and keeps it only when
 // both say the same finished sequence number, so it never shows a record
 // half written. Nothing here allocates, takes a lock or logs: a program that
@@ -22,6 +24,10 @@
 
 #define USER_REFUSAL_KEEP 32
 #define USER_REFUSAL_NAME 16
+// The longest a formatted refusal can be, both lines, with a name escaped
+// to four bytes a byte and every number at its widest, and its terminator
+// (tools/test_user_refusal_host.c formats that worst case).
+#define USER_REFUSAL_LINE_MAX 640
 
 // Which door refused.
 enum {

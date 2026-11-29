@@ -9,8 +9,10 @@ void user_refusal_push(user_refusal_ring_t *ring, const user_refusal_t *r)
     uint64_t seq = __atomic_fetch_add(&ring->next, 1, __ATOMIC_RELAXED);
     user_refusal_slot_t *s = &ring->slot[seq % USER_REFUSAL_KEEP];
     uint64_t was = __atomic_load_n(&s->stamp, __ATOMIC_RELAXED);
-    // A slot another writer holds is left to it: this refusal is dropped.
-    if ((was & 1) != 0 ||
+    // A slot another writer holds is left to it, and so is one holding a
+    // NEWER record (this writer stalled while the ring went round past it):
+    // this refusal is dropped, never written over a later one.
+    if ((was & 1) != 0 || was / 2 > seq ||
         !__atomic_compare_exchange_n(&s->stamp, &was, was | 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
     {
         __atomic_add_fetch(&ring->dropped, 1, __ATOMIC_RELAXED);

@@ -1283,7 +1283,7 @@ static void sys_gen_memory_usercopy(synth_text_t *t)
 	                since_read, dropped);
 	for (size_t i = 0; i < n; i++)
 	{
-		char name[USER_REFUSAL_NAME + 1], escaped[4 * USER_REFUSAL_NAME + 1], line[320];
+		char name[USER_REFUSAL_NAME + 1], escaped[4 * USER_REFUSAL_NAME + 1], line[USER_REFUSAL_LINE_MAX];
 		memcpy(name, kept[i].name, USER_REFUSAL_NAME);
 		name[USER_REFUSAL_NAME] = '\0';
 		synth_text_escape(name, escaped, sizeof(escaped));
