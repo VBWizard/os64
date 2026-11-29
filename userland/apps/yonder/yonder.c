@@ -652,8 +652,14 @@ static bool s_script_audit;
 // Leaving is the ordinary way out, so the page's departure record is
 // written as it always is.
 #define EXIT_QUIET_MS 3000
+// How long leaving waits for its window's planes to go before keeping the
+// window to the end (window_leave).
+#define LEAVE_WINDOW_WAIT_MS 1000
 #define EXIT_GIVE_UP_MS 120000
 static bool s_exit_when_loaded;
+// `--leave-times`: the leave line says how long each step of leaving took
+// (leave_times_said), for a close that seems slow.
+static bool s_leave_times;
 static uint64_t s_exit_started, s_exit_quiet_from;
 
 // THE PAGE FILES (YONDER_DIAGNOSTICS.md): the directory yonder.conf's
@@ -15099,8 +15105,9 @@ static void plane_hide_free(int32_t i)
 // hide owed by a closed session is made here, on its own, with the last
 // picture written back into the window where the hole was. A plane left
 // placed keeps its player's show thread until the closing bound
-// (os64/media_show.h), and yonder_media_stop waits for every player to
-// finish while the window is still up: a close that seemed frozen.
+// (os64/media_show.h): the window, which the kernel keeps while a plane of
+// it lives, could not go before it (window_leave), and yonder_media_stop
+// waits for every player to finish.
 static void planes_hides_leaving(void)
 {
     os64_gui_surface_t *s = &g.ui.ctx->surf;
@@ -26422,6 +26429,80 @@ static const char *gui_err_name(int64_t rc)
 
 // One line in the log naming the way the window loop ended: the close,
 // libui's quit, or the event wait's answer (`woke`, anything but 1).
+// BAD_ARGS from the wait or a poll is the kernel refusing to copy its
+// answer out to yonder (the handle woken, or the event popped: that event is
+// lost, and accepted as lost). Its cause is not known, so a browser does not
+// die of one: each is logged, with the call, its arguments and the stack
+// pointer to place the address against, and the loop tries again; only
+// LOOP_REFUSALS_MAX in a row end it. Any other error ends it at once (a
+// terminate, a window gone). True when the loop goes on.
+#define LOOP_REFUSALS_MAX 3
+static uint32_t s_loop_refusals;    // in a row; a turn that answers starts them again
+
+static bool loop_refused(int64_t rc)
+{
+    if (rc != OS64_GUI_ERR_BAD_ARGS)
+        return false;
+    uintptr_t sp;
+    __asm__ volatile("mov %0, rsp" : "=r"(sp));
+    s_loop_refusals++;
+    bool again = s_loop_refusals < LOOP_REFUSALS_MAX;
+    char said[320];
+    os64_snprintf(said, sizeof(said), "yonder: refused %u of %u in a row: %s answered %ld (%s), the stack at %p; %s",
+                  (unsigned)s_loop_refusals, (unsigned)LOOP_REFUSALS_MAX, s_failed_call, (long)rc, gui_err_name(rc),
+                  (void *)sp, again ? "trying again" : "leaving");
+    os64_debug_log(said);
+    if (again)
+        s_failed_call[0] = '\0';
+    return again;
+}
+
+// Leaving's steps, timed for `--leave-times`: micros() as each ends.
+enum { LEAVE_BEGUN, LEAVE_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA, LEAVE_DONE, LEAVE_STEPS };
+static int64_t s_leave_at[LEAVE_STEPS];
+
+static void leave_mark(int step)
+{
+    s_leave_at[step] = os64_micros();
+}
+
+static void leave_times_said(bool window_early)
+{
+    if (!s_leave_times)
+        return;
+    static const char *const kStep[LEAVE_STEPS] = {"", "the workers", "the pages", "the planes' hides",
+                                                   "the window", "the media", "the rest"};
+    char said[320];
+    size_t at = (size_t)os64_snprintf(said, sizeof(said), "yonder: leaving took %ld ms (the window gone %s):",
+                                      (long)((s_leave_at[LEAVE_DONE] - s_leave_at[LEAVE_BEGUN]) / 1000),
+                                      window_early ? "early" : "last");
+    for (int i = LEAVE_WORKERS; i < LEAVE_STEPS && at < sizeof(said); i++)
+        at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_WORKERS ? "" : ",",
+                                    kStep[i], (long)((s_leave_at[i] - s_leave_at[i - 1]) / 1000));
+    os64_debug_log(said);
+    os64_printf("%s\n", said);
+}
+
+// Leaving: yonder's window off the glass as soon as the kernel will take
+// it, which is once no plane of it lives (a plane is a window's child), so
+// whatever the rest of leaving costs, nobody watches a window that no
+// longer answers. Every player is closed by now, and each show thread
+// destroys its unplaced plane and ends within a pass; a window still held
+// after LEAVE_WINDOW_WAIT_MS (a popup the menus kept, a plane slow to go)
+// is destroyed at the end instead. True when gone.
+static bool window_leave(void)
+{
+    int64_t until = os64_micros() + (int64_t)LEAVE_WINDOW_WAIT_MS * 1000;
+    for (;;) {
+        int64_t rc = os64_gui_window_destroy(g.win);
+        if (rc == 0)
+            return true;
+        if (rc != OS64_GUI_ERR_BUSY || os64_micros() >= until)
+            return false;
+        (void)os64_sleep(5);
+    }
+}
+
 static void left_said(int64_t woke)
 {
     char said[320];
@@ -26856,6 +26937,8 @@ int main(int argc, char **argv)
         }
         else if (os64_streq(argv[arg], "--exit-when-loaded"))
             s_exit_when_loaded = true;
+        else if (os64_streq(argv[arg], "--leave-times"))
+            s_leave_times = true;
         else
             os64_printf("yonder: no switch %s; it is passed over\n", argv[arg]);
     }
@@ -27087,6 +27170,8 @@ int main(int argc, char **argv)
                 os64_snprintf(s_failed_call, sizeof(s_failed_call),
                               "gui_event_wait_any(%p), yonder's window %ld, after %lu us asleep", (void *)&ready,
                               (long)g.win, (unsigned long)(slept * 1000 / (counter_per_ms() ? counter_per_ms() : 1)));
+                if (loop_refused(woke))
+                    continue;
                 break;
             }
         }
@@ -27099,8 +27184,11 @@ int main(int argc, char **argv)
             woke = events;
             if (!s_failed_call[0])
                 os64_snprintf(s_failed_call, sizeof(s_failed_call), "the dispatcher's turn");
+            if (loop_refused(events))
+                continue;
             break;
         }
+        s_loop_refusals = 0;
         if (looking && events == 0 && !g.batch.held) {
             looking = false;
             yonder_bar_settled(&g.bar);
@@ -27207,6 +27295,7 @@ int main(int argc, char **argv)
         yonder_lt_step_end(&s_lt, os64_micros());
 
     left_said(woke);
+    leave_mark(LEAVE_BEGUN);
     if (os64_window_placement_save_state(&g.ui.placement, g.win) != 0)
         os64_debug_log("yonder: could not save maximized window state");
     // The Settings dialog, the popup controller (an open list or menu goes
@@ -27225,6 +27314,7 @@ int main(int argc, char **argv)
     // what they held, before anything they could touch goes away.
     os64_work_pool_destroy(g.pool);
     g.pool = NULL;                      // and no teardown below cancels through it
+    leave_mark(LEAVE_WORKERS);
     downloads_drop();
     head_faces_drop();
     if (g.asker == ASK_REQUEST)
@@ -27239,13 +27329,21 @@ int main(int argc, char **argv)
     page_clear(&g.page);
     page_clear(&g.coming.page);
     way_history_clear(&g.way);
+    leave_mark(LEAVE_PAGES);
     // Every page's binding has closed its media sessions by here, and a
     // video whose plane was placed has its hide owed (video_remove): made
     // now, so no player waits out its closing bound in yonder_media_stop.
     planes_hides_leaving();
+    leave_mark(LEAVE_HIDES);
+    // Then every player closed, so their planes go, and the window with
+    // them: nothing below draws or publishes.
+    yonder_media_close_players();
+    bool window_gone = window_leave();
+    leave_mark(LEAVE_WINDOW);
     // The sessions' threads use the jar, the cache and the preflight
     // cache, all freed below.
     yonder_media_stop();
+    leave_mark(LEAVE_MEDIA);
     // After the departure write (page_clear), which reads its counts.
     yonder_paint_cache_free(g.paint_cache);
     g.paint_cache = NULL;
@@ -27278,6 +27376,9 @@ int main(int argc, char **argv)
     webfonts_families_free(&s_arriving.families);
     os64_font_family_cache_destroy(s_faces.families);
     os64_text_destroy(s_faces.text);
-    os64_gui_window_destroy(g.win);
+    if (!window_gone)
+        os64_gui_window_destroy(g.win);
+    leave_mark(LEAVE_DONE);
+    leave_times_said(window_gone);
     return 0;
 }
