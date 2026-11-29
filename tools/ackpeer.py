@@ -25,25 +25,37 @@ exchange takes about 40 ms whatever the guest does. ackprobe's verdict
 reads the guest's own counters for that reason. Against a machine on a
 real network the time is the measurement.
 
-The pattern is a 32-bit LCG (Numerical Recipes' constants), one byte from
-bits 16..23 of each state, seeded as ackprobe seeds it. Each line printed
-names the run and how long it took here.
+The pattern: byte n of the stream is the low byte of n + n/256 + n/65536,
+which ackprobe checks. It is built from one 64 KB block and a table lookup,
+so this script makes it far faster than a link carries it; a generator
+that could not would be what the bulk run measured, and the pauses between
+its chunks would put a PSH on every chunk's tail. Each line printed names
+the run and how long it took here.
 """
 import argparse
 import socket
 import time
 
-SEED = 0xACC5EED
 HEAD_BYTES = 16
 BODY_BYTES = 200
+BULK_WRITE = 1 << 20
+
+# Bytes 0..65535 of the stream, and for each m the table that adds m to a
+# byte: the block that starts at m * 65536 is BLOCK with m added.
+BLOCK = bytes((n + (n >> 8)) & 0xFF for n in range(65536))
+ADD = [bytes((b + m) & 0xFF for b in range(256)) for m in range(256)]
 
 
-def pattern(n, x):
-    out = bytearray(n)
-    for i in range(n):
-        x = (x * 1103515245 + 12345) & 0xFFFFFFFF
-        out[i] = (x >> 16) & 0xFF
-    return bytes(out), x
+def pattern(offset, n):
+    """Bytes offset .. offset+n-1 of the stream."""
+    out = bytearray()
+    while n:
+        start = offset & 0xFFFF
+        take = min(n, 65536 - start)
+        out += BLOCK[start:start + take].translate(ADD[(offset >> 16) & 0xFF])
+        offset += take
+        n -= take
+    return bytes(out)
 
 
 def read_line(conn):
@@ -65,23 +77,23 @@ def serve(conn):
         return
     kind, amount = words[0], int(words[1])
     started = time.monotonic()
-    x = SEED
+    sent = 0
     if kind == 'bulk':
-        left = amount
-        while left:
-            chunk, x = pattern(min(left, 65536), x)
+        while sent < amount:
+            chunk = pattern(sent, min(amount - sent, BULK_WRITE))
             conn.sendall(chunk)
-            left -= len(chunk)
+            sent += len(chunk)
         print(f'ackpeer: bulk {amount} bytes written in {time.monotonic() - started:.3f} s', flush=True)
     elif kind == 'exchange':
         done = 0
         while done < amount:
             if not conn.recv(1):
                 break
-            head, x = pattern(HEAD_BYTES, x)
-            body, x = pattern(BODY_BYTES, x)
+            head = pattern(sent, HEAD_BYTES)
+            body = pattern(sent + HEAD_BYTES, BODY_BYTES)
             conn.sendall(head)      # goes at once: nothing is unacknowledged
             conn.sendall(body)      # held by Nagle until the head is acknowledged
+            sent += HEAD_BYTES + BODY_BYTES
             done += 1
         print(f'ackpeer: {done} of {amount} exchanges in {time.monotonic() - started:.3f} s', flush=True)
     else:

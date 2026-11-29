@@ -42,9 +42,14 @@
 #define ACKPROBE_NO_COUNTERS  0xACC00006   // /sys/net/tcp unreadable, or a row missing
 #define ACKPROBE_SLOW         0xACC00007   // the deadline sent an ACK for one exchange in ten, or more
 
-// The pattern both ends generate: a 32-bit LCG (Numerical Recipes'
-// constants), one byte from the middle of each state.
-#define ACKPROBE_SEED 0xACC5EEDu
+// The pattern both ends generate: byte n of a connection's stream is the
+// low byte of n + n/256 + n/65536. It is cheap enough that the peer can
+// make it faster than any link carries it, and a run of bytes out of place
+// by anything short of 16 MB reads wrong.
+static uint8_t pattern(uint64_t n)
+{
+	return (uint8_t)(n + (n >> 8) + (n >> 16));
+}
 
 // The peer's two writes, and so the bytes of one reply.
 #define ACKPROBE_HEAD_BYTES 16
@@ -131,7 +136,6 @@ static int bulk(int32_t conn, int64_t total)
 		return ACKPROBE_BAD_WRITE;
 
 	static uint8_t chunk[65536];
-	uint32_t x = ACKPROBE_SEED;
 	int64_t got = 0, wrong_at = -1;
 	while (got < total)
 	{
@@ -144,11 +148,8 @@ static int bulk(int32_t conn, int64_t total)
 			return ACKPROBE_BAD_READ;
 		}
 		for (int64_t i = 0; i < n; i++)
-		{
-			x = x * 1103515245u + 12345u;
-			if (chunk[i] != (uint8_t)(x >> 16) && wrong_at < 0)
+			if (chunk[i] != pattern((uint64_t)(got + i)) && wrong_at < 0)
 				wrong_at = got + i;
-		}
 		got += n;
 	}
 	int64_t us = os64_micros() - t0;
@@ -180,7 +181,7 @@ static int exchange(int32_t conn, int64_t count)
 	if (!write_all(conn, ask, (size_t)alen))
 		return ACKPROBE_BAD_WRITE;
 
-	uint32_t x = ACKPROBE_SEED;
+	uint64_t at = 0;   // how far into the peer's stream the replies are
 	int64_t slow = 0;
 	for (int64_t i = 0; i < count; i++)
 	{
@@ -203,10 +204,9 @@ static int exchange(int32_t conn, int64_t count)
 		took[i] = os64_micros() - t0;
 		if (took[i] >= ACKPROBE_SLOW_US)
 			slow++;
-		for (size_t j = 0; j < sizeof(reply); j++)
+		for (size_t j = 0; j < sizeof(reply); j++, at++)
 		{
-			x = x * 1103515245u + 12345u;
-			if (reply[j] != (uint8_t)(x >> 16))
+			if (reply[j] != pattern(at))
 			{
 				os64_hprintf(OS64_STDERR, "ackprobe: exchange %ld, WRONG at byte %lu\n", (long)i, (unsigned long)j);
 				return ACKPROBE_WRONG_BYTES;

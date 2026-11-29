@@ -431,9 +431,14 @@ acknowledged in the call that took it; a reply of ours inside the delay
 carries the number and no bare ACK follows; a reply or an ACK the driver
 dropped still gets the peer its number. Loss: every segment behind a hole
 draws a duplicate at once, the fill is acknowledged at once for everything
-held, a FIN held past a hole counts as one, and a retransmission is
-answered at once. Twenty-five hand mutants of those rules (a condition
-dropped, the deadline a tick off, a flag never cleared) were each caught.
+held, a FIN held past a hole counts as one, and a segment that reaches
+back over bytes already taken is answered at once. The two cases with no
+hole to show a waiting sender: a segment that ends a silence (a resend
+after a timeout that lost the whole flight) and one that leaves under two
+segments of window, each tested a tick or a byte either side of its
+threshold. Thirty-six hand mutants of those rules (a condition dropped, a
+threshold moved, the deadline a tick off, a flag never cleared) were each
+caught.
 
 **The wire, in QEMU** (e1000 on the user network, the run's pcap read for
 how long each arrival waited for the guest's ACK). `/tests/ackprobe` with
@@ -441,10 +446,14 @@ how long each arrival waited for the guest's ACK). `/tests/ackprobe` with
 
 | Run | Result |
 |---|---|
-| 20 MB download | verified; 14,039 segments in, 7,020 out; no ACK sent by the deadline |
-| 200 exchanges (a request, then a reply in two writes) | 400 pushed segments, each acknowledged in a median 275 us, 1.4 ms at most |
-| 5 MB download through `tools/cable.py` at 2% loss | verified; 555 segments behind a hole each acknowledged in a median 391 us (1.0 ms at most), 69 fills in a median 641 us; one ACK sent by the deadline, 41.4 ms after its segment |
+| 20 MB download | verified; 13,901 segments in, 7,027 out; no ACK sent by the deadline |
+| 200 exchanges (a request, then a reply in two writes) | 399 pushed segments, each acknowledged in a median 270 us, 1.8 ms at most |
+| 5 MB download through `tools/cable.py` at 2% loss | verified; 555 segments behind a hole each acknowledged in a median 365 us (1.8 ms at most), 69 fills in a median 593 us; no ACK sent by the deadline |
 | the same exchanges on a kernel made to ignore PSH | 198 of 200 ACKs held to the deadline, pushed segments waiting up to 42 ms; ackprobe says SLOW |
+
+(The lossy download is where the silence rule shows. Without it the same
+run, with the same seed and the same 76 frames lost, left one segment
+waiting 41.4 ms for the deadline.)
 
 The exchange's own time means nothing on this rig: the peer's connection
 ends inside QEMU, and the host's delayed acknowledgement to its own Nagle

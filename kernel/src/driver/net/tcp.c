@@ -368,7 +368,7 @@ static void tcp_ack(tcp_conn_t* c)
 // a segment of ours going the other way carries the number for free.
 //
 // The delay is only safe where nobody is waiting on the ACK itself, and
-// each `now` below is a case where somebody is:
+// each case below is one where somebody is:
 //
 //   - THE SENDER PUSHED. PSH says its buffer is empty behind this segment,
 //     so it has no second segment queued to end the wait. A sender running
@@ -382,16 +382,24 @@ static void tcp_ack(tcp_conn_t* c)
 //     released.
 //   - THE SEGMENT REACHED BACK over bytes already taken: a retransmission,
 //     from a sender that has not heard from us.
-//   - THE RING HAS LESS THAN A SEGMENT OF ROOM LEFT (tcp_window's zero,
-//     which is also where a segment taken only in part ends up): the
-//     sender must hear it is to stop, and the segment that says so is what
-//     marks the reopening as owed.
+//   - THE SEGMENT ENDED A SILENCE (TCP_ACK_SILENCE_TICKS; a connection's
+//     first data ends one too). A sender resending after its timeout is
+//     down to one segment and can send nothing more until this ACK; when
+//     the segments behind the lost one were lost with it there is no hole
+//     to say so, and the silence is the sign. A sender restarting after an
+//     idle spell is in slow start, where each ACK is what lets it grow.
+//   - THE RING HAS LESS THAN TWO SEGMENTS OF ROOM LEFT. A sender close to
+//     the edge it was told holds back a segment that does not fit, and
+//     waits for an ACK to move the edge; and under one segment of room
+//     (tcp_window's zero, which is also where a segment taken only in part
+//     ends up) it must hear it is to stop, from the segment that marks the
+//     reopening as owed.
 //
-// Everything that is not in-order data is acknowledged where it is handled,
-// at once: a segment ahead of a hole, a duplicate, a FIN.
+// A segment ahead of a hole, a duplicate and a FIN are acknowledged where
+// they are handled, at once.
 static void tcp_ack_in_order(tcp_conn_t* c, bool now)
 {
-	if (now || c->ack_delayed || tcp_window(c) == 0)
+	if (now || c->ack_delayed || tcp_window(c) < 2 * TCP_MSS)
 	{
 		tcp_ack(c);
 		return;
@@ -1698,6 +1706,8 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 				{
 					// Read before the absorb below can close it.
 					bool hole = c->held_count != 0 || c->held_fin;
+					bool silence = kTicksSinceStart - c->rcv_data_tick >= TCP_ACK_SILENCE_TICKS;
+					c->rcv_data_tick = kTicksSinceStart;
 					uint32_t room = tcp_rcv_room(c);   // the ring, or the 64KB an unscaled peer was told
 					uint16_t take = data_len < room ? data_len : room;
 					tcp_rcv_store(c, data, take);
@@ -1722,7 +1732,7 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 					printd(DEBUG_NET, "TCPRX t=%lu len=%u room=%u took=%u buf=%u win=%u held=%u\n",
 					       kTicksSinceStart, data_len, room, take,
 					       c->rcv_count, tcp_window(c), c->held_count);
-					tcp_ack_in_order(c, (flags & TCP_PSH) || hole || resent);
+					tcp_ack_in_order(c, (flags & TCP_PSH) || hole || resent || silence);
 				}
 				else if (seq_gt(seq, c->rcv_nxt))
 				{

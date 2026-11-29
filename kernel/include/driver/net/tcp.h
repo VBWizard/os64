@@ -63,9 +63,10 @@
 //     acknowledged at its second segment, or TCP_ACK_DELAY_TICKS after
 //     its first, or by a segment of ours going the other way, whichever
 //     is first. It is acknowledged at once when the sender pushed (PSH),
-//     while there is a hole in what has arrived, when it is a
-//     retransmission, and when the window we can offer has shut. What is
-//     NOT offered: a delay that adapts to the peer's pace.
+//     when it fills a hole or part of one, when it reaches back over bytes
+//     already taken, when it ends a silence, and when the window we can
+//     offer is under two segments. What is NOT offered: a delay that
+//     adapts to the peer's pace.
 //   - WINDOW SCALING (RFC 7323, tcp_options.h): both windows are read and
 //     written through a shift count each side names in its SYN, so a
 //     connection is bounded by the rings below and the round trip, not by
@@ -222,6 +223,15 @@ _Static_assert(TCP_RCV_WSCALE <= 14, "RFC 7323 caps the shift at 14");
 #define TCP_ACK_DELAY_TICKS (TICKS_PER_SECOND / 25)
 _Static_assert(TCP_ACK_DELAY_TICKS >= 1 && TCP_ACK_DELAY_TICKS < TCP_RTO_MIN_TICKS,
                "an ACK's delay is a whole tick at least, and shorter than the retransmit floor");
+// How long without in-order data makes the next segment the end of a
+// silence, acknowledged at once. Half the retransmit floor: a resend after
+// a timeout arrives a peer's whole floor behind the data before it, and
+// half leaves room for the tick's rounding and for a floor under ours,
+// while staying over the delay so a steady stream is never mistaken for
+// one.
+#define TCP_ACK_SILENCE_TICKS (TCP_RTO_MIN_TICKS / 2)
+_Static_assert(TCP_ACK_SILENCE_TICKS > TCP_ACK_DELAY_TICKS,
+               "a stream paced at the ACK's delay is not a silence");
 // The persist timer: how long a sender with data and a peer advertising a
 // ZERO window waits before probing. A window update the peer sends when
 // its reader drains can be lost like any other segment, and nothing
@@ -365,6 +375,9 @@ typedef struct tcp_conn
 	// ACK if nothing else has carried it.
 	bool ack_delayed;
 	uint64_t ack_delay_deadline;
+	// The tick of the last in-order data segment, for the silence rule.
+	// Zero until the first, which therefore ends a silence.
+	uint64_t rcv_data_tick;
 
 	// CONGESTION CONTROL (RFC 5681). cwnd caps what may be in flight
 	// alongside the peer's window; ssthresh is where slow start's doubling
