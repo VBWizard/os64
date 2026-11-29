@@ -154,6 +154,9 @@
 #define AX210_SESSION_PROTECTION   0x05u
 #define AX210_SESSION_NOTIF        0xfbu
 #define AX210_TX_CMD               0x1cu
+#define AX210_TX_CMD_RATE          1u
+#define AX210_TX_ENCRYPT_DISABLE   2u
+#define AX210_TLC_CONFIG           0x0fu
 #define AX210_MCC_GET_CURRENT      0x10u
 #define AX210_MCC_WORLD            0x3030u
 #define AX210_US_CA_2G_MASK        0x07ffu
@@ -221,6 +224,7 @@ typedef enum {
     AX210_WAIT_ASSOC_BEACON,
     AX210_WAIT_ASSOC_PEER,
     AX210_WAIT_ASSOC_MAC,
+    AX210_WAIT_TLC_CONFIG,
     AX210_WAIT_DEVICE_POWER,
     AX210_WAIT_MAC_POWER,
     AX210_WAIT_EAPOL,
@@ -328,6 +332,7 @@ static struct {
     bool session_started, auth_posted, tx_seen, auth_seen;
     bool assoc_posted, assoc_tx_seen, assoc_seen, assoc_beacon_seen;
     bool assoc_peer_ack, assoc_mac_ack;
+    bool tlc_ready;
     bool rx_recycling, rx_next_fragment;
     uint64_t rx_prepared, rx_published, rx_completed;
     uint64_t rx_owned[AX210_RX_COUNT / 64];
@@ -475,7 +480,10 @@ typedef struct {
 } ax210_read_timing_t;
 
 static ax210_read_timing_t s_radio_time, s_irq_fh_time, s_irq_hw_time;
-static bool s_try_rate54;
+typedef enum { AX210_RATE_AUTO, AX210_RATE_BASIC, AX210_RATE_54 } ax210_rate_policy_t;
+static ax210_rate_policy_t s_rate_policy = AX210_RATE_AUTO;
+static const char *const rate_names[] = { "auto", "basic", "54" };
+static uint64_t s_auto_posts, s_success_by_rate[12];
 static uint64_t s_rate54_frames;
 static uint64_t s_feedback_reports, s_no_ack_attempts;
 static uint32_t s_last_rate_flags;
@@ -573,6 +581,7 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              "scan_attempts: %u\n"
              "station_prepare: channel=%u phy=%u rlc=%u mac=%u binding=%u\n"
              "station_queue: peer=%u queue=%u\n"
+             "firmware_rate_table: %s\n"
              "station_queue_reply: bytes=%u id=%u flags=0x%04x write=%u reserved=0x%04x\n"
              "station_auth: country=0x%04x tx_20_2g=0x%04x session=%u sent=%u tx_seen=%u tx_status=0x%02x reply=%u status=%u\n"
              "station_mcc_notice: country=0x%04x source=%u refreshed=%u\n"
@@ -620,6 +629,7 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              link.phy_channel, (unsigned)link.phy_ack, (unsigned)link.rlc_ack,
              (unsigned)link.mac_ack, (unsigned)link.binding_ack,
              (unsigned)link.peer_ack, link.mgmt_queue,
+             link.tlc_ready ? "configured" : "unconfigured",
              link.queue_reply_bytes, link.queue_reply_id, link.queue_reply_flags,
              link.queue_reply_write, link.queue_reply_reserved,
              link.country, station_tx_channels() & AX210_LOW_BAND_MASK,
@@ -1748,6 +1758,31 @@ static void configure_ap_peer(bool update)
                  AX210_LONG_GROUP, AX210_ADD_STA, 0, &peer, sizeof(peer));
 }
 
+// TLC_MNG_CONFIG v4 uses the same CCK-then-OFDM bitmap as the association
+// request. Station zero is the associated AP. Zero mode and width select
+// legacy 20 MHz. Leave HT rates and A-MSDU disabled on the non-QoS queue.
+typedef struct {
+    uint8_t station, reserved[3], width, mode, chains, short_gi;
+    uint16_t flags, legacy_rates, ht_rates[2][3], max_mpdu_len, max_txop;
+} ax210_tlc_config_t;
+
+_Static_assert(sizeof(ax210_tlc_config_t) == 28, "TLC config v4 size");
+_Static_assert(offsetof(ax210_tlc_config_t, legacy_rates) == 10, "TLC legacy mask offset");
+
+static void configure_peer_rates(void)
+{
+    unsigned chains = link.nvm.tx_chains & 3u; // TLC exposes chains A and B.
+    if (!chains || !ax210_fw_command_version(&s_firmware, AX210_DATA_PATH_GROUP, AX210_TLC_CONFIG, 4, 0)) {
+        send_command_word(AX210_WAIT_DEVICE_POWER, AX210_LONG_GROUP, AX210_DEVICE_POWER, 1);
+        return;
+    }
+    ax210_tlc_config_t config = {
+        .chains = chains & -chains,
+        .legacy_rates = link.target->legacy_rates,
+    };
+    send_command(AX210_WAIT_TLC_CONFIG, AX210_DATA_PATH_GROUP, AX210_TLC_CONFIG, 0, &config, sizeof(config));
+}
+
 static size_t mgmt_ring_offset(void)
 {
     return sizeof(*s_dma) + PAGE_SIZE;
@@ -1864,7 +1899,7 @@ static void post_station_frame(bool associate)
 
     *cmd = (ax210_mgmt_tx_t) {
         .opcode = AX210_TX_CMD, .index = index, .queue = link.mgmt_queue,
-        .tx_flags = 3, // Use the command's rate and disable encryption.
+        .tx_flags = AX210_TX_CMD_RATE | AX210_TX_ENCRYPT_DISABLE,
         .rate = rate, .header = { associate ? 0x00 : 0xb0 },
     };
     memcpy(cmd->header + 4, link.target->bssid, 6);
@@ -1996,6 +2031,12 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
             // sample even when its cursor releases several descriptors.
             uint32_t rate_flags;
             memcpy(&rate_flags, p + 4, sizeof(rate_flags));
+            unsigned modulation = (rate_flags >> 8) & 7u;
+            unsigned code = rate_flags & 7u;
+            if (p[40] == 1 && (modulation == 1 || (modulation == 0 && code < 4))) {
+                unsigned index = modulation == 1 ? 4 + code : code;
+                __atomic_add_fetch(&s_success_by_rate[index], 1, __ATOMIC_RELAXED);
+            }
             __atomic_store_n(&s_last_rate_flags, rate_flags, __ATOMIC_RELAXED);
             __atomic_add_fetch(&s_no_ack_attempts, p[3], __ATOMIC_RELAXED);
             __atomic_add_fetch(&s_feedback_reports, 1, __ATOMIC_RELAXED);
@@ -2276,7 +2317,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
         s_step != AX210_WAIT_MAC_CONTEXT && s_step != AX210_WAIT_BINDING &&
         s_step != AX210_WAIT_AP_PEER && s_step != AX210_WAIT_MGMT_QUEUE &&
         s_step != AX210_WAIT_MCC_REFRESH && s_step != AX210_WAIT_STATISTICS && s_step != AX210_WAIT_SESSION_ACK &&
-        s_step != AX210_WAIT_ASSOC_PEER && s_step != AX210_WAIT_ASSOC_MAC &&
+        s_step != AX210_WAIT_ASSOC_PEER && s_step != AX210_WAIT_ASSOC_MAC && s_step != AX210_WAIT_TLC_CONFIG &&
         s_step != AX210_WAIT_GROUP_REMOVE && s_step != AX210_WAIT_DEVICE_POWER && s_step != AX210_WAIT_MAC_POWER && s_step != AX210_WAIT_PAIRWISE_KEY && s_step != AX210_WAIT_GROUP_KEY)
         return;
     if (packet->queue != 0 || packet->index != (uint8_t)(link.next_command - 1))
@@ -2289,6 +2330,15 @@ static void handle_command_reply(const ax210_notification_t *packet)
                            s_step == AX210_WAIT_STATISTICS || s_step == AX210_WAIT_ASSOC_PEER ||
                            s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_DEVICE_POWER || s_step == AX210_WAIT_MAC_POWER) &&
                           packet->group == AX210_LEGACY_GROUP);
+    if (s_step == AX210_WAIT_TLC_CONFIG && group_matches && packet->opcode == link.expected_opcode) {
+        // A completed but rejected optional table leaves command-rate TX usable.
+        link.tlc_ready = !packet->failed && packet->payload.length == 0;
+        ++link.command_replies;
+        printd(DEBUG_NET, "ax210: legacy rate table %s (channel %u mask 0x%03x)\n",
+               link.tlc_ready ? "accepted" : "unavailable", link.phy_channel, link.target->legacy_rates);
+        send_command_word(AX210_WAIT_DEVICE_POWER, AX210_LONG_GROUP, AX210_DEVICE_POWER, 1);
+        return;
+    }
     bool key_reply = s_step == AX210_WAIT_PAIRWISE_KEY || s_step == AX210_WAIT_GROUP_KEY;
     if (key_reply && group_matches && packet->opcode == link.expected_opcode)
         clear_key_dma();
@@ -2440,7 +2490,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
     } else if (s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_DEVICE_POWER || s_step == AX210_WAIT_MAC_POWER) {
         link.assoc_mac_ack = true;
         if (s_wpa2_live && s_step == AX210_WAIT_ASSOC_MAC) {
-            send_command_word(AX210_WAIT_DEVICE_POWER, AX210_LONG_GROUP, AX210_DEVICE_POWER, 1);
+            configure_peer_rates();
         } else if (s_step == AX210_WAIT_DEVICE_POWER) {
             // MAC_PM_POWER_TABLE has a 40-byte client power table. Firmware
             // sends idle keepalives independently of client power saving.
@@ -2848,6 +2898,8 @@ static const char *timeout_reason(void)
         return "timed out waiting for associated ADD_STA reply";
     case AX210_WAIT_ASSOC_BEACON:
         return "timed out waiting for an AP beacon with DTIM timing after association";
+    case AX210_WAIT_TLC_CONFIG:
+        return "timed out waiting for the firmware rate table";
     case AX210_WAIT_DEVICE_POWER:
         return "timed out waiting for the device power configuration";
     case AX210_WAIT_MAC_POWER:
@@ -3198,21 +3250,26 @@ static void post_station_data(size_t offset, bool protected_frame, const uint8_t
     unsigned index = sequence % AX210_MGMT_TFD_COUNT;
     unsigned rate_index = __builtin_ctz((unsigned)link.target->basic_rates);
     unsigned antenna = link.nvm.tx_chains & -link.nvm.tx_chains;
-    // The rate experiment begins after DHCP and follows the current peer's
-    // advertised legacy set across a reconnect. Preserve control and group traffic.
-    if (__atomic_load_n(&s_try_rate54, __ATOMIC_RELAXED) && link.live_lease_reported &&
-        link.phy_channel > 14 && protected_frame && ethertype == 0x0800 &&
-        !(destination[0] & 1) && (link.target->legacy_rates & (1u << 11))) {
-        rate_index = 11;  // 54 Mbit/s in the negotiated legacy rate mask.
+    // Keep discovery, key traffic, group frames and ARP on a basic rate.
+    bool unicast_ip = link.live_lease_reported && protected_frame &&
+                      ethertype == ETH_TYPE_IPV4 && !(destination[0] & 1);
+    ax210_rate_policy_t policy = __atomic_load_n(&s_rate_policy, __ATOMIC_RELAXED);
+    bool automatic = unicast_ip && policy == AX210_RATE_AUTO && link.tlc_ready;
+    if (unicast_ip && policy == AX210_RATE_54 && link.phy_channel > 14 &&
+        (link.target->legacy_rates & (1u << 11))) {
+        rate_index = 11;
         __atomic_add_fetch(&s_rate54_frames, 1, __ATOMIC_RELAXED);
     }
+    if (automatic && (kDebugLevel & DEBUG_NET))
+        __atomic_add_fetch(&s_auto_posts, 1, __ATOMIC_RELAXED);
     unsigned rate = rate_index >= 4 ? (1u << 8) | (rate_index - 4) : rate_index;
     unsigned body_bytes = 8 + length;
     *cmd = (ax210_mgmt_tx_t) {
         .opcode = AX210_TX_CMD, .index = index, .queue = link.mgmt_queue,
-        .frame_bytes = 24 + body_bytes, .tx_flags = protected_frame ? 1 : 3,
+        .frame_bytes = 24 + body_bytes,
+        .tx_flags = (automatic ? 0 : AX210_TX_CMD_RATE) | (protected_frame ? 0 : AX210_TX_ENCRYPT_DISABLE),
         .offload = protected_frame ? 12u << 8 : 0,
-        .rate = antenna << 14 | rate, .header = { 0x08, protected_frame ? 0x41 : 0x01 },
+        .rate = automatic ? 0 : (antenna << 14 | rate), .header = { 0x08, protected_frame ? 0x41 : 0x01 },
     };
     memcpy(cmd->header + 4, link.target->bssid, 6);
     memcpy(cmd->header + 10, link.mac, 6);
@@ -3578,6 +3635,7 @@ void ax210_service(void)
     case AX210_WAIT_ASSOC_BEACON:
     case AX210_WAIT_ASSOC_PEER:
     case AX210_WAIT_ASSOC_MAC:
+    case AX210_WAIT_TLC_CONFIG:
     case AX210_WAIT_DEVICE_POWER:
     case AX210_WAIT_MAC_POWER:
     case AX210_WAIT_EAPOL:
@@ -3747,11 +3805,17 @@ long ax210_rate_command(const char *line, size_t length)
 {
     if (!s_wpa2_live)
         return -1;
-    bool fast = length == 7 && memcmp(line, "rate 54", 7) == 0;
-    if (!fast && !(length == 10 && memcmp(line, "rate basic", 10) == 0))
+    ax210_rate_policy_t policy;
+    if (length == 9 && memcmp(line, "rate auto", 9) == 0)
+        policy = AX210_RATE_AUTO;
+    else if (length == 7 && memcmp(line, "rate 54", 7) == 0)
+        policy = AX210_RATE_54;
+    else if (length == 10 && memcmp(line, "rate basic", 10) == 0)
+        policy = AX210_RATE_BASIC;
+    else
         return -1;
-    __atomic_store_n(&s_try_rate54, fast, __ATOMIC_RELAXED);
-    printd(DEBUG_NET, "ax210: requested TX rate %s\n", fast ? "54" : "basic");
+    __atomic_store_n(&s_rate_policy, policy, __ATOMIC_RELAXED);
+    printd(DEBUG_NET, "ax210: requested TX rate %s\n", rate_names[policy]);
     return 0;
 }
 
@@ -3786,7 +3850,7 @@ size_t ax210_copy_report(char *out, size_t capacity)
     }
     if (s_wpa2_live && size < capacity - 1) {
         snprintf(out + size, capacity - size, "tx_rate_test: requested=%s posted_54=%lu\n",
-                 __atomic_load_n(&s_try_rate54, __ATOMIC_RELAXED) ? "54" : "basic",
+                 rate_names[__atomic_load_n(&s_rate_policy, __ATOMIC_RELAXED)],
                  (unsigned long)__atomic_load_n(&s_rate54_frames, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
     }
@@ -3797,6 +3861,19 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  __atomic_load_n(&s_last_rate_flags, __ATOMIC_RELAXED),
                  (unsigned long)kCPUCyclesPerSecond);
         size += strnlen(out + size, capacity - size - 1);
+        snprintf(out + size, capacity - size, "firmware_rate_posts: %lu\ntx_success_by_mbps:",
+                 (unsigned long)__atomic_load_n(&s_auto_posts, __ATOMIC_RELAXED));
+        size += strnlen(out + size, capacity - size - 1);
+        static const char *const mbps[] = { "1", "2", "5.5", "11", "6", "9", "12", "18", "24", "36", "48", "54" };
+        for (unsigned i = 0; i < sizeof(mbps) / sizeof(mbps[0]); ++i) {
+            snprintf(out + size, capacity - size, " %s=%lu", mbps[i],
+                     (unsigned long)__atomic_load_n(&s_success_by_rate[i], __ATOMIC_RELAXED));
+            size += strnlen(out + size, capacity - size - 1);
+        }
+        if (size < capacity - 1) {
+            out[size++] = '\n';
+            out[size] = 0;
+        }
         format_read_timing(out + size, capacity - size, "radio_switch", &s_radio_time);
         size += strnlen(out + size, capacity - size - 1);
         format_read_timing(out + size, capacity - size, "irq_fh", &s_irq_fh_time);

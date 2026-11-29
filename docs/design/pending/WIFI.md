@@ -475,6 +475,17 @@ ties and owns the default route. Replies use the receiving interface and
 its gateway. ARP entries and pending frames belong to their link. With no
 IP=, Ethernet has no address on a Wi-Fi boot.
 
+After association the live station configures the AX210 firmware’s legacy
+rate table from the selected AP’s supported rates on either band. After
+DHCP, protected unicast IPv4 uses firmware rate selection. A rejected
+table leaves the basic rate available. Writing `rate basic`, `rate 54`
+or `rate auto` to `/sys/net/wifi` switches policy on the same association.
+The 54 Mbit/s override requires a 5 GHz peer advertising that rate.
+`DEBUG_NET` adds cumulative counts of firmware-selected descriptors,
+no-ACK attempts and successful TX reports at each PHY rate. A completion
+that releases several descriptors contributes one reported rate sample.
+[AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
+
 Start and reset the Wi-Fi DHCP transaction in the same serialized network
 context that handles replies and timers. Bind it to the selected device
 and current connection, reject stale or mismatched replies and invalidate

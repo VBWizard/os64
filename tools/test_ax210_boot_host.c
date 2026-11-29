@@ -741,6 +741,7 @@ static void *send_batch_reply(void *context)
     net_device_t *dev = context;
     uint8_t reply[60] = {0};
     memcpy(reply + 6, dev->mac, 6);
+    net_write16(reply + 12, 0x0800);
     assert(dev->ops->transmit(dev, reply, sizeof(reply)) == 0);
     return NULL;
 }
@@ -775,6 +776,9 @@ static void check_worker_batch(ax210_boot_dma_t *dma, const uint8_t bssid[6], un
     assert(irq_wakes == rings + 1);
     advance(1);
     assert(batch_delivered == 16 && rx_rearms == rearms + 1);
+    const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
+    const uint8_t *cmd = (const void *)(uintptr_t)(ring[*index % 256].address + kHHDMOffset);
+    assert(cmd[6] == 0 && cmd[20] == 0 && cmd[21] == 0); // Automatic also with DEBUG_NET off.
     *index += 16;
     assert(registers[0x460 / 4] == (0x10000u | (uint16_t)*index));
     advance(1);
@@ -847,9 +851,11 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     unsigned long reads_before;
     const char *radio_before = strstr(ax210_probe_report(), "radio_switch:");
     assert(radio_before && sscanf(radio_before, "radio_switch: reads=%lu", &reads_before) == 1);
-    const char *rate_before = strstr(ax210_probe_report(), "requested=basic posted_54=");
+    bool tlc_ready = !(lifecycle && radio_session == 2);
+    assert(strstr(ax210_probe_report(), tlc_ready ? "firmware_rate_table: configured" : "firmware_rate_table: unconfigured"));
+    const char *rate_before = strstr(ax210_probe_report(), "requested=auto posted_54=");
     unsigned long fast_before;
-    assert(rate_before && sscanf(rate_before, "requested=basic posted_54=%lu", &fast_before) == 1);
+    assert(rate_before && sscanf(rate_before, "requested=auto posted_54=%lu", &fast_before) == 1);
     assert(ax210_rate_command("rate 540", 8) < 0);
     const ax210_command_tfd_t *data_ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
     for (unsigned i = 0; i < 260; ++i) {
@@ -857,14 +863,18 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
             assert(ax210_rate_command("rate 54", 7) == 0);
         if (i == 4)
             assert(ax210_rate_command("rate basic", 10) == 0);
-        frame[0] = i == 3 ? 0xff : 0x02;
-        net_write16(frame + 12, i == 2 ? 0x0806 : 0x0800);
+        if (i == 5)
+            assert(ax210_rate_command("rate auto", 9) == 0);
+        frame[0] = (i == 3 || i == 7) ? 0xff : 0x02;
+        net_write16(frame + 12, (i == 2 || i == 6) ? 0x0806 : 0x0800);
         assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
         ++station_wakes;
         advance(1);
         const uint8_t *cmd = (const void *)(uintptr_t)(data_ring[index % 256].address + kHHDMOffset);
+        bool delegated = tlc_ready && (i == 0 || i == 5 || i >= 8);
+        assert(cmd[6] == (delegated ? 0 : 1) && cmd[7] == 0);
         assert(cmd[20] == (station_channel > 14 && i == 1 ? 7 : 0));
-        assert(cmd[21] == (station_channel > 14 ? 0x41 : 0x40));
+        assert(cmd[21] == (delegated ? 0 : station_channel > 14 ? 0x41 : 0x40));
         // The hardware cursor advances through 256 while the DMA slots wrap.
         assert(registers[0x460 / 4] == (0x10000u | (uint16_t)(index + 1)));
         inject_eapol_tx_completion(dma, ++index);
@@ -873,9 +883,9 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     }
     assert(live_device->tx_frames == initial_tx + 262);
     const char *rate_report = ax210_probe_report();
-    const char *rate_after = strstr(rate_report, "requested=basic posted_54=");
+    const char *rate_after = strstr(rate_report, "requested=auto posted_54=");
     unsigned long fast_after;
-    assert(rate_after && sscanf(rate_after, "requested=basic posted_54=%lu", &fast_after) == 1);
+    assert(rate_after && sscanf(rate_after, "requested=auto posted_54=%lu", &fast_after) == 1);
     assert(fast_after == fast_before + (station_channel > 14));
     unsigned long reads, cycles, peak;
     const char *radio = strstr(rate_report, "radio_switch:");
@@ -914,6 +924,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
                 for (unsigned slot = 0; slot < 16; ++slot) {
                     uint8_t *reply = post_packet(dma, 0, 0x1c, 1, index & 255, 48);
                     reply[0] = reply[36] = reply[40] = 1;
+                    put32(reply + 4, 0x4107); // Successful 54 Mbit/s delivery.
                     put32(reply + 44, (uint16_t)++index);
                     ++station_wakes;
                 }
@@ -948,13 +959,18 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         assert(feedback && sscanf(feedback, "tx_feedback: reports=%lu no_ack_attempts=%lu last_rate_flags=0x%x",
                                   &reports, &no_ack, &rate) == 3);
         assert(reports == reports_before + 1 && no_ack == 3 && rate == 0x4107);
+        assert(strstr(feedback, " 54=65536\n")); // Failed status did not add a success.
+        unsigned long delegated;
+        const char *posts = strstr(feedback, "firmware_rate_posts:");
+        assert(posts && sscanf(posts, "firmware_rate_posts: %lu", &delegated) == 1);
+        assert(delegated == 254 + 65536 + 4);
 
-        char debug_snapshot[512];
+        char debug_snapshot[1024];
         assert(strlen(feedback) < sizeof(debug_snapshot));
         strcpy(debug_snapshot, feedback);
         kDebugLevel = 0;
         const char *quiet = ax210_probe_report();
-        assert(strstr(quiet, "phase: station-dhcp-bound") && strstr(quiet, "requested=basic"));
+        assert(strstr(quiet, "phase: station-dhcp-bound") && strstr(quiet, "requested=auto"));
         assert(!strstr(quiet, "tx_feedback:") && !strstr(quiet, "radio_switch:") &&
                !strstr(quiet, "irq_fh:") && !strstr(quiet, "irq_hw:"));
         post_msix(0, 1u << 7);
@@ -1674,6 +1690,17 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     post_packet(dma, 1, 0x28, 0, update_index, 0);
     advance(10000);
     if (wpa2_live) {
+        // Check the v4 table as firmware sees it, including zero HT and aggregation fields.
+        uint8_t tlc[28] = { [6] = 1, [10] = station_channel > 14 ? 0x50 : 0x53,
+                            [11] = station_channel > 14 ? 0x09 : 0x08 };
+        check_command(dma, ++update_index, 5, 0x0f, tlc, sizeof(tlc));
+        post_packet(dma, 5, 0x0f, 0, update_index - 1, 0); // Stale command slot.
+        ++station_wakes;
+        advance(1);
+        check_command(dma, update_index, 5, 0x0f, tlc, sizeof(tlc));
+        post_packet(dma, lifecycle && radio_session == 2 ? 0x45 : 5, 0x0f, 0, update_index, 0);
+        ++station_wakes;
+        advance(1);
         const uint32_t enable = 1;
         check_command(dma, ++update_index, 1, 0x77, &enable, sizeof(enable));
         post_packet(dma, 0, 0x77, 0, update_index, 0);
