@@ -854,6 +854,9 @@ static int64_t audio_main(void *arg)
                 if (filled > 0) {
                     v->written += filled;
                     v->unwritten = true;
+                    // The start's hold measures the sink's latency from here.
+                    if (v->clock != NULL)
+                        os64_media_clock_device_took(v->clock, v->priv.clock_generation, now);
                 }
                 os64_lock_release(v->lock);
                 if (filled > block)

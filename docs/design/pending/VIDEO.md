@@ -440,11 +440,18 @@ mechanism, not a guard:** with gaps closer than about 1.6 s it fires at
 nearly every one, so a nonzero `held ahead` count is the clock doing its
 job, not a fault. Below that density it does not fire.
 
-**The hold's bound is the player's** (`os64_media_clock_hold`): the first
-advancing report cannot come before the sink's delay has passed, so the
-bound is the larger of a quarter second and that delay plus 150 ms. The
-headphones' delay is about 150 ms and unmeasured, which a fixed quarter
-second would cut too close.
+**The hold's bound is the player's** (`os64_media_clock_hold`): the
+larger of a sink's start latency (two seconds) and the sink's delay plus
+150 ms. It runs from the start and again from the moment the device first
+takes the start's sound (`os64_media_clock_device_took`, from the
+output's write), so it measures the sink and not the player. The first
+bound was a quarter second, and on the P5 the headphones were first heard
+about a second after a start (restarting their stream). The picture ran
+on unheard for 0.7 s and was then held back as long while the sound
+caught up: a frozen picture a second into every fed video. A healthy start
+ends its hold at its first report, so the bound decides only how long a
+device that never makes a sound heard freezes the picture. Other browsers
+hold time still until the sound starts, the same way.
 
 **A starved hold lasts as long as the clock is told**: a fresh advancing
 report or the monotonic source ends it, and the PLAYER owns the rule

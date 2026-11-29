@@ -125,10 +125,14 @@ static int64_t reading(const os64_media_clock_t *c, int64_t t)
     }
 }
 
-// Leaving STARTING: counted when its hold had already run out.
+// Leaving STARTING: how long the reading stood still, and counted when its
+// hold had already run out.
 static void leave_start(os64_media_clock_t *c, int64_t now)
 {
-    if (c->mode == MODE_STARTING && now >= c->hold_until)
+    if (c->mode != MODE_STARTING)
+        return;
+    c->start_held_us = (now < c->hold_until ? now : c->hold_until) - c->since;
+    if (now >= c->hold_until)
         c->starts_late++;
 }
 
@@ -140,6 +144,7 @@ static void start(os64_media_clock_t *c, int64_t value, int64_t now)
     if (c->source == OS64_MEDIA_CLOCK_HEARD) {
         c->mode = MODE_STARTING;
         c->hold_until = now + c->hold_us;
+        c->took = false;
     } else {
         c->mode = MODE_RUNNING;
     }
@@ -158,6 +163,16 @@ void os64_media_clock_init(os64_media_clock_t *c, int source)
 void os64_media_clock_hold(os64_media_clock_t *c, int64_t us)
 {
     c->hold_us = us > 0 ? us : 1;
+}
+
+void os64_media_clock_device_took(os64_media_clock_t *c, uint32_t generation, int64_t wall)
+{
+    if (generation != c->generation || c->mode != MODE_STARTING || c->took)
+        return;
+    c->took = true;
+    wall = at_or_after(c, wall);
+    if (wall < c->hold_until && wall + c->hold_us > c->hold_until)
+        c->hold_until = wall + c->hold_us;
 }
 
 void os64_media_clock_still(os64_media_clock_t *c, int64_t us)
