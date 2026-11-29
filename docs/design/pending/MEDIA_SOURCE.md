@@ -305,14 +305,19 @@ eviction it is re-found by the serials of the frame it returned last and
 of the one that followed it.
 - **RESYNC only when it must:** when either of those two frames is gone.
   The player then starts again from the random access point at or before
-  its position, frames before it decoded and discarded.
+  its position, frames before it decoded and discarded. The picture's
+  decoder keeps the packets it had already read, which still show; its
+  position is how far the cursor had READ, which runs up to a couple of
+  seconds past the picture shown, so a switch appended near the picture
+  shown lands on frames the cursor has read.
 - **Anything else reads on:** through the old frames to the new random
   access point, then into the new frames. Above all this covers a quality
   switch appended ahead of the decoder, the common case of this arc, which
   plays through with no flush.
 - **Other browsers do better on the one RESYNC case:** they keep the
-  tail of the group being read, so even its next frame going does not stall
-  them (DEBTS).
+  tail of the group being read, so its next frame going costs them no
+  decode, and no picture: v1 decodes the new group up to where it stood,
+  and may miss the one picture of a B-frame it had not reached (DEBTS).
 
 **The quota** is per track, in bytes of frames kept: 150 MB for a picture
 and 12 MB for a sound, Chromium's defaults, set in one place. An append's
@@ -412,7 +417,7 @@ proof of 1080p60 fed in pieces, smooth, before a page is involved.
   - a seek past the end.
 - **`/tests/msetest`** is in `testrun`. It skips when the sink can be heard, and it checks that pictures are shown to the end, not their count: a live player behind leaves pictures out.
 - **`gplay --fed`** feeds four seconds ahead from a thread of its own; `w` switches size and `e` removes what is behind. Its readout line is the fed media's counts (appends, switches, removes, reopens, resyncs, slab bytes, whether the end is said), not the track buffers' per-rule drops.
-- **A resync** places its cursor on the first data at or after its place, however far, since what was removed under a decoder fallen behind will not come back.
+- **A resync** places its cursor at the random access point at or before its place, or on the first data after it, however far, since what was removed under a decoder fallen behind will not come back. A picture resync keeps the packets already read and decodes the frames read again up to its place without showing them (`read again` in gplay's exit report): the P5's first run lost two seconds of pictures at a `w` when it flushed them.
 - **A seek** lands in a range starting within the join after its target: a picture with B-frames starts a frame or two after 0 when its file has no edit list (DEBTS: that rule belongs in the core).
 
 The live-player factor applies to every forecast here: what a stage costs

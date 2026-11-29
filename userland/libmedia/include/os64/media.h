@@ -312,6 +312,8 @@ typedef struct {
     uint64_t pictures_run_in;        // dropped inside a seek's run-in, before its target
     uint64_t pictures_resync;        // dropped by a resync: packets left undecoded, pictures made and
                                      // not given (not those inside the decoder, which the resync flushes)
+    uint64_t pictures_again;         // a fed media's: read again after the frames ahead were replaced,
+                                     // decoded and not shown (their time was read before)
     uint64_t pictures_before_zero;   // dropped: timed before the file's start
     uint32_t sound_listed, picture_listed;  // packets kept, read and not yet decoded (`accept`)
     uint64_t sound_listed_bytes, picture_listed_bytes;

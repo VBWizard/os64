@@ -88,7 +88,8 @@
 // reads on: through the old frames up to the new random access point, then
 // into the new ones. Other browsers keep the tail of the group being read
 // until the new data's next random access point, so even the cursor's own
-// next frame going does not stall them; v1 does not (DEBTS).
+// next frame going costs them nothing; v1 decodes the new group again up
+// to the position (DEBTS).
 
 #include <stdbool.h>
 #include <stddef.h>
