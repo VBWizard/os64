@@ -489,11 +489,16 @@ Descriptors released through a Block Ack are counted separately.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
 For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
-`phy legacy`, `phy wmm`, `phy ht20` or `phy auto` to `/sys/net/wifi`.
-A changed ceiling starts a fresh association on a live station and closes
+`phy legacy`, `phy wmm`, `phy ht20`, `phy ht20-rx2` or `phy auto` to `/sys/net/wifi`.
+A changed profile starts a fresh association on a live station and closes
 its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
 HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
-profile. Record the generation, selected BSSID and `station_data` after
+profile. On a confirmed HT20 association the two HT20 profiles send the
+same association request and firmware rate table. Both issue an RLC v2
+update before the peer update. The rx2 arm requests two idle and active
+receive chains when the NVM permits MIMO and lists at least two receive
+antennas. `rx_chain_count` under `DEBUG_NET` shows the count from the
+last acknowledged RLC command in this generation. Record the generation, selected BSSID and `station_data` after
 each lease. Compare the boot-wide counters by subtraction across each
 transfer. `rx_unicast` covers protected data from the peer that passed the
 initial descriptor checks. Its decoded count precedes the key and packet

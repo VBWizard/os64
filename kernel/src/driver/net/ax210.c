@@ -270,9 +270,9 @@ static unsigned s_reconnect_delay;
 static unsigned s_high_join_failures;
 static uint8_t s_legacy_retry_bssid[6];
 
-typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20 } ax210_phy_limit_t;
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20, PHY_HT20_RX2 } ax210_phy_limit_t;
 static ax210_phy_limit_t s_requested_phy;
-static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20"};
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20", "ht20-rx2"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -356,6 +356,7 @@ static struct {
     bool msix_configured;
     bool scan_config_ack;
     bool phy_ack, rlc_ack;
+    uint8_t rx_chain_count;
     bool mac_ack, binding_ack;
     bool peer_ack;
     bool session_started, auth_posted, tx_seen, auth_seen;
@@ -759,10 +760,11 @@ static void append_scan_results(char *report, size_t capacity)
     if (link.target && (kDebugLevel & DEBUG_NET) && used < capacity) {
         const ax210_ap_phy_t *phy = &link.target->phy;
         int wrote = snprintf(report + used, capacity - used,
+                             "rx_chain_count: %u\n"
                              "wide_profile_5g: nvm40=0x%03x nvm80=0x%03x mcc40=0x%03x mcc80=0x%03x mcc_cap=0x%04x\n"
                              "ap_channels: ht_primary=%u ht_secondary=%u vht_width_code=%u center0=%u center1=%u\n"
                              "ap_rates: ht_rx_mcs_0_7=0x%02x ht_rx_mcs_8_15=0x%02x vht_rx_map=0x%04x vht_tx_map=0x%04x\n",
-                             link.nvm.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.nvm.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
+                             link.rx_chain_count, link.nvm.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.nvm.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
                              link.mcc.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.mcc.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT, link.mcc.capabilities,
                              (phy->present & AX210_AP_HT_OP) ? phy->ht_primary : 0,
                              (phy->present & AX210_AP_HT_OP) ? phy->ht_operation & 3u : 0,
@@ -1759,6 +1761,11 @@ static void prepare_station_phy(void)
     send_command(AX210_WAIT_PHY_CONTEXT, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
 }
 
+static bool ht20_comparison(void)
+{
+    return link.offer_limit == PHY_HT20 || link.offer_limit == PHY_HT20_RX2;
+}
+
 static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
 {
     if (!s_wpa2_live || link.offer_limit == PHY_LEGACY || memcmp(link.target->bssid, s_legacy_retry_bssid, 6) == 0 ||
@@ -1773,7 +1780,7 @@ static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
                       allowed & link.nvm.wide_5g.mhz80 & link.mcc.wide_5g.mhz80 : 0;
     // Apply the same ceiling to the offer, the association reply and later beacons.
     unsigned sku = link.offer_limit == PHY_WMM ? 0 : link.nvm.sku_flags;
-    return ax210_select_phy(ap, link.phy_channel, sku, link.offer_limit == PHY_HT20 ? 0 : wide40, wide80);
+    return ax210_select_phy(ap, link.phy_channel, sku, ht20_comparison() ? 0 : wide40, wide80);
 }
 
 // Association can narrow the offer. A different beacon or response cannot
@@ -1809,10 +1816,21 @@ static bool beacon_supports_station(const ax210_beacon_t *beacon)
            memcmp(beacon->phy.ac, link.target->phy.ac, sizeof(beacon->phy.ac)) == 0;
 }
 
+static unsigned associated_rx_chains(void)
+{
+    const unsigned mimo_disabled = 1u << 5;
+    unsigned antennas = link.nvm.rx_chains;
+    if (link.offer_limit == PHY_HT20_RX2 && link.phy.mode == 1 &&
+        !(link.nvm.sku_flags & mimo_disabled) && (antennas & (antennas - 1)))
+        return 2;
+    return 1;
+}
+
 static void configure_station_rx(ax210_step_t wait)
 {
-    // RLC v2 programs the receive chains after both ADD and MODIFY of PHY v4.
-    const uint32_t rlc[] = { 0, (link.nvm.rx_chains << 1) | (1u << 10) | (1u << 12), 0, 0, 0, 0, 0, 0 };
+    // RLC v2 has separate idle and active chain counts. Keep them equal during the comparison.
+    unsigned count = wait == AX210_WAIT_ASSOC_RLC ? associated_rx_chains() : 1;
+    const uint32_t rlc[] = { 0, (link.nvm.rx_chains << 1) | (count << 10) | (count << 12), 0, 0, 0, 0, 0, 0 };
     send_command(wait, AX210_DATA_PATH_GROUP, AX210_RLC_CONFIG, 2, rlc, sizeof(rlc));
 }
 
@@ -2219,6 +2237,9 @@ static void finish_station_exchange(void)
             const uint32_t phy[] = {0, 2, link.phy_channel, geometry,
                                     !band && s_firmware.concurrent_dual_band, 0, 0, 0};
             send_command(AX210_WAIT_ASSOC_PHY, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
+        } else if (ht20_comparison() && link.phy.mode == 1) {
+            // Both HT20 arms issue the same post-association command on the same channel.
+            configure_station_rx(AX210_WAIT_ASSOC_RLC);
         } else
             configure_ap_peer(true);
     }
@@ -2752,12 +2773,14 @@ static void handle_command_reply(const ax210_notification_t *packet)
     } else if (s_step == AX210_WAIT_ASSOC_PHY) {
         configure_station_rx(AX210_WAIT_ASSOC_RLC);
     } else if (s_step == AX210_WAIT_ASSOC_RLC) {
+        link.rx_chain_count = associated_rx_chains();
         configure_ap_peer(true);
     } else if (s_step == AX210_WAIT_PHY_CONTEXT) {
         link.phy_ack = true;
         configure_station_rx(AX210_WAIT_RLC_CONFIG);
     } else if (s_step == AX210_WAIT_RLC_CONFIG) {
         link.rlc_ack = true;
+        link.rx_chain_count = 1;
         if (s_assoc_bind)
             configure_station_mac(NULL);
         else
