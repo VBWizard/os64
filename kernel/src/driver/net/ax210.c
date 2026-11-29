@@ -482,7 +482,17 @@ static unsigned station_tx_channels(void)
 {
     if (link.country == 0 || (link.mcc.mcc != AX210_MCC_WORLD && link.mcc.mcc != link.country))
         return 0;
-    uint32_t high = s_wpa2_live ? link.nvm.tx_5g & link.mcc.tx_5g : 0;
+    // A managed join addresses an AP heard during the passive survey. In
+    // a resolved country the LAR response supplies its 20 MHz permission.
+    // ACTIVE governs probe transmission. Keep the strict default until the
+    // firmware resolves the installation country.
+    uint32_t high = 0;
+    if (s_wpa2_live) {
+        if (link.mcc.mcc == link.country)
+            high = link.nvm.scan_5g & link.mcc.width_20_5g;
+        else
+            high = link.nvm.active_20_5g & link.mcc.active_20_5g;
+    }
     if (!kWifiIndoor)
         high &= ~(link.nvm.indoor_5g | link.mcc.indoor_5g);
     return high | (link.nvm.tx_20_2g & link.mcc.tx_20_2g & AX210_US_CA_2G_MASK);
@@ -514,6 +524,8 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              "nvm: version=0x%04x sku=0x%08x channels=%u valid=%u lar=%u tx=0x%x rx=0x%x\n"
              "scan_config: ack=%u mcc=0x%04x status=%u nvm_2g=0x%04x mcc_2g=0x%04x eligible_2g=0x%04x\n"
              "band: %s\nband_selection: %s\nscan_5g: 0x%03x tx_20_5g: 0x%03x\n"
+             "profile_5g: indoor=%u nvm_active20=0x%03x nvm_width20=0x%03x mcc_active20=0x%03x "
+             "mcc_width20=0x%03x indoor_only=0x%03x\n"
              "firmware_active_2g: 0x%04x\n"
              "scan: status=%u bss=%u dropped=%u mpdus=%u beacons=%u\n"
              "scan_attempts: %u\n"
@@ -556,6 +568,10 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              !link.phy_channel ? "none" : link.phy_channel <= AX210_CHANNEL_2G_COUNT ? "2.4 GHz" : "5 GHz",
              link.band_reason ? link.band_reason : "pending", link.scan_channels >> AX210_CHANNEL_2G_COUNT,
              station_tx_channels() >> AX210_CHANNEL_2G_COUNT,
+             (unsigned)kWifiIndoor, link.nvm.active_20_5g >> AX210_CHANNEL_2G_COUNT,
+             link.nvm.width_20_5g >> AX210_CHANNEL_2G_COUNT,
+             link.mcc.active_20_5g >> AX210_CHANNEL_2G_COUNT, link.mcc.width_20_5g >> AX210_CHANNEL_2G_COUNT,
+             (link.nvm.indoor_5g | link.mcc.indoor_5g) >> AX210_CHANNEL_2G_COUNT,
              link.nvm.active_2g & link.mcc.active_2g,
              link.scan_status, link.scan_count, link.scan_dropped, link.scan_mpdus, link.scan_beacons,
              link.scan_attempts,
@@ -1472,10 +1488,7 @@ static void prepare_station_phy(void)
     link.target = NULL;
     bool target_seen = false;
     const unsigned active = s_assoc_auth ? station_tx_channels() : link.nvm.active_2g & link.mcc.active_2g;
-    if (s_assoc_auth && active == 0) {
-        begin_stop("failed", "no eligible 20 MHz transmit channels");
-        return;
-    }
+    bool awaiting_country = false;
     for (unsigned i = 0; i < link.scan_count; ++i) {
         const ax210_beacon_t *bss = &link.scan_results[i];
         unsigned channel = ax210_channel_bit(bss->channel);
@@ -1486,8 +1499,14 @@ static void prepare_station_phy(void)
             if (bss->beacon_interval == 0)
                 continue;
         }
-        if ((channel & active) == 0 || beacon_incompatibility(bss) != NULL)
+        if (beacon_incompatibility(bss) != NULL)
             continue;
+        if ((channel & active) == 0) {
+            if (s_wpa2_live && link.mcc.mcc == AX210_MCC_WORLD && (channel & link.nvm.scan_5g) &&
+                (kWifiIndoor || !(channel & (link.nvm.indoor_5g | link.mcc.indoor_5g))))
+                awaiting_country = true;
+            continue;
+        }
         channels |= channel;
         bool high = bss->channel > AX210_CHANNEL_2G_COUNT;
         if (high && s_high_join_failures >= AX210_HIGH_JOIN_LIMIT)
@@ -1496,6 +1515,15 @@ static void prepare_station_phy(void)
         if (!link.target || (high && !selected_high) ||
             (high == selected_high && bss->signal_dbm > link.target->signal_dbm))
             link.target = bss;
+    }
+    if (awaiting_country && (!link.target || link.target->channel <= AX210_CHANNEL_2G_COUNT) &&
+        s_high_join_failures < AX210_HIGH_JOIN_LIMIT && link.scan_attempts < AX210_TARGET_SCAN_LIMIT) {
+        start_passive_scan();
+        return;
+    }
+    if (s_assoc_auth && active == 0) {
+        begin_stop("failed", "no eligible 20 MHz transmit channels");
+        return;
     }
     if (link.target == NULL) {
         if (s_assoc_bind && (!target_seen || s_high_join_failures >= AX210_HIGH_JOIN_LIMIT)) {

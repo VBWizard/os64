@@ -605,10 +605,17 @@ fallback reason. Keep a working fallback connection through the session;
 on the next reconnect, prefer 5 GHz again.
 
 The DHCP station scans channels 36–48 and 149–165 in four-channel-number
-steps when both firmware profiles permit them. Transmission also requires an
-active 20 MHz channel. A bare `WIFIINDOOR` boot option declares an indoor
+steps when both firmware profiles permit them. With a firmware country that
+matches the installation, the station may address a compatible infrastructure
+AP heard during the passive scan on a valid, non-radar channel with 20 MHz
+permission in the country profile. The firmware ACTIVE bit governs active
+scanning. While the firmware reports the world profile, the station retains
+the active 20 MHz intersection and can wait up to three scan passes for a
+country notification. A bare `WIFIINDOOR` boot option declares an indoor
 installation for channels marked indoor-only by either profile. The 5 GHz MAC
-uses short slots and legacy OFDM rates.
+uses short slots and legacy OFDM rates. The `profile_5g` line in
+`/sys/net/wifi` records the indoor setting and the input channel masks.
+[Intel channel flag definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L146) · [Intel location-aware regulatory channel initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L439-L452)
 [Linux UHB channel map](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L87-L99) · [Linux station slot timing](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L3119-L3122)
 
 With eligible channels on both bands, up to three complete passive scans give

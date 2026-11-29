@@ -206,7 +206,7 @@ bool ax210_decode_beacon(ax210_fw_span_t payload, uint32_t channels, ax210_beaco
     if (bssid_nonzero == 0)
         return false;
 
-    if ((read16(frame + pad + 34) & 1u) == 0)
+    if ((read16(frame + pad + 34) & 3u) != 1u)
         return false;
     size_t length = mpdu.length - pad;
     int energy_a = desc[40] ? -(int)desc[40] : -256;

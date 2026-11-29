@@ -46,7 +46,9 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool indoor_denied, country_refresh;
+static bool indoor_denied, country_refresh, passive_client, no_20mhz, late_country;
+static unsigned high_profile_index = 42;
+static uint8_t high_channel = 149;
 static uint8_t station_channel = 1;
 static uint8_t ap_suffix = 0xee;
 
@@ -294,7 +296,7 @@ static void test_channel_profiles(void)
     ax210_notification_t packet = { .payload = { nvm, sizeof(nvm) } };
     assert(ax210_decode_nvm_info(&packet, &info));
     const unsigned all = 0x1ffu << 14;
-    assert(info.scan_5g == all && info.tx_5g == all);
+    assert(info.scan_5g == all && info.active_20_5g == all);
     put32(nvm + 28 + 14 * 4, 0x129); // Indoor only.
     put32(nvm + 28 + 15 * 4, 0x119); // Radar.
     put32(nvm + 28 + 16 * 4, 0x101); // Passive.
@@ -304,18 +306,18 @@ static void test_channel_profiles(void)
     put32(nvm + 28 + 18 * 4, 0x109); // DFS channel 52.
     assert(ax210_decode_nvm_info(&packet, &info));
     assert(info.scan_5g == (all & ~(0x12u << 14)));
-    assert(info.tx_5g == (all & ~(0x1eu << 14)) && info.indoor_5g == (1u << 14));
+    assert(info.active_20_5g == (all & ~(0x1eu << 14)) && info.indoor_5g == (1u << 14));
     uint8_t mcc[20 + 110 * 4] = {0};
     put32(mcc + 16, 110);
     memcpy(mcc + 20, nvm + 28, 110 * 4);
     ax210_mcc_info_t profile;
     packet.payload = (ax210_fw_span_t){mcc, sizeof(mcc)};
     assert(ax210_decode_mcc(&packet, &profile));
-    assert(profile.scan_5g == info.scan_5g && profile.tx_5g == info.tx_5g &&
+    assert(profile.scan_5g == info.scan_5g && profile.active_20_5g == info.active_20_5g &&
            profile.indoor_5g == info.indoor_5g);
     put32(nvm + 8, 1);
     packet.payload = (ax210_fw_span_t){nvm, sizeof(nvm)};
-    assert(ax210_decode_nvm_info(&packet, &info) && !info.scan_5g && !info.tx_5g);
+    assert(ax210_decode_nvm_info(&packet, &info) && !info.scan_5g && !info.active_20_5g);
     assert(!ax210_channel_bit(52) && !ax210_channel_bit(0) && !ax210_channel_number(23));
 }
 
@@ -414,6 +416,9 @@ static void test_beacon_bounds(void)
     assert(assoc_body[38] == 1 && assoc_body[39] == 8);
     assert(assoc_body[48] == 50 && assoc_body[49] == 4 && assoc_body[54] == 48);
     assert(!ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 2, &beacon));
+    seed[64 + 34 + 2] |= 2; // Both ESS and IBSS set.
+    assert(!ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 1, &beacon));
+    seed[64 + 34 + 2] &= ~2u;
     uint8_t *ies = seed + 64 + 36 + 2;
     uint8_t *rsn = ies + 17;
     rsn[17] = 8; // SAE without a PSK selector.
@@ -735,8 +740,13 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     assert(strstr(ax210_probe_report(), "phase: station-dhcp-bound") != NULL);
 
     assert(strstr(ax210_probe_report(), station_channel == 1 ? "band: 2.4 GHz\n" : "band: 5 GHz\n"));
+    if (passive_client) {
+        assert(strstr(ax210_probe_report(), "nvm_active20=0x000 nvm_width20=0x000 mcc_active20=0x000"));
+        assert(strstr(ax210_probe_report(), no_20mhz ? "mcc_width20=0x000" : "mcc_width20=0x004"));
+        assert(strstr(ax210_probe_report(), indoor_denied ? "profile_5g: indoor=0" : "profile_5g: indoor=1"));
+    }
     if (dual_band) {
-        const char *reason = indoor_denied ? "2.4 GHz eligible" :
+        const char *reason = indoor_denied || no_20mhz ? "2.4 GHz eligible" :
                              high_absent ? "no eligible 5 GHz AP after scanning" :
                              high_fallback && station_channel == 1 ? "5 GHz join retries exhausted" : "preferred 5 GHz";
         assert(strstr(ax210_probe_report(), reason));
@@ -786,7 +796,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         ++station_wakes;
         advance(1);
     } else if (country_refresh) {
-        // The selected AP announces a move from 149 to DFS channel 52.
+        // The selected AP announces a move to DFS channel 52.
         uint8_t beacon[192];
         size_t bytes = make_beacon(beacon, false);
         memcpy(beacon + bytes, (uint8_t[]){37, 3, 1, 52, 1}, 5);
@@ -977,7 +987,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     assert(scan[40] == 220 && scan[41] == 220);
     assert(scan[52] == 1 && scan[53] == 1 && scan[54] == 1 && scan[586] == 1);
     if (dual_band)
-        assert(scan[60] == 149 && scan[61] == 0 && scan[62] == 1);
+        assert(scan[60] == high_channel && scan[61] == 0 && scan[62] == 1);
     for (size_t i = 596; i < AX210_SCAN_REQUEST_BYTES; ++i)
         assert(scan[i] == 0);
     assert(registers[0x460 / 4] == 7 && registers[0x1c80 / 4] == (dual_band ? 0 : AX210_RX_COUNT - 8));
@@ -1006,10 +1016,10 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         // Two radios advertise the same network. The 2.4 GHz signal is stronger.
         uint8_t *other = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
         memcpy(other, beacon, bytes);
-        other[42] = station_channel == 1 ? 149 : 1;
+        other[42] = station_channel == 1 ? high_channel : 1;
         other[40] = other[41] = other[42] == 1 ? 20 : 60;
         other[64 + 21] = station_channel == 1 ? 0xee : 0xec;
-        if (other[42] == 149) {
+        if (other[42] == high_channel) {
             other[64 + 36 + 8] = 0x98;
             other[64 + 36 + 9] = 0xb0;
         }
@@ -1030,6 +1040,17 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     stale[6] = 1;
     advance(10000);
     assert(!ax210_shutdown_waiting());
+    uint8_t index = 7;
+    if (late_country) {
+        // The firmware discovers its country after the first complete survey.
+        uint8_t *first = post_packet(dma, 0, 0x0f, 0x80, 0, 16);
+        first[6] = 1;
+        advance(1);
+        assert(cmd[2] == index && scan[0] == 1);
+        post_packet(dma, 1, 0x0d, 0, index++, 0);
+        advance(1);
+        station_wakes += 2;
+    }
     if (country_refresh) {
         uint8_t *notice = post_packet(dma, 0, 0xc9, 0xc0, 7, 4);
         put32(notice, 0x00055553);
@@ -1037,9 +1058,9 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         advance(1);
     }
     uint8_t *done = post_packet(dma, 0, 0x0f, 0x80, 0, 16);
+    done[0] = late_country ? 1 : 0;
     done[6] = 1;
     advance(10000);
-    uint8_t index = 7;
     if (country_refresh) {
         const uint32_t refresh[7] = { 0x00055553 };
         check_command(dma, index, 1, 0xc8, refresh, sizeof(refresh));
@@ -1047,7 +1068,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         put32(profile + 4, 0x5553);
         put32(profile + 16, 43);
         put32(profile + 20, 0x109);
-        put32(profile + 20 + 42 * 4, 0x109);
+        put32(profile + 20 + high_profile_index * 4, no_20mhz ? 0x21 : passive_client ? 0x121 : 0x109);
         ++station_wakes;
         advance(1);
     }
@@ -1520,7 +1541,7 @@ static void run_init_commands(ax210_boot_dma_t *dma, const char *scenario)
     put32(nvm + 24, 110);
     put32(nvm + 28, assoc_auth ? 0x109 : 9); // Valid and active, plus 20 MHz for TX.
     if (dual_band)
-        put32(nvm + 28 + 42 * 4, (indoor_denied || high_delayed) ? 0x129 : 0x109);
+        put32(nvm + 28 + high_profile_index * 4, passive_client ? 0x21 : (indoor_denied || high_delayed) ? 0x129 : 0x109);
     advance(10000);
 
     const uint32_t coex[] = { 1, 1u << 4 };
@@ -1548,7 +1569,7 @@ static void run_init_commands(ax210_boot_dma_t *dma, const char *scenario)
     unsigned channels = dual_band ? 43 : 14;
     uint8_t *mcc = post_packet(dma, 1, 0xc8, 0, 4, 20 + channels * 4);
     if (dual_band)
-        put32(mcc + 20 + 42 * 4, country_refresh ? 0x101 : 0x109);
+        put32(mcc + 20 + high_profile_index * 4, country_refresh ? 0x101 : 0x109);
     bool wrong_country = strcmp(scenario, "assoc-auth-country-denied") == 0;
     put32(mcc + 4, wrong_country ? 0x4341 : assoc_auth ? 0x3030 : 0x5553);
     put32(mcc + 16, bad_mcc ? UINT32_MAX : channels);
@@ -1936,11 +1957,20 @@ int main(int argc, char **argv)
     high_absent = strcmp(argv[1], "wifi-dhcp-5g-absent") == 0;
     high_fallback = strcmp(argv[1], "wifi-dhcp-5g-fallback") == 0;
     high_delayed = strcmp(argv[1], "wifi-dhcp-5g") == 0;
-    indoor_denied = strcmp(argv[1], "wifi-dhcp-5g-indoor-denied") == 0;
+    indoor_denied = strcmp(argv[1], "wifi-dhcp-5g-indoor-denied") == 0 ||
+                    strcmp(argv[1], "wifi-dhcp-passive-client-outdoor") == 0;
     country_refresh = strcmp(argv[1], "wifi-dhcp-5g-refresh") == 0;
-    kWifiIndoor = high_delayed;
+    passive_client = strncmp(argv[1], "wifi-dhcp-passive-client", 24) == 0;
+    no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;
+    late_country = strcmp(argv[1], "wifi-dhcp-passive-client-late-country") == 0;
+    if (passive_client) {
+        high_profile_index = 16;
+        high_channel = 44;
+        country_refresh = true;
+    }
+    kWifiIndoor = high_delayed || (passive_client && !indoor_denied);
     dual_band = high_absent || high_fallback || high_delayed || indoor_denied || country_refresh;
-    station_channel = high_fallback || high_delayed || country_refresh ? 149 : 1;
+    station_channel = !no_20mhz && !indoor_denied && (high_fallback || high_delayed || country_refresh) ? high_channel : 1;
     lifecycle = strcmp(argv[1], "wifi-dhcp-reconnect") == 0;
     wpa2_traffic = strncmp(argv[1], "wpa2-traffic", 12) == 0;
     wpa2_live = strncmp(argv[1], "wifi-dhcp", 9) == 0;

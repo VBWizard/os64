@@ -157,7 +157,7 @@ uint32_t ax210_channel_bit(uint8_t channel)
 }
 
 static void channels_5g(const uint8_t *profile, unsigned length, uint32_t *scan,
-                        uint32_t *tx, uint32_t *indoor)
+                        uint32_t *active_20, uint32_t *width_20, uint32_t *indoor)
 {
     for (unsigned i = 0; i < sizeof(high_band) / sizeof(high_band[0]); ++i) {
         unsigned ix = high_band[i].profile_index;
@@ -170,8 +170,10 @@ static void channels_5g(const uint8_t *profile, unsigned length, uint32_t *scan,
         *scan |= bit;
         if (flags & AX210_CHANNEL_INDOOR)
             *indoor |= bit;
+        if (flags & AX210_CHANNEL_20MHZ)
+            *width_20 |= bit;
         if ((flags & AX210_TX_20_FLAGS) == AX210_TX_20_FLAGS)
-            *tx |= bit;
+            *active_20 |= bit;
     }
 }
 
@@ -196,7 +198,8 @@ bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t 
         .tx_20_2g = channels_2g(p + 28, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
     };
     if (info->sku_flags & (1u << 1))
-        channels_5g(p + 28, channels, &info->scan_5g, &info->tx_5g, &info->indoor_5g);
+        channels_5g(p + 28, channels, &info->scan_5g, &info->active_20_5g,
+                    &info->width_20_5g, &info->indoor_5g);
     return true;
 }
 
@@ -216,6 +219,7 @@ bool ax210_decode_mcc(const ax210_notification_t *packet, ax210_mcc_info_t *info
         .active_2g = channels_2g(p + header, channels, AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE, 0),
         .tx_20_2g = channels_2g(p + header, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
     };
-    channels_5g(p + header, channels, &info->scan_5g, &info->tx_5g, &info->indoor_5g);
+    channels_5g(p + header, channels, &info->scan_5g, &info->active_20_5g,
+                &info->width_20_5g, &info->indoor_5g);
     return true;
 }
