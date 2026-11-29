@@ -48,7 +48,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool tx_timeout;
+static bool tx_timeout, ba_window;
 static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
@@ -918,6 +918,68 @@ static void check_worker_batch(ax210_boot_dma_t *dma, const uint8_t bssid[6], un
     ++station_wakes;
 }
 
+// Populate the TFD array before the optional RA/TID diagnostics in BA_NOTIF v5.
+static uint8_t *post_ba_progress(ax210_boot_dma_t *dma, unsigned queue, unsigned cursor)
+{
+    uint8_t *p = post_packet(dma, 0, 0xc5, 0x80, 0, 44);
+    p[28] = p[30] = 1;
+    p[32] = queue;
+    p[34] = cursor;
+    p[35] = cursor >> 8;
+    ++station_wakes;
+    return p;
+}
+
+static void check_ba_window(ax210_boot_dma_t *dma, const uint8_t frame[60], unsigned *index)
+{
+    unsigned first = *index;
+    uint64_t frames = live_device->tx_frames, bytes = live_device->tx_bytes;
+    for (unsigned i = 0; i < 17; ++i)
+        assert(live_device->ops->transmit(live_device, frame, 60) == 0);
+    ++station_wakes;
+    advance(1);
+    assert(registers[0x460 / 4] == (0x20000u | (uint16_t)(first + 16)));
+
+    post_ba_progress(dma, 1, first + 16);
+    post_ba_progress(dma, 2, first + 16)[4] = 1;  // Another station.
+    post_ba_progress(dma, 2, first + 16)[37] = 3; // Another TID.
+    post_ba_progress(dma, 2, first + 16)[28] = 2; // Truncated arrays.
+    post_ba_progress(dma, 2, first + 17);          // Beyond posted descriptors.
+    uint8_t *status = post_packet(dma, 0, 0x1c, 2, 0, 52);
+    status[0] = status[36] = 2;
+    put32(status + 48, (uint16_t)(first + 16));
+    ++station_wakes;
+    advance(1);
+    assert(live_device->link_up && live_device->tx_frames == frames);
+
+    // First progress wraps the 16-bit cursor and lets the waiting frame post.
+    kDebugLevel = 0;
+    post_ba_progress(dma, 2, first + 4);
+    advance(1);
+    assert(live_device->tx_frames == frames + 4);
+    assert(registers[0x460 / 4] == (0x20000u | (uint16_t)(first + 17)));
+    kDebugLevel = DEBUG_NET;
+    post_ba_progress(dma, 2, first + 4); // Duplicate.
+    post_ba_progress(dma, 2, first + 1); // Stale.
+    uint8_t *multi = post_packet(dma, 0, 0xc5, 0x80, 0, 52);
+    ++station_wakes;
+    multi[28] = 2;
+    multi[30] = 1;
+    multi[32] = 1; // Unrelated TFD queue followed by our data queue.
+    multi[40] = 2;
+    multi[42] = first + 16;
+    multi[43] = (first + 16) >> 8;
+    advance(1);
+    assert(live_device->tx_frames == frames + 16);
+    post_ba_progress(dma, 2, first + 17);
+    advance(1);
+    advance(1000001);
+    assert(live_device->link_up && live_device->tx_frames == frames + 17);
+    assert(live_device->tx_bytes == bytes + 17 * 60);
+    assert(strstr(ax210_probe_report(), "ba_reclaimed: 13\n"));
+    *index += 17;
+}
+
 static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
                            unsigned index, unsigned command, bool firmware_fault)
 {
@@ -980,6 +1042,10 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     uint8_t frame[60] = { 255, 255, 255, 255, 255, 255 };
     memcpy(frame + 6, sta, 6);
     net_write16(frame + 12, 0x0806);
+    if (ba_window) {
+        check_ba_window(dma, frame, &index);
+        initial_tx += 17;
+    }
     unsigned long reads_before;
     const char *radio_before = strstr(ax210_probe_report(), "radio_switch:");
     assert(radio_before && sscanf(radio_before, "radio_switch: reads=%lu", &reads_before) == 1);
@@ -2487,7 +2553,8 @@ int main(int argc, char **argv)
     retry_qos |= setup_fault;
     ht40_join = strcmp(argv[1], "wifi-dhcp-passive-client-ht40") == 0;
     tx_timeout = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-tx-timeout") == 0;
-    ht40_join |= tx_timeout;
+    ba_window = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-ba") == 0;
+    ht40_join |= tx_timeout || ba_window;
     wide_join |= retry_qos || ht40_join;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;

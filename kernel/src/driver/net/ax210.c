@@ -327,6 +327,23 @@ static struct {
     uint8_t group, opcode, index, channel, width;
     bool capture;
 } s_fault;
+typedef struct {
+    uint16_t queue, cursor;
+    uint8_t scheduler_queue, tid, reserved[2];
+} ax210_ba_tfd_t;
+
+typedef struct {
+    uint32_t flags;
+    uint8_t station, tx_power, rate_info, retries;
+    uint32_t query_bytes;
+    uint16_t query_frames, sent, acked, reserved;
+    uint32_t airtime, rate;
+    uint16_t tfd_count, ratid_count;
+} ax210_ba_header_t;
+
+_Static_assert(sizeof(ax210_ba_header_t) == 32, "compressed BA v5 header");
+_Static_assert(sizeof(ax210_ba_tfd_t) == 8, "compressed BA v5 TFD");
+
 // Reset after DMA has drained, before starting a new firmware session.
 static struct {
     uint16_t rx_cursor, rx_offered;
@@ -362,6 +379,8 @@ static struct {
     unsigned live_tx_pending;
     // DEBUG_NET observations since the last accepted live TX completion.
     unsigned ignored_tx, ba_notices;
+    unsigned last_ba_bytes;
+    ax210_ba_tfd_t last_ba_first_tfd;
     uint16_t ignored_queue;
     uint32_t ignored_cursor;
     struct {
@@ -503,7 +522,7 @@ static ax210_rate_policy_t s_rate_policy = AX210_RATE_AUTO;
 static const char *const rate_names[] = { "auto", "basic", "54" };
 static uint64_t s_auto_posts, s_success_by_rate[12];
 static uint64_t s_rate54_frames;
-static uint64_t s_feedback_reports, s_no_ack_attempts;
+static uint64_t s_feedback_reports, s_no_ack_attempts, s_ba_reclaimed;
 static uint32_t s_last_rate_flags, s_last_rx_rate_flags;
 static uint64_t s_ht_success, s_vht_success;
 
@@ -1980,6 +1999,10 @@ static unsigned live_cursor(void)
 
 static void configure_tx_queue(bool data)
 {
+    if (data && !ax210_fw_command_version(&s_firmware, AX210_LEGACY_GROUP, AX210_NOTIF_BA, 99, 5)) {
+        begin_stop("failed", "unsupported QoS queue completion API");
+        return;
+    }
     // The extended control allocation holds an empty descriptor ring and
     // a Gen3 scheduler byte-count table after the scan command page.
     size_t ring_offset = data ? data_ring_offset() : mgmt_ring_offset();
@@ -2202,6 +2225,72 @@ static void count_auth_rx(const ax210_notification_t *packet)
     }
 }
 
+// Firmware cursors point just beyond completed descriptors and wrap at 16 bits.
+static unsigned completed_live_tx(uint16_t cursor)
+{
+    unsigned first = live_cursor() - link.live_tx_pending;
+    unsigned count = (uint16_t)(cursor - first);
+    return count <= link.live_tx_pending ? count : 0;
+}
+
+static void retire_live_tx(unsigned reclaimed, bool first_acked)
+{
+    unsigned first = live_cursor() - link.live_tx_pending;
+    if (kDebugLevel & DEBUG_NET) {
+        link.ignored_tx = 0;
+        link.ba_notices = 0;
+    }
+    if (!first_acked) {
+        __atomic_add_fetch(&s_live_tx_radio_errors, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&s_wifi_dev.tx_errors, 1, __ATOMIC_RELAXED);
+        ++link.consecutive_tx_failures;
+    }
+    unsigned acked = reclaimed - !first_acked;
+    if (acked) {
+        link.last_data_ack = micros_now();
+        link.consecutive_tx_failures = 0;
+        s_wifi_dev.tx_frames += acked;
+        for (unsigned i = reclaimed - acked; i < reclaimed; ++i)
+            s_wifi_dev.tx_bytes += link.live_tx[(first + i) % AX210_LIVE_TX_WINDOW].length;
+    }
+    link.live_tx_pending -= reclaimed;
+    if (link.consecutive_tx_failures >= 8)
+        begin_stop("failed", "AP stopped acknowledging station transmissions");
+}
+
+// BA_NOTIF v5 puts the TFD progress entries first, followed by optional
+// RA/TID diagnostics. The TFD index is the first unacknowledged descriptor.
+static void handle_ba_progress(const ax210_notification_t *packet)
+{
+    if (kDebugLevel & DEBUG_NET) {
+        ++link.ba_notices;
+        link.last_ba_bytes = packet->payload.length;
+        link.last_ba_first_tfd = (ax210_ba_tfd_t){0};
+    }
+    ax210_ba_header_t header;
+    if (link.live_mgmt || !link.data_queue || !link.live_tx_pending || packet->failed ||
+        packet->payload.length < sizeof(header))
+        return;
+    memcpy(&header, packet->payload.data, sizeof(header));
+    size_t bytes = sizeof(header) + header.tfd_count * sizeof(ax210_ba_tfd_t) + header.ratid_count * 4u;
+    if (header.station != 0 || bytes > packet->payload.length)
+        return;
+    for (unsigned i = 0; i < header.tfd_count; ++i) {
+        ax210_ba_tfd_t entry;
+        memcpy(&entry, packet->payload.data + sizeof(header) + i * sizeof(entry), sizeof(entry));
+        if (i == 0 && (kDebugLevel & DEBUG_NET))
+            link.last_ba_first_tfd = entry;
+        if (entry.queue != link.data_queue || entry.tid != 0)
+            continue;
+        unsigned reclaimed = completed_live_tx(entry.cursor);
+        if (reclaimed) {
+            retire_live_tx(reclaimed, true);
+            if (kDebugLevel & DEBUG_NET)
+                __atomic_add_fetch(&s_ba_reclaimed, reclaimed, __ATOMIC_RELAXED);
+        }
+    }
+}
+
 static bool handle_auth_packet(const ax210_notification_t *packet)
 {
     if ((s_step == AX210_WAIT_SESSION_ACK || s_step == AX210_WAIT_SESSION_START || s_step == AX210_WAIT_AUTH || s_step == AX210_WAIT_ASSOC) &&
@@ -2260,6 +2349,12 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         (packet->group == AX210_LEGACY_GROUP || packet->group == AX210_LONG_GROUP) &&
         packet->opcode == AX210_TX_CMD) {
         const uint8_t *p = packet->payload.data;
+        // Multi-frame TX status precedes completion. Its trailing word does
+        // not release data descriptors; BA_NOTIF supplies the queue cursor.
+        if (!packet->failed && packet->payload.length >= 48 && p[0] > 1 &&
+            link.data_queue && !link.live_mgmt && (p[36] | (uint16_t)p[37] << 8) == link.data_queue &&
+            packet->payload.length >= 44u + 4u * p[0])
+            return true;
         if (packet->failed || packet->payload.length < 48 || p[0] != 1) {
             begin_stop("failed", "invalid Wi-Fi TX completion");
             return true;
@@ -2267,11 +2362,10 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         // The completion cursor follows the 16-bit hardware write pointer.
         uint32_t cursor;
         memcpy(&cursor, p + 44, sizeof(cursor));
-        unsigned first = live_cursor() - link.live_tx_pending;
-        unsigned reclaimed = (uint16_t)(cursor - first);
+        unsigned reclaimed = completed_live_tx((uint16_t)cursor);
         uint16_t queue = link.data_queue && !link.live_mgmt ? link.data_queue : link.mgmt_queue;
         uint16_t reply_queue = p[36] | (uint16_t)p[37] << 8;
-        if (reply_queue != queue || cursor > UINT16_MAX || reclaimed == 0 || reclaimed > link.live_tx_pending) {
+        if (reply_queue != queue || cursor > UINT16_MAX || !reclaimed) {
             if (kDebugLevel & DEBUG_NET) {
                 ++link.ignored_tx;
                 link.ignored_queue = reply_queue;
@@ -2283,8 +2377,6 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         // advances farther also releases frames already acknowledged by the AP.
         bool first_acked = p[40] == 1 || p[40] == 2;
         if (kDebugLevel & DEBUG_NET) {
-            link.ignored_tx = 0;
-            link.ba_notices = 0;
             // The single-frame TX response carries one failure_frame and rate_n_flags
             // sample even when its cursor releases several descriptors.
             uint32_t rate_flags;
@@ -2301,22 +2393,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
             __atomic_add_fetch(&s_no_ack_attempts, p[3], __ATOMIC_RELAXED);
             __atomic_add_fetch(&s_feedback_reports, 1, __ATOMIC_RELAXED);
         }
-        if (!first_acked) {
-            __atomic_add_fetch(&s_live_tx_radio_errors, 1, __ATOMIC_RELAXED);
-            __atomic_add_fetch(&s_wifi_dev.tx_errors, 1, __ATOMIC_RELAXED);
-            ++link.consecutive_tx_failures;
-        }
-        unsigned acked = reclaimed - !first_acked;
-        if (acked) {
-            link.last_data_ack = micros_now();
-            link.consecutive_tx_failures = 0;
-            s_wifi_dev.tx_frames += acked;
-            for (unsigned i = reclaimed - acked; i < reclaimed; ++i)
-                s_wifi_dev.tx_bytes += link.live_tx[(first + i) % AX210_LIVE_TX_WINDOW].length;
-        }
-        link.live_tx_pending -= reclaimed;
-        if (link.consecutive_tx_failures >= 8)
-            begin_stop("failed", "AP stopped acknowledging station transmissions");
+        retire_live_tx(reclaimed, first_acked);
         return true;
     }
     if (s_wpa2_traffic && s_step == AX210_AUTHORIZED && link.probe_tx_pending &&
@@ -2886,8 +2963,10 @@ static void handle_packet(const ax210_notification_t *packet)
     link.last_rx_queue = packet->queue;
     link.last_rx_index = packet->index;
     if (packet->opcode == AX210_NOTIF_BA && packet->group == AX210_LEGACY_GROUP &&
-        s_step == AX210_AUTHORIZED && (kDebugLevel & DEBUG_NET))
-        ++link.ba_notices;
+        s_step == AX210_AUTHORIZED) {
+        handle_ba_progress(packet);
+        return;
+    }
     if (packet->group == AX210_LEGACY_GROUP && packet->opcode == AX210_NOTIF_ERROR) {
         begin_stop("failed", "firmware reported an error during initialization");
         return;
@@ -3723,6 +3802,10 @@ static void service_live_link(void)
             unsigned head = __atomic_load_n(&s_dma->completion_head, __ATOMIC_ACQUIRE);
             unsigned next = live_cursor();
             unsigned queue = link.data_queue && !link.live_mgmt ? link.data_queue : link.mgmt_queue;
+            if (link.ba_notices)
+                printd(DEBUG_NET, "ax210: last BA bytes=%u first_tfd_queue=%u tid=%u cursor=%u\n",
+                       link.last_ba_bytes, link.last_ba_first_tfd.queue,
+                       link.last_ba_first_tfd.tid, link.last_ba_first_tfd.cursor);
             printd(DEBUG_NET, "ax210: TX timeout queue=%u first=%u next=%u pending=%u frame_bytes=%u "
                    "ignored=%u last_ignored_queue=%u last_ignored_cursor=%u ba_notices=%u "
                    "rx_since_post=%lu rx_backlog=%u late_us=%lu\n",
@@ -4189,11 +4272,12 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)kCPUCyclesPerSecond);
         size += strnlen(out + size, capacity - size - 1);
         snprintf(out + size, capacity - size, "ht_tx_success: %lu vht_tx_success: %lu last_unicast_rx_rate_flags=0x%08x\n"
-                 "firmware_rate_posts: %lu\ntx_success_by_mbps:",
+                 "firmware_rate_posts: %lu\nba_reclaimed: %lu\ntx_success_by_mbps:",
                  (unsigned long)__atomic_load_n(&s_ht_success, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_vht_success, __ATOMIC_RELAXED),
                  __atomic_load_n(&s_last_rx_rate_flags, __ATOMIC_RELAXED),
-                 (unsigned long)__atomic_load_n(&s_auto_posts, __ATOMIC_RELAXED));
+                 (unsigned long)__atomic_load_n(&s_auto_posts, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_ba_reclaimed, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
         static const char *const mbps[] = { "1", "2", "5.5", "11", "6", "9", "12", "18", "24", "36", "48", "54" };
         for (unsigned i = 0; i < sizeof(mbps) / sizeof(mbps[0]); ++i) {

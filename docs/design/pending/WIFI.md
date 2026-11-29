@@ -483,8 +483,9 @@ or `rate auto` to `/sys/net/wifi` switches policy on the same association.
 The 54 Mbit/s override requires a 5 GHz peer advertising that rate.
 `DEBUG_NET` adds cumulative counts of firmware-selected descriptors,
 no-ACK attempts, successful TX reports by legacy rate or HT/VHT mode,
-and the last accepted unicast RX rate flags. A completion
-that releases several descriptors contributes one reported rate sample.
+and the last accepted unicast RX rate flags. Each single-frame TX status
+contributes one rate sample even when its cursor releases multiple frames.
+Descriptors released through a Block Ack are counted separately.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
 The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
@@ -537,6 +538,11 @@ association owned after the key exchange. The driver copies plaintext
 Ethernet frames into a bounded transmit queue and gives the AX210
 protected 802.11 frames. The live path buffers 64 frames and can post 16
 to firmware, each in its own DMA page until the completion cursor passes it.
+On a QoS data queue firmware can also release a prefix through a compressed
+Block Ack notification. The driver checks the station, TID, queue and
+outstanding interval. With `DEBUG_NET`, `ba_reclaimed` counts descriptors
+released this way. [Intel Gen3 TX reclaim](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/tx.c#L2030-L2101)
+
 A pending key update drains the posted frames first. The live TX counters in
 `/sys/net/wifi` distinguish a full software queue from a failed radio status.
 The first frame in an empty TX mailbox requests a wake unless knet is
