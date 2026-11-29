@@ -402,8 +402,8 @@ static const char *s_stop_phase, *s_stop_reason;
 
 // Knet formats privately. Sysfs copies a complete published snapshot under the lock.
 static char s_boot_report[2048] = "phase: disabled\n";
-static char s_work_report[8192];
-static char s_published_report[8192];
+static char s_work_report[AX210_SCAN_REPORT_SIZE];
+static char s_published_report[AX210_SCAN_REPORT_SIZE];
 static spinlock_t s_report_lock;
 
 static void publish_report(const char *report)
@@ -684,6 +684,43 @@ static void append_scan_results(char *report, size_t capacity)
 {
     static const char hex[] = "0123456789abcdef";
     size_t used = strlen(report);
+    // Put the selected AP ahead of the scan list even on a crowded channel.
+    if (link.target && used < capacity) {
+        const ax210_ap_phy_t *phy = &link.target->phy;
+        int wrote = snprintf(report + used, capacity - used,
+                             "ap_advertised: wmm_params=%u ht=%u vht=%u width_mhz=%s invalid=0x%02x\n",
+                             !!(phy->present & AX210_AP_WMM), !!(phy->present & AX210_AP_HT_CAP),
+                             !!(phy->present & AX210_AP_VHT_CAP), ax210_ap_width(link.target), phy->invalid);
+
+        if (wrote < 0 || (size_t)wrote >= capacity - used) {
+            report[used] = 0;
+            return;
+        }
+        used += (size_t)wrote;
+    }
+    if (link.target && (kDebugLevel & DEBUG_NET) && used < capacity) {
+        const ax210_ap_phy_t *phy = &link.target->phy;
+        int wrote = snprintf(report + used, capacity - used,
+                             "wide_profile_5g: nvm40=0x%03x nvm80=0x%03x mcc40=0x%03x mcc80=0x%03x\n"
+                             "ap_channels: ht_primary=%u ht_secondary=%u vht_width_code=%u center0=%u center1=%u\n"
+                             "ap_rates: ht_rx_mcs_0_7=0x%02x ht_rx_mcs_8_15=0x%02x vht_rx_map=0x%04x vht_tx_map=0x%04x\n",
+                             link.nvm.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.nvm.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
+                             link.mcc.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.mcc.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
+                             (phy->present & AX210_AP_HT_OP) ? phy->ht_primary : 0,
+                             (phy->present & AX210_AP_HT_OP) ? phy->ht_operation & 3u : 0,
+                             (phy->present & AX210_AP_VHT_OP) ? phy->vht_width : 0,
+                             (phy->present & AX210_AP_VHT_OP) ? phy->center0 : 0,
+                             (phy->present & AX210_AP_VHT_OP) ? phy->center1 : 0,
+                             (phy->present & AX210_AP_HT_CAP) ? phy->ht_rx_mcs[0] : 0,
+                             (phy->present & AX210_AP_HT_CAP) ? phy->ht_rx_mcs[1] : 0,
+                             (phy->present & AX210_AP_VHT_CAP) ? phy->vht_rx_mcs : 0xffff,
+                             (phy->present & AX210_AP_VHT_CAP) ? phy->vht_tx_mcs : 0xffff);
+        if (wrote < 0 || (size_t)wrote >= capacity - used) {
+            report[used] = 0;
+            return;
+        }
+        used += (size_t)wrote;
+    }
     for (unsigned i = 0; i < link.scan_count && used < capacity; ++i) {
         const ax210_beacon_t *bss = &link.scan_results[i];
         char name[4 * sizeof(bss->ssid) + 1];

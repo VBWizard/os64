@@ -184,6 +184,98 @@ static ax210_fw_span_t decode_mpdu(ax210_fw_span_t payload, size_t body_bytes, s
     return (ax210_fw_span_t){ desc + AX210_MPDU_DESC_BYTES, length };
 }
 
+// A short or conflicting optional element retires just that feature for
+// this beacon. The legacy association can still use its own validated IEs.
+static void decode_phy_ie(ax210_ap_phy_t *phy, unsigned id, const uint8_t *p, size_t n)
+{
+    unsigned bit, length;
+    switch (id) {
+    case 45:  bit = AX210_AP_HT_CAP;  length = 26; break;
+    case 61:  bit = AX210_AP_HT_OP;   length = 22; break;
+    case 191: bit = AX210_AP_VHT_CAP; length = 12; break;
+    case 192: bit = AX210_AP_VHT_OP;  length = 5; break;
+    case 221: {
+        // Wi-Fi Alliance WMM Parameter, version 1. Other vendor IEs may coexist.
+        static const uint8_t wmm[] = { 0x00, 0x50, 0xf2, 2, 1, 1 };
+        if (n < sizeof(wmm) || memcmp(p, wmm, sizeof(wmm)) != 0)
+            return;
+        bit = AX210_AP_WMM;
+        length = 24;
+        break;
+    }
+    default: return;
+    }
+    if (n != length || ((phy->present | phy->invalid) & bit)) {
+        phy->invalid |= bit;
+        phy->present &= ~bit;
+        return;
+    }
+    if (bit == AX210_AP_WMM) {
+        unsigned seen = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            const uint8_t *record = p + 8 + i * 4;
+            unsigned ac = (record[0] >> 5) & 3u;
+            if ((seen & (1u << ac)) || !(record[0] & 15u) ||
+                (record[1] & 15u) > (record[1] >> 4)) {
+                phy->invalid |= bit;
+                return;
+            }
+            seen |= 1u << ac;
+            phy->ac[ac].aifsn_acm = record[0] & 31u;
+            phy->ac[ac].ecw = record[1];
+            phy->ac[ac].txop = read16(record + 2);
+        }
+    } else if (bit == AX210_AP_HT_CAP) {
+        phy->ht_capabilities = read16(p);
+        memcpy(phy->ht_rx_mcs, p + 3, sizeof(phy->ht_rx_mcs));
+    } else if (bit == AX210_AP_HT_OP) {
+        phy->ht_primary = p[0];
+        phy->ht_operation = p[1];
+    } else if (bit == AX210_AP_VHT_CAP) {
+        phy->vht_rx_mcs = read16(p + 4);
+        phy->vht_tx_mcs = read16(p + 8);
+    } else {
+        phy->vht_width = p[0];
+        phy->center0 = p[1];
+        phy->center1 = p[2];
+    }
+    phy->present |= bit;
+}
+
+const char *ax210_ap_width(const ax210_beacon_t *ap)
+{
+    const ax210_ap_phy_t *phy = &ap->phy;
+    if (!(phy->present & AX210_AP_HT_OP) || phy->ht_primary != ap->channel)
+        return "unknown";
+    if (ap->channel > AX210_CHANNEL_2G_COUNT && (phy->invalid & AX210_AP_VHT_OP))
+        return "unknown";
+    if (ap->channel > AX210_CHANNEL_2G_COUNT && (phy->present & AX210_AP_VHT_OP)) {
+        unsigned offset = ap->channel > phy->center0 ? ap->channel - phy->center0 :
+                                                      phy->center0 - ap->channel;
+        bool primary_in_80 = offset == 2 || offset == 6;
+        unsigned separation = phy->center0 > phy->center1 ? phy->center0 - phy->center1 :
+                                                             phy->center1 - phy->center0;
+        switch (phy->vht_width) {
+        case 0: break; // Use the HT Operation element for 20/40 MHz.
+        case 1:
+            if (!phy->center0 || !primary_in_80)
+                return "unknown";
+            if (!phy->center1)
+                return "80";
+            if (separation == 8)
+                return "160";
+            return separation > 16 ? "80+80" : "unknown";
+        case 2: return (primary_in_80 || offset == 10 || offset == 14) && !phy->center1 ? "160" : "unknown";
+        case 3: return primary_in_80 && phy->center1 && separation > 16 ? "80+80" : "unknown";
+        default: return "unknown";
+        }
+    }
+    unsigned secondary = phy->ht_operation & 3u;
+    if (secondary == 2)
+        return "unknown";
+    return (phy->ht_operation & 4u) && secondary ? "40" : "20";
+}
+
 bool ax210_decode_beacon(ax210_fw_span_t payload, uint32_t channels, ax210_beacon_t *beacon)
 {
     const size_t fixed = 36; // 24-byte management header plus 12-byte beacon fields.
@@ -259,6 +351,8 @@ bool ax210_decode_beacon(ax210_fw_span_t payload, uint32_t channels, ax210_beaco
                 result.rsne_length = n + 2;
                 memcpy(result.rsne, ie, result.rsne_length);
             }
+        } else {
+            decode_phy_ie(&result.phy, ie[0], ie + 2, n);
         }
         cursor += n + 2;
     }

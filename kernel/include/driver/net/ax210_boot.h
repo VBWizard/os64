@@ -113,18 +113,24 @@ typedef struct {
 } ax210_notification_t;
 
 typedef struct {
+    uint32_t mhz40, mhz80;
+} ax210_wide_channels_t;
+
+typedef struct {
     uint32_t flags, sku_flags, tx_chains, rx_chains, lar_enabled;
     uint16_t version;
     uint8_t hw_addresses;
     uint16_t channels, valid_channels;
     uint16_t channels_2g, active_2g, tx_20_2g;
     uint32_t scan_5g, active_20_5g, width_20_5g, indoor_5g;
+    ax210_wide_channels_t wide_5g;
 } ax210_nvm_info_t;
 
 typedef struct {
     uint32_t status;
     uint16_t mcc, channels, channels_2g, active_2g, tx_20_2g;
     uint32_t scan_5g, active_20_5g, width_20_5g, indoor_5g;
+    ax210_wide_channels_t wide_5g;
 } ax210_mcc_info_t;
 
 typedef enum {

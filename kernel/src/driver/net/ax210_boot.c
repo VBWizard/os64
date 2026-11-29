@@ -119,6 +119,8 @@ bool ax210_decode_pnvm_status(const ax210_notification_t *packet, uint32_t *stat
 #define AX210_CHANNEL_RADAR  (1u << 4)
 #define AX210_CHANNEL_INDOOR (1u << 5)
 #define AX210_CHANNEL_20MHZ  (1u << 8)
+#define AX210_CHANNEL_40MHZ  (1u << 9)
+#define AX210_CHANNEL_80MHZ  (1u << 10)
 #define AX210_TX_20_FLAGS (AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE | AX210_CHANNEL_20MHZ)
 
 static uint16_t channels_2g(const uint8_t *profile, uint32_t channels, uint32_t required, uint32_t excluded)
@@ -157,7 +159,8 @@ uint32_t ax210_channel_bit(uint8_t channel)
 }
 
 static void channels_5g(const uint8_t *profile, unsigned length, uint32_t *scan,
-                        uint32_t *active_20, uint32_t *width_20, uint32_t *indoor)
+                        uint32_t *active_20, uint32_t *width_20, uint32_t *indoor,
+                        ax210_wide_channels_t *wide)
 {
     for (unsigned i = 0; i < sizeof(high_band) / sizeof(high_band[0]); ++i) {
         unsigned ix = high_band[i].profile_index;
@@ -168,6 +171,10 @@ static void channels_5g(const uint8_t *profile, unsigned length, uint32_t *scan,
             continue;
         uint32_t bit = 1u << (AX210_CHANNEL_2G_COUNT + i);
         *scan |= bit;
+        if (flags & AX210_CHANNEL_40MHZ)
+            wide->mhz40 |= bit;
+        if (flags & AX210_CHANNEL_80MHZ)
+            wide->mhz80 |= bit;
         if (flags & AX210_CHANNEL_INDOOR)
             *indoor |= bit;
         if (flags & AX210_CHANNEL_20MHZ)
@@ -199,7 +206,7 @@ bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t 
     };
     if (info->sku_flags & (1u << 1))
         channels_5g(p + 28, channels, &info->scan_5g, &info->active_20_5g,
-                    &info->width_20_5g, &info->indoor_5g);
+                    &info->width_20_5g, &info->indoor_5g, &info->wide_5g);
     return true;
 }
 
@@ -220,6 +227,6 @@ bool ax210_decode_mcc(const ax210_notification_t *packet, ax210_mcc_info_t *info
         .tx_20_2g = channels_2g(p + header, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
     };
     channels_5g(p + header, channels, &info->scan_5g, &info->active_20_5g,
-                &info->width_20_5g, &info->indoor_5g);
+                &info->width_20_5g, &info->indoor_5g, &info->wide_5g);
     return true;
 }

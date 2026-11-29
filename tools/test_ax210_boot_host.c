@@ -316,21 +316,23 @@ static void test_channel_profiles(void)
     const unsigned all = 0x1ffu << 14;
     assert(info.scan_5g == all && info.active_20_5g == all);
     put32(nvm + 28 + 14 * 4, 0x129); // Indoor only.
-    put32(nvm + 28 + 15 * 4, 0x119); // Radar.
-    put32(nvm + 28 + 16 * 4, 0x101); // Passive.
+    put32(nvm + 28 + 15 * 4, 0x719); // Radar.
+    put32(nvm + 28 + 16 * 4, 0x701); // Passive.
     put32(nvm + 28 + 17 * 4, 9);     // No 20 MHz.
     put32(nvm + 28 + 42 * 4, 0);
-    put32(nvm + 28 + 88 * 4, 0x109); // 6 GHz channel 149.
+    put32(nvm + 28 + 88 * 4, 0x709); // 6 GHz channel 149.
     put32(nvm + 28 + 18 * 4, 0x109); // DFS channel 52.
     assert(ax210_decode_nvm_info(&packet, &info));
     assert(info.scan_5g == (all & ~(0x12u << 14)));
     assert(info.active_20_5g == (all & ~(0x1eu << 14)) && info.indoor_5g == (1u << 14));
+    assert(info.wide_5g.mhz40 == (1u << 16) && info.wide_5g.mhz80 == (1u << 16));
     uint8_t mcc[20 + 110 * 4] = {0};
     put32(mcc + 16, 110);
     memcpy(mcc + 20, nvm + 28, 110 * 4);
     ax210_mcc_info_t profile;
     packet.payload = (ax210_fw_span_t){mcc, sizeof(mcc)};
     assert(ax210_decode_mcc(&packet, &profile));
+    assert(profile.wide_5g.mhz40 == info.wide_5g.mhz40 && profile.wide_5g.mhz80 == info.wide_5g.mhz80);
     assert(profile.scan_5g == info.scan_5g && profile.active_20_5g == info.active_20_5g &&
            profile.indoor_5g == info.indoor_5g);
     put32(nvm + 8, 1);
@@ -413,6 +415,73 @@ static size_t make_beacon(uint8_t *payload, bool padded)
         frame[36 + pad + 9] = 0xb0;
     }
     return 64 + mpdu;
+}
+
+// Supplemental IEs from a two-stream 80 MHz AP on primary channel 44.
+// Keep the TIM last so the DTIM update in the association fixture still applies.
+static size_t add_wide_ap(uint8_t *frame, size_t length)
+{
+    static const uint8_t ies[] = {
+        221, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0,
+        0x62, 0x32, 47, 0, 0x23, 0xa4, 0, 0, 0x03, 0xa4, 0, 0, 0x42, 0x43, 94, 0,
+        45, 26, 0x62, 0, 0, 0xff, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        61, 22, 44, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        191, 12, 0, 0, 0, 0, 0xfa, 0xff, 0, 0, 0xf5, 0xff, 0, 0,
+        192, 5, 1, 42, 0, 0xfc, 0xff,
+    };
+    memmove(frame + length - 6 + sizeof(ies), frame + length - 6, 6);
+    memcpy(frame + length - 6, ies, sizeof(ies));
+    size_t bytes = length + sizeof(ies);
+    frame[0] = bytes - 64;
+    frame[1] = (bytes - 64) >> 8;
+    return bytes;
+}
+
+static void test_phy_advertisements(void)
+{
+    uint8_t wire[384];
+    size_t base = make_beacon(wire, true);
+    size_t length = add_wide_ap(wire, base);
+    wire[42] = 44;
+    ax210_fw_span_t span = { wire, length };
+    uint32_t channel = ax210_channel_bit(44);
+    ax210_beacon_t ap;
+    assert(ax210_decode_beacon(span, channel, &ap));
+    assert(ap.phy.present == 31 && ap.phy.invalid == 0);
+    assert(ap.phy.ac[0].aifsn_acm == 3 && ap.phy.ac[2].txop == 94 && ap.phy.ac[3].txop == 47);
+    assert(ap.phy.ht_rx_mcs[0] == 0xff && ap.phy.ht_rx_mcs[1] == 0xf0);
+    assert(ap.phy.vht_rx_mcs == 0xfffa && ap.phy.vht_tx_mcs == 0xfff5);
+    assert(strcmp(ax210_ap_width(&ap), "80") == 0);
+    ap.phy.center1 = 50;
+    assert(strcmp(ax210_ap_width(&ap), "160") == 0);
+    ap.phy.center1 = 155;
+    assert(strcmp(ax210_ap_width(&ap), "80+80") == 0);
+    ap.phy.vht_width = 3;
+    assert(strcmp(ax210_ap_width(&ap), "80+80") == 0);
+    ap.phy.center1 = 0;
+    ap.phy.center0 = 50;
+    ap.phy.vht_width = 2;
+    assert(strcmp(ax210_ap_width(&ap), "160") == 0);
+    ap.phy.center0 = 155;
+    assert(strcmp(ax210_ap_width(&ap), "unknown") == 0);
+    ap.phy.vht_width = 0;
+    assert(strcmp(ax210_ap_width(&ap), "40") == 0);
+    ap.phy.ht_operation = 0;
+    assert(strcmp(ax210_ap_width(&ap), "20") == 0);
+    ap.phy.ht_primary = 48;
+    assert(strcmp(ax210_ap_width(&ap), "unknown") == 0);
+
+    uint8_t *wmm = wire + base - 6;
+    wmm[10] = wmm[14]; // Duplicate AC index loses WMM, preserves the legacy network.
+    assert(ax210_decode_beacon(span, channel, &ap));
+    assert(ap.phy.invalid == AX210_AP_WMM && !(ap.phy.present & AX210_AP_WMM) && ap.wpa2_psk_ccmp);
+    // Duplicate the VHT operation with a short payload. Neither copy may supply a width.
+    wire[length] = 192;
+    wire[length + 1] = 0;
+    wire[0] += 2;
+    span.length += 2;
+    assert(ax210_decode_beacon(span, channel, &ap));
+    assert((ap.phy.invalid & AX210_AP_VHT_OP) && strcmp(ax210_ap_width(&ap), "unknown") == 0);
 }
 
 static void test_beacon_bounds(void)
@@ -824,6 +893,9 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     assert(kDhcpStats.state == DHCP_REQUESTING && kNetIPv4Address == 0);
     inject_eapol_tx_completion(dma, ++index);
     ++station_wakes;
+    bool quiet_profile = lifecycle && radio_session == 2;
+    if (quiet_profile)
+        kDebugLevel = 0;
     post_dhcp_reply(dma, sta, bssid, floor + 3, random_u32(), DHCP_MSG_ACK, true);
     advance(1);
     assert(kDhcpStats.state == DHCP_BOUND && kNetIPv4Address == NET_IPV4(192, 0, 2, 2));
@@ -832,6 +904,13 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     assert(strstr(ax210_probe_report(), "phase: station-dhcp-bound") != NULL);
 
     assert(strstr(ax210_probe_report(), station_channel == 1 ? "band: 2.4 GHz\n" : "band: 5 GHz\n"));
+    const char *profile_report = ax210_probe_report();
+    assert(strstr(profile_report, "ap_advertised:") && (strstr(profile_report, "ap_rates:") != NULL) == !quiet_profile);
+    assert((strstr(profile_report, "wide_profile_5g:") != NULL) == !quiet_profile);
+    if (quiet_profile)
+        kDebugLevel = DEBUG_NET;
+    if (station_channel == 44)
+        assert(strstr(ax210_probe_report(), "ap_advertised: wmm_params=1 ht=1 vht=1 width_mhz=80 invalid=0x00"));
     if (passive_client) {
         assert(strstr(ax210_probe_report(), "nvm_active20=0x000 nvm_width20=0x000 mcc_active20=0x000"));
         assert(strstr(ax210_probe_report(), no_20mhz ? "mcc_width20=0x000" : "mcc_width20=0x004"));
@@ -1237,8 +1316,10 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         return;
     }
 
-    uint8_t beacon[192];
+    uint8_t beacon[384];
     size_t bytes = make_beacon(beacon, false);
+    if (station_channel == 44)
+        bytes = add_wide_ap(beacon, bytes);
     bool retry = strcmp(scenario, "assoc-bind-retry") == 0;
     bool missing = strcmp(scenario, "assoc-bind-missing") == 0;
     for (unsigned i = 0; !retry && i < 2; ++i) {
@@ -2196,6 +2277,7 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     test_alive_bounds();
+    test_phy_advertisements();
     test_channel_profiles();
     bool d3 = strcmp(argv[1], "d3") == 0;
     bool pending = strcmp(argv[1], "pending") == 0;

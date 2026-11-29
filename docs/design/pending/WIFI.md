@@ -486,6 +486,13 @@ no-ACK attempts and successful TX reports at each PHY rate. A completion
 that releases several descriptors contributes one reported rate sample.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
+The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
+HT and VHT capability presence and the channel width reported by its
+beacon operation elements. With `DEBUG_NET`, the snapshot also gives center
+channels, MCS maps, and the separate NVM and country-profile 40 and 80 MHz
+bits on valid non-DFS 5 GHz channels. The active legacy station
+uses 20 MHz. [Intel channel flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L163)
+
 Start and reset the Wi-Fi DHCP transaction in the same serialized network
 context that handles replies and timers. Bind it to the selected device
 and current connection, reject stale or mismatched replies and invalidate

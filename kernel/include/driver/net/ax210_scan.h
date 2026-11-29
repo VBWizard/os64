@@ -10,6 +10,24 @@
 #define AX210_ASSOC_BODY_MAX (4u + 2u + AX210_SSID_MAX + 16u + 22u)
 #define AX210_STATION_LISTEN_INTERVAL 10u
 
+// Advertised by the AP. Association, local RF capabilities and the country
+// profile determine which of these settings a station may actually use.
+enum {
+    AX210_AP_WMM = 1, AX210_AP_HT_CAP = 2, AX210_AP_HT_OP = 4,
+    AX210_AP_VHT_CAP = 8, AX210_AP_VHT_OP = 16,
+};
+
+typedef struct {
+    uint8_t present, invalid;
+    uint8_t ht_primary, ht_operation, ht_rx_mcs[2];
+    uint16_t ht_capabilities, vht_rx_mcs, vht_tx_mcs;
+    uint8_t vht_width, center0, center1;
+    struct {
+        uint8_t aifsn_acm, ecw;
+        uint16_t txop;
+    } ac[4]; // Indexed by WMM access category (BE, BK, VI, VO).
+} ax210_ap_phy_t;
+
 typedef struct {
     uint8_t bssid[6], channel, ssid_length, ssid[AX210_SSID_MAX], dtim_period, dtim_count;
     uint8_t rsne[OS64_WIFI_RSNE_MAX];
@@ -20,12 +38,14 @@ typedef struct {
     uint16_t legacy_rates, basic_rates, beacon_interval, capabilities;
     bool privacy, rsn, rsn_valid, wpa2_psk_ccmp, pmf_capable, pmf_required;
     bool unsupported_basic_rate, channel_switch;
+    ax210_ap_phy_t phy;
 } ax210_beacon_t;
 
 // One AP discovery pass, using the command page following the boot DMA area.
 bool ax210_gen3_passive_scan(ax210_boot_dma_t *dma, uint64_t control_phys,
                              uint8_t index, uint32_t channels, uint32_t uid);
 bool ax210_decode_beacon(ax210_fw_span_t payload, uint32_t channels, ax210_beacon_t *beacon);
+const char *ax210_ap_width(const ax210_beacon_t *ap);
 bool ax210_decode_auth_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                              const uint8_t station[6], uint16_t *status);
 bool ax210_is_auth_mpdu(ax210_fw_span_t payload);
