@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
@@ -47,6 +48,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
+static bool tx_timeout;
 static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
@@ -245,10 +247,15 @@ uint64_t free_memory(uint64_t address)
     abort();
 }
 
+static char tx_timeout_log[384];
 void printd(__uint128_t level, const char *fmt, ...)
 {
-    (void)level;
-    (void)fmt;
+    if ((level & kDebugLevel) && strncmp(fmt, "ax210: TX timeout ", 18) == 0) {
+        va_list args;
+        va_start(args, fmt);
+        vsnprintf(tx_timeout_log, sizeof(tx_timeout_log), fmt, args);
+        va_end(args);
+    }
 }
 
 static void advance(uint64_t microseconds)
@@ -1175,6 +1182,24 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         put32(notice + 4, 21);
         ++station_wakes;
         advance(1);
+    } else if (tx_timeout) {
+        assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
+        ++station_wakes;
+        advance(1);
+        // A completion on the management queue cannot release the data descriptor.
+        inject_tx_completion(dma, 1, index + 1);
+        ++station_wakes;
+        post_packet(dma, 0, 0xc5, 0x80, 0, 0);
+        ++station_wakes;
+        advance(1);
+        assert(live_device->link_up && !tx_timeout_log[0]);
+        advance(1000000);
+        char expected[256];
+        unsigned first = (uint16_t)index;
+        unsigned next = (uint16_t)(index + 1);
+        snprintf(expected, sizeof(expected), "queue=2 first=%u next=%u pending=1 frame_bytes=60 ignored=1 "
+                 "last_ignored_queue=1 last_ignored_cursor=%u ba_notices=1 rx_since_post=2 rx_backlog=0", first, next, next);
+        assert(strstr(tx_timeout_log, expected));
     } else if (country_refresh) {
         // The selected AP announces a move to DFS channel 52.
         uint8_t beacon[192];
@@ -2268,6 +2293,8 @@ static void run_firmware(const char *scenario)
             assert(strstr(report, "tx_pending=60") != NULL);
             assert(strstr(report, "fault_fw: lmac=0x00000051/81") != NULL);
             assert(strstr(report, "umac=0x00000051/81") != NULL);
+        } else if (tx_timeout) {
+            assert(strstr(report, "timed out waiting for Wi-Fi TX completion"));
         } else if (country_refresh) {
             assert(strstr(report, "AP announced a channel change"));
         } else if (lifecycle && radio_session == 1) {
@@ -2459,6 +2486,8 @@ int main(int argc, char **argv)
     setup_fault = strcmp(argv[1], "wifi-dhcp-passive-client-vht-fault") == 0;
     retry_qos |= setup_fault;
     ht40_join = strcmp(argv[1], "wifi-dhcp-passive-client-ht40") == 0;
+    tx_timeout = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-tx-timeout") == 0;
+    ht40_join |= tx_timeout;
     wide_join |= retry_qos || ht40_join;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;

@@ -177,6 +177,7 @@
 #define AX210_DEVICE_POWER         0x77u
 #define AX210_MAC_POWER            0xa9u
 #define AX210_MISSED_BEACONS       0xa2u
+#define AX210_NOTIF_BA             0xc5u
 #define AX210_NOTIF_RX_MPDU        0xc1u
 #define AX210_INIT_NVM             (1u << 1)
 #define AX210_RX_UNSOLICITED       (1u << 7)
@@ -359,9 +360,13 @@ static struct {
     uint8_t probe_tx_status;
     bool probe_tx_pending, probe_offer, probe_offer_group;
     unsigned live_tx_pending;
+    // DEBUG_NET observations since the last accepted live TX completion.
+    unsigned ignored_tx, ba_notices;
+    uint16_t ignored_queue;
+    uint32_t ignored_cursor;
     struct {
         uint16_t length;
-        uint64_t deadline;
+        uint64_t deadline, rx_at_post;
     } live_tx[AX210_LIVE_TX_WINDOW];
     bool live_dhcp_started, live_lease_reported;
     unsigned eapol_rx_mpdus, eapol_keys, eapol_m1;
@@ -2265,13 +2270,21 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         unsigned first = live_cursor() - link.live_tx_pending;
         unsigned reclaimed = (uint16_t)(cursor - first);
         uint16_t queue = link.data_queue && !link.live_mgmt ? link.data_queue : link.mgmt_queue;
-        if ((p[36] | (uint16_t)p[37] << 8) != queue ||
-            cursor > UINT16_MAX || reclaimed == 0 || reclaimed > link.live_tx_pending)
+        uint16_t reply_queue = p[36] | (uint16_t)p[37] << 8;
+        if (reply_queue != queue || cursor > UINT16_MAX || reclaimed == 0 || reclaimed > link.live_tx_pending) {
+            if (kDebugLevel & DEBUG_NET) {
+                ++link.ignored_tx;
+                link.ignored_queue = reply_queue;
+                link.ignored_cursor = cursor;
+            }
             return true;
+        }
         // The status describes the first reclaimed frame. A cursor that
         // advances farther also releases frames already acknowledged by the AP.
         bool first_acked = p[40] == 1 || p[40] == 2;
         if (kDebugLevel & DEBUG_NET) {
+            link.ignored_tx = 0;
+            link.ba_notices = 0;
             // The single-frame TX response carries one failure_frame and rate_n_flags
             // sample even when its cursor releases several descriptors.
             uint32_t rate_flags;
@@ -2872,6 +2885,9 @@ static void handle_packet(const ax210_notification_t *packet)
     link.last_rx_opcode = packet->opcode;
     link.last_rx_queue = packet->queue;
     link.last_rx_index = packet->index;
+    if (packet->opcode == AX210_NOTIF_BA && packet->group == AX210_LEGACY_GROUP &&
+        s_step == AX210_AUTHORIZED && (kDebugLevel & DEBUG_NET))
+        ++link.ba_notices;
     if (packet->group == AX210_LEGACY_GROUP && packet->opcode == AX210_NOTIF_ERROR) {
         begin_stop("failed", "firmware reported an error during initialization");
         return;
@@ -3649,6 +3665,8 @@ static void post_live_frame(bool mgmt, const uint8_t destination[6], uint16_t et
     link.live_mgmt = mgmt;
     unsigned slot = live_cursor() % AX210_LIVE_TX_WINDOW;
     link.live_tx[slot].length = ETH_HDR_LEN + length;
+    if (kDebugLevel & DEBUG_NET)
+        link.live_tx[slot].rx_at_post = link.rx_completed;
     link.live_tx[slot].deadline = micros_now() + 1000000;
     ++link.live_tx_pending;
     _Static_assert(60 + 8 + NET_FRAME_MAX <= PAGE_SIZE, "live TX command DMA page");
@@ -3701,6 +3719,20 @@ static void service_live_link(void)
     }
     unsigned oldest = (live_cursor() - link.live_tx_pending) % AX210_LIVE_TX_WINDOW;
     if (link.live_tx_pending && micros_now() >= link.live_tx[oldest].deadline) {
+        if (kDebugLevel & DEBUG_NET) {
+            unsigned head = __atomic_load_n(&s_dma->completion_head, __ATOMIC_ACQUIRE);
+            unsigned next = live_cursor();
+            unsigned queue = link.data_queue && !link.live_mgmt ? link.data_queue : link.mgmt_queue;
+            printd(DEBUG_NET, "ax210: TX timeout queue=%u first=%u next=%u pending=%u frame_bytes=%u "
+                   "ignored=%u last_ignored_queue=%u last_ignored_cursor=%u ba_notices=%u "
+                   "rx_since_post=%lu rx_backlog=%u late_us=%lu\n",
+                   queue, (uint16_t)(next - link.live_tx_pending), (uint16_t)next, link.live_tx_pending,
+                   link.live_tx[oldest].length, link.ignored_tx, link.ignored_tx ? link.ignored_queue : 0,
+                   link.ignored_tx ? link.ignored_cursor : 0, link.ba_notices,
+                   (unsigned long)(link.rx_completed - link.live_tx[oldest].rx_at_post),
+                   (head - (unsigned)link.rx_completed) & (AX210_RX_COUNT - 1),
+                   (unsigned long)(micros_now() - link.live_tx[oldest].deadline));
+        }
         begin_stop("failed", "timed out waiting for Wi-Fi TX completion");
         return;
     }
