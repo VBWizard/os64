@@ -27188,7 +27188,13 @@ int main(int argc, char **argv)
                 continue;
             break;
         }
-        s_loop_refusals = 0;
+        if (s_loop_refusals > 0) {
+            char said[96];
+            os64_snprintf(said, sizeof(said), "yonder: the wait and the polls answered again after %u refused",
+                          (unsigned)s_loop_refusals);
+            os64_debug_log(said);
+            s_loop_refusals = 0;
+        }
         if (looking && events == 0 && !g.batch.held) {
             looking = false;
             yonder_bar_settled(&g.bar);
