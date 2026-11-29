@@ -477,6 +477,8 @@ typedef struct {
 static ax210_read_timing_t s_radio_time, s_irq_fh_time, s_irq_hw_time;
 static bool s_try_rate54;
 static uint64_t s_rate54_frames;
+static uint64_t s_feedback_reports, s_no_ack_attempts;
+static uint32_t s_last_rate_flags;
 
 static inline uint64_t ordered_tsc(void)
 {
@@ -487,6 +489,8 @@ static inline uint64_t ordered_tsc(void)
 
 static uint32_t timed_csr_read(unsigned offset, ax210_read_timing_t *timing)
 {
+    if (!(kDebugLevel & DEBUG_NET))
+        return csr_read(offset);
     uint64_t start = ordered_tsc();
     uint32_t value = csr_read(offset);
     uint64_t cycles = ordered_tsc() - start;
@@ -1987,6 +1991,15 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         // The status describes the first reclaimed frame. A cursor that
         // advances farther also releases frames already acknowledged by the AP.
         bool first_acked = p[40] == 1 || p[40] == 2;
+        if (kDebugLevel & DEBUG_NET) {
+            // The single-frame TX response carries one failure_frame and rate_n_flags
+            // sample even when its cursor releases several descriptors.
+            uint32_t rate_flags;
+            memcpy(&rate_flags, p + 4, sizeof(rate_flags));
+            __atomic_store_n(&s_last_rate_flags, rate_flags, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&s_no_ack_attempts, p[3], __ATOMIC_RELAXED);
+            __atomic_add_fetch(&s_feedback_reports, 1, __ATOMIC_RELAXED);
+        }
         if (!first_acked) {
             __atomic_add_fetch(&s_live_tx_radio_errors, 1, __ATOMIC_RELAXED);
             __atomic_add_fetch(&s_wifi_dev.tx_errors, 1, __ATOMIC_RELAXED);
@@ -3738,6 +3751,7 @@ long ax210_rate_command(const char *line, size_t length)
     if (!fast && !(length == 10 && memcmp(line, "rate basic", 10) == 0))
         return -1;
     __atomic_store_n(&s_try_rate54, fast, __ATOMIC_RELAXED);
+    printd(DEBUG_NET, "ax210: requested TX rate %s\n", fast ? "54" : "basic");
     return 0;
 }
 
@@ -3771,9 +3785,16 @@ size_t ax210_copy_report(char *out, size_t capacity)
         size += strnlen(out + size, capacity - size - 1);
     }
     if (s_wpa2_live && size < capacity - 1) {
-        snprintf(out + size, capacity - size, "tx_rate_test: requested=%s posted_54=%lu tsc_hz=%lu\n",
+        snprintf(out + size, capacity - size, "tx_rate_test: requested=%s posted_54=%lu\n",
                  __atomic_load_n(&s_try_rate54, __ATOMIC_RELAXED) ? "54" : "basic",
-                 (unsigned long)__atomic_load_n(&s_rate54_frames, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rate54_frames, __ATOMIC_RELAXED));
+        size += strnlen(out + size, capacity - size - 1);
+    }
+    if (s_wpa2_live && (kDebugLevel & DEBUG_NET) && size < capacity - 1) {
+        snprintf(out + size, capacity - size, "tx_feedback: reports=%lu no_ack_attempts=%lu last_rate_flags=0x%08x\ntsc_hz=%lu\n",
+                 (unsigned long)__atomic_load_n(&s_feedback_reports, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_no_ack_attempts, __ATOMIC_RELAXED),
+                 __atomic_load_n(&s_last_rate_flags, __ATOMIC_RELAXED),
                  (unsigned long)kCPUCyclesPerSecond);
         size += strnlen(out + size, capacity - size - 1);
         format_read_timing(out + size, capacity - size, "radio_switch", &s_radio_time);

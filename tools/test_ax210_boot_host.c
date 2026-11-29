@@ -67,6 +67,7 @@ uint16_t kPCIDeviceCount = 1, kPCIFunctionCount;
 pci_device_t *kPCIDeviceHeaders = &board, *kPCIDeviceFunctions;
 pt_entry_t kKernelPML4v;
 uint64_t kHHDMOffset;
+__uint128_t kDebugLevel = DEBUG_NET;
 uint64_t kCPUCyclesPerSecond = 3000000000ull;
 cpu_t kCPUs[MAX_CPUS];
 doorbell_t kNetDoorbell;
@@ -922,6 +923,9 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         assert(live_device->tx_frames == initial_tx + 262 + 65536);
         assert(strstr(ax210_probe_report(), "mailbox_full=1024 radio_failed=0"));
         uint64_t bytes_before = live_device->tx_bytes;
+        unsigned long reports_before;
+        const char *feedback = strstr(ax210_probe_report(), "tx_feedback:");
+        assert(feedback && sscanf(feedback, "tx_feedback: reports=%lu", &reports_before) == 1);
         for (unsigned i = 0; i < 4; ++i) {
             assert(live_device->ops->transmit(live_device, frame, sizeof(frame) - i) == 0);
         }
@@ -930,13 +934,36 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         uint8_t *completion = post_packet(dma, 0, 0x1c, 1, index & 255, 48);
         completion[0] = completion[36] = 1;
         completion[40] = 0x83; // First frame failed, following three already ACKed.
+        completion[3] = 3;
+        put32(completion + 4, 0x4107);
         index += 4;
         put32(completion + 44, (uint16_t)index);
         ++station_wakes;
         advance(1);
         assert(live_device->tx_bytes == bytes_before + 59 + 58 + 57);
         assert(strstr(ax210_probe_report(), "mailbox_full=1024 radio_failed=1"));
+        feedback = strstr(ax210_probe_report(), "tx_feedback:");
+        unsigned long reports, no_ack;
+        unsigned rate;
+        assert(feedback && sscanf(feedback, "tx_feedback: reports=%lu no_ack_attempts=%lu last_rate_flags=0x%x",
+                                  &reports, &no_ack, &rate) == 3);
+        assert(reports == reports_before + 1 && no_ack == 3 && rate == 0x4107);
+
+        char debug_snapshot[512];
+        assert(strlen(feedback) < sizeof(debug_snapshot));
+        strcpy(debug_snapshot, feedback);
+        kDebugLevel = 0;
+        const char *quiet = ax210_probe_report();
+        assert(strstr(quiet, "phase: station-dhcp-bound") && strstr(quiet, "requested=basic"));
+        assert(!strstr(quiet, "tx_feedback:") && !strstr(quiet, "radio_switch:") &&
+               !strstr(quiet, "irq_fh:") && !strstr(quiet, "irq_hw:"));
+        post_msix(0, 1u << 7);
+        ++station_wakes;
+        advance(1);
         check_worker_batch(dma, bssid, &index);
+        kDebugLevel = DEBUG_NET;
+        feedback = strstr(ax210_probe_report(), "tx_feedback:");
+        assert(feedback && strcmp(feedback, debug_snapshot) == 0);
     }
     if (lifecycle && radio_session == 1) {
         rotate_group(dma, &index, command, sta, bssid);
