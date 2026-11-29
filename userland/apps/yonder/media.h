@@ -74,6 +74,10 @@ typedef struct {
 // and the environment.
 void yonder_media_start(const yonder_media_env_t *env);
 void yonder_media_stop(void);
+// Leaving's first half, which yonder_media_stop begins with: every session
+// stopped and every player closed, waiting for nothing. Each player's show
+// thread then destroys its plane and ends, once its plane is not placed.
+void yonder_media_close_players(void);
 
 // The types of sound yonder plays, as a list libway sorts a reply by
 // (way_leg_t.sounds), made at yonder_media_start and unchanged after, so
