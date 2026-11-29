@@ -498,7 +498,9 @@ at MCS 0–7 when the AP capabilities permit it. Authentication starts on
 the primary channel at 20 MHz. The offer and association response bound
 the operating profile. A 40 MHz pair or 80 MHz block requires permission
 on every constituent channel, a resolved country, and the corresponding
-MCC width capability. 2.4 GHz stays at 20 MHz. The associated MAC uses
+MCC width capability. After a width change the driver programs the receive
+chains through RLC v2 and waits for acknowledgement before updating the
+AP peer. 2.4 GHz stays at 20 MHz. The associated MAC uses
 the AP's EDCA parameters. TID zero has its own firmware queue, descriptor
 ring and completion cursor. Authentication, EAPOL and Block Ack responses
 use the management queue. Each protected QoS frame carries one MSDU.
@@ -507,7 +509,9 @@ The driver disables TX A-MPDU and declines incoming ADDBA requests.
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup
 gets a clean legacy association attempt on the same BSSID before consuming
-the 5 GHz retry budget. Hardware acceptance covers the negotiated profile,
+the 5 GHz retry budget. With `DEBUG_NET`, the report retains the last
+device fault’s generation, setup stage, command and available firmware
+assertion words across that retry. Hardware acceptance covers the negotiated profile,
 protected transfer and Bluetooth playback during sustained load.
 [Intel MAC EDCA configuration](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/mac-ctxt.c#L481-L510)
 · [Intel MCC width capabilities](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L1698-L1721)

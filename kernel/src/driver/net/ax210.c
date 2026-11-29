@@ -223,6 +223,7 @@ typedef enum {
     AX210_WAIT_ASSOC,
     AX210_WAIT_ASSOC_BEACON,
     AX210_WAIT_ASSOC_PHY,
+    AX210_WAIT_ASSOC_RLC,
     AX210_WAIT_DATA_QUEUE,
     AX210_WAIT_ASSOC_PEER,
     AX210_WAIT_ASSOC_MAC,
@@ -320,6 +321,9 @@ static struct {
     uint32_t hw, fh;
     uint32_t lmac[5], umac[5]; // valid, ID, and three assertion arguments.
     unsigned tx_next, tx_length;
+    uint64_t generation;
+    const char *association_step;
+    uint8_t group, opcode, index, channel, width;
     bool capture;
 } s_fault;
 // Reset after DMA has drained, before starting a new firmware session.
@@ -662,7 +666,7 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              link.probe_offer ? (link.probe_offer_group ? "group" : "unicast") : "none",
              link.link_departure_reason,
              link.mac[0], link.mac[1], link.mac[2], link.mac[3], link.mac[4], link.mac[5]);
-    if ((s_fault.hw | s_fault.fh) != 0) {
+    if ((s_fault.hw | s_fault.fh) != 0 && (s_fault.generation == generation || (kDebugLevel & DEBUG_NET))) {
         size_t used = strlen(report);
         snprintf(report + used, capacity - used,
                  "fault_irq: hw=0x%08x fh=0x%08x tx_next=%u tx_pending=%u\n"
@@ -670,6 +674,13 @@ static void write_report(char *report, size_t capacity, const char *phase, const
                  s_fault.hw, s_fault.fh, s_fault.tx_next, s_fault.tx_length,
                  s_fault.lmac[1], s_fault.lmac[0], s_fault.lmac[2], s_fault.lmac[3], s_fault.lmac[4],
                  s_fault.umac[1], s_fault.umac[0], s_fault.umac[2], s_fault.umac[3], s_fault.umac[4]);
+        if (kDebugLevel & DEBUG_NET) {
+            used = strlen(report);
+            snprintf(report + used, capacity - used,
+                     "fault_context: generation=%lu stage=%s last_command=%02x:%02x index=%u channel=%u width_mhz=%u\n",
+                     (unsigned long)s_fault.generation, s_fault.association_step,
+                     s_fault.group, s_fault.opcode, s_fault.index, s_fault.channel, s_fault.width);
+        }
     }
 }
 
@@ -1257,23 +1268,35 @@ static void read_firmware_assert(uint32_t address, unsigned data_offset, uint32_
         out[i] = csr_read(AX210_HBUS_MEM_RDATA);
 }
 
-static bool negotiating_qos(void)
+// These are the setup steps eligible for a clean legacy retry.
+static const char *qos_setup_step(void)
 {
-    return link.phy.qos && (s_step == AX210_WAIT_ASSOC || s_step == AX210_WAIT_ASSOC_PHY ||
-                            s_step == AX210_WAIT_ASSOC_PEER || s_step == AX210_WAIT_ASSOC_BEACON ||
-                            s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_DATA_QUEUE);
+    if (!link.phy.qos)
+        return NULL;
+    switch (s_step) {
+    case AX210_WAIT_ASSOC:        return "association";
+    case AX210_WAIT_ASSOC_PHY:    return "phy-modify";
+    case AX210_WAIT_ASSOC_RLC:    return "rx-chain-update";
+    case AX210_WAIT_ASSOC_PEER:   return "peer-update";
+    case AX210_WAIT_ASSOC_BEACON: return "post-association-beacon";
+    case AX210_WAIT_ASSOC_MAC:    return "mac-update";
+    case AX210_WAIT_DATA_QUEUE:   return "data-queue";
+    default:                      return NULL;
+    }
 }
 
 static void begin_stop(const char *phase, const char *reason)
 {
-    if (negotiating_qos() && strcmp(phase, "failed") == 0) {
+    const char *setup = qos_setup_step();
+    if (setup && strcmp(phase, "failed") == 0) {
         // A rejected wide join or queue gets one clean legacy attempt on
         // this BSSID. The normal stop drains DMA before the new generation.
         memcpy(s_legacy_retry_bssid, link.target->bssid, sizeof(s_legacy_retry_bssid));
         link.retry_join = true;
         if (!s_reconnect_delay)
             s_reconnect_delay = 2;
-        printd(DEBUG_NET, "ax210: retrying this AP with legacy association after %s\n", reason);
+        printd(DEBUG_NET, "ax210: %s at %u MHz on channel %u: %s; retrying this AP with legacy association\n",
+               setup, 20u << link.phy.width, link.phy_channel, reason);
     }
     if (s_wpa2_handshake) {
         uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
@@ -1309,10 +1332,13 @@ static void begin_stop(const char *phase, const char *reason)
             return;
         }
     }
-    if (s_fault.capture && csr_set(AX210_CSR_GP_CTRL, AX210_MAC_ACCESS)) {
-        s_access_earliest = micros_now() + 2;
-        enter_step(AX210_WAIT_FAULT_ACCESS, 10000);
-        return;
+    if (s_fault.capture) {
+        s_fault.capture = false;
+        if (csr_set(AX210_CSR_GP_CTRL, AX210_MAC_ACCESS)) {
+            s_access_earliest = micros_now() + 2;
+            enter_step(AX210_WAIT_FAULT_ACCESS, 10000);
+            return;
+        }
     }
     request_dma_stop();
 }
@@ -1741,12 +1767,11 @@ static bool beacon_supports_station(const ax210_beacon_t *beacon)
            memcmp(beacon->phy.ac, link.target->phy.ac, sizeof(beacon->phy.ac)) == 0;
 }
 
-static void configure_station_rx(void)
+static void configure_station_rx(ax210_step_t wait)
 {
-    // RLC v2 owns RX chain selection for PHY v4. Use one idle chain and
-    // one active chain from the valid NVM antenna mask.
+    // RLC v2 programs the receive chains after both ADD and MODIFY of PHY v4.
     const uint32_t rlc[] = { 0, (link.nvm.rx_chains << 1) | (1u << 10) | (1u << 12), 0, 0, 0, 0, 0, 0 };
-    send_command(AX210_WAIT_RLC_CONFIG, AX210_DATA_PATH_GROUP, AX210_RLC_CONFIG, 2, rlc, sizeof(rlc));
+    send_command(wait, AX210_DATA_PATH_GROUP, AX210_RLC_CONFIG, 2, rlc, sizeof(rlc));
 }
 
 // MAC_CONTEXT v5 has four access categories followed by the multicast slot.
@@ -1967,7 +1992,7 @@ static void configure_tx_queue(bool data)
 
 static void join_failed(const char *reason)
 {
-    if (s_wpa2_live && !negotiating_qos() && !link.live_lease_reported && link.phy_channel > AX210_CHANNEL_2G_COUNT &&
+    if (s_wpa2_live && !qos_setup_step() && !link.live_lease_reported && link.phy_channel > AX210_CHANNEL_2G_COUNT &&
         s_high_join_failures < AX210_HIGH_JOIN_LIMIT) {
         ++s_high_join_failures;
         if (s_step == AX210_WAIT_AUTH && link.auth_round >= AX210_AUTH_ROUND_LIMIT)
@@ -2533,7 +2558,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
         s_step != AX210_WAIT_PHY_CONTEXT && s_step != AX210_WAIT_RLC_CONFIG &&
         s_step != AX210_WAIT_MAC_CONTEXT && s_step != AX210_WAIT_BINDING &&
         s_step != AX210_WAIT_AP_PEER && s_step != AX210_WAIT_MGMT_QUEUE &&
-        s_step != AX210_WAIT_ASSOC_PHY && s_step != AX210_WAIT_DATA_QUEUE &&
+        s_step != AX210_WAIT_ASSOC_PHY && s_step != AX210_WAIT_ASSOC_RLC && s_step != AX210_WAIT_DATA_QUEUE &&
         s_step != AX210_WAIT_MCC_REFRESH && s_step != AX210_WAIT_STATISTICS && s_step != AX210_WAIT_SESSION_ACK &&
         s_step != AX210_WAIT_ASSOC_PEER && s_step != AX210_WAIT_ASSOC_MAC && s_step != AX210_WAIT_TLC_CONFIG &&
         s_step != AX210_WAIT_GROUP_REMOVE && s_step != AX210_WAIT_DEVICE_POWER && s_step != AX210_WAIT_MAC_POWER && s_step != AX210_WAIT_PAIRWISE_KEY && s_step != AX210_WAIT_GROUP_KEY)
@@ -2616,10 +2641,12 @@ static void handle_command_reply(const ax210_notification_t *packet)
         else
             begin_stop("scan-configured", "SCAN_CFG reply received. PCI bus mastering disabled");
     } else if (s_step == AX210_WAIT_ASSOC_PHY) {
+        configure_station_rx(AX210_WAIT_ASSOC_RLC);
+    } else if (s_step == AX210_WAIT_ASSOC_RLC) {
         configure_ap_peer(true);
     } else if (s_step == AX210_WAIT_PHY_CONTEXT) {
         link.phy_ack = true;
-        configure_station_rx();
+        configure_station_rx(AX210_WAIT_RLC_CONFIG);
     } else if (s_step == AX210_WAIT_RLC_CONFIG) {
         link.rlc_ack = true;
         if (s_assoc_bind)
@@ -3118,6 +3145,7 @@ static const char *timeout_reason(void)
     case AX210_WAIT_ASSOC_PHY:
     case AX210_WAIT_PHY_CONTEXT:
         return "timed out waiting for PHY_CONTEXT reply";
+    case AX210_WAIT_ASSOC_RLC:
     case AX210_WAIT_RLC_CONFIG:
         return "timed out waiting for RLC_CONFIG reply";
     case AX210_WAIT_MAC_CONTEXT:
@@ -3298,15 +3326,27 @@ static void service_firmware(void)
     link.last_int |= cause;
     link.last_fh |= fh;
     if ((cause & (AX210_INT_FW_ERROR | AX210_INT_HW_ERROR)) != 0 || (fh & fh_error) != 0) {
+        const char *setup = qos_setup_step();
+        memset(&s_fault, 0, sizeof(s_fault));
+        uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
+        s_fault.generation = s_station.generation;
+        spinlock_release_irqrestore(&s_station.lock, flags);
+        s_fault.association_step = setup ? setup : s_step == AX210_AUTHORIZED ? "authorized" : "initialization";
+        s_fault.group = link.expected_group;
+        s_fault.opcode = link.expected_opcode;
+        s_fault.index = (uint8_t)(link.next_command - 1);
+        s_fault.channel = link.phy_channel;
+        s_fault.width = link.phy_channel ? 20u << link.phy.width : 0;
         s_fault.hw = cause;
         s_fault.fh = fh;
         s_fault.tx_next = live_cursor();
         s_fault.tx_length = link.live_tx_pending ?
             link.live_tx[(live_cursor() - link.live_tx_pending) % AX210_LIVE_TX_WINDOW].length : 0;
-        s_fault.capture = s_step == AX210_AUTHORIZED && s_wpa2_live &&
+        s_fault.capture = (s_step == AX210_AUTHORIZED || (setup && (kDebugLevel & DEBUG_NET))) && s_wpa2_live &&
                           cause != UINT32_MAX && fh != UINT32_MAX &&
                           (cause & AX210_INT_FW_ERROR) != 0;
-        const char *reason = s_step != AX210_AUTHORIZED ? "device fault during firmware initialization" :
+        const char *reason = setup ? "device fault during Wi-Fi association setup" :
+                             s_step != AX210_AUTHORIZED ? "device fault during firmware initialization" :
                              cause == UINT32_MAX || fh == UINT32_MAX ? "AX210 register access lost on the Wi-Fi link" :
                              (cause & AX210_INT_FW_ERROR) != 0 ? "AX210 firmware fault on the authorized Wi-Fi link" :
                              "AX210 hardware or DMA fault on the authorized Wi-Fi link";
@@ -3730,7 +3770,6 @@ static void restart_link(void)
     memset(&link, 0, sizeof(link));
     link.scan_status = UINT8_MAX;
     link.pnvm_status = UINT32_MAX;
-    memset(&s_fault, 0, sizeof(s_fault));
     __atomic_store_n(&s_irq_hw, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&s_irq_fh, 0, __ATOMIC_RELEASE);
     if (s_reconnect_delay < 32)
@@ -3869,6 +3908,7 @@ void ax210_service(void)
     case AX210_WAIT_SCAN_COMPLETE:
     case AX210_WAIT_ASSOC_PHY:
     case AX210_WAIT_PHY_CONTEXT:
+    case AX210_WAIT_ASSOC_RLC:
     case AX210_WAIT_RLC_CONFIG:
     case AX210_WAIT_MAC_CONTEXT:
     case AX210_WAIT_BINDING:

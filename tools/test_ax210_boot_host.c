@@ -47,7 +47,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool wide_join, retry_qos, tx_burst, radio_irq, radio_backstop;
+static bool wide_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
 static bool indoor_denied, country_refresh, passive_client, no_20mhz, late_country;
@@ -378,6 +378,16 @@ static void check_command(ax210_boot_dma_t *dma, uint8_t index, uint8_t group,
     assert(packet->group == group && packet->opcode == opcode);
     assert(packet->length == length && packet->version == 0);
     assert(memcmp(packet->payload, data, length) == 0);
+    assert(registers[0x460 / 4] == (uint32_t)index + 1);
+}
+
+static void check_rlc_command(ax210_boot_dma_t *dma, uint8_t index)
+{
+    const ax210_command_packet_t *rlc = &dma->command_payloads[index];
+    const uint32_t rlc_payload[] = { 0, 0x1406, 0, 0, 0, 0, 0, 0 };
+    assert(rlc->group == 5 && rlc->opcode == 8 && rlc->version == 2 && rlc->index == index);
+    assert(rlc->length == sizeof(rlc_payload) && dma->command_ring[index].length == 40);
+    assert(memcmp(rlc->payload, rlc_payload, sizeof(rlc_payload)) == 0);
     assert(registers[0x460 / 4] == (uint32_t)index + 1);
 }
 
@@ -935,6 +945,12 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
 
     assert(strstr(ax210_probe_report(), station_channel == 1 ? "band: 2.4 GHz\n" : "band: 5 GHz\n"));
     const char *profile_report = ax210_probe_report();
+    if (setup_fault && radio_session == 2) {
+        assert(strstr(profile_report, "generation: 2\n"));
+        assert(strstr(profile_report, "fault_context: generation=1 stage=peer-update last_command=01:18"));
+        assert(strstr(profile_report, "channel=44 width_mhz=80"));
+        assert(strstr(profile_report, "fault_fw: lmac=0x00000051/81"));
+    }
     assert(strstr(profile_report, "ap_advertised:") && (strstr(profile_report, "ap_rates:") != NULL) == !quiet_profile);
     assert((strstr(profile_report, "wide_profile_5g:") != NULL) == !quiet_profile);
     if (quiet_profile)
@@ -1500,12 +1516,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     post_packet(dma, 0, 8, 0, index++, 0);
     advance(10000);
 
-    const ax210_command_packet_t *rlc = &dma->command_payloads[index];
-    const uint32_t rlc_payload[] = { 0, 0x1406, 0, 0, 0, 0, 0, 0 };
-    assert(rlc->group == 5 && rlc->opcode == 8 && rlc->version == 2 && rlc->index == index);
-    assert(rlc->length == sizeof(rlc_payload) && dma->command_ring[index].length == 40);
-    assert(memcmp(rlc->payload, rlc_payload, sizeof(rlc_payload)) == 0);
-    assert(registers[0x460 / 4] == (uint32_t)index + 1);
+    check_rlc_command(dma, index);
     if (strcmp(scenario, "assoc-prepare-timeout") == 0) {
         advance(1000000);
         return;
@@ -1843,6 +1854,10 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         post_packet(dma, 0, 8, 0, update_index++, 0);
         ++station_wakes;
         advance(1);
+        check_rlc_command(dma, update_index);
+        post_packet(dma, 5, 8, 0, update_index++, 0);
+        ++station_wakes;
+        advance(1);
         peer[2] = peer[3] = 0xff;
         peer[17] = 2;
         put32(peer + 20, 2u << 26);
@@ -1850,6 +1865,15 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     memset(peer + 8, 0, 6);
     peer[0] = 1;
     check_command(dma, update_index, 1, 0x18, peer, sizeof(peer));
+    if (setup_fault && radio_session == 1) {
+        post_msix(1, 1u << 25);
+        ++station_wakes;
+        advance(1);
+        registers[0x41c / 4] = 0x51;
+        advance(2);
+        assert(registers[0x40c / 4] == 0x804000 + 24);
+        return;
+    }
     status = post_packet(dma, 1, 0x18, 0, update_index++, 4);
     put32(status, 1);
     advance(10000);
@@ -2174,7 +2198,7 @@ static void run_firmware(const char *scenario)
                 expected_wakes += 5;
         }
         if (retry_qos && radio_session == 1)
-            expected_wakes += station_wakes + 1; // Early EAPOL RX, then duplicate queue failure.
+            expected_wakes += station_wakes + 1 - (setup_fault ? 3 : 0); // Peer fault precedes the DTIM and MAC update.
         else if (auth_rounds_exhausted)
             expected_wakes += station_wakes;
         else if (wpa2_keys)
@@ -2232,7 +2256,9 @@ static void run_firmware(const char *scenario)
         assert(strstr(report, "station_assoc: sent=0") != NULL);
     } else if (wpa2_live) {
         if (retry_qos && radio_session == 1) {
-            assert(strstr(report, "phase: reconnecting") && strstr(report, "invalid or shared QoS transmit queue"));
+            assert(strstr(report, "phase: reconnecting"));
+            assert(strstr(report, setup_fault ? "device fault during Wi-Fi association setup" :
+                                         "invalid or shared QoS transmit queue"));
         } else if (radio_irq || radio_backstop) {
             assert(strstr(report, "radio switch disabled on the connected station"));
         } else if (strcmp(scenario, "wifi-dhcp-fault") == 0) {
@@ -2429,6 +2455,8 @@ int main(int argc, char **argv)
     radio_backstop = strcmp(argv[1], "wifi-dhcp-rfkill-backstop") == 0;
     wide_join = strcmp(argv[1], "wifi-dhcp-passive-client-vht") == 0;
     retry_qos = strcmp(argv[1], "wifi-dhcp-passive-client-vht-retry") == 0;
+    setup_fault = strcmp(argv[1], "wifi-dhcp-passive-client-vht-fault") == 0;
+    retry_qos |= setup_fault;
     wide_join |= retry_qos;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;
