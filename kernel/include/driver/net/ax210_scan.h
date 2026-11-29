@@ -19,13 +19,13 @@ typedef struct {
     int16_t signal_dbm;
     uint16_t legacy_rates, basic_rates, beacon_interval, capabilities;
     bool privacy, rsn, rsn_valid, wpa2_psk_ccmp, pmf_capable, pmf_required;
-    bool unsupported_basic_rate;
+    bool unsupported_basic_rate, channel_switch;
 } ax210_beacon_t;
 
 // One AP discovery pass, using the command page following the boot DMA area.
 bool ax210_gen3_passive_scan(ax210_boot_dma_t *dma, uint64_t control_phys,
-                             uint8_t index, uint16_t channels, uint32_t uid);
-bool ax210_decode_beacon(ax210_fw_span_t payload, uint16_t channels, ax210_beacon_t *beacon);
+                             uint8_t index, uint32_t channels, uint32_t uid);
+bool ax210_decode_beacon(ax210_fw_span_t payload, uint32_t channels, ax210_beacon_t *beacon);
 bool ax210_decode_auth_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                              const uint8_t station[6], uint16_t *status);
 bool ax210_is_auth_mpdu(ax210_fw_span_t payload);

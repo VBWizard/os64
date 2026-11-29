@@ -89,6 +89,7 @@ ax210_fw_result_t ax210_fw_parse(const void *data, size_t length, ax210_fw_image
                 return AX210_FW_BAD_LAYOUT;
             if (read_le32(value) == 1) {
                 image->fragmented_pnvm = (read_le32(value + 4) & 1u) != 0;
+                image->concurrent_dual_band = (read_le32(value + 4) & (1u << (40 - 32))) != 0;
                 image->ultra_high_band = (read_le32(value + 4) & (1u << (48 - 32))) != 0;
             }
             if (read_le32(value) == 2)

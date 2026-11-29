@@ -130,6 +130,51 @@ static uint16_t channels_2g(const uint8_t *profile, uint32_t channels, uint32_t 
     return mask;
 }
 
+// Both UHB profiles include DFS channels between 48 and 149 and reuse
+// channel numbers for 6 GHz after the 5 GHz entries.
+static const struct { uint8_t number, profile_index; } high_band[] = {
+    {36, 14}, {40, 15}, {44, 16}, {48, 17},
+    {149, 42}, {153, 43}, {157, 44}, {161, 45}, {165, 46}
+};
+_Static_assert(sizeof(high_band) / sizeof(high_band[0]) + AX210_CHANNEL_2G_COUNT == AX210_CHANNEL_COUNT,
+               "channel bitmap slots");
+
+uint8_t ax210_channel_number(unsigned slot)
+{
+    if (slot < AX210_CHANNEL_2G_COUNT)
+        return slot + 1;
+    return slot < AX210_CHANNEL_COUNT ? high_band[slot - AX210_CHANNEL_2G_COUNT].number : 0;
+}
+
+uint32_t ax210_channel_bit(uint8_t channel)
+{
+    if (channel && channel <= AX210_CHANNEL_2G_COUNT)
+        return 1u << (channel - 1);
+    for (unsigned i = 0; i < sizeof(high_band) / sizeof(high_band[0]); ++i)
+        if (high_band[i].number == channel)
+            return 1u << (AX210_CHANNEL_2G_COUNT + i);
+    return 0;
+}
+
+static void channels_5g(const uint8_t *profile, unsigned length, uint32_t *scan,
+                        uint32_t *tx, uint32_t *indoor)
+{
+    for (unsigned i = 0; i < sizeof(high_band) / sizeof(high_band[0]); ++i) {
+        unsigned ix = high_band[i].profile_index;
+        if (ix >= length)
+            break;
+        uint32_t flags = read32(profile + 4 * ix);
+        if (!(flags & AX210_CHANNEL_VALID) || (flags & AX210_CHANNEL_RADAR))
+            continue;
+        uint32_t bit = 1u << (AX210_CHANNEL_2G_COUNT + i);
+        *scan |= bit;
+        if (flags & AX210_CHANNEL_INDOOR)
+            *indoor |= bit;
+        if ((flags & AX210_TX_20_FLAGS) == AX210_TX_20_FLAGS)
+            *tx |= bit;
+    }
+}
+
 bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t *info)
 {
     // NVM_GET_INFO v4 has 110 fixed channel entries following the header.
@@ -150,6 +195,8 @@ bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t 
         .active_2g = channels_2g(p + 28, channels, AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE, 0),
         .tx_20_2g = channels_2g(p + 28, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
     };
+    if (info->sku_flags & (1u << 1))
+        channels_5g(p + 28, channels, &info->scan_5g, &info->tx_5g, &info->indoor_5g);
     return true;
 }
 
@@ -169,5 +216,6 @@ bool ax210_decode_mcc(const ax210_notification_t *packet, ax210_mcc_info_t *info
         .active_2g = channels_2g(p + header, channels, AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE, 0),
         .tx_20_2g = channels_2g(p + header, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
     };
+    channels_5g(p + header, channels, &info->scan_5g, &info->tx_5g, &info->indoor_5g);
     return true;
 }

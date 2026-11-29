@@ -116,6 +116,7 @@
 #define AX210_FIRST_RX       8u
 #define AX210_RX_BUDGET      16u
 #define AX210_TARGET_SCAN_LIMIT 3u
+#define AX210_HIGH_JOIN_LIMIT 2u
 #define AX210_IMAGE_LIMIT   (8u * 1024u * 1024u)
 #define AX210_MGMT_TFD_COUNT 256u
 #define AX210_MGMT_BC_BYTES  (1024u * sizeof(uint16_t))
@@ -243,6 +244,7 @@ typedef enum {
 char kWifiMode[AX210_MODE_SIZE];
 char kWifiSSID[AX210_SSID_MAX + 2];
 char kWifiCountry[4];
+bool kWifiIndoor;
 static ax210_fw_image_t s_firmware;
 static const pci_device_t *s_board;
 static volatile uint32_t *s_mmio;
@@ -255,6 +257,7 @@ static ax210_step_t s_step;
 static ax210_dma_gate_t s_dma_gate;
 static bool s_shutdown, s_recover_link;
 static unsigned s_reconnect_delay;
+static unsigned s_high_join_failures;
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -377,7 +380,9 @@ static struct {
     uint8_t mac[6];
     ax210_nvm_info_t nvm;
     ax210_mcc_info_t mcc;
-    uint16_t scan_channels_2g;
+    uint32_t scan_channels;
+    bool retry_band;
+    const char *band_reason;
 } link = { .scan_status = UINT8_MAX, .pnvm_status = UINT32_MAX };
 static const char *s_stop_phase, *s_stop_reason;
 
@@ -477,7 +482,10 @@ static unsigned station_tx_channels(void)
 {
     if (link.country == 0 || (link.mcc.mcc != AX210_MCC_WORLD && link.mcc.mcc != link.country))
         return 0;
-    return link.nvm.tx_20_2g & link.mcc.tx_20_2g & AX210_US_CA_2G_MASK;
+    uint32_t high = s_wpa2_live ? link.nvm.tx_5g & link.mcc.tx_5g : 0;
+    if (!kWifiIndoor)
+        high &= ~(link.nvm.indoor_5g | link.mcc.indoor_5g);
+    return high | (link.nvm.tx_20_2g & link.mcc.tx_20_2g & AX210_US_CA_2G_MASK);
 }
 
 static void write_report(char *report, size_t capacity, const char *phase, const char *reason)
@@ -505,6 +513,7 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              "last_rx: group=0x%02x opcode=0x%02x queue=0x%02x index=%u\n"
              "nvm: version=0x%04x sku=0x%08x channels=%u valid=%u lar=%u tx=0x%x rx=0x%x\n"
              "scan_config: ack=%u mcc=0x%04x status=%u nvm_2g=0x%04x mcc_2g=0x%04x eligible_2g=0x%04x\n"
+             "band: %s\nband_selection: %s\nscan_5g: 0x%03x tx_20_5g: 0x%03x\n"
              "firmware_active_2g: 0x%04x\n"
              "scan: status=%u bss=%u dropped=%u mpdus=%u beacons=%u\n"
              "scan_attempts: %u\n"
@@ -543,7 +552,10 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              link.nvm.version, link.nvm.sku_flags, link.nvm.channels, link.nvm.valid_channels, link.nvm.lar_enabled,
              link.nvm.tx_chains, link.nvm.rx_chains,
              (unsigned)link.scan_config_ack, link.mcc.mcc, link.mcc.status,
-             link.nvm.channels_2g, link.mcc.channels_2g, link.scan_channels_2g,
+             link.nvm.channels_2g, link.mcc.channels_2g, link.scan_channels & AX210_LOW_BAND_MASK,
+             !link.phy_channel ? "none" : link.phy_channel <= AX210_CHANNEL_2G_COUNT ? "2.4 GHz" : "5 GHz",
+             link.band_reason ? link.band_reason : "pending", link.scan_channels >> AX210_CHANNEL_2G_COUNT,
+             station_tx_channels() >> AX210_CHANNEL_2G_COUNT,
              link.nvm.active_2g & link.mcc.active_2g,
              link.scan_status, link.scan_count, link.scan_dropped, link.scan_mpdus, link.scan_beacons,
              link.scan_attempts,
@@ -552,7 +564,7 @@ static void write_report(char *report, size_t capacity, const char *phase, const
              (unsigned)link.peer_ack, link.mgmt_queue,
              link.queue_reply_bytes, link.queue_reply_id, link.queue_reply_flags,
              link.queue_reply_write, link.queue_reply_reserved,
-             link.country, station_tx_channels(),
+             link.country, station_tx_channels() & AX210_LOW_BAND_MASK,
              (unsigned)link.session_started, (unsigned)link.auth_posted, (unsigned)link.tx_seen,
              link.tx_status, (unsigned)link.auth_seen, link.auth_status,
              link.mcc_notice, link.mcc_notice_source, (unsigned)link.mcc_refreshed,
@@ -585,6 +597,8 @@ static void write_report(char *report, size_t capacity, const char *phase, const
 
 static const char *beacon_incompatibility(const ax210_beacon_t *bss)
 {
+    if (bss->channel_switch)
+        return "channel-switch";
     if (bss->ssid_length == 0)
         return "hidden-ssid";
     if (bss->legacy_rates == 0 || bss->basic_rates == 0 || bss->unsupported_basic_rate)
@@ -847,7 +861,7 @@ static void finish(const char *phase, const char *reason)
             s_station.outcome = OS64_WIFI_KEYS_VERIFIED;
         else if (strcmp(phase, "station-wpa2-exchanged") == 0)
             s_station.outcome = OS64_WIFI_EXCHANGED;
-        else if (s_recover_link && strcmp(phase, "failed") == 0 &&
+        else if ((s_recover_link || link.retry_band) && strcmp(phase, "failed") == 0 &&
                  s_station.owner && !__atomic_load_n(&s_shutdown, __ATOMIC_ACQUIRE) &&
                  s_dma == NULL)
             enter_step(AX210_RECONNECT_DELAY, (uint64_t)s_reconnect_delay * 1000000);
@@ -869,7 +883,7 @@ static void finish(const char *phase, const char *reason)
                link.mac[0], link.mac[1], link.mac[2], link.mac[3], link.mac[4], link.mac[5]);
     } else if (strcmp(phase, "scan-configured") == 0) {
         printf("ax210: passive scan setup acknowledged, 2.4 GHz channel mask 0x%04x\n",
-               link.scan_channels_2g);
+               link.scan_channels);
     } else if (strcmp(phase, "scan-complete") == 0) {
         printf("ax210: passive 2.4 GHz scan complete, %u BSS%s\n",
                link.scan_count, link.scan_count == 1 ? "" : "s");
@@ -1358,8 +1372,7 @@ static void request_channel_profile(void)
     // Ask for the current profile. ZZ requests the firmware's NVM default
     // when it has no current country; this phase leaves frame transmission off.
     if (s_assoc_auth) {
-        // The host applies the local 1–11 restriction to the firmware's
-        // own active 20 MHz profile for this US/Canada diagnostic.
+        // Intersect the installation country with the firmware channel profile.
         if (strcmp(kWifiCountry, "US") != 0 && strcmp(kWifiCountry, "CA") != 0) {
             begin_stop("failed", "station transmit mode requires WIFICOUNTRY=US or CA matching the installation");
             return;
@@ -1379,9 +1392,11 @@ static void configure_scan(const ax210_notification_t *packet)
         begin_stop("failed", "firmware channel profile conflicts with the configured country");
         return;
     }
-    link.scan_channels_2g = link.nvm.channels_2g & link.mcc.channels_2g;
-    if (link.scan_channels_2g == 0) {
-        begin_stop("failed", "firmware supplied no eligible 2.4 GHz channels");
+    link.scan_channels = link.nvm.channels_2g & link.mcc.channels_2g;
+    if (s_wpa2_live)
+        link.scan_channels |= link.nvm.scan_5g & link.mcc.scan_5g;
+    if (link.scan_channels == 0) {
+        begin_stop("failed", "firmware supplied no eligible scan channels");
         return;
     }
     if (link.nvm.tx_chains == 0 || link.nvm.rx_chains == 0 ||
@@ -1392,8 +1407,8 @@ static void configure_scan(const ax210_notification_t *packet)
     // Reduced SCAN_CFG v5 has four control/reserved bytes followed by TX
     // and RX antenna masks. Firmware no longer uses a broadcast station ID.
     const uint32_t config[] = { 0, link.nvm.tx_chains, link.nvm.rx_chains };
-    printd(DEBUG_BOOT, "ax210: MCC_UPDATE 0x%04x status=%u 2.4 GHz intersection=0x%04x\n",
-           link.mcc.mcc, link.mcc.status, link.scan_channels_2g);
+    printd(DEBUG_BOOT, "ax210: MCC_UPDATE 0x%04x status=%u scan mask=0x%x\n",
+           link.mcc.mcc, link.mcc.status, link.scan_channels);
     send_command(AX210_WAIT_SCAN_CONFIG, AX210_LONG_GROUP, AX210_SCAN_CFG, 0, config, sizeof(config));
 }
 
@@ -1424,13 +1439,12 @@ static void start_passive_scan(void)
     link.scan_uid = link.scan_attempts;
     link.scan_complete = false;
     link.scan_status = UINT8_MAX;
-    if (!ax210_gen3_passive_scan(s_dma, s_control_phys, link.next_command, link.scan_channels_2g, link.scan_uid)) {
+    if (!ax210_gen3_passive_scan(s_dma, s_control_phys, link.next_command, link.scan_channels, link.scan_uid)) {
         begin_stop("failed", "invalid passive scan channels");
         return;
     }
 
-    // The receive window is one-shot. It reserves the last group of eight
-    // entries and is shared by the initial scan and its retries.
+    // Seed the RX window once. Dual-band scans recycle it across passes.
     if (link.scan_attempts++ == 0)
         offer_rx(AX210_RX_COUNT - AX210_FIRST_RX);
     link.expected_group = AX210_LONG_GROUP;
@@ -1438,6 +1452,12 @@ static void start_passive_scan(void)
     __atomic_thread_fence(__ATOMIC_RELEASE);
     csr_write(AX210_CMD_DOORBELL, ++link.next_command);
     enter_step(AX210_WAIT_SCAN_ACK, 1000000);
+}
+
+static bool matches_ssid(const ax210_beacon_t *bss)
+{
+    return bss->ssid_length == strlen(kWifiSSID) &&
+           memcmp(bss->ssid, kWifiSSID, bss->ssid_length) == 0;
 }
 
 static void prepare_station_phy(void)
@@ -1448,19 +1468,19 @@ static void prepare_station_phy(void)
         begin_stop("failed", "unsupported station PHY or RLC API");
         return;
     }
-    uint16_t channels = 0;
-    const size_t target_length = strlen(kWifiSSID);
+    uint32_t channels = 0;
+    link.target = NULL;
     bool target_seen = false;
     const unsigned active = s_assoc_auth ? station_tx_channels() : link.nvm.active_2g & link.mcc.active_2g;
     if (s_assoc_auth && active == 0) {
-        begin_stop("failed", "no eligible 2.4 GHz 20 MHz transmit channels");
+        begin_stop("failed", "no eligible 20 MHz transmit channels");
         return;
     }
     for (unsigned i = 0; i < link.scan_count; ++i) {
         const ax210_beacon_t *bss = &link.scan_results[i];
-        unsigned channel = 1u << (bss->channel - 1);
+        unsigned channel = ax210_channel_bit(bss->channel);
         if (s_assoc_bind) {
-            if (bss->ssid_length != target_length || memcmp(bss->ssid, kWifiSSID, target_length) != 0)
+            if (!matches_ssid(bss))
                 continue;
             target_seen = true;
             if (bss->beacon_interval == 0)
@@ -1469,15 +1489,23 @@ static void prepare_station_phy(void)
         if ((channel & active) == 0 || beacon_incompatibility(bss) != NULL)
             continue;
         channels |= channel;
-        if (link.target == NULL || bss->signal_dbm > link.target->signal_dbm)
+        bool high = bss->channel > AX210_CHANNEL_2G_COUNT;
+        if (high && s_high_join_failures >= AX210_HIGH_JOIN_LIMIT)
+            continue;
+        bool selected_high = link.target && link.target->channel > AX210_CHANNEL_2G_COUNT;
+        if (!link.target || (high && !selected_high) ||
+            (high == selected_high && bss->signal_dbm > link.target->signal_dbm))
             link.target = bss;
     }
     if (link.target == NULL) {
-        if (s_assoc_bind && !target_seen) {
+        if (s_assoc_bind && (!target_seen || s_high_join_failures >= AX210_HIGH_JOIN_LIMIT)) {
             if (link.scan_attempts < AX210_TARGET_SCAN_LIMIT)
                 start_passive_scan();
-            else
-                begin_stop("failed", "configured SSID was absent from three passive scans");
+            else {
+                s_high_join_failures = 0;
+                begin_stop("failed", target_seen ? "5 GHz join budget exhausted and no eligible fallback" :
+                           "configured SSID was absent from three passive scans");
+            }
         } else {
             begin_stop("failed", s_assoc_bind ? "configured SSID has no compatible beacon on an eligible channel" :
                        "no compatible AP on a firmware-active channel");
@@ -1488,10 +1516,21 @@ static void prepare_station_phy(void)
         begin_stop("failed", "compatible APs span multiple firmware-active channels");
         return;
     }
+    bool high = link.target->channel > AX210_CHANNEL_2G_COUNT;
+    bool high_allowed = (active & ~AX210_LOW_BAND_MASK) != 0;
+    if (!high && high_allowed && s_high_join_failures < AX210_HIGH_JOIN_LIMIT &&
+        link.scan_attempts < AX210_TARGET_SCAN_LIMIT) {
+        start_passive_scan();
+        return;
+    }
     link.phy_channel = link.target->channel;
-    // Context ID and color zero, ADD, channel, 2.4 GHz at 20 MHz,
-    // LMAC zero, and reserved words. No MAC is bound to this context.
-    const uint32_t phy[] = { 0, 1, link.phy_channel, 1, 0, 0, 0, 0 };
+    link.band_reason = high ? "preferred 5 GHz" :
+                       s_high_join_failures >= AX210_HIGH_JOIN_LIMIT ? "5 GHz join retries exhausted" :
+                       high_allowed ? "no eligible 5 GHz AP after scanning" : "2.4 GHz eligible";
+
+    // PHY_CONTEXT v4 puts the channel number and the band in separate words.
+    unsigned lmac = high && s_firmware.concurrent_dual_band;
+    const uint32_t phy[] = { 0, 1, link.phy_channel, high ? 0u : 1u, lmac, 0, 0, 0 };
     send_command(AX210_WAIT_PHY_CONTEXT, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
 }
 
@@ -1531,19 +1570,21 @@ static void configure_station_mac(const ax210_beacon_t *timing)
     unsigned cck = link.target->basic_rates & 0x0fu;
     unsigned ofdm = link.target->basic_rates >> 4;
     // Include mandatory response rates below the lowest basic rate of
-    // each modulation. With no CCK basic rate, the ERP defaults apply.
-    cck |= cck == 0 ? 0x0fu : (cck & -cck) - 1u;
+    // each modulation. CCK response rates apply to the 2.4 GHz PHY.
+    if (link.phy_channel <= AX210_CHANNEL_2G_COUNT)
+        cck |= cck == 0 ? 0x0fu : (cck & -cck) - 1u;
     unsigned lowest_ofdm = ofdm & -ofdm;
     ofdm |= 1u;
     if (lowest_ofdm == 0 || lowest_ofdm > (1u << 2))
         ofdm |= 1u << 2;
     if (lowest_ofdm == 0 || lowest_ofdm > (1u << 4))
         ofdm |= 1u << 4;
+    bool short_slot = link.phy_channel > AX210_CHANNEL_2G_COUNT || (link.target->capabilities & (1u << 10));
     ax210_station_mac_t mac = {
         .action = timing ? 2 : 1, .type = 5, // MODIFY or ADD, managed station.
         .cck_rates = cck, .ofdm_rates = ofdm,
         .short_preamble = link.target->capabilities & (1u << 5),
-        .short_slot = (link.target->capabilities & (1u << 10)) != 0 ? 1u << 4 : 0,
+        .short_slot = short_slot ? 1u << 4 : 0,
         .filters = (1u << 2) | (1u << 6), // Group frames and beacons.
         .beacon_interval = link.target->beacon_interval,
         .dtim_interval = link.target->beacon_interval * (uint32_t)link.target->dtim_period,
@@ -1573,13 +1614,14 @@ static void configure_station_mac(const ax210_beacon_t *timing)
 
 static void bind_station_mac(void)
 {
-    // Binding zero, ADD, MAC zero, two unused MAC slots, PHY zero, LMAC zero.
-    const uint32_t binding[] = { 0, 1, 0, UINT32_MAX, UINT32_MAX, 0, 0 };
+    // Bind the station to the same LMAC as its PHY.
+    unsigned lmac = link.phy_channel > AX210_CHANNEL_2G_COUNT && s_firmware.concurrent_dual_band;
+    const uint32_t binding[] = { 0, 1, 0, UINT32_MAX, UINT32_MAX, 0, lmac };
     send_command(AX210_WAIT_BINDING, AX210_LONG_GROUP, AX210_BINDING_CONTEXT, 0, binding, sizeof(binding));
 }
 
 // ADD_STA uses the same 48-byte layout for this firmware's legacy station
-// mode. The zero MAC context reference also selects LMAC zero.
+// mode. The peer belongs to the bound station MAC context.
 typedef struct {
     uint8_t action, awake_acs;
     uint16_t tid_disable_tx;
@@ -1648,6 +1690,20 @@ static void configure_mgmt_queue(void)
     };
     _Static_assert(sizeof(queue) == 36, "SCD_QUEUE_CONFIG v3 size");
     send_command(AX210_WAIT_MGMT_QUEUE, AX210_DATA_PATH_GROUP, AX210_SCD_QUEUE_CONFIG, 0, &queue, sizeof(queue));
+}
+
+static void join_failed(const char *reason)
+{
+    if (s_wpa2_live && !link.live_lease_reported && link.phy_channel > AX210_CHANNEL_2G_COUNT &&
+        s_high_join_failures < AX210_HIGH_JOIN_LIMIT) {
+        ++s_high_join_failures;
+        if (s_step == AX210_WAIT_AUTH && link.auth_round >= AX210_AUTH_ROUND_LIMIT)
+            s_high_join_failures = AX210_HIGH_JOIN_LIMIT;
+        link.retry_band = true;
+        if (!s_reconnect_delay)
+            s_reconnect_delay = 2;
+    }
+    begin_stop("failed", reason);
 }
 
 static void start_auth_preparation(void)
@@ -1783,7 +1839,7 @@ static void count_auth_rx(const ax210_notification_t *packet)
         return;
 
     ax210_beacon_t beacon;
-    if (ax210_decode_beacon(packet->payload, 1u << (link.phy_channel - 1), &beacon) &&
+    if (ax210_decode_beacon(packet->payload, ax210_channel_bit(link.phy_channel), &beacon) &&
         memcmp(beacon.bssid, link.target->bssid, 6) == 0) {
         ++link.auth_peer_beacons;
     } else if (ax210_decode_departure(packet->payload, link.target, link.mac, &link.auth_departure_reason)) {
@@ -1820,7 +1876,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
     if (s_step == AX210_WAIT_ASSOC_BEACON && rx_mpdu) {
         ax210_beacon_t beacon;
         if (!packet->failed &&
-            ax210_decode_beacon(packet->payload, 1u << (link.phy_channel - 1), &beacon) &&
+            ax210_decode_beacon(packet->payload, ax210_channel_bit(link.phy_channel), &beacon) &&
             memcmp(beacon.bssid, link.target->bssid, 6) == 0 && beacon.beacon_interval != 0 &&
             beacon.dtim_period != 0 && beacon.dtim_count < beacon.dtim_period) {
             link.assoc_beacon_seen = true;
@@ -1881,7 +1937,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         } else if ((p[36] | (uint16_t)p[37] << 8) == link.mgmt_queue &&
                    p[44] == link.mgmt_next && p[45] == 0) {
             if (p[40] != 1 && p[40] != 2) {
-                begin_stop("failed", "firmware failed to transmit WPA2 EAPOL");
+                join_failed("firmware failed to transmit WPA2 EAPOL");
             } else if (link.eapol_tx_kind == 0x030a) {
                 ++link.eapol_m4_acked;
                 if (s_wpa2_keys) {
@@ -1917,7 +1973,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
                 link.tx_status = p[40];
             }
             if (p[40] != 1 && p[40] != 2)
-                begin_stop("failed", associate ? "firmware failed to transmit the association request" :
+                join_failed(associate ? "firmware failed to transmit the association request" :
                            "firmware failed to transmit the authentication request");
             else
                 finish_station_exchange();
@@ -1939,7 +1995,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
             if (ax210_decode_assoc_reply(packet->payload, link.target, link.mac, &link.assoc_status, &link.assoc_aid)) {
                 link.assoc_seen = true;
                 if (link.assoc_status != 0)
-                    begin_stop("failed", "AP rejected association");
+                    join_failed("AP rejected association");
                 else if (link.assoc_aid == 0 || link.assoc_aid > 2007)
                     begin_stop("failed", "AP returned an invalid association ID");
                 else
@@ -1948,7 +2004,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         } else if (ax210_decode_auth_reply(packet->payload, link.target, link.mac, &link.auth_status)) {
             link.auth_seen = true;
             if (link.auth_status != 0)
-                begin_stop("failed", "AP rejected open-system authentication");
+                join_failed("AP rejected open-system authentication");
             else
                 finish_station_exchange();
         } else if (auth_mpdu) {
@@ -1977,18 +2033,19 @@ static void record_country_notice(const ax210_notification_t *packet)
     link.mcc_refreshed = false;
     if (mcc != AX210_MCC_WORLD && mcc != link.country) {
         begin_stop("failed", "firmware country notification conflicts with the configured country");
-    } else if (already_notified || s_step == AX210_WAIT_STATISTICS || s_step == AX210_WAIT_SESSION_ACK ||
-               s_step == AX210_WAIT_SESSION_START || s_step == AX210_WAIT_AUTH ||
-               s_step == AX210_WAIT_ASSOC || s_step == AX210_WAIT_ASSOC_BEACON ||
-               s_step == AX210_WAIT_ASSOC_PEER || s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_EAPOL ||
-               s_step == AX210_WAIT_PAIRWISE_KEY || s_step == AX210_WAIT_GROUP_KEY ||
-               s_step == AX210_AUTHORIZED) {
+    } else if ((already_notified && !scan_running()) ||
+               (s_step >= AX210_WAIT_STATISTICS && s_step <= AX210_AUTHORIZED)) {
         begin_stop("failed", "firmware country changed during authentication setup");
     }
 }
 
 static void finish_passive_scan(void)
 {
+    if (link.scan_status == 1 && s_wpa2_live && link.mcc_notice && !link.mcc_refreshed) {
+        send_channel_profile(AX210_WAIT_MCC_REFRESH, link.mcc_notice == AX210_MCC_WORLD ? 'Z' << 8 | 'Z' : link.mcc_notice,
+                             link.mcc_notice == AX210_MCC_WORLD ? AX210_MCC_GET_CURRENT : link.mcc_notice_source);
+        return;
+    }
     if (link.scan_status != 1)
         begin_stop("failed", "firmware aborted or failed the passive scan");
     else if (s_assoc_prepare)
@@ -2001,22 +2058,32 @@ static void record_beacon(const ax210_notification_t *packet)
 {
     ax210_beacon_t beacon;
     ++link.scan_mpdus;
-    if (packet->failed || !ax210_decode_beacon(packet->payload, link.scan_channels_2g, &beacon))
+    if (packet->failed || !ax210_decode_beacon(packet->payload, link.scan_channels, &beacon))
         return;
     ++link.scan_beacons;
     for (unsigned i = 0; i < link.scan_count; ++i) {
         ax210_beacon_t *known = &link.scan_results[i];
-        if (memcmp(known->bssid, beacon.bssid, sizeof(beacon.bssid)) != 0)
+        if (known->channel != beacon.channel || memcmp(known->bssid, beacon.bssid, sizeof(beacon.bssid)) != 0)
             continue;
         if ((known->ssid_length == 0 && beacon.ssid_length != 0) ||
             (beacon.ssid_length != 0 && beacon.signal_dbm > known->signal_dbm))
             *known = beacon;
         return;
     }
-    if (link.scan_count < AX210_SCAN_RESULT_MAX)
+    if (link.scan_count < AX210_SCAN_RESULT_MAX) {
         link.scan_results[link.scan_count++] = beacon;
-    else
-        ++link.scan_dropped;
+        return;
+    }
+    ++link.scan_dropped;
+    // Preserve the configured network when an earlier channel filled the survey.
+    if (s_assoc_bind && matches_ssid(&beacon)) {
+        for (unsigned i = 0; i < link.scan_count; ++i) {
+            if (!matches_ssid(&link.scan_results[i])) {
+                link.scan_results[i] = beacon;
+                break;
+            }
+        }
+    }
 }
 
 typedef struct {
@@ -2235,11 +2302,17 @@ static void handle_command_reply(const ax210_notification_t *packet)
             begin_stop("failed", "firmware rejected the country profile refresh");
             return;
         }
-        if ((station_tx_channels() & (1u << (link.phy_channel - 1))) == 0) {
-            begin_stop("failed", "the refreshed firmware profile disallows the selected transmit channel");
+        link.mcc_refreshed = true;
+        if (!link.phy_channel) {
+            link.scan_channels = (link.nvm.channels_2g & link.mcc.channels_2g) |
+                                 (link.nvm.scan_5g & link.mcc.scan_5g);
+            prepare_station_phy();
             return;
         }
-        link.mcc_refreshed = true;
+        if ((station_tx_channels() & ax210_channel_bit(link.phy_channel)) == 0) {
+            join_failed("the refreshed firmware profile disallows the selected transmit channel");
+            return;
+        }
         start_auth_preparation();
     } else if (s_step == AX210_WAIT_STATISTICS) {
         protect_auth_session();
@@ -2283,7 +2356,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
     } else if (link.scan_complete) {
         finish_passive_scan();
     } else {
-        enter_step(AX210_WAIT_SCAN_COMPLETE, 5000000);
+        enter_step(AX210_WAIT_SCAN_COMPLETE, (link.scan_channels & ~AX210_LOW_BAND_MASK) ? 8000000 : 5000000);
     }
 }
 
@@ -2399,7 +2472,7 @@ static void handle_packet(const ax210_notification_t *packet)
         memcpy(&id, packet->payload.data, sizeof(id));
         memcpy(&missed, packet->payload.data + 4, sizeof(missed));
         if (id == 0 && missed >= 20)
-            begin_stop("failed", "lost associated AP beacons");
+            join_failed("lost associated AP beacons");
         return;
     }
     if (s_wpa2_rx && (s_step == AX210_AUTHORIZED || link.rekeying) && !packet->failed &&
@@ -2410,7 +2483,7 @@ static void handle_packet(const ax210_notification_t *packet)
             printd(DEBUG_BOOT, "ax210: %s reason=%u last_data_ack_us=%lu now_us=%lu runtime_eapol=%u\n",
                    kind, link.link_departure_reason, (unsigned long)link.last_data_ack,
                    (unsigned long)micros_now(), link.runtime_eapol);
-            begin_stop("failed", "AP disassociated the station");
+            join_failed("AP disassociated the station");
         } else {
             // The AP may retry message 3 in cleartext if our original M4
             // failed to reach its supplicant. Forward it for MIC and replay
@@ -2424,8 +2497,12 @@ static void handle_packet(const ax210_notification_t *packet)
                 return;
             }
             ax210_beacon_t beacon;
-            if (s_wpa2_live && ax210_decode_beacon(packet->payload, 1u << (link.phy_channel - 1), &beacon) &&
+            if (s_wpa2_live && ax210_decode_beacon(packet->payload, ax210_channel_bit(link.phy_channel), &beacon) &&
                 memcmp(beacon.bssid, link.target->bssid, 6) == 0) {
+                if (beacon.channel_switch) {
+                    begin_stop("failed", "AP announced a channel change; rescan required");
+                    return;
+                }
                 link.receiving_beacons = true;
                 link.peer_seen = micros_now();
             } else
@@ -2748,7 +2825,9 @@ static bool service_bootstrap_rx(void)
         if (rx_service_interrupted())
             return false;
     }
-    if (s_wpa2_rx && s_step == AX210_AUTHORIZED) {
+    if ((s_wpa2_rx && s_step == AX210_AUTHORIZED) ||
+        ((link.scan_channels & ~AX210_LOW_BAND_MASK) && scan_running() &&
+         link.rx_offered == AX210_RX_COUNT - AX210_FIRST_RX)) {
         start_rx_recycling();
         return false;
     }
@@ -2771,15 +2850,7 @@ static void service_firmware(void)
         begin_stop("failed", "radio switch disabled during passive scan");
         return;
     }
-    if ((s_step == AX210_WAIT_PHY_CONTEXT || s_step == AX210_WAIT_RLC_CONFIG ||
-         s_step == AX210_WAIT_MAC_CONTEXT || s_step == AX210_WAIT_BINDING ||
-         s_step == AX210_WAIT_AP_PEER || s_step == AX210_WAIT_MGMT_QUEUE || s_step == AX210_WAIT_MCC_REFRESH ||
-         s_step == AX210_WAIT_STATISTICS || s_step == AX210_WAIT_SESSION_ACK ||
-         s_step == AX210_WAIT_SESSION_START || s_step == AX210_WAIT_AUTH || s_step == AX210_WAIT_AUTH_RETRY ||
-         s_step == AX210_WAIT_ASSOC || s_step == AX210_WAIT_ASSOC_BEACON ||
-         s_step == AX210_WAIT_ASSOC_PEER || s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_EAPOL ||
-         s_step == AX210_WAIT_PAIRWISE_KEY || s_step == AX210_WAIT_GROUP_KEY ||
-         s_step == AX210_AUTHORIZED) && !radio_enabled()) {
+    if (s_step >= AX210_WAIT_PHY_CONTEXT && s_step <= AX210_AUTHORIZED && !radio_enabled()) {
         begin_stop("failed", "radio switch disabled during station setup");
         return;
     }
@@ -2856,7 +2927,11 @@ static void service_firmware(void)
         } else if (s_step == AX210_WAIT_AUTH_RETRY) {
             retry_auth_session();
         } else {
-            begin_stop("failed", timeout_reason());
+            if (s_step == AX210_WAIT_AUTH || s_step == AX210_WAIT_ASSOC ||
+                s_step == AX210_WAIT_ASSOC_BEACON || s_step == AX210_WAIT_EAPOL)
+                join_failed(timeout_reason());
+            else
+                begin_stop("failed", timeout_reason());
         }
     }
 }
@@ -3085,12 +3160,13 @@ static void service_live_link(void)
     bool lease_failed = kDhcpStats.state == DHCP_GAVE_UP ||
                         (kDhcpStats.state != DHCP_BOUND && expired());
     if (lease_failed || dhcp_lease_expired(&s_wifi_dev)) {
-        begin_stop("failed", lease_failed ? "Wi-Fi DHCP did not obtain a lease" :
+        join_failed(lease_failed ? "Wi-Fi DHCP did not obtain a lease" :
                                            "Wi-Fi DHCP lease expired");
         return;
     }
     if (!link.live_lease_reported && kDhcpStats.state == DHCP_BOUND) {
         link.live_lease_reported = true;
+        s_high_join_failures = 0;
         s_reconnect_delay = 2;
         write_report(s_work_report, sizeof(s_work_report), "station-dhcp-bound", "Wi-Fi lease acquired");
         append_scan_results(s_work_report, sizeof(s_work_report));
@@ -3100,7 +3176,7 @@ static void service_live_link(void)
     // after this association has actually delivered one. Firmware can also
     // report missed beacons directly when the receive stream goes quiet.
     if (link.receiving_beacons && micros_now() - link.peer_seen > 15000000) {
-        begin_stop("failed", "no beacons or protected frames from the associated AP");
+        join_failed("no beacons or protected frames from the associated AP");
         return;
     }
     if (link.live_tx_length != 0) {

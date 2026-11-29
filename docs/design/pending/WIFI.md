@@ -592,6 +592,38 @@ block-ack and reorder buffers belong to the throughput follow-on. DFS,
 wide channels, 6 GHz, WPA3 and roaming can be planned separately.
 [Linux wireless channel flags](https://docs.kernel.org/driver-api/80211/cfg80211.html#enum-ieee80211-channel-flags) · [DFS background](https://wireless.docs.kernel.org/en/latest/en/developers/dfs.html)
 
+For a saved network name advertised on both bands, prefer an eligible
+5 GHz BSS. Keep candidates distinct by BSSID and band. On initial join
+and after a lost 5 GHz link, give the preferred band a bounded chance to
+recover. A single missed beacon, scan pass or authentication reply should
+not spend that budget. If repeated complete scans find only an eligible
+2.4 GHz BSS, join it without waiting on authentication timers for an
+absent radio. If a 5 GHz BSS was found, allow retries for transient join
+failures before falling back. Keep retry counts bounded across fresh scans
+and association generations. Report the selected band, channel, BSSID and
+fallback reason. Keep a working fallback connection through the session;
+on the next reconnect, prefer 5 GHz again.
+
+The DHCP station scans channels 36–48 and 149–165 in four-channel-number
+steps when both firmware profiles permit them. Transmission also requires an
+active 20 MHz channel. A bare `WIFIINDOOR` boot option declares an indoor
+installation for channels marked indoor-only by either profile. The 5 GHz MAC
+uses short slots and legacy OFDM rates.
+[Linux UHB channel map](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L87-L99) · [Linux station slot timing](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L3119-L3122)
+
+With eligible channels on both bands, up to three complete passive scans give
+5 GHz time to appear. An unanswered authentication gets up to three rounds of
+three requests with 16 seconds between rounds. Other AP join failures get up
+to two 5 GHz station generations. A successful lease resets the preference
+for the next reconnect. `/sys/net/wifi` exposes `band`, `band_selection`,
+and the BSSID marked `selected=1`.
+
+Host station fixtures exercise same-name APs with a stronger 2.4 GHz signal,
+a successful second authentication round on channel 149, three scans for a
+2.4 GHz-only AP, fallback after nine unanswered requests, and a return to
+5 GHz after the fallback lease ends. They also cover indoor restrictions,
+country-profile refresh and an associated AP announcing a move to DFS.
+
 Accept scan, protected join, DHCP and a Yonder fetch on a controlled 5 GHz
 AP, with the actual channel recorded and 2.4 GHz rechecked. Include a
 channel-filter test proving the driver refuses transmissions on a

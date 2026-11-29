@@ -26,6 +26,7 @@ for scenario in p5-pnvm cold d3 pending clock-timeout early-stop shutdown bad-to
     assoc-join assoc-join-rejected assoc-join-retry assoc-join-no-reply \
     wpa2-probe wpa2-probe-missing wpa2-handshake wpa2-handshake-owner-exit wpa2-handshake-cancel \
     wpa2-keys wpa2-keys-reject wpa2-keys-owner-exit wpa2-rx wpa2-rx-duplicate wpa2-traffic wpa2-traffic-no-offer \
-    wifi-dhcp wifi-dhcp-reconnect wifi-dhcp-fault wifi-dhcp-auth-retry wifi-dhcp-auth-no-reply; do
+    wifi-dhcp wifi-dhcp-reconnect wifi-dhcp-fault wifi-dhcp-auth-retry wifi-dhcp-auth-no-reply \
+    wifi-dhcp-5g wifi-dhcp-5g-absent wifi-dhcp-5g-fallback wifi-dhcp-5g-indoor-denied wifi-dhcp-5g-refresh; do
     "$work/ax210-boot" "$scenario"
 done

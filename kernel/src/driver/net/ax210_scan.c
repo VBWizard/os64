@@ -42,9 +42,9 @@ _Static_assert(sizeof(ax210_boot_dma_t) % AX210_BOOT_PAGE == 0, "AX210 scan comm
 #define AX210_MPDU_DESC_BYTES   64u
 
 bool ax210_gen3_passive_scan(ax210_boot_dma_t *dma, uint64_t control_phys,
-                             uint8_t index, uint16_t channels, uint32_t uid)
+                             uint8_t index, uint32_t channels, uint32_t uid)
 {
-    const unsigned channel_mask = (1u << AX210_CHANNEL_2G_COUNT) - 1;
+    const unsigned channel_mask = (1u << AX210_CHANNEL_COUNT) - 1;
     if (channels == 0 || (channels & ~channel_mask) != 0)
         return false;
 
@@ -66,12 +66,12 @@ bool ax210_gen3_passive_scan(ax210_boot_dma_t *dma, uint64_t control_phys,
     request->passive_dwell[0] = request->passive_dwell[1] = AX210_SCAN_PASSIVE_DWELL;
     request->channel_flags = AX210_SCAN_CHANNEL_ORDER;
     request->schedule[0].iterations = 1;
-    for (uint8_t i = 0; i < AX210_CHANNEL_2G_COUNT; ++i) {
+    for (uint8_t i = 0; i < AX210_CHANNEL_COUNT; ++i) {
         if ((channels & (1u << i)) == 0)
             continue;
         uint8_t slot = request->channel_count++;
-        request->channels[slot].number = i + 1;
-        request->channels[slot].band = 1; // 2.4 GHz in the extended channel descriptor.
+        request->channels[slot].number = ax210_channel_number(i);
+        request->channels[slot].band = i < AX210_CHANNEL_2G_COUNT ? 1 : 0;
         request->channels[slot].iterations = 1;
     }
     uint64_t command_phys = control_phys + sizeof(*dma);
@@ -184,7 +184,7 @@ static ax210_fw_span_t decode_mpdu(ax210_fw_span_t payload, size_t body_bytes, s
     return (ax210_fw_span_t){ desc + AX210_MPDU_DESC_BYTES, length };
 }
 
-bool ax210_decode_beacon(ax210_fw_span_t payload, uint16_t channels, ax210_beacon_t *beacon)
+bool ax210_decode_beacon(ax210_fw_span_t payload, uint32_t channels, ax210_beacon_t *beacon)
 {
     const size_t fixed = 36; // 24-byte management header plus 12-byte beacon fields.
     size_t pad;
@@ -193,7 +193,7 @@ bool ax210_decode_beacon(ax210_fw_span_t payload, uint16_t channels, ax210_beaco
         return false;
     const uint8_t *desc = payload.data;
     uint8_t channel = desc[42];
-    if (channel == 0 || channel > AX210_CHANNEL_2G_COUNT || (channels & (1u << (channel - 1))) == 0)
+    if (!(channels & ax210_channel_bit(channel)))
         return false;
 
     const uint8_t *frame = mpdu.data;
@@ -243,6 +243,10 @@ bool ax210_decode_beacon(ax210_fw_span_t payload, uint16_t channels, ax210_beaco
                 return false;
             extended_rates_seen = true;
             decode_rates(&result, ie + 2, n);
+        } else if ((ie[0] == 37 && n == 3) || (ie[0] == 60 && n == 4)) {
+            // CSA and Extended CSA carry the new primary channel before the count.
+            const uint8_t *announcement = ie + 2;
+            result.channel_switch |= announcement[n - 2] != channel;
         } else if (ie[0] == 5 && n >= 4) {
             result.dtim_count = ie[2];
             result.dtim_period = ie[3];
@@ -262,6 +266,13 @@ bool ax210_decode_beacon(ax210_fw_span_t payload, uint16_t channels, ax210_beaco
         return false;
     if (!rates_seen)
         result.legacy_rates = result.basic_rates = 0;
+    if (channel > AX210_CHANNEL_2G_COUNT) {
+        result.unsupported_basic_rate |= (result.basic_rates & 15u) != 0;
+        result.legacy_rates &= 0xff0u;
+        result.basic_rates &= 0xff0u;
+        // The ERP preamble and slot capability bits apply on 2.4 GHz.
+        result.capabilities &= ~((1u << 5) | (1u << 10));
+    }
     *beacon = result;
     return true;
 }

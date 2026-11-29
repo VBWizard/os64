@@ -57,4 +57,8 @@ W.4.14,Rejoin after departure or loss of the AP,W.4.5,doing,,ADDED 2026-11-28 to
 W.4.15,Keep static wired management reachable alongside the Wi-Fi default,W.4.12,doing,,ADDED 2026-11-28 for concurrent debugging. Two-device host tests verified ingress routes and neighbor isolation across Wi-Fi loss. QEMU served SSH on Ethernet with the Wi-Fi adapter absent. P5 served wired SSH while Yonder played over Wi-Fi and reached the wired update host by ping
 W.4.16,Measure and improve throughput during video playback,W.4.1,todo,,ADDED 2026-11-29 after repeated YouTube buffering. In a 27-second P5 sample Wi-Fi received 4650705 bytes while NIC transmit errors and TCP local drops each rose by 12. Data TX uses the lowest basic rate and one outstanding frame. Distinguish queue pressure from radio and player effects
 
-W.5,Prove non-DFS 5 GHz station operation,W.4,todo,,Repeat protected join and Yonder fetch on an allowed 20 MHz 5 GHz channel
+W.5,Prove non-DFS 5 GHz station operation,W.4,p5,,Repeat protected join and Yonder fetch on an allowed 20 MHz 5 GHz channel
+W.5.1,Decode permitted non-DFS channels and scan both bands,W.4,doing,,Host verified firmware profile indexes and passive scan descriptors including radar and indoor restrictions
+W.5.2,Configure the PHY and legacy OFDM station on 5 GHz,W.5.1,doing,,Host verified PHY and binding commands with OFDM management frames through a protected channel 149 lease
+W.5.3,Prefer 5 GHz and bound fallback across station generations,W.5.2,doing,,Host verified delayed high-band authentication and bounded fallback to a stronger low-band namesake followed by a successful return to 5 GHz
+W.5.4,Verify dual-band selection through DHCP and on the P5,W.5.3,doing,,Host leased on both bands and stopped on a channel move. P5 band and Yonder playback with wired management pending

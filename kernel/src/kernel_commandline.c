@@ -373,6 +373,7 @@ static cmdopt_t cmdopts[] = {
     {"NONET", OPT_BOOL, &kEnableNet, false, 0},
     {"WIFI", OPT_STRING, kWifiMode, 0, AX210_MODE_SIZE},
     {"WIFISSID", OPT_STRING, kWifiSSID, 0, sizeof(kWifiSSID)},
+    {"WIFIINDOOR", OPT_BOOL, &kWifiIndoor, true, 0},
     {"WIFICOUNTRY", OPT_STRING, kWifiCountry, 0, sizeof(kWifiCountry)},
     // The RTL8125 flashlight, sibling of NOAHCI/NONVME. UPPERCASE because
     // this table is matched with strcmp and folds no case — the lesson

@@ -8,6 +8,12 @@
 #define AX210_RX_COUNT 512u
 #define AX210_COMMAND_COUNT 256u
 #define AX210_CHANNEL_2G_COUNT 14u
+// Scan bit slots 0..13 are channels 1..14; the upper nine slots are
+// 36..48 and 149..165 in 20 MHz steps. Firmware profile indices are sparse.
+#define AX210_CHANNEL_COUNT 23u
+#define AX210_LOW_BAND_MASK ((1u << AX210_CHANNEL_2G_COUNT) - 1)
+uint8_t ax210_channel_number(unsigned slot);
+uint32_t ax210_channel_bit(uint8_t channel);
 #define AX210_CHANNEL_PROFILE_MAX 110u
 
 typedef struct __attribute__((packed)) {
@@ -112,11 +118,13 @@ typedef struct {
     uint8_t hw_addresses;
     uint16_t channels, valid_channels;
     uint16_t channels_2g, active_2g, tx_20_2g;
+    uint32_t scan_5g, tx_5g, indoor_5g;
 } ax210_nvm_info_t;
 
 typedef struct {
     uint32_t status;
     uint16_t mcc, channels, channels_2g, active_2g, tx_20_2g;
+    uint32_t scan_5g, tx_5g, indoor_5g;
 } ax210_mcc_info_t;
 
 typedef enum {
