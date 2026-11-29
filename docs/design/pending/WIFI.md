@@ -501,6 +501,28 @@ number checks. The retry bit counts marked frames delivered by firmware.
 The CRC and overrun counters cover all reported receive frames during the
 authorized session, including traffic whose addresses cannot be trusted.
 
+On the P5, the same kernel and channel 44 BSSID carried two local 4 MiB
+downloads per association. Each completed transfer verified the byte count.
+Ethernet carried the management session. Retry counts below are deltas
+for protected unicast frames during both trials, including the partial
+transfer in the last row.
+
+| Negotiated profile | Generation | Downloads (Mbps) | Frames marked Retry / decoded |
+| --- | ---: | --- | ---: |
+| HT40, opening control | 1 | 4.04 / 4.25 | 5,871 / 5,871 |
+| Legacy, 20 MHz | 3 | 11.35 / 14.58 | 1,369 / 5,860 |
+| WMM, 20 MHz | 5 | 16.00 / 16.25 | 565 / 5,867 |
+| HT20 with WMM | 7 | 5.29 / 5.39 | 5,851 / 5,870 |
+| HT40, restored control | 9 | 2.40 / timed out at 45 s | 5,658 / 5,658 |
+
+Enabling HT at the same 20 MHz width and on the same QoS queue reproduced
+the regression. The two HT20 transfers held zero and one TCP segment out of
+order. Firmware-reported CRC and overrun counters on received descriptors
+stayed flat throughout. First attempts that never produced a descriptor
+are outside this measurement. Generations 6 and 8 timed out waiting for
+WPA2 message 1 during the requested profile transitions. Both recovered.
+The final HT40 association retained its lease and answered five of five pings.
+
 The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
 HT and VHT capability presence and the channel width reported by its
 beacon operation elements. With `DEBUG_NET`, the snapshot also gives center
