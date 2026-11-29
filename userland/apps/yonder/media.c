@@ -408,12 +408,13 @@ static bool pump_ahead(yonder_media_t *m, uint64_t ahead)
             if (state.unread > 0 && !yonder_media_take_more(&m->window, m->at, ahead))
                 break;
             if (state.unread > 0) {
-                uint8_t *piece = NULL;
-                size_t n = yonder_fetch_pipe_take(m->pipe, YONDER_FETCH_PIPE_TAKE_MAX, &piece);
-                if (n == 0)
+                // Straight from the pipe into the window: one copy.
+                size_t n;
+                const uint8_t *piece = yonder_fetch_pipe_borrow(m->pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+                if (piece == NULL)
                     break;
                 bool kept = keep(m, piece, n);
-                os64_free(piece);
+                yonder_fetch_pipe_give_back(m->pipe, kept ? n : 0);
                 if (!kept) {
                     m->failed = true;
                     return true;

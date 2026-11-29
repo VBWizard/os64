@@ -161,7 +161,9 @@ void yonder_fetch_release(void *raw, void *product)
 void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; memset(out, 0, sizeof(*out)); }
 const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe) { (void)pipe; return NULL; }
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe) { (void)pipe; }
-size_t yonder_fetch_pipe_take(yonder_fetch_pipe_t *pipe, size_t max, uint8_t **out) { (void)pipe; (void)max; *out = NULL; return 0; }
+const uint8_t *yonder_fetch_pipe_borrow(yonder_fetch_pipe_t *pipe, size_t max, size_t *length)
+{ (void)pipe; (void)max; *length = 0; return NULL; }
+void yonder_fetch_pipe_give_back(yonder_fetch_pipe_t *pipe, size_t length) { (void)pipe; (void)length; }
 int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, void **out)
 { (void)job; (void)cancelled; (void)ctx; *out = NULL; return 0; }
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }

@@ -17558,6 +17558,7 @@ typedef struct Streamed {
     // the step's caller lets it go once the step returns.
     bool busy, cancelled;
     uint64_t turn;              // the last bodies_turn that handed it a step
+    size_t turn_bytes;          // the pieces' bytes that turn handed it
     char *record;               // its record's key ("streamed <method> <url>"), or NULL
 } Streamed;
 
@@ -17571,6 +17572,9 @@ static uint64_t s_bodies_turns;
 // however fast they come (a speed test's downloads ask as fast as they
 // are handed pieces).
 #define BODIES_TURN_US 16000
+// A request handed pieces in a turn goes on being handed them, while it
+// asks, until this many bytes.
+#define BODIES_TURN_BYTES ((size_t)1024 * 1024)
 // The window rings itself, and a pipe's writer rings it, only once main
 // has made the window: a host that drives pages without one never rings.
 static bool s_bells;
@@ -17712,27 +17716,30 @@ static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length
     return ran && !e->cancelled;
 }
 
-// The next piece the pipe holds handed to the page. Bytes there is no
-// memory to copy out end the body as a network error part way, so the
-// page's read is answered. False when the entry is done with.
+// The next piece the pipe holds handed to the page, in place: the binding
+// copies it into the page's chunk, and it is given back. False when the
+// entry is done with.
 static bool body_piece(Streamed *e)
 {
-    uint8_t *bytes;
-    size_t n = yonder_fetch_pipe_take(e->pipe, YONDER_FETCH_PIPE_TAKE_MAX, &bytes);
-    if (n == 0) {
+    size_t n;
+    const uint8_t *bytes = yonder_fetch_pipe_borrow(e->pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+    if (bytes == NULL) {
         (void)body_step(e, BODY_END, NULL, 0, false);
         return false;
     }
     e->asked = false;
+    e->turn_bytes += n;
     bool going = body_step(e, BODY_PIECE, bytes, n, false);
-    os64_free(bytes);
+    yonder_fetch_pipe_give_back(e->pipe, n);
     return going;
 }
 
 // Each streamed request's news handed to its page: the head when it came,
 // a piece when the page asked (or its job was reaped) and one is there,
-// the end once every byte was taken; one step a request, within
-// BODIES_TURN_US. True when a step was left owed, which also rings the
+// the end once every byte was taken; one step a request a turn, except
+// that pieces go on while their bytes that turn stay under BODIES_TURN_BYTES
+// (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
+// sixteen turns), all within BODIES_TURN_US. True when a step was left owed, which also rings the
 // loop for the next turn. A step can run a task that cancels any request,
 // so the walk starts over after each one. A turn of the loop's; a
 // writer's bell (BELL_BODY) is what wakes the loop for it.
@@ -17765,14 +17772,18 @@ static bool bodies_turn(void)
             bool end = e->head_given && st.unread == 0 && (st.ended || e->reaped);
             if (!head && !piece && !end)
                 continue;
-            if (e->turn == turn || os64_micros() - began > BODIES_TURN_US) {
+            bool more = e->turn == turn && piece && e->turn_bytes < BODIES_TURN_BYTES;
+            if ((e->turn == turn && !more) || os64_micros() - began > BODIES_TURN_US) {
                 owed = s_bodies_asked = true;
                 continue;
             }
+            if (e->turn != turn)
+                e->turn_bytes = 0;
             e->turn = turn;
             bool going;
             if (head) {
                 e->head_given = true;
+                e->turn_bytes = BODIES_TURN_BYTES;     // a head is its turn's one step
                 going = body_step(e, BODY_HEAD, NULL, 0, false);
             } else if (piece) {
                 going = body_piece(e);

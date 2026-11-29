@@ -79,7 +79,12 @@ typedef enum {
     R_WANTS_H1,         // over HTTP/2, RST_STREAM(HTTP_1_1_REQUIRED); over HTTP/1.1, the reply
     R_WANTS_H1_GOAWAY,  // ...the same, said as the connection's GOAWAY, this stream among those it took up
     R_WANTS_H1_GOAWAY_0,// ...and as a GOAWAY that took up no stream at all
+    R_DRIP,             // the head, then the body a DATA frame of DRIP_PIECE bytes at a time, each only
+                        // once the client has read every byte sent before it (`dripped`)
 } route_kind_t;
+
+#define DRIP_PIECE 1000
+static atomic_size_t dripped;   // the body's bytes the client has read: the drip's gate
 
 typedef struct {
     const char *path;
@@ -404,6 +409,21 @@ static void serve_h2(dial_t *d)
             send_reply_h2(h.stream, r, true);
             if (nheld < 64)
                 held[nheld++] = h.stream;
+            break;
+        case R_DRIP:
+            // A frame only once the last one was read: a client that waited
+            // for the whole body would wait here for ever (three seconds,
+            // then the rest is never sent and the case sees it short).
+            send_reply_h2(h.stream, r, true);
+            for (size_t sent = 0; sent < r->body_len;) {
+                for (int waited = 0; atomic_load(&dripped) < sent && waited < 3000; waited++)
+                    nap_ms(1);
+                if (atomic_load(&dripped) < sent)
+                    break;
+                size_t piece = r->body_len - sent < DRIP_PIECE ? r->body_len - sent : DRIP_PIECE;
+                peer_send_data(h.stream, r->body + sent, piece, sent + piece == r->body_len);
+                sent += piece;
+            }
             break;
         default:
             send_reply_h2(h.stream, r, false);
@@ -918,6 +938,45 @@ static void basic_cases(void)
     CHECK(kept >= 2 && live == 0);
     settle();
     CHECK(atomic_load(&tls_released) == 1);
+}
+
+// ── A body that drips ───────────────────────────────────────────────────
+
+// A body over HTTP/2 comes out of os64_fetch_read as its DATA frames
+// arrive: the server sends each frame only once the client has read the
+// one before, so a read that waited for more, or for the end, would never
+// be answered. Each read returns one frame's bytes, and the pieces are the
+// frames (what yonder's pipe is then handed as they come).
+static void drip_cases(void)
+{
+    static uint8_t body[DRIP_PIECE * 8];
+    for (size_t i = 0; i < sizeof(body); i++)
+        body[i] = (uint8_t)(i * 7 + 3);
+    begin();
+    atomic_store(&dripped, 0);
+    route_t *r = route("/drip", R_DRIP, "200", NULL);
+    r->body = body;
+    r->body_len = sizeof(body);
+    job_t j = {0};
+    j.keep_open = true;
+    job_go(&j, "https://drip.test/drip");
+    CHECK(j.status == OS64_FETCH_OK && j.http2);
+    static uint8_t got[sizeof(body) + 64];
+    size_t total = 0;
+    int reads = 0, whole_frames = 0;
+    for (;;) {
+        int64_t n = os64_fetch_read(j.f, got + total, sizeof(got) - total);
+        if (n <= 0)
+            break;
+        reads++;
+        whole_frames += n == DRIP_PIECE;
+        total += (size_t)n;
+        atomic_store(&dripped, total);
+    }
+    CHECK(os64_fetch_status(j.f) == OS64_FETCH_OK && total == sizeof(body) && memcmp(got, body, total) == 0);
+    CHECK(reads == (int)(sizeof(body) / DRIP_PIECE) && whole_frames == reads);
+    os64_fetch_close(j.f);
+    settle();
 }
 
 // ── Sharing ─────────────────────────────────────────────────────────────
@@ -2240,6 +2299,7 @@ int main(void)
     else {
         basic_cases();
         sharing_cases();
+        drip_cases();
         retry_cases();
         leaving_cases();
         pool_cases();
