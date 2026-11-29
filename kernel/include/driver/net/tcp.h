@@ -280,12 +280,8 @@ typedef struct tcp_conn
 	tcp_state_t state;
 	net_device_t* dev;
 	uint32_t peer_ip;
-	// OUR address in this conversation. Zero means the machine's address,
-	// read live from kNetIPv4Address on every segment, because a DHCP lease
-	// can change it under a connection. A loopback conversation carries its
-	// 127/8 address instead — on the answering side the one the peer dialed,
-	// so replies come FROM the address the peer is talking to; on the dialing
-	// side 127.0.0.1 (tcp_local_ip).
+	// Passive opens retain the contacted address. Active LAN dials use zero
+	// to read their bound interface address; loopback dials use 127.0.0.1.
 	uint32_t local_ip;
 	uint16_t peer_port, local_port;
 
@@ -656,6 +652,7 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 // Timers: retransmission, connect timeout, TIME_WAIT reaping. From
 // processSignals beside dhcp_poll.
 void tcp_poll(void);
+void tcp_disconnect_device(net_device_t *dev);
 
 // task_teardown_leak's bracket: heap_moves, read under kTcpListLock (the
 // invariant its comment states is what makes one locked read exact).

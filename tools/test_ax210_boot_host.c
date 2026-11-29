@@ -5,6 +5,12 @@
 
 #include "driver/net/ax210.h"
 #include "driver/net/ax210_boot.h"
+#include "driver/net/ax210_scan.h"
+#include "driver/net/dhcp_wire.h"
+#include "driver/net/dhcp.h"
+#include "driver/net/udp.h"
+#include "driver/net/ipv4.h"
+#include "driver/net/net_checksum.h"
 #include "driver/system/pci.h"
 #include "knet.h"
 #include "memory/paging.h"
@@ -19,13 +25,29 @@
 #define TEST_MSI_CAP 0xd0u
 #define TEST_MSIX_CAP 0x80u
 #define TEST_MSIX_ENABLE (1u << 31)
+#define TEST_RADIO_ENABLED (1u << 27)
 
 static _Alignas(PAGE_SIZE) uint32_t registers[3 * PAGE_SIZE / 4];
 static uint32_t config[256 / 4];
 static uint64_t now_us;
 static void *allocations[4];
+static const char *ax210_probe_report(void)
+{
+    static char snapshot[8192];
+    ax210_copy_report(snapshot, sizeof(snapshot));
+    return snapshot;
+}
+
 static unsigned alloc_count, free_count;
 static bool msix;
+static bool scan_prepare, scan_passive;
+static bool assoc_prepare, assoc_bind, assoc_queue, assoc_auth, assoc_join;
+static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_live;
+static unsigned station_wakes;
+static unsigned radio_session = 1;
+static bool lifecycle;
+
+static task_t station_owner, unrelated_task;
 static unsigned irq_wakes;
 static pci_device_t board = {
     .busNo = 3, .vendor = 0x8086, .device = 0x2725, .subvendor = 0x8086,
@@ -98,6 +120,76 @@ void doorbell_ring(doorbell_t *db)
     ++irq_wakes;
 }
 
+static net_device_t *live_device;
+static udp_rx_handler_t live_udp;
+static unsigned tcp_disconnects;
+volatile uint64_t kTicksSinceStart;
+uint32_t kNetIPv4Address, kNetIPv4Netmask, kNetIPv4Gateway;
+
+bool net_uplink_explicit(void) { return wpa2_live; }
+net_device_t *ipv4_static_wired(void) { return NULL; }
+ipv4_config_t ipv4_device_config(net_device_t *dev) { (void)dev; return (ipv4_config_t){0}; }
+void ipv4_discard_pending(net_device_t *dev) { assert(dev == live_device); }
+void arp_cache_flush(net_device_t *dev) { assert(dev == live_device); }
+
+int32_t net_device_register(net_device_t *dev)
+{
+    assert(wpa2_live && live_device == NULL);
+    live_device = dev;
+    return 0;
+}
+
+void net_select_uplink(net_device_t *dev)
+{
+    assert(wpa2_live && dev == live_device);
+}
+
+void tcp_disconnect_device(net_device_t *dev)
+{
+    assert(dev == live_device && !dev->link_up);
+    ++tcp_disconnects;
+}
+
+int32_t udp_bind(uint16_t port, udp_rx_handler_t handler, void *ctx)
+{
+    assert(port == 68 && ctx == NULL && live_udp == NULL);
+    live_udp = handler;
+    return 0;
+}
+
+void udp_unbind(uint16_t port)
+{
+    assert(port == 68 && live_udp != NULL);
+    live_udp = NULL;
+}
+
+int32_t udp_send_from(net_device_t *dev, uint32_t src, uint32_t dst, uint16_t sport,
+                      uint16_t dport, const void *data, uint16_t length)
+{
+    assert(dev == live_device && dev->link_up && src == 0 && dst == UINT32_MAX);
+    assert(sport == 68 && dport == 67 && length == DHCP_PKT_LEN);
+    uint8_t frame[14 + AX210_DISCOVER_BYTES] = {0};
+    memset(frame, 0xff, 6);
+    memcpy(frame + 6, dev->mac, 6);
+    net_write16(frame + 12, 0x0800);
+    ax210_make_discover(frame + 14, dev->mac, 0);
+    memcpy(frame + 14 + 28, data, length);
+    return dev->ops->transmit(dev, frame, sizeof(frame));
+}
+
+void net_device_rx(net_device_t *dev, const void *frame, uint16_t length)
+{
+    const uint8_t *p = frame;
+    assert(dev == live_device && dev->link_up && length == 14 + AX210_DISCOVER_BYTES);
+    assert(net_read16(p + 12) == 0x0800 && live_udp != NULL);
+    live_udp(dev, net_read32(p + 26), net_read16(p + 34), p + 42, length - 42, NULL);
+}
+
+uint32_t random_u32(void)
+{
+    return 0x16c30ab7u + radio_session - 1;
+}
+
 uint64_t micros_now(void)
 {
     return now_us;
@@ -139,7 +231,10 @@ void printd(__uint128_t level, const char *fmt, ...)
 static void advance(uint64_t microseconds)
 {
     now_us += microseconds;
+    kTicksSinceStart = now_us / (1000000 / TICKS_PER_SECOND);
     ax210_service();
+    if (wpa2_live)
+        dhcp_poll();
 }
 
 static void post_msix(uint32_t fh, uint32_t hw)
@@ -185,14 +280,16 @@ static uint8_t *post_packet(ax210_boot_dma_t *dma, uint8_t group, uint8_t op,
 {
     uint16_t cursor = dma->completion_head;
     assert(cursor < AX210_RX_COUNT);
-    uint8_t *p = (uint8_t *)allocations[1] + cursor * PAGE_SIZE;
+    uint16_t token = dma->rx_free[cursor].token;
+    uint8_t *p = (uint8_t *)allocations[1] + token * PAGE_SIZE;
+    memset(p, 0, payload_bytes + 8);
     put32(p, payload_bytes + 4);
     p[4] = op;
     p[5] = group;
     p[6] = index;
     p[7] = queue;
-    dma->rx_used[cursor].token = cursor;
-    dma->completion_head = cursor + 1;
+    dma->rx_used[cursor] = (ax210_rx_completion_t){ .token = token };
+    dma->completion_head = (cursor + 1) % AX210_RX_COUNT;
     registers[0x08 / 4] = 0;
     if (msix)
         post_msix(1, 0);
@@ -204,13 +301,1057 @@ static void check_command(ax210_boot_dma_t *dma, uint8_t index, uint8_t group,
 {
     const ax210_command_tfd_t *tfd = &dma->command_ring[index];
     const ax210_command_packet_t *packet = &dma->command_payloads[index];
-    assert(tfd->count == 1 && tfd->length == 8 + length);
+    if (8 + length > 64) {
+        assert(tfd->count == 2 && tfd->length == 20);
+        assert(tfd->length2 == 8 + length - 20 && tfd->address2 == tfd->address + 20);
+    } else {
+        assert(tfd->count == 1 && tfd->length == 8 + length);
+    }
     assert(tfd->address + kHHDMOffset == (uintptr_t)packet);
     assert(packet->queue == 0 && packet->index == index);
     assert(packet->group == group && packet->opcode == opcode);
     assert(packet->length == length && packet->version == 0);
     assert(memcmp(packet->payload, data, length) == 0);
     assert(registers[0x460 / 4] == (uint32_t)index + 1);
+}
+
+static size_t make_beacon(uint8_t *payload, bool padded)
+{
+    const uint8_t ies[] = {
+        0, 4, 'L', 'a', 'b', '\n',
+        1, 3, 0x82, 0x84, 0x8c,
+        50, 2, 0x18, 0x6c,
+        48, 20, 1, 0, 0, 0x0f, 0xac, 4,
+        1, 0, 0, 0x0f, 0xac, 4,
+        1, 0, 0, 0x0f, 0xac, 2,
+        0x80, 0,
+        5, 4, 0, 2, 0, 0,
+    };
+    size_t pad = padded ? 2 : 0;
+    size_t mpdu = 36 + pad + sizeof(ies);
+    memset(payload, 0, 64 + mpdu);
+    payload[0] = mpdu;
+    payload[3] = padded ? 0x20 : 0;
+    payload[12] = 3;
+    payload[40] = 50;
+    payload[41] = 47;
+    payload[42] = 1;
+    uint8_t *frame = payload + 64;
+    frame[0] = 0x80;
+    frame[16] = 0x02;
+    frame[21] = 0xee;
+    frame[32 + pad] = 100;
+    frame[34 + pad] = 0x31;
+    frame[35 + pad] = 0x04;
+    memcpy(frame + 36 + pad, ies, sizeof(ies));
+    return 64 + mpdu;
+}
+
+static void test_beacon_bounds(void)
+{
+    uint8_t seed[192];
+    size_t length = make_beacon(seed, true);
+    ax210_beacon_t beacon;
+    assert(ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 1, &beacon));
+    assert(beacon.signal_dbm == -47 && beacon.channel == 1 && beacon.privacy && beacon.rsn);
+    assert(beacon.ssid_length == 4 && memcmp(beacon.ssid, "Lab\n", 4) == 0);
+    assert(beacon.legacy_rates == 0x853 && beacon.basic_rates == 0x013);
+    assert(beacon.beacon_interval == 100 && beacon.dtim_period == 2 && beacon.capabilities == 0x431);
+    assert(beacon.rsn_valid && beacon.wpa2_psk_ccmp && beacon.pmf_capable && !beacon.pmf_required);
+    uint8_t assoc_body[AX210_ASSOC_BODY_MAX];
+    ax210_beacon_t full_rates = beacon;
+    full_rates.ssid_length = sizeof(full_rates.ssid);
+    full_rates.legacy_rates = 0xfff;
+    assert(ax210_encode_assoc_body(&full_rates, assoc_body) == sizeof(assoc_body));
+    assert(assoc_body[38] == 1 && assoc_body[39] == 8);
+    assert(assoc_body[48] == 50 && assoc_body[49] == 4 && assoc_body[54] == 48);
+    assert(!ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 2, &beacon));
+    uint8_t *ies = seed + 64 + 36 + 2;
+    uint8_t *rsn = ies + 17;
+    rsn[17] = 8; // SAE without a PSK selector.
+    assert(ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 1, &beacon));
+    assert(beacon.rsn_valid && !beacon.wpa2_psk_ccmp);
+    rsn[17] = 2;
+    rsn[18] = 0xc0;
+    assert(ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 1, &beacon) && beacon.pmf_required);
+    rsn[18] = 0x80;
+    rsn[6] = 20; // Pairwise count runs past this element.
+    assert(ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 1, &beacon) && !beacon.rsn_valid);
+    rsn[6] = 1;
+    ies[8] = 0xff; // A required rate or membership selector outside this station's legacy set.
+    assert(ax210_decode_beacon((ax210_fw_span_t){ seed, length }, 1, &beacon));
+    assert(beacon.unsupported_basic_rate);
+    ies[8] = 0x82;
+    // Exactly sized allocations make sanitizer bounds catch reads past the view.
+    for (size_t n = 1; n < length; ++n) {
+        uint8_t *truncated = malloc(n);
+        assert(truncated != NULL);
+        memcpy(truncated, seed, n);
+        assert(!ax210_decode_beacon((ax210_fw_span_t){ truncated, n }, 1, &beacon));
+        free(truncated);
+    }
+    uint8_t *mutated = malloc(length);
+    assert(mutated != NULL);
+    memcpy(mutated, seed, length);
+    for (size_t byte = 0; byte < length; ++byte) {
+        for (unsigned value = 0; value <= 255; ++value) {
+            mutated[byte] = value;
+            if (ax210_decode_beacon((ax210_fw_span_t){ mutated, length }, 1, &beacon))
+                assert(beacon.ssid_length <= 32 && beacon.channel == 1);
+        }
+        mutated[byte] = seed[byte];
+    }
+    free(mutated);
+}
+
+static uint8_t *post_eapol_key(ax210_boot_dma_t *dma, const uint8_t station[6], const uint8_t bssid[6], bool qos)
+{
+    const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e };
+    unsigned header = qos ? 28 : 24;
+    unsigned frame_bytes = header + sizeof(snap) + 4 + 95;
+    uint8_t *payload = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + frame_bytes);
+    payload[0] = frame_bytes;
+    payload[3] = qos ? 0x20 : 0;
+    payload[12] = 3;
+    payload[42] = 1;
+    uint8_t *frame = payload + 64;
+    frame[0] = qos ? 0x88 : 0x08;
+    frame[1] = 2;
+    memcpy(frame + 4, station, 6);
+    memcpy(frame + 10, bssid, 6);
+    memcpy(frame + 16, bssid, 6);
+    memcpy(frame + header, snap, sizeof(snap));
+    uint8_t *eapol = frame + header + sizeof(snap);
+    eapol[0] = 2;
+    eapol[1] = 3;
+    eapol[3] = 95;
+    eapol[4] = 2;
+    eapol[6] = 0x8a;
+    eapol[8] = 16;
+    eapol[17] = 1; // Nonzero authenticator nonce.
+    return eapol;
+}
+
+static void inject_eapol_tx_completion(ax210_boot_dma_t *dma, unsigned next)
+{
+    uint8_t *status = post_packet(dma, 0, 0x1c, 1, next - 1, 48);
+    status[0] = 1;
+    status[36] = 1;
+    status[40] = 1;
+    put32(status + 44, (uint16_t)next);
+    advance(10000);
+}
+
+static void check_station_tx(ax210_boot_dma_t *dma, unsigned index, const os64_wifi_reply_t *reply)
+{
+    const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e };
+    const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
+    const ax210_command_tfd_t *descriptor = &ring[index];
+    const uint8_t *command = (void *)(uintptr_t)(descriptor->address + kHHDMOffset);
+    const uint8_t *body = (void *)(uintptr_t)(descriptor->address3 + kHHDMOffset);
+    assert(descriptor->count == 3 && descriptor->length3 == sizeof(snap) + reply->length);
+    assert(command[0] == 0x1c && command[2] == index && command[3] == 1);
+    assert(command[32] == 0x08 && command[33] == 0x01);
+    assert(memcmp(body, snap, sizeof(snap)) == 0);
+    assert(memcmp(body + sizeof(snap), reply->data, reply->length) == 0);
+}
+
+static uint8_t *post_circular(ax210_boot_dma_t *dma, unsigned token, unsigned bytes)
+{
+    unsigned index = dma->completion_head & (AX210_RX_COUNT - 1);
+    uint8_t *buffer = (uint8_t *)allocations[1] + token * PAGE_SIZE;
+    memset(buffer, 0, bytes + 8);
+    put32(buffer, bytes + 4);
+    buffer[4] = bytes ? 0xc1 : 0xf7;
+    buffer[7] = 0x80;
+    dma->rx_used[index] = (ax210_rx_completion_t){ .token = token };
+    dma->completion_head = (index + 1) & (AX210_RX_COUNT - 1);
+    return buffer + 8;
+}
+
+static void post_protected(ax210_boot_dma_t *dma, uint64_t pn, int key, bool qos, bool mic,
+                           const uint8_t station[6], const uint8_t peer[6])
+{
+    unsigned index = dma->completion_head;
+    unsigned header = qos ? 26 : 24, pad = qos ? 2 : 0;
+    unsigned bytes = header + 8 + pad + 8;
+    uint8_t *payload = post_circular(dma, dma->rx_free[index].token, 64 + bytes);
+    payload[0] = bytes;
+    payload[3] = qos ? 0x20 : 0;
+    payload[12] = mic ? 0x43 : 3;
+    payload[13] = 0x0a;
+    payload[42] = 1;
+    uint8_t *frame = payload + 64;
+    frame[0] = qos ? 0x88 : 0x08;
+    frame[1] = 0x42;
+    memcpy(frame + 4, station, 6);
+    if (key)
+        frame[4] = 0xff;
+    memcpy(frame + 10, peer, 6);
+    memcpy(frame + 16, peer, 6);
+    frame[24] = qos ? 5 : (uint8_t)pn;
+    uint8_t *iv = frame + header;
+    iv[0] = pn;
+    iv[1] = pn >> 8;
+    iv[3] = 0x20 | (key << 6);
+    for (unsigned i = 0; i < 4; ++i)
+        iv[4 + i] = pn >> (16 + 8 * i);
+    const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0, 8, 0 };
+    memcpy(iv + 8 + pad, snap, sizeof(snap));
+}
+
+static void post_dhcp_reply(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t peer[6],
+                             uint64_t pn, uint32_t xid, uint8_t type, bool group)
+{
+    unsigned index = dma->completion_head;
+    unsigned bytes = 24 + 8 + 8 + AX210_DISCOVER_BYTES;
+    uint8_t *p = post_circular(dma, dma->rx_free[index].token, 64 + bytes);
+    p[0] = bytes;
+    p[1] = bytes >> 8;
+    p[12] = 0x43;
+    p[13] = 0x0a;
+    p[42] = 1;
+    uint8_t *frame = p + 64;
+    frame[0] = 8;
+    frame[1] = 0x42;
+    if (group)
+        memset(frame + 4, 0xff, 6);
+    else
+        memcpy(frame + 4, sta, 6);
+    memcpy(frame + 10, peer, 6);
+    memcpy(frame + 16, peer, 6);
+    frame[24] = pn;
+    frame[25] = pn >> 8;
+    frame[27] = group ? 0xa0 : 0x20;
+    for (unsigned i = 0; i < 4; ++i)
+        frame[28 + i] = pn >> (16 + 8 * i);
+    const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0, 8, 0 };
+    memcpy(frame + 32, snap, sizeof(snap));
+    uint8_t *ip = frame + 40;
+    ax210_make_discover(ip, sta, xid);
+    net_write32(ip + 12, NET_IPV4(192, 0, 2, 1));
+    net_write32(ip + 16, group ? UINT32_MAX : NET_IPV4(192, 0, 2, 2));
+    net_write16(ip + 10, 0);
+    net_write16(ip + 10, net_checksum(ip, 20));
+    uint8_t *udp = ip + 20;
+    net_write16(udp, 67);
+    net_write16(udp + 2, 68);
+    net_write16(udp + 6, 0);
+    uint8_t *bootp = udp + 8;
+    bootp[0] = 2;
+    net_write32(bootp + BOOTP_YIADDR, NET_IPV4(192, 0, 2, 2));
+    bootp[BOOTP_OPTIONS + 2] = type;
+    const uint8_t options[] = { DHCP_OPT_SERVER_ID, 4, 192, 0, 2, 1,
+                                DHCP_OPT_ROUTER, 4, 192, 0, 2, 1,
+                                DHCP_OPT_DNS, 4, 192, 0, 2, 1,
+                                DHCP_OPT_LEASE_TIME, 4, 0, 0, lifecycle && radio_session == 1 ? 4 : 0, 10, DHCP_OPT_END };
+    memcpy(bootp + BOOTP_OPTIONS + 3, options, sizeof(options));
+}
+
+static void run_protected_probe(ax210_boot_dma_t *dma, const char *scenario,
+                                const uint8_t sta[6], const uint8_t bssid[6], unsigned index)
+{
+    advance(1);
+    const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
+    const ax210_command_tfd_t *desc = &ring[index];
+    assert(desc->count == 3 && desc->length3 == 8 + AX210_DISCOVER_BYTES);
+    const uint8_t *cmd = (const void *)(uintptr_t)(desc->address + kHHDMOffset);
+    assert(cmd[33] == 0x41 && cmd[6] == 1 && cmd[7] == 0);
+    assert(memcmp(cmd + 36, bssid, 6) == 0 && memcmp(cmd + 42, sta, 6) == 0);
+    const uint8_t broadcast[] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    assert(memcmp(cmd + 48, broadcast, 6) == 0);
+    const uint8_t *body = (const void *)(uintptr_t)(desc->address3 + kHHDMOffset);
+    const uint8_t *ip = body + 8;
+    assert(net_read16(body + 6) == 0x0800 && net_checksum(ip, 20) == 0);
+    assert(net_read16(ip + 20) == 68 && net_read16(ip + 22) == 67);
+    assert(net_read32(ip + 28 + BOOTP_XID) == random_u32());
+
+    post_dhcp_reply(dma, sta, bssid, 1, random_u32() + 1, DHCP_MSG_OFFER, false);
+    advance(1);
+    inject_eapol_tx_completion(dma, index + 1);
+    ++station_wakes; // The probe completion is additional to the WPA2 fixture.
+    assert(!ax210_shutdown_waiting());
+    if (strcmp(scenario, "wpa2-traffic-no-offer") == 0) {
+        for (unsigned attempt = 1; attempt <= 2; ++attempt) {
+            advance(2000000);
+            assert(ring[index + attempt].count == 3);
+            assert(ring[index + attempt].address != desc->address);
+            inject_eapol_tx_completion(dma, index + attempt + 1);
+            ++station_wakes;
+        }
+        advance(2000000);
+        assert(ax210_shutdown_waiting());
+        return;
+    }
+    post_dhcp_reply(dma, sta, bssid, 1, random_u32(), DHCP_MSG_OFFER, false); // Replay of the accepted PN.
+    advance(1);
+    assert(!ax210_shutdown_waiting());
+    post_dhcp_reply(dma, sta, bssid, 2, random_u32(), DHCP_MSG_OFFER, false);
+    advance(1);
+    assert(ax210_shutdown_waiting());
+}
+
+// Exercise the owner mailbox, both firmware key operations, and the encrypted
+// acknowledgement through the same single-flight data queue used by DHCP.
+static void rotate_group(ax210_boot_dma_t *dma, unsigned *cursor, unsigned command,
+                         const uint8_t sta[6], const uint8_t peer[6])
+{
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        unsigned bytes = 24 + 8 + 8 + 99 + 8;
+        uint8_t *desc = post_packet(dma, 0, 0xc1, 0x80, 0, 64 + bytes);
+        desc[0] = bytes;
+        desc[12] = 0x43;
+        desc[13] = 0x0a;
+        desc[42] = 1;
+        uint8_t *frame = desc + 64;
+        frame[0] = 8;
+        frame[1] = 0x42;
+        memcpy(frame + 4, sta, 6);
+        memcpy(frame + 10, peer, 6);
+        memcpy(frame + 16, peer, 6);
+        frame[24] = attempt + 1;
+        frame[27] = 0x20;
+        const uint8_t snap[] = {0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e};
+        memcpy(frame + 32, snap, 8);
+        uint8_t *key = frame + 40;
+        key[0] = 2;
+        key[1] = 3;
+        key[3] = 95;
+        key[4] = 2;
+        key[5] = 0x13;
+        key[6] = 0x82;
+        ++station_wakes;
+        advance(1);
+        os64_wifi_event_t event;
+        assert(ax210_station_read(&station_owner, &event) == 1 && event.kind == OS64_WIFI_EAPOL);
+        assert(event.generation == radio_session && event.length == 99 && event.data[6] == 0x82);
+        os64_wifi_reply_t reply = { .generation = event.generation, .length = 99,
+            .data = {2, 3, 0, 95, 2, 3, 2} };
+        os64_wifi_keys_t keys = { .group_id = 1, .group = { 0xab }, .group_rsc = { 0x12 } };
+        if (attempt == 2)
+            keys.group[0] = 0xcd;
+        assert(ax210_station_send(&station_owner, &reply, attempt == 1 ? NULL : &keys) == 1);
+        ++station_wakes;
+        advance(1);
+        if (attempt == 2) {
+            const uint8_t remove[80] = { [0]=3, [4]=1, [8]=1, [12]=0x42 };
+            check_command(dma, command, 5, 0x18, remove, sizeof(remove));
+            post_packet(dma, 5, 0x18, 0, command++, 0);
+            ++station_wakes;
+            advance(1);
+        }
+        if (attempt != 1) {
+            uint8_t add[80] = { [0]=1, [4]=1, [8]=1, [12]=0x42, [64]=0x12 };
+            add[16] = keys.group[0];
+            check_command(dma, command, 5, 0x18, add, sizeof(add));
+            post_packet(dma, 5, 0x18, 0, command++, 0);
+            ++station_wakes;
+            advance(1);
+        }
+        const ax210_command_tfd_t *ring = (const void *)((uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
+        const ax210_command_tfd_t *entry = &ring[*cursor % 256];
+        const uint8_t *tx = (void *)(uintptr_t)(entry->address + kHHDMOffset);
+        const uint8_t *llc = (void *)(uintptr_t)(entry->address3 + kHHDMOffset);
+        assert(tx[33] == 0x41 && memcmp(llc, snap, sizeof(snap)) == 0);
+        assert(memcmp(llc + 8, reply.data, 99) == 0);
+        inject_eapol_tx_completion(dma, ++*cursor);
+        ++station_wakes;
+        assert(kDhcpStats.state == DHCP_BOUND && live_device->link_up);
+    }
+}
+
+static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
+                           unsigned index, unsigned command, bool firmware_fault)
+{
+    const uint64_t floor = 0x456789abcdefull;
+    uint64_t initial_tx = live_device->tx_frames;
+    advance(1);
+    assert(live_device != NULL && live_device->link_up && kDhcpStats.state == DHCP_SELECTING);
+    assert(kNetIPv4Address == 0 && memcmp(sta, live_device->mac, 6) == 0);
+    inject_eapol_tx_completion(dma, ++index);
+    ++station_wakes;
+    post_dhcp_reply(dma, sta, bssid, floor + 1, random_u32() + 1, DHCP_MSG_OFFER, true);
+    advance(1);
+    assert(kDhcpStats.state == DHCP_SELECTING);
+    post_dhcp_reply(dma, sta, bssid, floor + 2, random_u32(), DHCP_MSG_OFFER, true);
+    ++station_wakes; // DHCP Request enters the driver's transmit mailbox.
+    advance(1);
+    assert(kDhcpStats.state == DHCP_REQUESTING && kNetIPv4Address == 0);
+    inject_eapol_tx_completion(dma, ++index);
+    ++station_wakes;
+    post_dhcp_reply(dma, sta, bssid, floor + 3, random_u32(), DHCP_MSG_ACK, true);
+    advance(1);
+    assert(kDhcpStats.state == DHCP_BOUND && kNetIPv4Address == NET_IPV4(192, 0, 2, 2));
+    assert(kNetIPv4Netmask == NET_IPV4(255, 255, 255, 0));
+    assert(kNetIPv4Gateway == NET_IPV4(192, 0, 2, 1) && kDhcpStats.lease_dns == kNetIPv4Gateway);
+    assert(strstr(ax210_probe_report(), "phase: station-dhcp-bound") != NULL);
+
+    // After the lease, transmit enough frames to cross the scheduler ring.
+    uint8_t frame[60] = { 255, 255, 255, 255, 255, 255 };
+    memcpy(frame + 6, sta, 6);
+    net_write16(frame + 12, 0x0806);
+    for (unsigned i = 0; i < 260; ++i) {
+        assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
+        ++station_wakes;
+        advance(1);
+        // The hardware cursor advances through 256 while the DMA slots wrap.
+        assert(registers[0x460 / 4] == (0x10000u | (uint16_t)(index + 1)));
+        inject_eapol_tx_completion(dma, ++index);
+        ++station_wakes;
+        assert(live_device->tx_frames == initial_tx + 3 + i);
+    }
+    assert(live_device->tx_frames == initial_tx + 262);
+    if (lifecycle && radio_session == 1) {
+        rotate_group(dma, &index, command, sta, bssid);
+        // The AP remains present without user traffic, then sends a departure.
+        uint8_t beacon[192];
+        size_t bytes = make_beacon(beacon, false);
+        for (unsigned i = 0; i < 60; ++i) {
+            uint8_t *p = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
+            memcpy(p, beacon, bytes);
+            ++station_wakes;
+            advance(10000000);
+            assert(live_device->link_up && kDhcpStats.state == DHCP_BOUND);
+        }
+        uint8_t *p = post_packet(dma, 0, 0xc1, 0x80, 0, 64 + 26);
+        p[0] = 26;
+        p[12] = 3;
+        p[42] = 1;
+        p[64] = 0xa0;
+        memcpy(p + 68, sta, 6);
+        memcpy(p + 74, bssid, 6);
+        memcpy(p + 80, bssid, 6);
+        p[88] = 1;
+        ++station_wakes;
+        advance(1);
+    } else if (lifecycle) {
+        uint8_t *notice = post_packet(dma, 0, 0xa2, 0x80, 0, 20);
+        put32(notice + 4, 21);
+        ++station_wakes;
+        advance(1);
+    } else if (firmware_fault) {
+        assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
+        ++station_wakes;
+        advance(1);
+        post_msix(1, 1u << 25);
+        ++station_wakes;
+        advance(1);
+        assert(!live_device->link_up && (config[4 / 4] & TEST_MASTER) != 0);
+        registers[0x41c / 4] = 0x51;
+        advance(2);
+        assert(registers[0x40c / 4] == 0x804000 + 24);
+    } else {
+        advance(10000000);
+    }
+    assert(kNetIPv4Address == 0 && kDhcpStats.lease_dns == 0 && !live_device->link_up);
+    assert(live_udp == NULL && tcp_disconnects == radio_session && ax210_shutdown_waiting());
+}
+
+static void run_circular_rx(ax210_boot_dma_t *dma, const char *scenario,
+                            const uint8_t sta[6], const uint8_t bssid[6])
+{
+    if (strcmp(scenario, "wpa2-rx-duplicate") == 0) {
+        uint16_t token = dma->rx_free[dma->completion_head].token;
+        post_circular(dma, token, 0);
+        post_circular(dma, token, 0);
+        advance(1);
+        return;
+    }
+    const uint64_t group_floor = 0x456789abcdefull;
+    post_protected(dma, 1, 0, false, true, sta, bssid);
+    post_protected(dma, 1, 0, false, true, sta, bssid); // Replay.
+    post_protected(dma, 2, 0, false, false, sta, bssid); // Bad MIC.
+    unsigned first_fragment = dma->completion_head;
+    post_protected(dma, 9, 0, false, true, sta, bssid);
+    dma->rx_used[first_fragment].flags = 1;
+    post_protected(dma, 10, 0, false, true, sta, bssid); // Final part of the DMA fragment chain.
+    post_protected(dma, 1, 0, true, true, sta, bssid); // Independent TID.
+    post_protected(dma, group_floor, 2, false, true, sta, bssid); // GTK initial floor.
+    post_protected(dma, group_floor + 1, 2, false, true, sta, bssid);
+    post_protected(dma, group_floor + 2, 1, false, true, sta, bssid); // Wrong GTK ID.
+    advance(1);
+    for (unsigned i = 0; i < 2 * AX210_RX_COUNT; ++i) {
+        unsigned read = dma->completion_head;
+        if (i == AX210_RX_COUNT)
+            post_protected(dma, 2, 0, false, true, sta, bssid);
+        else
+            post_circular(dma, dma->rx_free[read].token, 0);
+        if ((i + 1) % 8 == 0) {
+            advance(1);
+            assert(!ax210_shutdown_waiting());
+        }
+    }
+    advance(25000000);
+}
+
+static void run_wpa2_station(ax210_boot_dma_t *dma, unsigned index, unsigned command, const char *scenario,
+                              const uint8_t sta[6], const uint8_t bssid[6])
+{
+    os64_wifi_event_t event;
+    assert(ax210_station_read(&unrelated_task, &event) < 0);
+    assert(ax210_station_read(&station_owner, &event) == 1 && event.kind == (wpa2_keys ? OS64_WIFI_ASSOCIATED_KEYS : OS64_WIFI_ASSOCIATED));
+    assert(event.generation == radio_session && event.ssid_length == 4 && memcmp(event.ssid, "Lab\n", 4) == 0);
+    assert(event.length == 22 && event.data[0] == 48 && event.data[1] == 20);
+    assert(memcmp(event.station, sta, 6) == 0 && memcmp(event.bssid, bssid, 6) == 0);
+    uint64_t generation = event.generation;
+    assert(ax210_station_read(&station_owner, &event) == 1 && event.kind == OS64_WIFI_EAPOL);
+    assert(event.generation == generation && event.length == 99 && event.data[6] == 0x8a);
+    assert(ax210_station_read(&station_owner, &event) == 0);
+
+    os64_wifi_reply_t reply = {
+        .generation = generation + 1,
+        .length = OS64_WIFI_REPLY_MAX,
+        .data = { 2, 3, 0, 117, 2, 1, 0x0a, [98] = 22 },
+    };
+    assert(ax210_station_send(&station_owner, &reply, NULL) < 0);
+    reply.generation = generation - 1;
+    assert(ax210_station_send(&station_owner, &reply, NULL) < 0);
+    reply.generation = generation;
+    assert(ax210_station_send(&unrelated_task, &reply, NULL) < 0);
+    assert(ax210_station_send(&station_owner, &reply, NULL) == 1);
+    ++station_wakes;
+    assert(ax210_station_send(&station_owner, &reply, NULL) == 0);
+    if (strcmp(scenario, "wpa2-handshake-owner-exit") == 0) {
+        ax210_station_departed(&station_owner);
+        ++station_wakes;
+        assert(ax210_station_send(&station_owner, &reply, NULL) < 0);
+        assert(ax210_station_read(&station_owner, &event) < 0);
+        advance(1);
+        assert(registers[0x460 / 4] != (1u << 16 | (index + 1)));
+        return;
+    }
+
+    advance(1);
+    assert(registers[0x460 / 4] == (1u << 16 | (index + 1)));
+    check_station_tx(dma, index, &reply);
+    inject_eapol_tx_completion(dma, index + 1);
+    uint8_t *key = post_eapol_key(dma, sta, bssid, true);
+    key[5] = 0x13;
+    key[6] = 0xca;
+    advance(1);
+    assert(ax210_station_read(&station_owner, &event) == 1 && event.kind == OS64_WIFI_EAPOL);
+    assert(event.generation == generation && event.data[5] == 0x13 && event.data[6] == 0xca);
+    reply.length = 99;
+    reply.data[3] = 95;
+    reply.data[5] = 3;
+    reply.data[98] = 0;
+    const os64_wifi_keys_t keys = {
+        .pairwise = { 0xa9, 0xb8 }, .group = { 0x44, 0x55 },
+        .group_id = 2, .group_rsc = { 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45 },
+    };
+    if (wpa2_keys) {
+        assert(ax210_station_send(&station_owner, &reply, NULL) < 0);
+        assert(ax210_station_send(&unrelated_task, &reply, &keys) < 0);
+        ++reply.generation;
+        assert(ax210_station_send(&station_owner, &reply, &keys) < 0);
+        --reply.generation;
+    }
+    assert(ax210_station_send(&station_owner, &reply, wpa2_keys ? &keys : NULL) == 1);
+    ++station_wakes;
+    if (wpa2_keys)
+        assert(ax210_station_send(&station_owner, &reply, &keys) < 0);
+    advance(1);
+    check_station_tx(dma, index + 1, &reply);
+    if (wpa2_keys)
+        assert(dma->command_ring[command].count == 0); // M4 is still in flight.
+    inject_eapol_tx_completion(dma, index + 2);
+    if (!wpa2_keys)
+        return;
+
+    uint8_t pairwise[80] = { [0] = 1, [4] = 1, [12] = 2, [16] = 0xa9, [17] = 0xb8 };
+    uint8_t group[80] = { [0] = 1, [4] = 1, [8] = 2, [12] = 0x42, [16] = 0x44, [17] = 0x55,
+                          [64] = 0xef, [65] = 0xcd, [66] = 0xab, [67] = 0x89, [68] = 0x67, [69] = 0x45 };
+    const uint8_t wiped[80] = {0};
+    check_command(dma, command, 5, 0x18, pairwise, sizeof(pairwise));
+    assert(!ax210_shutdown_waiting() && dma->command_ring[command + 1].count == 0);
+    assert(strstr(ax210_probe_report(), "data_port=closed") != NULL);
+    post_packet(dma, 5, 0x18, 0, command + 1, 0);
+    advance(1);
+    assert(dma->command_ring[command + 1].count == 0);
+    post_packet(dma, 5, 0x18, 0, command, 0);
+    advance(1);
+    assert(memcmp(dma->command_payloads[command].payload, wiped, sizeof(wiped)) == 0);
+    check_command(dma, command + 1, 5, 0x18, group, sizeof(group));
+    assert(strstr(ax210_probe_report(), "data_port=closed") != NULL);
+    if (strcmp(scenario, "wpa2-keys-owner-exit") == 0) {
+        ax210_station_departed(&station_owner);
+        ++station_wakes;
+        advance(1);
+        return;
+    }
+    bool rejected = strcmp(scenario, "wpa2-keys-reject") == 0;
+    post_packet(dma, rejected ? 0x45 : 5, 0x18, 0, command + 1, 0);
+    advance(1);
+    assert(memcmp(dma->command_payloads[command + 1].payload, wiped, sizeof(wiped)) == 0);
+    if (!rejected) {
+        assert(strstr(ax210_probe_report(), "phase: station-authorized\n") != NULL);
+        assert(strstr(ax210_probe_report(), "pairwise_ack=1 group_ack=1 port_opened=1 data_port=open") != NULL);
+        if (wpa2_live) {
+            run_live_dhcp(dma, sta, bssid, index + 2, command + 2, strcmp(scenario, "wifi-dhcp-fault") == 0);
+            ++station_wakes; // First DHCP Discover entered the TX mailbox.
+        } else if (wpa2_traffic)
+            run_protected_probe(dma, scenario, sta, bssid, index + 2);
+        else if (wpa2_rx)
+            run_circular_rx(dma, scenario, sta, bssid);
+        else
+            advance(3000000);
+        assert(strstr(ax210_probe_report(), "data_port=closed") != NULL);
+    }
+}
+
+static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
+{
+    const ax210_command_tfd_t *tfd = &dma->command_ring[6];
+    const uint8_t *cmd = (const uint8_t *)dma + sizeof(*dma);
+    assert(tfd->count == 2 && tfd->length == 20 && tfd->length2 == 1928);
+    assert(tfd->address + kHHDMOffset == (uintptr_t)cmd && tfd->address2 == tfd->address + 20);
+    assert(cmd[0] == 0x0d && cmd[1] == 1 && cmd[2] == 6 && cmd[3] == 0);
+    assert(cmd[4] == 0x94 && cmd[5] == 7);
+    const uint8_t *scan = cmd + 8;
+    assert(scan[8] == 2 && scan[9] == 8 && scan[45] == 1);
+    assert(scan[40] == 220 && scan[41] == 220);
+    assert(scan[52] == 1 && scan[53] == 1 && scan[54] == 1 && scan[586] == 1);
+    for (size_t i = 596; i < AX210_SCAN_REQUEST_BYTES; ++i)
+        assert(scan[i] == 0);
+    assert(registers[0x460 / 4] == 7 && registers[0x1c80 / 4] == AX210_RX_COUNT - 8);
+
+    post_packet(dma, 1, 0x0d, 0, 6, 0);
+    advance(1);
+    if (strcmp(scenario, "scan-passive-timeout") == 0) {
+        advance(5000000);
+        return;
+    }
+    if (strcmp(scenario, "scan-passive-rfkill") == 0) {
+        registers[0x24 / 4] &= ~TEST_RADIO_ENABLED;
+        advance(1);
+        return;
+    }
+
+    uint8_t beacon[192];
+    size_t bytes = make_beacon(beacon, false);
+    bool retry = strcmp(scenario, "assoc-bind-retry") == 0;
+    bool missing = strcmp(scenario, "assoc-bind-missing") == 0;
+    for (unsigned i = 0; !retry && i < 2; ++i) {
+        uint8_t *payload = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
+        memcpy(payload, beacon, bytes);
+    }
+    // A neighboring BSSID on the same channel advertises a zero-length SSID.
+    const size_t ssid_data = 64 + 36 + 2;
+    const size_t ssid_bytes = beacon[ssid_data - 1];
+    uint8_t *hidden = post_packet(dma, 0, 0xc1, 0x80, 0, bytes - ssid_bytes);
+    memcpy(hidden, beacon, ssid_data);
+    hidden[0] -= ssid_bytes;
+    hidden[64 + 21] = 0xeb;
+    hidden[ssid_data - 1] = 0;
+    memcpy(hidden + ssid_data, beacon + ssid_data + ssid_bytes, bytes - ssid_data - ssid_bytes);
+    post_packet(dma, 0, 0xc1, 0x80, 0, 8); // Shorter than the RX descriptor.
+    uint8_t *stale = post_packet(dma, 0, 0x0f, 0x80, 0, 16);
+    stale[0] = 1;
+    stale[6] = 1;
+    advance(10000);
+    assert(!ax210_shutdown_waiting());
+    uint8_t *done = post_packet(dma, 0, 0x0f, 0x80, 0, 16);
+    done[6] = 1;
+    advance(10000);
+    uint8_t index = 7;
+    for (uint8_t uid = 1; uid <= (missing ? 2 : retry ? 1 : 0); ++uid) {
+        assert(!ax210_shutdown_waiting() && registers[0x460 / 4] == (uint32_t)index + 1);
+        assert(cmd[2] == index && scan[0] == uid && scan[1] == 0);
+        uint8_t *old = post_packet(dma, 0, 0x0f, 0x80, 0, 16);
+        old[6] = 1;
+        post_packet(dma, 1, 0x0d, 0, index++, 0);
+        advance(10000);
+        assert(!ax210_shutdown_waiting() && registers[0x460 / 4] == index);
+        if (retry) {
+            uint8_t *payload = post_packet(dma, 0, 0xc1, 0x80, 0, bytes);
+            memcpy(payload, beacon, bytes);
+        }
+        done = post_packet(dma, 0, 0x0f, 0x80, 0, 16);
+        done[0] = uid;
+        done[6] = 1;
+        advance(10000);
+    }
+    if (!assoc_prepare || missing ||
+        strcmp(scenario, "assoc-auth-channel-denied") == 0)
+        return;
+
+    const uint32_t phy[] = { 0, 1, 1, 1, 0, 0, 0, 0 };
+    check_command(dma, index, 1, 8, phy, sizeof(phy));
+    bool mcc_notice = strncmp(scenario, "assoc-auth-notice", 17) == 0;
+    if (mcc_notice) {
+        bool conflict = strcmp(scenario, "assoc-auth-notice-conflict") == 0;
+        uint8_t *notice = post_packet(dma, 0, 0xc9, 0xc0, 7, 4);
+        put32(notice, conflict ? 0x00054341 : 0x00055553);
+        advance(10000);
+        if (conflict)
+            return;
+        assert(registers[0x460 / 4] == (uint32_t)index + 1 && !ax210_shutdown_waiting());
+    }
+    // PHY_CONTEXT is a legacy opcode sent with a wide host command header.
+    post_packet(dma, 0, 8, 0, index++, 0);
+    advance(10000);
+
+    const ax210_command_packet_t *rlc = &dma->command_payloads[index];
+    const uint32_t rlc_payload[] = { 0, 0x1406, 0, 0, 0, 0, 0, 0 };
+    assert(rlc->group == 5 && rlc->opcode == 8 && rlc->version == 2 && rlc->index == index);
+    assert(rlc->length == sizeof(rlc_payload) && dma->command_ring[index].length == 40);
+    assert(memcmp(rlc->payload, rlc_payload, sizeof(rlc_payload)) == 0);
+    assert(registers[0x460 / 4] == (uint32_t)index + 1);
+    if (strcmp(scenario, "assoc-prepare-timeout") == 0) {
+        advance(1000000);
+        return;
+    }
+    post_packet(dma, 5, 8, 0, index++, 0);
+    advance(10000);
+    if (!assoc_bind)
+        return;
+
+    const ax210_command_tfd_t *mac_tfd = &dma->command_ring[index];
+    const ax210_command_packet_t *mac = &dma->command_payloads[index];
+    assert(mac_tfd->count == 2 && mac_tfd->length == 20 && mac_tfd->length2 == 136);
+    assert(mac_tfd->address + kHHDMOffset == (uintptr_t)mac && mac_tfd->address2 == mac_tfd->address + 20);
+    assert(mac->group == 1 && mac->opcode == 0x28 && mac->version == 0 && mac->index == index && mac->length == 148);
+    uint8_t expected_mac[148] = {0};
+    put32(expected_mac + 4, 1);
+    put32(expected_mac + 8, 5);
+    memcpy(expected_mac + 16, "\x02\x11\x22\x33\x44\x55", 6);
+    memcpy(expected_mac + 24, "\x02\x00\x00\x00\x00\xee", 6);
+    put32(expected_mac + 32, 3);
+    put32(expected_mac + 36, 1);
+    put32(expected_mac + 44, 32);
+    put32(expected_mac + 48, 16);
+    put32(expected_mac + 52, wpa2_live ? 0x46 : 0x44);
+    put32(expected_mac + 116, 100);
+    put32(expected_mac + 124, 200);
+    put32(expected_mac + 132, 10);
+    assert(memcmp(mac->payload, expected_mac, sizeof(expected_mac)) == 0);
+    post_packet(dma, 0, 0x28, 0, index++, 0);
+    advance(10000);
+
+    const uint32_t binding[] = { 0, 1, 0, UINT32_MAX, UINT32_MAX, 0, 0 };
+    check_command(dma, index, 1, 0x2b, binding, sizeof(binding));
+    uint8_t *status = post_packet(dma, 0, 0x2b, 0, index, 4);
+    put32(status, strcmp(scenario, "assoc-bind-rejected") == 0 ? 1 : 0);
+    advance(10000);
+    if (!assoc_queue)
+        return;
+
+    uint8_t peer[48] = {0};
+    memcpy(peer + 8, "\x02\x00\x00\x00\x00\xee", 6);
+    put32(peer + 24, 0x3c000000u);
+    check_command(dma, 11, 1, 0x18, peer, sizeof(peer));
+    bool reject_peer = strcmp(scenario, "assoc-queue-peer-rejected") == 0;
+    status = post_packet(dma, 1, 0x18, 0, 11, 4);
+    put32(status, reject_peer ? 2 : 1);
+    advance(10000);
+    if (reject_peer)
+        return;
+
+    uint8_t queue[36] = {0};
+    put32(queue + 4, 1);
+    queue[8] = 15;
+    put32(queue + 16, 5);
+    const size_t ring_bytes = 256 * 256;
+    const uint8_t *tx_ring = (const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE;
+    const uint64_t ring_addr = (uintptr_t)tx_ring - kHHDMOffset;
+    const uint64_t bc_addr = ring_addr + ring_bytes;
+    memcpy(queue + 20, &bc_addr, sizeof(bc_addr));
+    memcpy(queue + 28, &ring_addr, sizeof(ring_addr));
+    check_command(dma, 12, 5, 0x17, queue, sizeof(queue));
+    for (size_t i = 0; i < ring_bytes + 2048; ++i)
+        assert(tx_ring[i] == 0);
+    status = post_packet(dma, 5, 0x17, 0, 12, 8);
+    bool invalid_queue = strcmp(scenario, "assoc-queue-invalid") == 0;
+    status[0] = invalid_queue ? 0 : 1;
+    status[2] = 1; // AX210 reply on the P5.
+    status[6] = invalid_queue ? 0xcd : 0;
+    status[7] = invalid_queue ? 0xab : 0;
+    advance(10000);
+    if (!assoc_auth) {
+        assert(registers[0x460 / 4] == 13);
+        return;
+    }
+
+    uint8_t auth_index = 13;
+    if (mcc_notice) {
+        const uint32_t refresh[7] = { 0x00055553 };
+        check_command(dma, auth_index, 1, 0xc8, refresh, sizeof(refresh));
+        uint8_t *profile = post_packet(dma, 1, 0xc8, 0, auth_index++, 20 + 14 * 4);
+        put32(profile + 4, 0x5553);
+        put32(profile + 16, 14);
+        bool denied = strcmp(scenario, "assoc-auth-notice-denied") == 0;
+        put32(profile + 20, denied ? 9 : 0x109);
+        advance(10000);
+        if (denied) {
+            assert(registers[0x460 / 4] == auth_index);
+            return;
+        }
+    }
+    const uint32_t clear_stats = 1;
+    check_command(dma, auth_index, 1, 0x9c, &clear_stats, sizeof(clear_stats));
+    post_packet(dma, 1, 0x9c, 0, auth_index++, 0);
+    advance(10000);
+    const uint32_t protect[] = { 0, 1, 0, assoc_join ? 1600 : 900, 0, 0 };
+    check_command(dma, auth_index, 3, 5, protect, sizeof(protect));
+    uint8_t *event = post_packet(dma, 3, 0xfb, 0xc0, 0, 16);
+    put32(event + 4, 1);
+    put32(event + 8, 1);
+    advance(10000);
+    assert(registers[0x460 / 4] == (uint32_t)auth_index + 1);
+    post_packet(dma, 3, 5, 0, auth_index, 0);
+    advance(10000);
+
+    const ax210_command_tfd_t *auth_tfd = (const ax210_command_tfd_t *)tx_ring;
+    const uint8_t *auth = tx_ring + ring_bytes + 2048;
+    const uint64_t auth_phys = bc_addr + 2048;
+    const uint8_t station[] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    const uint8_t bssid[] = { 0x02, 0, 0, 0, 0, 0xee };
+    assert(auth_tfd->count == 3 && auth_tfd->length == 20 && auth_tfd->address == auth_phys);
+    assert(auth_tfd->length2 == 36 && auth_tfd->address2 == auth_phys + 20);
+    assert(auth_tfd->length3 == 6 && auth_tfd->address3 == auth_phys + 56);
+    assert(tx_ring[ring_bytes] == 30 && tx_ring[ring_bytes + 1] == 0);
+    assert(auth[0] == 0x1c && auth[1] == 0 && auth[2] == 0 && auth[3] == 1);
+    assert(auth[4] == 30 && auth[6] == 3 && auth[20] == 0 && auth[21] == 0x40 && auth[32] == 0xb0);
+    assert(memcmp(auth + 36, bssid, 6) == 0 && memcmp(auth + 42, station, 6) == 0);
+    assert(memcmp(auth + 48, bssid, 6) == 0 && auth[58] == 1);
+    assert(registers[0x460 / 4] == 0x10001u && !ax210_shutdown_waiting());
+
+    if (wpa2_live) {
+        uint8_t *during_auth = post_packet(dma, 0, 0xc1, 0xc0, 0, bytes);
+        memcpy(during_auth, beacon, bytes);
+        uint8_t *departure = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + 26);
+        departure[0] = 26;
+        departure[12] = 3;
+        departure[42] = 1;
+        uint8_t *deauth = departure + 64;
+        deauth[0] = 0xc0;
+        memcpy(deauth + 4, station, 6);
+        memcpy(deauth + 10, bssid, 6);
+        memcpy(deauth + 16, bssid, 6);
+        deauth[24] = 7;
+        station_wakes += 2;
+        advance(1);
+    }
+    uint8_t *reply = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + 32);
+    reply[0] = 32;
+    reply[3] = 0x20; // This frame has two alignment bytes before the body.
+    reply[12] = 3;
+    reply[42] = 1;
+    uint8_t *frame = reply + 64;
+    frame[0] = 0xb0;
+    memcpy(frame + 4, station, 6);
+    memcpy(frame + 10, bssid, 6);
+    memcpy(frame + 16, bssid, 6);
+    frame[28] = 2;
+    bool wrong_peer = strcmp(scenario, "assoc-auth-wrong-peer") == 0;
+    bool auth_retry = strcmp(scenario, "assoc-join-retry") == 0;
+    bool auth_exhausted = strcmp(scenario, "assoc-join-no-reply") == 0;
+    bool delayed_retry = strcmp(scenario, "wifi-dhcp-auth-retry") == 0;
+    bool delayed_exhausted = strcmp(scenario, "wifi-dhcp-auth-no-reply") == 0;
+    if (wrong_peer || auth_retry || auth_exhausted || delayed_retry || delayed_exhausted)
+        frame[15] ^= 1u;
+    advance(10000);
+    assert(!ax210_shutdown_waiting());
+
+    uint8_t *tx = post_packet(dma, 0, 0x1c, 0, 0, 48);
+    tx[0] = 1;
+    tx[36] = 1;
+    tx[40] = 1;
+    tx[44] = 1;
+    advance(10000);
+    if (wrong_peer) {
+        advance(700000);
+        return;
+    }
+    if (!assoc_join)
+        return;
+
+    unsigned auth_slots = 1;
+    if (auth_retry || auth_exhausted) {
+        unsigned attempts = auth_exhausted ? 3 : 2;
+        for (unsigned slot = 1; slot < attempts; ++slot) {
+            advance(300000);
+            assert(registers[0x460 / 4] == (0x10000u | (slot + 1)) && !ax210_shutdown_waiting());
+            const uint8_t *retry_cmd = auth + slot * (56 + AX210_ASSOC_BODY_MAX);
+            assert(retry_cmd[2] == slot && retry_cmd[32] == 0xb0 && retry_cmd[54] == slot * 16);
+            assert(auth_tfd[slot].length3 == 6 && retry_cmd[58] == 1);
+            if (auth_retry) {
+                uint8_t *late = post_packet(dma, 0, 0x1c, 0, 0, 48);
+                memcpy(late, tx, 48);
+                uint8_t *matched = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + 32);
+                memcpy(matched, reply, 64 + 32);
+                matched[64 + 15] = bssid[5];
+                advance(10000);
+                assert(registers[0x460 / 4] == (0x10000u | (slot + 1)) && !ax210_shutdown_waiting());
+            }
+            uint8_t *new_tx = post_packet(dma, 0, 0x1c, 0, 0, 48);
+            memcpy(new_tx, tx, 48);
+            new_tx[44] = slot + 1;
+            advance(10000);
+        }
+        if (auth_exhausted) {
+            advance(300000);
+            return;
+        }
+        auth_slots = attempts;
+    }
+    if (delayed_retry || delayed_exhausted) {
+        uint8_t auth_reply[64 + 32];
+        memcpy(auth_reply, reply, sizeof(auth_reply));
+        auth_reply[64 + 15] = bssid[5];
+        for (unsigned round = 1; round <= (delayed_retry ? 1u : 3u); ++round) {
+            for (unsigned attempt = 2; attempt <= 3; ++attempt) {
+                advance(300000);
+                ++auth_slots;
+                assert(registers[0x460 / 4] == (0x10000u | auth_slots));
+                uint8_t *completion = post_packet(dma, 0, 0x1c, 0, 0, 48);
+                completion[0] = completion[36] = completion[40] = 1;
+                completion[44] = auth_slots;
+                ++station_wakes;
+                advance(1);
+            }
+            advance(300000);
+            if (round == 3)
+                return;
+            uint64_t retry_at = now_us + 16000000;
+            assert(strstr(ax210_probe_report(), "phase: station-auth-retry-wait\n"));
+            assert(!ax210_shutdown_waiting());
+            advance(800000);
+            // The old session expires during the pause. A late reply and a
+            // full RX ring of unrelated notifications must leave the join waiting.
+            uint8_t *ended = post_packet(dma, 3, 0xfb, 0xc0, 0, 16);
+            ended[4] = 1;
+            memcpy(post_packet(dma, 0, 0xc1, 0xc0, 0, sizeof(auth_reply)), auth_reply, sizeof(auth_reply));
+            station_wakes += 2;
+            advance(1);
+            for (unsigned i = 0; i < AX210_RX_COUNT; ++i) {
+                post_packet(dma, 0, 0xf7, 0x80, 0, 0);
+                ++station_wakes;
+                advance(1);
+            }
+            advance(retry_at - now_us - 1);
+            assert(registers[0x460 / 4] == (0x10000u | auth_slots));
+            advance(1);
+            assert(strstr(ax210_probe_report(), "phase: station-auth-retrying\n"));
+            check_command(dma, ++auth_index, 3, 5, protect, sizeof(protect));
+            post_packet(dma, 3, 5, 0, auth_index, 0);
+            ++station_wakes;
+            advance(1);
+            event = post_packet(dma, 3, 0xfb, 0xc0, 0, 16);
+            event[4] = event[8] = 1;
+            ++station_wakes;
+            advance(1);
+            ++auth_slots;
+            assert(registers[0x460 / 4] == (0x10000u | auth_slots));
+            uint8_t *completion = post_packet(dma, 0, 0x1c, 0, 0, 48);
+            completion[0] = completion[36] = completion[40] = 1;
+            completion[44] = auth_slots;
+            ++station_wakes;
+            advance(1);
+        }
+        // The successful reply in round two follows its matching TX completion.
+        memcpy(post_packet(dma, 0, 0xc1, 0xc0, 0, sizeof(auth_reply)), auth_reply, sizeof(auth_reply));
+        ++station_wakes;
+        advance(1);
+    }
+
+    const ax210_command_tfd_t *assoc_tfd = auth_tfd + auth_slots;
+    const uint8_t *assoc = auth + auth_slots * (56 + AX210_ASSOC_BODY_MAX);
+    const uint8_t expected_body[] = {
+        0x31, 0x04, 10, 0, 0, 4, 'L', 'a', 'b', '\n', 1, 5, 2, 4, 12, 24, 108,
+        48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
+    };
+    assert(assoc_tfd->count == 3 && assoc_tfd->length == 20 && assoc_tfd->length2 == 36);
+    assert(assoc_tfd->address + kHHDMOffset == (uintptr_t)assoc);
+    assert(assoc_tfd->length3 == sizeof(expected_body) && assoc_tfd->address3 == assoc_tfd->address + 56);
+    assert(tx_ring[ring_bytes + 2 * auth_slots] == 24 + sizeof(expected_body));
+    assert(assoc[0] == 0x1c && assoc[2] == auth_slots && assoc[3] == 1 && assoc[32] == 0 && assoc[54] == 16 * auth_slots);
+    assert(memcmp(assoc + 36, bssid, 6) == 0 && memcmp(assoc + 42, station, 6) == 0);
+    assert(memcmp(assoc + 48, bssid, 6) == 0 && memcmp(assoc + 56, expected_body, sizeof(expected_body)) == 0);
+    assert(registers[0x460 / 4] == (0x10000u | (auth_slots + 1)) && !ax210_shutdown_waiting());
+
+    tx = post_packet(dma, 0, 0x1c, 0, 0, 48);
+    tx[0] = 1;
+    tx[36] = 1;
+    tx[40] = 1;
+    tx[44] = auth_slots + 1;
+    advance(10000);
+    assert(!ax210_shutdown_waiting());
+    reply = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + 30);
+    reply[0] = 30;
+    reply[12] = 3;
+    reply[42] = 1;
+    frame = reply + 64;
+    frame[0] = 0x10;
+    memcpy(frame + 4, station, 6);
+    memcpy(frame + 10, bssid, 6);
+    memcpy(frame + 16, bssid, 6);
+    bool rejected = strcmp(scenario, "assoc-join-rejected") == 0;
+    frame[26] = rejected ? 17 : 0;
+    frame[28] = 42;
+    frame[29] = 0xc0;
+    advance(10000);
+    if (rejected)
+        return;
+    bool eapol_missing = strcmp(scenario, "wpa2-probe-missing") == 0;
+    if (wpa2_probe && !eapol_missing) {
+        post_eapol_key(dma, station, bssid, false);
+        advance(10000);
+    }
+
+    uint8_t update_index = auth_index + 1;
+    memset(peer + 8, 0, 6);
+    peer[0] = 1;
+    check_command(dma, update_index, 1, 0x18, peer, sizeof(peer));
+    status = post_packet(dma, 1, 0x18, 0, update_index++, 4);
+    put32(status, 1);
+    advance(10000);
+
+    uint8_t *fresh = post_packet(dma, 0, 0xc1, 0xc0, 0, bytes);
+    memcpy(fresh, beacon, bytes);
+    put32(fresh + 44, 12345);
+    put32(fresh + 64 + 24, 54321);
+    fresh[bytes - 4] = 1; // DTIM is one beacon interval away.
+    advance(10000);
+    mac = &dma->command_payloads[update_index];
+    assert(mac->opcode == 0x28 && mac->group == 1 && mac->length == sizeof(expected_mac));
+    put32(expected_mac + 4, 2);
+    put32(expected_mac + 52, 0x44);
+    put32(expected_mac + 100, 1);
+    put32(expected_mac + 104, 12345 + 102400);
+    put32(expected_mac + 108, 54321 + 102400);
+    put32(expected_mac + 136, 42);
+    put32(expected_mac + 140, 12345);
+    assert(memcmp(mac->payload, expected_mac, sizeof(expected_mac)) == 0);
+    post_packet(dma, 1, 0x28, 0, update_index, 0);
+    advance(10000);
+    if (wpa2_live) {
+        const uint32_t enable = 1;
+        check_command(dma, ++update_index, 1, 0x77, &enable, sizeof(enable));
+        post_packet(dma, 0, 0x77, 0, update_index, 0);
+        ++station_wakes;
+        advance(1);
+        uint8_t power[40] = { [4] = 1, [6] = 25 };
+        check_command(dma, ++update_index, 1, 0xa9, power, sizeof(power));
+        post_packet(dma, 0, 0xa9, 0, update_index, 0);
+        ++station_wakes;
+        advance(1);
+    }
+    if (wpa2_handshake) {
+        run_wpa2_station(dma, auth_slots + 1, update_index + 1, scenario, station, bssid);
+    } else if (wpa2_probe) {
+        assert(!ax210_shutdown_waiting() && (config[4 / 4] & TEST_MASTER) != 0);
+        uint8_t *eapol = post_eapol_key(dma, station, bssid, true);
+        if (eapol_missing)
+            eapol[4 + 94] = 1; // Declared key data exceeds the actual frame.
+        uint8_t other_bssid[6];
+        memcpy(other_bssid, bssid, sizeof(other_bssid));
+        other_bssid[5] ^= 1u;
+        post_eapol_key(dma, station, other_bssid, false);
+        advance(10000);
+        assert(!ax210_shutdown_waiting() && registers[0x460 / 4] == (uint32_t)update_index + 1);
+        advance(6000000);
+    }
 }
 
 static void run_init_commands(ax210_boot_dma_t *dma, const char *scenario)
@@ -267,10 +1408,10 @@ static void run_init_commands(ax210_boot_dma_t *dma, const char *scenario)
     put32(nvm + 16, 3);
     put32(nvm + 20, 1);
     put32(nvm + 24, 110);
-    put32(nvm + 28, 1);
+    put32(nvm + 28, assoc_auth ? 0x109 : 9); // Valid and active, plus 20 MHz for TX.
     advance(10000);
 
-    const uint32_t coex[] = { 3, 0 };
+    const uint32_t coex[] = { 1, 1u << 4 };
     check_command(dma, 3, 1, 0x9b, coex, sizeof(coex));
     assert(!ax210_shutdown_waiting() && free_count == 0);
     if (strcmp(scenario, "coex-timeout") == 0) {
@@ -284,6 +1425,32 @@ static void run_init_commands(ax210_boot_dma_t *dma, const char *scenario)
         post_packet(dma, p5_pnvm ? 0 : 1, 0x9b, 0, 3, 0);
     }
     advance(10000);
+
+    if (!scan_prepare)
+        return;
+
+    const uint32_t mcc_request[7] = { 0x00105a5a };
+    check_command(dma, 4, 1, 0xc8, mcc_request, sizeof(mcc_request));
+    bool bad_mcc = strcmp(scenario, "scan-bad-mcc") == 0;
+    bool no_channels = strcmp(scenario, "scan-no-channel") == 0;
+    uint8_t *mcc = post_packet(dma, 1, 0xc8, 0, 4, 20 + 14 * 4);
+    bool wrong_country = strcmp(scenario, "assoc-auth-country-denied") == 0;
+    put32(mcc + 4, wrong_country ? 0x4341 : assoc_auth ? 0x3030 : 0x5553);
+    put32(mcc + 16, bad_mcc ? UINT32_MAX : 14);
+    bool no_tx_width = strcmp(scenario, "assoc-auth-channel-denied") == 0;
+    put32(mcc + 20 + (no_channels ? 1 : 0) * 4, assoc_auth && !no_tx_width ? 0x109 : 9);
+    advance(10000);
+    if (bad_mcc || no_channels || wrong_country) {
+        assert(registers[0x460 / 4] == 5);
+        return;
+    }
+
+    const uint32_t scan_config[] = { 0, 3, 3 };
+    check_command(dma, 5, 1, 0x0c, scan_config, sizeof(scan_config));
+    post_packet(dma, 1, 0x0c, 0, 5, 0);
+    advance(10000);
+    if (scan_passive)
+        run_passive_scan(dma, scenario);
 }
 
 static void run_firmware(const char *scenario)
@@ -333,8 +1500,13 @@ static void run_firmware(const char *scenario)
 
     bool interrupt = strcmp(scenario, "shutdown") == 0;
     bool msix_fault = strcmp(scenario, "msix-fault") == 0;
+    bool bad_mcc = strcmp(scenario, "scan-bad-mcc") == 0;
+    bool no_channels = strcmp(scenario, "scan-no-channel") == 0;
+    bool scan_timeout = strcmp(scenario, "scan-passive-timeout") == 0;
+    bool scan_rfkill = strcmp(scenario, "scan-passive-rfkill") == 0;
     bool bad_token = strcmp(scenario, "bad-token") == 0;
     bool unsafe = strcmp(scenario, "unsafe-stop") == 0;
+    bool auth_rounds_exhausted = strcmp(scenario, "wifi-dhcp-auth-no-reply") == 0;
     if (msix_fault) {
         post_msix(1u << 21, 0); // FH error while the loader owns DMA.
         advance(1);
@@ -347,6 +1519,8 @@ static void run_firmware(const char *scenario)
         put32(notify, 0xcafe);
         put32(notify + 4, 77);
         put32(notify + 8, 0xf92b5fed);
+        put32(notify + 20, 0x400000);
+        put32(notify + 108, 0x804000);
         put32(notify + 116, 0x510d0);
         dma->rx_used[0].token = bad_token ? AX210_RX_COUNT : 0;
         advance(10000);
@@ -370,7 +1544,51 @@ static void run_firmware(const char *scenario)
         assert(registers[0x2804 / 4] == UINT32_MAX && registers[0x280c / 4] == UINT32_MAX);
         registers[0x2810 / 4] = 0;
         ax210_isr();
-        assert(registers[0x2810 / 4] == 0 && irq_wakes == (msix_fault ? 2u : 8u));
+        assert(registers[0x2810 / 4] == 0);
+        unsigned expected_wakes = scan_prepare ? (bad_mcc || no_channels ? 9 : 10) : 8;
+        if (scan_passive)
+            expected_wakes = scan_timeout || scan_rfkill ? 11 : 17;
+        if (assoc_bind) {
+            if (strcmp(scenario, "assoc-bind-missing") == 0 || strcmp(scenario, "assoc-bind-retry") == 0)
+                expected_wakes += 6;
+            else
+                expected_wakes += 4;
+        }
+        else if (assoc_prepare)
+            expected_wakes += strcmp(scenario, "assoc-prepare-timeout") == 0 ? 1 : 2;
+        if (assoc_queue)
+            expected_wakes += strcmp(scenario, "assoc-queue-peer-rejected") == 0 ? 1 : 2;
+        if (assoc_auth) {
+            if (strcmp(scenario, "assoc-auth-country-denied") == 0)
+                expected_wakes = 9;
+            else if (strcmp(scenario, "assoc-auth-channel-denied") == 0)
+                expected_wakes = 17;
+            else if (strcmp(scenario, "assoc-auth-notice-conflict") == 0)
+                expected_wakes = 18;
+            else if (strcmp(scenario, "assoc-auth-notice-denied") == 0)
+                expected_wakes += 2;
+            else if (strcmp(scenario, "assoc-auth-notice") == 0)
+                expected_wakes += 7;
+            else
+                expected_wakes += 5;
+        }
+        if (assoc_join && !auth_rounds_exhausted) {
+            if (strcmp(scenario, "assoc-join-rejected") == 0 || strcmp(scenario, "assoc-join-no-reply") == 0)
+                expected_wakes += 2;
+            else if (strcmp(scenario, "assoc-join-retry") == 0)
+                expected_wakes += 8;
+            else
+                expected_wakes += 5;
+        }
+        if (auth_rounds_exhausted)
+            expected_wakes += station_wakes;
+        else if (wpa2_keys)
+            expected_wakes += station_wakes + (strcmp(scenario, "wpa2-keys-owner-exit") == 0 ? 6 : 7);
+        else if (wpa2_handshake)
+            expected_wakes += station_wakes + (strcmp(scenario, "wpa2-handshake") == 0 ? 4 : 1);
+        else if (wpa2_probe)
+            expected_wakes += strcmp(scenario, "wpa2-probe-missing") == 0 ? 2 : 3;
+        assert(irq_wakes == (msix_fault ? 2u : expected_wakes));
     }
     if (unsafe) {
         advance(150000);
@@ -403,7 +1621,178 @@ static void run_firmware(const char *scenario)
         assert(strstr(report, "firmware rejected the current command") != NULL);
     else if (strcmp(scenario, "coex-timeout") == 0)
         assert(strstr(report, "timed out waiting for BT_CONFIG reply") != NULL);
-    else {
+    else if (bad_mcc)
+        assert(strstr(report, "invalid MCC_UPDATE channel profile") != NULL);
+    else if (no_channels)
+        assert(strstr(report, "firmware supplied no eligible 2.4 GHz channels") != NULL);
+    else if (scan_timeout)
+        assert(strstr(report, "timed out waiting for passive scan completion") != NULL);
+    else if (scan_rfkill)
+        assert(strstr(report, "radio switch disabled during passive scan") != NULL);
+    else if (auth_rounds_exhausted) {
+        assert(strstr(report, "phase: failed\nreason: timed out waiting for the AP authentication reply") != NULL);
+        assert(strstr(report, "station_auth_rx: attempts=9 auth_mpdus=1 unmatched=1") != NULL);
+        assert(strstr(report, "auth_round: 3\n") != NULL);
+        assert(strstr(report, "station_assoc: sent=0") != NULL);
+    } else if (wpa2_live) {
+        if (strcmp(scenario, "wifi-dhcp-fault") == 0) {
+            assert(strstr(report, "AX210 firmware fault on the authorized Wi-Fi link") != NULL);
+            assert(strstr(report, "fault_irq: hw=0x02000000 fh=0x00000001") != NULL);
+            assert(strstr(report, "tx_pending=60") != NULL);
+            assert(strstr(report, "fault_fw: lmac=0x00000051/81") != NULL);
+            assert(strstr(report, "umac=0x00000051/81") != NULL);
+        } else if (lifecycle && radio_session == 1) {
+            assert(strstr(report, "phase: reconnecting") && strstr(report, "link_departure_reason: 1"));
+        } else if (lifecycle) {
+            assert(strstr(report, "lost associated AP beacons"));
+        } else {
+            assert(strstr(report, "Wi-Fi DHCP lease expired") != NULL);
+        }
+        assert(strstr(report, "group=3") != NULL);
+        if (strcmp(scenario, "wifi-dhcp-auth-retry") == 0) {
+            assert(strstr(report, "auth_round: 2\n") != NULL);
+            assert(strstr(report, "station_auth_rx: attempts=4 auth_mpdus=2 unmatched=1") != NULL);
+            assert(strstr(report, "auth_radio: rx=4 peer_beacons=1 peer_departures=1 reason=7") != NULL);
+        } else {
+            assert(strstr(report, "auth_radio: rx=3 peer_beacons=1 peer_departures=1 reason=7") != NULL);
+        }
+    } else if (wpa2_traffic) {
+        bool success = strcmp(scenario, "wpa2-traffic") == 0;
+        assert(strstr(report, success ? "phase: station-traffic-verified" : "no matching protected DHCP offer") != NULL);
+        assert(strstr(report, success ? "tx_ack=1 tx_status=0x01 offer=unicast" :
+                                        "discover=3 tx_ack=3 tx_status=0x01 offer=none") != NULL);
+    } else if (wpa2_rx) {
+        if (strcmp(scenario, "wpa2-rx-duplicate") == 0) {
+            assert(strstr(report, "circular RX completion named a host-owned buffer") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-rx-observed") != NULL);
+            assert(strstr(report, "wraps=2 unicast=3 group=1 replay=2") != NULL);
+        }
+        assert(strstr(report, "data_port=closed") != NULL);
+    } else if (wpa2_keys) {
+        bool success = strcmp(scenario, "wpa2-keys") == 0;
+        bool owner_exit = strcmp(scenario, "wpa2-keys-owner-exit") == 0;
+        assert(strstr(report, success ? "phase: station-keys-verified" : "phase: failed") != NULL);
+        assert(strstr(report, success ? "pairwise_ack=1 group_ack=1 port_opened=1 data_port=closed" :
+                                        "pairwise_ack=1 group_ack=0 port_opened=0 data_port=closed") != NULL);
+        if (owner_exit) {
+            assert(strstr(report, "station service exited during the handshake") != NULL);
+        } else {
+            os64_wifi_event_t event;
+            assert(ax210_station_read(&station_owner, &event) == 1);
+            assert(event.kind == (success ? OS64_WIFI_KEYS_VERIFIED : OS64_WIFI_ENDED));
+            if (!success)
+                assert(strstr(report, "firmware rejected the group CCMP key command") != NULL);
+        }
+    } else if (wpa2_handshake) {
+        if (strcmp(scenario, "wpa2-handshake-owner-exit") == 0)
+            assert(strstr(report, "station service exited during the handshake") != NULL);
+        else {
+            assert(strstr(report, "phase: station-wpa2-exchanged\n") != NULL);
+            assert(strstr(report, "message2_tx=1 message4_tx=1") != NULL);
+            os64_wifi_event_t event;
+            assert(ax210_station_read(&station_owner, &event) == 1 && event.kind == OS64_WIFI_EXCHANGED);
+        }
+    } else if (wpa2_probe) {
+        assert(strstr(report, "station_assoc: sent=1 tx_seen=1 tx_status=0x01 reply=1 status=0 aid=42 beacon=1 peer=1 mac=1") != NULL);
+        if (strcmp(scenario, "wpa2-probe-missing") == 0) {
+            assert(strstr(report, "timed out waiting for WPA2 message 1") != NULL);
+            assert(strstr(report, "station_eapol: key_frames=0 message1=0") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-eapol-ready\n") != NULL);
+            assert(strstr(report, "station_eapol: key_frames=2 message1=2") != NULL);
+        }
+    } else if (assoc_join) {
+        if (strcmp(scenario, "assoc-join-no-reply") == 0) {
+            assert(strstr(report, "timed out waiting for the AP authentication reply") != NULL);
+            assert(strstr(report, "station_auth_rx: attempts=3 auth_mpdus=1 unmatched=1") != NULL);
+            assert(strstr(report, "station_assoc: sent=0") != NULL);
+        } else if (strcmp(scenario, "assoc-join-rejected") == 0) {
+            assert(strstr(report, "sent=1 tx_seen=1 tx_status=0x01 reply=1 status=0") != NULL);
+            assert(strstr(report, "reason: AP rejected association") != NULL);
+            assert(strstr(report, "station_assoc: sent=1 tx_seen=1 tx_status=0x01 reply=1 status=17 aid=0 beacon=0 peer=0 mac=0") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-associated\n") != NULL);
+            assert(strstr(report, "station_assoc: sent=1 tx_seen=1 tx_status=0x01 reply=1 status=0 aid=42 beacon=1 peer=1 mac=1") != NULL);
+            if (strcmp(scenario, "assoc-join-retry") == 0)
+                assert(strstr(report, "station_auth_rx: attempts=2 auth_mpdus=2 unmatched=1") != NULL);
+        }
+    } else if (assoc_auth) {
+        if (strcmp(scenario, "assoc-auth-country-denied") == 0) {
+            assert(strstr(report, "firmware channel profile conflicts with the configured country") != NULL);
+            assert(strstr(report, "sent=0 tx_seen=0") != NULL);
+        } else if (strcmp(scenario, "assoc-auth-channel-denied") == 0) {
+            assert(strstr(report, "no eligible 2.4 GHz 20 MHz transmit channels") != NULL);
+            assert(strstr(report, "country=0x5553 tx_20_2g=0x0000 session=0 sent=0 tx_seen=0") != NULL);
+        } else if (strcmp(scenario, "assoc-auth-notice-conflict") == 0) {
+            assert(strstr(report, "firmware country notification conflicts with the configured country") != NULL);
+            assert(strstr(report, "station_mcc_notice: country=0x4341 source=5 refreshed=0") != NULL);
+            assert(strstr(report, "sent=0 tx_seen=0") != NULL);
+        } else if (strcmp(scenario, "assoc-auth-notice-denied") == 0) {
+            assert(strstr(report, "the refreshed firmware profile disallows the selected transmit channel") != NULL);
+            assert(strstr(report, "sent=0 tx_seen=0") != NULL);
+        } else if (strcmp(scenario, "assoc-auth-wrong-peer") == 0) {
+            assert(strstr(report, "timed out waiting for the AP authentication reply") != NULL);
+            assert(strstr(report, "sent=1 tx_seen=1 tx_status=0x01 reply=0") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-authenticated\n") != NULL);
+            assert(strstr(report, "sent=1 tx_seen=1 tx_status=0x01 reply=1 status=0") != NULL);
+            if (strcmp(scenario, "assoc-auth-notice") == 0)
+                assert(strstr(report, "station_mcc_notice: country=0x5553 source=5 refreshed=1") != NULL);
+        }
+    } else if (assoc_queue) {
+        if (strcmp(scenario, "assoc-queue-peer-rejected") == 0) {
+            assert(strstr(report, "firmware rejected the AP peer") != NULL);
+            assert(strstr(report, "station_queue: peer=0 queue=0\n") != NULL);
+        } else if (strcmp(scenario, "assoc-queue-invalid") == 0) {
+            assert(strstr(report, "SCD_QUEUE_CONFIG returned an invalid queue ID") != NULL);
+            assert(strstr(report, "station_queue: peer=1 queue=0\n") != NULL);
+            assert(strstr(report, "station_queue_reply: bytes=8 id=0 flags=0x0001 write=0 reserved=0xabcd\n") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-queue-ready\n") != NULL);
+            assert(strstr(report, "station_queue: peer=1 queue=1\n") != NULL);
+            assert(strstr(report, "station_queue_reply: bytes=8 id=1 flags=0x0001 write=0 reserved=0x0000\n") != NULL);
+            assert(strstr(report, "replies=13 ") != NULL);
+        }
+    } else if (assoc_bind) {
+        if (strcmp(scenario, "assoc-bind-missing") == 0) {
+            assert(strstr(report, "configured SSID was absent from three passive scans") != NULL);
+            assert(strstr(report, "scan_attempts: 3\n") != NULL);
+            assert(strstr(report, "channel=0 phy=0 rlc=0 mac=0 binding=0\n") != NULL);
+        } else if (strcmp(scenario, "assoc-bind-rejected") == 0) {
+            assert(strstr(report, "firmware rejected the station binding") != NULL);
+            assert(strstr(report, "channel=1 phy=1 rlc=1 mac=1 binding=0\n") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-bound\n") != NULL);
+            assert(strstr(report, "channel=1 phy=1 rlc=1 mac=1 binding=1\n") != NULL);
+            bool retried = strcmp(scenario, "assoc-bind-retry") == 0;
+            assert(strstr(report, retried ? "scan_attempts: 2\n" : "scan_attempts: 1\n") != NULL);
+            assert(strstr(report, retried ? "replies=12 " : "replies=11 ") != NULL);
+        }
+    } else if (assoc_prepare) {
+        if (strcmp(scenario, "assoc-prepare-timeout") == 0) {
+            assert(strstr(report, "timed out waiting for RLC_CONFIG reply") != NULL);
+            assert(strstr(report, "station_prepare: channel=1 phy=1 rlc=0 mac=0 binding=0\n") != NULL);
+        } else {
+            assert(strstr(report, "phase: station-phy-ready\n") != NULL);
+            assert(strstr(report, "station_prepare: channel=1 phy=1 rlc=1 mac=0 binding=0\n") != NULL);
+            assert(strstr(report, "replies=9 ") != NULL);
+        }
+    } else if (scan_passive) {
+        assert(strstr(report, "phase: scan-complete\n") != NULL);
+        assert(strstr(report, "replies=7") != NULL);
+        assert(strstr(report, "scan: status=1 bss=2 dropped=0 mpdus=4 beacons=3\n") != NULL);
+        assert(strstr(report, "channel=1 signal_dbm=-47 security=rsn ssid=\"Lab\\x0a\"") != NULL);
+        assert(strstr(report, "bss: 02:00:00:00:00:eb channel=1 signal_dbm=-47 security=rsn ssid=\"\"") != NULL);
+        assert(strstr(report, "rates=0x853 basic=0x013 wpa2_psk_ccmp=1 pmf=optional assoc_check=compatible") != NULL);
+        assert(strstr(report, "firmware_active_2g: 0x0001") != NULL);
+    } else if (scan_prepare) {
+        assert(strstr(report, "phase: scan-configured") != NULL);
+        assert(strstr(report, "replies=6") != NULL);
+        assert(strstr(report, "scan_config: ack=1 mcc=0x5553 status=0") != NULL);
+        assert(strstr(report, "nvm_2g=0x0001 mcc_2g=0x0001 eligible_2g=0x0001") != NULL);
+        assert(strstr(report, "PCI bus mastering disabled") != NULL);
+    } else {
         assert(strstr(report, "phase: nvm-ready") != NULL);
         assert(strstr(report, "status=0xcafe lmac=77.f92b5fed") != NULL);
         assert(strstr(report, "pnvm_match=ce1a5094") != NULL);
@@ -425,7 +1814,23 @@ int main(int argc, char **argv)
     bool d3 = strcmp(argv[1], "d3") == 0;
     bool pending = strcmp(argv[1], "pending") == 0;
     bool timeout = strcmp(argv[1], "clock-timeout") == 0;
-    msix = strncmp(argv[1], "msix", 4) == 0;
+    lifecycle = strcmp(argv[1], "wifi-dhcp-reconnect") == 0;
+    wpa2_traffic = strncmp(argv[1], "wpa2-traffic", 12) == 0;
+    wpa2_live = strncmp(argv[1], "wifi-dhcp", 9) == 0;
+    wpa2_rx = wpa2_live || wpa2_traffic || strncmp(argv[1], "wpa2-rx", 7) == 0;
+    wpa2_keys = wpa2_rx || strncmp(argv[1], "wpa2-keys", 9) == 0;
+    wpa2_handshake = wpa2_keys || strncmp(argv[1], "wpa2-handshake", 14) == 0;
+    wpa2_probe = wpa2_handshake || strncmp(argv[1], "wpa2-probe", 10) == 0;
+    assoc_join = wpa2_probe || strncmp(argv[1], "assoc-join", 10) == 0;
+    assoc_auth = assoc_join || strncmp(argv[1], "assoc-auth", 10) == 0;
+    assoc_queue = assoc_auth || strncmp(argv[1], "assoc-queue", 11) == 0;
+    assoc_bind = assoc_queue || strncmp(argv[1], "assoc-bind", 10) == 0;
+    assoc_prepare = assoc_bind || strncmp(argv[1], "assoc-prepare", 13) == 0;
+    scan_prepare = assoc_prepare || strncmp(argv[1], "scan-", 5) == 0;
+    scan_passive = assoc_prepare || strncmp(argv[1], "scan-passive", 12) == 0;
+    if (strcmp(argv[1], "scan-passive") == 0)
+        test_beacon_bounds();
+    msix = scan_prepare || strncmp(argv[1], "msix", 4) == 0;
     kCPUs[BSP_CPU].apic.id = 2;
     kHHDMOffset = (uintptr_t)registers - TEST_BAR;
     config[4 / 4] = 0xffff0000u | TEST_MEM | TEST_MASTER;
@@ -437,11 +1842,39 @@ int main(int argc, char **argv)
     config[(TEST_EXP_CAP + 8) / 4] = pending ? TEST_PENDING : 0;
     registers[0x28 / 4] = 0x420;
     registers[0x9c / 4] = 0x10d000;
-    strcpy(kWifiMode, msix ? "probe-msix" : "probe");
+    if (scan_passive)
+        registers[0x24 / 4] |= TEST_RADIO_ENABLED;
+    strcpy(kWifiMode, wpa2_live ? "dhcp" : wpa2_traffic ? "wpa2-traffic" : wpa2_rx ? "wpa2-rx" : wpa2_keys ? "wpa2-keys" : wpa2_handshake ? "wpa2-handshake" : wpa2_probe ? "wpa2-probe" : assoc_join ? "assoc-join" : assoc_auth ? "assoc-auth" : assoc_queue ? "assoc-queue" : assoc_bind ? "assoc-bind" : assoc_prepare ? "assoc-prepare" :
+           scan_passive ? "scan-passive" : scan_prepare ? "scan-prepare" : msix ? "probe-msix" : "probe");
+    if (assoc_bind)
+        strcpy(kWifiSSID, strcmp(argv[1], "assoc-bind-missing") == 0 ? "other" : "Lab\n");
+    if (assoc_auth)
+        strcpy(kWifiCountry, "US");
 
     ax210_probe();
     assert(strcmp(ax210_probe_report(), "phase: disabled\n") != 0);
     assert((config[4 / 4] & (TEST_MEM | TEST_MASTER)) == 0);
+    if (wpa2_handshake) {
+        assert(ax210_station_wants_service());
+        advance(30000000);
+        assert(alloc_count == 0 && (config[4 / 4] & TEST_MEM) == 0);
+        assert(ax210_station_start(&unrelated_task) < 0);
+        ax210_station_bind(&station_owner);
+        assert(ax210_station_owns(&station_owner) && !ax210_station_owns(&unrelated_task));
+        if (strcmp(argv[1], "wpa2-handshake-cancel") == 0) {
+            ax210_station_departed(&station_owner);
+            advance(1);
+            assert(alloc_count == 0 && (config[4 / 4] & (TEST_MEM | TEST_MASTER)) == 0);
+            assert(strstr(ax210_probe_report(), "station service ended before firmware startup") != NULL);
+            ax210_shutdown_begin();
+            assert(ax210_shutdown_safe());
+            puts("AX210 bootstrap wpa2-handshake-cancel passed");
+            return 0;
+        }
+        assert(ax210_station_start(&station_owner) == 0);
+        ++station_wakes;
+        assert(ax210_station_start(&station_owner) < 0);
+    }
     advance(0);
     if (d3) {
         advance(9999);
@@ -461,7 +1894,7 @@ int main(int argc, char **argv)
         advance(0);
         assert((registers[0x20 / 4] & (1u << 7)) != 0);
         advance(4999);
-        assert(registers[0x24 / 4] == 0);
+        assert(registers[0x24 / 4] == (scan_passive ? TEST_RADIO_ENABLED : 0));
         advance(1);
         assert((registers[0x24 / 4] & (1u << 2)) != 0);
         if (timeout) {
@@ -472,6 +1905,30 @@ int main(int argc, char **argv)
         }
     }
     assert((config[4 / 4] & TEST_MASTER) == 0);
+    if (lifecycle) {
+        assert(alloc_count == free_count && alloc_count == 4);
+        assert(live_device && !live_device->link_up && ax210_station_owns(&station_owner));
+        advance(1999999);
+        assert(ax210_shutdown_safe());
+        // Model cleared device registers after software reset. Keep the real
+        // driver, registered net_device, mailbox owner and DHCP client alive.
+        alloc_count = free_count = irq_wakes = station_wakes = 0;
+        ++radio_session;
+        memset(registers, 0, sizeof(registers));
+        registers[0x28 / 4] = 0x420;
+        registers[0x9c / 4] = 0x10d000;
+        registers[0x24 / 4] = TEST_RADIO_ENABLED;
+        advance(1); // backoff expired
+        advance(0); // PCI setup
+        advance(0); // drain
+        advance(0); // ownership
+        advance(5000);
+        run_firmware(argv[1]);
+        assert(kDhcpStats.state == DHCP_IDLE && tcp_disconnects == 2);
+        ax210_shutdown_begin();
+        advance(32000000);
+        assert(ax210_shutdown_safe() && free_count == alloc_count);
+    }
     printf("AX210 bootstrap %s passed\n", argv[1]);
     return 0;
 }

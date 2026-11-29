@@ -95,7 +95,7 @@ void icmp_conn_release(icmp_conn_t* c);
 // whose identifier matches, or nowhere, and wakes a parked reader on
 // arrival. Thread context (knet, or a test at the seam) — it takes the
 // scheduler's queue lock, which an ISR may not.
-void icmp_conn_deliver(uint32_t src_ip, uint16_t identifier,
+void icmp_conn_deliver(net_device_t *dev, uint32_t src_ip, uint16_t identifier,
                        const void* payload, uint16_t length);
 
 // Level-triggered wake sweep, beside its UDP and TCP siblings: the backstop

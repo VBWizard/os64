@@ -4961,6 +4961,10 @@ static bool test_net_martian_dropped(void)
 
 static bool test_net_arp_pending_order(void)
 {
+    if (net_uplink_explicit()) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_arp_pending_order (fixture requires legacy routing)\n");
+        return true;
+    }
     arp_pending_order_state_t state = {
         .next_hop = kNetIPv4Gateway,
         .peer_mac = {0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
@@ -4978,7 +4982,7 @@ static bool test_net_arp_pending_order(void)
     // Force the miss that enters the waiting room. The fake reply teaches the
     // cache synchronously; flush afterward so this isolated test cannot make
     // the real-wire ARP tests pass on synthetic evidence.
-    arp_cache_flush();
+    arp_cache_flush(&dev);
     uint64_t parked_before = kIPv4Stats.tx_parked_for_arp;
     uint64_t dropped_before = kIPv4Stats.tx_awaiting_arp;
     int32_t rc = ipv4_send_from(&dev, kNetIPv4Address, kNetIPv4Gateway,
@@ -4992,7 +4996,7 @@ static bool test_net_arp_pending_order(void)
     // contaminating later tests; the verdict above records whether it was late.
     if (!released_in_time)
         ipv4_arp_resolved(&dev, state.next_hop);
-    arp_cache_flush();
+    arp_cache_flush(&dev);
 
     if (rc != -2 || state.arp_frames != 1 || !released_in_time || !accounting_ok) {
         printd(DEBUG_TESTS, "\tFAIL: test_net_arp_pending_order - rc=%d arp=%u "
@@ -5061,8 +5065,8 @@ static bool net_test_expects_dhcp(void)
 
 static bool test_net_wire(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_wire (no NIC — QEMU: -netdev user,id=n0 -device virtio-net-pci,netdev=n0)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_wire (no ready uplink — QEMU: -netdev user,id=n0 -device virtio-net-pci,netdev=n0)\n");
         return true;
     }
 
@@ -5070,7 +5074,7 @@ static bool test_net_wire(void)
         printd(DEBUG_TESTS, "\tSKIP: test_net_wire (no gateway on this segment — nothing would answer the ARP)\n");
         return true;
     }
-    net_device_t *dev = kNetDevices[0];
+    net_device_t *dev = net_ready_uplink();
     uint64_t seen_before = dev->rx_frames + dev->rx_dropped_no_handler;
     uint64_t tx_before   = dev->tx_frames;
 
@@ -5134,23 +5138,23 @@ static bool test_net_wire(void)
 // is the property under test, not "was unresolved a moment ago".
 static bool test_net_arp(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_arp (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_arp (no ready uplink)\n");
         return true;
     }
     if (!net_test_has_gateway()) {
         printd(DEBUG_TESTS, "\tSKIP: test_net_arp (no gateway on this segment to resolve)\n");
         return true;
     }
-    net_device_t *dev = kNetDevices[0];
+    net_device_t *dev = net_ready_uplink();
 
     uint8_t mac[NET_MAC_LEN];
-    if (!arp_lookup(kNetIPv4Gateway, mac)) {
+    if (!arp_lookup(dev, kNetIPv4Gateway, mac)) {
         arp_send_request(dev, kNetIPv4Gateway);
-        for (int i = 0; i < 200 && !arp_lookup(kNetIPv4Gateway, mac); i++)
+        for (int i = 0; i < 200 && !arp_lookup(dev, kNetIPv4Gateway, mac); i++)
             wait(10);
     }
-    if (!arp_lookup(kNetIPv4Gateway, mac)) {
+    if (!arp_lookup(dev, kNetIPv4Gateway, mac)) {
         printd(DEBUG_TESTS, "\tFAIL: test_net_arp - gateway unresolved after 2s "
                "(req_sent=%lu rep_rcvd=%lu learned=%lu malformed=%lu)\n",
                kArpStats.requests_sent, kArpStats.replies_received,
@@ -5179,15 +5183,15 @@ static bool test_net_arp(void)
 // The identifier 0x6F34 is "o4" — os64's initials on the wire.
 static bool test_net_ping(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_ping (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_ping (no ready uplink)\n");
         return true;
     }
     if (!net_test_has_gateway()) {
         printd(DEBUG_TESTS, "\tSKIP: test_net_ping (no gateway on this segment to ping)\n");
         return true;
     }
-    net_device_t *dev = kNetDevices[0];
+    net_device_t *dev = net_ready_uplink();
 
     uint64_t got = kIcmpStats.echo_replies_received;
     for (uint16_t seq = 1; seq <= 3; seq++) {
@@ -5242,11 +5246,11 @@ static bool test_net_ping(void)
 // up the stack), so there's nothing to wait for — inject, then look.
 static bool test_net_echo_responder(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_echo_responder (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_echo_responder (no ready uplink)\n");
         return true;
     }
-    net_device_t *dev = kNetDevices[0];
+    net_device_t *dev = net_ready_uplink();
 
     // The ghost: a locally-administered MAC (0x02 first octet = "nobody
     // manufactured this") at .99 on our subnet.
@@ -5280,7 +5284,7 @@ static bool test_net_echo_responder(void)
         return false;
     }
     uint8_t learned[NET_MAC_LEN];
-    if (!arp_lookup(ghost_ip, learned) || memcmp(learned, ghost_mac, NET_MAC_LEN) != 0) {
+    if (!arp_lookup(dev, ghost_ip, learned) || memcmp(learned, ghost_mac, NET_MAC_LEN) != 0) {
         printd(DEBUG_TESTS, "\tFAIL: test_net_echo_responder - sender not learned from its question\n");
         return false;
     }
@@ -5345,8 +5349,8 @@ static bool test_net_echo_responder(void)
 // did and more.)
 static bool test_net_dhcp(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_dhcp (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_dhcp (no ready uplink)\n");
         return true;
     }
     if (!net_test_expects_dhcp()) {
@@ -5398,11 +5402,11 @@ static bool test_net_dhcp(void)
 // and the queue running while a reader drains it.
 static bool test_net_udp_conn(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_udp_conn (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_udp_conn (no ready uplink)\n");
         return true;
     }
-    net_device_t *dev = kNetDevices[0];
+    net_device_t *dev = net_ready_uplink();
     static const uint8_t ghost_mac[NET_MAC_LEN] = {0x02, 0x64, 0x0E, 0x0A, 0x05, 0x99};
     uint32_t ghost_ip = (kNetIPv4Address & kNetIPv4Netmask) | 99;
 
@@ -5514,8 +5518,8 @@ static bool test_net_udp_conn(void)
 // echo for its gateway address (test_net_ping already relies on that).
 static bool test_net_icmp_conn(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_icmp_conn (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_icmp_conn (no ready uplink)\n");
         return true;
     }
     if (!net_test_has_gateway()) {
@@ -5523,7 +5527,7 @@ static bool test_net_icmp_conn(void)
         return true;
     }
 
-    icmp_conn_t *c = icmp_conn_dial(kNetDevices[0], kNetIPv4Gateway);
+    icmp_conn_t *c = icmp_conn_dial(net_ready_uplink(), kNetIPv4Gateway);
     if (c == NULL) {
         printd(DEBUG_TESTS, "\tFAIL: test_net_icmp_conn - dial failed\n");
         return false;
@@ -5646,7 +5650,7 @@ static bool test_net_icmp_conn(void)
     // re-resolution (the udp-style retry finally ported here), not fail.
     // Found by Chris's `ping -n 3600`: echo #22 died the moment the boot-
     // era gateway entry hit its TTL, and once a minute after that.
-    arp_cache_flush();
+    arp_cache_flush(c->dev);
     if (icmp_conn_write(c, out, sizeof(out)) != (long)sizeof(out)) {
         printd(DEBUG_TESTS, "\tFAIL: test_net_icmp_conn - cold-cache write failed "
                "(the 60s-TTL ping regression is back)\n");
@@ -5678,8 +5682,8 @@ static bool test_net_icmp_conn(void)
 // a dependable closed door.
 static bool test_net_tcp_refused(void)
 {
-    if (kNetDeviceCount == 0) {
-        printd(DEBUG_TESTS, "\tSKIP: test_net_tcp_refused (no NIC)\n");
+    if (net_ready_uplink() == NULL) {
+        printd(DEBUG_TESTS, "\tSKIP: test_net_tcp_refused (no ready uplink)\n");
         return true;
     }
     if (!net_test_has_gateway()) {
@@ -5691,7 +5695,7 @@ static bool test_net_tcp_refused(void)
     uint64_t start = kTicksSinceStart;
 
     int64_t why = 0;
-    tcp_conn_t *c = tcp_conn_dial(kNetDevices[0], kNetIPv4Gateway, 9, &why);
+    tcp_conn_t *c = tcp_conn_dial(net_ready_uplink(), kNetIPv4Gateway, 9, &why);
     uint64_t elapsed = kTicksSinceStart - start;
 
     if (c != NULL) {

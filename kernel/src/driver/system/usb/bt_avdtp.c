@@ -251,11 +251,8 @@ static void av_walk_ends(bt_avdtp_t *a, const char *why, bt_avdtp_walk_t walk)
 static bool av_audio_sink(const bt_avdtp_endpoint_t *e)
 { return e->media==0 && e->sink && e->seid && e->seid<=SEID_LAST; }
 
-// Ask the first audio sink endpoint not in use at or after `from`. None
-// left: the walk ends, for good with why the last sink asked did not suit
-// (`walk_why`, which bt_avdtp_begin clears) or with no audio sink at all;
-// for a while when every audio sink they have is in use, since a phone
-// holding one lets go of it.
+// A busy audio sink can become available after discovery, even when a
+// different, available sink offered an incompatible codec.
 static void av_ask(bt_avdtp_t *a, unsigned from)
 {
     for(unsigned i=from;i<a->endpoint_count;i++) {
@@ -271,9 +268,9 @@ static void av_ask(bt_avdtp_t *a, unsigned from)
         av_command_seid(a,all ? SIG_GET_ALL_CAPABILITIES : SIG_GET_CAPABILITIES,BT_AVDTP_REPLY_MS);
         return;
     }
-    if(a->walk_why) { av_walk_ends(a,a->walk_why,BT_AVDTP_WALK_NEVER); return; }
     for(unsigned i=0;i<a->endpoint_count;i++)
-        if(av_audio_sink(&a->endpoints[i])) { av_walk_ends(a,"no sink endpoint free",BT_AVDTP_WALK_LATER); return; }
+        if(av_audio_sink(&a->endpoints[i]) && a->endpoints[i].in_use) { av_walk_ends(a,"no sink endpoint free",BT_AVDTP_WALK_LATER); return; }
+    if(a->walk_why) { av_walk_ends(a,a->walk_why,BT_AVDTP_WALK_NEVER); return; }
     av_walk_ends(a,"no sink endpoint",BT_AVDTP_WALK_NEVER);
 }
 

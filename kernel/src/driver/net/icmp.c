@@ -107,7 +107,7 @@ void icmp_input(net_device_t* dev, uint32_t src_ip, bool broadcast,
 			// nobody dialed for lands nowhere, which is correct: an
 			// unsolicited echo reply is either a stale answer or someone
 			// else's business.
-			icmp_conn_deliver(src_ip, kIcmpStats.last_reply_ident,
+			icmp_conn_deliver(dev, src_ip, kIcmpStats.last_reply_ident,
 			                  p + ICMP_HDR_LEN, (uint16_t)(length - ICMP_HDR_LEN));
 			printd(DEBUG_NET, "icmp: reply from %u.%u.%u.%u (id %u seq %u, %u bytes)\n",
 			       NET_IPV4_OCTETS(src_ip), kIcmpStats.last_reply_ident,

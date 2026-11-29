@@ -857,4 +857,8 @@ typedef enum os64_shutdown_mode
 // privileges — its own problem, and nobody else's.
 #define SYSCALL_SIGRETURN               50
 
+// Station control belongs to the task created by the kernel for this mode.
+// arg0 selects the operation in os64/wifi_station.h and arg1 is its buffer.
+#define SYSCALL_WIFI_STATION            79
+
 #endif

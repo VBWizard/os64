@@ -65,13 +65,12 @@ static uint16_t s_next_ephemeral = 49152;
 static void udp_conn_rx(net_device_t* dev, uint32_t src_ip, uint16_t src_port,
                         const void* data, uint16_t length, void* ctx)
 {
-	(void)dev;
 	udp_conn_t* c = (udp_conn_t*)ctx;
 
 	// The connected-UDP filter (ruling #4): this handle hears its dialed
 	// peer and nobody else. Anything else on our ephemeral port is either
 	// a scanner or an accident — counted, dropped, never delivered.
-	if (src_ip != c->peer_ip || src_port != c->peer_port)
+	if (dev != c->dev || src_ip != c->peer_ip || src_port != c->peer_port)
 	{
 		c->rx_dropped_stranger++;
 		return;

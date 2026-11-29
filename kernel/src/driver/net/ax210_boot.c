@@ -31,21 +31,32 @@ void ax210_gen3_set_rings(ax210_boot_dma_t *dma, uint64_t control_phys, uint64_t
 }
 
 bool ax210_gen3_command(ax210_boot_dma_t *dma, uint64_t control_phys, uint8_t index,
-                        uint8_t group, uint8_t opcode, const void *payload, size_t length)
+                        uint8_t group, uint8_t opcode, uint8_t version,
+                        const void *payload, size_t length)
 {
     ax210_command_packet_t *packet = &dma->command_payloads[index];
     if (length > sizeof(packet->payload))
         return false;
     *packet = (ax210_command_packet_t) {
-        .opcode = opcode, .group = group, .index = index, .length = length,
+        .opcode = opcode, .group = group, .index = index, .length = length, .version = version,
     };
     memcpy(packet->payload, payload, length);
+    size_t bytes = offsetof(ax210_command_packet_t, payload) + length;
+    uint64_t address = control_phys + offsetof(ax210_boot_dma_t, command_payloads)
+                       + index * sizeof(ax210_command_packet_t);
     dma->command_ring[index] = (ax210_command_tfd_t) {
         .count = 1,
-        .length = offsetof(ax210_command_packet_t, payload) + length,
-        .address = control_phys + offsetof(ax210_boot_dma_t, command_payloads)
-                   + index * sizeof(ax210_command_packet_t),
+        .length = bytes,
+        .address = address,
     };
+    // Preserve the boot commands' inline layout. Larger commands use the
+    // firmware's standard 20-byte first transfer buffer and a second TB.
+    if (bytes > 64) {
+        dma->command_ring[index].count = 2;
+        dma->command_ring[index].length = 20;
+        dma->command_ring[index].length2 = bytes - 20;
+        dma->command_ring[index].address2 = address + 20;
+    }
     return true;
 }
 
@@ -88,6 +99,7 @@ bool ax210_decode_alive(const ax210_notification_t *packet, ax210_alive_t *alive
         .status = read16(payload),
         .flags = read16(payload + 2),
         .lmac_major = read32(payload + 4), .lmac_minor = read32(payload + 8),
+        .lmac_error_table = read32(payload + 20), .umac_error_table = read32(payload + 108),
         .umac_major = read32(payload + 100), .umac_minor = read32(payload + 104),
         .sku = { read32(payload + 116), read32(payload + 120), read32(payload + 124) },
     };
@@ -102,14 +114,30 @@ bool ax210_decode_pnvm_status(const ax210_notification_t *packet, uint32_t *stat
     return true;
 }
 
+#define AX210_CHANNEL_VALID  (1u << 0)
+#define AX210_CHANNEL_ACTIVE (1u << 3)
+#define AX210_CHANNEL_RADAR  (1u << 4)
+#define AX210_CHANNEL_INDOOR (1u << 5)
+#define AX210_CHANNEL_20MHZ  (1u << 8)
+#define AX210_TX_20_FLAGS (AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE | AX210_CHANNEL_20MHZ)
+
+static uint16_t channels_2g(const uint8_t *profile, uint32_t channels, uint32_t required, uint32_t excluded)
+{
+    // Both firmware channel tables start with channels 1 through 14.
+    uint16_t mask = 0;
+    for (uint32_t i = 0; i < channels && i < AX210_CHANNEL_2G_COUNT; ++i)
+        mask |= (uint16_t)((read32(profile + i * 4) & (required | excluded)) == required) << i;
+    return mask;
+}
+
 bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t *info)
 {
     // NVM_GET_INFO v4 has 110 fixed channel entries following the header.
-    if (packet->payload.length != 28 + 110 * 4)
+    if (packet->payload.length != 28 + AX210_CHANNEL_PROFILE_MAX * 4)
         return false;
     const uint8_t *p = packet->payload.data;
     uint32_t channels = read32(p + 24);
-    if (channels > 110)
+    if (channels > AX210_CHANNEL_PROFILE_MAX)
         return false;
     uint16_t valid_channels = 0;
     for (uint32_t i = 0; i < channels; ++i)
@@ -118,6 +146,28 @@ bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t 
         .flags = read32(p), .version = read16(p + 4), .hw_addresses = p[7],
         .sku_flags = read32(p + 8), .tx_chains = read32(p + 12), .rx_chains = read32(p + 16),
         .lar_enabled = read32(p + 20), .channels = channels, .valid_channels = valid_channels,
+        .channels_2g = channels_2g(p + 28, channels, AX210_CHANNEL_VALID, 0),
+        .active_2g = channels_2g(p + 28, channels, AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE, 0),
+        .tx_20_2g = channels_2g(p + 28, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
+    };
+    return true;
+}
+
+bool ax210_decode_mcc(const ax210_notification_t *packet, ax210_mcc_info_t *info)
+{
+    // API 77 advertises notification v6 and uses the 11ax v4 wire header.
+    const size_t header = 20;
+    if (packet->payload.length < header)
+        return false;
+    const uint8_t *p = packet->payload.data;
+    uint32_t channels = read32(p + 16);
+    if (channels > AX210_CHANNEL_PROFILE_MAX || packet->payload.length != header + channels * 4)
+        return false;
+    *info = (ax210_mcc_info_t) {
+        .status = read32(p), .mcc = read16(p + 4), .channels = channels,
+        .channels_2g = channels_2g(p + header, channels, AX210_CHANNEL_VALID, 0),
+        .active_2g = channels_2g(p + header, channels, AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE, 0),
+        .tx_20_2g = channels_2g(p + header, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
     };
     return true;
 }

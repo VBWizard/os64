@@ -127,12 +127,12 @@ device-owned TFDs, command payloads and the PNVM image through the
 verified stop. Keep RX service polled for this checkpoint.
 [Init and NVM query order](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L4413)
 
-After reading NVM, send `BT_CONFIG` with the reference driver's Wi-Fi
-coexistence mode and its optional module flags clear. Submit the legacy
+After reading NVM, send `BT_CONFIG` in network arbitration mode with the
+high-band retention flag for concurrent Bluetooth and Wi-Fi. Submit the legacy
 opcode with the long-group header and accept a matching reply in either
 the legacy or the long group. Acknowledge this checkpoint only after a
 successful reply on the expected command slot.
-[OpenBSD coexistence setup](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L9249)
+[Intel coexistence modes](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/coex.c#L128-L166) · [OpenBSD command setup](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L9249)
 
 Expect `phase: nvm-ready`, a raw PNVM completion status, `replies=4`,
 `bt_config=1`, and a MAC and NVM summary in `/sys/net/wifi`. Channel counts are

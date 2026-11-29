@@ -35,6 +35,10 @@ s+=re.search(r"typedef enum\s*\{[^}]+\} ipv4_tx_t;", (r/"kernel/include/driver/n
 s+='''
 static uint64_t kTicksSinceStart;
 static uint32_t kNetIPv4Address=0x0a00020f;
+typedef struct { uint32_t address; } ipv4_config_t;
+static net_device_t wired = {.mtu=1500};
+static uint32_t wired_ip = 0xc000020a;
+static ipv4_config_t ipv4_device_config(net_device_t *d) { return (ipv4_config_t){d == &wired ? wired_ip : kNetIPv4Address}; }
 static uint32_t random_u32(void) { return 0x12345678; }
 static core_local_storage_t cls;
 static thread_t test_thread;
@@ -59,7 +63,7 @@ static void scheduler_wake_isleep_thread_locked(thread_t *t) { (void)t; }
 static void scheduler_wake_isleep_thread(thread_t *t) { (void)t; }
 static void nap(unsigned n) { kTicksSinceStart+=n; }
 static ipv4_tx_t disposition=IPV4_TX_SENT;
-struct packet { uint64_t tick; uint32_t seq,ack; uint16_t len; uint8_t flags; ipv4_tx_t how; uint8_t payload[1460]; };
+struct packet { net_device_t *dev; uint32_t src; uint64_t tick; uint32_t seq,ack; uint16_t len; uint8_t flags; ipv4_tx_t how; uint8_t payload[1460]; };
 static struct packet packets[8192];
 static unsigned npackets;
 static int32_t ipv4_send_from_ex(net_device_t *,uint32_t,uint32_t,uint8_t,const void *,uint16_t,ipv4_tx_t *);
@@ -74,11 +78,11 @@ s+=source('kernel/include/driver/net/tcp.h')
 s+=source('kernel/src/driver/net/tcp.c')
 s+='''
 static int32_t ipv4_send_from_ex(net_device_t *d,uint32_t src,uint32_t dst,uint8_t proto,const void *p,uint16_t len,ipv4_tx_t *how) {
- (void)d;(void)src;(void)dst;(void)proto;
+ (void)dst;(void)proto;
  const uint8_t *b=p; assert(npackets < 8192);
  ipv4_tx_t fate = (unsigned)len + 20 > d->mtu ? IPV4_TX_INVALID : disposition;
  struct packet *packet=&packets[npackets++];
- *packet=(struct packet){.tick=kTicksSinceStart,.seq=net_read32(b+4),.ack=net_read32(b+8),.len=len-(b[12]>>4)*4,.flags=b[13],.how=fate};
+ *packet=(struct packet){.dev=d,.src=src,.tick=kTicksSinceStart,.seq=net_read32(b+4),.ack=net_read32(b+8),.len=len-(b[12]>>4)*4,.flags=b[13],.how=fate};
  assert(packet->len <= sizeof(packet->payload));
  memcpy(packet->payload,b+(b[12]>>4)*4,packet->len);
  *how=fate; return fate==IPV4_TX_SENT ? 0 : -2;

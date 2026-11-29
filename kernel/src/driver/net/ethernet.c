@@ -15,6 +15,7 @@
 #include "memset.h"
 #include "CONFIG.h"
 #include "driver/net/net_device.h"
+#include "driver/net/loopback.h"
 #include "driver/net/net_wire.h"
 #include "driver/net/ethernet.h"
 #include "driver/net/arp.h"
@@ -33,6 +34,8 @@ const uint8_t kEthBroadcastMAC[NET_MAC_LEN] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF
 // layers that keep anything (ARP's cache) copy what they keep.
 static void eth_input(net_device_t* dev, const void* frame, uint16_t length)
 {
+	if (net_uplink_explicit() && dev != kNetLoopback && dev != net_uplink() && dev != ipv4_static_wired())
+		return;
 	const uint8_t* f = (const uint8_t*)frame;
 
 	if (length < ETH_HDR_LEN)
@@ -66,6 +69,8 @@ static void eth_input(net_device_t* dev, const void* frame, uint16_t length)
 	switch (ethertype)
 	{
 		case ETH_TYPE_ARP:
+			if (net_uplink_explicit() && !ipv4_device_config(dev).address)
+				return;
 			kEthStats.rx_delivered++;
 			arp_input(dev, f + ETH_HDR_LEN, (uint16_t)(length - ETH_HDR_LEN));
 			break;
@@ -133,6 +138,11 @@ void init_net_stack(void)
 	// move in a build where someone unhooked the stack on purpose.
 	ipv4_config_init();
 	net_set_rx_handler(eth_input);
+
+	if (net_uplink_explicit()) {
+		printf("net: Wi-Fi selected, waiting for authorization and DHCP\n");
+		return;
+	}
 
 	printf("net: ip %u.%u.%u.%u gw %u.%u.%u.%u mask %u.%u.%u.%u (static; IP=/GW=/MASK= to override)\n",
 	       NET_IPV4_OCTETS(kNetIPv4Address),

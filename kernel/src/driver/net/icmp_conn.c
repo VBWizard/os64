@@ -147,7 +147,7 @@ long icmp_conn_write(icmp_conn_t* c, const void* buf, size_t len)
 // THREAD context (knet draining a card, or a test injecting at the seam):
 // enqueue, then wake the parked reader on arrival. Same rule, same shape,
 // as udp_conn_rx — see its context map for who may take which lock.
-void icmp_conn_deliver(uint32_t src_ip, uint16_t identifier,
+void icmp_conn_deliver(net_device_t *dev, uint32_t src_ip, uint16_t identifier,
                        const void* payload, uint16_t length)
 {
 	// THE CONN IS LOCKED BEFORE THE LIST LOCK DROPS (tcp.c's demux
@@ -159,7 +159,7 @@ void icmp_conn_deliver(uint32_t src_ip, uint16_t identifier,
 	uint64_t lf = spinlock_acquire_irqsave(&s_list_lock);
 	icmp_conn_t* c = NULL;
 	for (icmp_conn_t* t = kIcmpConnList; t != NULL; t = t->next)
-		if (t->identifier == identifier && t->peer_ip == src_ip && !t->closed)
+		if (t->dev == dev && t->identifier == identifier && t->peer_ip == src_ip && !t->closed)
 		{
 			c = t;
 			spinlock_acquire(&c->lock);

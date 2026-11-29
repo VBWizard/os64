@@ -178,6 +178,12 @@ extern uint32_t kNetDeviceCount;
 // Returns 0 on success, negative if the table is full or dev is malformed.
 int32_t net_device_register(net_device_t* dev);
 
+// Select the default route. NULL reserves it while the requested adapter starts.
+void net_select_uplink(net_device_t *dev);
+bool net_uplink_explicit(void);
+net_device_t *net_uplink(void);
+net_device_t *net_ready_uplink(void);
+
 // The stack (or a test fixture) claims/releases inbound delivery.
 void net_set_rx_handler(net_rx_handler_t handler);
 

@@ -152,13 +152,13 @@ static void tick(uint64_t to) { now = to; bt_avdtp_tick(&A, now); }
 
 // ── The initiator's path, step by step ──────────────────────────────────────
 
-// Begin, and answer Discover with a source, a sink in use and a free sink (3).
+// A peer with a single audio sink, so capability refusals describe the whole peer.
 static void to_asking(uint16_t version)
 {
     fresh(version);
     CHECK(bt_avdtp_begin(&A, now));
     OURS(DISCOVER);
-    FEED(ACC(LAST), DISCOVER, EP(1, 0, 0, 0), EP(2, 1, 0, 1), EP(3, 0, 0, 1));
+    FEED(ACC(LAST), DISCOVER, EP(3, 0, 0, 1));
     CHECK_EQ(bt_avdtp_state(&A), BT_AVDTP_ASKING);
     // Get All Capabilities of 1.3 and later, and of a version not known.
     if (version >= 0x0103 || version == 0) OURS(GETALL, S(3)); else OURS(GETCAP, S(3));
@@ -628,16 +628,22 @@ static void test_initiator_failures(void)
     to_asking(0x0103);
     FEED(ACC(LAST), GETALL, TRANSPORT, 0x07, 0x06, 0x10, 0x00, F48 | JOINT, B16 | SB8 | LOUD, 2, 53);
     CHECK_STR(A.walk_why, "no settings in common: no SBC");
-    // A sink that did not suit, and another in use: no settings in common
-    // with the one we could ask, and that is for good.
+    // A free non-SBC endpoint cannot speak for a second endpoint held by another source.
     fresh(0x0103);
     bt_avdtp_begin(&A, now);
     OURS(DISCOVER);
     FEED(ACC(LAST), DISCOVER, EP(2, 1, 0, 1), EP(3, 0, 0, 1));
     OURS(GETALL, S(3));
-    FEED(ACC(LAST), GETALL, TRANSPORT, SBC(F44 | JOINT, B16 | SB8 | LOUD, 2, 53));
-    CHECK_STR(A.walk_why, "no settings in common: 48 kHz");
-    CHECK(!bt_avdtp_may_begin(&A, now + 30000));
+    FEED(ACC(LAST), GETALL, TRANSPORT, 0x07, 0x02, 0x00, 0x02);
+    CHECK_STR(A.walk_why, "no sink endpoint free");
+    CHECK(!bt_avdtp_may_begin(&A, now+29999));
+    now += 30000;
+    CHECK(bt_avdtp_begin(&A, now));
+    OURS(DISCOVER);
+    FEED(ACC(LAST), DISCOVER, EP(2, 0, 0, 1), EP(3, 0, 0, 1));
+    OURS(GETALL, S(2));
+    FEED(ACC(LAST), GETALL, TRANSPORT, SBC(F48 | JOINT, B16 | SB8 | LOUD, 2, 53));
+    CHECK_EQ(bt_avdtp_state(&A), BT_AVDTP_CONFIGURING);
     // A walk ending keeps the last session-gone-wrong reason beside its own.
     fresh(0x0103);
     bt_avdtp_begin(&A, now);
