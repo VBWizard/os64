@@ -297,7 +297,8 @@ static struct {
     const struct task *owner;
     uint64_t generation;
     bool started, associated, assoc_pending, ended, keys_submitted;
-    bool port_open, install_group;
+    bool port_open, install_group, collecting_tx;
+    uint64_t tx_wake_requests, tx_coalesced;
     uint16_t outcome;
     unsigned head, count;
     os64_wifi_event_t assoc, rx[AX210_EAPOL_INBOX];
@@ -681,6 +682,7 @@ bool ax210_wants_uplink(void)
 static int32_t station_transmit(net_device_t *dev, const void *data, uint16_t length)
 {
     int32_t result = -1;
+    bool wake = false;
     uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
     if (s_station.port_open &&
         length >= ETH_HDR_LEN && length <= NET_FRAME_MAX &&
@@ -692,6 +694,14 @@ static int32_t station_transmit(net_device_t *dev, const void *data, uint16_t le
             unsigned tail = (s_live_tx_front + s_live_tx_count) % AX210_LIVE_TX_DEPTH;
             s_live_tx[tail].length = length;
             memcpy(s_live_tx[tail].bytes, data, length);
+            // An empty mailbox needs a wake unless knet is already going
+            // to check it after RX. Further frames share that first wake or
+            // the firmware completion that frees the next TX slot.
+            wake = !s_station.collecting_tx && s_live_tx_count == 0;
+            if (wake)
+                ++s_station.tx_wake_requests;
+            else
+                ++s_station.tx_coalesced;
             ++s_live_tx_count;
             result = 0;
         }
@@ -699,7 +709,7 @@ static int32_t station_transmit(net_device_t *dev, const void *data, uint16_t le
     if (result != 0)
         __atomic_add_fetch(&dev->tx_errors, 1, __ATOMIC_RELAXED);
     spinlock_release_irqrestore(&s_station.lock, flags);
-    if (result == 0)
+    if (wake)
         doorbell_ring(&kNetDoorbell);
     return result;
 }
@@ -2674,56 +2684,66 @@ static bool rx_service_interrupted(void)
            s_step == AX210_WAIT_PNVM_ACCESS;
 }
 
-static void drain_recycled_rx(void)
+static void drain_recycled_rx(unsigned head)
 {
     const unsigned mask = AX210_RX_COUNT - 1;
-    unsigned head = __atomic_load_n(&s_dma->completion_head, __ATOMIC_ACQUIRE) & mask;
-    unsigned ready = (head - (unsigned)link.rx_completed) & mask;
-    if (ready > link.rx_published - link.rx_completed) {
-        begin_stop("failed", "RX completion head exceeded the published circular window");
-        return;
-    }
-
-    unsigned count = ready < AX210_RX_BUDGET ? ready : AX210_RX_BUDGET;
-    for (unsigned i = 0; i < count; ++i) {
-        const ax210_rx_completion_t *entry = &s_dma->rx_used[link.rx_completed & mask];
-        uint16_t token = entry->token;
-        if (token >= link.rx_offered) {
-            begin_stop("failed", "invalid circular RX completion");
+    unsigned remaining = AX210_RX_BUDGET;
+    for (;;) {
+        unsigned ready = (head - (unsigned)link.rx_completed) & mask;
+        if (ready > link.rx_published - link.rx_completed) {
+            begin_stop("failed", "RX completion head exceeded the published circular window");
             return;
         }
-        uint64_t bit = 1ull << (token % 64);
-        if ((link.rx_owned[token / 64] & bit) == 0) {
-            begin_stop("failed", "circular RX completion named a host-owned buffer");
-            return;
+        if (!ready)
+            break;
+        if (!remaining) {
+            // knet is running. Leave its bell set for the next pass without
+            // asking the scheduler to interrupt this one.
+            doorbell_raise(&kNetDoorbell);
+            break;
         }
-        link.rx_owned[token / 64] &= ~bit;
-        ++link.rx_completed;
-        bool more_fragments = (entry->flags & 1u) != 0;
-        bool fragmented = link.rx_next_fragment || more_fragments;
-        link.rx_next_fragment = more_fragments;
-        if (fragmented) {
-            // This path accepts one complete notification per DMA buffer.
+        unsigned count = ready < remaining ? ready : remaining;
+        remaining -= count;
+        for (unsigned i = 0; i < count; ++i) {
+            const ax210_rx_completion_t *entry = &s_dma->rx_used[link.rx_completed & mask];
+            uint16_t token = entry->token;
+            if (token >= link.rx_offered) {
+                begin_stop("failed", "invalid circular RX completion");
+                return;
+            }
+            uint64_t bit = 1ull << (token % 64);
+            if ((link.rx_owned[token / 64] & bit) == 0) {
+                begin_stop("failed", "circular RX completion named a host-owned buffer");
+                return;
+            }
+            link.rx_owned[token / 64] &= ~bit;
+            ++link.rx_completed;
+            bool more_fragments = (entry->flags & 1u) != 0;
+            bool fragmented = link.rx_next_fragment || more_fragments;
+            link.rx_next_fragment = more_fragments;
+            if (fragmented) {
+                // This path accepts one complete notification per DMA buffer.
+                stage_rx_buffer(token);
+                continue;
+            }
+            const uint8_t *buffer = (const uint8_t *)PHYS_TO_VIRT(s_rx_phys + token * PAGE_SIZE);
+            ax210_notification_t packet;
+            ax210_rx_result_t result = ax210_decode_rx(buffer, PAGE_SIZE, &packet);
+            if (result == AX210_RX_MALFORMED) {
+                begin_stop("failed", "malformed firmware notification in circular RX");
+                return;
+            }
+            if (result == AX210_RX_PACKET)
+                handle_packet(&packet);
+            if (rx_service_interrupted())
+                return;
             stage_rx_buffer(token);
-            continue;
         }
-        const uint8_t *buffer = (const uint8_t *)PHYS_TO_VIRT(s_rx_phys + token * PAGE_SIZE);
-        ax210_notification_t packet;
-        ax210_rx_result_t result = ax210_decode_rx(buffer, PAGE_SIZE, &packet);
-        if (result == AX210_RX_MALFORMED) {
-            begin_stop("failed", "malformed firmware notification in circular RX");
-            return;
-        }
-        if (result == AX210_RX_PACKET)
-            handle_packet(&packet);
-        if (rx_service_interrupted())
-            return;
-        stage_rx_buffer(token);
-    }
-    if (count == ready)
+        // Return complete groups and include arrivals during delivery in
+        // this turn while the remaining notification budget permits.
         publish_recycled_rx();
-    else
-        doorbell_ring(&kNetDoorbell);
+        head = __atomic_load_n(&s_dma->completion_head, __ATOMIC_ACQUIRE) & mask;
+    }
 }
 
 static const char *timeout_reason(void)
@@ -2896,6 +2916,13 @@ static bool service_bootstrap_rx(void)
     return true;
 }
 
+static void set_collecting_tx(bool collecting)
+{
+    uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
+    s_station.collecting_tx = collecting;
+    spinlock_release_irqrestore(&s_station.lock, flags);
+}
+
 static void service_firmware(void)
 {
     if (scan_running() && !radio_enabled()) {
@@ -2945,7 +2972,16 @@ static void service_firmware(void)
     }
 
     if (link.rx_recycling) {
-        drain_recycled_rx();
+        unsigned head = __atomic_load_n(&s_dma->completion_head, __ATOMIC_ACQUIRE) & (AX210_RX_COUNT - 1);
+        bool collect_tx = s_step == AX210_AUTHORIZED && s_wpa2_live &&
+                          head != (link.rx_completed & (AX210_RX_COUNT - 1));
+        if (collect_tx)
+            set_collecting_tx(true);
+        drain_recycled_rx(head);
+        // Re-arm the empty-mailbox wake before the final TX check, under
+        // the producers' lock. An enqueue on either side has a consumer.
+        if (collect_tx)
+            set_collecting_tx(false);
         if (rx_service_interrupted())
             return;
         if (s_step == AX210_AUTHORIZED) {
@@ -3651,9 +3687,13 @@ size_t ax210_copy_report(char *out, size_t capacity)
     out[size] = 0;
     spinlock_release_irqrestore(&s_report_lock, flags);
     if (s_wpa2_live && size < capacity - 1) {
-        snprintf(out + size, capacity - size, "live_tx: mailbox_full=%lu radio_failed=%lu\n",
+        flags = spinlock_acquire_irqsave(&s_station.lock);
+        uint64_t wakes = s_station.tx_wake_requests, coalesced = s_station.tx_coalesced;
+        spinlock_release_irqrestore(&s_station.lock, flags);
+        snprintf(out + size, capacity - size, "live_tx: mailbox_full=%lu radio_failed=%lu wake_requests=%lu coalesced=%lu\n",
                  (unsigned long)__atomic_load_n(&s_live_tx_full, __ATOMIC_RELAXED),
-                 (unsigned long)__atomic_load_n(&s_live_tx_radio_errors, __ATOMIC_RELAXED));
+                 (unsigned long)__atomic_load_n(&s_live_tx_radio_errors, __ATOMIC_RELAXED),
+                 (unsigned long)wakes, (unsigned long)coalesced);
         size += strnlen(out + size, capacity - size - 1);
     }
     return size;

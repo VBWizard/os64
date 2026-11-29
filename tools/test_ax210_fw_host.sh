@@ -9,7 +9,7 @@ cc -std=c11 -O1 -g -Wall -Wextra -Werror \
     -I kernel/include tools/test_ax210_fw_host.c \
     kernel/src/driver/net/ax210_fw.c "$work/firmware.o" -o "$work/ax210-fw"
 "$work/ax210-fw"
-cc -std=gnu11 -D_POSIX_C_SOURCE=200809L -fno-builtin-strnlen -O1 -g -Wall -Wextra -Werror \
+cc -std=gnu11 -pthread -D_POSIX_C_SOURCE=200809L -fno-builtin-strnlen -O1 -g -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I kernel/include -I kernel/include/driver/system -I kernel/include/memory \
     -I abi/include -include tools/test_ax210_host_lock.h tools/test_ax210_boot_host.c \

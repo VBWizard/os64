@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "driver/net/ax210.h"
 #include "driver/net/ax210_boot.h"
@@ -47,6 +48,8 @@ static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
 static bool tx_burst;
+static unsigned rx_rearms;
+static void (*on_rx_delivery)(net_device_t *);
 static bool indoor_denied, country_refresh, passive_client, no_20mhz, late_country;
 static unsigned high_profile_index = 42;
 static uint8_t high_channel = 149;
@@ -126,6 +129,13 @@ void doorbell_ring(doorbell_t *db)
     ++irq_wakes;
 }
 
+bool doorbell_raise(doorbell_t *db)
+{
+    assert(db == &kNetDoorbell);
+    ++rx_rearms;
+    return true;
+}
+
 static net_device_t *live_device;
 static udp_rx_handler_t live_udp;
 static unsigned tcp_disconnects;
@@ -188,6 +198,10 @@ void net_device_rx(net_device_t *dev, const void *frame, uint16_t length)
     const uint8_t *p = frame;
     assert(dev == live_device && dev->link_up && length == 14 + AX210_DISCOVER_BYTES);
     assert(net_read16(p + 12) == 0x0800 && live_udp != NULL);
+    if (on_rx_delivery) {
+        on_rx_delivery(dev);
+        return;
+    }
     live_udp(dev, net_read32(p + 26), net_read16(p + 34), p + 42, length - 42, NULL);
 }
 
@@ -714,6 +728,77 @@ static void rotate_group(ax210_boot_dma_t *dma, unsigned *cursor, unsigned comma
     }
 }
 
+// Supply the next protected frame while the worker is delivering this one.
+static ax210_boot_dma_t *batch_dma;
+static uint8_t batch_bssid[6];
+static unsigned batch_delivered;
+
+static void *send_batch_reply(void *context)
+{
+    net_device_t *dev = context;
+    uint8_t reply[60] = {0};
+    memcpy(reply + 6, dev->mac, 6);
+    assert(dev->ops->transmit(dev, reply, sizeof(reply)) == 0);
+    return NULL;
+}
+
+static void reply_during_drain(net_device_t *dev)
+{
+    unsigned rings = irq_wakes;
+    if (batch_delivered == 0) {
+        // An independent writer can enqueue while knet owns the RX turn.
+        pthread_t producer;
+        assert(pthread_create(&producer, NULL, send_batch_reply, dev) == 0);
+        assert(pthread_join(producer, NULL) == 0);
+    } else {
+        send_batch_reply(dev);
+    }
+    assert(irq_wakes == rings);
+    if (++batch_delivered < 17)
+        post_dhcp_reply(batch_dma, dev->mac, batch_bssid, 100 + batch_delivered,
+                        random_u32(), DHCP_MSG_ACK, false);
+}
+
+static void check_worker_batch(ax210_boot_dma_t *dma, const uint8_t bssid[6], unsigned *index)
+{
+    batch_dma = dma;
+    memcpy(batch_bssid, bssid, 6);
+    on_rx_delivery = reply_during_drain;
+    unsigned rearms = rx_rearms;
+    unsigned rings = irq_wakes;
+    post_dhcp_reply(dma, live_device->mac, bssid, 100, random_u32(), DHCP_MSG_ACK, false);
+    post_msix(1, 0);
+    ++station_wakes;
+    assert(irq_wakes == rings + 1);
+    advance(1);
+    assert(batch_delivered == 16 && rx_rearms == rearms + 1);
+    *index += 16;
+    assert(registers[0x460 / 4] == (0x10000u | (uint16_t)*index));
+    advance(1);
+    assert(batch_delivered == 17 && rx_rearms == rearms + 1);
+    on_rx_delivery = NULL;
+    inject_eapol_tx_completion(dma, *index);
+    ++station_wakes;
+    ++*index;
+    assert(registers[0x460 / 4] == (0x10000u | (uint16_t)*index));
+    inject_eapol_tx_completion(dma, *index);
+    ++station_wakes;
+
+    // After the worker's final check, an independent producer must wake it
+    // immediately. No RX completion or timer is supplied to rescue the send.
+    rings = irq_wakes;
+    pthread_t producer;
+    assert(pthread_create(&producer, NULL, send_batch_reply, live_device) == 0);
+    assert(pthread_join(producer, NULL) == 0);
+    assert(irq_wakes == rings + 1);
+    ++station_wakes;
+    advance(0);
+    ++*index;
+    assert(registers[0x460 / 4] == (0x10000u | (uint16_t)*index));
+    inject_eapol_tx_completion(dma, *index);
+    ++station_wakes;
+}
+
 static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
                            unsigned index, unsigned command, bool firmware_fault)
 {
@@ -728,7 +813,6 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     advance(1);
     assert(kDhcpStats.state == DHCP_SELECTING);
     post_dhcp_reply(dma, sta, bssid, floor + 2, random_u32(), DHCP_MSG_OFFER, true);
-    ++station_wakes; // DHCP Request enters the driver's transmit mailbox.
     advance(1);
     assert(kDhcpStats.state == DHCP_REQUESTING && kNetIPv4Address == 0);
     inject_eapol_tx_completion(dma, ++index);
@@ -770,13 +854,16 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     assert(live_device->tx_frames == initial_tx + 262);
     if (tx_burst) {
         const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
+        // The first producer rings before park; followers share its wake.
         // Submit bursts across both descriptor and hardware cursor wraps.
         for (unsigned batch = 0; batch < 1024; ++batch) {
+            unsigned rings = irq_wakes;
             for (unsigned i = 0; i < 64; ++i) {
                 frame[14] = (uint8_t)(index + i);
                 assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
-                ++station_wakes;
+                assert(irq_wakes == rings + 1);
             }
+            ++station_wakes;
             assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == NET_TX_BUSY);
             advance(1);
             for (unsigned group = 0; group < 4; ++group) {
@@ -807,8 +894,8 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         uint64_t bytes_before = live_device->tx_bytes;
         for (unsigned i = 0; i < 4; ++i) {
             assert(live_device->ops->transmit(live_device, frame, sizeof(frame) - i) == 0);
-            ++station_wakes;
         }
+        ++station_wakes;
         advance(1);
         uint8_t *completion = post_packet(dma, 0, 0x1c, 1, index & 255, 48);
         completion[0] = completion[36] = 1;
@@ -819,6 +906,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         advance(1);
         assert(live_device->tx_bytes == bytes_before + 59 + 58 + 57);
         assert(strstr(ax210_probe_report(), "mailbox_full=1024 radio_failed=1"));
+        check_worker_batch(dma, bssid, &index);
     }
     if (lifecycle && radio_session == 1) {
         rotate_group(dma, &index, command, sta, bssid);

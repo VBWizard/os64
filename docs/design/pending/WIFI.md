@@ -496,6 +496,13 @@ protected 802.11 frames. The live path buffers 64 frames and can post 16
 to firmware, each in its own DMA page until the completion cursor passes it.
 A pending key update drains the posted frames first. The live TX counters in
 `/sys/net/wifi` distinguish a full software queue from a failed radio status.
+The first frame in an empty TX mailbox requests a wake unless knet is
+draining live RX and will check TX before parking. Further enqueues share
+that wake or the completion that makes a DMA slot available. The
+`wake_requests` and `coalesced` counters count those two enqueue decisions.
+A receive pass can collect arrivals during delivery up to its 16-notification
+budget. If more work is ready it leaves the worker doorbell set, then gives
+outgoing frames and the protocol timers their turn.
 UDP and echo writers can sleep and retry when that queue fills.
 The driver delivers replay-checked ARP and IPv4 from
 the authorized station to the Ethernet seam. DHCP starts in knet
