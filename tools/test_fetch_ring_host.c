@@ -64,6 +64,13 @@ static void fixed_cases(void)
     yonder_fetch_ring_move_t m[3];
     int n = yonder_fetch_ring_grow_plan(&g, g.r, 16, m);
     CHECK(n == 1 && m[0].from == 0 && m[0].to == 8 && m[0].len == 8, "a grow puts each byte at its count's place");
+    // A grow that is not a doubling, where the new buffer wraps where the
+    // old one does not: 8 to 12, the unread counted 5 to 13.
+    g = (yonder_fetch_ring_t){.r = 5, .w = 13, .cap = 8};
+    n = yonder_fetch_ring_grow_plan(&g, g.r, 12, m);
+    CHECK(n == 3 && m[0].from == 5 && m[0].to == 5 && m[0].len == 3 && m[1].from == 0 && m[1].to == 8 &&
+              m[1].len == 4 && m[2].from == 4 && m[2].to == 0 && m[2].len == 1,
+          "a grow to 12 wraps at the new end: three moves");
 }
 
 // One random run: a buffer of `cap0`, grown by doubling to `max_cap`.
@@ -104,7 +111,9 @@ static void random_run(size_t cap0, size_t max_cap, int steps)
             uint64_t from = g.r - (g.r > 0 && rnd() % 2 ? rnd() % (g.r < 5 ? g.r : 5) : 0);
             if (g.w - from > g.cap)
                 from = g.r;
-            size_t new_cap = g.cap * 2;
+            // Mostly doublings, as the pipe grows; now and then by a half,
+            // where the new buffer can wrap inside an old span.
+            size_t new_cap = rnd() % 3 == 0 ? g.cap + g.cap / 2 : g.cap * 2;
             uint8_t *bigger = malloc(new_cap);
             memset(bigger, 0xEE, new_cap);
             yonder_fetch_ring_move_t m[3];

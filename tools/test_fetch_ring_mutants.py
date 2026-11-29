@@ -29,17 +29,17 @@ CASES = 'bash tools/test_fetch_ring_host.sh'
 mutants = [
     ('ring-free-ignores-the-unread', R, '    size_t free = g->cap - yonder_fetch_ring_unread(g);',
      '    size_t free = g->cap;'),
-    ('ring-free-crosses-the-end', R, '    return free < to_end ? free : to_end;', '    return free;'),
+    ('ring-free-crosses-the-end', R, '    return free < to_end ? free : to_end;', '    (void)to_end;\n    return free;'),
     ('ring-free-from-the-reader', R, '    size_t pos = (size_t)(g->w % g->cap);', '    size_t pos = (size_t)(g->r % g->cap);'),
-    ('ring-unread-crosses-the-end', R, '    size_t n = unread < to_end ? unread : to_end;', '    size_t n = unread;'),
-    ('ring-unread-ignores-the-ask', R, '    return n < max ? n : max;', '    return n;'),
+    ('ring-unread-crosses-the-end', R, '    size_t n = unread < to_end ? unread : to_end;', '    (void)to_end;\n    size_t n = unread;'),
+    ('ring-unread-ignores-the-ask', R, '    return n < max ? n : max;', '    (void)max;\n    return n;'),
     ('ring-unread-from-the-writer', R, '    size_t pos = (size_t)(g->r % g->cap);', '    size_t pos = (size_t)(g->w % g->cap);'),
     ('ring-a-put-is-lost', R, '    g->w += n;', '    (void)g;\n    (void)n;'),
     ('ring-a-take-is-lost', R, '    g->r += n;', '    (void)g;\n    (void)n;'),
     ('ring-grow-forgets-the-new-wrap', R, '        if (new_cap - dst < len)\n            len = new_cap - dst;\n', ''),
     ('ring-grow-forgets-the-old-wrap', R, '        size_t len = g->cap - src;', '        size_t len = (size_t)left;'),
     ('ring-grow-keeps-old-places', R, 'dst = (size_t)(i % new_cap);', 'dst = (size_t)(i % g->cap);'),
-    ('ring-grow-forgets-the-last-byte', R, '        if (left < len)\n            len = (size_t)left;\n', ''),
+    ('ring-grow-forgets-the-last-byte', R, '        if (left < len)\n            len = (size_t)left;\n', '        (void)left;\n'),
 ]
 
 caught, missed, unbuilt = [], [], []
