@@ -369,6 +369,14 @@ plane, the voice).
 - **A seek** flushes the decoders and the queues, and waits for a random
   access point at or before the target; a seek into a gap waits for an
   append there (the element says `seeking` until then).
+- **The picture cursor reads as far ahead as the sound decodes**, since
+  the two are read interleaved in decode time: about two seconds past the
+  picture shown on the P5. That is the window in which an append
+  overlapping the picture (a quality switch near the position) takes
+  frames the cursor has read, and so its next one, and RESYNCs it: the
+  packets it read still show, and it decodes the new group again up to
+  how far it had read, unshown (§ 4's cursor; DEBTS for the one picture
+  that can be missed at the join).
 - **One lock a fed media**, held for a frame's insertion or lookup and
   never across a copy, a decode or a call out. The appending side and the
   decoding thread are its two takers.
