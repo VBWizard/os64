@@ -27224,9 +27224,9 @@ int main(int argc, char **argv)
     page_clear(&g.page);
     page_clear(&g.coming.page);
     way_history_clear(&g.way);
-    // Every page's binding has closed its media sessions by here, each
-    // video's plane hide owed (video_remove): made now, so no player
-    // waits out its closing bound in yonder_media_stop.
+    // Every page's binding has closed its media sessions by here, and a
+    // video whose plane was placed has its hide owed (video_remove): made
+    // now, so no player waits out its closing bound in yonder_media_stop.
     planes_hides_leaving();
     // The sessions' threads use the jar, the cache and the preflight
     // cache, all freed below.
