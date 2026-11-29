@@ -72,10 +72,15 @@ typedef struct {
     uint8_t destination[6], source[6];
     uint16_t ethertype;
     uint8_t key_id, tid;
-    bool group;
+    bool group, retry;
 } ax210_ccmp_rx_t;
 
-bool ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_beacon_t *peer,
+typedef enum {
+    AX210_CCMP_OTHER, AX210_CCMP_DECRYPT, AX210_CCMP_FW_AMSDU, AX210_CCMP_AIR_AMSDU,
+    AX210_CCMP_HEADER, AX210_CCMP_LLC, AX210_CCMP_OK,
+} ax210_ccmp_result_t;
+
+ax210_ccmp_result_t ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                          const uint8_t station[6], ax210_ccmp_rx_t *frame);
 #define AX210_DISCOVER_BYTES 328u
 void ax210_make_discover(uint8_t out[AX210_DISCOVER_BYTES], const uint8_t mac[6],

@@ -569,7 +569,7 @@ bool ax210_decode_eapol_key(ax210_fw_span_t payload, const ax210_beacon_t *peer,
     return true;
 }
 
-bool ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_beacon_t *peer,
+ax210_ccmp_result_t ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                          const uint8_t station[6], ax210_ccmp_rx_t *rx)
 {
     const uint16_t cipher_mask = 7u << 8;
@@ -577,41 +577,47 @@ bool ax210_decode_ccmp_rx(ax210_fw_span_t payload, const ax210_beacon_t *peer,
     const uint16_t decrypted = (1u << 11) | (1u << 6);
     size_t pad;
     ax210_fw_span_t mpdu = decode_mpdu(payload, 8, &pad);
-    if (mpdu.data == NULL || payload.data[42] != peer->channel ||
-        (read16(payload.data + 12) & (cipher_mask | decrypted)) != (ccmp | decrypted) ||
-        (payload.data[3] & 0x40u) != 0)
-        return false;
+    if (mpdu.data == NULL || payload.data[42] != peer->channel)
+        return AX210_CCMP_OTHER;
 
     const uint8_t *frame = mpdu.data;
     bool qos = frame[0] == 0x88;
     bool group = (frame[4] & 1u) != 0;
     size_t header = qos ? 26 : 24;
-    if ((!qos && frame[0] != 0x08) || (frame[1] & 0xc7u) != 0x42 ||
-        (frame[22] & 15u) != 0 || (frame[16] & 1u) != 0 ||
-        memcmp(frame + 10, peer->bssid, 6) != 0 ||
-        (!group && memcmp(frame + 4, station, 6) != 0) ||
-        mpdu.length < header + 8 + pad + 8 || (qos && (frame[24] & 0x80u) != 0))
-        return false;
+    if ((!qos && frame[0] != 0x08) || (frame[1] & 0x43u) != 0x42 ||
+        memcmp(frame + 10, peer->bssid, 6) != 0 || (!group && memcmp(frame + 4, station, 6) != 0))
+        return AX210_CCMP_OTHER;
+    rx->group = group;
+    rx->retry = (frame[1] & 8u) != 0;
+    if ((read16(payload.data + 12) & (cipher_mask | decrypted)) != (ccmp | decrypted))
+        return AX210_CCMP_DECRYPT;
+    if (payload.data[3] & 0x40u)
+        return AX210_CCMP_FW_AMSDU;
+    if ((frame[1] & 0x84u) || (frame[22] & 15u) || (frame[16] & 1u) ||
+        mpdu.length < header + 8 + pad + 8)
+        return AX210_CCMP_HEADER;
+    if (qos && (frame[24] & 0x80u))
+        return AX210_CCMP_AIR_AMSDU;
 
     // Gen3 retains the CCMP header and puts optional padding after it.
     const uint8_t *iv = frame + header;
     if (iv[2] != 0 || (iv[3] & 0x3fu) != 0x20u)
-        return false;
+        return AX210_CCMP_HEADER;
     const uint8_t *llc = iv + 8 + pad;
     static const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0 };
     if (memcmp(llc, snap, sizeof(snap)) != 0)
-        return false;
+        return AX210_CCMP_LLC;
     *rx = (ax210_ccmp_rx_t) {
         .ethertype = net_read16(llc + 6),
         .network = { llc + 8, mpdu.length - (size_t)(llc + 8 - frame) },
         .pn = iv[0] | (uint64_t)iv[1] << 8 | (uint64_t)iv[4] << 16 |
               (uint64_t)iv[5] << 24 | (uint64_t)iv[6] << 32 | (uint64_t)iv[7] << 40,
         .tid = qos ? frame[24] & 15u : AX210_RX_TID_COUNT - 1,
-        .key_id = iv[3] >> 6, .group = group,
+        .key_id = iv[3] >> 6, .group = group, .retry = (frame[1] & 8u) != 0,
     };
     memcpy(rx->destination, frame + 4, 6);
     memcpy(rx->source, frame + 16, 6);
-    return rx->pn != 0;
+    return rx->pn ? AX210_CCMP_OK : AX210_CCMP_HEADER;
 }
 
 bool ax210_decode_departure(ax210_fw_span_t payload, const ax210_beacon_t *peer,

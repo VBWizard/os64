@@ -48,7 +48,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool tx_timeout, ba_window;
+static bool tx_timeout, ba_window, rx_debug;
 static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
@@ -674,7 +674,7 @@ static void post_protected(ax210_boot_dma_t *dma, uint64_t pn, int key, bool qos
     memcpy(iv + 8 + pad, snap, sizeof(snap));
 }
 
-static void post_dhcp_reply(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t peer[6],
+static uint8_t *post_dhcp_reply(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t peer[6],
                              uint64_t pn, uint32_t xid, uint8_t type, bool group)
 {
     unsigned index = dma->completion_head;
@@ -729,6 +729,7 @@ static void post_dhcp_reply(ax210_boot_dma_t *dma, const uint8_t sta[6], const u
                                 DHCP_OPT_DNS, 4, 192, 0, 2, 1,
                                 DHCP_OPT_LEASE_TIME, 4, 0, 0, lifecycle && radio_session == 1 ? 4 : 0, 10, DHCP_OPT_END };
     memcpy(bootp + BOOTP_OPTIONS + 3, options, sizeof(options));
+    return p;
 }
 
 static void run_protected_probe(ax210_boot_dma_t *dma, const char *scenario,
@@ -980,6 +981,66 @@ static void check_ba_window(ax210_boot_dma_t *dma, const uint8_t frame[60], unsi
     *index += 17;
 }
 
+static unsigned debug_rx_delivered;
+
+static void count_debug_rx(net_device_t *dev)
+{
+    assert(dev == live_device);
+    ++debug_rx_delivered;
+}
+
+static void check_rx_diagnostics(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6])
+{
+    const uint64_t pn = 0xeeeeeeee0000ull;
+    const char *row = strstr(ax210_probe_report(), "rx_unicast: decoded=");
+    unsigned long decoded;
+    assert(row && sscanf(row, "rx_unicast: decoded=%lu", &decoded) == 1);
+    on_rx_delivery = count_debug_rx;
+    // Malformed frames have higher PNs than the valid one that follows.
+    uint8_t *p = post_dhcp_reply(dma, sta, bssid, pn + 1, random_u32(), DHCP_MSG_ACK, false);
+    p[12] &= ~0x40u; // MIC not verified.
+    p = post_dhcp_reply(dma, sta, bssid, pn + 2, random_u32(), DHCP_MSG_ACK, false);
+    p[3] |= 0x40; // Firmware split an A-MSDU.
+    p = post_dhcp_reply(dma, sta, bssid, pn + 3, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 24] |= 0x80; // QoS A-MSDU flag.
+    p = post_dhcp_reply(dma, sta, bssid, pn + 4, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 1] |= 0x04; // More fragments.
+    p = post_dhcp_reply(dma, sta, bssid, pn + 5, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 26 + 8 + 2] = 0; // Invalid SNAP header after firmware padding.
+    p = post_dhcp_reply(dma, sta, bssid, pn + 6, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 26 + 3] |= 0x40; // Unicast key ID 1.
+    p = post_dhcp_reply(dma, sta, bssid, pn + 7, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 4] ^= 2; // Different unicast destination.
+    unsigned fragment = dma->completion_head;
+    post_dhcp_reply(dma, sta, bssid, pn + 8, random_u32(), DHCP_MSG_ACK, false);
+    dma->rx_used[fragment].flags = 1;
+    post_dhcp_reply(dma, sta, bssid, pn + 9, random_u32(), DHCP_MSG_ACK, false);
+    post_dhcp_reply(dma, sta, bssid, pn, random_u32(), DHCP_MSG_ACK, false);
+    p = post_dhcp_reply(dma, sta, bssid, pn, random_u32(), DHCP_MSG_ACK, false);
+    p[64 + 1] |= 8; // Retry of the same PN.
+    post_dhcp_reply(dma, sta, bssid, pn - 1, random_u32(), DHCP_MSG_ACK, false);
+    post_msix(1, 0);
+    ++station_wakes;
+    advance(1);
+    assert(debug_rx_delivered == 1);
+    char expected[320];
+    snprintf(expected, sizeof(expected), "rx_unicast: decoded=%lu decrypt_drop=1 fw_amsdu_drop=1 "
+             "air_amsdu_drop=1 header_drop=1 llc_drop=1 key_drop=1 pn_equal=1 pn_older=1 retry_bit=1\n"
+             "rx_dma_fragment_buffers: 2\n", decoded + 4);
+    assert(strstr(ax210_probe_report(), expected));
+
+    kDebugLevel = 0;
+    assert(!strstr(ax210_probe_report(), "rx_unicast:"));
+    post_dhcp_reply(dma, sta, bssid, pn + 1, random_u32(), DHCP_MSG_ACK, false);
+    post_msix(1, 0);
+    ++station_wakes;
+    advance(1);
+    assert(debug_rx_delivered == 2);
+    kDebugLevel = DEBUG_NET;
+    assert(strstr(ax210_probe_report(), expected));
+    on_rx_delivery = NULL;
+}
+
 static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uint8_t bssid[6],
                            unsigned index, unsigned command, bool firmware_fault)
 {
@@ -1200,6 +1261,8 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         feedback = strstr(ax210_probe_report(), "tx_feedback:");
         assert(feedback && strcmp(feedback, debug_snapshot) == 0);
     }
+    if (rx_debug)
+        check_rx_diagnostics(dma, sta, bssid);
     if (wide_join) {
         uint8_t *action = post_packet(dma, 0, 0xc1, 0x80, 0, 64 + 33);
         action[0] = 33;
@@ -2554,7 +2617,8 @@ int main(int argc, char **argv)
     ht40_join = strcmp(argv[1], "wifi-dhcp-passive-client-ht40") == 0;
     tx_timeout = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-tx-timeout") == 0;
     ba_window = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-ba") == 0;
-    ht40_join |= tx_timeout || ba_window;
+    rx_debug = strcmp(argv[1], "wifi-dhcp-passive-client-ht40-rx-debug") == 0;
+    ht40_join |= tx_timeout || ba_window || rx_debug;
     wide_join |= retry_qos || ht40_join;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;

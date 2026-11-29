@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 #define AX210_SCAN_REPORT_SIZE (8192 + 512)  // Scan rows and the selected AP profile.
-#define AX210_REPORT_SIZE (AX210_SCAN_REPORT_SIZE + 1024)  // Includes live counters.
+#define AX210_REPORT_SIZE (AX210_SCAN_REPORT_SIZE + 1536)  // Includes live counters.
 #define AX210_MODE_SIZE 16
 #define AX210_SSID_MAX 32
 #define AX210_MSIX_VECTOR 0x48
