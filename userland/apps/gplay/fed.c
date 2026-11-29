@@ -30,6 +30,7 @@ struct gplay_fed {
     bool quit, want_switch, want_evict;
     os64_media_fed_counts_t counts;
     uint32_t appends, switches, removes;
+    uint32_t evict_asks;                // `e` presses heard, beside the removals made of them
     bool end_said;                      // the feeder's `ended`, for the readout
 };
 
@@ -255,6 +256,7 @@ void gplay_fed_evict(gplay_fed_t *g)
 {
     os64_lock_acquire(&g->lock);
     g->want_evict = true;
+    g->evict_asks++;
     os64_lock_release(&g->lock);
 }
 
@@ -262,13 +264,14 @@ void gplay_fed_line(gplay_fed_t *g, char *line, size_t cap)
 {
     os64_lock_acquire(&g->lock);
     os64_media_fed_counts_t c = g->counts;
-    uint32_t appends = g->appends, switches = g->switches, removes = g->removes;
+    uint32_t appends = g->appends, switches = g->switches, removes = g->removes, asks = g->evict_asks;
     int current = g->current;
     bool end = g->end_said;
     int64_t at = g->position;
     os64_lock_release(&g->lock);
-    os64_snprintf(line, cap, "fed %s: appends %u sw %u rm %u%s; reopens %lu resyncs %lu; %lu KB; at %ld ms",
-                  current ? "small" : "large", appends, switches, removes, end ? ", end" : "", (unsigned long)c.reopens,
+    os64_snprintf(line, cap, "fed %s: appends %u sw %u rm %u/%u%s; reopens %lu resyncs %lu; %lu KB; at %ld ms",
+                  current ? "small" : "large", appends, switches, removes, asks, end ? ", end" : "",
+                  (unsigned long)c.reopens,
                   (unsigned long)c.resyncs, (unsigned long)(c.slab_bytes / 1024), (long)(at * 1000 / RATE));
 }
 

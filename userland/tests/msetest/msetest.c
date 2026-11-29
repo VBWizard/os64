@@ -271,10 +271,20 @@ static int step_seek(void)
             ok = append(r.fed, r.a, &s_a48, s_a48.frag[i][0], s_a48.frag[i][1]);
         os64_media_fed_end(r.fed);
         if (code == 0 && !ok) code = die(3, "an append failed", 0);
-        int64_t until = os64_micros() + 5000000;
-        while (code == 0 && os64_micros() < until && f.seeked != gen) f = run(&r, 100, -1);
+        // The player is playing, so by the sample that first sees the seek
+        // landed it has played on from 7 s for at most the time that sample
+        // took, and shows a picture asked for a blank ahead: the picture
+        // shown is from 7 s to there, plus the blank and two pictures' room
+        // (the fixture's pictures are 1/60 s, 800 frames, apart).
+        int64_t until = os64_micros() + 5000000, began = 0, took = 0;
+        while (code == 0 && os64_micros() < until && f.seeked != gen) {
+            began = os64_micros();
+            f = run(&r, 100, -1);
+            took = os64_micros() - began;
+        }
+        int64_t latest = 7 * 48000 + took * 48 / 1000 + 800 + 2 * 800;
         if (code == 0 && f.seeked != gen) code = die(3, "the seek did not land once its data came", f.state);
-        else if (code == 0 && (f.shown_at < 7 * 48000 - 800 || f.shown_at > 7 * 48000 + 800))
+        else if (code == 0 && (f.shown_at < 7 * 48000 - 800 || f.shown_at > latest))
             code = die(3, "the picture shown is not the one at 7 s", f.shown_at);
     }
     rig_close(&r);

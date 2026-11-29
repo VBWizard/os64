@@ -154,6 +154,8 @@ typedef struct {
     bool done;                       // its input has ended (the end, or its buffer gone)
     bool resync;                     // the cursor lost its place: to be placed again, outside the lock
     int64_t position_ns;             // the end of the last frame it gave; NO_TIME before the first
+    int64_t discard_until_ns;        // a picture resync's place (NO_TIME none): the frames read again
+                                     // that end by it are decoded and not shown
     AVBufferRef *base;               // the reference every packet of `base_slab` takes from
     os64_media_fragment_slab_t *base_slab;
     uint32_t generation, entry_index;       // the decoder's configuration: its init segment, its sample entry
@@ -1083,10 +1085,14 @@ void os64_media_counts(const os64_media_t *m, os64_media_counts_t *out)
 //   what comes before it. A cursor that cannot be placed (unbuffered) is
 //   placed at each read until it can, or at the first range starting
 //   within the join after the target. A cursor that loses its place
-//   (RESYNC: its frames removed under it) is placed again where its kind
-//   stood, its decoder flushed, or at the first data after that, however
+//   (RESYNC: the frames it would read next replaced or removed) is placed
+//   again where its kind stood, or at the first data after that, however
 //   far, since what was removed under a decoder fallen behind will not come
-//   back.
+//   back. The sound's decoder is flushed and its list emptied. The
+//   picture's are kept (fed_resync): the packets it read still decode and
+//   show, and the frames it reads again up to where it stood are decoded
+//   and not shown, so a switch appended over what it had read costs a
+//   decode, not the pictures it had read.
 // - A kind ENDS when its cursor has nothing to read after endOfStream (or,
 //   not yet placed, nothing at or after where it is to be), or its buffer
 //   is gone; an append or removal reopens the fed media, and a
@@ -1150,6 +1156,15 @@ static int fed_pull_locked(os64_media_t *m, int k)
         // placed at the target itself. Both are tried at each read until one
         // lands, so a seek into what is not yet appended keeps its run-in.
         int64_t want = f->seek_ns;
+        if (f->seek_target_ns != OS64_MEDIA_NO_TIME && want < f->seek_target_ns) {
+            // The run-in only where the target's own range holds it: one
+            // landing in a range before a gap would be read to that range's
+            // end and wait there, with the target buffered.
+            os64_media_time_range_t r[1];
+            if (os64_media_track_ranges_from(t, want, r, 1) == 0 || r[0].start > want ||
+                r[0].end <= f->seek_target_ns)
+                want = f->seek_target_ns;
+        }
         bool placed = os64_media_track_seek(t, want, &f->cursor) == OS64_MEDIA_TRACK_FRAME;
         if (!placed && f->seek_target_ns != OS64_MEDIA_NO_TIME) {
             want = f->seek_target_ns;
@@ -1202,17 +1217,25 @@ static int fed_pull_locked(os64_media_t *m, int k)
     return 0;
 }
 
-// Outside the fed lock: a kind that lost its place is placed again where
-// it stands, its decoder flushed and its list emptied.
+// Outside the fed lock: a kind that lost its place (the frames its cursor
+// would read next were replaced or removed) is placed again where it
+// stands. The sound is flushed and placed by its count. The PICTURE keeps
+// its decoder and every packet already read, which are whole frames that
+// still decode: the cursor goes on from the random access point at or
+// before the end of what it read (media_track.h's rule), what it reads
+// again up to there decoded and not shown, or, with nothing there, from
+// the first data after. So a switch appended over frames the cursor had
+// read past costs a decode of the new group up to that point, at decode
+// speed, with the pictures already read still shown.
 static void fed_resync(os64_media_t *m, int k)
 {
     fed_kind_t *f = &m->fk[k];
     f->resync = false;
     f->seeked = false;
     f->forward = true;
-    list_clear(&m->list[k]);
-    m->flushed[k] = false;
     if (k == KIND_SOUND) {
+        list_clear(&m->list[k]);
+        m->flushed[k] = false;
         avcodec_flush_buffers(m->codec);
         m->decoding_done = m->tail_done = false;
         int64_t at = m->place.count * 1000000000 / (int64_t)m->rate;     // where its next sample goes
@@ -1220,10 +1243,14 @@ static void fed_resync(os64_media_t *m, int k)
         f->seek_ns = at - FED_RUN_IN * (m->join_ns / 2);
         f->seek_target_ns = at;
     } else {
-        avcodec_flush_buffers(m->pcodec);
-        m->picture_done = false;
+        if (m->picture_done) {
+            // Drained at its end, every picture out: it takes packets again only flushed.
+            avcodec_flush_buffers(m->pcodec);
+            m->picture_done = false;
+        }
         f->seek_ns = f->position_ns == OS64_MEDIA_NO_TIME ? 0 : f->position_ns;
-        m->seek_picture = os64_media_fed_sound_samples(f->seek_ns, OS64_AUDIO_RATE);
+        f->seek_target_ns = OS64_MEDIA_NO_TIME;
+        f->discard_until_ns = f->seek_ns;
     }
 }
 
@@ -1277,9 +1304,17 @@ static int fed_packet(os64_media_t *m, int k)
     p->dts = fr.dts;
     p->duration = fr.duration;
     p->time_base = kNanoseconds;
+    // A frame a picture resync reads again that ends by its place: its time
+    // was read before, from the old frames, which show it, so it is decoded
+    // and not shown. Once a frame decodes at or past the place no later one
+    // can end by it, and the place is done with.
+    bool again = f->discard_until_ns != OS64_MEDIA_NO_TIME && fr.pts + fr.duration <= f->discard_until_ns;
+    if (f->discard_until_ns != OS64_MEDIA_NO_TIME && fr.dts >= f->discard_until_ns)
+        f->discard_until_ns = OS64_MEDIA_NO_TIME;
     p->flags = (fr.flags & OS64_MEDIA_FRAME_RAP ? AV_PKT_FLAG_KEY : 0) |
-               (fr.flags & OS64_MEDIA_FRAME_PRELOAD ? AV_PKT_FLAG_DISCARD : 0);
-    if (!(fr.flags & OS64_MEDIA_FRAME_PRELOAD) &&
+               (fr.flags & OS64_MEDIA_FRAME_PRELOAD || again ? AV_PKT_FLAG_DISCARD : 0);
+    if (again) m->counts.pictures_again++;
+    if (!(fr.flags & OS64_MEDIA_FRAME_PRELOAD) && !again &&
         (f->position_ns == OS64_MEDIA_NO_TIME || fr.pts + fr.duration > f->position_ns))
         f->position_ns = fr.pts + fr.duration;
     if (k == KIND_SOUND) m->counts.sound_packets++;
@@ -1444,6 +1479,7 @@ static int fed_seek(os64_media_t *m, int64_t frame)
         f->seek_ns = target;
         f->seek_target_ns = OS64_MEDIA_NO_TIME;
         f->position_ns = target;
+        f->discard_until_ns = OS64_MEDIA_NO_TIME;
     }
     if (m->codec != NULL) {
         avcodec_flush_buffers(m->codec);
@@ -1501,6 +1537,7 @@ int media_open_fed(os64_media_fed_t *fed, uint32_t want, os64_media_t **out, os6
         m->fk[k].track_kind = k == KIND_SOUND ? OS64_MEDIA_FRAGMENT_AUDIO : OS64_MEDIA_FRAGMENT_VIDEO;
         m->fk[k].position_ns = OS64_MEDIA_NO_TIME;
         m->fk[k].seek_target_ns = OS64_MEDIA_NO_TIME;
+        m->fk[k].discard_until_ns = OS64_MEDIA_NO_TIME;
         m->fk[k].config = os64_malloc(FED_CONFIG_MAX);
         m->fk[k].next_config = os64_malloc(FED_CONFIG_MAX);
         if (m->fk[k].config == NULL || m->fk[k].next_config == NULL) goto fail;

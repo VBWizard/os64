@@ -790,9 +790,9 @@ static void say_counts(app_t *a, const os64_media_player_facts_t *f, bool placed
                 (unsigned long)f->convert.count, f->convert.w, f->convert.h, f->convert.src_w, f->convert.src_h,
                 scaled_name(f->convert.way), cost);
     os64_printf("  converted frames: %u held, %lu bytes\n", f->frames_held, (unsigned long)f->frames_bytes);
-    os64_printf("  media: picture packets %lu, run-in %lu, resync-dropped %lu\n",
+    os64_printf("  media: picture packets %lu, run-in %lu, resync-dropped %lu, read again %lu\n",
                 (unsigned long)f->media.picture_packets, (unsigned long)f->media.pictures_run_in,
-                (unsigned long)f->media.pictures_resync);
+                (unsigned long)f->media.pictures_resync, (unsigned long)f->media.pictures_again);
 }
 
 // --check: the counts a run that played to its end must have.

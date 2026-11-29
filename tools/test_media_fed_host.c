@@ -37,6 +37,11 @@
 // 10  A SEEK TO 0 with the sound buffered from 0: the sound plays from 0.
 // 11  SOUND ALONE TAKEN while the picture waits to reopen: GOT_FULL, no spin.
 // 12  AN APPEND AFTER THE END, then a seek back: it plays again.
+// 13  A SWITCH APPENDED OVER WHAT THE PICTURE CURSOR HAS READ: the pictures
+//     already read still show, the new group joins in step, one picture
+//     missing at most.
+// 14  A SEEK TO A SOUND RANGE AFTER A GAP: the sound's run-in stays out of
+//     the range before the gap, and the sound plays from the target.
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -488,6 +493,109 @@ static void switch_over_buffered(void)
     os64_media_fed_close(fed);
 }
 
+// Case 13: a switch appended over the fragment the picture cursor is
+// reading (gplay's `w`, a player's quality switch near its position): the
+// 720p is playing at 2.17 s, inside its fragment from 2 s, when the 480p
+// is appended from that fragment on, so the frames the cursor would read
+// next are gone. Every packet already read still decodes and shows, the
+// cursor goes on from the 480p's keyframe at 2 s with what it had read
+// decoded again and not shown, and the pictures go on one every 800
+// output frames to the end, none twice. One may be missing at the switch:
+// a B-frame the cursor had not reached, whose later reference it had
+// read, is shown by neither group (other browsers keep reading the old
+// group to the new data's next keyframe, which v1 does not: DEBTS).
+static void switch_at_the_read_point(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    for (int i = 0; i < s_720.count; i++) append_frag(fed, v, &s_720, i);
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_end(fed);
+    os64_media_t *m = open_fed(fed);
+    if (m == NULL) return;
+    int16_t pcm[2 * 4096];
+    int pictures = 0, waits = 0, holes = 0, small = 0;
+    int64_t last_at = -1, hole_at = -1, hole = 0;
+    bool ended = false, appended = false;
+    while (!ended && waits < 3) {
+        if (!appended && pictures == 130) {
+            append(fed, v, &s_480, s_480.init[0], s_480.init[1]);
+            for (int i = 1; i < s_480.count; i++) append_frag(fed, v, &s_480, i);
+            os64_media_fed_end(fed);
+            appended = true;
+        }
+        os64_media_got_t got;
+        int r = os64_media_next(m, OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE, pcm, 4096, &got);
+        CHECK(r == 0, "switch at the read point: next %d", r);
+        if (r != 0) break;
+        if (got.kind == OS64_MEDIA_GOT_END) ended = true;
+        else if (got.kind == OS64_MEDIA_GOT_WAIT) waits++;
+        else if (got.kind == OS64_MEDIA_GOT_PICTURE) {
+            if (last_at >= 0 && got.picture->at != last_at + 800 && holes++ == 0) {
+                hole_at = last_at;
+                hole = got.picture->at - last_at;
+            }
+            if (got.picture->width == 854) small++;
+            pictures++;
+            last_at = got.picture->at;
+            os64_media_picture_release(m, got.picture);
+        }
+    }
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    CHECK(ended && waits == 0 && pictures >= 599 && (holes == 0 || (holes == 1 && hole == 1600)),
+          "switch at the read point: the pictures in step, one missing at most (ended %d, waits %d, %d pictures, "
+          "%d holes, the first after %lld and %lld long, resyncs %llu)", ended, waits, pictures, holes,
+          (long long)hole_at, (long long)hole, (unsigned long long)c.resyncs);
+    CHECK(small > 400 && c.reopens == 1, "switch at the read point: the 480p from soon after the switch (%d small, "
+          "%llu reopens)", small, (unsigned long long)c.reopens);
+    os64_media_close(m);
+    media_fed_release(fed);
+    os64_media_fed_close(fed);
+}
+
+// Case 14 (Codex #771 rd7): a seek to the start of a sound range that a
+// gap divides from the one before, as a player jumping a gap seeks. The
+// sound's run-in (ten frames before the target) would land in the range
+// before the gap, read to its end and wait there; it starts at the target,
+// and the sound plays from it to the end.
+static void seek_across_a_sound_gap(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    for (int i = 0; i < s_720.count; i++) append_frag(fed, v, &s_720, i);
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_result_t res;
+    os64_media_fed_remove(fed, a, 1.8, 2.0, &res);
+    os64_media_fed_end(fed);
+    os64_media_fed_range_t r[4];
+    uint32_t n = os64_media_fed_ranges(fed, a, false, r, 4, NULL);
+    CHECK(n == 2 && r[0].end < 1.85 && r[1].start > 1.95, "the sound has a gap before 2 s (%u ranges, %f to %f)", n,
+          n > 0 ? r[0].end : 0.0, n > 1 ? r[1].start : 0.0);
+    os64_media_t *m = open_fed(fed);
+    if (m == NULL || n != 2) return;
+    int64_t target = (int64_t)(r[1].start * 48000) + 1;
+    CHECK(os64_media_seek(m, target) == 0, "seek to the range after the gap");
+    static pulled_t got;
+    pull(m, &got, NULL, NULL);
+    CHECK(got.waits == 0 && got.sound_frames > (int64_t)((9.5 - r[1].start) * 48000),
+          "across a sound gap: the sound plays from the target to the end (%d waits, %lld frames from %lld)", got.waits,
+          (long long)got.sound_frames, (long long)got.sound_first);
+    os64_media_close(m);
+    media_fed_release(fed);
+    os64_media_fed_close(fed);
+}
+
 // Case 7: a resync (os64_media_picture_resync, a player far behind) in the
 // middle of a group: pictures are dropped until the next keyframe, which
 // is the next picture out, and they go on from there to the end.
@@ -735,6 +843,8 @@ int main(int argc, char **argv)
     seek_to_zero();
     reopen_not_taken();
     append_after_end();
+    switch_at_the_read_point();
+    seek_across_a_sound_gap();
     printf("media fed: %u checks, %u failed\n", s_checks, s_failed);
     return s_failed != 0;
 }
