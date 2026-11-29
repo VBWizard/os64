@@ -73,7 +73,7 @@
 //                                waited for it (thread_reap.h)
 //   /sys/memory/shootdown        the waited invalidation's rounds, the late
 //                                ones and the longest wait (smp_core.h)
-//   /sys/memory/usercopy         user copies that faulted after their check
+//   /sys/memory/usercopy         user copies that faulted after their check, and the check's refusals
 //                                and answered not copied (user_copy.h)
 //   /sys/random                  the entropy pool: which instructions the
 //                                CPU advertises and which passed the boot
@@ -190,6 +190,7 @@
 #include "smp.h"                    // core_local_storage_t, kCPUCount
 #include "smp_core.h"               // get_core_local_storage_for_core, mpAcctSettleAll
 #include "user_copy.h"              // user_copy_counts_read — /sys/memory/usercopy
+#include "user_refusal.h"           // the refusals /sys/memory/usercopy lists
 #include "nmi_probe.h"              // the probe trigger behind cpu/<n>/probe
 #include "driver/block/block_cache.h"   // /sys/cache — the block cache's own numbers
 #include "conf.h"                       // /sys/conf — the config search path and its takers
@@ -1262,6 +1263,11 @@ static void sys_gen_memory_reap(synth_text_t *t)
 // copy, or it could not be read in), each answered "not copied" instead of
 // a panic (user_copy.h; USER_COPY.md). None is the expected number outside a
 // program racing its own memory, as /tests/copyrace does on purpose.
+// Then the CHECK'S REFUSALS: their counts, and the last ones kept, most
+// recent first, each with the test that failed and the walk it read
+// (user_refusal.h has the line). A refusal is a program handing the kernel
+// an address it cannot use, or the check misjudging one; the walk and the
+// second walk say which.
 static void sys_gen_memory_usercopy(synth_text_t *t)
 {
 	user_copy_counts_t c;
@@ -1269,6 +1275,22 @@ static void sys_gen_memory_usercopy(synth_text_t *t)
 	synth_text_addf(t, "recovered: %lu, %lu since last read\n", c.total, c.since_read);
 	if (c.total != 0)
 		synth_text_addf(t, "last: task %lu, at 0x%016lx\n", c.last_task, c.last_cr2);
+	// The copy of the ring is the read's own: two readers may render at once.
+	user_refusal_t *kept = kmalloc(USER_REFUSAL_KEEP * sizeof(*kept));
+	uint64_t total, since_read, dropped;
+	size_t n = user_copy_refusals_read(kept, kept != NULL ? USER_REFUSAL_KEEP : 0, &total, &since_read, &dropped);
+	synth_text_addf(t, "refused: %lu, %lu since last read, %lu not kept (their slot was being written)\n", total,
+	                since_read, dropped);
+	for (size_t i = 0; i < n; i++)
+	{
+		char name[USER_REFUSAL_NAME + 1], escaped[4 * USER_REFUSAL_NAME + 1], line[320];
+		memcpy(name, kept[i].name, USER_REFUSAL_NAME);
+		name[USER_REFUSAL_NAME] = '\0';
+		synth_text_escape(name, escaped, sizeof(escaped));
+		user_refusal_format(&kept[i], escaped[0] != '\0' ? escaped : "-", line, sizeof(line));
+		synth_text_addf(t, "%s", line);
+	}
+	kfree(kept);
 }
 
 // /sys/memory/shootdown — the waited invalidation's rounds (smp_core.h).
