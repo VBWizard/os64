@@ -26394,6 +26394,9 @@ static void interface_font_retry(void)
 // every way out is a clean exit with code 0, so without it the log cannot
 // tell a close the person asked for from one nobody did.
 static const char *s_leaving;
+// Which call answered the error that ended it, with its arguments, so one
+// occurrence is enough to say where to look ("" when none did).
+static char s_failed_call[160];
 
 static void on_close(os64_ui_t *ui)
 {
@@ -26421,10 +26424,10 @@ static const char *gui_err_name(int64_t rc)
 // libui's quit, or the event wait's answer (`woke`, anything but 1).
 static void left_said(int64_t woke)
 {
-    char said[192];
+    char said[320];
     if (woke != 1)
-        os64_snprintf(said, sizeof(said), "yonder: leaving: waiting for or reading events answered %ld (%s)",
-                      (long)woke, gui_err_name(woke));
+        os64_snprintf(said, sizeof(said), "yonder: leaving: waiting for or reading events answered %ld (%s): %s",
+                      (long)woke, gui_err_name(woke), s_failed_call[0] ? s_failed_call : "a call that named none");
     else if (s_leaving != NULL)
         os64_snprintf(said, sizeof(said), "yonder: leaving: %s", s_leaving);
     else if (g.ui.quit)
@@ -26621,8 +26624,14 @@ static int64_t event_poll(void *opaque, os64_gui_event_t *event)
 static int64_t window_poll(void *user, int64_t handle, os64_gui_event_t *event)
 {
     (void)user;
-    if (handle != g.win)
-        return g.native.poll(g.native.user, handle, event);
+    if (handle != g.win) {
+        int64_t rc = g.native.poll(g.native.user, handle, event);
+        if (rc < 0)
+            os64_snprintf(s_failed_call, sizeof(s_failed_call),
+                          "gui_event_poll(%ld, %p), a window of yonder's not its own (yonder's is %ld)", (long)handle,
+                          (void *)event, (long)g.win);
+        return rc;
+    }
     bool quarantine = !os64_ui_dispatcher_can_create(&g.dispatcher);
     return yonder_event_batch_draining(&g.batch, event, event_poll, NULL, quarantine) ? 1 : 0;
 }
@@ -27074,8 +27083,12 @@ int main(int argc, char **argv)
             s_cost.waited += slept;
             if (slept > s_cost.slept_most)
                 s_cost.slept_most = slept;
-            if (woke != 1)
+            if (woke != 1) {
+                os64_snprintf(s_failed_call, sizeof(s_failed_call),
+                              "gui_event_wait_any(%p), yonder's window %ld, after %lu us asleep", (void *)&ready,
+                              (long)g.win, (unsigned long)(slept * 1000 / (counter_per_ms() ? counter_per_ms() : 1)));
                 break;
+            }
         }
         g.batch.consumed = 0;
         g.batch.drained = false;
@@ -27084,6 +27097,8 @@ int main(int argc, char **argv)
         int64_t events = os64_ui_dispatcher_turn(&g.dispatcher, false);
         if (events < 0) {
             woke = events;
+            if (!s_failed_call[0])
+                os64_snprintf(s_failed_call, sizeof(s_failed_call), "the dispatcher's turn");
             break;
         }
         if (looking && events == 0 && !g.batch.held) {
