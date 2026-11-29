@@ -47,7 +47,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool tx_burst;
+static bool tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
 static bool indoor_denied, country_refresh, passive_client, no_20mhz, late_country;
@@ -119,6 +119,7 @@ pci_msix_result_t pci_msix_enable_one(uint8_t bus, uint8_t device, uint8_t funct
     const uint8_t *mmio = (const uint8_t *)registers;
     assert(mmio[0x2880] == 0x80 && mmio[0x2881] == 0x80);
     assert(mmio[0x2890 + 0x10] == 0x80 && mmio[0x2890 + 0x29] == 0x80);
+    assert(mmio[0x2890 + 0x17] == 0x80);
     config[TEST_MSIX_CAP / 4] |= TEST_MSIX_ENABLE;
     return (pci_msix_result_t) { .took = true, .cap = TEST_MSIX_CAP, .entries = 16,
                                  .offset = 0x2000, .data = vector, .control_after = 0x800f };
@@ -842,6 +843,9 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     uint8_t frame[60] = { 255, 255, 255, 255, 255, 255 };
     memcpy(frame + 6, sta, 6);
     net_write16(frame + 12, 0x0806);
+    unsigned long reads_before;
+    const char *radio_before = strstr(ax210_probe_report(), "radio_switch:");
+    assert(radio_before && sscanf(radio_before, "radio_switch: reads=%lu", &reads_before) == 1);
     const char *rate_before = strstr(ax210_probe_report(), "requested=basic posted_54=");
     unsigned long fast_before;
     assert(rate_before && sscanf(rate_before, "requested=basic posted_54=%lu", &fast_before) == 1);
@@ -875,7 +879,9 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     unsigned long reads, cycles, peak;
     const char *radio = strstr(rate_report, "radio_switch:");
     assert(radio && sscanf(radio, "radio_switch: reads=%lu cycles=%lu max_cycles=%lu", &reads, &cycles, &peak) == 3);
-    assert(reads >= 260 && peak > 0 && cycles >= peak);
+    // TX completion advances the fixture clock by 10 ms per frame: 2.6 s here.
+    assert(reads >= reads_before + 2 && reads <= reads_before + 3);
+    assert(peak > 0 && cycles >= peak);
     if (tx_burst) {
         const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
         // The first producer rings before park; followers share its wake.
@@ -968,6 +974,25 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         beacon[0] += 5;
         memcpy(post_packet(dma, 0, 0xc1, 0x80, 0, bytes + 5), beacon, bytes + 5);
         ++station_wakes;
+        advance(1);
+    } else if (radio_irq || radio_backstop) {
+        // A benign edge samples the enabled level and starts a fresh backstop.
+        post_msix(0, 1u << 7);
+        ++station_wakes;
+        advance(1);
+        assert(live_device->link_up);
+        unsigned long after_edge;
+        const char *radio = strstr(ax210_probe_report(), "radio_switch:");
+        assert(radio && sscanf(radio, "radio_switch: reads=%lu", &after_edge) == 1);
+        assert(after_edge == reads + 1);
+        registers[0x24 / 4] &= ~TEST_RADIO_ENABLED;
+        if (radio_irq) {
+            post_msix(1, 1u << 7);
+            ++station_wakes;
+        } else {
+            advance(999999);
+            assert(live_device->link_up);
+        }
         advance(1);
     } else if (firmware_fault) {
         assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
@@ -1774,7 +1799,7 @@ static void run_firmware(const char *scenario)
     if (msix) {
         assert(strstr(ax210_probe_report(), "interrupt_mode: msix\n") != NULL);
         assert(registers[0x2804 / 4] == ~(uint32_t)0x002b0003);
-        assert(registers[0x280c / 4] == ~(uint32_t)0x22000001);
+        assert(registers[0x280c / 4] == ~(uint32_t)0x22000081);
     }
 
     uint64_t context = registers[0x118 / 4] | (uint64_t)registers[0x11c / 4] << 32;
@@ -1937,7 +1962,9 @@ static void run_firmware(const char *scenario)
         assert(strstr(report, "auth_round: 3\n") != NULL);
         assert(strstr(report, "station_assoc: sent=0") != NULL);
     } else if (wpa2_live) {
-        if (strcmp(scenario, "wifi-dhcp-fault") == 0) {
+        if (radio_irq || radio_backstop) {
+            assert(strstr(report, "radio switch disabled on the connected station"));
+        } else if (strcmp(scenario, "wifi-dhcp-fault") == 0) {
             assert(strstr(report, "AX210 firmware fault on the authorized Wi-Fi link") != NULL);
             assert(strstr(report, "fault_irq: hw=0x02000000 fh=0x00000001") != NULL);
             assert(strstr(report, "tx_pending=60") != NULL);
@@ -2126,6 +2153,8 @@ int main(int argc, char **argv)
                     strcmp(argv[1], "wifi-dhcp-passive-client-outdoor") == 0;
     country_refresh = strcmp(argv[1], "wifi-dhcp-5g-refresh") == 0;
     passive_client = strncmp(argv[1], "wifi-dhcp-passive-client", 24) == 0;
+    radio_irq = strcmp(argv[1], "wifi-dhcp-rfkill-irq") == 0;
+    radio_backstop = strcmp(argv[1], "wifi-dhcp-rfkill-backstop") == 0;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;
     late_country = strcmp(argv[1], "wifi-dhcp-passive-client-late-country") == 0;

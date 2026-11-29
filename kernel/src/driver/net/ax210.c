@@ -77,6 +77,7 @@
 #define AX210_MSIX_IVAR      0x2890u
 #define AX210_MSIX_EXPLICIT_ACK (1u << 7) // IVAR routes to table entry zero.
 #define AX210_MSIX_RX         ((1u << 0) | (1u << 1))
+#define AX210_MSIX_RF_KILL    (1u << 7) // HW cause bank; IVAR offset 0x10 + 7.
 #define AX210_MSIX_FH_ERROR   (1u << 21)
 #define AX210_MSIX_FH_EVENTS  (AX210_MSIX_RX | (1u << 16) | (1u << 17) | (1u << 19) | AX210_MSIX_FH_ERROR)
 
@@ -333,7 +334,7 @@ static struct {
     uint64_t pairwise_pn[AX210_RX_TID_COUNT], group_pn[4][AX210_RX_TID_COUNT];
     uint8_t installed_groups;
     bool rekeying, receiving_beacons;
-    uint64_t peer_seen, last_data_ack;
+    uint64_t peer_seen, last_data_ack, radio_check_due;
     unsigned runtime_eapol, consecutive_tx_failures;
     unsigned protected_unicast, protected_group, protected_replays;
     bool pairwise_ack, group_ack, port_opened, key_dma_pending;
@@ -985,6 +986,8 @@ static void finish(const char *phase, const char *reason)
 static void enter_step(ax210_step_t step, unsigned delay_us)
 {
     s_step = step;
+    if (step == AX210_AUTHORIZED)
+        link.radio_check_due = 0;
     s_deadline = micros_now() + delay_us;
 }
 
@@ -1106,8 +1109,8 @@ static bool configure_msix(void)
     csr_write(AX210_MSIX_HW_CAUSE, UINT32_MAX);
     csr_write_byte(AX210_MSIX_RX_IVAR, AX210_MSIX_EXPLICIT_ACK);
     csr_write_byte(AX210_MSIX_RX_IVAR + 1, AX210_MSIX_EXPLICIT_ACK);
-    // FH DMA channels 0 and 1, S2D and FH error, then ALIVE and both HW-bank errors.
-    static const uint8_t causes[] = { 0x00, 0x01, 0x03, 0x05, 0x10, 0x29, 0x2d };
+    // FH DMA channels 0 and 1, S2D and FH error, then ALIVE, RF-kill and both HW-bank errors.
+    static const uint8_t causes[] = { 0x00, 0x01, 0x03, 0x05, 0x10, 0x17, 0x29, 0x2d };
     for (size_t i = 0; i < sizeof(causes); ++i)
         csr_write_byte(AX210_MSIX_IVAR + causes[i], AX210_MSIX_EXPLICIT_ACK);
 
@@ -1302,7 +1305,7 @@ static void start_firmware(void)
         __atomic_store_n(&s_msix_armed, true, __ATOMIC_RELEASE);
         csr_write(AX210_MSIX_AUTOMASK, 1);
         csr_write(AX210_MSIX_FH_MASK, ~AX210_MSIX_FH_EVENTS);
-        csr_write(AX210_MSIX_HW_MASK, ~(AX210_INT_ALIVE | AX210_INT_FW_ERROR | AX210_INT_HW_ERROR));
+        csr_write(AX210_MSIX_HW_MASK, ~(AX210_INT_ALIVE | AX210_MSIX_RF_KILL | AX210_INT_FW_ERROR | AX210_INT_HW_ERROR));
     } else {
         csr_write(AX210_CSR_INT_MASK, AX210_INT_ALIVE | (1u << 31)); // ALIVE and FH RX.
     }
@@ -2959,7 +2962,8 @@ static void service_firmware(void)
         begin_stop("failed", "radio switch disabled during passive scan");
         return;
     }
-    if (s_step >= AX210_WAIT_PHY_CONTEXT && s_step <= AX210_AUTHORIZED && !radio_enabled()) {
+    if (s_step >= AX210_WAIT_PHY_CONTEXT && s_step <= AX210_AUTHORIZED &&
+        !(s_wpa2_live && s_step == AX210_AUTHORIZED) && !radio_enabled()) {
         begin_stop("failed", "radio switch disabled during station setup");
         return;
     }
@@ -2994,6 +2998,18 @@ static void service_firmware(void)
                              "AX210 hardware or DMA fault on the authorized Wi-Fi link";
         begin_stop("failed", reason);
         return;
+    }
+    if (s_step == AX210_AUTHORIZED && s_wpa2_live) {
+        // A radio-switch edge shares the RX vector. Check its level before
+        // draining or posting data. The deadline also catches a missed edge.
+        uint64_t now = micros_now();
+        if ((link.msix_configured && (cause & AX210_MSIX_RF_KILL)) || now >= link.radio_check_due) {
+            if (!radio_enabled()) {
+                begin_stop("failed", "radio switch disabled on the connected station");
+                return;
+            }
+            link.radio_check_due = now + 1000000;
+        }
     }
     if (link.rx_offered == 0 && (cause & AX210_INT_ALIVE) != 0) {
         // The CSR cause signals that the firmware programmed RFH. Offer the
