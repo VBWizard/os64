@@ -58,6 +58,14 @@
 //     own segment, which is what a terminal wants and what a bulk writer
 //     never notices because it fills segments anyway) and SACK. Each
 //     booked in DEBTS.md.
+//   - ACKNOWLEDGEMENTS ARE DELAYED (RFC 1122 §4.2.3.2, RFC 5681 §4.2;
+//     tcp.c § the receiver's acknowledgement). In-order data is
+//     acknowledged at its second segment, or TCP_ACK_DELAY_TICKS after
+//     its first, or by a segment of ours going the other way, whichever
+//     is first. It is acknowledged at once when the sender pushed (PSH),
+//     while there is a hole in what has arrived, when it is a
+//     retransmission, and when the window we can offer has shut. What is
+//     NOT offered: a delay that adapts to the peer's pace.
 //   - WINDOW SCALING (RFC 7323, tcp_options.h): both windows are read and
 //     written through a shift count each side names in its SYN, so a
 //     connection is bounded by the rings below and the round trip, not by
@@ -88,7 +96,7 @@
 #define TCP_FIN  0x01   // "I have no more data to send" — half-close
 #define TCP_SYN  0x02   // "synchronize sequence numbers" — the opener
 #define TCP_RST  0x04   // "this connection is nonsense; forget it"
-#define TCP_PSH  0x08   // "deliver what you have" — advisory, we honor by always delivering
+#define TCP_PSH  0x08   // "my send buffer is empty behind this". Delivery never waits for it; received, it ends an ACK's delay
 #define TCP_ACK  0x10   // "the acknowledgement field means something"
 
 // The eleven states of RFC 793's diagram. CLOSED and LISTEN are the two
@@ -206,6 +214,14 @@ _Static_assert(TCP_RCV_WSCALE <= 14, "RFC 7323 caps the shift at 14");
 #define TCP_RTO_MIN_TICKS     (TICKS_PER_SECOND / 5)
 #define TCP_RTO_MAX_TICKS     (8 * TICKS_PER_SECOND)
 #define TCP_MAX_RETRIES     6
+// How long an acknowledgement may wait for a second segment or for a
+// segment of ours to carry it: 40ms, under RFC 1122's half second, and
+// under a peer's retransmit floor as the floor above is over a peer's
+// delay. The deadline is a tick, so the wait is between one tick less than
+// this and this, plus however late the poll runs.
+#define TCP_ACK_DELAY_TICKS (TICKS_PER_SECOND / 25)
+_Static_assert(TCP_ACK_DELAY_TICKS >= 1 && TCP_ACK_DELAY_TICKS < TCP_RTO_MIN_TICKS,
+               "an ACK's delay is a whole tick at least, and shorter than the retransmit floor");
 // The persist timer: how long a sender with data and a peer advertising a
 // ZERO window waits before probing. A window update the peer sends when
 // its reader drains can be lost like any other segment, and nothing
@@ -343,6 +359,12 @@ typedef struct tcp_conn
 	// paid the moment the hold is moot — unless a segment carrying the
 	// current ACK went first, which pays it on the way.
 	bool ack_owed;
+	// THE DELAYED ACKNOWLEDGEMENT (tcp.c § the receiver's acknowledgement).
+	// Set while one in-order data segment has arrived that no segment of
+	// ours has acknowledged; the deadline is when the poll sends the bare
+	// ACK if nothing else has carried it.
+	bool ack_delayed;
+	uint64_t ack_delay_deadline;
 
 	// CONGESTION CONTROL (RFC 5681). cwnd caps what may be in flight
 	// alongside the peer's window; ssthresh is where slow start's doubling
@@ -533,6 +555,14 @@ typedef struct tcp_stats
 	// apart so out_of_order_held answers only "is the network reordering",
 	// while this one answers "is the network eating our acks".
 	uint64_t duplicates_dropped;
+	// The receiver's acknowledgement delay: how many times an in-order
+	// segment's ACK was held back, and how many of those the deadline had
+	// to send (the rest went with the next segment's ACK or with data of
+	// ours). TIMEOUTS near DELAYS on a bulk download is a sender whose
+	// segments arrive one per delay; on small exchanges it is a sender
+	// that does not push.
+	uint64_t ack_delays;
+	uint64_t ack_delay_timeouts;
 } tcp_stats_t;
 extern tcp_stats_t kTcpStats;
 

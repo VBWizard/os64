@@ -608,12 +608,287 @@ static void test_passive_storage_across_listeners(void)
 	puts("TCP passive storage: half-open connections share a global bound across ports PASS");
 }
 
+// One data segment from the peer, its bytes a function of their sequence
+// number so a reader can check what the ring holds.
+static void data_in_acking(tcp_conn_t* c, uint32_t seq, uint32_t acking, uint16_t len, uint8_t extra_flags)
+{
+	uint8_t b[20 + 1460] = {0}, pseudo[12] = {0};
+	assert(len <= 1460);
+	net_write16(b, c->peer_port); net_write16(b + 2, c->local_port);
+	net_write32(b + 4, seq); net_write32(b + 8, acking);
+	b[12] = 0x50; b[13] = TCP_ACK | extra_flags; net_write16(b + 14, 65535);
+	for (unsigned i = 0; i < len; i++) b[20 + i] = (uint8_t)((seq + i) * 31u + 7u);
+	net_write32(pseudo, c->peer_ip); net_write32(pseudo + 4, kNetIPv4Address);
+	pseudo[9] = 6; net_write16(pseudo + 10, 20 + len);
+	net_write16(b + 16, net_checksum_fold(net_checksum_add(net_checksum_add(0, pseudo, 12), b, 20 + len)));
+	tcp_input(&dev, c->peer_ip, kNetIPv4Address, b, 20 + len);
+}
+
+static void data_in(tcp_conn_t* c, uint32_t seq, uint16_t len, uint8_t extra_flags)
+{
+	data_in_acking(c, seq, c->snd_una, len, extra_flags);
+}
+
+// The ring holds the peer's stream, in order, from 5000 to rcv_nxt.
+static void stream_intact(tcp_conn_t* c)
+{
+	assert(c->rcv_count == c->rcv_nxt - 5000 - (c->rcv_fin ? 1 : 0));
+	for (uint32_t i = 0; i < c->rcv_count; i++)
+		assert(c->rcv_buf[(c->rcv_head + i) % TCP_RCV_BUF] == (uint8_t)((5000 + i) * 31u + 7u));
+}
+
+static bool bare_ack(const struct packet* p, uint32_t number)
+{
+	return p->flags == TCP_ACK && p->len == 0 && p->ack == number;
+}
+
+// Poll every tick up to and including `until`; return how many segments went.
+static unsigned poll_until(uint64_t until)
+{
+	unsigned before = npackets;
+	while (kTicksSinceStart < until) { kTicksSinceStart++; tcp_poll(); }
+	return npackets - before;
+}
+
+// A bulk download: one ACK for every two segments, each naming both, and
+// the odd one at the end sent by the deadline measured from ITS arrival.
+static void test_ack_delay_bulk(void)
+{
+	tcp_conn_t* c = init();
+	for (unsigned i = 0; i < 11; i++)
+	{
+		data_in(c, 5000 + i * 1460, 1460, 0);
+		assert(npackets == (i + 1) / 2);
+		assert(c->ack_delayed == (i % 2 == 0));
+		if (i % 2) assert(bare_ack(&packets[npackets - 1], 5000 + (i + 1) * 1460));
+		kTicksSinceStart++; tcp_poll();   // a segment a tick: far inside the delay
+	}
+	assert(npackets == 5 && c->ack_delayed);
+	uint64_t armed = kTicksSinceStart - 1;
+	assert(c->ack_delay_deadline == armed + TCP_ACK_DELAY_TICKS);
+	assert(poll_until(c->ack_delay_deadline - 1) == 0);
+	assert(poll_until(c->ack_delay_deadline) == 1 && bare_ack(&packets[5], 5000 + 11 * 1460));
+	assert(!c->ack_delayed && poll_until(kTicksSinceStart + 100) == 0);
+	assert(kTcpStats.ack_delays == 6 && kTcpStats.ack_delay_timeouts == 1);
+	stream_intact(c); cleanup(c);
+
+	// The deadline is the FIRST segment's: a second one ends the wait and
+	// never moves it later, however the two are spaced.
+	for (unsigned gap = 0; gap < TCP_ACK_DELAY_TICKS; gap++)
+	{
+		c = init(); data_in(c, 5000, 1460, 0);
+		assert(poll_until(kTicksSinceStart + gap) == 0);
+		data_in(c, 6460, 1460, 0);
+		assert(npackets == 1 && bare_ack(&packets[0], 7920) && !c->ack_delayed);
+		assert(poll_until(kTicksSinceStart + 100) == 0);
+		cleanup(c);
+	}
+}
+
+// A request and its reply. A pushed segment is acknowledged in the call
+// that took it, whatever its size, so a sender holding its next small write
+// for the ACK (Nagle) waits one round trip and no deadline; and a reply of
+// ours inside the delay carries the number, with no bare ACK after it.
+static void test_ack_delay_exchange(void)
+{
+	static const uint16_t sizes[] = {1, 100, 1459, 1460};
+	for (unsigned s = 0; s < 4; s++)
+	{
+		// write(header); write(body): two pushed segments, the second sent
+		// only when the first is acknowledged.
+		tcp_conn_t* c = init(); uint64_t t = kTicksSinceStart;
+		data_in(c, 5000, sizes[s], TCP_PSH);
+		assert(npackets == 1 && packets[0].tick == t && bare_ack(&packets[0], 5000 + sizes[s]));
+		data_in(c, 5000 + sizes[s], sizes[s], TCP_PSH);
+		assert(npackets == 2 && packets[1].tick == t && bare_ack(&packets[1], 5000 + 2 * sizes[s]));
+		assert(!c->ack_delayed && kTcpStats.ack_delays == 0);
+		assert(poll_until(t + 100) == 0);
+		stream_intact(c); cleanup(c);
+	}
+	// A push on the second of two segments changes nothing: it is the ACK
+	// for both either way.
+	tcp_conn_t* c = init();
+	data_in(c, 5000, 1460, 0); data_in(c, 6460, 200, TCP_PSH);
+	assert(npackets == 1 && bare_ack(&packets[0], 6660) && !c->ack_delayed); cleanup(c);
+
+	// An unpushed request answered inside the delay: the reply is the ACK.
+	c = init(); data_in(c, 5000, 300, 0);
+	assert(npackets == 0 && c->ack_delayed);
+	kTicksSinceStart++;
+	c->snd_count = 500; tcp_output(c, 0);
+	assert(npackets == 1 && packets[0].len == 500 && packets[0].ack == 5300 && !c->ack_delayed);
+	assert(packets[0].flags == (TCP_ACK | TCP_PSH));   // our last byte queued: pushed
+	ack(c, c->snd_max, 65535);
+	assert(poll_until(kTicksSinceStart + 100) == 0 && kTcpStats.ack_delay_timeouts == 0);
+	cleanup(c);
+
+	// The reply the driver dropped carried nothing: the deadline still
+	// sends the bare ACK.
+	c = init(); data_in(c, 5000, 300, 0);
+	disposition = IPV4_TX_DROPPED; c->snd_count = 500; tcp_output(c, 0);
+	assert(npackets == 1 && c->ack_delayed);
+	disposition = IPV4_TX_SENT;
+	assert(poll_until(c->ack_delay_deadline) == 1 && bare_ack(&packets[1], 5300));
+	cleanup(c);
+
+	// A bare ACK the driver dropped at the deadline is owed, and the next
+	// segment pays it at once though it would have started a delay itself.
+	c = init(); data_in(c, 5000, 300, 0);
+	disposition = IPV4_TX_DROPPED;
+	assert(poll_until(c->ack_delay_deadline) == 1 && c->ack_owed && !c->ack_delayed);
+	disposition = IPV4_TX_SENT;
+	assert(poll_until(kTicksSinceStart + 100) == 0);
+	data_in(c, 5300, 300, 0);
+	assert(npackets == 2 && bare_ack(&packets[1], 5600) && !c->ack_owed && !c->ack_delayed);
+	cleanup(c);
+
+	// What we send: PSH on the segment that carries the last byte queued,
+	// and on no other.
+	c = init(); c->snd_count = 2500; tcp_output(c, 0);
+	assert(npackets == 3 && packets[0].flags == TCP_ACK && packets[1].flags == TCP_ACK);
+	assert(packets[2].len == 500 && packets[2].flags == (TCP_ACK | TCP_PSH));
+	deadline(c);   // the head's resend is not the last byte
+	assert(npackets == 4 && packets[3].seq == 1000 && packets[3].flags == TCP_ACK);
+	cleanup(c);
+	c = init(); c->snd_count = 5000; c->snd_wnd = 2000; tcp_output(c, 0);
+	assert(npackets == 2 && packets[1].flags == TCP_ACK);   // more queued behind the window
+	cleanup(c);
+	// A fast retransmit's head follows the same rule.
+	for (unsigned queued = 500; queued <= 2500; queued += 2000)
+	{
+		c = init(); c->snd_count = queued; tcp_output(c, 0);
+		unsigned sent = npackets;
+		for (unsigned i = 0; i < 3; i++) ack(c, 1000, 65535);
+		assert(npackets == sent + 1 && packets[sent].seq == 1000 && kTcpStats.fast_retransmits == 1);
+		assert(packets[sent].flags == (queued == 500 ? (TCP_ACK | TCP_PSH) : TCP_ACK));
+		cleanup(c);
+	}
+}
+
+// Loss and reordering: nothing waits while there is a hole.
+static void test_ack_delay_loss(void)
+{
+	// Segment 2 of 6 is lost. The first starts a delay; every segment
+	// behind the hole draws a duplicate at once (three of them are the
+	// sender's fast retransmit), the first of which also settles the delay.
+	tcp_conn_t* c = init(); uint64_t t = kTicksSinceStart;
+	data_in(c, 5000, 1000, 0);
+	assert(npackets == 0 && c->ack_delayed);
+	for (unsigned i = 2; i < 5; i++)
+	{
+		data_in(c, 5000 + i * 1000, 1000, 0);
+		assert(npackets == i - 1 && bare_ack(&packets[i - 2], 6000) && packets[i - 2].tick == t);
+		assert(!c->ack_delayed);
+	}
+	assert(kTcpStats.out_of_order_held == 3);
+	// The resend fills the hole: acknowledged at once, for everything held.
+	data_in(c, 6000, 1000, 0);
+	assert(npackets == 4 && bare_ack(&packets[3], 10000) && !c->ack_delayed);
+	// With the hole gone the next segment is ordinary data again.
+	data_in(c, 10000, 1000, 0);
+	assert(npackets == 4 && c->ack_delayed);
+	data_in(c, 11000, 1000, 0);
+	assert(npackets == 5 && bare_ack(&packets[4], 12000));
+	stream_intact(c); cleanup(c);
+
+	// Two holes: the fill of the first leaves the second, and in-order
+	// data short of it is still acknowledged at once.
+	c = init();
+	data_in(c, 6000, 1000, 0); data_in(c, 9000, 1000, 0);
+	assert(npackets == 2 && c->held_count == 2);
+	data_in(c, 5000, 1000, 0);
+	assert(npackets == 3 && bare_ack(&packets[2], 7000) && c->held_count == 1);
+	data_in(c, 7000, 1000, 0);
+	assert(npackets == 4 && bare_ack(&packets[3], 8000) && !c->ack_delayed);
+	data_in(c, 8000, 1000, 0);
+	assert(npackets == 5 && bare_ack(&packets[4], 10000) && c->held_count == 0);
+	stream_intact(c); cleanup(c);
+
+	// A FIN held past a hole is a hole too.
+	c = init();
+	incoming(c, 6000, 1000, 65535, TCP_FIN | TCP_ACK);
+	assert(npackets == 1 && c->held_fin);
+	data_in(c, 5000, 500, 0);
+	assert(npackets == 2 && bare_ack(&packets[1], 5500) && !c->ack_delayed);
+	cleanup(c);
+
+	// A retransmission: wholly behind us, or reaching back over bytes we
+	// took. The sender has not heard from us; it hears now.
+	c = init(); data_in(c, 5000, 1000, TCP_PSH);
+	assert(npackets == 1);
+	data_in(c, 5000, 1000, 0);
+	assert(npackets == 2 && bare_ack(&packets[1], 6000) && kTcpStats.duplicates_dropped == 1);
+	data_in(c, 5500, 1000, 0);
+	assert(npackets == 3 && bare_ack(&packets[2], 6500) && !c->ack_delayed);
+	stream_intact(c); cleanup(c);
+}
+
+// The window, the FIN and a death each end or outrank the delay.
+static void test_ack_delay_edges(void)
+{
+	// The segment that leaves less than a segment of room says so at once,
+	// and marks the reopening as owed.
+	tcp_conn_t* c = init(); c->rcv_wscale = TCP_RCV_WSCALE;
+	c->rcv_count = TCP_RCV_BUF - 2000;
+	data_in(c, 5000, 1000, 0);
+	assert(npackets == 1 && packets[0].ack == 6000 && c->zero_window && !c->ack_delayed);
+	// A probe into the shut window, and a segment the ring takes part of.
+	data_in(c, 6000, 1, 0);
+	assert(npackets == 2 && c->rcv_nxt == 6001);
+	c->rcv_count = TCP_RCV_BUF - 10;
+	data_in(c, 6001, 1000, 0);
+	assert(npackets == 3 && packets[2].ack == 6011 && !c->ack_delayed);
+	cleanup(c);
+
+	// A FIN on unpushed data: taken, and acknowledged with it.
+	c = init(); data_in(c, 5000, 1000, TCP_FIN);
+	assert(npackets == 1 && bare_ack(&packets[0], 6001) && c->state == TCP_CLOSE_WAIT && !c->ack_delayed);
+	cleanup(c);
+	// A FIN alone after a delayed segment settles the delay.
+	c = init(); data_in(c, 5000, 1000, 0);
+	incoming(c, 6000, 1000, 65535, TCP_FIN | TCP_ACK);
+	assert(npackets == 1 && bare_ack(&packets[0], 6001) && !c->ack_delayed);
+	assert(poll_until(kTicksSinceStart + 100) == 0);
+	cleanup(c);
+
+	// A reset inside the delay: nothing is sent to a peer we are done with.
+	c = init(); data_in(c, 5000, 1000, 0);
+	incoming(c, 6000, 1000, 65535, TCP_RST | TCP_ACK);
+	assert(c->state == TCP_CLOSED && !c->ack_delayed && npackets == 0);
+	kTicksSinceStart += 2 * TCP_ACK_DELAY_TICKS; tcp_poll();
+	assert(npackets == 0);
+	cleanup(c);
+
+	// The ACK of our FIN ends the conversation, and data riding it starts no
+	// delay a closed connection would later answer.
+	c = init(); incoming(c, 5000, 1000, 65535, TCP_FIN | TCP_ACK);
+	tcp_conn_close(c);
+	assert(c->state == TCP_LAST_ACK && npackets == 2);
+	data_in_acking(c, 5001, c->snd_max, 100, 0);
+	assert(c->state == TCP_CLOSED);
+	unsigned closed_at = npackets;
+	kTicksSinceStart += TCP_ACK_DELAY_TICKS; tcp_poll();
+	assert(npackets == closed_at);
+	cleanup(c);
+
+	// Under the ARP hold the deadline's ACK is owed instead of sent, as any
+	// bare ACK is, and the peer's next segment pays it.
+	c = init(); c->snd_count = 1000; disposition = IPV4_TX_PARKED; tcp_output(c, 0);
+	assert(c->arp_hold && npackets == 1);
+	data_in(c, 5000, 1000, 0);
+	assert(npackets == 1 && c->ack_delayed);
+	kTicksSinceStart = c->ack_delay_deadline; tcp_poll();
+	assert(npackets == 1 && c->ack_owed && !c->ack_delayed);
+	cleanup(c);
+}
+
 int main(void)
 {
+	test_ack_delay_bulk(); test_ack_delay_exchange(); test_ack_delay_loss(); test_ack_delay_edges();
 	test_submissions(); test_handshake_reset(); test_lifetime(); test_rto(); test_congestion();
 	test_persist(); test_wrap_fin_window(); test_stream(); test_arp_hold(); test_writer_wake(); test_write_deadline();
 	test_passive_storage();
 	test_passive_storage_across_listeners();
-	puts("TCP host: submission, lifetime, RTO, congestion, persist, ring/sequence/FIN, ARP-hold, writer-wake tests PASS");
+	puts("TCP host: submission, lifetime, RTO, congestion, persist, ring/sequence/FIN, ARP-hold, writer-wake, ACK-delay tests PASS");
 	return 0;
 }

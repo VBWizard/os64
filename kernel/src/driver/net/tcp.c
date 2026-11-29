@@ -2,9 +2,11 @@
 //
 // Read this file in four passes, in this order:
 //   1. the seq_* helpers — everything else is built on them
-//   2. tcp_send_segment / tcp_ack — how a segment is put on the wire
+//   2. tcp_send_segment / tcp_ack — how a segment is put on the wire, and
+//      tcp_ack_in_order — when an acknowledgement may wait
 //   3. tcp_input — the state machine: every arriving segment, judged
-//   4. tcp_poll — the clock: retransmission, connect timeout, TIME_WAIT
+//   4. tcp_poll — the clock: retransmission, the acknowledgement's
+//      deadline, connect timeout, TIME_WAIT
 // The blocking read/write/dial at the bottom are ordinary os64 handle
 // plumbing (pipe.c's park-and-sweep recipe again); the protocol is above.
 
@@ -141,6 +143,7 @@ static void tcp_abort(tcp_conn_t* c)
 	c->send_timer = TCP_TIMER_IDLE;
 	c->rtt_timing = false;
 	c->ack_owed = false;   // nothing is owed to a peer we are done with
+	c->ack_delayed = false;
 	tcp_listener_disown(c); // a death before accept releases the backlog slot
 }
 
@@ -303,9 +306,14 @@ static ipv4_tx_t tcp_send_segment(tcp_conn_t* c, uint32_t seq, uint8_t flags,
 		// whatever bare ACK the hold withheld has just been paid — unless
 		// the driver dropped this one. Data and FIN have a timer to try
 		// again; a bare ACK does not, so a debt the driver ate stays
-		// owed, and the next incoming segment pays it.
+		// owed, and the next incoming segment pays it. A delayed ACK is
+		// paid the same way; when the driver ate the segment that would
+		// have carried it, its deadline stands.
 		if ((flags & TCP_ACK) && how != IPV4_TX_DROPPED)
+		{
 			c->ack_owed = false;
+			c->ack_delayed = false;
+		}
 	}
 	return how;
 }
@@ -334,8 +342,11 @@ static void tcp_note_parked(tcp_conn_t* c, ipv4_tx_t how)
 // A bare ACK the driver drops is owed the same way: it has no timer of its
 // own, and remembering it costs a bit, so the peer's next segment pays it
 // instead of the peer's own timeout.
+// A delayed acknowledgement ends here whichever way this goes: the ACK is
+// on the wire, or it is owed.
 static void tcp_ack(tcp_conn_t* c)
 {
+	c->ack_delayed = false;
 	if (c->arp_hold && tcp_unacked(c))
 	{
 		c->ack_owed = true;
@@ -346,6 +357,48 @@ static void tcp_ack(tcp_conn_t* c)
 	tcp_note_parked(c, how);
 	if (how == IPV4_TX_DROPPED)
 		c->ack_owed = true;
+}
+
+// ── THE RECEIVER'S ACKNOWLEDGEMENT ──────────────────────────────────────────
+//
+// An ACK for every data segment is half the frames of a download, and on a
+// shared medium each one is a channel access of its own. So in-order data
+// is acknowledged at every second segment (RFC 1122 §4.2.3.2, RFC 5681
+// §4.2): the first arms a deadline, the second sends one ACK for both, and
+// a segment of ours going the other way carries the number for free.
+//
+// The delay is only safe where nobody is waiting on the ACK itself, and
+// each `now` below is a case where somebody is:
+//
+//   - THE SENDER PUSHED. PSH says its buffer is empty behind this segment,
+//     so it has no second segment queued to end the wait. A sender running
+//     Nagle's algorithm is then holding its next small write for exactly
+//     this ACK, and delaying it turns a request and its reply into one
+//     exchange per deadline. This is what keeps a short exchange short.
+//   - THERE WAS A HOLE in what had arrived, which this segment fills or
+//     begins to fill (RFC 5681 §4.2). The sender is recovering a loss and
+//     counts our ACKs to do it: three duplicates cue its fast retransmit,
+//     and the ACK that follows a filled hole tells it how much the fill
+//     released.
+//   - THE SEGMENT REACHED BACK over bytes already taken: a retransmission,
+//     from a sender that has not heard from us.
+//   - THE RING HAS LESS THAN A SEGMENT OF ROOM LEFT (tcp_window's zero,
+//     which is also where a segment taken only in part ends up): the
+//     sender must hear it is to stop, and the segment that says so is what
+//     marks the reopening as owed.
+//
+// Everything that is not in-order data is acknowledged where it is handled,
+// at once: a segment ahead of a hole, a duplicate, a FIN.
+static void tcp_ack_in_order(tcp_conn_t* c, bool now)
+{
+	if (now || c->ack_delayed || tcp_window(c) == 0)
+	{
+		tcp_ack(c);
+		return;
+	}
+	c->ack_delayed = true;
+	c->ack_delay_deadline = kTicksSinceStart + TCP_ACK_DELAY_TICKS;
+	kTcpStats.ack_delays++;
 }
 
 // ── 2a. THE SENDER: the ring, the window, the clock ─────────────────────────
@@ -459,12 +512,19 @@ static void tcp_snd_copy_out(const tcp_conn_t* c, uint32_t off, uint8_t* dst, ui
 // if the caller says so. Output and recovery each check whether its sequence
 // unit fits the current peer window. The ACK bit rides data: there is something to
 // acknowledge once the handshake is done.
-static ipv4_tx_t tcp_send_data_segment(tcp_conn_t* c, uint32_t off, uint32_t len, bool fin)
+// `push` marks the segment that carries the last byte queued: the peer's
+// receiver need not wait for another before it acknowledges (ours does not,
+// tcp_ack_in_order).
+static ipv4_tx_t tcp_send_data_segment(tcp_conn_t* c, uint32_t off, uint32_t len, bool fin, bool push)
 {
 	uint8_t payload[TCP_MSS];
 	tcp_snd_copy_out(c, off, payload, len);
-	return tcp_send_segment(c, c->snd_una + off, fin ? (TCP_FIN | TCP_ACK) : TCP_ACK,
-	                        payload, (uint16_t)len, false);
+	uint8_t flags = TCP_ACK;
+	if (fin)
+		flags |= TCP_FIN;
+	if (push)
+		flags |= TCP_PSH;
+	return tcp_send_segment(c, c->snd_una + off, flags, payload, (uint16_t)len, false);
 }
 
 // The opening SYN: no ACK bit (there is nothing yet to acknowledge, and a
@@ -556,7 +616,7 @@ static void tcp_probe(tcp_conn_t* c)
 		return;
 	ipv4_tx_t how;
 	if (c->snd_count)
-		how = tcp_send_data_segment(c, 0, 1, false);
+		how = tcp_send_data_segment(c, 0, 1, false, c->snd_count == 1);
 	else if (c->snd_fin && c->snd_una == c->snd_fin_seq)
 		how = tcp_send_segment(c, c->snd_una, TCP_FIN | TCP_ACK, NULL, 0, false);
 	else
@@ -646,7 +706,7 @@ static void tcp_output(tcp_conn_t* c, uint32_t limited_allowance)
 		bool resend = seq_lt(c->snd_nxt, c->snd_max) ||
 		              (c->probe_pending && c->snd_nxt == c->probe_seq);
 		bool fin = c->snd_fin && off + chunk == c->snd_count && off + chunk < window;
-		ipv4_tx_t how = tcp_send_data_segment(c, off, chunk, fin);
+		ipv4_tx_t how = tcp_send_data_segment(c, off, chunk, fin, off + chunk == c->snd_count);
 		if (how == IPV4_TX_INVALID)
 			return;
 		if (resend)
@@ -728,7 +788,8 @@ static void tcp_retransmit_head(tcp_conn_t* c)
 		if (len)
 		{
 			how = tcp_send_data_segment(c, 0, len,
-			                           c->snd_fin_sent && c->snd_una + len == c->snd_fin_seq && len < c->snd_wnd);
+			                           c->snd_fin_sent && c->snd_una + len == c->snd_fin_seq && len < c->snd_wnd,
+			                           len == c->snd_count);
 			tcp_note_data_send(c);
 		}
 		else if (c->snd_fin_sent && c->snd_una == c->snd_fin_seq)
@@ -1622,17 +1683,21 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 			// sender resends from its oldest unacknowledged byte, which
 			// may sit inside a segment we took part of, and RFC 793 §3.9
 			// says trim — so its tail is in-order data.
+			bool resent = false;
 			if (data_len && seq_lt(seq, c->rcv_nxt) && seq_gt(seq + data_len, c->rcv_nxt))
 			{
 				uint32_t old = c->rcv_nxt - seq;
 				data += old;
 				data_len = (uint16_t)(data_len - old);
 				seq = c->rcv_nxt;
+				resent = true;
 			}
 			if (data_len)
 			{
 				if (seq == c->rcv_nxt)
 				{
+					// Read before the absorb below can close it.
+					bool hole = c->held_count != 0 || c->held_fin;
 					uint32_t room = tcp_rcv_room(c);   // the ring, or the 64KB an unscaled peer was told
 					uint16_t take = data_len < room ? data_len : room;
 					tcp_rcv_store(c, data, take);
@@ -1657,8 +1722,7 @@ void tcp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
 					printd(DEBUG_NET, "TCPRX t=%lu len=%u room=%u took=%u buf=%u win=%u held=%u\n",
 					       kTicksSinceStart, data_len, room, take,
 					       c->rcv_count, tcp_window(c), c->held_count);
-					tcp_ack(c);          // acknowledge immediately: simple,
-					                     // and the peer's window depends on it
+					tcp_ack_in_order(c, (flags & TCP_PSH) || hole || resent);
 				}
 				else if (seq_gt(seq, c->rcv_nxt))
 				{
@@ -2170,6 +2234,16 @@ void tcp_poll(void)
 					tcp_output(c, 0);
 				}
 			}
+		}
+
+		// The delayed acknowledgement's deadline (tcp_ack_in_order): no
+		// second segment came and nothing of ours carried the number.
+		// Not from CLOSED, which a segment can reach with data still on it
+		// (the ACK of our FIN) and which speaks only through an RST.
+		if (c->ack_delayed && now >= c->ack_delay_deadline && c->state != TCP_CLOSED)
+		{
+			kTcpStats.ack_delay_timeouts++;
+			tcp_ack(c);
 		}
 
 		// The window update we owe a peer we stalled: once the reader

@@ -1756,8 +1756,9 @@ static bool r8125_init_device(pci_device_t* dev)
 #define R8125_MSI_VECTOR          0x46
 
 // Every event this driver decodes (the ack's bit table). TOK is in: a
-// download answers every segment with an ACK, and a tick's worth of ACKs
-// outruns the transmit ring, so completions must be reaped as they happen. On
+// download is answered with a stream of ACKs, and at this card's speed a
+// tick's worth outruns the transmit ring, so completions must be reaped as
+// they happen. On
 // a burst these coalesce into one message anyway — the mask says WHICH
 // bits may send, and a message is sent when the first of them sets.
 #define R8125_IMR_EVENTS (R8125_ISR_ROK | R8125_ISR_RER | R8125_ISR_TOK | R8125_ISR_TER | \

@@ -414,6 +414,52 @@ A completed final flight still retains HANDSHAKE_DONE after a later error.
 The userland build, ELF audit, four QEMU transport cases, guest `tlslibtest`
 and copied-root `e2fsck -fn` passed with the correction.
 
+## TCP delayed acknowledgement acceptance (2026-11-29)
+
+An ACK for every data segment was 44% of the airtime of a download on the
+P5's first Wi-Fi link (each ACK a channel access of its own, at the link's
+lowest rate), so in-order data is acknowledged once for two segments
+(tcp.c § the receiver's acknowledgement). A delayed ACK is only safe where
+nobody is waiting for it, and the proof is in three parts, one for each
+place somebody could be.
+
+**The rules, on the host.** `tools/test_tcp_host.sh` plays the peer against
+tcp.c with the tick in its hands. Bulk: eleven segments draw five ACKs,
+each naming a pair, and the odd one out goes at its own deadline and no
+later. A request and its reply: a pushed segment of any size is
+acknowledged in the call that took it; a reply of ours inside the delay
+carries the number and no bare ACK follows; a reply or an ACK the driver
+dropped still gets the peer its number. Loss: every segment behind a hole
+draws a duplicate at once, the fill is acknowledged at once for everything
+held, a FIN held past a hole counts as one, and a retransmission is
+answered at once. Twenty-five hand mutants of those rules (a condition
+dropped, the deadline a tick off, a flag never cleared) were each caught.
+
+**The wire, in QEMU** (e1000 on the user network, the run's pcap read for
+how long each arrival waited for the guest's ACK). `/tests/ackprobe` with
+`tools/ackpeer.py` on the host:
+
+| Run | Result |
+|---|---|
+| 20 MB download | verified; 14,039 segments in, 7,020 out; no ACK sent by the deadline |
+| 200 exchanges (a request, then a reply in two writes) | 400 pushed segments, each acknowledged in a median 275 us, 1.4 ms at most |
+| 5 MB download through `tools/cable.py` at 2% loss | verified; 555 segments behind a hole each acknowledged in a median 391 us (1.0 ms at most), 69 fills in a median 641 us; one ACK sent by the deadline, 41.4 ms after its segment |
+| the same exchanges on a kernel made to ignore PSH | 198 of 200 ACKs held to the deadline, pushed segments waiting up to 42 ms; ackprobe says SLOW |
+
+The exchange's own time means nothing on this rig: the peer's connection
+ends inside QEMU, and the host's delayed acknowledgement to its own Nagle
+makes every exchange take about 45 ms with any guest (the capture shows
+the guest's ACK of the reply's first write within a millisecond and the
+second write 43 ms behind it). ackprobe's verdict therefore reads the
+guest's counters, and its times are for a real peer. Suites on the kernel:
+38/0, late 9/0, `testrun` 82/0 with 9 skipped.
+
+**The link, on the P5.** Owed: `ackprobe <PC> 7300 bulk` and `exchange`
+against `ackpeer.py` on the PC, over the wire and over Wi-Fi, where the
+exchange time is the measurement (a real peer's Nagle waits for our ACK)
+and the download is the one the airtime arithmetic predicts moves from
+16.5 to about 21 Mbit/s.
+
 ## TCP window scaling acceptance (2026-09-10)
 
 A window that never grows caps a connection at window ÷ round trip, and on

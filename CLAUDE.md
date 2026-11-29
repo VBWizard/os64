@@ -444,6 +444,16 @@ measures with `micros()` (syscall 59, microseconds since boot off the TSC
 — the stopwatch's fine face, `os64/ticks.h`), which is what lets `ping`
 print milliseconds: 0.6 ms to the slirp gateway on the e1000, 7–11 ms on
 virtio because its drain waits for the tick.
+**TCP acknowledges in-order data once for two segments** (tcp.c § the
+receiver's acknowledgement): the first arms a 40 ms deadline that
+`tcp_poll` keeps, the second or a segment of ours carries the number. A
+pushed segment, any segment while there is a hole, a retransmission and a
+shut window are acknowledged at once, which is what keeps a small exchange
+and a loss recovery as fast as they were. `/sys/net/tcp`'s `ack_delays`
+and `ack_delay_timeouts` count the ACKs held and the ones the deadline
+sent. `/tests/ackprobe` with `tools/ackpeer.py` measures both cases on a
+live link; under QEMU's user network its exchange times are the host's
+own (ackprobe.c says why) and its verdict is the counters'.
 
 **System Drivers:**
 - **PCI** (`pci.c`): PCI device enumeration and configuration. Each
