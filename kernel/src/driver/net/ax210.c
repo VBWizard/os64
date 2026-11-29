@@ -222,6 +222,8 @@ typedef enum {
     AX210_WAIT_AUTH_RETRY,
     AX210_WAIT_ASSOC,
     AX210_WAIT_ASSOC_BEACON,
+    AX210_WAIT_ASSOC_PHY,
+    AX210_WAIT_DATA_QUEUE,
     AX210_WAIT_ASSOC_PEER,
     AX210_WAIT_ASSOC_MAC,
     AX210_WAIT_TLC_CONFIG,
@@ -264,6 +266,7 @@ static ax210_dma_gate_t s_dma_gate;
 static bool s_shutdown, s_recover_link;
 static unsigned s_reconnect_delay;
 static unsigned s_high_join_failures;
+static uint8_t s_legacy_retry_bssid[6];
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -364,7 +367,13 @@ static struct {
     unsigned auth_round;
     unsigned auth_rx_total, auth_peer_beacons, auth_peer_departures;
     uint16_t auth_departure_reason, link_departure_reason;
-    unsigned mgmt_next;
+    unsigned mgmt_next, data_next;
+    uint16_t data_queue;
+    bool live_mgmt;
+    ax210_station_phy_t phy;
+    ax210_ap_phy_t assoc_ap;
+    unsigned ba_cursor;
+    uint64_t ba_deadline;
     uint64_t session_deadline;
     uint16_t country, auth_status;
     uint16_t mcc_notice;
@@ -395,7 +404,7 @@ static struct {
     ax210_nvm_info_t nvm;
     ax210_mcc_info_t mcc;
     uint32_t scan_channels;
-    bool retry_band;
+    bool retry_join;
     const char *band_reason;
 } link = { .scan_status = UINT8_MAX, .pnvm_status = UINT32_MAX };
 static const char *s_stop_phase, *s_stop_reason;
@@ -486,7 +495,8 @@ static const char *const rate_names[] = { "auto", "basic", "54" };
 static uint64_t s_auto_posts, s_success_by_rate[12];
 static uint64_t s_rate54_frames;
 static uint64_t s_feedback_reports, s_no_ack_attempts;
-static uint32_t s_last_rate_flags;
+static uint32_t s_last_rate_flags, s_last_rx_rate_flags;
+static uint64_t s_ht_success, s_vht_success;
 
 static inline uint64_t ordered_tsc(void)
 {
@@ -688,7 +698,10 @@ static void append_scan_results(char *report, size_t capacity)
     if (link.target && used < capacity) {
         const ax210_ap_phy_t *phy = &link.target->phy;
         int wrote = snprintf(report + used, capacity - used,
+                             "station_data: mode=%s width_mhz=%u qos_queue=%u management_queue=%u\n"
                              "ap_advertised: wmm_params=%u ht=%u vht=%u width_mhz=%s invalid=0x%02x\n",
+                             link.assoc_mac_ack ? (link.phy.mode == 2 ? "VHT" : link.phy.mode ? "HT" : "legacy") : "pending",
+                             link.assoc_mac_ack ? 20u << link.phy.width : 0, link.data_queue, link.mgmt_queue,
                              !!(phy->present & AX210_AP_WMM), !!(phy->present & AX210_AP_HT_CAP),
                              !!(phy->present & AX210_AP_VHT_CAP), ax210_ap_width(link.target), phy->invalid);
 
@@ -701,11 +714,11 @@ static void append_scan_results(char *report, size_t capacity)
     if (link.target && (kDebugLevel & DEBUG_NET) && used < capacity) {
         const ax210_ap_phy_t *phy = &link.target->phy;
         int wrote = snprintf(report + used, capacity - used,
-                             "wide_profile_5g: nvm40=0x%03x nvm80=0x%03x mcc40=0x%03x mcc80=0x%03x\n"
+                             "wide_profile_5g: nvm40=0x%03x nvm80=0x%03x mcc40=0x%03x mcc80=0x%03x mcc_cap=0x%04x\n"
                              "ap_channels: ht_primary=%u ht_secondary=%u vht_width_code=%u center0=%u center1=%u\n"
                              "ap_rates: ht_rx_mcs_0_7=0x%02x ht_rx_mcs_8_15=0x%02x vht_rx_map=0x%04x vht_tx_map=0x%04x\n",
                              link.nvm.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.nvm.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
-                             link.mcc.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.mcc.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT,
+                             link.mcc.wide_5g.mhz40 >> AX210_CHANNEL_2G_COUNT, link.mcc.wide_5g.mhz80 >> AX210_CHANNEL_2G_COUNT, link.mcc.capabilities,
                              (phy->present & AX210_AP_HT_OP) ? phy->ht_primary : 0,
                              (phy->present & AX210_AP_HT_OP) ? phy->ht_operation & 3u : 0,
                              (phy->present & AX210_AP_VHT_OP) ? phy->vht_width : 0,
@@ -980,7 +993,7 @@ static void finish(const char *phase, const char *reason)
             s_station.outcome = OS64_WIFI_KEYS_VERIFIED;
         else if (strcmp(phase, "station-wpa2-exchanged") == 0)
             s_station.outcome = OS64_WIFI_EXCHANGED;
-        else if ((s_recover_link || link.retry_band) && strcmp(phase, "failed") == 0 &&
+        else if ((s_recover_link || link.retry_join) && strcmp(phase, "failed") == 0 &&
                  s_station.owner && !__atomic_load_n(&s_shutdown, __ATOMIC_ACQUIRE) &&
                  s_dma == NULL)
             enter_step(AX210_RECONNECT_DELAY, (uint64_t)s_reconnect_delay * 1000000);
@@ -1095,7 +1108,7 @@ static bool prepare_dma(void)
     if (s_wpa2_handshake)
         control_size += PAGE_SIZE;
     if (s_wpa2_live)
-        control_size += (AX210_LIVE_TX_WINDOW - 1) * PAGE_SIZE;
+        control_size += AX210_LIVE_TX_WINDOW * PAGE_SIZE + AX210_MGMT_TFD_COUNT * sizeof(ax210_command_tfd_t);
     s_control_phys = allocate_memory_try(control_size);
     s_rx_phys = allocate_memory_try(AX210_RX_COUNT * PAGE_SIZE);
     s_image_phys = allocate_memory_try(image_bytes);
@@ -1244,8 +1257,24 @@ static void read_firmware_assert(uint32_t address, unsigned data_offset, uint32_
         out[i] = csr_read(AX210_HBUS_MEM_RDATA);
 }
 
+static bool negotiating_qos(void)
+{
+    return link.phy.qos && (s_step == AX210_WAIT_ASSOC || s_step == AX210_WAIT_ASSOC_PHY ||
+                            s_step == AX210_WAIT_ASSOC_PEER || s_step == AX210_WAIT_ASSOC_BEACON ||
+                            s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_DATA_QUEUE);
+}
+
 static void begin_stop(const char *phase, const char *reason)
 {
+    if (negotiating_qos() && strcmp(phase, "failed") == 0) {
+        // A rejected wide join or queue gets one clean legacy attempt on
+        // this BSSID. The normal stop drains DMA before the new generation.
+        memcpy(s_legacy_retry_bssid, link.target->bssid, sizeof(s_legacy_retry_bssid));
+        link.retry_join = true;
+        if (!s_reconnect_delay)
+            s_reconnect_delay = 2;
+        printd(DEBUG_NET, "ax210: retrying this AP with legacy association after %s\n", reason);
+    }
     if (s_wpa2_handshake) {
         uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
         station_end_locked();
@@ -1669,6 +1698,49 @@ static void prepare_station_phy(void)
     send_command(AX210_WAIT_PHY_CONTEXT, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
 }
 
+static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
+{
+    if (!s_wpa2_live || memcmp(link.target->bssid, s_legacy_retry_bssid, 6) == 0 ||
+        (link.phy_channel > 14 && (link.mcc.geo_info & 1u)))
+        return (ax210_station_phy_t){0};
+    uint32_t allowed = link.mcc.mcc == link.country ? station_tx_channels() : 0;
+    // MCC response v6 uses regulatory capability v2, in addition to
+    // per-channel NVM and MCC width permissions.
+    uint32_t wide40 = (link.mcc.capabilities & (1u << 8)) ?
+                      allowed & link.nvm.wide_5g.mhz40 & link.mcc.wide_5g.mhz40 : 0;
+    uint32_t wide80 = (link.mcc.capabilities & (1u << 4)) ?
+                      allowed & link.nvm.wide_5g.mhz80 & link.mcc.wide_5g.mhz80 : 0;
+    return ax210_select_phy(ap, link.phy_channel, link.nvm.sku_flags, wide40, wide80);
+}
+
+// Association can narrow the offer. A different beacon or response cannot
+// promote the station above the capabilities actually sent to the AP.
+static void confirm_station_profile(void)
+{
+    ax210_station_phy_t confirmed = station_profile(&link.assoc_ap);
+    if (confirmed.width > link.phy.width) {
+        confirmed.width = link.phy.width;
+        confirmed.control_position = link.phy.control_position;
+    }
+    if (confirmed.mode > link.phy.mode) {
+        confirmed.mode = link.phy.mode;
+        confirmed.mcs = link.phy.mcs;
+    }
+    confirmed.qos &= link.phy.qos;
+    link.phy = confirmed;
+}
+
+static bool beacon_supports_station(const ax210_beacon_t *beacon)
+{
+    if (!link.phy.qos)
+        return true;
+    ax210_station_phy_t current = station_profile(&beacon->phy);
+    return current.qos && current.mode >= link.phy.mode && current.width >= link.phy.width &&
+           (current.width != link.phy.width || current.control_position == link.phy.control_position) &&
+           beacon->phy.ht_protection == link.target->phy.ht_protection &&
+           memcmp(beacon->phy.ac, link.target->phy.ac, sizeof(beacon->phy.ac)) == 0;
+}
+
 static void configure_station_rx(void)
 {
     // RLC v2 owns RX chain selection for PHY v4. Use one idle chain and
@@ -1677,8 +1749,7 @@ static void configure_station_rx(void)
     send_command(AX210_WAIT_RLC_CONFIG, AX210_DATA_PATH_GROUP, AX210_RLC_CONFIG, 2, rlc, sizeof(rlc));
 }
 
-// Legacy MAC_CONTEXT v5 station layout. EDCA and the trailing P2P
-// client word are zero for a non-QoS station.
+// MAC_CONTEXT v5 has four access categories followed by the multicast slot.
 typedef struct {
     uint32_t id, action, type, tsf_id;
     uint8_t address[6];
@@ -1687,7 +1758,11 @@ typedef struct {
     uint16_t reserved_bssid;
     uint32_t cck_rates, ofdm_rates, protection, short_preamble, short_slot, filters;
     uint32_t qos_flags;
-    uint8_t edca[40];
+    struct {
+        uint16_t cw_min, cw_max;
+        uint8_t aifsn, fifos;
+        uint16_t txop_us;
+    } edca[5];
     uint32_t associated, dtim_time, dtim_tsf[2], beacon_interval, reserved_station;
     uint32_t dtim_interval, data_policy, listen_interval, aid, beacon_arrival, reserved_p2p;
 } ax210_station_mac_t;
@@ -1734,6 +1809,25 @@ static void configure_station_mac(const ax210_beacon_t *timing)
     if (timing != NULL) {
         uint32_t dtim_offset = (uint32_t)timing->beacon_interval * timing->dtim_count * 1024u;
         uint64_t dtim_tsf = timing->tsf + dtim_offset;
+        if (link.phy.qos) {
+            mac.qos_flags = link.phy.mode ? 3 : 1;
+            unsigned protection = timing->phy.ht_protection;
+            if (link.phy.mode && protection && (protection != 2 || link.phy.width))
+                mac.protection = (1u << 23) | (1u << 24);
+            // WMM orders BE before BK. Firmware orders BK before BE,
+            // and Gen2 reserves FIFO zero for commands.
+            static const uint8_t firmware_ac[] = {1, 0, 2, 3};
+            for (unsigned i = 0; i < 4; ++i) {
+                unsigned ac = firmware_ac[i];
+                unsigned ecw = link.assoc_ap.ac[i].ecw;
+                mac.edca[ac].cw_min = (1u << (ecw & 15)) - 1;
+                mac.edca[ac].cw_max = (1u << (ecw >> 4)) - 1;
+                mac.edca[ac].aifsn = link.assoc_ap.ac[i].aifsn_acm & 15;
+                mac.edca[ac].fifos = 1u << (ac + 1);
+                unsigned txop = link.assoc_ap.ac[i].txop;
+                mac.edca[ac].txop_us = (txop > 2047 ? 2047 : txop) * 32;
+            }
+        }
         mac.associated = 1;
         mac.aid = link.assoc_aid;
         mac.beacon_interval = timing->beacon_interval;
@@ -1787,7 +1881,10 @@ static void configure_ap_peer(bool update)
     }
     ax210_ap_peer_t peer = {
         .action = update ? 1 : 0,
-        .flags_mask = (3u << 26) | (3u << 28), // 20 MHz and single stream.
+        .tid_disable_tx = update && link.phy.qos ? UINT16_MAX : 0, // Disable TX A-MPDU on every QoS TID.
+        .modify_mask = update && link.phy.qos ? 1u << 1 : 0,
+        .flags = update ? (uint32_t)link.phy.width << 26 : 0,
+        .flags_mask = (3u << 26) | (3u << 28), // Channel width and single-stream mode.
     };
     if (!update)
         memcpy(peer.bssid, link.target->bssid, sizeof(peer.bssid));
@@ -1796,8 +1893,8 @@ static void configure_ap_peer(bool update)
 }
 
 // TLC_MNG_CONFIG v4 uses the same CCK-then-OFDM bitmap as the association
-// request. Station zero is the associated AP. Zero mode and width select
-// legacy 20 MHz. Leave HT rates and A-MSDU disabled on the non-QoS queue.
+// request. The first MCS bitmap covers NSS1 at widths through 80 MHz.
+// A zero max_mpdu_len leaves firmware A-MSDU transmission disabled.
 typedef struct {
     uint8_t station, reserved[3], width, mode, chains, short_gi;
     uint16_t flags, legacy_rates, ht_rates[2][3], max_mpdu_len, max_txop;
@@ -1816,6 +1913,7 @@ static void configure_peer_rates(void)
     ax210_tlc_config_t config = {
         .chains = chains & -chains,
         .legacy_rates = link.target->legacy_rates,
+        .width = link.phy.width, .mode = link.phy.mode, .ht_rates = {{link.phy.mcs}},
     };
     send_command(AX210_WAIT_TLC_CONFIG, AX210_DATA_PATH_GROUP, AX210_TLC_CONFIG, 0, &config, sizeof(config));
 }
@@ -1830,12 +1928,27 @@ static size_t mgmt_bc_offset(void)
     return mgmt_ring_offset() + AX210_MGMT_TFD_COUNT * sizeof(ax210_command_tfd_t);
 }
 
-static void configure_mgmt_queue(void)
+static size_t data_ring_offset(void)
+{
+    return mgmt_bc_offset() + (1 + AX210_LIVE_TX_WINDOW) * PAGE_SIZE;
+}
+
+static size_t data_bc_offset(void)
+{
+    return data_ring_offset() + AX210_MGMT_TFD_COUNT * sizeof(ax210_command_tfd_t);
+}
+
+static unsigned live_cursor(void)
+{
+    return link.data_queue && !link.live_mgmt ? link.data_next : link.mgmt_next;
+}
+
+static void configure_tx_queue(bool data)
 {
     // The extended control allocation holds an empty descriptor ring and
     // a Gen3 scheduler byte-count table after the scan command page.
-    size_t ring_offset = mgmt_ring_offset();
-    size_t bc_offset = mgmt_bc_offset();
+    size_t ring_offset = data ? data_ring_offset() : mgmt_ring_offset();
+    size_t bc_offset = data ? data_bc_offset() : mgmt_bc_offset();
     memset((uint8_t *)s_dma + ring_offset, 0, bc_offset - ring_offset + AX210_MGMT_BC_BYTES);
     const struct __attribute__((packed)) {
         uint32_t operation, sta_mask;
@@ -1843,23 +1956,23 @@ static void configure_mgmt_queue(void)
         uint32_t flags, size_code;
         uint64_t byte_counts, descriptors;
     } queue = {
-        .sta_mask = 1u, .tid = AX210_MGMT_TID,
+        .sta_mask = 1u, .tid = data ? 0 : AX210_MGMT_TID,
         .size_code = 5, // log2(256) - 3.
         .byte_counts = s_control_phys + bc_offset,
         .descriptors = s_control_phys + ring_offset,
     };
     _Static_assert(sizeof(queue) == 36, "SCD_QUEUE_CONFIG v3 size");
-    send_command(AX210_WAIT_MGMT_QUEUE, AX210_DATA_PATH_GROUP, AX210_SCD_QUEUE_CONFIG, 0, &queue, sizeof(queue));
+    send_command(data ? AX210_WAIT_DATA_QUEUE : AX210_WAIT_MGMT_QUEUE, AX210_DATA_PATH_GROUP, AX210_SCD_QUEUE_CONFIG, 0, &queue, sizeof(queue));
 }
 
 static void join_failed(const char *reason)
 {
-    if (s_wpa2_live && !link.live_lease_reported && link.phy_channel > AX210_CHANNEL_2G_COUNT &&
+    if (s_wpa2_live && !negotiating_qos() && !link.live_lease_reported && link.phy_channel > AX210_CHANNEL_2G_COUNT &&
         s_high_join_failures < AX210_HIGH_JOIN_LIMIT) {
         ++s_high_join_failures;
         if (s_step == AX210_WAIT_AUTH && link.auth_round >= AX210_AUTH_ROUND_LIMIT)
             s_high_join_failures = AX210_HIGH_JOIN_LIMIT;
-        link.retry_band = true;
+        link.retry_join = true;
         if (!s_reconnect_delay)
             s_reconnect_delay = 2;
     }
@@ -1895,7 +2008,7 @@ static void protect_auth_session(void)
                  session, sizeof(session));
 }
 
-typedef struct __attribute__((packed)) {
+typedef struct __attribute__((packed, aligned(4))) {
     uint8_t opcode, header_flags, index, queue;
     uint16_t frame_bytes, tx_flags;
     uint32_t offload;
@@ -1905,9 +2018,30 @@ typedef struct __attribute__((packed)) {
     uint8_t header[24], body[AX210_ASSOC_BODY_MAX];
 } ax210_mgmt_tx_t;
 
+_Static_assert(sizeof(ax210_mgmt_tx_t) <= AX210_EAPOL_TX_STRIDE, "handshake DMA command slot");
 _Static_assert(offsetof(ax210_mgmt_tx_t, header) == 32, "Gen3 TX header offset");
 _Static_assert(offsetof(ax210_mgmt_tx_t, body) == 56, "Gen3 TX body offset");
 _Static_assert(offsetof(ax210_mgmt_tx_t, rate) == 20, "Gen3 TX rate offset");
+
+static void submit_station_tx(ax210_mgmt_tx_t *cmd, size_t offset, bool qos,
+                              unsigned next, unsigned header_bytes, unsigned body_bytes)
+{
+    unsigned index = (next - 1) % AX210_MGMT_TFD_COUNT;
+    size_t body_offset = offsetof(ax210_mgmt_tx_t, header) + ((header_bytes + 3u) & ~3u);
+    uint64_t phys = s_control_phys + offset;
+    size_t ring_offset = qos ? data_ring_offset() : mgmt_ring_offset();
+    size_t bc_offset = qos ? data_bc_offset() : mgmt_bc_offset();
+    ax210_command_tfd_t *ring = (void *)((uint8_t *)s_dma + ring_offset);
+    ring[index] = (ax210_command_tfd_t) {
+        .count = 3, .length = 20, .address = phys,
+        .length2 = body_offset - 20, .address2 = phys + 20,
+        .length3 = body_bytes, .address3 = phys + body_offset,
+    };
+    uint16_t *counts = (void *)((uint8_t *)s_dma + bc_offset);
+    counts[index] = cmd->frame_bytes;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    csr_write(AX210_CMD_DOORBELL, (uint32_t)cmd->queue << 16 | (uint16_t)next);
+}
 
 static void post_station_frame(bool associate)
 {
@@ -1927,7 +2061,6 @@ static void post_station_frame(bool associate)
                    sizeof(ax210_mgmt_tx_t) <= PAGE_SIZE,
                    "station command DMA space");
     size_t cmd_offset = bc_offset + AX210_MGMT_BC_BYTES + index * sizeof(ax210_mgmt_tx_t);
-    uint64_t phys = s_control_phys + cmd_offset;
     ax210_mgmt_tx_t *cmd = (void *)((uint8_t *)s_dma + cmd_offset);
     unsigned rate_index = __builtin_ctz((unsigned)link.target->basic_rates);
     unsigned antenna = link.nvm.tx_chains & -link.nvm.tx_chains;
@@ -1945,21 +2078,13 @@ static void post_station_frame(bool associate)
     cmd->header[22] = index << 4;
     const uint8_t auth[] = { 0, 0, 1, 0, 0, 0 };
     size_t body_bytes = sizeof(auth);
-    if (associate)
-        body_bytes = ax210_encode_assoc_body(link.target, cmd->body);
-    else
+    if (associate) {
+        link.phy = station_profile(&link.target->phy);
+        body_bytes = ax210_encode_assoc_body(link.target, link.phy, cmd->body);
+    } else
         memcpy(cmd->body, auth, body_bytes);
     cmd->frame_bytes = sizeof(cmd->header) + body_bytes;
 
-    ax210_command_tfd_t *ring = (void *)((uint8_t *)s_dma + mgmt_ring_offset());
-    ring[index] = (ax210_command_tfd_t) {
-        .count = 3, .length = 20, .address = phys,
-        .length2 = offsetof(ax210_mgmt_tx_t, body) - 20, .address2 = phys + 20,
-        .length3 = body_bytes, .address3 = phys + offsetof(ax210_mgmt_tx_t, body),
-    };
-    // The used descriptor fields fit in a single 64-byte fetch chunk.
-    uint16_t *byte_counts = (void *)((uint8_t *)s_dma + bc_offset);
-    byte_counts[index] = cmd->frame_bytes;
     if (associate) {
         link.assoc_posted = true;
     } else {
@@ -1971,10 +2096,37 @@ static void post_station_frame(bool associate)
     uint64_t remaining = link.session_deadline - now;
     unsigned wait = s_assoc_join && !associate ? 300000 : 700000;
     enter_step(associate ? AX210_WAIT_ASSOC : AX210_WAIT_AUTH, remaining < wait ? remaining : wait);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    csr_write(AX210_CMD_DOORBELL, (uint32_t)link.mgmt_queue << 16 | (index + 1));
+    submit_station_tx(cmd, cmd_offset, false, index + 1, 24, body_bytes);
     if (associate)
         printf("ax210: association request queued on channel %u\n", link.phy_channel);
+}
+
+static void decline_block_ack(const uint8_t response[9])
+{
+    // Control traffic has its own staging area and one outstanding reply.
+    // The AP can retry a request while this slot or the rekey path is busy.
+    if (link.ba_deadline || (link.live_mgmt && link.live_tx_pending))
+        return;
+    size_t offset = data_bc_offset() + AX210_MGMT_BC_BYTES;
+    unsigned sequence = link.mgmt_next++;
+    unsigned basic = __builtin_ctz((unsigned)link.target->basic_rates);
+    unsigned antenna = link.nvm.tx_chains & -link.nvm.tx_chains;
+    unsigned rate = basic >= 4 ? (1u << 8) | (basic - 4) : basic;
+    ax210_mgmt_tx_t *cmd = (void *)((uint8_t *)s_dma + offset);
+    *cmd = (ax210_mgmt_tx_t) {
+        .opcode = AX210_TX_CMD, .index = (uint8_t)sequence, .queue = link.mgmt_queue,
+        .frame_bytes = 33, .tx_flags = AX210_TX_CMD_RATE | AX210_TX_ENCRYPT_DISABLE,
+        .rate = antenna << 14 | rate, .header = {0xd0},
+    };
+    memcpy(cmd->header + 4, link.target->bssid, 6);
+    memcpy(cmd->header + 10, link.mac, 6);
+    memcpy(cmd->header + 16, link.target->bssid, 6);
+    cmd->header[22] = sequence << 4;
+    cmd->header[23] = sequence >> 4;
+    memcpy(cmd->body, response, 9);
+    link.ba_cursor = (uint16_t)link.mgmt_next;
+    link.ba_deadline = micros_now() + 1000000;
+    submit_station_tx(cmd, offset, false, link.mgmt_next, 24, 9);
 }
 
 static void finish_station_exchange(void)
@@ -1988,7 +2140,15 @@ static void finish_station_exchange(void)
         }
     } else if (s_step == AX210_WAIT_ASSOC && link.assoc_tx_seen && link.assoc_seen) {
         printf("ax210: AP accepted association, AID %u\n", link.assoc_aid);
-        configure_ap_peer(true);
+        confirm_station_profile();
+        if (link.phy.width) {
+            unsigned band = link.phy_channel > 14 ? 0 : 1;
+            unsigned geometry = band | link.phy.width << 8 | link.phy.control_position << 16;
+            const uint32_t phy[] = {0, 2, link.phy_channel, geometry,
+                                    !band && s_firmware.concurrent_dual_band, 0, 0, 0};
+            send_command(AX210_WAIT_ASSOC_PHY, AX210_LONG_GROUP, AX210_PHY_CONTEXT, 0, phy, sizeof(phy));
+        } else
+            configure_ap_peer(true);
     }
 }
 
@@ -2039,10 +2199,27 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
             ax210_decode_beacon(packet->payload, ax210_channel_bit(link.phy_channel), &beacon) &&
             memcmp(beacon.bssid, link.target->bssid, 6) == 0 && beacon.beacon_interval != 0 &&
             beacon.dtim_period != 0 && beacon.dtim_count < beacon.dtim_period) {
+            if (!beacon_supports_station(&beacon)) {
+                join_failed("AP changed its parameters during association");
+                return true;
+            }
             link.assoc_beacon_seen = true;
             configure_station_mac(&beacon);
         }
         return true;
+    }
+    if (link.ba_deadline && (packet->group == AX210_LEGACY_GROUP || packet->group == AX210_LONG_GROUP) &&
+        packet->opcode == AX210_TX_CMD && packet->payload.length >= 48) {
+        const uint8_t *p = packet->payload.data;
+        uint32_t cursor;
+        memcpy(&cursor, p + 44, sizeof(cursor));
+        if ((p[36] | (uint16_t)p[37] << 8) == link.mgmt_queue && cursor == link.ba_cursor) {
+            if (packet->failed || p[0] != 1)
+                begin_stop("failed", "invalid Block Ack response completion");
+            else
+                link.ba_deadline = 0;
+            return true;
+        }
     }
     if (s_wpa2_live && s_step == AX210_AUTHORIZED && link.live_tx_pending &&
         (packet->group == AX210_LEGACY_GROUP || packet->group == AX210_LONG_GROUP) &&
@@ -2055,9 +2232,10 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         // The completion cursor follows the 16-bit hardware write pointer.
         uint32_t cursor;
         memcpy(&cursor, p + 44, sizeof(cursor));
-        unsigned first = link.mgmt_next - link.live_tx_pending;
+        unsigned first = live_cursor() - link.live_tx_pending;
         unsigned reclaimed = (uint16_t)(cursor - first);
-        if ((p[36] | (uint16_t)p[37] << 8) != link.mgmt_queue ||
+        uint16_t queue = link.data_queue && !link.live_mgmt ? link.data_queue : link.mgmt_queue;
+        if ((p[36] | (uint16_t)p[37] << 8) != queue ||
             cursor > UINT16_MAX || reclaimed == 0 || reclaimed > link.live_tx_pending)
             return true;
         // The status describes the first reclaimed frame. A cursor that
@@ -2074,6 +2252,8 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
                 unsigned index = modulation == 1 ? 4 + code : code;
                 __atomic_add_fetch(&s_success_by_rate[index], 1, __ATOMIC_RELAXED);
             }
+            if (p[40] == 1 && (modulation == 2 || modulation == 3))
+                __atomic_add_fetch(modulation == 2 ? &s_ht_success : &s_vht_success, 1, __ATOMIC_RELAXED);
             __atomic_store_n(&s_last_rate_flags, rate_flags, __ATOMIC_RELAXED);
             __atomic_add_fetch(&s_no_ack_attempts, p[3], __ATOMIC_RELAXED);
             __atomic_add_fetch(&s_feedback_reports, 1, __ATOMIC_RELAXED);
@@ -2178,7 +2358,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
             return true;
         }
         if (associate) {
-            if (ax210_decode_assoc_reply(packet->payload, link.target, link.mac, &link.assoc_status, &link.assoc_aid)) {
+            if (ax210_decode_assoc_reply(packet->payload, link.target, link.mac, &link.assoc_status, &link.assoc_aid, &link.assoc_ap)) {
                 link.assoc_seen = true;
                 if (link.assoc_status != 0)
                     join_failed("AP rejected association");
@@ -2353,6 +2533,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
         s_step != AX210_WAIT_PHY_CONTEXT && s_step != AX210_WAIT_RLC_CONFIG &&
         s_step != AX210_WAIT_MAC_CONTEXT && s_step != AX210_WAIT_BINDING &&
         s_step != AX210_WAIT_AP_PEER && s_step != AX210_WAIT_MGMT_QUEUE &&
+        s_step != AX210_WAIT_ASSOC_PHY && s_step != AX210_WAIT_DATA_QUEUE &&
         s_step != AX210_WAIT_MCC_REFRESH && s_step != AX210_WAIT_STATISTICS && s_step != AX210_WAIT_SESSION_ACK &&
         s_step != AX210_WAIT_ASSOC_PEER && s_step != AX210_WAIT_ASSOC_MAC && s_step != AX210_WAIT_TLC_CONFIG &&
         s_step != AX210_WAIT_GROUP_REMOVE && s_step != AX210_WAIT_DEVICE_POWER && s_step != AX210_WAIT_MAC_POWER && s_step != AX210_WAIT_PAIRWISE_KEY && s_step != AX210_WAIT_GROUP_KEY)
@@ -2362,7 +2543,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
     // These legacy opcodes are sent with wide headers in the long group.
     bool group_matches = packet->group == link.expected_group ||
                          ((s_step == AX210_WAIT_BT_CONFIG || s_step == AX210_WAIT_MCC || s_step == AX210_WAIT_MCC_REFRESH ||
-                           s_step == AX210_WAIT_PHY_CONTEXT || s_step == AX210_WAIT_MAC_CONTEXT ||
+                           s_step == AX210_WAIT_PHY_CONTEXT || s_step == AX210_WAIT_ASSOC_PHY || s_step == AX210_WAIT_MAC_CONTEXT ||
                            s_step == AX210_WAIT_BINDING || s_step == AX210_WAIT_AP_PEER ||
                            s_step == AX210_WAIT_STATISTICS || s_step == AX210_WAIT_ASSOC_PEER ||
                            s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_DEVICE_POWER || s_step == AX210_WAIT_MAC_POWER) &&
@@ -2371,7 +2552,7 @@ static void handle_command_reply(const ax210_notification_t *packet)
         // A completed but rejected optional table leaves command-rate TX usable.
         link.tlc_ready = !packet->failed && packet->payload.length == 0;
         ++link.command_replies;
-        printd(DEBUG_NET, "ax210: legacy rate table %s (channel %u mask 0x%03x)\n",
+        printd(DEBUG_NET, "ax210: station rate table %s (channel %u mask 0x%03x)\n",
                link.tlc_ready ? "accepted" : "unavailable", link.phy_channel, link.target->legacy_rates);
         send_command_word(AX210_WAIT_DEVICE_POWER, AX210_LONG_GROUP, AX210_DEVICE_POWER, 1);
         return;
@@ -2434,6 +2615,8 @@ static void handle_command_reply(const ax210_notification_t *packet)
             start_passive_scan();
         else
             begin_stop("scan-configured", "SCAN_CFG reply received. PCI bus mastering disabled");
+    } else if (s_step == AX210_WAIT_ASSOC_PHY) {
+        configure_ap_peer(true);
     } else if (s_step == AX210_WAIT_PHY_CONTEXT) {
         link.phy_ack = true;
         configure_station_rx();
@@ -2464,8 +2647,8 @@ static void handle_command_reply(const ax210_notification_t *packet)
             return;
         }
         link.peer_ack = true;
-        configure_mgmt_queue();
-    } else if (s_step == AX210_WAIT_MGMT_QUEUE) {
+        configure_tx_queue(false);
+    } else if (s_step == AX210_WAIT_MGMT_QUEUE || s_step == AX210_WAIT_DATA_QUEUE) {
         const uint8_t *reply = packet->payload.data;
         link.queue_reply_bytes = packet->payload.length;
         if (packet->payload.length != 8) {
@@ -2482,8 +2665,18 @@ static void handle_command_reply(const ax210_notification_t *packet)
             begin_stop("failed", "SCD_QUEUE_CONFIG returned an invalid queue ID");
             return;
         }
-        if (link.queue_reply_write != 0) {
+        if (s_step == AX210_WAIT_MGMT_QUEUE && link.queue_reply_write != 0) {
             begin_stop("failed", "SCD_QUEUE_CONFIG returned a nonzero initial write pointer");
+            return;
+        }
+        if (s_step == AX210_WAIT_DATA_QUEUE) {
+            if (link.queue_reply_id == link.mgmt_queue || link.queue_reply_id >= AX210_RX_UNSOLICITED) {
+                begin_stop("failed", "invalid or shared QoS transmit queue");
+                return;
+            }
+            link.data_queue = link.queue_reply_id;
+            link.data_next = link.queue_reply_write;
+            configure_peer_rates();
             return;
         }
         link.mgmt_queue = link.queue_reply_id;
@@ -2527,7 +2720,10 @@ static void handle_command_reply(const ax210_notification_t *packet)
     } else if (s_step == AX210_WAIT_ASSOC_MAC || s_step == AX210_WAIT_DEVICE_POWER || s_step == AX210_WAIT_MAC_POWER) {
         link.assoc_mac_ack = true;
         if (s_wpa2_live && s_step == AX210_WAIT_ASSOC_MAC) {
-            configure_peer_rates();
+            if (link.phy.qos)
+                configure_tx_queue(true);
+            else
+                configure_peer_rates();
         } else if (s_step == AX210_WAIT_DEVICE_POWER) {
             // MAC_PM_POWER_TABLE has a 40-byte client power table. Firmware
             // sends idle keepalives independently of client power saving.
@@ -2607,6 +2803,11 @@ static void observe_protected_rx(ax210_fw_span_t payload)
     spinlock_release_irqrestore(&s_station.lock, flags);
     // Protocol handlers can enqueue a reply and therefore take the same lock.
     if (accepted && s_wpa2_live) {
+        if (!rx.group && (kDebugLevel & DEBUG_NET)) {
+            uint32_t rx_rate;
+            memcpy(&rx_rate, payload.data + 36, sizeof(rx_rate)); // RX_MPDU v3 rate_n_flags.
+            __atomic_store_n(&s_last_rx_rate_flags, rx_rate, __ATOMIC_RELAXED);
+        }
         link.peer_seen = micros_now();
         if (rx.ethertype == 0x888e && !rx.group && memcmp(rx.source, link.target->bssid, 6) == 0) {
             if (rx.network.length < 4)
@@ -2691,11 +2892,20 @@ static void handle_packet(const ax210_notification_t *packet)
                 station_queue_eapol(eapol);
                 return;
             }
+            uint8_t decline[9];
+            if (link.phy.mode && ax210_decode_addba(packet->payload, link.target, link.mac, decline)) {
+                decline_block_ack(decline);
+                return;
+            }
             ax210_beacon_t beacon;
             if (s_wpa2_live && ax210_decode_beacon(packet->payload, ax210_channel_bit(link.phy_channel), &beacon) &&
                 memcmp(beacon.bssid, link.target->bssid, 6) == 0) {
                 if (beacon.channel_switch) {
                     begin_stop("failed", "AP announced a channel change; rescan required");
+                    return;
+                }
+                if (!beacon_supports_station(&beacon)) {
+                    join_failed("AP changed its QoS or channel parameters");
                     return;
                 }
                 link.receiving_beacons = true;
@@ -2905,6 +3115,7 @@ static const char *timeout_reason(void)
         return "timed out waiting for passive SCAN_REQ_UMAC reply";
     case AX210_WAIT_SCAN_COMPLETE:
         return "timed out waiting for passive scan completion";
+    case AX210_WAIT_ASSOC_PHY:
     case AX210_WAIT_PHY_CONTEXT:
         return "timed out waiting for PHY_CONTEXT reply";
     case AX210_WAIT_RLC_CONFIG:
@@ -2915,6 +3126,7 @@ static const char *timeout_reason(void)
         return "timed out waiting for BINDING_CONTEXT reply";
     case AX210_WAIT_AP_PEER:
         return "timed out waiting for ADD_STA reply";
+    case AX210_WAIT_DATA_QUEUE:
     case AX210_WAIT_MGMT_QUEUE:
         return "timed out waiting for SCD_QUEUE_CONFIG reply";
     case AX210_WAIT_MCC_REFRESH:
@@ -3088,9 +3300,9 @@ static void service_firmware(void)
     if ((cause & (AX210_INT_FW_ERROR | AX210_INT_HW_ERROR)) != 0 || (fh & fh_error) != 0) {
         s_fault.hw = cause;
         s_fault.fh = fh;
-        s_fault.tx_next = link.mgmt_next;
+        s_fault.tx_next = live_cursor();
         s_fault.tx_length = link.live_tx_pending ?
-            link.live_tx[(link.mgmt_next - link.live_tx_pending) % AX210_LIVE_TX_WINDOW].length : 0;
+            link.live_tx[(live_cursor() - link.live_tx_pending) % AX210_LIVE_TX_WINDOW].length : 0;
         s_fault.capture = s_step == AX210_AUTHORIZED && s_wpa2_live &&
                           cause != UINT32_MAX && fh != UINT32_MAX &&
                           (cause & AX210_INT_FW_ERROR) != 0;
@@ -3278,12 +3490,14 @@ static void enable_clock(void)
 
 // Non-QoS station data uses the management queue. The caller owns a DMA
 // slot through teardown and holds the owner lock through the doorbell.
-static void post_station_data(size_t offset, bool protected_frame, const uint8_t destination[6],
+static void post_station_data(size_t offset, bool protected_frame, bool qos, const uint8_t destination[6],
                               uint16_t ethertype, const uint8_t *payload, size_t length)
 {
     uint8_t *slot = (uint8_t *)s_dma + offset;
     ax210_mgmt_tx_t *cmd = (void *)slot;
-    unsigned sequence = link.mgmt_next++;
+    unsigned *cursor = qos ? &link.data_next : &link.mgmt_next;
+    unsigned queue = qos ? link.data_queue : link.mgmt_queue;
+    unsigned sequence = (*cursor)++;
     unsigned index = sequence % AX210_MGMT_TFD_COUNT;
     unsigned rate_index = __builtin_ctz((unsigned)link.target->basic_rates);
     unsigned antenna = link.nvm.tx_chains & -link.nvm.tx_chains;
@@ -3302,11 +3516,11 @@ static void post_station_data(size_t offset, bool protected_frame, const uint8_t
     unsigned rate = rate_index >= 4 ? (1u << 8) | (rate_index - 4) : rate_index;
     unsigned body_bytes = 8 + length;
     *cmd = (ax210_mgmt_tx_t) {
-        .opcode = AX210_TX_CMD, .index = index, .queue = link.mgmt_queue,
-        .frame_bytes = 24 + body_bytes,
+        .opcode = AX210_TX_CMD, .index = index, .queue = queue,
+        .frame_bytes = (qos ? 26 : 24) + body_bytes,
         .tx_flags = (automatic ? 0 : AX210_TX_CMD_RATE) | (protected_frame ? 0 : AX210_TX_ENCRYPT_DISABLE),
-        .offload = protected_frame ? 12u << 8 : 0,
-        .rate = automatic ? 0 : (antenna << 14 | rate), .header = { 0x08, protected_frame ? 0x41 : 0x01 },
+        .offload = qos ? (13u << 8) | (1u << 13) : protected_frame ? 12u << 8 : 0,
+        .rate = automatic ? 0 : (antenna << 14 | rate), .header = { qos ? 0x88 : 0x08, protected_frame ? 0x41 : 0x01 },
     };
     memcpy(cmd->header + 4, link.target->bssid, 6);
     memcpy(cmd->header + 10, link.mac, 6);
@@ -3314,22 +3528,13 @@ static void post_station_data(size_t offset, bool protected_frame, const uint8_t
     cmd->header[22] = sequence << 4;
     cmd->header[23] = sequence >> 4;
     uint8_t *body = slot + offsetof(ax210_mgmt_tx_t, body);
+    if (qos)
+        body += 4; // TID zero and two DMA alignment bytes, cleared with the command.
     const uint8_t snap[] = { 0xaa, 0xaa, 3, 0, 0, 0, ethertype >> 8, ethertype };
     memcpy(body, snap, sizeof(snap));
     memcpy(body + sizeof(snap), payload, length);
 
-    uint64_t phys = s_control_phys + offset;
-    ax210_command_tfd_t *ring = (void *)((uint8_t *)s_dma + mgmt_ring_offset());
-    ring[index] = (ax210_command_tfd_t){
-        .count = 3, .length = 20, .address = phys,
-        .length2 = offsetof(ax210_mgmt_tx_t, body) - 20, .address2 = phys + 20,
-        .length3 = body_bytes, .address3 = phys + offsetof(ax210_mgmt_tx_t, body),
-    };
-    uint16_t *byte_counts = (void *)((uint8_t *)s_dma + mgmt_bc_offset());
-    byte_counts[index] = cmd->frame_bytes;
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    // The 256 DMA slots wrap independently of the 16-bit Gen3 write pointer.
-    csr_write(AX210_CMD_DOORBELL, (uint32_t)link.mgmt_queue << 16 | (uint16_t)link.mgmt_next);
+    submit_station_tx(cmd, offset, qos, *cursor, qos ? 26 : 24, body_bytes);
 }
 
 static bool post_protected_discover(void)
@@ -3349,7 +3554,7 @@ static bool post_protected_discover(void)
         ++link.probe_sent;
         link.probe_tx_pending = true;
         link.probe_due = micros_now() + 1000000;
-        post_station_data(offset, true, broadcast, 0x0800, discover, sizeof(discover));
+        post_station_data(offset, true, false, broadcast, 0x0800, discover, sizeof(discover));
     }
     spinlock_release_irqrestore(&s_station.lock, flags);
     if (open)
@@ -3382,7 +3587,7 @@ static bool station_post_eapol(void)
     _Static_assert(AX210_EAPOL_TX_LIMIT * AX210_EAPOL_TX_STRIDE <= PAGE_SIZE,
                    "EAPOL DMA page");
     size_t offset = mgmt_bc_offset() + PAGE_SIZE + sent * AX210_EAPOL_TX_STRIDE;
-    post_station_data(offset, false, link.target->bssid, 0x888e, reply->data, reply->length);
+    post_station_data(offset, false, false, link.target->bssid, 0x888e, reply->data, reply->length);
     s_station.tx.length = 0;
     link.eapol_tx_kind = kind;
     spinlock_release_irqrestore(&s_station.lock, flags);
@@ -3393,15 +3598,16 @@ static bool station_post_eapol(void)
 
 // Each posted descriptor pins a separate page until its completion cursor
 // passes. Handshake DMA has drained before the live window takes ownership.
-static void post_live_frame(const uint8_t destination[6], uint16_t ethertype,
+static void post_live_frame(bool mgmt, const uint8_t destination[6], uint16_t ethertype,
                             const uint8_t *payload, uint16_t length)
 {
-    unsigned slot = link.mgmt_next % AX210_LIVE_TX_WINDOW;
+    link.live_mgmt = mgmt;
+    unsigned slot = live_cursor() % AX210_LIVE_TX_WINDOW;
     link.live_tx[slot].length = ETH_HDR_LEN + length;
     link.live_tx[slot].deadline = micros_now() + 1000000;
     ++link.live_tx_pending;
-    _Static_assert(56 + 8 + NET_FRAME_MAX <= PAGE_SIZE, "live TX command DMA page");
-    post_station_data(mgmt_bc_offset() + (1 + slot) * PAGE_SIZE, true,
+    _Static_assert(60 + 8 + NET_FRAME_MAX <= PAGE_SIZE, "live TX command DMA page");
+    post_station_data(mgmt_bc_offset() + (1 + slot) * PAGE_SIZE, true, link.data_queue && !mgmt,
                       destination, ethertype, payload, length);
 }
 
@@ -3431,6 +3637,7 @@ static void service_live_link(void)
     if (!link.live_lease_reported && kDhcpStats.state == DHCP_BOUND) {
         link.live_lease_reported = true;
         s_high_join_failures = 0;
+        memset(s_legacy_retry_bssid, 0, sizeof(s_legacy_retry_bssid));
         s_reconnect_delay = 2;
         write_report(s_work_report, sizeof(s_work_report), "station-dhcp-bound", "Wi-Fi lease acquired");
         append_scan_results(s_work_report, sizeof(s_work_report));
@@ -3443,7 +3650,11 @@ static void service_live_link(void)
         join_failed("no beacons or protected frames from the associated AP");
         return;
     }
-    unsigned oldest = (link.mgmt_next - link.live_tx_pending) % AX210_LIVE_TX_WINDOW;
+    if (link.ba_deadline && micros_now() >= link.ba_deadline) {
+        begin_stop("failed", "timed out waiting for Block Ack response completion");
+        return;
+    }
+    unsigned oldest = (live_cursor() - link.live_tx_pending) % AX210_LIVE_TX_WINDOW;
     if (link.live_tx_pending && micros_now() >= link.live_tx[oldest].deadline) {
         begin_stop("failed", "timed out waiting for Wi-Fi TX completion");
         return;
@@ -3453,7 +3664,7 @@ static void service_live_link(void)
     if (s_station.port_open && s_station.tx.length) {
         // Drain before changing keys or replying to a rekey. Hold new
         // data in the mailbox while the station service owns this turn.
-        if (link.live_tx_pending) {
+        if (link.live_tx_pending || link.ba_deadline) {
             spinlock_release_irqrestore(&s_station.lock, flags);
             return;
         }
@@ -3474,15 +3685,15 @@ static void service_live_link(void)
             return;
         }
         os64_wifi_reply_t *reply = &s_station.tx;
-        post_live_frame(link.target->bssid, 0x888e, reply->data, reply->length);
+        post_live_frame(true, link.target->bssid, 0x888e, reply->data, reply->length);
         reply->length = 0;
         spinlock_release_irqrestore(&s_station.lock, flags);
         return;
     }
-    while (s_station.port_open && s_live_tx_count && link.live_tx_pending < AX210_LIVE_TX_WINDOW) {
+    while (!(link.live_mgmt && link.live_tx_pending) && s_station.port_open && s_live_tx_count && link.live_tx_pending < AX210_LIVE_TX_WINDOW) {
         const uint8_t *frame = s_live_tx[s_live_tx_front].bytes;
         uint16_t length = s_live_tx[s_live_tx_front].length;
-        post_live_frame(frame, net_read16(frame + 12), frame + ETH_HDR_LEN, length - ETH_HDR_LEN);
+        post_live_frame(false, frame, net_read16(frame + 12), frame + ETH_HDR_LEN, length - ETH_HDR_LEN);
         s_live_tx_front = (s_live_tx_front + 1) % AX210_LIVE_TX_DEPTH;
         --s_live_tx_count;
     }
@@ -3656,11 +3867,13 @@ void ax210_service(void)
     case AX210_WAIT_SCAN_CONFIG:
     case AX210_WAIT_SCAN_ACK:
     case AX210_WAIT_SCAN_COMPLETE:
+    case AX210_WAIT_ASSOC_PHY:
     case AX210_WAIT_PHY_CONTEXT:
     case AX210_WAIT_RLC_CONFIG:
     case AX210_WAIT_MAC_CONTEXT:
     case AX210_WAIT_BINDING:
     case AX210_WAIT_AP_PEER:
+    case AX210_WAIT_DATA_QUEUE:
     case AX210_WAIT_MGMT_QUEUE:
     case AX210_WAIT_MCC_REFRESH:
     case AX210_WAIT_STATISTICS:
@@ -3898,7 +4111,11 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  __atomic_load_n(&s_last_rate_flags, __ATOMIC_RELAXED),
                  (unsigned long)kCPUCyclesPerSecond);
         size += strnlen(out + size, capacity - size - 1);
-        snprintf(out + size, capacity - size, "firmware_rate_posts: %lu\ntx_success_by_mbps:",
+        snprintf(out + size, capacity - size, "ht_tx_success: %lu vht_tx_success: %lu last_unicast_rx_rate_flags=0x%08x\n"
+                 "firmware_rate_posts: %lu\ntx_success_by_mbps:",
+                 (unsigned long)__atomic_load_n(&s_ht_success, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_vht_success, __ATOMIC_RELAXED),
+                 __atomic_load_n(&s_last_rx_rate_flags, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_auto_posts, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
         static const char *const mbps[] = { "1", "2", "5.5", "11", "6", "9", "12", "18", "24", "36", "48", "54" };

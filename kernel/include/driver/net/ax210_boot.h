@@ -128,7 +128,7 @@ typedef struct {
 
 typedef struct {
     uint32_t status;
-    uint16_t mcc, channels, channels_2g, active_2g, tx_20_2g;
+    uint16_t mcc, capabilities, geo_info, channels, channels_2g, active_2g, tx_20_2g;
     uint32_t scan_5g, active_20_5g, width_20_5g, indoor_5g;
     ax210_wide_channels_t wide_5g;
 } ax210_mcc_info_t;

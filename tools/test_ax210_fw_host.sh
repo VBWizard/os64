@@ -29,6 +29,6 @@ for scenario in p5-pnvm cold d3 pending clock-timeout early-stop shutdown bad-to
     wifi-dhcp wifi-dhcp-reconnect wifi-dhcp-fault wifi-dhcp-rfkill-irq wifi-dhcp-rfkill-backstop wifi-dhcp-auth-retry wifi-dhcp-auth-no-reply \
     wifi-dhcp-5g wifi-dhcp-5g-absent wifi-dhcp-5g-fallback wifi-dhcp-5g-indoor-denied wifi-dhcp-5g-refresh \
     wifi-dhcp-passive-client wifi-dhcp-passive-client-late-country wifi-dhcp-passive-client-no-width \
-    wifi-dhcp-passive-client-outdoor wifi-dhcp-passive-client-tx-burst; do
+    wifi-dhcp-passive-client-outdoor wifi-dhcp-passive-client-tx-burst wifi-dhcp-passive-client-vht wifi-dhcp-passive-client-vht-retry; do
     "$work/ax210-boot" "$scenario"
 done

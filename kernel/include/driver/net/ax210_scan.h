@@ -7,7 +7,7 @@
 
 #define AX210_SCAN_REQUEST_BYTES 1940u
 #define AX210_SCAN_RESULT_MAX 24u
-#define AX210_ASSOC_BODY_MAX (4u + 2u + AX210_SSID_MAX + 16u + 22u)
+#define AX210_ASSOC_BODY_MAX (4u + 2u + AX210_SSID_MAX + 16u + 22u + 9u + 28u + 14u)
 #define AX210_STATION_LISTEN_INTERVAL 10u
 
 // Advertised by the AP. Association, local RF capabilities and the country
@@ -19,7 +19,8 @@ enum {
 
 typedef struct {
     uint8_t present, invalid;
-    uint8_t ht_primary, ht_operation, ht_rx_mcs[2];
+    bool unsupported_ht_basic, unsupported_vht_basic;
+    uint8_t ht_primary, ht_operation, ht_protection, ht_rx_mcs[2];
     uint16_t ht_capabilities, vht_rx_mcs, vht_tx_mcs;
     uint8_t vht_width, center0, center1;
     struct {
@@ -49,9 +50,18 @@ const char *ax210_ap_width(const ax210_beacon_t *ap);
 bool ax210_decode_auth_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                              const uint8_t station[6], uint16_t *status);
 bool ax210_is_auth_mpdu(ax210_fw_span_t payload);
-size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, uint8_t body[AX210_ASSOC_BODY_MAX]);
+typedef struct {
+    bool qos;
+    uint8_t mode, width, control_position, mcs;
+} ax210_station_phy_t;
+
+ax210_station_phy_t ax210_select_phy(const ax210_ap_phy_t *ap, unsigned channel,
+                                     unsigned sku, uint32_t allowed40, uint32_t allowed80);
+size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, ax210_station_phy_t phy, uint8_t body[AX210_ASSOC_BODY_MAX]);
 bool ax210_decode_assoc_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer,
-                              const uint8_t station[6], uint16_t *status, uint16_t *aid);
+                              const uint8_t station[6], uint16_t *status, uint16_t *aid, ax210_ap_phy_t *phy);
+bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
+                        const uint8_t station[6], uint8_t response[9]);
 bool ax210_decode_eapol_key(ax210_fw_span_t payload, const ax210_beacon_t *peer,
                             const uint8_t station[6], bool *message_one, ax210_fw_span_t *eapol_frame);
 #define AX210_RX_TID_COUNT 17u  // 16 QoS TIDs and the non-QoS data sequence.

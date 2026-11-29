@@ -229,12 +229,17 @@ static void decode_phy_ie(ax210_ap_phy_t *phy, unsigned id, const uint8_t *p, si
         phy->ht_capabilities = read16(p);
         memcpy(phy->ht_rx_mcs, p + 3, sizeof(phy->ht_rx_mcs));
     } else if (bit == AX210_AP_HT_OP) {
+        for (unsigned i = 7; i < 22; ++i)
+            phy->unsupported_ht_basic |= p[i] != 0;
         phy->ht_primary = p[0];
         phy->ht_operation = p[1];
+        phy->ht_protection = p[2] & 3;
     } else if (bit == AX210_AP_VHT_CAP) {
         phy->vht_rx_mcs = read16(p + 4);
         phy->vht_tx_mcs = read16(p + 8);
     } else {
+        uint16_t basic = read16(p + 3);
+        phy->unsupported_vht_basic = (basic & 0xfffcu) != 0xfffcu || (basic & 3u) == 1 || (basic & 3u) == 2;
         phy->vht_width = p[0];
         phy->center0 = p[1];
         phy->center1 = p[2];
@@ -401,7 +406,49 @@ bool ax210_is_auth_mpdu(ax210_fw_span_t payload)
     return payload.length > AX210_MPDU_DESC_BYTES && payload.data[AX210_MPDU_DESC_BYTES] == 0xb0;
 }
 
-size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, uint8_t body[AX210_ASSOC_BODY_MAX])
+// Advertise one spatial stream. The 5 GHz blocks below are the non-DFS
+// bonded channels in our scan set. Each constituent needs local permission.
+ax210_station_phy_t ax210_select_phy(const ax210_ap_phy_t *ap, unsigned channel,
+                                     unsigned sku, uint32_t allowed40, uint32_t allowed80)
+{
+    ax210_station_phy_t phy = {0};
+    if (!(ap->present & AX210_AP_WMM) || (ap->ac[0].aifsn_acm & 16u))
+        return phy;
+    phy.qos = true;
+    unsigned ht = AX210_AP_HT_CAP | AX210_AP_HT_OP;
+    if (!(sku & 4u) || (ap->present & ht) != ht || ap->ht_primary != channel ||
+        ap->unsupported_ht_basic || ap->ht_rx_mcs[0] != 0xff)
+        return phy;
+    phy.mode = 1;
+    phy.mcs = 0xff;
+    unsigned base = channel >= 149 ? 149 : 36;
+    if (channel < base || channel > base + 12 || (channel - base) % 4)
+        return phy;
+    unsigned slot = (channel - base) / 4;
+    unsigned secondary = slot & 1 ? 3 : 1;
+    uint32_t pair = ax210_channel_bit(channel) | ax210_channel_bit(base + (slot ^ 1u) * 4);
+    if (!(ap->ht_capabilities & 2u) || (ap->ht_operation & 7u) != (4u | secondary) ||
+        (allowed40 & pair) != pair)
+        return phy;
+    phy.width = 1;
+    phy.control_position = slot & 1 ? 4 : 0;
+    unsigned vht = AX210_AP_VHT_CAP | AX210_AP_VHT_OP;
+    uint32_t block = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        block |= ax210_channel_bit(base + 4 * i);
+    if (!(sku & 8u) || (ap->present & vht) != vht || ap->unsupported_vht_basic ||
+        (ap->vht_rx_mcs & 3u) == 3 || (ap->vht_tx_mcs & 3u) == 3 ||
+        ap->vht_width != 1 || ap->center0 != base + 6 || ap->center1 ||
+        (allowed80 & block) != block)
+        return phy;
+    static const uint8_t positions[] = {1, 0, 4, 5};
+    phy.mode = 2;
+    phy.width = 2;
+    phy.control_position = positions[slot];
+    return phy;
+}
+
+size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, ax210_station_phy_t phy, uint8_t body[AX210_ASSOC_BODY_MAX])
 {
     uint16_t capabilities = 0x11u | (peer->capabilities & ((1u << 5) | (1u << 10)));
     body[0] = capabilities;
@@ -429,17 +476,55 @@ size_t ax210_encode_assoc_body(const ax210_beacon_t *peer, uint8_t body[AX210_AS
         ie += count - first;
     }
     memcpy(ie, os64_wifi_psk_ccmp_rsn_ie, sizeof(os64_wifi_psk_ccmp_rsn_ie));
-    return ie + sizeof(os64_wifi_psk_ccmp_rsn_ie) - body;
+    ie += sizeof(os64_wifi_psk_ccmp_rsn_ie);
+    if (phy.mode) {
+        uint8_t ht[28] = {45, 26, 0, 0, 0, 0xff, [17] = 1};
+        ht[2] = phy.width ? 2 : 0;
+        memcpy(ie, ht, sizeof(ht));
+        ie += sizeof(ht);
+    }
+    if (phy.mode == 2) {
+        const uint8_t vht[] = {191, 12, 0, 0, 0, 0, 0xfc, 0xff, 0, 0, 0xfc, 0xff, 0, 0};
+        memcpy(ie, vht, sizeof(vht));
+        ie += sizeof(vht);
+    }
+    if (phy.qos) {
+        const uint8_t wmm[] = {221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0};
+        memcpy(ie, wmm, sizeof(wmm));
+        ie += sizeof(wmm);
+    }
+    return ie - body;
 }
 
 bool ax210_decode_assoc_reply(ax210_fw_span_t payload, const ax210_beacon_t *peer,
-                              const uint8_t station[6], uint16_t *status, uint16_t *aid)
+                              const uint8_t station[6], uint16_t *status, uint16_t *aid, ax210_ap_phy_t *phy)
 {
     const uint8_t *assoc = station_reply(payload, peer, station, 0x10);
     if (assoc == NULL)
         return false;
+    *phy = (ax210_ap_phy_t){0};
+    const uint8_t *end = payload.data + AX210_MPDU_DESC_BYTES + read16(payload.data);
+    for (const uint8_t *ie = assoc + 6; ie < end;) {
+        if (end - ie < 2 || end - ie - 2 < ie[1])
+            return false;
+        decode_phy_ie(phy, ie[0], ie + 2, ie[1]);
+        ie += 2 + ie[1];
+    }
     *status = read16(assoc + 2);
     *aid = *status == 0 ? read16(assoc + 4) & 0x3fffu : 0;
+    return true;
+}
+
+bool ax210_decode_addba(ax210_fw_span_t payload, const ax210_beacon_t *peer,
+                        const uint8_t station[6], uint8_t response[9])
+{
+    const uint8_t *action = station_reply(payload, peer, station, 0xd0);
+    if (!action || action[0] != 3 || action[1] != 0 ||
+        payload.data + AX210_MPDU_DESC_BYTES + read16(payload.data) - action < 9)
+        return false;
+    // Preserve the dialog token, TID and BA policy. Decline the session
+    // before the AP can send aggregates that need a reorder buffer.
+    memcpy(response, (uint8_t[]){3, 1, action[2], 37, 0, action[3] & 0x3e, 0, 0, 0}, 9);
     return true;
 }
 

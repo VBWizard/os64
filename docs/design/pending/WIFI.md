@@ -475,14 +475,15 @@ ties and owns the default route. Replies use the receiving interface and
 its gateway. ARP entries and pending frames belong to their link. With no
 IP=, Ethernet has no address on a Wi-Fi boot.
 
-After association the live station configures the AX210 firmware’s legacy
-rate table from the selected AP’s supported rates on either band. After
+After association the live station configures the AX210 firmware rate table
+with the selected legacy rates and negotiated single-stream MCS mask. After
 DHCP, protected unicast IPv4 uses firmware rate selection. A rejected
 table leaves the basic rate available. Writing `rate basic`, `rate 54`
 or `rate auto` to `/sys/net/wifi` switches policy on the same association.
 The 54 Mbit/s override requires a 5 GHz peer advertising that rate.
 `DEBUG_NET` adds cumulative counts of firmware-selected descriptors,
-no-ACK attempts and successful TX reports at each PHY rate. A completion
+no-ACK attempts, successful TX reports by legacy rate or HT/VHT mode,
+and the last accepted unicast RX rate flags. A completion
 that releases several descriptors contributes one reported rate sample.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
@@ -490,8 +491,26 @@ The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availab
 HT and VHT capability presence and the channel width reported by its
 beacon operation elements. With `DEBUG_NET`, the snapshot also gives center
 channels, MCS maps, and the separate NVM and country-profile 40 and 80 MHz
-bits on valid non-DFS 5 GHz channels. The active legacy station
-uses 20 MHz. [Intel channel flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L163)
+bits on valid non-DFS 5 GHz channels. [Intel channel flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L163)
+
+For live joins, the station offers WMM best effort and one spatial stream
+at MCS 0–7 when the AP capabilities permit it. Authentication starts on
+the primary channel at 20 MHz. The offer and association response bound
+the operating profile. A 40 MHz pair or 80 MHz block requires permission
+on every constituent channel, a resolved country, and the corresponding
+MCC width capability. 2.4 GHz stays at 20 MHz. The associated MAC uses
+the AP's EDCA parameters. TID zero has its own firmware queue, descriptor
+ring and completion cursor. Authentication, EAPOL and Block Ack responses
+use the management queue. Each protected QoS frame carries one MSDU.
+The driver disables TX A-MPDU and declines incoming ADDBA requests.
+
+The `station_data` line reports the selected mode, width and queue IDs.
+A hotspot without usable WMM keeps the legacy path. A failed QoS setup
+gets a clean legacy association attempt on the same BSSID before consuming
+the 5 GHz retry budget. Hardware acceptance covers the negotiated profile,
+protected transfer and Bluetooth playback during sustained load.
+[Intel MAC EDCA configuration](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/mac-ctxt.c#L481-L510)
+· [Intel MCC width capabilities](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L1698-L1721)
 
 Start and reset the Wi-Fi DHCP transaction in the same serialized network
 context that handles replies and timers. Bind it to the selected device

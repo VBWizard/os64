@@ -221,7 +221,8 @@ bool ax210_decode_mcc(const ax210_notification_t *packet, ax210_mcc_info_t *info
     if (channels > AX210_CHANNEL_PROFILE_MAX || packet->payload.length != header + channels * 4)
         return false;
     *info = (ax210_mcc_info_t) {
-        .status = read32(p), .mcc = read16(p + 4), .channels = channels,
+        .status = read32(p), .mcc = read16(p + 4), .capabilities = read16(p + 6),
+        .geo_info = read16(p + 10), .channels = channels,
         .channels_2g = channels_2g(p + header, channels, AX210_CHANNEL_VALID, 0),
         .active_2g = channels_2g(p + header, channels, AX210_CHANNEL_VALID | AX210_CHANNEL_ACTIVE, 0),
         .tx_20_2g = channels_2g(p + header, channels, AX210_TX_20_FLAGS, AX210_CHANNEL_RADAR | AX210_CHANNEL_INDOOR),
