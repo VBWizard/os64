@@ -17558,6 +17558,7 @@ typedef struct Streamed {
     // the step's caller lets it go once the step returns.
     bool busy, cancelled;
     uint64_t turn;              // the last bodies_turn that handed it a step
+    char *record;               // its record's key ("streamed <method> <url>"), or NULL
 } Streamed;
 
 static Streamed *s_streamed;
@@ -17595,8 +17596,26 @@ static void keys_bell(void)
         (void)os64_gui_event_ring(g.win, BELL_KEYS);
 }
 
+// What a streamed body cost inside its pipe, on the page's record.
+static void streamed_record(const Streamed *e)
+{
+    yonder_scripts_t *host = e->record != NULL ? scripts_for(e->serial) : NULL;
+    yonder_diag_t *diag = host != NULL ? yonder_scripts_diag(host) : NULL;
+    if (diag == NULL)
+        return;
+    yonder_fetch_pipe_counts_t c;
+    yonder_fetch_pipe_counts(e->pipe, &c);
+    char value[192];
+    os64_snprintf(value, sizeof(value), "%lu bytes in %u pieces, %u allocations, %lu bytes copied in the pipe, "
+                  "%u pieces of 128 KiB or more", (unsigned long)c.bytes, c.pieces, c.allocations,
+                  (unsigned long)c.copied, c.big);
+    yonder_diag_fact(diag, e->record, value);
+}
+
 static void streamed_free(Streamed *e)
 {
+    streamed_record(e);
+    os64_free(e->record);
     for (Streamed **link = &s_streamed; *link != NULL; link = &(*link)->next)
         if (*link == e) {
             *link = e->next;
@@ -17785,6 +17804,14 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
         e = NULL;
     }
     job->pipe = pipe;
+    // The record's key, made while the job is still this thread's.
+    char *record = NULL;
+    if (e != NULL) {
+        size_t n = os64_strlen(job->request.method) + os64_strlen(job->url) + 16;
+        record = os64_malloc(n);
+        if (record != NULL)
+            os64_snprintf(record, n, "streamed %s %s", job->request.method, job->url);
+    }
     os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job,
                         job->module ? YONDER_FETCH_MODULE_RESERVE : YONDER_FETCH_RESERVE};
     job->submitted_us = os64_micros();
@@ -17792,11 +17819,13 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
     if (id == 0) {
         yonder_fetch_release(job, NULL);
         yonder_fetch_pipe_release(pipe);
+        os64_free(record);
         os64_free(e);
         return 0;
     }
     if (e != NULL) {
-        *e = (Streamed){.next = s_streamed, .serial = serial, .token = token, .id = id, .pipe = pipe};
+        *e = (Streamed){.next = s_streamed, .serial = serial, .token = token, .id = id, .pipe = pipe,
+                        .record = record};
         s_streamed = e;
     }
     return id;

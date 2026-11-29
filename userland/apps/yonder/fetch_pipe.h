@@ -70,6 +70,18 @@ void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t
 const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe);
 // The page asks for more: the writer's next piece rings the window.
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe);
+// What the body has cost inside the pipe, for the page's record: the bytes
+// and pieces handed to the reader, the allocations the pipe made for the
+// body, the bytes it copied, and the pieces of 128 KiB or more (each
+// becomes a page's chunk the engine's allocator maps and unmaps).
+typedef struct {
+    uint64_t bytes;
+    uint32_t pieces;
+    uint32_t allocations;
+    uint64_t copied;
+    uint32_t big;
+} yonder_fetch_pipe_counts_t;
+void yonder_fetch_pipe_counts(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_counts_t *out);
 // Up to `max` unread bytes, oldest first, as one os64_malloc'd run in
 // `*out`, the caller's to free; 0 with `*out` NULL for none, or when
 // there was no memory to copy them, when they stay unread. A take clears

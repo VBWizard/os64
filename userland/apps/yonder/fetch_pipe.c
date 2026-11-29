@@ -32,7 +32,11 @@ struct yonder_fetch_pipe {
     yonder_fetched_t head;
     Piece *first, *last;
     size_t unread;
+    yonder_fetch_pipe_counts_t counts;
 };
+
+// A piece this long or longer becomes a chunk the engine's allocator maps.
+#define BIG_PIECE ((size_t)128 * 1024)
 
 yonder_fetch_pipe_t *yonder_fetch_pipe_new(void (*ring)(void *ctx), void *ctx)
 {
@@ -154,6 +158,8 @@ bool yonder_fetch_pipe_write(yonder_fetch_pipe_t *p, const void *bytes, size_t l
         p->first = piece;
     p->last = piece;
     p->unread += length;
+    p->counts.allocations++;
+    p->counts.copied += length;
     bool rings = p->asked && ring_locked(p);
     os64_lock_release(&p->lock);
     if (rings)
@@ -179,6 +185,13 @@ void yonder_fetch_pipe_look(yonder_fetch_pipe_t *p, yonder_fetch_pipe_state_t *o
     os64_lock_acquire(&p->lock);
     p->rung = false;
     *out = (yonder_fetch_pipe_state_t){.headed = p->headed, .unread = p->unread, .ended = p->ended, .ok = p->ok};
+    os64_lock_release(&p->lock);
+}
+
+void yonder_fetch_pipe_counts(yonder_fetch_pipe_t *p, yonder_fetch_pipe_counts_t *out)
+{
+    os64_lock_acquire(&p->lock);
+    *out = p->counts;
     os64_lock_release(&p->lock);
 }
 
@@ -231,6 +244,11 @@ size_t yonder_fetch_pipe_take(yonder_fetch_pipe_t *p, size_t max, uint8_t **out)
     }
     p->unread -= n;
     p->asked = false;
+    p->counts.bytes += n;
+    p->counts.pieces++;
+    p->counts.allocations++;
+    p->counts.copied += n;
+    p->counts.big += n >= BIG_PIECE;
     os64_lock_release(&p->lock);
     while (spent != NULL) {
         Piece *next = spent->next;
