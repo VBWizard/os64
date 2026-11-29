@@ -211,7 +211,7 @@ static void network(os64_monitor_io_t *m, io_buffer_t *b, const os64_monitor_io_
     int64_t rc;
     while ((rc = os64_readdir((int32_t)h, &entry)) == 1) {
         if ((entry.flags & OS64_DE_DIR) || os64_streq(entry.name, "ip") || os64_streq(entry.name, "dhcp") ||
-            os64_streq(entry.name, "tcp") || os64_streq(entry.name, "knet")) continue;
+            os64_streq(entry.name, "tcp") || os64_streq(entry.name, "knet") || os64_streq(entry.name, "wifi")) continue;
         if (!interface_name(entry.name)) { s->partial |= OS64_MONITOR_IO_INTERFACES_PARTIAL; continue; }
         bool duplicate = false;
         for (size_t i = 0; i < s->interface_count; i++)

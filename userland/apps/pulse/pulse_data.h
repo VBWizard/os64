@@ -5,6 +5,7 @@
 
 enum { PULSE_CPU, PULSE_RAM, PULSE_DISK, PULSE_NET, PULSE_METERS };
 enum { PULSE_BYTES, PULSE_KIB, PULSE_MIB, PULSE_BITS, PULSE_KBIT, PULSE_MBIT, PULSE_UNITS };
+enum { PULSE_MAX_INTERFACES = 32 };
 enum { PULSE_CLASSIC, PULSE_INSTRUMENTS, PULSE_VIEWS };
 enum { PULSE_DIAL_CPU, PULSE_DIAL_RAM, PULSE_DIAL_DISK,
        PULSE_DIAL_DOWN, PULSE_DIAL_UP, PULSE_DIAL_COUNT };
@@ -50,6 +51,7 @@ typedef struct {
     char history_interface[64];
     os64_monitor_t *system;
     os64_monitor_io_t *network;
+    const os64_monitor_io_snapshot_t *last_network; // borrowed until the next sample
 } pulse_sampler_t;
 unsigned pulse_presentation(const pulse_config_t *);
 void pulse_config_defaults(pulse_config_t *);

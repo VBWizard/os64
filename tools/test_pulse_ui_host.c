@@ -123,7 +123,7 @@ static unsigned pulse_test_saves;
 static bool pulse_test_save_failure;
 int64_t os64_conf_write(const char *name,const os64_conf_pair_t *pairs,size_t count)
 {
-    CHECK(!strcmp(name,"pulse.conf"));CHECK(count==12);CHECK(!strcmp(pairs[9].key,"stay_on_top"));CHECK(!strcmp(pairs[8].key,"font_size"));CHECK(!strcmp(pairs[7].key,"refresh_ms"));
+    CHECK(!strcmp(name,"pulse.conf"));CHECK(count==12);CHECK(!strcmp(pairs[6].key,"interface") && !strcmp(pairs[6].value,"ax2100"));CHECK(!strcmp(pairs[9].key,"stay_on_top"));CHECK(!strcmp(pairs[8].key,"font_size"));CHECK(!strcmp(pairs[7].key,"refresh_ms"));
     ++pulse_test_saves;return pulse_test_save_failure?-1:0;
 }
 static unsigned visible_count(const pulse_config_t *c)
@@ -136,7 +136,20 @@ static void pulse_test_settings(void)
     os64_ui_panel(&g.settings.root);os64_ui_panel(&g.settings.body);
     os64_ui_set_root(&g.settings.ui,&g.settings.root);os64_ui_add_child(&g.settings.root,&g.settings.body);
     os64_ui_label(&g.settings.status,g.settings.message);os64_ui_add_child(&g.settings.root,&g.settings.status);
+    os64_monitor_interface_t nics[]={
+        {.name="r81250",.status.available=true},{.name="ax2100",.status.available=true}
+    };
+    os64_monitor_io_snapshot_t snapshot={.interfaces=nics,.interface_count=2};
+    g.sampler.last_network=&snapshot;
+    os64_strcopy(g.config.interface,sizeof(g.config.interface),"absent0");
     build_settings_widgets();
+    CHECK(g.interface.count==4 && g.interface.selected==3);
+    CHECK(!strcmp(interface_label(0,NULL),"All interfaces"));
+    CHECK(!strcmp(interface_label(3,NULL),"absent0"));
+    os64_ui_dropdown_set(&g.settings.ui,&g.interface,g.interface.count,2);
+    strcpy(nics[1].name,"replacement");
+    g.sampler.last_network=NULL;
+    CHECK(!strcmp(interface_label(2,NULL),"ax2100"));
     CHECK(settings_arrange(&g.settings,(os64_gui_rect_t){16,16,728,416},32,false));
     CHECK(g.units.selected==PULSE_MIB && g.show[0].checked);
     os64_ui_textfield_set(&g.settings.ui,&g.refresh,"1");settings_apply(&g.settings,true);
@@ -157,7 +170,7 @@ static void pulse_test_settings(void)
     CHECK(g.config.font_size==24 && visible_count(&g.config)==4);
     pulse_test_font_missing=false;
     settings_apply(&g.settings,false);
-    CHECK(g.config.font_size==32);
+    CHECK(g.config.font_size==32 && !strcmp(g.config.interface,"ax2100"));
     CHECK(g.config.refresh_ms==500 && g.config.units==PULSE_MBIT && !pulse_test_saves);
     CHECK(visible_count(&g.config)==0 && !g.settings_button.hidden);
     for(unsigned i=0;i<PULSE_METERS;++i)CHECK(g.meters[i].hidden);
