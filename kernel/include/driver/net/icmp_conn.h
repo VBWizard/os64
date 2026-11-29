@@ -33,7 +33,7 @@
 #define ICMP_CONN_QUEUE_SLOTS  4
 
 #define ICMP_CONN_ERR_INTERRUPTED (-3L)
-#define ICMP_CONN_ERR_TIMEOUT     (-4L)   // read deadline expired; the reply is not coming
+#define ICMP_CONN_ERR_TIMEOUT     (-4L)   // read or datagram submission timed out
 #define ICMP_CONN_ERR_CLOSED      (-5L)   // the handle was closed under the wait (a sibling thread's close)
 
 typedef struct icmp_conn

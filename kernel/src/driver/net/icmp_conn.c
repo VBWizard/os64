@@ -19,7 +19,7 @@
 #include "smp_core.h"
 #include "signals.h"
 #include "scheduler.h"
-#include "time.h"            // wait() — the ARP-resolution retry nap in write
+#include "time.h"
 #include "driver/system/x86_64.h"   // rdtsc — the arrival stamp
 #include "driver/net/net_device.h"
 #include "driver/net/net_wire.h"
@@ -95,23 +95,9 @@ long icmp_conn_write(icmp_conn_t* c, const void* buf, size_t len)
 	uint16_t seq = c->next_sequence++;
 	spinlock_release_irqrestore(&c->lock, irqflags);
 
-	// icmp_send_echo carries OUR identifier and sequence; the payload is
-	// the caller's business (a timestamp, a pattern, whatever `ping`
-	// wants to recognize when it comes home).
-	//
-	// -2 = "next hop unresolved, ARP query just fired" — and unlike the
-	// RX-context responders, we are task context and may simply wait it
-	// out (the same loop udp_conn_write has had all along; this one shipped
-	// without it, and a long-running ping paid for the asymmetry ONCE PER
-	// MINUTE: the ARP cache's 60s lazy TTL expired the gateway entry, the
-	// next echo ate the first-packet drop, and write() failed for one
-	// beat. 500ms of retries is geological time for an ARP round trip.)
-	// EVERY attempt re-asks whether a sibling has hung up meanwhile, and
-	// counts itself in `sending` while the request is on its way out (the
-	// UDP writer's rule): the close waits that count out, so the check and
-	// the send are one interval as far as a close can tell, and no request
-	// leaves after the conversation is hung up — a success whose reply
-	// delivery would discard (Codex #101 rd8, rd9).
+	// ARP resolution and a full NIC queue are temporary. Retry this
+	// datagram from task context, rechecking close before each send. The
+	// sending count keeps close from releasing the endpoint during a send.
 	for (int tries = 0; tries < 50; tries++)
 	{
 		irqflags = spinlock_acquire_irqsave(&c->lock);
@@ -135,12 +121,10 @@ long icmp_conn_write(icmp_conn_t* c, const void* buf, size_t len)
 			c->requests_sent++;
 			return (long)len;
 		}
-		if (rc != -2)
+		if (rc != -2 && rc != NET_TX_BUSY)
 			return -1;
-		wait(10);
+		nap(10);
 	}
-	// Neighbor never answered ARP: nobody home at the next hop. TIMEOUT,
-	// not a generic -1 — the caller can tell silence from a bad argument.
 	return ICMP_CONN_ERR_TIMEOUT;
 }
 

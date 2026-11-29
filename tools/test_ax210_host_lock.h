@@ -28,4 +28,14 @@ static inline void spinlock_release_irqrestore(spinlock_t *lock, uint64_t flags)
     __sync_lock_release(lock);
 }
 
+static inline void spinlock_acquire(spinlock_t *lock)
+{
+    (void)spinlock_acquire_irqsave(lock);
+}
+
+static inline void spinlock_release(spinlock_t *lock)
+{
+    spinlock_release_irqrestore(lock, 0);
+}
+
 #endif

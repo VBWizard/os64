@@ -1957,8 +1957,7 @@ static uint64_t syscall_write_pinned(task_t *task, const handle_t *h,
 			}
 			long n = icmp_conn_write((icmp_conn_t *)h->object, kbuf, length);
 			kfree(kbuf);
-			// Unreachable neighbor = TIMEOUT (nobody answered ARP in 500ms)
-			// — distinct from a malformed write, same word read() uses.
+			// The send timed out waiting for a neighbor or TX queue space.
 			if (n == ICMP_CONN_ERR_TIMEOUT)
 				return (uint64_t)(int64_t)OS64_NET_ERR_TIMEOUT;
 			return (n < 0) ? SYSCALL_RESULT_INVALID : (uint64_t)n;
@@ -1984,8 +1983,7 @@ static uint64_t syscall_write_pinned(task_t *task, const handle_t *h,
 
 			long n = udp_conn_write((udp_conn_t *)h->object, kbuf, length);
 			kfree(kbuf);
-			// Same mapping as the ICMP case: an unreachable neighbor is
-			// TIMEOUT, not a generic refusal.
+			// UDP reports the same send timeout as ICMP.
 			if (n == UDP_CONN_ERR_TIMEOUT)
 				return (uint64_t)(int64_t)OS64_NET_ERR_TIMEOUT;
 			return (n < 0) ? SYSCALL_RESULT_INVALID : (uint64_t)n;

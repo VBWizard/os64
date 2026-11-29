@@ -281,13 +281,16 @@ static net_operations_t s_wifi_ops = { .transmit = station_transmit };
 static net_device_t s_wifi_dev = { .name = "ax2100", .model = "Intel AX210", .mtu = 1500,
                                     .ops = &s_wifi_ops };
 
-#define AX210_LIVE_TX_DEPTH 16u
+#define AX210_LIVE_TX_DEPTH 64u
+#define AX210_LIVE_TX_WINDOW 16u
+_Static_assert(AX210_MGMT_TFD_COUNT % AX210_LIVE_TX_WINDOW == 0, "DMA windows divide the TX ring");
 static struct {
     uint16_t length;
     uint8_t bytes[NET_FRAME_MAX];
 } s_live_tx[AX210_LIVE_TX_DEPTH];
 
 static unsigned s_live_tx_front, s_live_tx_count;
+static uint64_t s_live_tx_full, s_live_tx_radio_errors;
 
 static struct {
     spinlock_t lock;
@@ -340,8 +343,11 @@ static struct {
     unsigned probe_sent, probe_acked;
     uint8_t probe_tx_status;
     bool probe_tx_pending, probe_offer, probe_offer_group;
-    uint64_t live_tx_deadline;
-    uint16_t live_tx_length;
+    unsigned live_tx_pending;
+    struct {
+        uint16_t length;
+        uint64_t deadline;
+    } live_tx[AX210_LIVE_TX_WINDOW];
     bool live_dhcp_started, live_lease_reported;
     unsigned eapol_rx_mpdus, eapol_keys, eapol_m1;
     uint16_t assoc_status, assoc_aid;
@@ -676,17 +682,22 @@ static int32_t station_transmit(net_device_t *dev, const void *data, uint16_t le
 {
     int32_t result = -1;
     uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
-    if (s_station.port_open && s_live_tx_count < AX210_LIVE_TX_DEPTH &&
+    if (s_station.port_open &&
         length >= ETH_HDR_LEN && length <= NET_FRAME_MAX &&
         memcmp((const uint8_t *)data + 6, dev->mac, 6) == 0) {
-        unsigned tail = (s_live_tx_front + s_live_tx_count) % AX210_LIVE_TX_DEPTH;
-        s_live_tx[tail].length = length;
-        memcpy(s_live_tx[tail].bytes, data, length);
-        ++s_live_tx_count;
-        result = 0;
-    } else {
-        __atomic_add_fetch(&dev->tx_errors, 1, __ATOMIC_RELAXED);
+        if (s_live_tx_count == AX210_LIVE_TX_DEPTH) {
+            __atomic_add_fetch(&s_live_tx_full, 1, __ATOMIC_RELAXED);
+            result = NET_TX_BUSY;
+        } else {
+            unsigned tail = (s_live_tx_front + s_live_tx_count) % AX210_LIVE_TX_DEPTH;
+            s_live_tx[tail].length = length;
+            memcpy(s_live_tx[tail].bytes, data, length);
+            ++s_live_tx_count;
+            result = 0;
+        }
     }
+    if (result != 0)
+        __atomic_add_fetch(&dev->tx_errors, 1, __ATOMIC_RELAXED);
     spinlock_release_irqrestore(&s_station.lock, flags);
     if (result == 0)
         doorbell_ring(&kNetDoorbell);
@@ -989,6 +1000,8 @@ static bool prepare_dma(void)
         control_size += AX210_MGMT_TFD_COUNT * sizeof(ax210_command_tfd_t) + PAGE_SIZE;
     if (s_wpa2_handshake)
         control_size += PAGE_SIZE;
+    if (s_wpa2_live)
+        control_size += (AX210_LIVE_TX_WINDOW - 1) * PAGE_SIZE;
     s_control_phys = allocate_memory_try(control_size);
     s_rx_phys = allocate_memory_try(AX210_RX_COUNT * PAGE_SIZE);
     s_image_phys = allocate_memory_try(image_bytes);
@@ -1912,7 +1925,7 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         }
         return true;
     }
-    if (s_wpa2_live && s_step == AX210_AUTHORIZED && link.live_tx_length &&
+    if (s_wpa2_live && s_step == AX210_AUTHORIZED && link.live_tx_pending &&
         (packet->group == AX210_LEGACY_GROUP || packet->group == AX210_LONG_GROUP) &&
         packet->opcode == AX210_TX_CMD) {
         const uint8_t *p = packet->payload.data;
@@ -1923,19 +1936,30 @@ static bool handle_auth_packet(const ax210_notification_t *packet)
         // The completion cursor follows the 16-bit hardware write pointer.
         uint32_t cursor;
         memcpy(&cursor, p + 44, sizeof(cursor));
-        if ((p[36] | (uint16_t)p[37] << 8) != link.mgmt_queue || cursor != (uint16_t)link.mgmt_next)
+        unsigned first = link.mgmt_next - link.live_tx_pending;
+        unsigned reclaimed = (uint16_t)(cursor - first);
+        if ((p[36] | (uint16_t)p[37] << 8) != link.mgmt_queue ||
+            cursor > UINT16_MAX || reclaimed == 0 || reclaimed > link.live_tx_pending)
             return true;
-        if (p[40] == 1 || p[40] == 2) {
+        // The status describes the first reclaimed frame. A cursor that
+        // advances farther also releases frames already acknowledged by the AP.
+        bool first_acked = p[40] == 1 || p[40] == 2;
+        if (!first_acked) {
+            __atomic_add_fetch(&s_live_tx_radio_errors, 1, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&s_wifi_dev.tx_errors, 1, __ATOMIC_RELAXED);
+            ++link.consecutive_tx_failures;
+        }
+        unsigned acked = reclaimed - !first_acked;
+        if (acked) {
             link.last_data_ack = micros_now();
             link.consecutive_tx_failures = 0;
-            ++s_wifi_dev.tx_frames;
-            s_wifi_dev.tx_bytes += link.live_tx_length;
-        } else {
-            __atomic_add_fetch(&s_wifi_dev.tx_errors, 1, __ATOMIC_RELAXED);
-            if (++link.consecutive_tx_failures >= 8)
-                begin_stop("failed", "AP stopped acknowledging station transmissions");
+            s_wifi_dev.tx_frames += acked;
+            for (unsigned i = reclaimed - acked; i < reclaimed; ++i)
+                s_wifi_dev.tx_bytes += link.live_tx[(first + i) % AX210_LIVE_TX_WINDOW].length;
         }
-        link.live_tx_length = 0;
+        link.live_tx_pending -= reclaimed;
+        if (link.consecutive_tx_failures >= 8)
+            begin_stop("failed", "AP stopped acknowledging station transmissions");
         return true;
     }
     if (s_wpa2_traffic && s_step == AX210_AUTHORIZED && link.probe_tx_pending &&
@@ -2902,7 +2926,8 @@ static void service_firmware(void)
         s_fault.hw = cause;
         s_fault.fh = fh;
         s_fault.tx_next = link.mgmt_next;
-        s_fault.tx_length = link.live_tx_length;
+        s_fault.tx_length = link.live_tx_pending ?
+            link.live_tx[(link.mgmt_next - link.live_tx_pending) % AX210_LIVE_TX_WINDOW].length : 0;
         s_fault.capture = s_step == AX210_AUTHORIZED && s_wpa2_live &&
                           cause != UINT32_MAX && fh != UINT32_MAX &&
                           (cause & AX210_INT_FW_ERROR) != 0;
@@ -3169,6 +3194,20 @@ static bool station_post_eapol(void)
     return true;
 }
 
+// Each posted descriptor pins a separate page until its completion cursor
+// passes. Handshake DMA has drained before the live window takes ownership.
+static void post_live_frame(const uint8_t destination[6], uint16_t ethertype,
+                            const uint8_t *payload, uint16_t length)
+{
+    unsigned slot = link.mgmt_next % AX210_LIVE_TX_WINDOW;
+    link.live_tx[slot].length = ETH_HDR_LEN + length;
+    link.live_tx[slot].deadline = micros_now() + 1000000;
+    ++link.live_tx_pending;
+    _Static_assert(56 + 8 + NET_FRAME_MAX <= PAGE_SIZE, "live TX command DMA page");
+    post_station_data(mgmt_bc_offset() + (1 + slot) * PAGE_SIZE, true,
+                      destination, ethertype, payload, length);
+}
+
 static void service_live_link(void)
 {
     if (!link.live_dhcp_started) {
@@ -3207,14 +3246,20 @@ static void service_live_link(void)
         join_failed("no beacons or protected frames from the associated AP");
         return;
     }
-    if (link.live_tx_length != 0) {
-        if (micros_now() >= link.live_tx_deadline)
-            begin_stop("failed", "timed out waiting for Wi-Fi TX completion");
+    unsigned oldest = (link.mgmt_next - link.live_tx_pending) % AX210_LIVE_TX_WINDOW;
+    if (link.live_tx_pending && micros_now() >= link.live_tx[oldest].deadline) {
+        begin_stop("failed", "timed out waiting for Wi-Fi TX completion");
         return;
     }
 
     uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
     if (s_station.port_open && s_station.tx.length) {
+        // Drain before changing keys or replying to a rekey. Hold new
+        // data in the mailbox while the station service owns this turn.
+        if (link.live_tx_pending) {
+            spinlock_release_irqrestore(&s_station.lock, flags);
+            return;
+        }
         if (s_station.install_group) {
             uint8_t id = s_station.keys.group_id;
             s_station.install_group = false;
@@ -3232,23 +3277,15 @@ static void service_live_link(void)
             return;
         }
         os64_wifi_reply_t *reply = &s_station.tx;
-        post_station_data(mgmt_bc_offset() + PAGE_SIZE, true, link.target->bssid,
-                          0x888e, reply->data, reply->length);
-        link.live_tx_length = ETH_HDR_LEN + reply->length;
-        link.live_tx_deadline = micros_now() + 1000000;
+        post_live_frame(link.target->bssid, 0x888e, reply->data, reply->length);
         reply->length = 0;
         spinlock_release_irqrestore(&s_station.lock, flags);
         return;
     }
-    if (s_station.port_open && s_live_tx_count != 0) {
+    while (s_station.port_open && s_live_tx_count && link.live_tx_pending < AX210_LIVE_TX_WINDOW) {
         const uint8_t *frame = s_live_tx[s_live_tx_front].bytes;
         uint16_t length = s_live_tx[s_live_tx_front].length;
-        link.live_tx_length = length;
-        link.live_tx_deadline = micros_now() + 1000000;
-        size_t offset = mgmt_bc_offset() + PAGE_SIZE;
-        _Static_assert(56 + 8 + NET_FRAME_MAX <= PAGE_SIZE, "live TX command DMA page");
-        post_station_data(offset, true, frame, net_read16(frame + 12),
-                          frame + ETH_HDR_LEN, length - ETH_HDR_LEN);
+        post_live_frame(frame, net_read16(frame + 12), frame + ETH_HDR_LEN, length - ETH_HDR_LEN);
         s_live_tx_front = (s_live_tx_front + 1) % AX210_LIVE_TX_DEPTH;
         --s_live_tx_count;
     }
@@ -3613,6 +3650,12 @@ size_t ax210_copy_report(char *out, size_t capacity)
     memcpy(out, source, size);
     out[size] = 0;
     spinlock_release_irqrestore(&s_report_lock, flags);
+    if (s_wpa2_live && size < capacity - 1) {
+        snprintf(out + size, capacity - size, "live_tx: mailbox_full=%lu radio_failed=%lu\n",
+                 (unsigned long)__atomic_load_n(&s_live_tx_full, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_live_tx_radio_errors, __ATOMIC_RELAXED));
+        size += strnlen(out + size, capacity - size - 1);
+    }
     return size;
 }
 

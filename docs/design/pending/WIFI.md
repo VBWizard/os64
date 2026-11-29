@@ -492,7 +492,12 @@ The first leased implementation uses `WIFI=dhcp` to select
 `ax2100` as the external uplink. The station service keeps the
 association owned after the key exchange. The driver copies plaintext
 Ethernet frames into a bounded transmit queue and gives the AX210
-protected 802.11 frames. It delivers replay-checked ARP and IPv4 from
+protected 802.11 frames. The live path buffers 64 frames and can post 16
+to firmware, each in its own DMA page until the completion cursor passes it.
+A pending key update drains the posted frames first. The live TX counters in
+`/sys/net/wifi` distinguish a full software queue from a failed radio status.
+UDP and echo writers can sleep and retry when that queue fills.
+The driver delivers replay-checked ARP and IPv4 from
 the authorized station to the Ethernet seam. DHCP starts in knet
 after the keys are ready and initially asks for broadcast replies.
 Retries allow a unicast Offer or ACK. The Wi-Fi client validates the

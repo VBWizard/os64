@@ -46,6 +46,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
+static bool tx_burst;
 static bool indoor_denied, country_refresh, passive_client, no_20mhz, late_country;
 static unsigned high_profile_index = 42;
 static uint8_t high_channel = 149;
@@ -767,6 +768,58 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
         assert(live_device->tx_frames == initial_tx + 3 + i);
     }
     assert(live_device->tx_frames == initial_tx + 262);
+    if (tx_burst) {
+        const ax210_command_tfd_t *ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
+        // Submit bursts across both descriptor and hardware cursor wraps.
+        for (unsigned batch = 0; batch < 1024; ++batch) {
+            for (unsigned i = 0; i < 64; ++i) {
+                frame[14] = (uint8_t)(index + i);
+                assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == 0);
+                ++station_wakes;
+            }
+            assert(live_device->ops->transmit(live_device, frame, sizeof(frame)) == NET_TX_BUSY);
+            advance(1);
+            for (unsigned group = 0; group < 4; ++group) {
+                assert(registers[0x460 / 4] == (0x10000u | (uint16_t)(index + 16)));
+                for (unsigned slot = 0; slot < 16; ++slot) {
+                    const ax210_command_tfd_t *entry = &ring[(index + slot) % 256];
+                    const uint8_t *body = (void *)(uintptr_t)(entry->address3 + kHHDMOffset);
+                    assert(body[8] == (uint8_t)(index + slot));
+                }
+                // An old cursor cannot release freshly posted DMA slots.
+                if (batch == 0 && group == 0) {
+                    inject_eapol_tx_completion(dma, index);
+                    ++station_wakes;
+                    assert(live_device->tx_frames == initial_tx + 262);
+                }
+                // Completions can arrive together before one worker wake.
+                for (unsigned slot = 0; slot < 16; ++slot) {
+                    uint8_t *reply = post_packet(dma, 0, 0x1c, 1, index & 255, 48);
+                    reply[0] = reply[36] = reply[40] = 1;
+                    put32(reply + 44, (uint16_t)++index);
+                    ++station_wakes;
+                }
+                advance(10);
+            }
+        }
+        assert(live_device->tx_frames == initial_tx + 262 + 65536);
+        assert(strstr(ax210_probe_report(), "mailbox_full=1024 radio_failed=0"));
+        uint64_t bytes_before = live_device->tx_bytes;
+        for (unsigned i = 0; i < 4; ++i) {
+            assert(live_device->ops->transmit(live_device, frame, sizeof(frame) - i) == 0);
+            ++station_wakes;
+        }
+        advance(1);
+        uint8_t *completion = post_packet(dma, 0, 0x1c, 1, index & 255, 48);
+        completion[0] = completion[36] = 1;
+        completion[40] = 0x83; // First frame failed, following three already ACKed.
+        index += 4;
+        put32(completion + 44, (uint16_t)index);
+        ++station_wakes;
+        advance(1);
+        assert(live_device->tx_bytes == bytes_before + 59 + 58 + 57);
+        assert(strstr(ax210_probe_report(), "mailbox_full=1024 radio_failed=1"));
+    }
     if (lifecycle && radio_session == 1) {
         rotate_group(dma, &index, command, sta, bssid);
         // The AP remains present without user traffic, then sends a departure.
@@ -1961,6 +2014,7 @@ int main(int argc, char **argv)
                     strcmp(argv[1], "wifi-dhcp-passive-client-outdoor") == 0;
     country_refresh = strcmp(argv[1], "wifi-dhcp-5g-refresh") == 0;
     passive_client = strncmp(argv[1], "wifi-dhcp-passive-client", 24) == 0;
+    tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;
     late_country = strcmp(argv[1], "wifi-dhcp-passive-client-late-country") == 0;
     if (passive_client) {

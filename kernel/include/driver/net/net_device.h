@@ -38,6 +38,9 @@
 // WiFi part); bump it the day a real machine presents more.
 #define NET_MAX_DEVICES 4
 
+// The frame was not accepted. A task may retry after the TX queue drains.
+#define NET_TX_BUSY (-64)
+
 struct net_device;   // forward — ops receive the device they belong to
 
 // The driver side of the seam: what a NIC must be able to DO.
