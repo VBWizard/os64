@@ -37,6 +37,9 @@
 // 10  A SEEK TO 0 with the sound buffered from 0: the sound plays from 0.
 // 11  SOUND ALONE TAKEN while the picture waits to reopen: GOT_FULL, no spin.
 // 12  AN APPEND AFTER THE END, then a seek back: it plays again.
+// 13  A SWITCH APPENDED OVER WHAT THE PICTURE CURSOR HAS READ: the pictures
+//     already read still show, the new group joins in step, one picture
+//     missing at most.
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
