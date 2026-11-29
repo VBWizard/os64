@@ -2595,7 +2595,7 @@ typedef enum
 	SYS_HANDLE_SNAPSHOT = 0,   // the ordinary case: text generated at open
 	SYS_HANDLE_MOUSE_WRITE,
 	SYS_HANDLE_MEDIAKEYS_WRITE,   // /sys/mediakeys opened "w" — each line is a press
-	SYS_HANDLE_WIFI_WRITE,        // /sys/net/wifi rate experiment commands
+	SYS_HANDLE_WIFI_WRITE,        // /sys/net/wifi diagnostic commands
 	SYS_HANDLE_GUI_WRITE,         // /sys/gui opened "w" — each line sets the frame clock's dial
 	SYS_HANDLE_APPEARANCE_WRITE,
 	SYS_HANDLE_DECORATIONS_WRITE,
@@ -3036,7 +3036,7 @@ static int sys_write(vfs_file_t *vfs_file, const void *buffer, size_t size)
 		return sys_line_write(h, buffer, size, media_keys_command);
 
 	if (h->kind == SYS_HANDLE_WIFI_WRITE)
-		return sys_line_write(h, buffer, size, ax210_rate_command);
+		return sys_line_write(h, buffer, size, ax210_control_command);
 
 	if (h->kind == SYS_HANDLE_GUI_WRITE)
 		return sys_line_write(h, buffer, size, gui_frame_clock_command);

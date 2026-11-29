@@ -254,7 +254,7 @@ typedef enum {
 char kWifiMode[AX210_MODE_SIZE];
 char kWifiSSID[AX210_SSID_MAX + 2];
 char kWifiCountry[4];
-bool kWifiIndoor;
+bool kWifiIndoor, kWifiPhyTest;
 static ax210_fw_image_t s_firmware;
 static const pci_device_t *s_board;
 static volatile uint32_t *s_mmio;
@@ -269,6 +269,10 @@ static bool s_shutdown, s_recover_link;
 static unsigned s_reconnect_delay;
 static unsigned s_high_join_failures;
 static uint8_t s_legacy_retry_bssid[6];
+
+typedef enum { PHY_AUTO, PHY_LEGACY, PHY_WMM, PHY_HT20 } ax210_phy_limit_t;
+static ax210_phy_limit_t s_requested_phy;
+static const char *const phy_names[] = {"auto", "legacy", "wmm", "ht20"};
 
 static uint64_t s_control_phys, s_rx_phys, s_image_phys, s_pnvm_phys;
 static ax210_boot_dma_t *s_dma;
@@ -358,6 +362,7 @@ static struct {
     bool assoc_posted, assoc_tx_seen, assoc_seen, assoc_beacon_seen;
     bool assoc_peer_ack, assoc_mac_ack;
     bool tlc_ready;
+    ax210_phy_limit_t offer_limit;
     bool rx_recycling, rx_next_fragment;
     uint64_t rx_prepared, rx_published, rx_completed;
     uint64_t rx_owned[AX210_RX_COUNT / 64];
@@ -529,6 +534,7 @@ static uint64_t s_ht_success, s_vht_success;
 // Fragmented DMA buffers are counted separately before the peer is known.
 static uint64_t s_ccmp_rx[AX210_CCMP_OK + 1], s_rx_retry, s_rx_key_drop;
 static uint64_t s_rx_equal_pn, s_rx_older_pn, s_rx_fragment_buffers;
+static uint64_t s_rx_crc_errors, s_rx_overrun_errors;
 
 static inline uint64_t ordered_tsc(void)
 {
@@ -1032,7 +1038,8 @@ static void finish(const char *phase, const char *reason)
             s_station.outcome = OS64_WIFI_KEYS_VERIFIED;
         else if (strcmp(phase, "station-wpa2-exchanged") == 0)
             s_station.outcome = OS64_WIFI_EXCHANGED;
-        else if ((s_recover_link || link.retry_join) && strcmp(phase, "failed") == 0 &&
+        else if ((s_recover_link || link.retry_join) &&
+                 (strcmp(phase, "failed") == 0 || strcmp(phase, "reassociating") == 0) &&
                  s_station.owner && !__atomic_load_n(&s_shutdown, __ATOMIC_ACQUIRE) &&
                  s_dma == NULL)
             enter_step(AX210_RECONNECT_DELAY, (uint64_t)s_reconnect_delay * 1000000);
@@ -1754,7 +1761,7 @@ static void prepare_station_phy(void)
 
 static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
 {
-    if (!s_wpa2_live || memcmp(link.target->bssid, s_legacy_retry_bssid, 6) == 0 ||
+    if (!s_wpa2_live || link.offer_limit == PHY_LEGACY || memcmp(link.target->bssid, s_legacy_retry_bssid, 6) == 0 ||
         (link.phy_channel > 14 && (link.mcc.geo_info & 1u)))
         return (ax210_station_phy_t){0};
     uint32_t allowed = link.mcc.mcc == link.country ? station_tx_channels() : 0;
@@ -1764,7 +1771,9 @@ static ax210_station_phy_t station_profile(const ax210_ap_phy_t *ap)
                       allowed & link.nvm.wide_5g.mhz40 & link.mcc.wide_5g.mhz40 : 0;
     uint32_t wide80 = (link.mcc.capabilities & (1u << 4)) ?
                       allowed & link.nvm.wide_5g.mhz80 & link.mcc.wide_5g.mhz80 : 0;
-    return ax210_select_phy(ap, link.phy_channel, link.nvm.sku_flags, wide40, wide80);
+    // Apply the same ceiling to the offer, the association reply and later beacons.
+    unsigned sku = link.offer_limit == PHY_WMM ? 0 : link.nvm.sku_flags;
+    return ax210_select_phy(ap, link.phy_channel, sku, link.offer_limit == PHY_HT20 ? 0 : wide40, wide80);
 }
 
 // Association can narrow the offer. A different beacon or response cannot
@@ -2141,6 +2150,7 @@ static void post_station_frame(bool associate)
     const uint8_t auth[] = { 0, 0, 1, 0, 0, 0 };
     size_t body_bytes = sizeof(auth);
     if (associate) {
+        link.offer_limit = __atomic_load_n(&s_requested_phy, __ATOMIC_ACQUIRE);
         link.phy = station_profile(&link.target->phy);
         body_bytes = ax210_encode_assoc_body(link.target, link.phy, cmd->body);
     } else
@@ -3017,6 +3027,15 @@ static void handle_packet(const ax210_notification_t *packet)
     if (s_wpa2_rx && (s_step == AX210_AUTHORIZED || link.rekeying) && !packet->failed &&
         packet->group == AX210_LEGACY_GROUP && packet->opcode == AX210_NOTIF_RX_MPDU &&
         (packet->queue & AX210_RX_UNSOLICITED) != 0) {
+        // Count firmware-reported errors before decode_mpdu discards the frame.
+        // With a failed CRC even the addresses can be corrupt, so these are radio-wide.
+        if (s_wpa2_live && (kDebugLevel & DEBUG_NET) && packet->payload.length >= 14) {
+            unsigned status = packet->payload.data[12];
+            if (!(status & 1u))
+                __atomic_add_fetch(&s_rx_crc_errors, 1, __ATOMIC_RELAXED);
+            if (!(status & 2u))
+                __atomic_add_fetch(&s_rx_overrun_errors, 1, __ATOMIC_RELAXED);
+        }
         if (s_wpa2_live && ax210_decode_departure(packet->payload, link.target, link.mac, &link.link_departure_reason)) {
             const char *kind = packet->payload.data[64] == 0xc0 ? "deauthentication" : "disassociation";
             printd(DEBUG_BOOT, "ax210: %s reason=%u last_data_ack_us=%lu now_us=%lu runtime_eapol=%u\n",
@@ -3773,6 +3792,10 @@ static void post_live_frame(bool mgmt, const uint8_t destination[6], uint16_t et
 
 static void service_live_link(void)
 {
+    if (kWifiPhyTest && link.offer_limit != __atomic_load_n(&s_requested_phy, __ATOMIC_ACQUIRE)) {
+        begin_stop("reassociating", "changing the diagnostic association profile");
+        return;
+    }
     if (!link.live_dhcp_started) {
         uint64_t flags = spinlock_acquire_irqsave(&s_station.lock);
         bool open = s_station.port_open;
@@ -4229,10 +4252,20 @@ void ax210_probe(void)
            s_firmware.api, s_firmware.build, s_firmware.revision);
 }
 
-long ax210_rate_command(const char *line, size_t length)
+long ax210_control_command(const char *line, size_t length)
 {
     if (!s_wpa2_live)
         return -1;
+    if (kWifiPhyTest && (kDebugLevel & DEBUG_NET) && length > 4 && memcmp(line, "phy ", 4) == 0) {
+        for (unsigned i = 0; i < sizeof(phy_names) / sizeof(phy_names[0]); ++i) {
+            if (length == 4 + strlen(phy_names[i]) && memcmp(line + 4, phy_names[i], length - 4) == 0) {
+                if (__atomic_exchange_n(&s_requested_phy, (ax210_phy_limit_t)i, __ATOMIC_ACQ_REL) != i)
+                    doorbell_ring(&kNetDoorbell);
+                return 0;
+            }
+        }
+        return -1;
+    }
     ax210_rate_policy_t policy;
     if (length == 9 && memcmp(line, "rate auto", 9) == 0)
         policy = AX210_RATE_AUTO;
@@ -4283,10 +4316,15 @@ size_t ax210_copy_report(char *out, size_t capacity)
         size += strnlen(out + size, capacity - size - 1);
     }
     if (s_wpa2_live && (kDebugLevel & DEBUG_NET) && size < capacity - 1) {
+        if (kWifiPhyTest) {
+            snprintf(out + size, capacity - size, "phy_test: requested=%s\n",
+                     phy_names[__atomic_load_n(&s_requested_phy, __ATOMIC_ACQUIRE)]);
+            size += strnlen(out + size, capacity - size - 1);
+        }
         snprintf(out + size, capacity - size,
                  "rx_unicast: decoded=%lu decrypt_drop=%lu fw_amsdu_drop=%lu air_amsdu_drop=%lu "
                  "header_drop=%lu llc_drop=%lu key_drop=%lu pn_equal=%lu pn_older=%lu retry_bit=%lu\n"
-                 "rx_dma_fragment_buffers: %lu\n",
+                 "rx_dma_fragment_buffers: %lu\nrx_mpdu_errors: bad_crc=%lu overrun=%lu\n",
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_OK], __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_DECRYPT], __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_ccmp_rx[AX210_CCMP_FW_AMSDU], __ATOMIC_RELAXED),
@@ -4297,7 +4335,9 @@ size_t ax210_copy_report(char *out, size_t capacity)
                  (unsigned long)__atomic_load_n(&s_rx_equal_pn, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_older_pn, __ATOMIC_RELAXED),
                  (unsigned long)__atomic_load_n(&s_rx_retry, __ATOMIC_RELAXED),
-                 (unsigned long)__atomic_load_n(&s_rx_fragment_buffers, __ATOMIC_RELAXED));
+                 (unsigned long)__atomic_load_n(&s_rx_fragment_buffers, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_crc_errors, __ATOMIC_RELAXED),
+                 (unsigned long)__atomic_load_n(&s_rx_overrun_errors, __ATOMIC_RELAXED));
         size += strnlen(out + size, capacity - size - 1);
         snprintf(out + size, capacity - size, "tx_feedback: reports=%lu no_ack_attempts=%lu last_rate_flags=0x%08x\ntsc_hz=%lu\n",
                  (unsigned long)__atomic_load_n(&s_feedback_reports, __ATOMIC_RELAXED),

@@ -488,6 +488,19 @@ contributes one rate sample even when its cursor releases multiple frames.
 Descriptors released through a Block Ack are counted separately.
 [AX210 rate table v4](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/rs.h#L159-L188) · [Gen3 transmit flags](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/tx.h#L69-L87)
 
+For hardware comparisons, boot with `WIFIPHYTEST DEBUG_NET` and write
+`phy legacy`, `phy wmm`, `phy ht20` or `phy auto` to `/sys/net/wifi`.
+A changed ceiling starts a fresh association on a live station and closes
+its Wi-Fi sockets. Use wired management for the test. Legacy omits QoS and
+HT, WMM adds QoS, HT20 adds single-stream HT, and auto uses the negotiated
+profile. Record the generation, selected BSSID and `station_data` after
+each lease. Compare the boot-wide counters by subtraction across each
+transfer. `rx_unicast` covers protected data from the peer that passed the
+initial descriptor checks. Its decoded count precedes the key and packet
+number checks. The retry bit counts marked frames delivered by firmware.
+The CRC and overrun counters cover all reported receive frames during the
+authorized session, including traffic whose addresses cannot be trusted.
+
 The selected AP’s scan snapshot in `/sys/net/wifi` lists WMM parameter availability,
 HT and VHT capability presence and the channel width reported by its
 beacon operation elements. With `DEBUG_NET`, the snapshot also gives center

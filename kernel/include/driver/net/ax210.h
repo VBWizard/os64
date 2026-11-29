@@ -11,14 +11,14 @@
 extern char kWifiMode[AX210_MODE_SIZE];
 extern char kWifiSSID[AX210_SSID_MAX + 2];
 extern char kWifiCountry[4];
-extern bool kWifiIndoor;
+extern bool kWifiIndoor, kWifiPhyTest;
 
 // Validate the image and map the boot-time PCI function.
 void ax210_probe(void);
 // Advance the probe in knet without waiting for hardware.
 void ax210_service(void);
 void ax210_isr(void);
-long ax210_rate_command(const char *line, size_t length);
+long ax210_control_command(const char *line, size_t length);
 size_t ax210_copy_report(char *out, size_t capacity);
 void ax210_shutdown_begin(void);
 bool ax210_shutdown_waiting(void);
