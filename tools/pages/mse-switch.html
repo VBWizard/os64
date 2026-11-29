@@ -9,7 +9,9 @@
   SourceBuffer of its own throughout. Needs yonder's `mse = on`.
 
   What to look for: at four seconds the picture sharpens with no stall,
-  `resize` says 854x480 then 1280x720, and the sound runs on unbroken. PASS
+  `resize` says 854x480 then 1280x720, and the sound runs on unbroken; the
+  log prints buffered and the picture counts each second, so a skip at the
+  switch shows as a second whose count barely rises. PASS
   once `ended` fires having seen 854x480 and then 1280x720.
 -->
 <style>
@@ -26,6 +28,7 @@
   const sizes = [];
   v.addEventListener('resize', () => sizes.push(v.videoWidth + 'x' + v.videoHeight));
   MSE.watch(v, 40);
+  MSE.quality(v);
   (async () => {
     const [low, high, sound] = await Promise.all([MSE.clip('sync-fed-480p'), MSE.clip('sync-fed-720p'),
                                                   MSE.clip('sync-fed-a48')]);

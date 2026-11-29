@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A quality switch near the picture</title>
+<!--
+  Media Source Extensions (MSE_DOM.md): every fragment of the 480p clip,
+  played to 3 s; only then the 720p clip's initialization segment and its
+  fragments 2 to 4 (4 s to the end) appended over the 480p already there,
+  as a player switches up while the decoder has already read past the
+  picture shown. The replaced data lies within what the decoder has read
+  ahead, so the switch must not blank the picture or stall the clock. The
+  sound is one SourceBuffer of its own throughout. Needs yonder's
+  `mse = on`.
+
+  What to look for: at four seconds the picture sharpens with no hold and
+  no gap, the sound runs on, and the log's picture count keeps rising at
+  the same pace each second. PASS once `ended` fires with no `waiting`
+  after the switch began, `resize` having said 854x480 then 1280x720, and
+  the pictures shown from 4 to 6 s at least three fifths of those from 1
+  to 3 s.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  video { background: #888; display: block; }
+  #log { font: 13px monospace; background: #f4f4f4; padding: 8px; white-space: pre-wrap; }
+</style>
+<h1>A quality switch near the picture</h1>
+<video id="v" controls autoplay muted width="640" height="360"></video>
+<pre id="log"></pre>
+<script src="mse-common.js"></script>
+<script>
+  const v = document.getElementById('v');
+  const sizes = [];
+  let switching = false, waited = 0;
+  // Pictures shown (counted less dropped) as the clock first passes each
+  // second named.
+  const at = {};
+  v.addEventListener('resize', () => sizes.push(v.videoWidth + 'x' + v.videoHeight));
+  v.addEventListener('waiting', () => { if (switching) waited++; });
+  MSE.watch(v, 40);
+  MSE.quality(v);
+  setInterval(() => {
+    const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+    if (q == null) return;
+    for (const s of [1, 3, 4, 6])
+      if (at[s] === undefined && v.currentTime >= s) at[s] = q.totalVideoFrames - q.droppedVideoFrames;
+  }, 50);
+  (async () => {
+    const [low, high, sound] = await Promise.all([MSE.clip('sync-fed-480p'), MSE.clip('sync-fed-720p'),
+                                                  MSE.clip('sync-fed-a48')]);
+    const {ms, buffers: [vb, ab]} = await MSE.open(v, [MSE.VIDEO_480, MSE.AUDIO]);
+    await MSE.append(ab, MSE.init(sound));
+    for (let i = 0; i < sound.index.fragments.length; i++) await MSE.append(ab, MSE.fragment(sound, i));
+    await MSE.append(vb, MSE.init(low));
+    for (let i = 0; i < low.index.fragments.length; i++) await MSE.append(vb, MSE.fragment(low, i));
+    MSE.note('all of 480p: buffered ' + MSE.ranges(v.buffered));
+    await new Promise(r => {
+      const look = () => v.currentTime >= 3 ? r() : setTimeout(look, 20);
+      look();
+    });
+    switching = true;
+    MSE.note('the switch at t ' + v.currentTime.toFixed(2));
+    await MSE.append(vb, MSE.init(high));
+    for (let i = 2; i < high.index.fragments.length; i++) await MSE.append(vb, MSE.fragment(high, i));
+    MSE.note('720p over 480p from 4 s: buffered ' + MSE.ranges(v.buffered) + ', t ' + v.currentTime.toFixed(2));
+    ms.endOfStream();
+    v.addEventListener('ended', () => {
+      const first = sizes.indexOf('854x480'), then = sizes.lastIndexOf('1280x720');
+      const before = at[3] - at[1], across = at[6] - at[4];
+      const kept = before > 0 && across * 5 >= before * 3;
+      MSE.verdict(first >= 0 && then > first && waited === 0 && kept && !v.error,
+                  'ended at ' + v.currentTime.toFixed(2) + ', sizes seen ' + sizes.join(' then ') + ', waiting ' +
+                  waited + ' after the switch, pictures 1-3 s ' + before + ', 4-6 s ' + across);
+    });
+    v.addEventListener('error', () => MSE.verdict(false, 'the element failed, code ' + v.error.code));
+  })().catch(e => MSE.verdict(false, e.message));
+</script>
