@@ -145,7 +145,8 @@ typedef struct {
                             // following, what it holds at while ahead by more than the bound
     int64_t hold_until;     // STARTING: wall when the hold ends
     bool took;              // STARTING: the device has taken this start's sound (hold_until moved for it)
-    int64_t hold_us;        // the bound a start's hold is given (os64_media_clock_hold)
+    int64_t hold_us;        // the bound the next start's hold is given (os64_media_clock_hold)
+    int64_t start_bound_us; // STARTING: the bound this start was given, which a take extends by
     int64_t still_us;       // the last report's trust
     int64_t still_next;     // the trust the next report takes (os64_media_clock_still)
     int64_t heard;          // FOLLOWING: the reported frame (units) ...

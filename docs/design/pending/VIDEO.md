@@ -443,8 +443,9 @@ job, not a fault. Below that density it does not fire.
 **The hold's bound is the player's** (`os64_media_clock_hold`): the
 larger of a sink's start latency (two seconds) and the sink's delay plus
 150 ms. It runs from the start and again from the moment the device first
-takes the start's sound (`os64_media_clock_device_took`, from the
-output's write), so it measures the sink and not the player. The first
+takes the start's sound (`os64_media_clock_device_took`, once a write
+to the device has accepted it), so it measures the sink and not the
+player. The first
 bound was a quarter second, and on the P5 the headphones were first heard
 about a second after a start (restarting their stream). The picture ran
 on unheard for 0.7 s and was then held back as long while the sound

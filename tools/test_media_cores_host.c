@@ -286,6 +286,16 @@ static void clock_cases(void)
     CHECK(os64_media_clock_read(&c, 9999 * MS) == 0 && os64_media_clock_read(&c, 10 * SEC + 1 * MS) == 48,
           "each start's first take counts: the next start's runs its bound from it");
 
+    // A take extends by the bound THIS start was given, not one set since
+    // for the next start (a start already holding keeps its own).
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
+    os64_media_clock_hold(&c, 300 * MS);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_hold(&c, 2 * SEC);
+    os64_media_clock_device_took(&c, 0, 100 * MS);
+    CHECK(os64_media_clock_read(&c, 399 * MS) == 0 && os64_media_clock_read(&c, 500 * MS) == 4800,
+          "a take extends by this start's bound (to 400 ms), not the next start's");
+
     // No ear, no hold: the monotonic source runs at once.
     os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
     os64_media_clock_play(&c, 0);

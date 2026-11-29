@@ -144,6 +144,7 @@ static void start(os64_media_clock_t *c, int64_t value, int64_t now)
     if (c->source == OS64_MEDIA_CLOCK_HEARD) {
         c->mode = MODE_STARTING;
         c->hold_until = now + c->hold_us;
+        c->start_bound_us = c->hold_us;
         c->took = false;
     } else {
         c->mode = MODE_RUNNING;
@@ -171,8 +172,8 @@ void os64_media_clock_device_took(os64_media_clock_t *c, uint32_t generation, in
         return;
     c->took = true;
     wall = at_or_after(c, wall);
-    if (wall < c->hold_until && wall + c->hold_us > c->hold_until)
-        c->hold_until = wall + c->hold_us;
+    if (wall < c->hold_until && wall + c->start_bound_us > c->hold_until)
+        c->hold_until = wall + c->start_bound_us;
 }
 
 void os64_media_clock_still(os64_media_clock_t *c, int64_t us)
