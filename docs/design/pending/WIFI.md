@@ -504,7 +504,9 @@ AP peer. 2.4 GHz stays at 20 MHz. The associated MAC uses
 the AP's EDCA parameters. TID zero has its own firmware queue, descriptor
 ring and completion cursor. Authentication, EAPOL and Block Ack responses
 use the management queue. Each protected QoS frame carries one MSDU.
-The driver disables TX A-MPDU and declines incoming ADDBA requests.
+The driver disables TX A-MPDU for all TIDs when it creates the AP peer.
+Association updates the peer's width without changing those TIDs. The
+station declines incoming ADDBA requests. [Intel station setup](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/sta.c)
 
 The `station_data` line reports the selected mode, width and queue IDs.
 A hotspot without usable WMM keeps the legacy path. A failed QoS setup

@@ -47,7 +47,7 @@ static bool wpa2_probe, wpa2_handshake, wpa2_keys, wpa2_rx, wpa2_traffic, wpa2_l
 static unsigned station_wakes;
 static unsigned radio_session = 1;
 static bool lifecycle, dual_band, high_absent, high_fallback, high_delayed;
-static bool wide_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
+static bool wide_join, ht40_join, retry_qos, setup_fault, tx_burst, radio_irq, radio_backstop;
 static unsigned rx_rearms;
 static void (*on_rx_delivery)(net_device_t *);
 static bool indoor_denied, country_refresh, passive_client, no_20mhz, late_country;
@@ -599,7 +599,7 @@ static void inject_tx_completion(ax210_boot_dma_t *dma, unsigned queue, unsigned
     status[36] = queue;
     status[40] = 1;
     if (queue == 2)
-        put32(status + 4, 0x5307);
+        put32(status + 4, ht40_join ? 0x4a07 : 0x5307);
     put32(status + 44, (uint16_t)next);
     advance(10000);
 }
@@ -680,7 +680,7 @@ static void post_dhcp_reply(ax210_boot_dma_t *dma, const uint8_t sta[6], const u
     p[1] = bytes >> 8;
     p[3] = qos ? 0x20 : 0;
     if (qos)
-        put32(p + 36, 0x1307); // VHT80 NSS1 MCS7.
+        put32(p + 36, ht40_join ? 0x0a07 : 0x1307); // HT40 or VHT80, NSS1 MCS7.
     p[12] = 0x43;
     p[13] = 0x0a;
     p[42] = station_channel;
@@ -984,8 +984,9 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     assert(ax210_rate_command("rate 540", 8) < 0);
     const ax210_command_tfd_t *data_ring = (const void *)((const uint8_t *)dma + sizeof(*dma) + PAGE_SIZE);
     if (wide_join) {
-        assert(strstr(profile_report, "last_unicast_rx_rate_flags=0x00001307"));
-        assert(strstr(profile_report, "station_data: mode=VHT width_mhz=80 qos_queue=2 management_queue=1"));
+        assert(strstr(profile_report, ht40_join ? "last_unicast_rx_rate_flags=0x00000a07" : "last_unicast_rx_rate_flags=0x00001307"));
+        assert(strstr(profile_report, ht40_join ? "station_data: mode=HT width_mhz=40 qos_queue=2 management_queue=1" :
+                                                 "station_data: mode=VHT width_mhz=80 qos_queue=2 management_queue=1"));
         data_ring = (const void *)((const uint8_t *)data_ring + 256 * 256 + 17 * PAGE_SIZE);
     } else
         assert(strstr(profile_report, "station_data: mode=legacy width_mhz=20 qos_queue=0"));
@@ -1027,7 +1028,7 @@ static void run_live_dhcp(ax210_boot_dma_t *dma, const uint8_t sta[6], const uin
     assert(live_device->tx_frames == initial_tx + 262);
     const char *rate_report = ax210_probe_report();
     if (wide_join)
-        assert(strstr(rate_report, "ht_tx_success: 0 vht_tx_success: 262"));
+        assert(strstr(rate_report, ht40_join ? "ht_tx_success: 262 vht_tx_success: 0" : "ht_tx_success: 0 vht_tx_success: 262"));
     const char *rate_after = strstr(rate_report, "requested=auto posted_54=");
     unsigned long fast_after;
     assert(rate_after && sscanf(rate_after, "requested=auto posted_54=%lu", &fast_after) == 1);
@@ -1557,7 +1558,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     if (!assoc_queue)
         return;
 
-    uint8_t peer[48] = {0};
+    uint8_t peer[48] = { [2] = 0xff, [3] = 0xff }; // All aggregation TIDs disabled at ADD.
     memcpy(peer + 8, "\x02\x00\x00\x00\x00\xee", 6);
     peer[13] = ap_suffix;
     put32(peer + 24, 0x3c000000u);
@@ -1822,11 +1823,13 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
     tx[44] = auth_slots + 1;
     advance(10000);
     assert(!ax210_shutdown_waiting());
-    unsigned response_bytes = 30 + (wide_join || retry_qos ? sizeof(wide_ies) : 0);
+    size_t reply_ies = 0;
+    if (wide_join || retry_qos)
+        reply_ies = ht40_join ? 26 + 28 + 24 : sizeof(wide_ies); // WMM and both HT IEs precede the VHT pair.
+    unsigned response_bytes = 30 + reply_ies;
     reply = post_packet(dma, 0, 0xc1, 0xc0, 0, 64 + response_bytes);
     reply[0] = response_bytes;
-    if (wide_join || retry_qos)
-        memcpy(reply + 64 + 30, wide_ies, sizeof(wide_ies));
+    memcpy(reply + 64 + 30, wide_ies, reply_ies);
     reply[12] = 3;
     reply[42] = station_channel;
     frame = reply + 64;
@@ -1849,7 +1852,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
 
     uint8_t update_index = auth_index + 1;
     if (wide_join) {
-        const uint32_t wide_phy[] = {0, 2, 44, 0x40200, 0, 0, 0, 0};
+        const uint32_t wide_phy[] = {0, 2, 44, ht40_join ? 0x100 : 0x40200, 0, 0, 0, 0};
         check_command(dma, update_index, 1, 8, wide_phy, sizeof(wide_phy));
         post_packet(dma, 0, 8, 0, update_index++, 0);
         ++station_wakes;
@@ -1858,9 +1861,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         post_packet(dma, 5, 8, 0, update_index++, 0);
         ++station_wakes;
         advance(1);
-        peer[2] = peer[3] = 0xff;
-        peer[17] = 2;
-        put32(peer + 20, 2u << 26);
+        put32(peer + 20, (ht40_join ? 1u : 2u) << 26);
     }
     memset(peer + 8, 0, 6);
     peer[0] = 1;
@@ -1924,7 +1925,7 @@ static void run_passive_scan(ax210_boot_dma_t *dma, const char *scenario)
         uint8_t tlc[28] = { [6] = 1, [10] = station_channel > 14 ? 0x50 : 0x53,
                             [11] = station_channel > 14 ? 0x09 : 0x08 };
         if (wide_join) {
-            tlc[4] = tlc[5] = 2;
+            tlc[4] = tlc[5] = ht40_join ? 1 : 2;
             tlc[12] = 0xff;
         }
         check_command(dma, ++update_index, 5, 0x0f, tlc, sizeof(tlc));
@@ -2457,7 +2458,8 @@ int main(int argc, char **argv)
     retry_qos = strcmp(argv[1], "wifi-dhcp-passive-client-vht-retry") == 0;
     setup_fault = strcmp(argv[1], "wifi-dhcp-passive-client-vht-fault") == 0;
     retry_qos |= setup_fault;
-    wide_join |= retry_qos;
+    ht40_join = strcmp(argv[1], "wifi-dhcp-passive-client-ht40") == 0;
+    wide_join |= retry_qos || ht40_join;
     tx_burst = strcmp(argv[1], "wifi-dhcp-passive-client-tx-burst") == 0;
     no_20mhz = strcmp(argv[1], "wifi-dhcp-passive-client-no-width") == 0;
     late_country = strcmp(argv[1], "wifi-dhcp-passive-client-late-country") == 0;

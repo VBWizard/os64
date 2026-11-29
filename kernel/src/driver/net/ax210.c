@@ -1753,6 +1753,11 @@ static void confirm_station_profile(void)
         confirmed.mcs = link.phy.mcs;
     }
     confirmed.qos &= link.phy.qos;
+    printd(DEBUG_NET, "ax210: association channel=%u offered_mhz=%u confirmed_mhz=%u "
+           "beacon_ies=0x%02x reply_ies=0x%02x beacon_vht_basic_unsupported=%u reply_vht_basic_unsupported=%u\n",
+           link.phy_channel, 20u << link.phy.width, 20u << confirmed.width,
+           link.target->phy.present, link.assoc_ap.present,
+           link.target->phy.unsupported_vht_basic, link.assoc_ap.unsupported_vht_basic);
     link.phy = confirmed;
 }
 
@@ -1906,8 +1911,8 @@ static void configure_ap_peer(bool update)
     }
     ax210_ap_peer_t peer = {
         .action = update ? 1 : 0,
-        .tid_disable_tx = update && link.phy.qos ? UINT16_MAX : 0, // Disable TX A-MPDU on every QoS TID.
-        .modify_mask = update && link.phy.qos ? 1u << 1 : 0,
+        // Start with TX aggregation disabled. A width update leaves the TIDs alone.
+        .tid_disable_tx = UINT16_MAX,
         .flags = update ? (uint32_t)link.phy.width << 26 : 0,
         .flags_mask = (3u << 26) | (3u << 28), // Channel width and single-stream mode.
     };
