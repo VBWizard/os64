@@ -1156,6 +1156,15 @@ static int fed_pull_locked(os64_media_t *m, int k)
         // placed at the target itself. Both are tried at each read until one
         // lands, so a seek into what is not yet appended keeps its run-in.
         int64_t want = f->seek_ns;
+        if (f->seek_target_ns != OS64_MEDIA_NO_TIME && want < f->seek_target_ns) {
+            // The run-in only where the target's own range holds it: one
+            // landing in a range before a gap would be read to that range's
+            // end and wait there, with the target buffered.
+            os64_media_time_range_t r[1];
+            if (os64_media_track_ranges_from(t, want, r, 1) == 0 || r[0].start > want ||
+                r[0].end <= f->seek_target_ns)
+                want = f->seek_target_ns;
+        }
         bool placed = os64_media_track_seek(t, want, &f->cursor) == OS64_MEDIA_TRACK_FRAME;
         if (!placed && f->seek_target_ns != OS64_MEDIA_NO_TIME) {
             want = f->seek_target_ns;

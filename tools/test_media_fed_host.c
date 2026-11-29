@@ -40,6 +40,8 @@
 // 13  A SWITCH APPENDED OVER WHAT THE PICTURE CURSOR HAS READ: the pictures
 //     already read still show, the new group joins in step, one picture
 //     missing at most.
+// 14  A SEEK TO A SOUND RANGE AFTER A GAP: the sound's run-in stays out of
+//     the range before the gap, and the sound plays from the target.
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -557,6 +559,43 @@ static void switch_at_the_read_point(void)
     os64_media_fed_close(fed);
 }
 
+// Case 14 (Codex #771 rd7): a seek to the start of a sound range that a
+// gap divides from the one before, as a player jumping a gap seeks. The
+// sound's run-in (ten frames before the target) would land in the range
+// before the gap, read to its end and wait there; it starts at the target,
+// and the sound plays from it to the end.
+static void seek_across_a_sound_gap(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    for (int i = 0; i < s_720.count; i++) append_frag(fed, v, &s_720, i);
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_result_t res;
+    os64_media_fed_remove(fed, a, 1.8, 2.0, &res);
+    os64_media_fed_end(fed);
+    os64_media_fed_range_t r[4];
+    uint32_t n = os64_media_fed_ranges(fed, a, false, r, 4, NULL);
+    CHECK(n == 2 && r[0].end < 1.85 && r[1].start > 1.95, "the sound has a gap before 2 s (%u ranges, %f to %f)", n,
+          n > 0 ? r[0].end : 0.0, n > 1 ? r[1].start : 0.0);
+    os64_media_t *m = open_fed(fed);
+    if (m == NULL || n != 2) return;
+    int64_t target = (int64_t)(r[1].start * 48000) + 1;
+    CHECK(os64_media_seek(m, target) == 0, "seek to the range after the gap");
+    static pulled_t got;
+    pull(m, &got, NULL, NULL);
+    CHECK(got.waits == 0 && got.sound_frames > (int64_t)((9.5 - r[1].start) * 48000),
+          "across a sound gap: the sound plays from the target to the end (%d waits, %lld frames from %lld)", got.waits,
+          (long long)got.sound_frames, (long long)got.sound_first);
+    os64_media_close(m);
+    media_fed_release(fed);
+    os64_media_fed_close(fed);
+}
+
 // Case 7: a resync (os64_media_picture_resync, a player far behind) in the
 // middle of a group: pictures are dropped until the next keyframe, which
 // is the next picture out, and they go on from there to the end.
@@ -805,6 +844,7 @@ int main(int argc, char **argv)
     reopen_not_taken();
     append_after_end();
     switch_at_the_read_point();
+    seek_across_a_sound_gap();
     printf("media fed: %u checks, %u failed\n", s_checks, s_failed);
     return s_failed != 0;
 }
