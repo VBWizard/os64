@@ -15525,6 +15525,34 @@ static void players_show(void)
 // the pointer moved, which is a move for the strip whose box it is over.
 // A strip shown or hidden is placed again (players_place); a mark shown or
 // gone marks the box, since the mark is painted with the picture.
+// What the player's focus means now: a focus that arrived without a press
+// is the keyboard's, and arriving by Shift+Tab it lands on the last stop,
+// the full-screen button. The button's stop lasts while the player has the
+// focus and the button is there; a cancelled gesture (the window's resize
+// at full screen's edge) does not end it. Settled at each turn and after
+// each Tab the window is given, so a key queued behind the Tab finds the
+// stop it moved to.
+static void player_focus_settle(Player *pl)
+{
+    os64_ui_widget_t *w = &pl->p.w;
+    yonder_player_parts_t parts;
+    yonder_player_layout(&pl->p, &parts);
+    if (w->focused && !pl->had_focus) {
+        bool on_full = !pl->p.by_press && s_tab_back && parts.full.w > 0;
+        if (pl->p.keyed != !pl->p.by_press || pl->p.on_full != on_full) {
+            pl->p.keyed = !pl->p.by_press;
+            pl->p.on_full = on_full;
+            os64_ui_mark_dirty(&g.ui, w);           // its focus ring
+        }
+    }
+    if (pl->p.on_full && (!w->focused || parts.full.w == 0)) {
+        pl->p.on_full = false;
+        os64_ui_mark_dirty(&g.ui, w);
+    }
+    pl->had_focus = w->focused;
+    pl->p.by_press = false;
+}
+
 static void strips_turn(bool moved)
 {
     uint64_t now = yonder_now_ms();
@@ -15554,27 +15582,7 @@ static void strips_turn(bool moved)
                        py < part.y + part.h;
         os64_ui_widget_t *w = &pl->p.w;
         st->over_strip = player_holds(pl, g.pointer_x, g.pointer_y);
-        // A focus that arrived without a press is the keyboard's; arriving
-        // by Shift+Tab, it lands on the last stop, the full-screen button.
-        yonder_player_parts_t parts;
-        yonder_player_layout(&pl->p, &parts);
-        if (w->focused && !pl->had_focus) {
-            bool on_full = !pl->p.by_press && s_tab_back && parts.full.w > 0;
-            if (pl->p.keyed != !pl->p.by_press || pl->p.on_full != on_full) {
-                pl->p.keyed = !pl->p.by_press;
-                pl->p.on_full = on_full;
-                os64_ui_mark_dirty(&g.ui, w);       // its focus ring
-            }
-        }
-        // The button's stop lasts while the player has the focus and the
-        // button is there; a cancelled gesture (the window's resize at full
-        // screen's edge) does not end it.
-        if (pl->p.on_full && (!w->focused || parts.full.w == 0)) {
-            pl->p.on_full = false;
-            os64_ui_mark_dirty(&g.ui, w);
-        }
-        pl->had_focus = w->focused;
-        pl->p.by_press = false;
+        player_focus_settle(pl);
         st->focused = w->focused && pl->p.keyed;
         st->dragging = pl->p.drag != YONDER_PLAYER_DRAG_NONE;
         // Waiting is buffering unless it waits for the sound device.
@@ -26757,6 +26765,10 @@ static void window_event(void *user, const os64_gui_event_t *event)
     s_event_tick = event->tick;
     window_event_handle(event);
     s_event_tick = 0;
+    if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
+        for (int32_t i = 0; i < g.nplayers; i++)
+            if (g.players[i]->video)
+                player_focus_settle(g.players[i]);
 }
 
 static void window_event_handle(const os64_gui_event_t *event)

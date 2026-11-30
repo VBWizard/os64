@@ -3192,6 +3192,37 @@ static void player_cases(void) {
         check(pv->p.keyed && !pv->p.on_full, "player: a focus arriving by Tab lands on the strip");
         pv->p.w.focused = false;
         strips_turn(false);
+        /* Keys queued together reach the window in one turn: the stop a Tab
+         * moves to is settled before the next key, not at the turn. */
+        bool was_running = g.running;
+        g.running = true;
+        os64_gui_event_t tab = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = '\t'}};
+        os64_gui_event_t back = tab, space = tab;
+        back.key.modifiers = OS64_GUI_MOD_SHIFT;
+        space.key.ascii = ' ';
+        os64_ui_set_focus(&g.ui, &pa->p.w);
+        strips_turn(false);
+        pd->full_asked = false;
+        window_event(NULL, &tab);               // the audio's player to the second video's strip
+        window_event(NULL, &tab);               // to its button
+        window_event(NULL, &space);
+        strips_turn(false);
+        check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
+              "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
+        pd->full_asked = false;
+        os64_ui_set_focus(&g.ui, &pa->p.w);
+        strips_turn(false);
+        pv->full_asked = false;
+        pv->nasks = 0;
+        window_event(NULL, &back);              // from the audio's player back into the first video
+        window_event(NULL, &space);
+        check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
+              "player: Shift+Tab and a Space in one turn: the Space is the button's");
+        pv->full_asked = false;
+        os64_ui_set_focus(&g.ui, NULL);
+        strips_turn(false);
+        g.running = was_running;
+        s_tab_back = false;
         pv->nasks = 0;
         pd->nasks = 0;
     } else {
