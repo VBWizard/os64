@@ -73,6 +73,10 @@ typedef struct s_thread
 {
 	uint64_t threadID;
 	uint64_t pinnedCPU;   // the CPU number it may run on, or THREAD_NO_AFFINITY
+	// The syscall this thread is inside, set by the dispatcher around the
+	// handler, -1 between calls; a refused user copy records it
+	// (/sys/memory/usercopy). A new thread has 0 until its first call.
+	int64_t syscallNow;
 	// THE TWO HALVES OF DYING (split 2026-08-09; they were one flag, and the
 	// seam cost a day). `exited` means RETIRED — nothing left to run, the
 	// scheduler may file this thread under ZOMBIE and never wake it again.
