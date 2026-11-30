@@ -333,7 +333,7 @@ mutants = [
     ('mse-count-type-cut-short', 'mse', 'mse', "    for (; type[n] != '\\0' && n < sizeof(kept) - 1; n++)", "    for (; type[n] != '\\0' && n < sizeof(kept) - 9; n++)"),
     ('mse-count-unprintable-kept', 'mse', 'mse', "        kept[n] = type[n] >= 0x20 && type[n] < 0x7f ? type[n] : '?';", '        kept[n] = type[n];'),
     ('mse-count-repeat-is-new', 'mse', 'mse', '            c->types[i].asked++;\n            return;', '            c->types[i].asked++;'),
-    ('mse-count-answer-lost', 'mse', 'mse', '    t->yes = yes;', '    t->yes = false;'),
+    ('mse-count-answer-lost', 'mse', 'mse', '    t->yes = yes;', '    t->yes = yes && false;'),
     ('mse-count-yes-unsummed', 'mse', 'mse', '        dom->mse->counts.type_yes += yes;', '        dom->mse->counts.type_yes += 0;'),
     ('mse-count-full-as-memory', 'mse', 'mse', '        dom->mse->counts.quota_full++;', '        dom->mse->counts.quota_memory++;'),
     ('mse-count-abort-before-checks', 'mse', 'mse', '    if (b->removing) return d_error(ctx, "InvalidStateError", "A removal is running");\n    dom->mse->counts.aborts++;', '    dom->mse->counts.aborts++;\n    if (b->removing) return d_error(ctx, "InvalidStateError", "A removal is running");'),

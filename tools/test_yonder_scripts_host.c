@@ -14025,8 +14025,9 @@ static void mse_switch_cases(void)
     check(strlen(rec) == first, "mse block: written again, the same four lines replaced, none added");
     if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
     probe_drop();
-    /* A page that never touched MSE has no block. */
-    probe_page("<!doctype html><p>plain</p>", true);
+    /* A page whose script never touched MSE has no block (its binding has
+     * MediaSource, and every count is 0). */
+    probe_page("<!doctype html><p>plain</p><script>var x=1;</script>", true);
     script_turn();
     own_record = g.page.diag == NULL;
     if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/plain", 1, 0);
