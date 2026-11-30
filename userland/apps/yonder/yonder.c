@@ -15459,7 +15459,7 @@ static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
         // screen, entered or left. Its two clicks have played and paused
         // (or the reverse), so the element ends as it was.
         uint64_t now = yonder_now_ms();
-        if (pl->p.can_full && pl->picture_click_ms != 0 && now - pl->picture_click_ms <= PLAYER_DOUBLE_CLICK_MS) {
+        if (pl->p.can_full && now - pl->picture_click_ms <= PLAYER_DOUBLE_CLICK_MS) {
             pl->picture_click_ms = 0;
             player_full(&pl->p, pl);
         } else {

@@ -2948,6 +2948,11 @@ static void player_cases(void) {
         yonder_player_layout(&fp, &parts);
         check(parts.full.w == 0, "player: a video that may not go full screen has no button");
         fp.can_full = true;
+        fp.over_picture = false;
+        yonder_player_layout(&fp, &parts);
+        check(parts.full.w == 0, "player: a player not over a picture has no button");
+        fp.over_picture = true;
+        fp.can_full = true;
         yonder_player_layout(&fp, &parts);
         os64_gui_event_t press = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
         press.mouse.button = OS64_GUI_MOUSE_LEFT;
@@ -3089,6 +3094,57 @@ static void player_cases(void) {
               "player: a video shorter than the player gives it the whole box");
     } else {
         check(false, "player: a short video has a box and a player");
+    }
+    probe_drop();
+    /* The full-screen button (V.8.3): a video's player offers it where full
+     * screen can be had and Tab then reaches it, an audio's never; two
+     * clicks on the picture close together ask for it, two apart do not. */
+    probe_page("<p><video id=c controls src=a.mp3></video><audio id=a controls src=b.mp3></audio></p>", true);
+    script_turn();
+    (void)yonder_scripts_media_turn(g.page.scripts);    // the binding, as the loop makes it for media
+    players_show();
+    Player *pv = NULL, *pa = NULL;
+    for (int32_t i = 0; i < g.nplayers; i++) {
+        if (g.players[i]->node == probe_id("c")) pv = g.players[i];
+        if (g.players[i]->node == probe_id("a")) pa = g.players[i];
+    }
+    check(pv != NULL && pv->p.can_full && pv->p.w.accepts_tab && pv->p.full != NULL,
+          "player: a video's player offers full screen, and takes Tab to reach it");
+    check(pa != NULL && !pa->p.can_full && !pa->p.w.accepts_tab, "player: an audio's offers none");
+    const flow_box_t *vb = flow_box_for(g.page.tree, probe_id("c"));
+    if (pv != NULL && vb != NULL) {
+        os64_gui_rect_t at = flow_box_doc_rect(vb, scroll_now());
+        int32_t x = at.x + at.w / 2 - g.sx + g.view.bounds.x, y = at.y + 10 - g.sy + g.view.bounds.y;
+        pv->full_asked = false;
+        pv->picture_click_ms = 0;
+        now_ms += 1000;                     // a clock past zero, as since boot
+        (void)player_click(pv->node, x, y);
+        check(!pv->full_asked, "player: one click on the picture is not a double-click");
+        now_ms += PLAYER_DOUBLE_CLICK_MS / 2;
+        (void)player_click(pv->node, x, y);
+        check(pv->full_asked, "player: two clicks on the picture close together ask for full screen");
+        s_fs.enter_owed = false;
+        players_ask_run();
+        check(!pv->full_asked && s_fs.enter_owed,
+              "player: the ask is a full-screen request at the turn, which the window is asked to answer");
+        s_fs.enter_owed = false;
+        now_ms += PLAYER_DOUBLE_CLICK_MS / 4;
+        (void)player_click(pv->node, x, y);
+        check(!pv->full_asked, "player: a third click soon after is not a second double-click");
+        pv->full_asked = false;
+        pv->p.can_full = false;
+        now_ms += PLAYER_DOUBLE_CLICK_MS * 2;
+        (void)player_click(pv->node, x, y);
+        now_ms += PLAYER_DOUBLE_CLICK_MS / 2;
+        (void)player_click(pv->node, x, y);
+        check(!pv->full_asked, "player: a video that may not go full screen takes no double-click");
+        pv->p.can_full = true;
+        now_ms += PLAYER_DOUBLE_CLICK_MS * 2;
+        (void)player_click(pv->node, x, y);
+        now_ms += PLAYER_DOUBLE_CLICK_MS * 2;
+        (void)player_click(pv->node, x, y);
+        check(!pv->full_asked, "player: two clicks far apart do not");
+        pv->nasks = 0;
     }
     probe_drop();
     probe_page("<p><audio id=a controls src=a.mp3></audio></p>", false);
