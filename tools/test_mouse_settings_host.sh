@@ -15,6 +15,7 @@ cat > "$work/include/os64/syscall.h" <<'HEADER'
 uint64_t os64_syscall1(uint64_t, uint64_t);
 uint64_t os64_syscall2(uint64_t, uint64_t, uint64_t);
 uint64_t os64_syscall3(uint64_t, uint64_t, uint64_t, uint64_t);
+uint64_t os64_syscall4(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 uint64_t os64_syscall6(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 HEADER
 cc -std=c11 -O1 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
