@@ -2926,7 +2926,7 @@ static void player_cases(void) {
           parts.volume.x + parts.volume.w <= parts.mute.x, "player: a wider one has the volume bar before the speaker");
     yonder_player_parts((os64_gui_rect_t){0, 0, 60, 54}, false, &parts);
     check(parts.play.w > 0 && parts.time.w == 0 && parts.volume.w == 0, "player: a narrow one keeps its play button");
-    /* The full-screen button (FULL_SCREEN_DESIGN_STATE.md § C.6): at the
+    /* The full-screen button (VIDEO.md § 9, As built (V8 slice 3)): at the
      * right end, after the speaker, and the last of the two to go. */
     yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, true, &parts);
     check(parts.full.w > 0 && parts.mute.w > 0 && parts.mute.x + parts.mute.w <= parts.full.x &&

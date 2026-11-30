@@ -2981,7 +2981,7 @@ typedef struct {
 // the bottom of a `<video controls>` one.
 #define PLAYER_ASKS 4
 // Two clicks on a video's picture this close together are a double-click,
-// which toggles full screen (FULL_SCREEN_DESIGN_STATE.md § C.6).
+// which toggles full screen (VIDEO.md § 9, As built (V8 slice 3)).
 #define PLAYER_DOUBLE_CLICK_MS 500u
 typedef struct {
     yonder_player_t p;              // first: libui's widget is the player's
@@ -2995,8 +2995,8 @@ typedef struct {
         double value;
     } asks[PLAYER_ASKS];
     int32_t nasks;
-    // The full-screen button pressed (or its key): done at the loop's turn
-    // too, as the asks are (players_ask_run).
+    // The full-screen button pressed, or a double-click: done at the loop's
+    // turn too, as the asks are (players_ask_run).
     bool full_asked;
     // A click on the picture: when, so a second soon after on the same
     // picture is a double-click (player_click).
@@ -13266,9 +13266,9 @@ static void player_act(yonder_player_t *p, os64_dom_media_control_t what, double
     (void)os64_gui_event_ring(g.win, BELL_MEDIA);
 }
 
-// The full-screen button pressed, or Enter or Space with it focused: noted
-// for the loop's turn, which enters or leaves (players_ask_run). A second
-// before that turn undoes the first.
+// The full-screen button pressed (or Enter or Space on it), or a
+// double-click on the picture: noted for the loop's turn, which enters or
+// leaves (players_ask_run). A second before that turn undoes the first.
 static void player_full(yonder_player_t *p, void *user)
 {
     (void)p;

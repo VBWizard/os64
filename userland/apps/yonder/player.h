@@ -65,7 +65,7 @@ struct yonder_player {
     // `keyed` from it (strips_turn).
     bool keyed;
     bool by_press;
-    // The full-screen button (FULL_SCREEN_DESIGN_STATE.md § C.6), set by the
+    // The full-screen button (VIDEO.md § 9, As built (V8 slice 3)), set by the
     // window: shown while the element may go full screen (`can_full`, a
     // video only), drawn as leaving while it is the fullscreen element
     // (`is_full`). `full` is what a press asks; NULL, no button.
@@ -73,7 +73,8 @@ struct yonder_player {
     bool can_full;
     bool is_full;
     // The keyboard's stop is the button (Tab from the strip reaches it,
-    // Shift+Tab goes back); the strip's own keys work from either stop.
+    // Shift+Tab goes back). Space and Enter there are the button's; the
+    // strip's other keys work from either stop.
     bool on_full;
 };
 

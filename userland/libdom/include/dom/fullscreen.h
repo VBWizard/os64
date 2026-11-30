@@ -47,14 +47,15 @@ void os64_dom_fullscreen_settled(os64_dom_t *dom, bool entered);
  * and any exitFullscreen promise follow at the next view step. */
 void os64_dom_fullscreen_exit(os64_dom_t *dom);
 /* The person asked through the host's own controls (a media element's
- * full-screen button, its key, a double-click on its picture): the request
+ * full-screen button, a double-click on its picture): the request
  * steps run for `element` as requestFullscreen runs them, with no promise
  * and no transient activation needed, since the input was the person's own
  * to a control of the host's. Every other check still applies: a document
  * with no provider (a frame's), an element not in its document or of a
  * kind that cannot be full screen, a change already under way; each
  * refusal fires fullscreenerror at the element, as a script's would. A
- * request that passes is asked of the provider's `enter` at once, and the
+ * request for the element already full screen is answered with no change;
+ * one that passes is asked of the provider's `enter` at once, and the
  * page sees the change (fullscreenchange, `:fullscreen`) at the view step
  * after the host settles it, the same step as a script's request. Made on
  * the window thread, between tasks; it runs a task of its own to hold the
