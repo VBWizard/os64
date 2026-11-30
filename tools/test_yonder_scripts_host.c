@@ -2966,8 +2966,11 @@ static void player_cases(void) {
         check(player_key_mod(&fp, '\t', 0) && fp.on_full, "player: Tab from the strip reaches the button");
         player_key_mod(&fp, ' ', 0); player_key_mod(&fp, '\r', 0);
         check(s_player_fulls == 2 && s_player_asked == 0, "player: Space and Enter on the button ask for full screen");
-        check(player_key_mod(&fp, '\t', OS64_GUI_MOD_SHIFT) && !fp.on_full,
-              "player: Shift+Tab goes back to the strip");
+        os64_ui_widget_t *focus_was = g.ui.focus;
+        g.ui.focus = &fp.w;
+        check(player_key_mod(&fp, '\t', OS64_GUI_MOD_SHIFT) && !fp.on_full && g.ui.focus == &fp.w,
+              "player: Shift+Tab goes back to the strip, the focus staying");
+        g.ui.focus = focus_was;
         player_key_mod(&fp, ' ', 0);
         check(s_player_fulls == 2 && s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_PLAY,
               "player: Space on the strip plays, as before");
