@@ -47,27 +47,46 @@ bool user_copy_recover(exception_context_t *ctx, struct task *task, uint64_t cr2
 // allocates and locks nothing, from any context the check runs in.
 static user_refusal_ring_t s_refusals;
 
-void user_copy_refused(uint8_t door, uint8_t test, const void *addr, size_t length, bool for_write, uintptr_t page,
-                       const uint64_t walk[4], uint8_t walked, uint8_t second)
+void user_copy_refused(const struct task *walked, uint8_t door, uint8_t test, const void *addr, size_t length,
+                       bool for_write, uintptr_t page, const uint64_t walk[4], uint8_t walked_entries,
+                       uint8_t second)
 {
-    core_local_storage_t *cls = get_core_local_storage();
-    task_t *task = cls != NULL ? cls->task : NULL;
-    thread_t *thread = cls != NULL ? cls->currentThread : NULL;
+    // The thread, its task and the CPU each in one load (smp_core.h): a
+    // refusal is noted from a syscall that may have been moved between CPUs.
+    thread_t *thread = current_thread();
+    const task_t *owner = thread != NULL ? (const task_t *)thread->ownerTask : NULL;
+    const task_t *task = walked != NULL ? walked : owner;
     user_refusal_t r = {
-        .at_us = micros_now(), .cpu = cls != NULL ? cls->cpu : 0,
+        .at_us = micros_now(), .cpu = current_cpu(),
         .task = task != NULL ? task->taskID : 0, .thread = thread != NULL ? thread->threadID : 0,
-        .owner = thread != NULL && thread->ownerTask != NULL ? ((task_t *)thread->ownerTask)->taskID
-                 : task != NULL                              ? task->taskID
-                                                             : 0,
+        .owner = owner != NULL ? owner->taskID : 0,
         .syscall = thread != NULL ? thread->syscallNow : -1,
         .door = door, .test = test, .second = second, .for_write = for_write,
-        .addr = (uint64_t)(uintptr_t)addr, .length = length, .page = page, .walked = walked,
+        .addr = (uint64_t)(uintptr_t)addr, .length = length, .page = page, .walked = walked_entries,
     };
     for (int i = 0; i < USER_REFUSAL_NAME && task != NULL && task->exename[i] != '\0'; i++)
         r.name[i] = task->exename[i];
-    for (int i = 0; i < 4 && walk != NULL && i < walked; i++)
+    for (int i = 0; i < 4 && walk != NULL && i < walked_entries; i++)
         r.walk[i] = walk[i];
     user_refusal_push(&s_refusals, &r);
+}
+
+void user_copy_moved_check(const struct task *task)
+{
+    if (task == NULL)
+        return;
+    // The old way, on purpose: the storage pointer, then its task. A move
+    // between the two reads the task of the CPU the check left.
+    core_local_storage_t *cls = get_core_local_storage();
+    const task_t *two_loads = cls != NULL ? cls->task : NULL;
+    if (two_loads == (const task_t *)task)
+        return;
+    thread_t *thread = current_thread();
+    __atomic_add_fetch(&s_counts.moved, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&s_counts.moved_since_read, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_counts.moved_task, ((const task_t *)task)->taskID, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_counts.moved_other, two_loads != NULL ? two_loads->taskID : 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_counts.moved_syscall, thread != NULL ? thread->syscallNow : -1, __ATOMIC_RELAXED);
 }
 
 size_t user_copy_refusals_read(void *out, size_t cap, uint64_t *total, uint64_t *since_read, uint64_t *dropped)
@@ -82,4 +101,9 @@ void user_copy_counts_read(user_copy_counts_t *out)
     out->since_read = __atomic_exchange_n(&s_counts.since_read, 0, __ATOMIC_RELAXED);
     out->last_task = __atomic_load_n(&s_counts.last_task, __ATOMIC_RELAXED);
     out->last_cr2 = __atomic_load_n(&s_counts.last_cr2, __ATOMIC_RELAXED);
+    out->moved = __atomic_load_n(&s_counts.moved, __ATOMIC_RELAXED);
+    out->moved_since_read = __atomic_exchange_n(&s_counts.moved_since_read, 0, __ATOMIC_RELAXED);
+    out->moved_task = __atomic_load_n(&s_counts.moved_task, __ATOMIC_RELAXED);
+    out->moved_other = __atomic_load_n(&s_counts.moved_other, __ATOMIC_RELAXED);
+    out->moved_syscall = __atomic_load_n(&s_counts.moved_syscall, __ATOMIC_RELAXED);
 }
