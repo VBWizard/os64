@@ -352,3 +352,33 @@ same table in its own PR.
 **DEBTS rows this slice adds:** AudioTrack/VideoTrack lists (the element's and
 the SourceBuffer's); `changeType` (MS.5); worker MSE and `MediaSourceHandle`;
 `ManagedMediaSource`; HE-AAC's no.
+
+## 11. What a page asked, for the record (MS.5, L3, as built)
+
+libdom counts what a page's script asks of MSE and what it is told
+(`os64_dom_mse_counts`, `dom/media.h`), per binding, from the binding's birth:
+- MediaSources made and attached;
+- isTypeSupported's asks and yeses;
+- SourceBuffers added and refused;
+- appends, removals and aborts that passed their checks;
+- append errors;
+- QuotaExceededError, the buffer full after eviction apart from no memory;
+- changeType asked and refused;
+- the live range set and cleared;
+- endOfStream by its error;
+- decode errors in play.
+
+The types asked (by isTypeSupported, addSourceBuffer and changeType) are a
+fixed table of 32, each with how often it was asked and isTypeSupported's
+answer:
+- each type is cut to 63 bytes, and any byte outside printable ASCII becomes `?`;
+- asks past the table are counted as others;
+- counting allocates nothing.
+
+yonder writes them as the record's MSE block (`diag_mse`), four lines in a room
+of their own (`YONDER_DIAG_MSE_FACTS`) at each write of the record, beside the
+open fed buffers' frames against their quotas and their evictions. A page that
+never touched MSE has no block. The proof:
+- `dom_mse_counts_cases` (DOM host, `--mse`);
+- the scripted host's `mse block` cases, which include a full ordinary room;
+- the `mse-count-*` DOM mutants and `test_yonder_mse_block_mutants.py`.
