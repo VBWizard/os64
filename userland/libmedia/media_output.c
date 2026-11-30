@@ -256,6 +256,27 @@ static uint32_t carried(const device_t *d, const os64_media_output_voice_t *v)
     return n;
 }
 
+// Each clock voice whose first frame in the block the device has now taken
+// (the block's first carry_at frames are in) tells its clock, at the moment
+// of the write: a start's hold measures the sink's latency from there, not
+// from the mix, which a full ring can keep waiting. Under no lock; takes
+// each voice's.
+static void tell_taken(const device_t *d, round_t *r, uint32_t n)
+{
+    int64_t at = -1;
+    for (uint32_t i = 0; i < n; i++) {
+        os64_media_output_voice_t *v = r[i].v;
+        if (v->priv.pieces == 0 || v->priv.piece[0].offset >= d->carry_at)
+            continue;
+        if (at < 0)
+            at = os64_micros();
+        os64_lock_acquire(v->lock);
+        if (v->clock != NULL)
+            os64_media_clock_device_took(v->clock, v->priv.clock_generation, at);
+        os64_lock_release(v->lock);
+    }
+}
+
 // The block last written is all in the device: no voice waits on it.
 static void carry_done(round_t *r, uint32_t n)
 {
@@ -791,6 +812,8 @@ static int64_t audio_main(void *arg)
         bool failed = false;
         if (d.carry_frames > 0) {
             failed = !device_write(&d, NULL, 0);
+            if (!failed)
+                tell_taken(&d, r, n);
             if (!failed && d.carry_frames == 0)
                 carry_done(r, n);
         }
@@ -863,6 +886,8 @@ static int64_t audio_main(void *arg)
                 os64_media_mix_out(acc, buf, block);
                 d.written += block;
                 failed = !device_write(&d, buf, block);
+                if (!failed)
+                    tell_taken(&d, r, n);
                 if (!failed && d.carry_frames == 0)
                     carry_done(r, n);
                 os64_lock_acquire(&o->lock);

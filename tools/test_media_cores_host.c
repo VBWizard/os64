@@ -225,11 +225,13 @@ static void clock_cases(void)
           "late at the bound");
     CHECK(os64_media_clock_read(&c, OS64_MEDIA_CLOCK_START_HOLD_US + 1 * SEC) == 48000,
           "then real time from where it held");
-    // At 1.3 s it has run 1.05 s: 50400. The ear says 2400 further on.
-    CHECK(os64_media_clock_heard(&c, 0, 50400 + 2400, 1300 * MS, true, 1300 * MS) && c.starts_late == 1,
+    // 1.05 s past the bound it has run 50400. The ear says 2400 further on.
+    int64_t late = OS64_MEDIA_CLOCK_START_HOLD_US + 1050 * MS;
+    CHECK(os64_media_clock_heard(&c, 0, 50400 + 2400, late, true, late) && c.starts_late == 1,
           "a report after the bound is counted late");
-    CHECK(os64_media_clock_read(&c, 1300 * MS) == 50400 && os64_media_clock_drift(&c, 1300 * MS) == -2400,
+    CHECK(os64_media_clock_read(&c, late) == 50400 && os64_media_clock_drift(&c, late) == -2400,
           "and becomes drift without a step");
+    CHECK(c.start_held_us == OS64_MEDIA_CLOCK_START_HOLD_US, "the start held for its whole bound");
 
     // The bound is the player's: a sink with a long delay holds longer.
     os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
@@ -237,12 +239,68 @@ static void clock_cases(void)
     os64_media_clock_play(&c, 0);
     CHECK(os64_media_clock_read(&c, 300 * MS - 1) == 0 &&
           os64_media_clock_state(&c, 299 * MS) == OS64_MEDIA_CLOCK_STARTING,
-          "a bound of 300 ms holds past the quarter second");
+          "a bound the player gives (300 ms) is the hold");
     CHECK(os64_media_clock_read(&c, 1300 * MS) == 48000, "and runs from its end");
     os64_media_clock_hold(&c, -5 * SEC);
     os64_media_clock_seek(&c, 0, 2 * SEC);
     CHECK(os64_media_clock_read(&c, 2 * SEC) == 0 && os64_media_clock_read(&c, 3 * SEC + 1) == 48000,
           "a bound below 1 is 1 microsecond: a start never begins already run");
+
+    // A SINK SLOW TO START (headphones restarting their stream: about a
+    // second on the P5). The device takes the sound at 20 ms and the ear
+    // first hears it at 1 s: the reading stands until then and follows the
+    // ear from there, with no hold ahead of it after.
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_device_took(&c, 0, 20 * MS);
+    CHECK(os64_media_clock_read(&c, 999 * MS) == 0 && os64_media_clock_state(&c, 999 * MS) == OS64_MEDIA_CLOCK_STARTING,
+          "a slow sink: no picture advance before the ear first hears the sound");
+    CHECK(os64_media_clock_heard(&c, 0, 0, 1000 * MS, true, 1000 * MS) && c.starts_late == 0,
+          "its first report ends the hold in time");
+    CHECK(os64_media_clock_heard(&c, 0, 2400, 1050 * MS, true, 1050 * MS) && c.held_ahead == 0 &&
+              os64_media_clock_read(&c, 1100 * MS) == 4800 && os64_media_clock_drift(&c, 1100 * MS) == 0,
+          "and no hold after it: the reading follows the ear from 0 at 1 s");
+    CHECK(c.start_held_us == 1000 * MS && c.start_wait_us == 1000 * MS, "the start held 1 s, counted");
+
+    // The bound runs again from the device's first take of this start's
+    // sound: a start whose sound reached the device late still holds for
+    // the sink's latency after it. Once taken, or once run out, nothing
+    // lengthens it.
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
+    os64_media_clock_hold(&c, 2 * SEC);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_device_took(&c, 7, 1500 * MS);
+    CHECK(os64_media_clock_read(&c, 2 * SEC) == 0 && os64_media_clock_read(&c, 2 * SEC + 1 * MS) == 48,
+          "a take of another generation does not move the bound");
+    os64_media_clock_seek(&c, 0, 0);
+    os64_media_clock_device_took(&c, 1, 1500 * MS);
+    os64_media_clock_device_took(&c, 1, 1900 * MS);
+    CHECK(os64_media_clock_read(&c, 3499 * MS) == 0 && os64_media_clock_read(&c, 3600 * MS) == 4800,
+          "the bound runs from the device's first take (1.5 s), and a second take changes nothing");
+    os64_media_clock_seek(&c, 0, 4 * SEC);
+    os64_media_clock_device_took(&c, 2, 6500 * MS);
+    CHECK(os64_media_clock_read(&c, 6600 * MS) == frames_in(600 * MS),
+          "a take after the hold ran out does not lengthen it: the reading has moved");
+    os64_media_clock_seek(&c, 0, 7 * SEC);
+    os64_media_clock_device_took(&c, 3, 8 * SEC);
+    CHECK(os64_media_clock_read(&c, 9999 * MS) == 0 && os64_media_clock_read(&c, 10 * SEC + 1 * MS) == 48,
+          "each start's first take counts: the next start's runs its bound from it");
+
+    // A take extends by the bound THIS start was given, not one set since
+    // for the next start (a start already holding keeps its own).
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
+    os64_media_clock_hold(&c, 300 * MS);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_hold(&c, 2 * SEC);
+    os64_media_clock_device_took(&c, 0, 100 * MS);
+    CHECK(os64_media_clock_read(&c, 399 * MS) == 0 && os64_media_clock_read(&c, 500 * MS) == 4800,
+          "a take extends by this start's bound (to 400 ms), not the next start's");
+
+    // No ear, no hold: the monotonic source runs at once.
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_device_took(&c, 0, 0);
+    CHECK(os64_media_clock_read(&c, 10 * MS) == 480, "monotonic: running from the play");
 
     // Unmute while running: no hold, real time until the first report.
     os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
