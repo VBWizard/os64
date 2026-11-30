@@ -193,6 +193,91 @@ static draw2d_pixel_t sample(const draw2d_image_t *image,double x,double y)
     draw2d_pixel_t bottom=interpolate(image_pixel(&image->surface,ix,iy+1),image_pixel(&image->surface,ix+1,iy+1),sx-ix);
     return interpolate(top,bottom,sy-iy);
 }
+typedef struct {
+    uint32_t first, second;
+    double fraction;
+} SampleAxis;
+
+/* Outside the sheet both bilinear taps clamp to the same texel. Clamp
+ * before converting so even a large finite translation is representable. */
+static SampleAxis sample_axis(double center, uint32_t extent)
+{
+    double p = center - .5;
+    if (p <= 0)
+        return (SampleAxis){0, 0, 0};
+    uint32_t last = extent - 1;
+    if (p >= last)
+        return (SampleAxis){last, last, 0};
+    uint32_t first = (uint32_t)p;
+    return (SampleAxis){first, first + 1, p - first};
+}
+
+static draw2d_pixel_t straight_pixel(uint32_t argb)
+{
+    /* Expanding both bytes by 257 and multiplying over 65535 reduces to
+     * round(channel_byte * expanded_alpha / 255). */
+    uint32_t alpha = (argb >> 24) * 257;
+    return (draw2d_pixel_t){alpha, (((argb >> 16) & 255) * alpha + 127) / 255,
+                            (((argb >> 8) & 255) * alpha + 127) / 255,
+                            ((argb & 255) * alpha + 127) / 255};
+}
+
+/* Axis-aligned draws share source rows across a scanline. Solid and
+ * transparent regions can bypass interpolation, while mixed texels keep
+ * the horizontal-then-vertical rounding of sample(). */
+static void paint_scaled_over(const draw2d_surface_t *dest, const uint8_t *coverage,
+                              const draw2d_image_t *image, uint32_t origin_x, uint32_t origin_y,
+                              draw2d_damage_t *damage)
+{
+    const draw2d_surface_t *src = &image->surface;
+    const os64_geometry_map_t *map = &image->device_to_source;
+    draw2d_damage_t touched = {dest->width, dest->height, 0, 0};
+    for (uint32_t y = 0; y < dest->height; ++y) {
+        SampleAxis sy = sample_axis(map->d * ((double)origin_y + y + .5) + map->ty, src->height);
+        const uint8_t *base = src->pixels;
+        const uint32_t *top = (const uint32_t *)(base + (size_t)sy.first * src->stride);
+        const uint32_t *bottom = (const uint32_t *)(base + (size_t)sy.second * src->stride);
+        uint32_t *row = (uint32_t *)((uint8_t *)dest->pixels + (size_t)y * dest->stride);
+        const uint8_t *mask = coverage + (size_t)y * dest->width;
+        uint32_t first = dest->width, end = 0;
+        for (uint32_t x = 0; x < dest->width; ++x) {
+            if (!mask[x])
+                continue;
+            if (x < first) first = x;
+            end = x + 1;
+            SampleAxis sx = sample_axis(map->a * ((double)origin_x + x + .5) + map->tx, src->width);
+            uint32_t tl = top[sx.first], tr = top[sx.second];
+            uint32_t bl = bottom[sx.first], br = bottom[sx.second];
+            if (((tl | tr | bl | br) >> 24) == 0)
+                continue;
+            draw2d_pixel_t color;
+            if (tl == tr && tl == bl && tl == br) {
+                if (mask[x] == 255 && (tl >> 24) == 255) {
+                    row[x] = tl;
+                    continue;
+                }
+                color = straight_pixel(tl);
+            } else {
+                draw2d_pixel_t upper = interpolate(straight_pixel(tl), straight_pixel(tr), sx.fraction);
+                draw2d_pixel_t lower = interpolate(straight_pixel(bl), straight_pixel(br), sx.fraction);
+                color = interpolate(upper, lower, sy.fraction);
+            }
+            if (mask[x] != 255)
+                color = draw2d_scale(color, (uint16_t)mask[x] * 257);
+            if (color.a != 65535)
+                color = draw2d_over(color, draw2d_unpack(row[x]));
+            row[x] = draw2d_pack(color);
+        }
+        if (end) {
+            if (first < touched.x0) touched.x0 = first;
+            if (end > touched.x1) touched.x1 = end;
+            if (y < touched.y0) touched.y0 = y;
+            touched.y1 = y + 1;
+        }
+    }
+    if (damage && touched.x1)
+        *damage = touched;
+}
 static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *coverage,
     const uint8_t *clip,size_t length,draw2d_solid_t source,draw2d_composite_t op,
     uint64_t max_pixels,draw2d_damage_t *damage,const draw2d_image_t *image,const draw2d_shader_t *shader,
@@ -206,6 +291,13 @@ static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *cover
     uint64_t count=(uint64_t)s->width*s->height;
     if(count>length || count>max_pixels)return DRAW2D_LIMIT;
     if(count && !coverage)return DRAW2D_BAD_ARGUMENT;
+    if (count && image && image->smoothing && !clip &&
+        image->surface.format == DRAW2D_ARGB8_STRAIGHT && s->format == DRAW2D_ARGB8_PREMULTIPLIED &&
+        image->device_to_source.b == 0 && image->device_to_source.c == 0 &&
+        op.operation == DRAW2D_SOURCE_OVER && op.opacity == 65535) {
+        paint_scaled_over(s, coverage, image, origin_x, origin_y, damage);
+        return DRAW2D_OK;
+    }
     /* With these operators zero shape coverage preserves the destination.
      * Other operators must still clear pixels outside the shape, within the
      * clip. Avoid both shading and writing the sparse path's empty coverage. */
