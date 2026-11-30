@@ -76,6 +76,11 @@ bool yonder_scripts_activation_consume(yonder_scripts_t *scripts, int64_t now_us
 void yonder_scripts_fullscreen_settled(yonder_scripts_t *scripts, bool entered);
 void yonder_scripts_fullscreen_exit(yonder_scripts_t *scripts);
 const os64_html_node_t *yonder_scripts_fullscreen_element(const yonder_scripts_t *scripts);
+// The controls' own request for `node` (dom/fullscreen.h's
+// os64_dom_fullscreen_request), and whether one could be had for it.
+os64_js_status_t yonder_scripts_fullscreen_request(yonder_scripts_t *scripts, const os64_html_node_t *node,
+                                                   os64_js_outcome_t *out);
+bool yonder_scripts_fullscreen_allowed(const yonder_scripts_t *scripts, const os64_html_node_t *node);
 // A `link` or `style` element's sheet, judged by the window: `load` (or
 // `error` when `failed`) owed to the element, fired as a task of its own
 // and never inside the call that owed it; the node is held until then, and

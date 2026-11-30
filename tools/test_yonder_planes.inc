@@ -1075,7 +1075,7 @@ static void plane_strip_cases(void)
     {
         /* The band where the bar would be: plain band, black at 160. */
         yonder_player_parts_t parts;
-        yonder_player_parts(w->bounds, &parts);
+        yonder_player_layout((const yonder_player_t *)w, &parts);
         int32_t bx = parts.seek.x + parts.seek.w / 2, by = w->bounds.y + 1;
         uint32_t band = plane_screen.surf.pixels[(size_t)by * 800 + bx];
         check(parts.seek.w > 0 && (band >> 24) >= 159 && (band >> 24) <= 161 && (band & 0xffffffu) == 0,
