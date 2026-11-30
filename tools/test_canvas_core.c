@@ -331,6 +331,56 @@ static void sparse_paint(void)
             CHECK(!calls && !damage.x1 && !damage.y1);
         }
 }
+/* A fully open clip takes the general sampler and preserves its result.
+ * Compare both pixels and damage, including untouched destination padding. */
+static void scaled_image_oracle(void)
+{
+    enum { W = 29, H = 15, STRIDE = W + 3 };
+    uint32_t sheet[9][14], fast[H][STRIDE], reference[H][STRIDE];
+    uint8_t coverage[H * W], clip[H * W];
+    memset(clip, 255, sizeof(clip));
+    uint32_t seed = 311;
+    for (unsigned y = 0; y < 9; y++) {
+        for (unsigned x = 0; x < 14; x++) {
+            seed = seed * 1664525u + 1013904223u;
+            sheet[y][x] = x < 2 ? 0xff197bc4u : x < 4 ? 0x8735451fu :
+                          x < 7 ? seed & 0xffffffu : seed;
+        }
+    }
+    static const struct { os64_geometry_map_t map; uint32_t ox, oy; } cases[] = {
+        {{1,0,0,1,0,0},0,0}, {{.375,0,0,.6,-1.125,-.125},3,2},
+        {{-.5,0,0,-.875,15.25,14.75},2,4}, {{3.75,0,0,.25,-12,2},0,0},
+        {{0,0,0,0,7.875,3.125},9,8}, {{1,0,0,1,1e150,-1e150},0,0},
+        {{1,0,0,1,-4294967289.25,-4294967293.75},UINT32_MAX,UINT32_MAX},
+    };
+    for (unsigned size = 0; size < 3; size++) {
+        draw2d_image_t image = {.surface={sheet,size == 1 ? 1 : 12,size == 2 ? 1 : 9,
+            sizeof(sheet[0]),sizeof(sheet),DRAW2D_ARGB8_STRAIGHT},.smoothing=true};
+        for (size_t k = 0; k < sizeof(cases)/sizeof(cases[0]); k++) {
+            image.device_to_source = cases[k].map;
+            for (unsigned mask = 0; mask < 3; mask++) {
+                for (unsigned y = 0; y < H; y++) {
+                    for (unsigned x = 0; x < STRIDE; x++)
+                        fast[y][x] = 0xc0317220u + x + y;
+                    for (unsigned x = 0; x < W; x++)
+                        coverage[y*W+x] = mask == 0 ? 0 : mask == 1 ? 255 :
+                            (x > 1 && y > 0 && x < W-1 && y < H-2) ? (uint8_t)(x*47+y*19) : 0;
+                }
+                memcpy(reference, fast, sizeof(fast));
+                draw2d_surface_t dest = {fast,W,H,sizeof(fast[0]),sizeof(fast),DRAW2D_ARGB8_PREMULTIPLIED};
+                draw2d_composite_t over = {DRAW2D_SOURCE_OVER,65535};
+                draw2d_damage_t got, want;
+                CHECK(draw2d_paint_image_at(&dest,coverage,NULL,sizeof(coverage),&image,
+                    cases[k].ox,cases[k].oy,over,W*H,&got)==DRAW2D_OK);
+                dest.pixels = reference;
+                CHECK(draw2d_paint_image_at(&dest,coverage,clip,sizeof(coverage),&image,
+                    cases[k].ox,cases[k].oy,over,W*H,&want)==DRAW2D_OK);
+                CHECK(!memcmp(fast,reference,sizeof(fast)));
+                CHECK(got.x0==want.x0 && got.x1==want.x1 && got.y0==want.y0 && got.y1==want.y1);
+            }
+        }
+    }
+}
 #include "test_draw2d_blur.inc"
 #include "test_draw2d_rect.inc"
 // canvas_bitmap_t.revision: a value no canvas has had before at every
@@ -366,7 +416,7 @@ static void revisions(void)
 
 int main(void)
 {
-    basics(); surfaces(); repeated_blends(); failures(); shared_owner(); pixels(); sparse_paint(); shared_blur(); rectangle_spans(); rectangle_blend_table(); revisions();
+    basics(); surfaces(); repeated_blends(); failures(); shared_owner(); pixels(); sparse_paint(); scaled_image_oracle(); shared_blur(); rectangle_spans(); rectangle_blend_table(); revisions();
     printf("Canvas core: %zu assertions passed (pixels, rounding, bounds, state, reset, refusal, ownership)\n", checks);
     return 0;
 }
