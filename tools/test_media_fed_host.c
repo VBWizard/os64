@@ -402,7 +402,7 @@ static void steady_slabs(void)
     os64_media_fed_t *fed;
     os64_media_fed_create(&fed);
     os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
-    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");   // fed at the end
     append(fed, v, &s_1080, s_1080.init[0], s_1080.init[1]);
     for (int round = 0; round < 2; round++)
         for (int i = 0; i < s_1080.count; i++) append_frag(fed, v, &s_1080, i);
@@ -416,13 +416,17 @@ static void steady_slabs(void)
           "steady slabs: three rounds of %d fragments made %llu slabs and reused %llu, %llu bytes spare", s_1080.count,
           (unsigned long long)(c.slabs_made - made), (unsigned long long)(c.slabs_reused - reused),
           (unsigned long long)c.spare_bytes);
-    uint64_t spare_1080 = c.spare_bytes;
-    // Segments under half the spares' size (480p after 1080p): the spares go.
+    // Segments under the recycling threshold (480p after 1080p, in this
+    // build) make no recyclable ask: each passes over the spares it cannot
+    // use, the 1080p slabs their overlaps free among them, and with the
+    // sound's after them none is left.
     append(fed, v, &s_480, s_480.init[0], s_480.init[1]);
     for (int i = 0; i < s_480.count; i++) append_frag(fed, v, &s_480, i);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
     os64_media_fed_counts(fed, &c);
-    CHECK(c.spare_bytes < spare_1080, "steady slabs: smaller segments left %llu spare (was %llu)",
-          (unsigned long long)c.spare_bytes, (unsigned long long)spare_1080);
+    CHECK(s_a44.count >= 4 && c.spare_bytes == 0, "steady slabs: segments under the threshold left %llu spare",
+          (unsigned long long)c.spare_bytes);
     os64_media_fed_close(fed);
 }
 

@@ -29,12 +29,12 @@
 #define PIECE (64u * 1024u)     // a parse holds the lock for this much input at a time
 
 // The header before every block the memory functions give: the size asked,
-// the capacity it was made with (a recycled slab's may be more), and the
-// free queue's or the spares' link once it is released.
+// the capacity it was made with (a recycled slab's may be more), the free
+// queue's or the spares' link once it is released, and a spare's passes.
 typedef struct block {
     struct block *next;
     uint64_t size, capacity;
-    uint64_t pad;
+    uint64_t passes;            // a spare's: slab asks since it was kept that it could not serve
 } block_t;
 _Static_assert(sizeof(block_t) % 16 == 0, "a block's payload stays 16-aligned");
 
@@ -44,18 +44,24 @@ _Static_assert(sizeof(block_t) % 16 == 0, "a block's payload stays 16-aligned");
 // of at least SPARE_MIN (the heap's region threshold) is kept as a SPARE,
 // SPARES of them at most, and an ask takes the smallest spare that holds it
 // and is no bigger than the class of half again the ask. An ask no spare
-// fits lets go of the spares bigger than that (the stream's mdats got
-// smaller: a quality drop must not pin big slabs), as a release keeps no
-// slab bigger than that for the latest ask; and it makes its block a
-// quarter octave class big (at most 19% over, and a page's multiple), so
-// that the next mdat, a little larger or smaller, fits it when it comes
-// back. Spares are kept only while the page holds the fed media; its close
-// lets them go.
+// fits makes its block a quarter octave class big (at most 19% over, and a
+// page's multiple), so that the next mdat, a little larger or smaller, fits
+// it when it comes back.
+// A SPARE NOBODY CAN USE GOES, so a quality drop pins no big slab: an ask of
+// that size lets go of every spare bigger than its bound, and a release
+// keeps none bigger than the latest such ask's; and since a stream whose
+// segments fall under SPARE_MIN makes no such ask at all, every slab ask of
+// any size (a smaller segment, the sound's beside it, the parser's own)
+// counts a pass against each spare it cannot use, and a spare passed over
+// SPARE_PASSES times is let go. (A spare that fits but was not the one
+// taken is not passed over.) Spares are kept only while the page holds the
+// fed media; its close lets them go.
 #ifndef MEDIA_FED_SPARE_MIN             // a host test's, to recycle its small fixture's slabs
 #define MEDIA_FED_SPARE_MIN (128u * 1024u)
 #endif
 #define SPARE_MIN MEDIA_FED_SPARE_MIN
 #define SPARES 2
+#define SPARE_PASSES 4
 
 typedef struct {
     os64_media_fed_t *fed;
@@ -139,9 +145,29 @@ static size_t spare_bound(size_t bytes)
     return bytes > SIZE_MAX / 2 ? bytes : slab_capacity(bytes + bytes / 2);
 }
 
+// Under the lock, at every slab ask of `bytes` (recyclable or not): the
+// spares bigger than a recyclable ask's bound go, and each spare the ask
+// cannot use is passed over once, and goes at its SPARE_PASSES'th.
+static void spares_age(os64_media_fed_t *fed, size_t bytes, bool recyclable)
+{
+    size_t bound = recyclable ? spare_bound(bytes) : 0;
+    for (block_t **l = &fed->spares; *l;) {
+        block_t *b = *l;
+        bool usable = recyclable && b->capacity >= bytes && b->capacity <= bound;
+        if (recyclable && b->capacity > bound) {
+            spare_drop(fed, l);
+            continue;
+        }
+        if (!usable && ++b->passes >= SPARE_PASSES) {
+            spare_drop(fed, l);
+            continue;
+        }
+        l = &b->next;
+    }
+}
+
 // Under the lock: the smallest spare that holds `bytes` within its bound,
-// taken off the list; NULL when none fits, after letting go of those too
-// big for it.
+// taken off the list; NULL when none fits.
 static block_t *spare_take(os64_media_fed_t *fed, size_t bytes)
 {
     size_t bound = spare_bound(bytes);
@@ -149,20 +175,14 @@ static block_t *spare_take(os64_media_fed_t *fed, size_t bytes)
     for (block_t **l = &fed->spares; *l; l = &(*l)->next)
         if ((*l)->capacity >= bytes && (*l)->capacity <= bound && (best == 0 || (*l)->capacity < (*best)->capacity))
             best = l;
-    if (best != 0) {
-        block_t *b = *best;
-        *best = b->next;
-        fed->spare_count--;
-        fed->counts.spare_bytes -= b->capacity + MEDIA_FED_PADDING;
-        fed->counts.slabs_reused++;
-        return b;
-    }
-    for (block_t **l = &fed->spares; *l;)
-        if ((*l)->capacity > bound)
-            spare_drop(fed, l);
-        else
-            l = &(*l)->next;
-    return 0;
+    if (best == 0)
+        return 0;
+    block_t *b = *best;
+    *best = b->next;
+    fed->spare_count--;
+    fed->counts.spare_bytes -= b->capacity + MEDIA_FED_PADDING;
+    fed->counts.slabs_reused++;
+    return b;
 }
 
 // Under the lock (every caller holds it).
@@ -175,6 +195,8 @@ static void *fed_alloc(void *context, size_t bytes)
     if (spared)
         m->fed->last_slab_ask = bytes;
     block_t *b = spared ? spare_take(m->fed, bytes) : 0;
+    if (m->slabs)
+        spares_age(m->fed, bytes, spared);
     if (b == 0) {
         size_t capacity = spared ? slab_capacity(bytes) : bytes;
         b = os64_malloc(sizeof(block_t) + capacity + MEDIA_FED_PADDING);
@@ -210,6 +232,7 @@ static void fed_release(void *context, void *block)
         fed->counts.block_bytes -= b->capacity + MEDIA_FED_PADDING;
     if (m->slabs && b->capacity >= SPARE_MIN && !fed->closed && fed->spare_count < SPARES &&
         b->capacity <= spare_bound(fed->last_slab_ask)) {
+        b->passes = 0;
         b->next = fed->spares;
         fed->spares = b;
         fed->spare_count++;

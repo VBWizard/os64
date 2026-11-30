@@ -147,11 +147,12 @@ run_under() {
     mkdir -p "$out"
     # shellcheck disable=SC2206  # the flags are words
     local cc=(gcc -std=c17 -g -O1 -Wall -Wextra -Werror $flags -D_GNU_SOURCE)
-    # The slabs recycled at the fixture's size (its mdats are a few KiB), and
+    # The slabs recycled at the fixture's size (1080p's mdats, 10 KiB, over the line; 480p's and the
+    # sound's, under 5 KiB, under it), and
     # media.c's AVFrames counted, so a steady state is seen to take none.
     for c in media media_scale media_fed media_fed_sound media_track media_fragment; do
         "${cc[@]}" -I "$work/shim" -I $M -I $M/include -I $S/include -I abi/include -I "$ff/include" \
-            -DMEDIA_FED_SPARE_MIN=4096 -Dav_frame_alloc=counted_av_frame_alloc \
+            -DMEDIA_FED_SPARE_MIN=5000 -Dav_frame_alloc=counted_av_frame_alloc \
             -Wno-unused-function -c $M/$c.c -o "$out/$c.o"
     done
     "${cc[@]}" -I $M -c $M/media_pcm.c -o "$out/media_pcm.o"
