@@ -42,7 +42,7 @@ static bool pointer_default(void *opaque, const os64_html_node_t *node,
         // its drawn strip was the strip's, handed the press by the replay);
         // the player only queues the ask, which runs at the loop's next turn.
         if (!prevented && node != NULL)
-            (void)player_click(node, p->native.mouse.x, p->native.mouse.y);
+            (void)player_click(node, p->native.mouse.x, p->native.mouse.y, p->native.tick);
         return true;
     }
     if (os64_streq(event->type, "auxclick")) return true;
