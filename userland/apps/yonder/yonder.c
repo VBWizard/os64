@@ -263,10 +263,12 @@ static uint64_t animation_time_ms(void)
 // serif, sans and mono, each regular, bold, italic and bold italic, at any
 // size, from `fonts.conf`'s family lines or the shipped DejaVu faces.
 
-static void *text_alloc(void *ctx, size_t n)
+// The text provider's memory: a region the heap takes for it is booked to
+// the libflow code that asked (os64/mem.h, the `_from` doors).
+static void *__attribute__((noinline)) text_alloc(void *ctx, size_t n)
 {
     (void)ctx;
-    return os64_malloc(n);
+    return os64_malloc_from(n, __builtin_return_address(0));
 }
 
 static void text_free(void *ctx, void *p, size_t n)
@@ -7438,10 +7440,11 @@ static void open_address(const char *typed, NavKind kind, const way_position_t *
 
 // ── Pictures ────────────────────────────────────────────────────────────
 
-static char *copy_text(const char *text)
+// Booked to copy_text's caller (os64/mem.h, the `_from` doors).
+static char *__attribute__((noinline)) copy_text(const char *text)
 {
     size_t n = os64_strlen(text) + 1;
-    char *out = os64_malloc(n);
+    char *out = os64_malloc_from(n, __builtin_return_address(0));
     if (out != NULL)
         os64_memcpy(out, text, n);
     return out;
@@ -10833,6 +10836,51 @@ static bool effects_lines(DiagText *e)
     return true;
 }
 
+// WHO MAPS (os64/heap.h): every row of the heap's table of who took
+// regions, since the program began, as raw addresses, and the libraries to
+// read them against (their bases and file identities, which only the kernel
+// knows: /proc/self/heap's `lib` lines). Two lines, written again at each
+// reading; the addresses are mapped to names offline.
+static void heap_callers_lines(Page *p)
+{
+    os64_heap_report_t heap;
+    os64_heap_report_copy(&heap);
+    DiagText t = {0}, l = {0};
+    uint64_t used = heap.callers_used < OS64_HEAP_CALLERS ? heap.callers_used : OS64_HEAP_CALLERS;
+    for (uint64_t i = 0; i < OS64_HEAP_CALLERS; i++) {
+        const os64_heap_caller_t *c = &heap.callers[i];
+        bool others = i == OS64_HEAP_CALLERS - 1 && c->caller == OS64_HEAP_CALLER_OTHERS;
+        if ((i >= used && !others) || c->taken == 0)
+            continue;
+        char who[24];
+        if (others)
+            os64_snprintf(who, sizeof(who), "others");
+        else if (c->caller == OS64_HEAP_CALLER_POOLS)
+            os64_snprintf(who, sizeof(who), "pools");
+        else
+            os64_snprintf(who, sizeof(who), "0x%lx", (unsigned long)c->caller);
+        dt_put(&t, "%s%s taken %lu given %lu, %lu bytes taken", t.s != NULL ? "; " : "", who,
+               (unsigned long)c->taken, (unsigned long)c->given, (unsigned long)c->bytes_taken);
+    }
+    uint8_t *file = NULL;
+    size_t length = 0;
+    if (os64_slurp("/proc/self/heap", 64 * 1024, &file, &length) == OS64_SLURP_OK) {
+        for (size_t at = 0; at < length;) {
+            size_t end = at;
+            while (end < length && file[end] != '\n')
+                end++;
+            if (end - at > 4 && os64_memcmp(file + at, "lib\t", 4) == 0)
+                dt_put(&l, "%s%.*s", l.s != NULL ? "; " : "", (int)(end - at - 4), (const char *)file + at + 4);
+            at = end + 1;
+        }
+        os64_free(file);
+    }
+    yonder_diag_fact(p->diag, "heap callers", t.s != NULL ? dt_text(&t) : "none");
+    yonder_diag_fact(p->diag, "heap libraries", l.s != NULL ? dt_text(&l) : "none");
+    os64_free(t.s);
+    os64_free(l.s);
+}
+
 static void diag_paint(Page *p)
 {
     DiagText t = {0}, u = {0}, w = {0}, h = {0};
@@ -10841,6 +10889,7 @@ static void diag_paint(Page *p)
     heap_regions_reading(&h);
     yonder_diag_fact(p->diag, "heap", dt_text(&h));
     os64_free(h.s);
+    heap_callers_lines(p);
     if (timed)
         yonder_diag_fact(p->diag, "paint stages", dt_text(&u));
     else
@@ -21711,18 +21760,21 @@ static void glass_text(void *ctx, const flow_box_t *b, int32_t x, int32_t baseli
 }
 
 #define YONDER_SVG_MEMORY_MAX ((size_t)64 * 1024 * 1024)
-static os64_geometry_status_t svg_allocate(void *ctx, size_t bytes, void **out)
+// A region the heap takes for it is booked to the libsvg code that asked
+// (os64/mem.h, the `_from` doors).
+static os64_geometry_status_t __attribute__((noinline)) svg_allocate(void *ctx, size_t bytes, void **out)
 {
+    const void *caller = __builtin_return_address(0);
     Page *p = ctx;
     *out = NULL;
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_cache_trim(p->svg_cache);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         return OS64_GEOMETRY_LIMIT;
-    *out = os64_malloc(bytes);
+    *out = os64_malloc_from(bytes, caller);
     if (!*out) {
         yonder_svg_cache_trim(p->svg_cache);
-        *out = os64_malloc(bytes);
+        *out = os64_malloc_from(bytes, caller);
     }
     if (!*out)
         return OS64_GEOMETRY_NO_MEMORY;

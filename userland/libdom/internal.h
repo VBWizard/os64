@@ -1049,6 +1049,10 @@ bool d_require_callback(os64_dom_t *owner, JSContext *ctx, JSValueConst callback
  * `kind` (MEMORY_CENSUS.md § 4); d_alloc is d_alloc_kind's OTHER. Zeroed.
  * d_free reads the kind back from the block, so nothing else is passed. */
 void *d_alloc_kind(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind);
+/* The same, for a libdom helper between its caller and d_alloc_kind: a
+ * region the heap takes is booked to `caller` (os64/mem.h, the `_from`
+ * doors), the helper's own return address. */
+void *d_alloc_kind_from(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind, const void *caller);
 void *d_alloc(os64_dom_t *dom, size_t size);
 void d_free(os64_dom_t *dom, void *ptr);
 JSValue d_error(JSContext *ctx, const char *name, const char *message);

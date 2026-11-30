@@ -112,6 +112,49 @@ void *os64_calloc(size_t count, size_t size);
 // whatever os64_malloc_aligned gave the block it started as.
 void *os64_realloc(void *ptr, size_t size);
 
+// The same four, for a WRAPPER: a function between its own caller and the
+// heap. A region the heap takes for a block is booked in /proc/<pid>/heap to
+// the code that asked (os64/heap.h, WHO MAPS), which a public door reads as
+// its own return address; through a wrapper that would be the wrapper,
+// always. A wrapper calls these instead, handing its own return address
+// (`__builtin_return_address(0)`, with the wrapper kept out of line so that
+// address is its caller's), and the region is booked there. Everything else
+// is the plain door's.
+//
+// ON THE HOST (a tools/ suite, built by the host's compiler, which defines
+// __linux__; os64's cross compiler does not) they are the plain doors,
+// inline: a suite's shim stands in for the heap and has no regions to book,
+// and the shims are the suites' own. A file that defines the doors itself
+// says OS64_HEAP_SOURCE first: the heap, and a shim that stands in for it
+// under code built for os64.
+#if defined(__linux__) && !defined(OS64_HEAP_SOURCE)
+static inline void *os64_malloc_from(size_t size, const void *caller)
+{
+    (void)caller;
+    return os64_malloc(size);
+}
+static inline void *os64_malloc_aligned_from(size_t size, size_t alignment, const void *caller)
+{
+    (void)caller;
+    return os64_malloc_aligned(size, alignment);
+}
+static inline void *os64_calloc_from(size_t count, size_t size, const void *caller)
+{
+    (void)caller;
+    return os64_calloc(count, size);
+}
+static inline void *os64_realloc_from(void *ptr, size_t size, const void *caller)
+{
+    (void)caller;
+    return os64_realloc(ptr, size);
+}
+#else
+void *os64_malloc_from(size_t size, const void *caller);
+void *os64_malloc_aligned_from(size_t size, size_t alignment, const void *caller);
+void *os64_calloc_from(size_t count, size_t size, const void *caller);
+void *os64_realloc_from(void *ptr, size_t size, const void *caller);
+#endif
+
 // Called ONCE by libos64's own init, before main. Zeroes the heap state and
 // registers the report struct with the kernel so /proc/<pid>/heap answers
 // even for a program that never allocates. Idempotent.

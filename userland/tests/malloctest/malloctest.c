@@ -7,7 +7,8 @@
 //
 // Three personalities, chosen by argv so the roster can run all of them:
 //
-//   malloctest              the battery -> 0x0A110C00 ("ALLOC 00")
+//   malloctest              the battery, /proc/<pid>/heap's callers and
+//                           libraries among it -> 0x0A110C00 ("ALLOC 00")
 //   malloctest doublefree   frees one block twice -> must die 0xF12EEBAD
 //   malloctest stomp        overruns a block -> must die 0xCA9A12ED
 //   malloctest threads [n]  n threads (default 4) hammering ONE shared heap,
@@ -39,6 +40,7 @@
 #define FAIL_BIG               0x0A110C0BUL   // the dedicated-region path
 #define FAIL_POISON            0x0A110C0CUL   // a freed body was not poisoned
 #define FAIL_ALIGNED           0x0A110C0DUL   // os64_malloc_aligned broke a promise
+#define FAIL_CALLERS           0x0A110C0EUL   // /proc/<pid>/heap's callers or libraries wrong
 
 // ── the battery ─────────────────────────────────────────────────────────────
 
@@ -403,6 +405,128 @@ static uint32_t test_proc_heap(void)
 
     for (int i = 0; i < 4; i++)
         os64_free(held[i]);
+    return 0;
+}
+
+// ── who maps (os64/heap.h) ──────────────────────────────────────────────────
+
+// A call site of its own, and a wrapper that hands its caller through
+// (os64/mem.h, the `_from` doors), called from two, each asking a size of
+// its own so its row can be told by its bytes. Every function here uses its
+// result after the call (`kept`): one that only returned it would be a tail
+// call, its frame gone before the door ran, and the door would name its
+// caller instead. So a wrapper using the plain door would be named itself,
+// once for both its callers.
+static __attribute__((noinline)) void *kept(void *p)
+{
+    __asm__ volatile("" : : "r"(p) : "memory");
+    return p;
+}
+static __attribute__((noinline)) void *big_here(void) { return kept(os64_malloc(230 * 1024)); }
+static __attribute__((noinline)) void *wrapper(size_t n)
+{
+    return kept(os64_malloc_from(n, __builtin_return_address(0)));
+}
+static __attribute__((noinline)) void *wrapped_one(void) { return kept(wrapper(150 * 1024)); }
+static __attribute__((noinline)) void *wrapped_two(void) { return kept(wrapper(170 * 1024)); }
+
+static uint64_t hex_at(const char *p)
+{
+    uint64_t v = 0;
+    for (;; p++) {
+        char c = *p;
+        if (c >= '0' && c <= '9') v = v * 16 + (uint64_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') v = v * 16 + (uint64_t)(c - 'a' + 10);
+        else return v;
+    }
+}
+
+// The number after `word` on the line at `p`, or ~0 when the line has none.
+static uint64_t line_number(const char *p, const char *word)
+{
+    size_t n = os64_strlen(word);
+    for (; *p != '\0' && *p != '\n'; p++)
+        if (os64_memcmp(p, word, n) == 0)
+            return os64_atou(p + n);
+    return ~0ULL;
+}
+
+// The `caller` row whose bytes taken lie in [size, size + 8 KiB), the heap's
+// header and page rounding: its caller, taken and given. False when none.
+static bool row_for(const char *text, uint64_t size, uint64_t *caller, uint64_t *taken, uint64_t *given)
+{
+    for (const char *p = text; *p != '\0'; p++) {
+        if (!((p == text || p[-1] == '\n') && os64_memcmp(p, "caller\t0x", 9) == 0))
+            continue;
+        uint64_t bytes = line_number(p, " bytes_taken ");
+        if (bytes == ~0ULL || bytes < size || bytes >= size + 8192)
+            continue;
+        *caller = hex_at(p + 9);
+        *taken = line_number(p, " taken ");
+        *given = line_number(p, " given ");
+        return true;
+    }
+    return false;
+}
+
+// `caller` is a return address in `fn`, just past its one call: within its
+// first 32 bytes.
+static bool inside(uint64_t caller, const void *fn)
+{
+    return caller - (uint64_t)(uintptr_t)fn < 32;
+}
+
+static uint32_t test_proc_callers(void)
+{
+    void *a = big_here(), *w1 = wrapped_one(), *w2 = wrapped_two();
+    if (a == NULL || w1 == NULL || w2 == NULL)
+        return FAIL_NULL;
+    os64_free(a);
+    os64_free(w1);
+    os64_free(w2);
+
+    char path[64];
+    os64_snprintf(path, sizeof(path), "/proc/%lu/heap", os64_taskid());
+    int32_t h = (int32_t)os64_open(path, "r");
+    if (h < 0)
+        return FAIL_PROC;
+    static char text[16384];
+    int64_t n = os64_read(h, text, sizeof(text) - 1);
+    os64_close(h);
+    if (n <= 0)
+        return FAIL_PROC;
+    text[n] = '\0';
+
+    // Each asker its own row, one region taken and given back, named where
+    // it asked; through the wrapper, its two callers, never the wrapper.
+    static const struct { uint64_t size; const char *what; } kAsks[] = {
+        {230 * 1024, "a call site of its own"}, {150 * 1024, "the wrapper's first caller"},
+        {170 * 1024, "the wrapper's second caller"},
+    };
+    const void *const askers[] = {big_here, wrapped_one, wrapped_two};
+    for (int i = 0; i < 3; i++) {
+        uint64_t caller = 0, taken = 0, given = 0;
+        bool found = row_for(text, kAsks[i].size, &caller, &taken, &given);
+        if (!found || taken != 1 || given != 1 || !inside(caller, askers[i])) {
+            os64_printf("malloctest: %s (%lu bytes, asked at %p): %s, caller 0x%lx taken %lu given %lu; the file:\n%s",
+                        kAsks[i].what, kAsks[i].size, askers[i], found ? "row wrong" : "no row", caller, taken,
+                        given, text);
+            return FAIL_CALLERS;
+        }
+    }
+    bool libos64 = false;
+    for (const char *p = text; *p != '\0' && !libos64; p++)
+        if ((p == text || p[-1] == '\n') && os64_memcmp(p, "lib\t0x", 6) == 0) {
+            const char *end = p;
+            while (*end != '\0' && *end != '\n') end++;
+            for (const char *q = p; q + 10 <= end && !libos64; q++)
+                libos64 = os64_memcmp(q, "libos64.so", 10) == 0;
+        }
+    if (!libos64) {
+        os64_printf("malloctest: no lib line names libos64.so; the file:\n%s", text);
+        return FAIL_CALLERS;
+    }
+    os64_printf("malloctest: /proc heap names who took its regions, and the libraries to read them against\n");
     return 0;
 }
 
@@ -775,6 +899,7 @@ int main(int argc, char **argv)
         return (int)FAIL_VERIFY;
 
     if ((r = test_proc_heap()) != 0)            return (int)r;
+    if ((r = test_proc_callers()) != 0)         return (int)r;
 
     if (os64_heap_verify() != 0)
         return (int)FAIL_VERIFY;
