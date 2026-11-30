@@ -74,7 +74,9 @@ struct yonder_player {
     bool is_full;
     // The keyboard's stop is the button (Tab from the strip reaches it,
     // Shift+Tab goes back). Space and Enter there are the button's; the
-    // strip's other keys work from either stop.
+    // strip's other keys work from either stop. The window sets it for a
+    // focus arriving by Shift+Tab and clears it when the focus or the
+    // button goes.
     bool on_full;
 };
 

@@ -394,7 +394,6 @@ static void player_cancel(os64_ui_widget_t *w)
     yonder_player_t *p = (yonder_player_t *)w;
     p->drag = YONDER_PLAYER_DRAG_NONE;
     p->seq = 0;
-    p->on_full = false;
 }
 
 // The keys. An arrow arrives as ESC [ and its letter, one event each, and

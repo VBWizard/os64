@@ -2976,7 +2976,8 @@ static void player_cases(void) {
         check(!player_key_mod(&fp, 'f', 0) && s_player_fulls == 2, "player: no key of its own for full screen");
         fp.on_full = true;
         yonder_player_class.cancel(&fp.w);
-        check(!fp.on_full, "player: losing the focus forgets the button's stop");
+        check(fp.on_full, "player: a cancelled gesture (a resize at full screen's edge) keeps the button's stop");
+
         yonder_player_release(&fp);
     }
     yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, false, &parts);
@@ -3098,53 +3099,100 @@ static void player_cases(void) {
     probe_drop();
     /* The full-screen button (V.8.3): a video's player offers it where full
      * screen can be had and Tab then reaches it, an audio's never; two
-     * clicks on the picture close together ask for it, two apart do not. */
-    probe_page("<p><video id=c controls src=a.mp3></video><audio id=a controls src=b.mp3></audio></p>", true);
+     * clicks on the picture close together ask for it, two apart do not.
+     * A click's time is its event's tick (the host's clock runs 1000 a
+     * second, so a tick is a millisecond here). */
+    probe_page("<p><video id=c controls src=a.mp3></video><audio id=a controls src=b.mp3></audio>"
+               "<video id=d controls src=c.mp3></video></p>", true);
     script_turn();
     (void)yonder_scripts_media_turn(g.page.scripts);    // the binding, as the loop makes it for media
     players_show();
-    Player *pv = NULL, *pa = NULL;
+    Player *pv = NULL, *pa = NULL, *pd = NULL;
     for (int32_t i = 0; i < g.nplayers; i++) {
         if (g.players[i]->node == probe_id("c")) pv = g.players[i];
         if (g.players[i]->node == probe_id("a")) pa = g.players[i];
+        if (g.players[i]->node == probe_id("d")) pd = g.players[i];
     }
     check(pv != NULL && pv->p.can_full && pv->p.w.accepts_tab && pv->p.full != NULL,
           "player: a video's player offers full screen, and takes Tab to reach it");
     check(pa != NULL && !pa->p.can_full && !pa->p.w.accepts_tab, "player: an audio's offers none");
     const flow_box_t *vb = flow_box_for(g.page.tree, probe_id("c"));
-    if (pv != NULL && vb != NULL) {
-        os64_gui_rect_t at = flow_box_doc_rect(vb, scroll_now());
+    const flow_box_t *db = flow_box_for(g.page.tree, probe_id("d"));
+    if (pv != NULL && pd != NULL && vb != NULL && db != NULL) {
+        os64_gui_rect_t at = flow_box_doc_rect(vb, scroll_now()), dat = flow_box_doc_rect(db, scroll_now());
         int32_t x = at.x + at.w / 2 - g.sx + g.view.bounds.x, y = at.y + 10 - g.sy + g.view.bounds.y;
+        int32_t dx = dat.x + dat.w / 2 - g.sx + g.view.bounds.x, dy = dat.y + 10 - g.sy + g.view.bounds.y;
+        const uint64_t W = PLAYER_DOUBLE_CLICK_MS;     // the window, in this host's ticks
+        uint64_t t = 100000;
         pv->full_asked = false;
-        pv->picture_click_ms = 0;
-        now_ms += 1000;                     // a clock past zero, as since boot
-        (void)player_click(pv->node, x, y);
+        (void)player_click(pv->node, x, y, t);
         check(!pv->full_asked, "player: one click on the picture is not a double-click");
-        now_ms += PLAYER_DOUBLE_CLICK_MS / 2;
-        (void)player_click(pv->node, x, y);
+        (void)player_click(pv->node, x, y, t += W / 2);
         check(pv->full_asked, "player: two clicks on the picture close together ask for full screen");
         s_fs.enter_owed = false;
         players_ask_run();
         check(!pv->full_asked && s_fs.enter_owed,
               "player: the ask is a full-screen request at the turn, which the window is asked to answer");
         s_fs.enter_owed = false;
-        now_ms += PLAYER_DOUBLE_CLICK_MS / 4;
-        (void)player_click(pv->node, x, y);
+        (void)player_click(pv->node, x, y, t += W / 4);
         check(!pv->full_asked, "player: a third click soon after is not a second double-click");
-        pv->full_asked = false;
+        (void)player_click(pv->node, x, y, t += W * 2);
+        (void)player_click(pv->node, x, y, t += W * 2);
+        check(!pv->full_asked, "player: two clicks far apart do not");
+        /* Clicks that waited behind a script reach the loop together; their
+         * ticks say when they were made. */
+        now_ms += 5;
+        (void)player_click(pv->node, x, y, t += W * 2);
+        (void)player_click(pv->node, x, y, t += W * 2);
+        check(!pv->full_asked, "player: two clicks made apart are not a double-click, however late they arrive");
         pv->p.can_full = false;
-        now_ms += PLAYER_DOUBLE_CLICK_MS * 2;
-        (void)player_click(pv->node, x, y);
-        now_ms += PLAYER_DOUBLE_CLICK_MS / 2;
-        (void)player_click(pv->node, x, y);
+        (void)player_click(pv->node, x, y, t += W * 2);
+        (void)player_click(pv->node, x, y, t += W / 2);
         check(!pv->full_asked, "player: a video that may not go full screen takes no double-click");
         pv->p.can_full = true;
-        now_ms += PLAYER_DOUBLE_CLICK_MS * 2;
-        (void)player_click(pv->node, x, y);
-        now_ms += PLAYER_DOUBLE_CLICK_MS * 2;
-        (void)player_click(pv->node, x, y);
-        check(!pv->full_asked, "player: two clicks far apart do not");
+        /* Between the picture's two clicks, a click elsewhere ends it: on
+         * the strip, or on another video's picture. */
+        (void)player_click(pv->node, x, y, t += W * 2);
+        const os64_gui_rect_t sb = pv->p.w.bounds;
+        check(player_click(pv->node, sb.x + 2, sb.y + sb.h / 2, t += W / 8), "player: a click on the strip is the strip's");
+        (void)player_click(pv->node, x, y, t += W / 8);
+        check(!pv->full_asked, "player: a click on the strip between two on the picture breaks the double-click");
+        (void)player_click(pv->node, x, y, t += W * 2);
+        (void)player_click(pd->node, dx, dy, t += W / 8);
+        (void)player_click(pv->node, x, y, t += W / 8);
+        check(!pv->full_asked && !pd->full_asked, "player: a click on another video between them breaks it too");
+        /* The button's stop: taken by a focus arriving by Shift+Tab, let go
+         * when the focus goes. */
+        pv->had_focus = false;
+        pv->p.w.focused = true;
+        pv->p.by_press = false;
+        s_tab_back = true;
+        strips_turn(false);
+        check(pv->p.keyed && pv->p.on_full, "player: a focus arriving by Shift+Tab lands on the button");
+        pv->p.w.focused = false;
+        strips_turn(false);
+        check(!pv->p.on_full, "player: the button's stop goes with the focus");
+        pv->had_focus = false;
+        pv->p.w.focused = true;
+        strips_turn(false);
+        bool was_on = pv->p.on_full;
+        pv->p.can_full = false;
+        strips_turn(false);
+        check(was_on && !pv->p.on_full, "player: the button's stop goes with the button");
+        pv->p.can_full = true;
+        pv->p.w.focused = false;
+        strips_turn(false);
+        pv->had_focus = false;
+        pv->p.w.focused = true;
+        s_tab_back = false;
+        strips_turn(false);
+        check(pv->p.keyed && !pv->p.on_full, "player: a focus arriving by Tab lands on the strip");
+        pv->p.w.focused = false;
+        strips_turn(false);
         pv->nasks = 0;
+        pd->nasks = 0;
+    } else {
+        check(false, "player: the full-screen page has two videos with players");
     }
     probe_drop();
     probe_page("<p><audio id=a controls src=a.mp3></audio></p>", false);
