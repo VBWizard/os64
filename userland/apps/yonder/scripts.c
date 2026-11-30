@@ -2724,6 +2724,15 @@ bool yonder_scripts_media_fire(yonder_scripts_t *s, os64_js_outcome_t *out)
     return true;
 }
 
+bool yonder_scripts_mse_counts(const yonder_scripts_t *s, os64_dom_mse_counts_t *out)
+{
+    if (s == NULL || s->dead || s->dom == NULL) {
+        os64_memset(out, 0, sizeof(*out));
+        return false;
+    }
+    return os64_dom_mse_counts(s->dom, out);
+}
+
 bool yonder_scripts_media_view(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_media_view_t *out)
 {
     if (s == NULL || s->dead || s->dom == NULL) {
