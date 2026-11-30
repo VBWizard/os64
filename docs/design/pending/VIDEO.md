@@ -1039,9 +1039,11 @@ double-click.**
   the element. Pressed while its element is full screen, it leaves, as
   Escape does. The page hears `fullscreenchange` as for its own request.
 - **The keyboard** reaches it by Tab: the controls are one widget with two
-  stops, the strip's and the button's, and Space or Enter on the button
-  toggles. There is no key of its own (Chris: a key would take a page's).
-- **A double-click on the picture** (two clicks within 500 ms) toggles
+  stops, the strip's and then the button's (Shift+Tab arrives on the
+  button), and Space or Enter on the button toggles. There is no key of its own (Chris: a key would take a page's).
+- **A double-click on the picture** (two clicks on it made within 500 ms,
+  timed by their events' ticks, with no click on a strip or another
+  video's picture between) toggles
   too; its two clicks have played and paused, so the element ends as it
   was. yonder fires no `dblclick`, so a page keeps the gesture by
   preventing the second click.
