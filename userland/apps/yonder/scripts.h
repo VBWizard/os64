@@ -159,6 +159,7 @@ typedef struct {
     // innerText's facts (given `opaque`); zeroed, innerText is textContent.
     os64_dom_text_style_provider_t text_style;
     os64_dom_image_provider_t images;
+    os64_dom_draw_image_fn draw_image_observer;
     // The media elements' host (dom/media.h), with its own opaque; zeroed,
     // a media element plays nothing.
     os64_dom_media_provider_t media;

@@ -447,6 +447,18 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- With `ledger = profile`, **`canvas drawImage reading N`** groups the
+  visible document's calls by the area of the destination coverage buffer in
+  bitmap pixels, after transform and clipping and including the raster fringe.
+  Each group gives calls, summed box pixels and milliseconds for source
+  acquisition, outline creation, coverage-mask allocation/clear/rasterization,
+  and pixel sampling/compositing. The remaining time includes bounds, clip
+  preparation, cleanup and source release. Shadow draws use their own path
+  and group. Unavailable sources and draws with no coverage box are counted
+  separately. Timing starts after argument validation and conversion. The
+  script ledger's `drawImage` entry also includes binding dispatch and return.
+  The numbered spans follow the paint readings.
+
 ### The load's timeline (load_timeline.h)
 
 The lines above say how much each kind of work cost over a span; none says

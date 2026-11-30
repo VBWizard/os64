@@ -513,6 +513,8 @@ struct os64_dom {
     bool mutation_installed;
     size_t canvas_bytes;
     os64_dom_image_provider_t image_provider;
+    os64_dom_draw_image_fn draw_image_observer;
+    void *draw_image_opaque;
     /* The image check's quiet key: what image_quiet_key (canvas_image.c) answered before
      * the last pass that found nothing owed, which leaves the next pass
      * nothing to find while the key stays the same; 0, none. */

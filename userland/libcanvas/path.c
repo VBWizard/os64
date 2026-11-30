@@ -364,7 +364,8 @@ static bool fill_outside(const canvas_context_t *c,const Path *path)
 }
 /* Geometry and coverage are scratch until preparation succeeds. Neither a
  * backend refusal nor a failed clip allocation can partially paint a bitmap. */
-static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool even_odd,const draw2d_image_t *image)
+static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool even_odd,const draw2d_image_t *image,
+                              canvas_image_trace_t *trace)
 {
     const os64_geometry_backend_t *b=c->options.geometry;
     if(!b || b->revision!=OS64_GEOMETRY_BACKEND_REVISION ||
@@ -411,7 +412,12 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
     }
     os64_geometry_context_t *geometry=NULL;
     os64_geometry_options_t options={.memory={c,geometry_alloc,geometry_free},.max_work=c->options.max_geometry_work};
-    status=c_geometry_status(b->create(&options,&geometry));if(status!=CANVAS_OK)goto done;
+    if(trace)trace->outline_start=trace->now();
+    status=c_geometry_status(b->create(&options,&geometry));
+    if(status!=CANVAS_OK) {
+        if(trace)trace->outline_end=trace->now();
+        goto done;
+    }
     os64_geometry_outline_t *outline=NULL;
     if(mode==2 && (cut.center.count||cut.caps.count)) {
         os64_geometry_stroke_t line=c->state.line;
@@ -421,7 +427,9 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
             cut.caps.commands,cut.caps.count,&map,1.0/64,&line,&outline));
     } else if(mode!=2 && path->count)
         status=c_geometry_status(b->path(geometry,path->commands,path->count,&map,1.0/64,&outline));
+    if(trace)trace->outline_end=trace->now();
     if(status==CANVAS_OK && mode!=1 && mode!=3 && c_shadows(c)) {
+        if(trace)trace->shadow=true;
         status=c_shadow_paint(c,geometry,outline,&map,even_odd,
             (draw2d_solid_t){mode==2?c->state.stroke_argb:c->state.fill_argb},gradient?&shader:NULL,image);
         if(outline)b->release(geometry,outline);
@@ -452,12 +460,17 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
     size_t covered=(size_t)width*height;
     uint8_t *coverage=NULL,*clip_copy=NULL;
     const uint8_t *clip=NULL;
+    if(trace) {
+        trace->pixels=covered;
+        trace->mask_start=trace->now();
+    }
     if(status==CANVAS_OK && covered)status=c_allocate(c,covered,(void **)&coverage);
     if(status==CANVAS_OK && covered) {
         for(size_t i=0;i<covered;++i)coverage[i]=0;
         os64_geometry_target_t target={box.x0,box.y0,width,height,width,covered,coverage,even_odd};
         if(outline)status=c_geometry_status(b->raster(geometry,outline,&map,&target));
     }
+    if(trace)trace->mask_end=trace->now();
     if(outline)b->release(geometry,outline);
     b->destroy(geometry);
     if(status==CANVAS_OK && !covered && mode!=3)goto done;
@@ -489,6 +502,7 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
         }
     } else if(status==CANVAS_OK) {
         draw2d_damage_t damage;
+        if(trace)trace->paint_start=trace->now();
         draw2d_status_t result=gradient?draw2d_paint_shader(&surface,coverage,clip,covered,&shader,
             (draw2d_composite_t){c->state.composite,(uint16_t)(c->state.global_alpha*65535+.5)},c->options.max_draw_pixels,&damage):image?draw2d_paint_image_at(&surface,coverage,clip,covered,image,box.x0,box.y0,
             (draw2d_composite_t){c->state.composite,(uint16_t)(c->state.global_alpha*65535+.5)},
@@ -496,6 +510,7 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
             (draw2d_solid_t){mode==2?c->state.stroke_argb:c->state.fill_argb},
             (draw2d_composite_t){mode==1?DRAW2D_CLEAR:c->state.composite,(uint16_t)(c->state.global_alpha*65535+.5)},
             c->options.max_draw_pixels,&damage);
+        if(trace)trace->paint_end=trace->now();
         status=result==DRAW2D_OK?CANVAS_OK:CANVAS_BAD_ARGUMENT;
         if(status==CANVAS_OK && damage.x1>damage.x0 && damage.y1>damage.y0) {
             damage.x0+=box.x0;damage.x1+=box.x0;damage.y0+=box.y0;damage.y1+=box.y0;
@@ -511,7 +526,7 @@ done:
 static canvas_status_t draw(canvas_context_t *c,int mode,bool even_odd)
 {
     canvas_status_t s=c_enter(c);if(s!=CANVAS_OK)return s;
-    return c_leave(c,render(c,&c->path,mode,even_odd,NULL));
+    return c_leave(c,render(c,&c->path,mode,even_odd,NULL,NULL));
 }
 canvas_status_t canvas_fill(canvas_context_t *c,bool even_odd){return draw(c,0,even_odd);}
 canvas_status_t canvas_stroke(canvas_context_t *c){return draw(c,2,false);}
@@ -534,7 +549,7 @@ canvas_status_t c_rectangle(canvas_context_t *c,double x,double y,double w,doubl
     }
     Path path={0};
     s=rectangle_path(c,&path,x,y,w,h);
-    if(s==CANVAS_OK)s=render(c,&path,mode,false,NULL);
+    if(s==CANVAS_OK)s=render(c,&path,mode,false,NULL,NULL);
     c_path_release(c,&path);return c_leave(c,s);
 }
 
@@ -548,6 +563,11 @@ canvas_status_t canvas_set_smoothing(canvas_context_t *c,bool enabled,unsigned q
 }
 canvas_status_t canvas_draw_image(canvas_context_t *c,const draw2d_surface_t *source,bool clean,
     double sx,double sy,double sw,double sh,double dx,double dy,double dw,double dh)
+{
+    return canvas_draw_image_traced(c,source,clean,sx,sy,sw,sh,dx,dy,dw,dh,NULL);
+}
+canvas_status_t canvas_draw_image_traced(canvas_context_t *c,const draw2d_surface_t *source,bool clean,
+    double sx,double sy,double sw,double sh,double dx,double dy,double dw,double dh,canvas_image_trace_t *trace)
 {
     canvas_status_t status=c_enter(c);if(status!=CANVAS_OK)return status;
     double args[]={sx,sy,sw,sh,dx,dy,dw,dh};
@@ -587,7 +607,7 @@ canvas_status_t canvas_draw_image(canvas_context_t *c,const draw2d_surface_t *so
         image.surface.pixels=copy;image.surface.stride=stride;image.surface.capacity=bytes;
     }
     Path path={0};status=rectangle_path(c,&path,x,y,width,height);
-    if(status==CANVAS_OK)status=render(c,&path,0,false,&image);
+    if(status==CANVAS_OK)status=render(c,&path,0,false,&image,trace);
     if(status==CANVAS_OK&&!clean)c->origin_clean=false;
     c_path_release(c,&path);c_release(c,copy,bytes);
     return c_leave(c,status);
@@ -612,7 +632,7 @@ static canvas_status_t draw_commands(canvas_context_t *c,const Command *commands
         }
         path.commands[path.count++]=command;
     }
-    if(s==CANVAS_OK)s=render(c,&path,mode,even_odd,NULL);
+    if(s==CANVAS_OK)s=render(c,&path,mode,even_odd,NULL,NULL);
     c_path_release(c,&path);return c_leave(c,s);
 }
 
