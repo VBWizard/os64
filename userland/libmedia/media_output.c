@@ -210,12 +210,14 @@ static bool device_write(device_t *d, const int16_t *pcm, uint32_t frames)
 }
 
 // Frames from the front of a voice's queue that its clock has passed, let
-// go unheard. Under the voice's lock.
+// go unheard. Under the voice's lock. The clock is told what the ear hears
+// plus the sync dial, and the queue's frames are the media's own, so the
+// dial comes off the reading.
 static void drop_behind(os64_media_output_voice_t *v, int64_t now)
 {
     if (v->clock == NULL || os64_media_clock_state(v->clock, now) == OS64_MEDIA_CLOCK_PAUSED)
         return;
-    int64_t clock = os64_media_clock_read(v->clock, now);
+    int64_t clock = os64_media_clock_read(v->clock, now) - v->sync;
     int64_t front;
     bool took = false;
     while ((front = os64_media_queue_front(v->queue)) >= 0 && front < clock) {
@@ -619,7 +621,9 @@ static void rejoin(device_t *d, round_t *r, uint32_t n, const ear_t *ear, int64_
             os64_lock_release(v->lock);
             continue;
         }
-        int64_t target = os64_media_clock_read(v->clock, now) + (int64_t)lead;
+        // The clock is told what the ear hears plus the sync dial; the
+        // queue's frames are the media's own, so the dial comes off.
+        int64_t target = os64_media_clock_read(v->clock, now) + (int64_t)lead - v->sync;
         uint64_t skipped = 0;
         int64_t front;
         while ((front = os64_media_queue_front(v->queue)) >= 0 && front < target) {
