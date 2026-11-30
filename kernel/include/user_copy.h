@@ -35,13 +35,15 @@ extern const copy_resume_t kCopyResumeTableEnd[];
 // thread, read in one load (smp_core.h current_thread), and also reads it the
 // old way, the storage pointer and then its `task`, two loads a migration can
 // fall between. A difference is a check that would have walked another task's
-// tables: counted, with the last pair (the thread's task, and the task the
-// two loads named) and the call it was in.
+// tables: counted, with the last one's task, the CPU the two loads read and
+// the thread that CPU's storage named when the miss was counted (integers
+// from storage that is never freed: the task the two loads named may be
+// exiting, and nothing holds it), and the call it was in.
 typedef struct {
     uint64_t total, since_read;
     uint64_t last_task, last_cr2;
     uint64_t moved, moved_since_read;
-    uint64_t moved_task, moved_other;
+    uint64_t moved_task, moved_other_cpu, moved_other_thread;
     int64_t moved_syscall;
 } user_copy_counts_t;
 void user_copy_counts_read(user_copy_counts_t *out);

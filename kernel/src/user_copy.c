@@ -78,14 +78,19 @@ void user_copy_moved_check(const struct task *task)
     // The old way, on purpose: the storage pointer, then its task. A move
     // between the two reads the task of the CPU the check left.
     core_local_storage_t *cls = get_core_local_storage();
-    const task_t *two_loads = cls != NULL ? cls->task : NULL;
+    if (cls == NULL)
+        return;
+    const task_t *two_loads = cls->task;
     if (two_loads == (const task_t *)task)
         return;
     thread_t *thread = current_thread();
     __atomic_add_fetch(&s_counts.moved, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&s_counts.moved_since_read, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&s_counts.moved_task, ((const task_t *)task)->taskID, __ATOMIC_RELAXED);
-    __atomic_store_n(&s_counts.moved_other, two_loads != NULL ? two_loads->taskID : 0, __ATOMIC_RELAXED);
+    // Not two_loads->taskID: that task is another CPU's, and nothing keeps it
+    // alive here. The CPU's storage is never freed, so its integers are safe.
+    __atomic_store_n(&s_counts.moved_other_cpu, cls->cpu, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_counts.moved_other_thread, cls->threadID, __ATOMIC_RELAXED);
     __atomic_store_n(&s_counts.moved_syscall, thread != NULL ? thread->syscallNow : -1, __ATOMIC_RELAXED);
 }
 
@@ -104,6 +109,7 @@ void user_copy_counts_read(user_copy_counts_t *out)
     out->moved = __atomic_load_n(&s_counts.moved, __ATOMIC_RELAXED);
     out->moved_since_read = __atomic_exchange_n(&s_counts.moved_since_read, 0, __ATOMIC_RELAXED);
     out->moved_task = __atomic_load_n(&s_counts.moved_task, __ATOMIC_RELAXED);
-    out->moved_other = __atomic_load_n(&s_counts.moved_other, __ATOMIC_RELAXED);
+    out->moved_other_cpu = __atomic_load_n(&s_counts.moved_other_cpu, __ATOMIC_RELAXED);
+    out->moved_other_thread = __atomic_load_n(&s_counts.moved_other_thread, __ATOMIC_RELAXED);
     out->moved_syscall = __atomic_load_n(&s_counts.moved_syscall, __ATOMIC_RELAXED);
 }
