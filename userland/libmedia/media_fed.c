@@ -588,7 +588,7 @@ bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_me
     *out = (os64_media_fed_buffer_counts_t){ .start = __builtin_nan(""), .end = __builtin_nan("") };
     if (fed == 0)
         return false;
-    os64_media_time_range_t ns[64];     // ranges are few (DEBTS: they never merge)
+    os64_media_time_range_t ns[OS64_MEDIA_FED_COUNTED_RANGES];
     media_fed_lock(fed);
     os64_media_fed_buffer_t *b = fed->buffers;
     for (uint32_t i = 0; b && i < index; i++)
@@ -603,13 +603,13 @@ bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_me
         out->evictions = b->evictions;
         out->evicted_bytes = b->evicted_bytes;
         out->input_bytes = b->input_capacity;
-        n = os64_media_buffer_buffered(&b->track, ns, 64, fed->ended);
+        n = os64_media_buffer_buffered(&b->track, ns, OS64_MEDIA_FED_COUNTED_RANGES, fed->ended);
     }
     media_fed_unlock(fed);
     if (!b)
         return false;
     out->ranges = n;
-    uint32_t kept = n < 64 ? n : 64;
+    uint32_t kept = n < OS64_MEDIA_FED_COUNTED_RANGES ? n : OS64_MEDIA_FED_COUNTED_RANGES;
     for (uint32_t i = 0; i < kept; i++)
         out->seconds += os64_media_ns_to_seconds(ns[i].end - ns[i].start);
     if (kept > 0) {

@@ -150,12 +150,17 @@ void os64_media_fed_end(os64_media_fed_t *fed);
 
 void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out);
 
+#define OS64_MEDIA_FED_COUNTED_RANGES 64
+
 // One buffer's holdings and evictions, for a player's report.
 typedef struct {
     bool audio, video;          // the tracks its first initialization segment holds
     uint32_t ranges;            // buffered ranges, as `buffered` joins them
-    double start, end;          // the first range's start and the last range's end (seconds); NaN with none
-    double seconds;             // the ranges' lengths summed
+    // Of the first OS64_MEDIA_FED_COUNTED_RANGES of them (more is a page
+    // appending tiny pieces out of order): the first's start and the last
+    // read's end (seconds; NaN with none), and their lengths summed.
+    double start, end;
+    double seconds;
     uint64_t frame_bytes;       // the coded frames kept, as the quotas count them
     uint64_t quota;             // the buffer's tracks' quotas summed
     uint64_t evictions;         // evictions before an append that removed frames

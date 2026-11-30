@@ -328,6 +328,13 @@ static void buffer_counts(void)
           "counts: an eviction to %llu of %llu: %llu evictions taking %llu, now from %g",
           (unsigned long long)after.frame_bytes, (unsigned long long)bv.frame_bytes,
           (unsigned long long)after.evictions, (unsigned long long)after.evicted_bytes, after.start);
+    // Every block given back is counted back: with both buffers gone (and
+    // no player holding a slab) nothing is held.
+    os64_media_fed_remove_buffer(fed, v);
+    os64_media_fed_remove_buffer(fed, a);
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.slab_bytes == 0 && c.block_bytes == 0, "counts: with the buffers gone, slabs %llu, blocks %llu",
+          (unsigned long long)c.slab_bytes, (unsigned long long)c.block_bytes);
     os64_media_fed_close(fed);
 }
 
