@@ -1615,7 +1615,7 @@ void yonder_media_reap(void)
     }
 }
 
-void yonder_media_stop(void)
+void yonder_media_close_players(void)
 {
     os64_lock_acquire(&s_audio.lock);
     for (yonder_media_t *m = s_audio.sessions; m != NULL; m = m->next) {
@@ -1643,6 +1643,11 @@ void yonder_media_stop(void)
             break;
         player_close(open);
     }
+}
+
+void yonder_media_stop(void)
+{
+    yonder_media_close_players();
     // No thread has a handle to join (thread_start): this waits for every
     // session to be freed, as its threads say they are done and its player
     // says `finished` (the output has let go of its voice), because the
