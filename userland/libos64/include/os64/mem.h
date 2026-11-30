@@ -180,7 +180,7 @@ void os64_heap_report_copy(os64_heap_report_t *out);
 // all, into `out`; returns how many were copied. A program asks for what its
 // own build of the struct holds (`sizeof`), so a newer library never writes
 // past it, and reads an extension only when the copy's `extensions` has its
-// bit, which an older library never sets.
+// bit, which an older library never sets. Nothing is written past `size`.
 size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size);
 
 // Tell the kernel where this program's heap report lives, so procfs can

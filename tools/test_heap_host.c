@@ -1047,6 +1047,10 @@ static void t_callers(void)
     CHECK(os64_heap_report_copy_sized((os64_heap_report_t *)buf, OS64_HEAP_REPORT_V1_BYTES) == OS64_HEAP_REPORT_V1_BYTES &&
           ((os64_heap_report_t *)buf)->extensions == 0 && buf[OS64_HEAP_REPORT_V1_BYTES] == 0xEE,
           "a short sized copy wrote past its size or kept the extension bit");
+    memset(buf, 0xEE, sizeof(buf));
+    CHECK(os64_heap_report_copy_sized((os64_heap_report_t *)buf, 0) == 0 && buf[0] == 0xEE && buf[12] == 0xEE &&
+          os64_heap_report_copy_sized((os64_heap_report_t *)buf, 8) == 8 && buf[8] == 0xEE && buf[12] == 0xEE,
+          "a copy too short to reach the extensions word wrote past its size");
 }
 
 int main(void)

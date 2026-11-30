@@ -968,8 +968,11 @@ size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size)
 	heap_lock();
 	os64_memcpy(out, &gReport, size);
 	heap_unlock();
-	if (size < sizeof(gReport))
-		out->extensions = 0;    // a copy short of the rows says it carries none
+	// A copy short of the rows says it carries none, when it reaches the word
+	// that says so; a copy that does not is written nowhere past its size.
+	if (size < sizeof(gReport) &&
+	    size >= offsetof(os64_heap_report_t, extensions) + sizeof(out->extensions))
+		out->extensions = 0;
 	return size;
 }
 
