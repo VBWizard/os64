@@ -438,6 +438,14 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
     return result;
 }
 
+bool os64_dom_fullscreen_allowed(const os64_dom_t *dom, const os64_html_node_t *element)
+{
+    if (dom == NULL || element == NULL || element->kind != OS64_HTML_ELEMENT)
+        return false;
+    const os64_dom_t *owner = d_owner((os64_dom_t *)dom, element);
+    return owner->fullscreen != NULL && owner->fullscreen->has_provider && may_be_fullscreen(owner, element);
+}
+
 bool os64_dom_fullscreen_request(os64_dom_t *dom, const os64_html_node_t *element, os64_js_outcome_t *outcome)
 {
     os64_memset(outcome, 0, sizeof(*outcome));

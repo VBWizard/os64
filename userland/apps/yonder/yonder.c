@@ -2980,6 +2980,9 @@ typedef struct {
 // A media element's player (player.h): over an `<audio controls>` box, along
 // the bottom of a `<video controls>` one.
 #define PLAYER_ASKS 4
+// Two clicks on a video's picture this close together are a double-click,
+// which toggles full screen (FULL_SCREEN_DESIGN_STATE.md § C.6).
+#define PLAYER_DOUBLE_CLICK_MS 500u
 typedef struct {
     yonder_player_t p;              // first: libui's widget is the player's
     const os64_html_node_t *node;   // held by `document`
@@ -2992,6 +2995,12 @@ typedef struct {
         double value;
     } asks[PLAYER_ASKS];
     int32_t nasks;
+    // The full-screen button pressed (or its key): done at the loop's turn
+    // too, as the asks are (players_ask_run).
+    bool full_asked;
+    // A click on the picture: when, so a second soon after on the same
+    // picture is a double-click (player_click).
+    uint64_t picture_click_ms;
     // A video's strip over its picture (strip.h): whether it is drawn and
     // its buffering mark, settled by strips_turn. `played` is the element
     // seen playing once since its `src` (`src_hash`) last changed, so an
@@ -13257,6 +13266,18 @@ static void player_act(yonder_player_t *p, os64_dom_media_control_t what, double
     (void)os64_gui_event_ring(g.win, BELL_MEDIA);
 }
 
+// The full-screen button pressed, or Enter or Space with it focused: noted
+// for the loop's turn, which enters or leaves (players_ask_run). A second
+// before that turn undoes the first.
+static void player_full(yonder_player_t *p, void *user)
+{
+    (void)p;
+    Player *pl = user;
+    yonder_strip_moved(&pl->strip, yonder_now_ms());
+    pl->full_asked = !pl->full_asked;
+    (void)os64_gui_event_ring(g.win, BELL_MEDIA);
+}
+
 static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_t *ev);
 
 // A wheel a player has no use for scrolls the page under it.
@@ -13283,6 +13304,19 @@ static void players_ask_run(void)
                 task_said(host, true, "media controls", &out, began);
         }
         pl->nasks = 0;
+        // The full-screen button: leave if this element is the fullscreen
+        // element (as Escape does, C.7), else ask for it, a task of its own.
+        if (pl->full_asked && host != NULL) {
+            if (yonder_scripts_fullscreen_element(host) == pl->node) {
+                fs_leave(true);
+            } else {
+                os64_js_outcome_t out;
+                int64_t began = task_begin(host);
+                (void)yonder_scripts_fullscreen_request(host, pl->node, &out);
+                task_said(host, true, "full-screen button", &out, began);
+            }
+        }
+        pl->full_asked = false;
     }
 }
 
@@ -13809,7 +13843,8 @@ static void video_rate_say(void)
                     "over); gap the longest the glass went without a new one, ms, while it played in view and the "
                     "window was not wholly covered (one partly behind another, the video hidden, reads as a "
                     "gap); pick the pace's picks "
-                    "a second; drop its drops a second; plane 1 on its plane, 0 not\n");
+                    "a second; drop its drops a second; plane 1 on its plane, 0 not; strip 1 its controls' strip "
+                    "drawn, 0 hidden, - no controls\n");
     }
     for (int32_t i = 0; i < VIDEOS_MAX; i++) {
         Video *v = &s_videos[i];
@@ -13827,8 +13862,12 @@ static void video_rate_say(void)
             video_rate_tenths(drops, sizeof(drops), vf.pace.dropped - last->dropped, now - last->ms);
         }
         *last = (__typeof__(*last)){now, glass, vf.pace.shown, vf.pace.dropped, true};
-        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d\n", (unsigned long)now, (int)i,
-                    gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0);
+        const char *strip = "-";
+        for (int32_t k = 0; k < g.nplayers; k++)
+            if (g.players[k]->video && g.players[k]->node == v->node)
+                strip = yonder_strip_drawn(&g.players[k]->strip) ? "1" : "0";
+        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d,strip=%s\n", (unsigned long)now,
+                    (int)i, gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0, strip);
         v->glass_gap_us = 0;
     }
 }
@@ -15416,7 +15455,17 @@ static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
         if (pl->node != node || !pl->video)
             continue;
         yonder_player_toggle(&g.ui, &pl->p);
-        yonder_strip_moved(&pl->strip, yonder_now_ms());
+        // A second click soon after the first is a double-click: full
+        // screen, entered or left. Its two clicks have played and paused
+        // (or the reverse), so the element ends as it was.
+        uint64_t now = yonder_now_ms();
+        if (pl->p.can_full && pl->picture_click_ms != 0 && now - pl->picture_click_ms <= PLAYER_DOUBLE_CLICK_MS) {
+            pl->picture_click_ms = 0;
+            player_full(&pl->p, pl);
+        } else {
+            pl->picture_click_ms = now;
+        }
+        yonder_strip_moved(&pl->strip, now);
         strips_turn(false);
         return true;
     }
@@ -15427,10 +15476,24 @@ static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
 // is settled against it.
 static void players_show(void)
 {
+    const os64_html_node_t *full = yonder_scripts_fullscreen_element(g.page.scripts);
     for (int32_t i = 0; i < g.nplayers; i++) {
+        Player *pl = g.players[i];
         os64_dom_media_view_t view;
-        if (yonder_scripts_media_view(g.page.scripts, g.players[i]->node, &view))
-            (void)yonder_player_show(&g.ui, &g.players[i]->p, &view);
+        if (yonder_scripts_media_view(g.page.scripts, pl->node, &view))
+            (void)yonder_player_show(&g.ui, &pl->p, &view);
+        // The full-screen button: shown where full screen can be had,
+        // drawn as leaving while this element has it; and Tab reaches it.
+        bool can = pl->video && yonder_scripts_fullscreen_allowed(g.page.scripts, pl->node);
+        bool is = full == pl->node;
+        if (can != pl->p.can_full || is != pl->p.is_full) {
+            pl->p.can_full = can;
+            pl->p.is_full = is;
+            if (!can)
+                pl->p.on_full = false;
+            os64_ui_mark_dirty(&g.ui, &pl->p.w);
+        }
+        pl->p.w.accepts_tab = can;
     }
     strips_turn(false);
 }
@@ -15617,6 +15680,7 @@ static void players_build(void)
                 break;
             }
             yonder_player(&pl->p, player_act, player_pass, pl);
+            pl->p.full = video ? player_full : NULL;
             pl->video = video;
             pl->p.over_picture = video;
             yonder_strip_init(&pl->strip);

@@ -2888,6 +2888,13 @@ static bool player_pass_note(const os64_gui_event_t *ev, void *user) {
     s_player_passed++;
     return true;
 }
+static int s_player_fulls;
+static void player_full_note(yonder_player_t *p, void *user) { (void)p; (void)user; s_player_fulls++; }
+static bool player_key_mod(yonder_player_t *p, char ascii, uint32_t modifiers) {
+    os64_gui_event_t ev = {.type = OS64_GUI_EVENT_KEY_DOWN};
+    ev.key.ascii = ascii; ev.key.modifiers = modifiers;
+    return yonder_player_class.event(&p->w, &g.ui, &ev);
+}
 static bool player_key_now(yonder_player_t *p, char ascii, uint8_t scancode) {
     os64_gui_event_t ev = {.type = OS64_GUI_EVENT_KEY_DOWN};
     ev.key.ascii = ascii; ev.key.scancode = scancode;
@@ -2909,17 +2916,65 @@ static void player_cases(void) {
     yonder_player_time(725, INFINITY, t, sizeof(t));
     check(!strcmp(t, "12:05"), "player: a stream with no end shows only where it is");
     yonder_player_parts_t parts;
-    yonder_player_parts((os64_gui_rect_t){10, 20, 300, 54}, &parts);
+    yonder_player_parts((os64_gui_rect_t){10, 20, 300, 54}, false, &parts);
     check(parts.play.w > 0 && parts.time.w > 0 && parts.seek.w > 0 && parts.mute.w > 0 && parts.volume.w == 0 &&
           parts.play.x < parts.time.x && parts.time.x < parts.seek.x && parts.seek.x + parts.seek.w <= parts.mute.x &&
           parts.mute.x + parts.mute.w <= 310,
           "player: Chrome's size has play, time, seek and mute in order, no volume bar");
-    yonder_player_parts((os64_gui_rect_t){0, 0, 480, 54}, &parts);
+    yonder_player_parts((os64_gui_rect_t){0, 0, 480, 54}, false, &parts);
     check(parts.volume.w > 0 && parts.seek.x + parts.seek.w <= parts.volume.x &&
           parts.volume.x + parts.volume.w <= parts.mute.x, "player: a wider one has the volume bar before the speaker");
-    yonder_player_parts((os64_gui_rect_t){0, 0, 60, 54}, &parts);
+    yonder_player_parts((os64_gui_rect_t){0, 0, 60, 54}, false, &parts);
     check(parts.play.w > 0 && parts.time.w == 0 && parts.volume.w == 0, "player: a narrow one keeps its play button");
-    yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, &parts);
+    /* The full-screen button (FULL_SCREEN_DESIGN_STATE.md § C.6): at the
+     * right end, after the speaker, and the last of the two to go. */
+    yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, true, &parts);
+    check(parts.full.w > 0 && parts.mute.w > 0 && parts.mute.x + parts.mute.w <= parts.full.x &&
+          parts.full.x + parts.full.w <= 300 && parts.seek.x + parts.seek.w <= parts.mute.x,
+          "player: the full-screen button at the right end, after the speaker");
+    yonder_player_parts((os64_gui_rect_t){0, 0, 120, 54}, true, &parts);
+    check(parts.play.w > 0 && parts.full.w > 0 && parts.mute.w == 0, "player: narrowing drops the speaker before it");
+    yonder_player_parts((os64_gui_rect_t){0, 0, 60, 54}, true, &parts);
+    check(parts.play.w > 0 && parts.full.w == 0, "player: narrower still, the play button alone");
+    yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, false, &parts);
+    check(parts.full.w == 0, "player: not wanted, no button");
+    {
+        yonder_player_t fp;
+        yonder_player(&fp, player_asks_note, player_pass_note, NULL);
+        fp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+        fp.over_picture = true;
+        fp.full = player_full_note;
+        fp.can_full = false;
+        yonder_player_layout(&fp, &parts);
+        check(parts.full.w == 0, "player: a video that may not go full screen has no button");
+        fp.can_full = true;
+        yonder_player_layout(&fp, &parts);
+        os64_gui_event_t press = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        press.mouse.button = OS64_GUI_MOUSE_LEFT;
+        press.mouse.x = parts.full.x + parts.full.w / 2; press.mouse.y = parts.full.y + parts.full.h / 2;
+        s_player_fulls = 0; s_player_asked = 0;
+        check(parts.full.w > 0 && yonder_player_class.event(&fp.w, &g.ui, &press) && s_player_fulls == 1 &&
+              s_player_asked == 0, "player: a press on the button asks for full screen and nothing else");
+        /* The keyboard: the strip's stop, Tab to the button's, Space and
+         * Enter there toggle full screen, Shift+Tab back to the strip. */
+        fp.on_full = false; s_player_fulls = 0; s_player_asked = 0;
+        check(player_key_mod(&fp, '\t', 0) && fp.on_full, "player: Tab from the strip reaches the button");
+        player_key_mod(&fp, ' ', 0); player_key_mod(&fp, '\r', 0);
+        check(s_player_fulls == 2 && s_player_asked == 0, "player: Space and Enter on the button ask for full screen");
+        check(player_key_mod(&fp, '\t', OS64_GUI_MOD_SHIFT) && !fp.on_full,
+              "player: Shift+Tab goes back to the strip");
+        player_key_mod(&fp, ' ', 0);
+        check(s_player_fulls == 2 && s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_PLAY,
+              "player: Space on the strip plays, as before");
+        fp.on_full = true;
+        check(player_key_mod(&fp, '\t', 0) && !fp.on_full, "player: Tab from the button leaves the player");
+        check(!player_key_mod(&fp, 'f', 0) && s_player_fulls == 2, "player: no key of its own for full screen");
+        fp.on_full = true;
+        yonder_player_class.cancel(&fp.w);
+        check(!fp.on_full, "player: losing the focus forgets the button's stop");
+        yonder_player_release(&fp);
+    }
+    yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, false, &parts);
     check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 10) == 0 &&
           yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 10) == 10 &&
           yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 10) > 4 &&

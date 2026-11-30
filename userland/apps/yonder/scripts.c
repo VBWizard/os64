@@ -2810,6 +2810,25 @@ const os64_html_node_t *yonder_scripts_fullscreen_element(const yonder_scripts_t
     return s != NULL && !s->dead ? os64_dom_fullscreen_element(s->dom) : NULL;
 }
 
+os64_js_status_t yonder_scripts_fullscreen_request(yonder_scripts_t *s, const os64_html_node_t *node,
+                                                   os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || s->dead || s->dom == NULL)
+        return OS64_JS_OK;
+    s->written = 0;
+    s->task_address = NULL;
+    s->task_us = -1;
+    if (os64_dom_fullscreen_request(s->dom, node, out))
+        judged(s, out);
+    return out->status;
+}
+
+bool yonder_scripts_fullscreen_allowed(const yonder_scripts_t *s, const os64_html_node_t *node)
+{
+    return s != NULL && !s->dead && s->dom != NULL && os64_dom_fullscreen_allowed(s->dom, node);
+}
+
 // HTML's activation-triggering input events: a key other than Escape
 // pressed, a button pressed, a click. Each one is also the moment of the
 // transient activation (activated_us).

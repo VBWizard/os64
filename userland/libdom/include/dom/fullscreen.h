@@ -61,6 +61,11 @@ void os64_dom_fullscreen_exit(os64_dom_t *dom);
  * element, whose outcome is `outcome`'s. False when nothing was run (no
  * binding, delivery stopped, not an element, the Modern Web off). */
 bool os64_dom_fullscreen_request(os64_dom_t *dom, const os64_html_node_t *element, os64_js_outcome_t *outcome);
+/* Whether a request for `element` could pass the checks that do not depend
+ * on the moment: its document has a provider (a frame's never does), and
+ * the element is in that document and of a kind that may be full screen.
+ * For a control that offers full screen only where it can be had. */
+bool os64_dom_fullscreen_allowed(const os64_dom_t *dom, const os64_html_node_t *element);
 /* The fullscreen element of the provider's document, or NULL: for the
  * host's paint, its hit-testing and its rows. */
 const os64_html_node_t *os64_dom_fullscreen_element(const os64_dom_t *dom);

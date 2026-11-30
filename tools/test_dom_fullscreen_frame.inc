@@ -58,6 +58,8 @@ static void dom_fullscreen_frame_cases(void)
                      "fullscreen frame: cleared");
         /* The host's own controls on an element in the frame's document:
          * the frame's document has no provider, so the host is not asked. */
+        check(moved != NULL && !os64_dom_fullscreen_allowed(f.binding, moved),
+              "fullscreen frame: an element in the frame's document is not allowed");
         unsigned asked = fs_host.entered;
         if (moved != NULL)
             (void)os64_dom_fullscreen_request(f.binding, moved, &out);

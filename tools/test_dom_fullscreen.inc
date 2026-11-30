@@ -282,7 +282,8 @@ static void dom_fullscreen_cases(void)
 
 /* THE HOST'S OWN CONTROLS (os64_dom_fullscreen_request): the request steps
  * with no activation needed and no promise, every other check still made,
- * each refusal a fullscreenerror at the element as a script's is. */
+ * each refusal a fullscreenerror at the element as a script's is; and
+ * os64_dom_fullscreen_allowed, which the controls' button is shown by. */
 static const os64_html_node_t *fs_by_id(const os64_html_node_t *node, const char *id)
 {
     for (; node != NULL; node = node->next) {
@@ -321,6 +322,13 @@ static void dom_fullscreen_host_cases(void)
                   "hear(document);hear(v);hear(w);hear(g);hear(gone);"
                   "globalThis.plain=()=>heard().split(' ').filter(x=>x&&!x.startsWith('webkit')).join(' ');",
               "fullscreen host: the page");
+
+    /* Allowed: an HTML element and an outermost svg in the document, with a
+     * host; not an svg inside an svg. */
+    check(os64_dom_fullscreen_allowed(f.binding, fs_by_id(f.document->document, "v")),
+          "fullscreen host: v is allowed");
+    check(!os64_dom_fullscreen_allowed(f.binding, fs_by_id(f.document->document, "g")),
+          "fullscreen host: an inner svg element is not allowed");
 
     /* No activation is asked for: the host is asked at once, and the page
      * hears the change and :fullscreen matches after the host settles. */
@@ -369,7 +377,9 @@ static void dom_fullscreen_host_cases(void)
     /* An element no longer in its document: refused, the event at the
      * document since the element is not in it. */
     const os64_html_node_t *gone = fs_by_id(f.document->document, "gone");
+    check(os64_dom_fullscreen_allowed(f.binding, gone), "fullscreen host: gone allowed while in its document");
     fs_script(&f, "gone.remove();", "fullscreen host: gone removed");
+    check(!os64_dom_fullscreen_allowed(f.binding, gone), "fullscreen host: a removed element is not allowed");
     os64_js_outcome_t out;
     check(gone != NULL && os64_dom_fullscreen_request(f.binding, gone, &out) && out.status == OS64_JS_OK,
           "fullscreen host: a removed element's request ran");
@@ -385,6 +395,8 @@ static void dom_fullscreen_host_cases(void)
     fs_script(&g, "globalThis.v=document.createElement('video');v.id='v';document.body.appendChild(v);hear(v);"
                   "globalThis.plain=()=>heard().split(' ').filter(x=>x&&!x.startsWith('webkit')).join(' ');",
               "fullscreen host: no host's page");
+    check(!os64_dom_fullscreen_allowed(g.binding, fs_by_id(g.document->document, "v")),
+          "fullscreen host: nothing is allowed with no host");
     check(fs_host_request(&g, "v", "fullscreen host: no host"), "fullscreen host: the no-host request ran");
     check(fs_host.entered == 0, "fullscreen host: no host, nobody asked");
     fs_steps(&g, "fullscreen host: no host's refusal");

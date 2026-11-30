@@ -4,9 +4,10 @@
 // player.h — a media element's controls (AUDIO_YONDER.md § The controls):
 // one widget laid over the element's box (an audio's whole box, the strip
 // along a video's bottom, § Y.4), as a form control's is, drawing a play
-// button, the time, a seek bar, a mute button and a volume bar. A video's
-// lies over its picture (`over_picture`), and the window hides it when
-// idle (strip.h, VIDEO.md § 8).
+// button, the time, a seek bar, a mute button and a volume bar, and on a
+// video that may go full screen a full-screen button at the right end. A
+// video's lies over its picture (`over_picture`), and the window hides it
+// when idle (strip.h, VIDEO.md § 8).
 //
 // It is driven by the element, never the other way round: what it shows is
 // the element's view (os64_dom_media_view), handed in by the window, and
@@ -34,6 +35,10 @@ typedef void (*yonder_player_act_t)(yonder_player_t *p, os64_dom_media_control_t
 
 typedef enum { YONDER_PLAYER_DRAG_NONE, YONDER_PLAYER_DRAG_SEEK, YONDER_PLAYER_DRAG_VOLUME } yonder_player_drag_t;
 
+// The full-screen button pressed, or Enter or Space with it focused: the
+// window enters full screen for the element, or leaves it.
+typedef void (*yonder_player_full_t)(yonder_player_t *p, void *user);
+
 struct yonder_player {
     os64_ui_widget_t w;             // first: the widget libui knows
     // What it shows (yonder_player_show). A press that asks for a change
@@ -60,13 +65,24 @@ struct yonder_player {
     // `keyed` from it (strips_turn).
     bool keyed;
     bool by_press;
+    // The full-screen button (FULL_SCREEN_DESIGN_STATE.md § C.6), set by the
+    // window: shown while the element may go full screen (`can_full`, a
+    // video only), drawn as leaving while it is the fullscreen element
+    // (`is_full`). `full` is what a press asks; NULL, no button.
+    yonder_player_full_t full;
+    bool can_full;
+    bool is_full;
+    // The keyboard's stop is the button (Tab from the strip reaches it,
+    // Shift+Tab goes back); the strip's own keys work from either stop.
+    bool on_full;
 };
 
 // Where each part is drawn in `bounds`; a part with no room has width 0.
 // As the box narrows the volume bar goes first, then the time, then the
-// speaker; the play button stays while the box is a button wide.
+// speaker, then the full-screen button; the play button stays while the
+// box is a button wide.
 typedef struct {
-    os64_gui_rect_t play, time, seek, mute, volume;
+    os64_gui_rect_t play, time, seek, mute, volume, full;
 } yonder_player_parts_t;
 
 extern const os64_ui_class_t yonder_player_class;
@@ -85,7 +101,10 @@ void yonder_player_toggle(os64_ui_t *ui, yonder_player_t *p);
 // The arithmetic, pure: the parts of a box, "1:12 / 3:45" (with hours when
 // the length has them, and "--:--" for a length not known), and the value
 // under x on a bar of `length` (seconds or 1 for the volume).
-void yonder_player_parts(os64_gui_rect_t bounds, yonder_player_parts_t *out);
+// `full`: the full-screen button is wanted.
+void yonder_player_parts(os64_gui_rect_t bounds, bool full, yonder_player_parts_t *out);
+// The parts as this player draws them: its bounds, its button if it has one.
+void yonder_player_layout(const yonder_player_t *p, yonder_player_parts_t *out);
 size_t yonder_player_time(double position, double duration, char *out, size_t cap);
 double yonder_player_value_at(os64_gui_rect_t bar, int32_t x, double length);
 
