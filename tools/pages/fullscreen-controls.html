@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Full screen: the controls' button</title>
+<!--
+  VIDEO.md § 9, the controls' own way into full screen (slice 3): a
+  <video controls>, nothing of the page's own over it. The page only
+  listens: every fullscreenchange, fullscreenerror, play and pause is
+  logged here and on yonder's output (console.log), with whether the video
+  is the fullscreen element and matches :fullscreen.
+
+  Try, in order:
+  - The button at the right end of the strip (four corners): the video
+    fills the screen, and the log says "change: in". Its corners now point
+    in. Press it again: "change: out".
+  - With the keyboard: Tab until the strip shows its ring, Tab once more
+    (the ring moves to the button), Space. Space again leaves. There is no
+    key of its own: "f" does nothing here.
+  - Double-click the picture: full screen, and the play state is as it was
+    (the log shows the two clicks' pause and play). Double-click again to
+    leave. Escape leaves too.
+  - In full screen, keep the pointer still: the strip hides after three
+    seconds while it plays; move the pointer and it comes back. Under
+    `--video-rate=1`, each second's line ends strip=1 (drawn) or strip=0.
+  The framed copy below has no strip of yonder's (a frame's document is
+  not loaded into its box), so no button can be offered there.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; background: #223; color: #ddd; }
+  video { display: block; width: 640px; height: 360px; background: #000; }
+  video:fullscreen { outline: 4px solid #3c3; }
+  #log { font: 13px monospace; white-space: pre-wrap; background: #112; padding: 8px; height: 200px; overflow: auto; }
+  iframe { width: 320px; height: 200px; border: 1px solid #555; }
+</style>
+<h1>The controls' full-screen button</h1>
+<video id="v" controls autoplay muted loop src="bbb-480p-3s-av.mp4"></video>
+<pre id="log"></pre>
+<p>A video in a frame (no button can be offered there):</p>
+<iframe srcdoc="<video controls muted src='bbb-480p-3s-av.mp4' style='width:300px'></video>"></iframe>
+<script>
+  const v = document.getElementById('v'), log = document.getElementById('log');
+  const t0 = performance.now();
+  function note(s) {
+    const line = 'fullscreen-controls: ' + ((performance.now() - t0) / 1000).toFixed(2) + ' ' + s;
+    log.textContent += line + '\n';
+    log.scrollTop = log.scrollHeight;
+    console.log(line);
+  }
+  const state = () => 'element=' + (document.fullscreenElement === v ? 'v' : document.fullscreenElement ? 'other' : 'none') +
+                      ' :fullscreen=' + v.matches(':fullscreen');
+  document.addEventListener('fullscreenchange', () => note('change: ' + (document.fullscreenElement ? 'in' : 'out') + ' ' + state()));
+  document.addEventListener('fullscreenerror', e => note('error at ' + (e.target === v ? 'v' : e.target.nodeName) + ' ' + state()));
+  v.addEventListener('play', () => note('play'));
+  v.addEventListener('pause', () => note('pause'));
+  document.addEventListener('keydown', e => { if (e.key === 'f') note('the page heard f; ' + state()); });
+  note('ready; fullscreenEnabled=' + document.fullscreenEnabled + ' ' + state());
+</script>
