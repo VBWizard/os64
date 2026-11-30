@@ -1338,6 +1338,9 @@ static int64_t decoding_thread(void *arg)
     // (a fetch whose head must be waited for): the source is this thread's
     // from now on, as the config says.
     int r;
+    // The open fills a copy of its own: `info` is the facts' (read under
+    // the lock from any thread), published under the lock below.
+    os64_media_info_t info = {0};
     if (p->cfg.fed != NULL) {
         // A fed media opens once its tracks are picked: every buffer the
         // page added holds an initialization segment. Until then, or a close.
@@ -1347,7 +1350,7 @@ static int64_t decoding_thread(void *arg)
             bool picked = media_fed_picked(p->cfg.fed);
             media_fed_unlock(p->cfg.fed);
             if (picked) {
-                r = want == 0 ? OS64_MEDIA_BAD_ARGS : media_open_fed(p->cfg.fed, want, &p->media, &p->info);
+                r = want == 0 ? OS64_MEDIA_BAD_ARGS : media_open_fed(p->cfg.fed, want, &p->media, &info);
                 break;
             }
             os64_lock_acquire(&p->lock);
@@ -1360,7 +1363,7 @@ static int64_t decoding_thread(void *arg)
         r = want == 0 ? OS64_MEDIA_BAD_ARGS
             : p->cfg.prepare != NULL && !p->cfg.prepare(p->cfg.ctx, &p->cfg.source) ? OS64_MEDIA_IO
             : p->cfg.source.read == NULL ? OS64_MEDIA_BAD_ARGS
-                                         : os64_media_open_for(&p->cfg.source, want, &p->media, &p->info);
+                                         : os64_media_open_for(&p->cfg.source, want, &p->media, &info);
     }
     if (r == 0 && (p->cfg.want & OS64_MEDIA_WANT_PICTURE) != 0) {
         // A refused start ran nothing (a thread's handle is reserved before
@@ -1372,6 +1375,9 @@ static int64_t decoding_thread(void *arg)
             r = OS64_MEDIA_NO_MEMORY;
         }
     }
+    os64_lock_acquire(&p->lock);
+    p->info = info;
+    os64_lock_release(&p->lock);
     if (r != 0) {
         p->media = NULL;
         os64_lock_acquire(&p->lock);
@@ -1998,6 +2004,8 @@ void os64_media_player_facts(os64_media_player_t *p, os64_media_player_facts_t *
     f.sound_written = p->voice.written;
     f.sound_dropped = p->voice.dropped + p->pcm_flushed;
     f.refusals = p->voice.refusals;
+    f.rejoins = p->voice.rejoins;
+    f.rejoin_dropped = p->voice.rejoin_dropped;
     f.stalls = p->voice.stalls;
     f.media = p->media_counts;
     f.plane_state = p->plane_state;

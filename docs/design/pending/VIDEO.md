@@ -403,8 +403,9 @@ at its own moment); a picture taken on it is simply gone.
 | **starting** | (the hold's bound passes, no advancing report) | runs at real time from where it held, so a silent device never freezes the picture | starting, late (counted at its end) |
 | **starting** | advancing report, current generation | unchanged; the difference from the ear becomes drift, the bound applied (rows below) | following |
 | starting, awaiting | report not advancing, or of sound heard before the wait began | unchanged (refused) | same |
-| running | source → heard (unmute) | unchanged, and keeps running: a picture already moving does not stop | **awaiting** |
-| awaiting | advancing report | unchanged; the difference becomes drift, the bound applied | following |
+| running | source → heard: a REJOIN (an unmute, the device come free, a place in a full mix) | unchanged, and keeps running: a picture already moving does not stop | **awaiting** |
+| awaiting | advancing report, the ear behind the reading by more than the bound | unchanged, and keeps running; says how late, and the output lets that much of the voice's sound go (a flush when no other voice is unheard in the device, else a skip past what it holds), counted in the voice's rejoins | awaiting |
+| awaiting | advancing report, the ear within the bound or ahead | unchanged at that moment; the difference becomes drift, with no bound applied and no step, worked off by the slew | following |
 | **following** | (reading) | the ear's view (`H` + the wall time since `Th`) plus the drift, worked toward 0 | |
 | following | (the last report older than its trust, still_us past `Th`) | holds where that left it, drift and all: the ear is taken as stopped; the state reads **still** (a device that stopped says so at once, and is starved) | following |
 | following | advancing report, the reading within the bound of the new view | unchanged at that moment; drift recomputed against the new report | following |
