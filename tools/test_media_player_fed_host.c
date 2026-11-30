@@ -27,7 +27,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "os64/audio.h"
+#include "os64/syscall_numbers.h"   // OS64_ERR_TIMEOUT
 #include "os64/media.h"
+#include "os64/media_clock.h"
 #include "os64/media_fed.h"
 #include "os64/media_output.h"
 #include "os64/media_player.h"
@@ -47,11 +50,149 @@ int64_t os64_sleep(uint64_t ms)
     return 0;
 }
 
-// No device on the host: the output is refused, as a machine with no sound is.
-int64_t os64_open(const char *path, const char *mode) { (void)path; (void)mode; return -1; }
-int64_t os64_write(int32_t h, const void *b, size_t n) { (void)h; (void)b; (void)n; return -1; }
-int64_t os64_write_for(int32_t h, const void *b, size_t n, uint64_t ms) { (void)h; (void)b; (void)n; (void)ms; return -1; }
-int64_t os64_close(int32_t h) { (void)h; return 0; }
+// THE DEVICE, a model of /dev/audio, /dev/audiopos and /dev/audioctl. Off,
+// it refuses to open, as a machine with no sound does. On, it opens from
+// `available_at`, and once written it pulls nothing for `start_us` (a sink
+// that starts late, as headphones do) and then pulls at the rate from a
+// ring of RING frames; `heard` trails what it took by `delay_us`, and while
+// it has been written and not yet started it says it is playing, as such a
+// sink does.
+#define DEV_AUDIO 9001
+#define DEV_POS 9002
+#define DEV_CTL 9003
+#define RING 16384u
+static struct {
+    pthread_mutex_t m;
+    bool on, open, paused;
+    int64_t available_at, start_us, first_write, last;
+    uint32_t delay_us, generation;
+    uint64_t accepted, taken, carry;     // carry: the pull's fraction, in rate * microseconds
+} s_dev = {.m = PTHREAD_MUTEX_INITIALIZER};
+
+int64_t os64_micros(void);
+
+// Under the lock: the sink's pull up to `now`.
+static void dev_pull_locked(int64_t now)
+{
+    if (s_dev.first_write == 0 || s_dev.paused || now < s_dev.first_write + s_dev.start_us) {
+        s_dev.last = now;
+        return;
+    }
+    int64_t from = s_dev.last > s_dev.first_write + s_dev.start_us ? s_dev.last : s_dev.first_write + s_dev.start_us;
+    if (now > from) {
+        uint64_t units = (uint64_t)(now - from) * OS64_AUDIO_RATE + s_dev.carry;
+        uint64_t frames = units / 1000000u;
+        s_dev.carry = units % 1000000u;
+        s_dev.taken += frames;
+        if (s_dev.taken > s_dev.accepted) {
+            s_dev.taken = s_dev.accepted;
+            s_dev.carry = 0;
+        }
+    }
+    s_dev.last = now;
+}
+
+int64_t os64_open(const char *path, const char *mode)
+{
+    (void)mode;
+    pthread_mutex_lock(&s_dev.m);
+    int64_t h = -1;
+    if (s_dev.on && os64_micros() >= s_dev.available_at) {
+        if (strcmp(path, "/dev/audio") == 0 && !s_dev.open) {
+            s_dev.open = true;
+            s_dev.generation++;
+            s_dev.accepted = s_dev.taken = s_dev.carry = 0;
+            s_dev.first_write = 0;
+            h = DEV_AUDIO;
+        } else if (strcmp(path, "/dev/audiopos") == 0) {
+            h = DEV_POS;
+        } else if (strcmp(path, "/dev/audioctl") == 0) {
+            h = DEV_CTL;
+        }
+    }
+    pthread_mutex_unlock(&s_dev.m);
+    return h;
+}
+
+int64_t os64_write_for(int32_t h, const void *b, size_t n, uint64_t ms)
+{
+    (void)b;
+    if (h != DEV_AUDIO)
+        return -1;
+    int64_t until = os64_micros() + (int64_t)ms * 1000;
+    for (;;) {
+        pthread_mutex_lock(&s_dev.m);
+        int64_t now = os64_micros();
+        dev_pull_locked(now);
+        uint64_t room = RING - (s_dev.accepted - s_dev.taken);
+        uint64_t frames = n / OS64_AUDIO_FRAME_BYTES;
+        if (frames > room) frames = room;
+        if (frames > 0) {
+            if (s_dev.first_write == 0) s_dev.first_write = s_dev.last = now;
+            s_dev.accepted += frames;
+            pthread_mutex_unlock(&s_dev.m);
+            return (int64_t)(frames * OS64_AUDIO_FRAME_BYTES);
+        }
+        pthread_mutex_unlock(&s_dev.m);
+        if (now >= until)
+            return OS64_ERR_TIMEOUT;
+        usleep(2000);
+    }
+}
+
+int64_t os64_write(int32_t h, const void *b, size_t n)
+{
+    if (h == DEV_CTL) {
+        pthread_mutex_lock(&s_dev.m);
+        dev_pull_locked(os64_micros());
+        if (n >= 5 && memcmp(b, "pause", 5) == 0) s_dev.paused = true;
+        if (n >= 6 && memcmp(b, "resume", 6) == 0) s_dev.paused = false;
+        if (n >= 5 && memcmp(b, "flush", 5) == 0) {
+            s_dev.generation++;
+            s_dev.accepted = s_dev.taken = s_dev.carry = 0;
+            s_dev.first_write = 0;
+        }
+        pthread_mutex_unlock(&s_dev.m);
+        return (int64_t)n;
+    }
+    return os64_write_for(h, b, n, 0);
+}
+
+int64_t os64_read(int32_t h, void *out, uint64_t cap)
+{
+    if (h != DEV_POS)
+        return read(h, out, cap);
+    if (cap < sizeof(os64_audio_position_t))
+        return -1;
+    pthread_mutex_lock(&s_dev.m);
+    int64_t now = os64_micros();
+    dev_pull_locked(now);
+    uint64_t delay = (uint64_t)s_dev.delay_us * OS64_AUDIO_RATE / 1000000u;
+    uint32_t state = s_dev.first_write == 0 ? OS64_AUDIO_WAITING
+                   : s_dev.paused ? OS64_AUDIO_PAUSED
+                   : s_dev.taken >= s_dev.accepted && now >= s_dev.first_write + s_dev.start_us ? OS64_AUDIO_STARVED
+                   : OS64_AUDIO_PLAYING;
+    os64_audio_position_t pos = {.size = sizeof(pos), .generation = s_dev.generation, .state = state,
+                                 .rate = OS64_AUDIO_RATE, .accepted = s_dev.accepted, .taken = s_dev.taken,
+                                 .heard = s_dev.taken > delay ? s_dev.taken - delay : 0, .micros = (uint64_t)now,
+                                 .delay_us = s_dev.delay_us};
+    pthread_mutex_unlock(&s_dev.m);
+    memcpy(out, &pos, sizeof(pos));
+    return (int64_t)sizeof(pos);
+}
+
+int64_t os64_close(int32_t h)
+{
+    if (h == DEV_AUDIO) {
+        pthread_mutex_lock(&s_dev.m);
+        s_dev.open = false;
+        pthread_mutex_unlock(&s_dev.m);
+        return 0;
+    }
+    // Anything else is a handle of this test's own making (a thread's slot,
+    // a bell), which a close ends nothing of.
+    return 0;
+}
 
 // Threads: a handle is a slot in this table.
 #define THREADS_MAX 256
@@ -329,6 +470,13 @@ typedef struct {
     bool muted;
     int before;             // fragments appended before play (each kind); the rest fed while it plays
     bool plane;             // a plane asked for once it plays, as yonder asks
+    // THE DEVICE (above): none, refused; else the sink's late start and its
+    // delay. `unmute_us` after it starts playing, a muted media is unmuted,
+    // and its voice joins on that device.
+    bool device;
+    int64_t start_us;
+    uint32_t delay_us;
+    int64_t unmute_us;
 } play_case_t;
 
 // yonder's plane helper: the ask waits for the plane to be made.
@@ -386,6 +534,13 @@ static void play(const play_case_t *pc)
     os64_media_player_config_t cfg = {.fed = fed, .want = OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE,
                                       .output = output, .refused = OS64_MEDIA_VOICE_PLAY_ON,
                                       .finished = finished, .ctx = NULL};
+    pthread_mutex_lock(&s_dev.m);
+    s_dev.on = pc->device;
+    s_dev.available_at = 0;
+    s_dev.start_us = pc->start_us;
+    s_dev.delay_us = pc->delay_us;
+    s_dev.paused = false;
+    pthread_mutex_unlock(&s_dev.m);
     CHECK(os64_media_player_create(&cfg, &player) == 0, "%s: the player", pc->name);
     os64_media_player_size(player, 320, 180);
     if (pc->muted) os64_media_player_mute(player, true);
@@ -407,6 +562,7 @@ static void play(const play_case_t *pc)
     // How far the clock fell behind the wall since it started playing: the
     // whole of every hold, however it was made of short ones.
     int64_t first_position = -1, behind = 0, behind_at = -1;
+    bool unmuted = false, heard_after = false;
     os64_media_player_facts_t f;
     while (os64_micros() - began < 30000000) {
         os64_media_player_frame_t fr;
@@ -419,6 +575,12 @@ static void play(const play_case_t *pc)
             playing_at = now;
             first_position = f.position;
         }
+        if (pc->unmute_us > 0 && !unmuted && playing_at >= 0 && now - playing_at >= pc->unmute_us) {
+            unmuted = true;
+            os64_media_player_mute(player, false);
+        }
+        if (unmuted && f.clock_state == OS64_MEDIA_CLOCK_HEARD)
+            heard_after = true;
         if (pc->plane && !asked && playing_at >= 0 && now - playing_at >= 200000) {
             asked = true;
             os64_media_player_plane_want(player, true);
@@ -458,6 +620,13 @@ static void play(const play_case_t *pc)
     double took = playing_at >= 0 && ended_at >= 0 ? (double)(ended_at - playing_at) / 1e6 : -1;
     CHECK(took > 9.7 && took < 10.4, "%s: played %.3f s of wall for ten seconds", pc->name, took);
     CHECK(f.buffers == 0, "%s: buffered %lu times", pc->name, (unsigned long)f.buffers);
+    if (pc->unmute_us > 0) {
+        pthread_mutex_lock(&s_dev.m);
+        uint64_t accepted = s_dev.accepted, taken = s_dev.taken;
+        pthread_mutex_unlock(&s_dev.m);
+        CHECK(heard_after && taken > 0, "%s: the sound joined (heard clock %d, %lu frames accepted, %lu taken)",
+              pc->name, heard_after, (unsigned long)accepted, (unsigned long)taken);
+    }
     // Every picture the decoder made is counted shown, dropped or skipped,
     // but the first, which the open owes and shows uncounted. (The ones it
     // never made, skipping unused pictures while behind, are no picture of
@@ -485,10 +654,14 @@ int main(int argc, char **argv)
     load(argv[1], "sync-fed-720p", &s_720);
     load(argv[1], "sync-fed-a48", &s_a48);
     static const play_case_t cases[] = {
-        {"muted", true, 0, false},
-        {"refused", false, 0, false},
-        {"muted, fed while playing", true, 2, false},
-        {"muted, on a plane", true, 0, true},
+        {"muted", true, 0, false, false, 0, 0, 0},
+        {"refused", false, 0, false, false, 0, 0, 0},
+        {"muted, fed while playing", true, 2, false, false, 0, 0, 0},
+        {"muted, on a plane", true, 0, true, false, 0, 0, 0},
+        // Unmuted mid-play on headphones that start late (a Bluetooth sink:
+        // nothing pulled for 300 ms, then 150 ms beyond its pull): the
+        // picture must not hold, and the sound joins when it is heard.
+        {"unmuted on a late sink", true, 0, false, true, 300000, 150000, 3000000},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) play(&cases[i]);
     printf("media player fed: %u checks, %u failed\n", s_checks, s_failed);

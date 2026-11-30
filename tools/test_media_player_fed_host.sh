@@ -125,9 +125,10 @@ cat > "$work/shim/os64/io.h" <<'EOF'
 #include <stdint.h>
 #include <unistd.h>
 #include "os64/syscall_numbers.h"   // OS64_SEEK_* (the host's numbers too)
-static inline int64_t os64_read(int32_t h, void *out, uint64_t cap) { return read(h, out, cap); }
 static inline int64_t os64_seek(int32_t h, int64_t at, int whence) { return lseek(h, at, whence); }
-// The test's own: there is no sound device on the host.
+// The test's own: the sound device is the test's model of one (and a read
+// of anything else is the host's read).
+int64_t os64_read(int32_t h, void *out, uint64_t cap);
 int64_t os64_open(const char *path, const char *mode);
 int64_t os64_write(int32_t h, const void *b, size_t n);
 int64_t os64_write_for(int32_t h, const void *b, size_t n, uint64_t ms);
