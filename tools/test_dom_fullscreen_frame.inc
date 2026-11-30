@@ -4,7 +4,9 @@
  * the parent as C), so libhtml takes the element's state only from the
  * frame's document: the move asks the host to leave, and the leaving clears
  * `:fullscreen` through the element's own document, not the binding's.
- * Run by --fullscreen, after test_dom_fullscreen.inc's cases. */
+ * The host's own controls asking for that element are refused: the
+ * frame's document has no provider. Run by --fullscreen, after
+ * test_dom_fullscreen.inc's cases. */
 
 static void dom_fullscreen_frame_cases(void)
 {
@@ -54,6 +56,12 @@ static void dom_fullscreen_frame_cases(void)
         realm_script(f.parent, STORAGE_ASSERT "assert(document.fullscreenElement===null,'none');"
                      "assert(!v.matches(':fullscreen'),'v no longer matches :fullscreen');",
                      "fullscreen frame: cleared");
+        /* The host's own controls on an element in the frame's document:
+         * the frame's document has no provider, so the host is not asked. */
+        unsigned asked = fs_host.entered;
+        if (moved != NULL)
+            (void)os64_dom_fullscreen_request(f.binding, moved, &out);
+        check(fs_host.entered == asked, "fullscreen frame: the controls' request for a frame's element is refused");
     }
     child_install_close(&f, policy);
 }

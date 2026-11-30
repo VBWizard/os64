@@ -368,6 +368,40 @@ static JSValue answer(JSContext *ctx, bool prefixed, DFsPromise *held)
     return promise_new(ctx, held);
 }
 
+/* The request steps for `node` in a binding with a fullscreen record, its
+ * promise (or none) already made: refused with fullscreenerror at the
+ * element, answered at once when it is already the fullscreen element, or
+ * asked of the host. `wrapper` holds the node and is the steps' to keep or
+ * give back. A request from the host's own controls (`host`) skips the
+ * transient-activation check and nothing else. */
+static void request_steps(os64_dom_t *owner, const os64_html_node_t *node, JSValue wrapper, DFsPromise held,
+                          bool host)
+{
+    struct DFullscreen *f = owner->fullscreen;
+    const char *refusal = NULL;
+    if (!f->has_provider)
+        refusal = "Fullscreen is not enabled in this document";
+    else if (!may_be_fullscreen(owner, node))
+        refusal = "The element cannot be made fullscreen";
+    else if (f->pending != NULL || f->leaving)
+        refusal = "A fullscreen change is already under way";
+    else if (f->element == node) {
+        queue(owner, node, wrapper, false, false, held, NULL);
+        return;
+    } else if (!host && (f->provider.consume_activation == NULL ||
+                         !f->provider.consume_activation(f->provider.opaque)))
+        refusal = "The request was not made in response to a user's action";
+    if (refusal != NULL) {
+        queue(owner, node, wrapper, true, true, held, refusal);
+        return;
+    }
+    f->pending = node;
+    f->pending_wrapper = wrapper;
+    f->enter = held;
+    if (f->provider.enter != NULL)
+        f->provider.enter(f->provider.opaque, node);
+}
+
 static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool prefixed)
 {
     const os64_html_node_t *node = d_node(dom, ctx, self);
@@ -376,53 +410,65 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
     if (node->kind != OS64_HTML_ELEMENT)
         return JS_ThrowTypeError(ctx, "Expected an element");
     os64_dom_t *owner = d_owner(dom, node);
-    struct DFullscreen *f = owner->fullscreen;
     DFsPromise held;
     JSValue result = answer(ctx, prefixed, &held);
     if (JS_IsException(result))
         return result;
-    const char *refusal = NULL;
-    if (f == NULL || !f->has_provider)
-        refusal = "Fullscreen is not enabled in this document";
-    else if (!may_be_fullscreen(owner, node))
-        refusal = "The element cannot be made fullscreen";
-    else if (f->pending != NULL || f->leaving)
-        refusal = "A fullscreen change is already under way";
-    else if (f->element == node) {
-        queue(owner, node, JS_DupValue(ctx, self), false, false, held, NULL);
-        return result;
-    } else if (f->provider.consume_activation == NULL || !f->provider.consume_activation(f->provider.opaque))
-        refusal = "The request was not made in response to a user's action";
-    if (refusal != NULL) {
-        if (f == NULL) {
-            /* No queue to wait in (the Modern Web is off in that document):
-             * refused now. */
-            promise_release(dom, &held);
-            if (prefixed)
-                return JS_UNDEFINED;
-            JS_FreeValue(ctx, result);
-            JSValue thrown = JS_ThrowTypeError(ctx, "%s", refusal);
-            JS_FreeValue(ctx, thrown);
-            JSValue reason = JS_GetException(ctx);
-            DFsPromise p;
-            JSValue rejected = promise_new(ctx, &p);
-            if (!JS_IsException(rejected)) {
-                JSValue r = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &reason);
-                JS_FreeValue(ctx, r);
-                promise_release(dom, &p);
-            }
-            JS_FreeValue(ctx, reason);
-            return rejected;
+    if (owner->fullscreen == NULL) {
+        /* No queue to wait in (the Modern Web is off in that document):
+         * refused now. */
+        promise_release(dom, &held);
+        if (prefixed)
+            return JS_UNDEFINED;
+        JS_FreeValue(ctx, result);
+        JSValue thrown = JS_ThrowTypeError(ctx, "%s", "Fullscreen is not enabled in this document");
+        JS_FreeValue(ctx, thrown);
+        JSValue reason = JS_GetException(ctx);
+        DFsPromise p;
+        JSValue rejected = promise_new(ctx, &p);
+        if (!JS_IsException(rejected)) {
+            JSValue r = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &reason);
+            JS_FreeValue(ctx, r);
+            promise_release(dom, &p);
         }
-        queue(owner, node, JS_DupValue(ctx, self), true, true, held, refusal);
-        return result;
+        JS_FreeValue(ctx, reason);
+        return rejected;
     }
-    f->pending = node;
-    f->pending_wrapper = JS_DupValue(ctx, self);
-    f->enter = held;
-    if (f->provider.enter != NULL)
-        f->provider.enter(f->provider.opaque, node);
+    request_steps(owner, node, JS_DupValue(ctx, self), held, false);
     return result;
+}
+
+bool os64_dom_fullscreen_request(os64_dom_t *dom, const os64_html_node_t *element, os64_js_outcome_t *outcome)
+{
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (dom == NULL || element == NULL || element->kind != OS64_HTML_ELEMENT || !d_delivery_active(dom))
+        return false;
+    os64_dom_t *owner = d_owner(dom, element);
+    if (owner->fullscreen == NULL)
+        return false;
+    /* The wrapper that holds the element while it is asked for needs the
+     * realm: a task of its own, as the media controls' play is. */
+    char name[OS64_JS_SOURCE_NAME_CAP];
+    os64_snprintf(name, sizeof(name), "%.*s#fullscreen-controls", (int)(sizeof(name) - 40),
+                  owner->url != NULL ? owner->url : "about:blank");
+    if (os64_js_realm_task_begin(owner->realm, OS64_JS_ABI_ID, name, outcome) == OS64_JS_OK) {
+        os64_js_outcome_t access;
+        JSContext *ctx = os64_js_realm_context(owner->realm, OS64_JS_ABI_ID, &access);
+        if (ctx == NULL)
+            d_outcome_fold(outcome, &access);
+        if (ctx != NULL) {
+            JSValue wrapper = d_wrap(owner, ctx, element);
+            if (JS_IsException(wrapper)) {
+                JSValue error = JS_GetException(ctx);
+                JS_FreeValue(ctx, error);
+            } else {
+                request_steps(owner, element, wrapper, kNoPromise, true);
+            }
+        }
+        d_task_finish(owner, outcome);
+    }
+    d_task_close(owner, name, outcome);
+    return true;
 }
 
 static JSValue exit_fullscreen(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, bool prefixed)

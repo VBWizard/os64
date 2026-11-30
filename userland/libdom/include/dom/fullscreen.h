@@ -7,8 +7,9 @@
  * exitFullscreen and their promises, the fullscreen element and its
  * `:fullscreen` state bit, and the fullscreenchange and fullscreenerror
  * events. The host keeps the screen: it puts its window over the screen
- * (or not) and says so afterwards. No call below enters script, and every
- * one is made on the window thread.
+ * (or not) and says so afterwards. Every call below is made on the window
+ * thread, and none enters script but os64_dom_fullscreen_request, which
+ * runs a task of its own (and so that task's microtask checkpoint).
  *
  * A document with no provider is not allowed full screen:
  * `document.fullscreenEnabled` is false and every request is refused. A
@@ -45,6 +46,21 @@ void os64_dom_fullscreen_settled(os64_dom_t *dom, bool entered);
  * departure, anything the host asks the person). Fully exits; the events
  * and any exitFullscreen promise follow at the next view step. */
 void os64_dom_fullscreen_exit(os64_dom_t *dom);
+/* The person asked through the host's own controls (a media element's
+ * full-screen button, its key, a double-click on its picture): the request
+ * steps run for `element` as requestFullscreen runs them, with no promise
+ * and no transient activation needed, since the input was the person's own
+ * to a control of the host's. Every other check still applies: a document
+ * with no provider (a frame's), an element not in its document or of a
+ * kind that cannot be full screen, a change already under way; each
+ * refusal fires fullscreenerror at the element, as a script's would. A
+ * request that passes is asked of the provider's `enter` at once, and the
+ * page sees the change (fullscreenchange, `:fullscreen`) at the view step
+ * after the host settles it, the same step as a script's request. Made on
+ * the window thread, between tasks; it runs a task of its own to hold the
+ * element, whose outcome is `outcome`'s. False when nothing was run (no
+ * binding, delivery stopped, not an element, the Modern Web off). */
+bool os64_dom_fullscreen_request(os64_dom_t *dom, const os64_html_node_t *element, os64_js_outcome_t *outcome);
 /* The fullscreen element of the provider's document, or NULL: for the
  * host's paint, its hit-testing and its rows. */
 const os64_html_node_t *os64_dom_fullscreen_element(const os64_dom_t *dom);
