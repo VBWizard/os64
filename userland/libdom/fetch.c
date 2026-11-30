@@ -1290,6 +1290,8 @@ static JSValue body_convert(os64_dom_t *dom, JSContext *ctx, JSValueConst header
     }
 }
 
+static void drop_catchable(JSContext *ctx);
+
 /* What a streamed body's read hands its bytes to: data[1] is the Request or
  * Response, magic the kind. */
 static JSValue body_converted(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
@@ -1307,6 +1309,25 @@ static JSValue body_converted(JSContext *ctx, JSValueConst self, int argc, JSVal
      * could, and errored the read. */
     response_settled(ctx, r);
     JSValueConst headers = q != NULL ? q->headers : r != NULL ? r->headers : JS_UNDEFINED;
+    /* THE JOIN IS HANDED OVER. What a streamed body's read hands here is the
+     * streams' join of its chunks (streams.js doorReadAll): a Uint8Array
+     * over a buffer of its own that nothing else holds, which is what
+     * arrayBuffer() and bytes() are to answer, so it is given as it is
+     * rather than copied once more. The engine owns it like any other; a
+     * page that detaches or transfers it touches nothing anyone else
+     * reads. A view that is not the whole of its buffer is copied. */
+    if (magic == BODY_ARRAY_BUFFER || magic == BODY_BYTES) {
+        size_t offset = 0, viewed = 0, whole = 0;
+        JSValue buffer = JS_GetTypedArrayBuffer(ctx, argv[0], &offset, &viewed, NULL);
+        if (!JS_IsException(buffer)) {
+            bool all = JS_GetArrayBuffer(ctx, &whole, buffer) != NULL && offset == 0 && viewed == whole;
+            if (all && magic == BODY_ARRAY_BUFFER) return buffer;
+            JS_FreeValue(ctx, buffer);
+            if (all) return JS_DupValue(ctx, argv[0]);
+        } else {
+            drop_catchable(ctx);
+        }
+    }
     return body_convert(dom, ctx, headers, magic, length != 0 ? bytes : (const uint8_t *)"", length);
 }
 

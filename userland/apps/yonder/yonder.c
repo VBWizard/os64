@@ -2986,6 +2986,9 @@ typedef struct {
 // A media element's player (player.h): over an `<audio controls>` box, along
 // the bottom of a `<video controls>` one.
 #define PLAYER_ASKS 4
+// Two clicks on a video's picture this close together are a double-click,
+// which toggles full screen (VIDEO.md § 9, As built (V8 slice 3)).
+#define PLAYER_DOUBLE_CLICK_MS 500u
 typedef struct {
     yonder_player_t p;              // first: libui's widget is the player's
     const os64_html_node_t *node;   // held by `document`
@@ -2998,6 +3001,12 @@ typedef struct {
         double value;
     } asks[PLAYER_ASKS];
     int32_t nasks;
+    // The full-screen button pressed, or a double-click: done at the loop's
+    // turn too, as the asks are (players_ask_run).
+    bool full_asked;
+    // A click on the picture: when it was made, in ticks, so a second soon
+    // after on the same picture is a double-click (player_click); 0, none.
+    uint64_t picture_click_tick;
     // A video's strip over its picture (strip.h): whether it is drawn and
     // its buffering mark, settled by strips_turn. `played` is the element
     // seen playing once since its `src` (`src_hash`) last changed, so an
@@ -3031,7 +3040,16 @@ typedef struct {
     int32_t x, y;                       // window coordinates, for a mouse event
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
     bool held;                          // the primary button was down as it was queued
+    uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
 } Input;
+
+// The window event being handled (window_event): its enqueue tick, which
+// the inputs it queues carry, so what they do can be timed from when the
+// person did it rather than from when the loop got to it; 0 between events.
+static uint64_t s_event_tick;
+// Whether the last Tab the window was given was Shift+Tab: a focus that
+// arrives by the keyboard after one came backwards (strips_turn).
+static bool s_tab_back;
 
 // What a box was before its click, which a cancelled click puts back.
 #define WAS_CHECKED 1u
@@ -13270,6 +13288,18 @@ static void player_act(yonder_player_t *p, os64_dom_media_control_t what, double
     (void)os64_gui_event_ring(g.win, BELL_MEDIA);
 }
 
+// The full-screen button pressed (or Enter or Space on it), or a
+// double-click on the picture: noted for the loop's turn, which enters or
+// leaves (players_ask_run). A second before that turn undoes the first.
+static void player_full(yonder_player_t *p, void *user)
+{
+    (void)p;
+    Player *pl = user;
+    yonder_strip_moved(&pl->strip, yonder_now_ms());
+    pl->full_asked = !pl->full_asked;
+    (void)os64_gui_event_ring(g.win, BELL_MEDIA);
+}
+
 static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_t *ev);
 
 // A wheel a player has no use for scrolls the page under it.
@@ -13296,6 +13326,19 @@ static void players_ask_run(void)
                 task_said(host, true, "media controls", &out, began);
         }
         pl->nasks = 0;
+        // The full-screen button: leave if this element is the fullscreen
+        // element (as Escape does, C.7), else ask for it, a task of its own.
+        if (pl->full_asked && host != NULL) {
+            if (yonder_scripts_fullscreen_element(host) == pl->node) {
+                fs_leave(true);
+            } else {
+                os64_js_outcome_t out;
+                int64_t began = task_begin(host);
+                (void)yonder_scripts_fullscreen_request(host, pl->node, &out);
+                task_said(host, true, "full-screen button", &out, began);
+            }
+        }
+        pl->full_asked = false;
     }
 }
 
@@ -13822,7 +13865,8 @@ static void video_rate_say(void)
                     "over); gap the longest the glass went without a new one, ms, while it played in view and the "
                     "window was not wholly covered (one partly behind another, the video hidden, reads as a "
                     "gap); pick the pace's picks "
-                    "a second; drop its drops a second; plane 1 on its plane, 0 not\n");
+                    "a second; drop its drops a second; plane 1 on its plane, 0 not; strip 1 its controls' strip "
+                    "drawn, 0 hidden, - no controls\n");
     }
     for (int32_t i = 0; i < VIDEOS_MAX; i++) {
         Video *v = &s_videos[i];
@@ -13840,8 +13884,12 @@ static void video_rate_say(void)
             video_rate_tenths(drops, sizeof(drops), vf.pace.dropped - last->dropped, now - last->ms);
         }
         *last = (__typeof__(*last)){now, glass, vf.pace.shown, vf.pace.dropped, true};
-        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d\n", (unsigned long)now, (int)i,
-                    gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0);
+        const char *strip = "-";
+        for (int32_t k = 0; k < g.nplayers; k++)
+            if (g.players[k]->video && g.players[k]->node == v->node)
+                strip = yonder_strip_drawn(&g.players[k]->strip) ? "1" : "0";
+        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d,strip=%s\n", (unsigned long)now,
+                    (int)i, gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0, strip);
         v->glass_gap_us = 0;
     }
 }
@@ -15448,19 +15496,44 @@ static bool player_holds(const Player *pl, int32_t x, int32_t y)
 // picture, its play or pause, and a move for its strip, from which a
 // pause pins it and a play is timed. On a drawn strip it is the strip's
 // own press (with pointer events the strip is handed the press, and the
-// click still names the video), and nothing more is done. False when no
+// click still names the video), and nothing more is done. `tick` is when
+// the click was made (its event's enqueue tick; 0, now). False when no
 // <video controls> with a player is under it.
-static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
+static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y, uint64_t tick)
 {
+    // A click anywhere else in a player ends any double-click begun on a
+    // picture, so the two clicks of one are the picture's own and the
+    // element ends as it was.
     for (int32_t i = 0; i < g.nplayers; i++)
-        if (g.players[i]->video && player_holds(g.players[i], x, y))
+        if (g.players[i]->video && player_holds(g.players[i], x, y)) {
+            for (int32_t k = 0; k < g.nplayers; k++)
+                g.players[k]->picture_click_tick = 0;
             return true;
+        }
+    os64_ticks_t clock = {0};
+    (void)os64_ticks(&clock);
+    if (tick == 0)
+        tick = clock.ticks;
+    uint64_t window = (uint64_t)PLAYER_DOUBLE_CLICK_MS * clock.per_second / 1000;
     for (int32_t i = 0; i < g.nplayers; i++) {
         Player *pl = g.players[i];
         if (pl->node != node || !pl->video)
             continue;
         yonder_player_toggle(&g.ui, &pl->p);
-        yonder_strip_moved(&pl->strip, yonder_now_ms());
+        // A second click soon after the first is a double-click: full
+        // screen, entered or left. Its two clicks have played and paused
+        // (or the reverse), so the element ends as it was. Timed from when
+        // the clicks were made, not when the loop reached them: two clicks
+        // a second apart that waited behind a script are not a double.
+        uint64_t first = pl->picture_click_tick;
+        for (int32_t k = 0; k < g.nplayers; k++)
+            g.players[k]->picture_click_tick = 0;
+        if (pl->p.can_full && first != 0 && tick >= first && tick - first <= window)
+            player_full(&pl->p, pl);
+        else
+            pl->picture_click_tick = tick;
+        uint64_t now = yonder_now_ms();
+        yonder_strip_moved(&pl->strip, now);
         strips_turn(false);
         return true;
     }
@@ -15471,10 +15544,22 @@ static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
 // is settled against it.
 static void players_show(void)
 {
+    const os64_html_node_t *full = yonder_scripts_fullscreen_element(g.page.scripts);
     for (int32_t i = 0; i < g.nplayers; i++) {
+        Player *pl = g.players[i];
         os64_dom_media_view_t view;
-        if (yonder_scripts_media_view(g.page.scripts, g.players[i]->node, &view))
-            (void)yonder_player_show(&g.ui, &g.players[i]->p, &view);
+        if (yonder_scripts_media_view(g.page.scripts, pl->node, &view))
+            (void)yonder_player_show(&g.ui, &pl->p, &view);
+        // The full-screen button: shown where full screen can be had,
+        // drawn as leaving while this element has it; and Tab reaches it.
+        bool can = pl->video && yonder_scripts_fullscreen_allowed(g.page.scripts, pl->node);
+        bool is = full == pl->node;
+        if (can != pl->p.can_full || is != pl->p.is_full) {
+            pl->p.can_full = can;
+            pl->p.is_full = is;
+            os64_ui_mark_dirty(&g.ui, &pl->p.w);
+        }
+        pl->p.w.accepts_tab = can;
     }
     strips_turn(false);
 }
@@ -15484,6 +15569,34 @@ static void players_show(void)
 // the pointer moved, which is a move for the strip whose box it is over.
 // A strip shown or hidden is placed again (players_place); a mark shown or
 // gone marks the box, since the mark is painted with the picture.
+// What the player's focus means now: a focus that arrived without a press
+// is the keyboard's, and arriving by Shift+Tab it lands on the last stop,
+// the full-screen button. The button's stop lasts while the player has the
+// focus and the button is there; a cancelled gesture (the window's resize
+// at full screen's edge) does not end it. Settled at each turn and after
+// each Tab the window is given, so a key queued behind the Tab finds the
+// stop it moved to.
+static void player_focus_settle(Player *pl)
+{
+    os64_ui_widget_t *w = &pl->p.w;
+    yonder_player_parts_t parts;
+    yonder_player_layout(&pl->p, &parts);
+    if (w->focused && !pl->had_focus) {
+        bool on_full = !pl->p.by_press && s_tab_back && parts.full.w > 0;
+        if (pl->p.keyed != !pl->p.by_press || pl->p.on_full != on_full) {
+            pl->p.keyed = !pl->p.by_press;
+            pl->p.on_full = on_full;
+            os64_ui_mark_dirty(&g.ui, w);           // its focus ring
+        }
+    }
+    if (pl->p.on_full && (!w->focused || parts.full.w == 0)) {
+        pl->p.on_full = false;
+        os64_ui_mark_dirty(&g.ui, w);
+    }
+    pl->had_focus = w->focused;
+    pl->p.by_press = false;
+}
+
 static void strips_turn(bool moved)
 {
     uint64_t now = yonder_now_ms();
@@ -15513,13 +15626,7 @@ static void strips_turn(bool moved)
                        py < part.y + part.h;
         os64_ui_widget_t *w = &pl->p.w;
         st->over_strip = player_holds(pl, g.pointer_x, g.pointer_y);
-        // A focus that arrived without a press is the keyboard's.
-        if (w->focused && !pl->had_focus && pl->p.keyed != !pl->p.by_press) {
-            pl->p.keyed = !pl->p.by_press;
-            os64_ui_mark_dirty(&g.ui, w);           // its focus ring
-        }
-        pl->had_focus = w->focused;
-        pl->p.by_press = false;
+        player_focus_settle(pl);
         st->focused = w->focused && pl->p.keyed;
         st->dragging = pl->p.drag != YONDER_PLAYER_DRAG_NONE;
         // Waiting is buffering unless it waits for the sound device.
@@ -15661,6 +15768,7 @@ static void players_build(void)
                 break;
             }
             yonder_player(&pl->p, player_act, player_pass, pl);
+            pl->p.full = video ? player_full : NULL;
             pl->video = video;
             pl->p.over_picture = video;
             yonder_strip_init(&pl->strip);
@@ -20233,7 +20341,7 @@ static void input_queue(InputKind kind, const os64_html_node_t *node, const os64
     // A press is held from its mousedown until its mouseup; the mouseup and
     // its click are queued before the press is let go.
     bool held = g.pressed_node != NULL && kind != IN_MOUSEUP && kind != IN_CLICK;
-    g.inputs[g.ninputs++] = (Input){kind, node, related, doc, x, y, was, held};
+    g.inputs[g.ninputs++] = (Input){kind, node, related, doc, x, y, was, held, s_event_tick};
 }
 
 static void input_release(const Input *in)
@@ -20552,7 +20660,7 @@ static void inputs_run(void)
                 break;
             // A click on a <video controls>' picture plays or pauses it,
             // unless a listener prevented it.
-            if (player_click(in.node, in.x, in.y))
+            if (player_click(in.node, in.x, in.y, in.tick))
                 break;
             // The listeners may have rebuilt the page: the image is found
             // again, and is gone if they took it away.
@@ -26905,9 +27013,24 @@ static void page_touch_note(const os64_gui_event_t *ev)
 // because a widget is handed moves only while a button is held and the
 // status line follows its current position; the question bar answers by
 // its own rules.
+static void window_event_handle(const os64_gui_event_t *event);
+
 static void window_event(void *user, const os64_gui_event_t *event)
 {
     (void)user;
+    if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
+        s_tab_back = (event->key.modifiers & OS64_GUI_MOD_SHIFT) != 0;
+    s_event_tick = event->tick;
+    window_event_handle(event);
+    s_event_tick = 0;
+    if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
+        for (int32_t i = 0; i < g.nplayers; i++)
+            if (g.players[i]->video)
+                player_focus_settle(g.players[i]);
+}
+
+static void window_event_handle(const os64_gui_event_t *event)
+{
     if (!g.running || g.ui.quit)
         return;
     const os64_gui_event_t ev = *event;

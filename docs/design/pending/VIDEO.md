@@ -1033,8 +1033,30 @@ what it decided, in the code's own words:
   ends the element's full screen. `/tests/pages/fullscreen*.html` are the
   pages to try.
 
-Slice 3 is the player widget's button, and waits on #692 (V.6.3, the
-strip over the picture that hides when idle).
+**As built (V8 slice 3): the controls' full-screen button and the
+double-click.**
+- **The button** is at the right end of a `<video controls>`' strip, shown
+  only while the element may go full screen (`os64_dom_fullscreen_allowed`:
+  a provider for its document, so never in a frame's, and the element in
+  it), drawn as four corners out, or in while it is the fullscreen element.
+  As the strip narrows it goes after the speaker; the play button stays.
+- **Pressing it** asks through the host's own entry,
+  `os64_dom_fullscreen_request`: the request steps with no transient
+  activation (the press was the person's, to yonder's control) and no
+  promise, every other check made and every refusal a `fullscreenerror` at
+  the element. Pressed while its element is full screen, it leaves, as
+  Escape does. The page hears `fullscreenchange` as for its own request.
+- **The keyboard** reaches it by Tab: the controls are one widget with two
+  stops, the strip's and then the button's (Shift+Tab arrives on the
+  button), and Space or Enter on the button toggles. There is no key of its own (Chris: a key would take a page's).
+- **A double-click on the picture** (two clicks on it made within 500 ms,
+  timed by their events' ticks, with no click on a strip or another
+  video's picture between) toggles
+  too; its two clicks have played and paused, so the element ends as it
+  was. yonder fires no `dblclick`, so a page keeps the gesture by
+  preventing the second click.
+- **Idle-hide** in full screen is V.6.3's strip as it was: the element's
+  box is the screen, and the strip its bottom band.
 
 ## 10. Slices (a first cut, to be argued)
 

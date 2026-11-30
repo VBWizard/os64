@@ -15,6 +15,9 @@ bool gui_owns_glass(void) { return true; }
 void tty_view_wheel(int16_t delta) { (void)delta; }
 uint8_t keyboard_current_modifiers(void) { return 0; }
 void printd(__uint128_t level,const char *fmt,...) { (void)level; (void)fmt; }
+// A stopped frame clock is woken by each event put in the queue.
+static unsigned s_nudges;
+void gui_frame_nudge(void) { s_nudges++; }
 static input_event_t take(unsigned type)
 {
     input_event_t e; assert(input_pop(&e)); assert(e.type==type); return e;
@@ -86,7 +89,9 @@ int main(void)
     input_pointer_register(&usb,"usb-01-p2","USB mouse");
     input_pointer_register(&bt,"bt-1-aabbccddeeff","Bluetooth mouse");
     assert(s_mouse_sources[bt.settings_slot-1]==1);
+    unsigned nudged=s_nudges;
     input_inject_mouse(&bt,10,-5,0,1);
+    assert(s_nudges>nudged);
     input_event_t e=take(INPUT_EVENT_MOUSE_MOVE); assert(e.mouse.dx==20 && e.mouse.dy==-10);
     e=take(INPUT_EVENT_MOUSE_WHEEL); assert(e.mouse.dy==1);
     input_inject_mouse(&usb,10,-5,0,0);
