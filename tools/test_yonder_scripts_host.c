@@ -9180,6 +9180,32 @@ static void diag_keep_cases(void) {
               has(big,"\npaint reading 1: at y 0\n"),
               "keep: the measuring switches' summaries have a room of their own, apart from the readings'");
         free(big); yonder_diag_free(d);
+        /* A streamed request a segment for an hour is one small block: its
+         * totals and the eight largest and slowest, in a room of their own,
+         * so the ordinary facts after them are still kept. */
+        d=yonder_diag_new("http://fixture.test/streamed",1,0);
+        for(unsigned i=0;i<2000;i++) {
+            char what[64]; snprintf(what,sizeof(what),"POST http://fixture.test/segment/%u",i);
+            yonder_streamed_one_t one={.what=what,.bytes=1000+i,.pieces=2,.allocations=1+(i%3==0),.copied=(i%3==0)*512,
+                                       .big=0,.us=(uint64_t)((i*7919u)%2000u)*1000u};
+            yonder_diag_streamed_one(d,&one);
+        }
+        yonder_diag_fact(d,"late ordinary","kept");
+        big=malloc(1<<17); yonder_diag_render(d,big,1<<17);
+        unsigned streamed_lines=0; for(const char *q=big;(q=strstr(q,"\nstreamed "))!=NULL;q++) streamed_lines++;
+        check(streamed_lines==YONDER_DIAG_STREAMED_FACTS && has(big,"\nlate ordinary: kept\n"),
+              "keep: two thousand streamed requests are seventeen lines, and the ordinary room is untouched");
+        check(has(big,"\nstreamed requests: 2000 requests, 3999000 bytes in 4000 pieces, 2667 allocations (667 grows), "
+                      "341504 bytes copied in the pipes, 0 pieces of 128 KiB or more, the longest 1999.0 ms\n"),
+              "keep: the streamed totals count every request");
+        check(has(big,"\nstreamed largest 1: POST http://fixture.test/segment/1999: 2999 bytes in 2 pieces") &&
+              has(big,"\nstreamed largest 8: POST http://fixture.test/segment/1992: 2992 bytes in 2 pieces") &&
+              !has(big,"\nstreamed largest 9:"),
+              "keep: the largest streamed requests are kept, largest first, eight of them");
+        check(has(big,", 1999.0 ms, ") && has(big,", 1992.0 ms, ") && !has(big,"\nstreamed slowest 9:") &&
+              strstr(big,", 1999.0 ms, ")<strstr(big,", 1998.0 ms, "),
+              "keep: the slowest streamed requests are kept, slowest first, eight of them");
+        free(big); yonder_diag_free(d);
     }
 
     /* THE NAME IS CLAIMED: another yonder's record at the next number, a
