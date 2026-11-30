@@ -6,9 +6,9 @@
 // buffers' blocks come back through `release`, which may be called under
 // the lock (a cut, an eviction, a slab's last hold dropped by a decoder);
 // it only threads the block onto the FREE QUEUE through the block's own
-// header, so it allocates nothing, and media_fed_unlock frees the queue
-// after letting go. A slab is the big free: hundreds of kilobytes, an
-// unmap under the heap's lock.
+// header (or keeps a slab as a spare: SLABS ARE RECYCLED), so it allocates
+// nothing, and media_fed_unlock frees the queue after letting go. A slab is
+// the big free: hundreds of kilobytes, an unmap under the heap's lock.
 //
 // EVERY BLOCK HAS 64 ZEROED BYTES AFTER IT (MEDIA_FED_PADDING): FFmpeg's
 // decoders read up to that far past a packet's data. A frame at the end of
@@ -28,13 +28,34 @@
 
 #define PIECE (64u * 1024u)     // a parse holds the lock for this much input at a time
 
-// The header before every block the memory functions give: its size, and
-// the free queue's link once it is released.
+// The header before every block the memory functions give: the size asked,
+// the capacity it was made with (a recycled slab's may be more), and the
+// free queue's or the spares' link once it is released.
 typedef struct block {
     struct block *next;
-    uint64_t size;
+    uint64_t size, capacity;
+    uint64_t pad;
 } block_t;
-_Static_assert(sizeof(block_t) == 16, "a block's payload stays 16-aligned");
+_Static_assert(sizeof(block_t) % 16 == 0, "a block's payload stays 16-aligned");
+
+// SLABS ARE RECYCLED. A playing stream with its quota met frees a slab at
+// every eviction and asks for one at the next mdat, and on os64 a block this
+// size is a region of its own: a map and an unmap each. So a released slab
+// of at least SPARE_MIN (the heap's region threshold) is kept as a SPARE,
+// SPARES of them at most, and an ask takes the smallest spare that holds it
+// and is no bigger than the class of half again the ask. An ask no spare
+// fits lets go of the spares bigger than that (the stream's mdats got
+// smaller: a quality drop must not pin big slabs), as a release keeps no
+// slab bigger than that for the latest ask; and it makes its block a
+// quarter octave class big (at most 19% over, and a page's multiple), so
+// that the next mdat, a little larger or smaller, fits it when it comes
+// back. Spares are kept only while the page holds the fed media; its close
+// lets them go.
+#ifndef MEDIA_FED_SPARE_MIN             // a host test's, to recycle its small fixture's slabs
+#define MEDIA_FED_SPARE_MIN (128u * 1024u)
+#endif
+#define SPARE_MIN MEDIA_FED_SPARE_MIN
+#define SPARES 2
 
 typedef struct {
     os64_media_fed_t *fed;
@@ -70,44 +91,133 @@ struct os64_media_fed {
     bool ended;
     double duration;
     block_t *free_queue;
+    block_t *spares;            // released slabs kept for the next mdat (SLABS ARE RECYCLED)
+    uint32_t spare_count;
+    size_t last_slab_ask;       // the latest recyclable ask: a released slab past its bound is not kept
     os64_bell_t *bell;
     os64_media_fed_counts_t counts;
 };
 
 // ---------------------------------------------------------------- memory
 
+// A recycled slab's capacity for `bytes`: the next quarter octave class
+// (half a power of two times 2^(k/4), in thousandths), a page's multiple.
+static size_t slab_capacity(size_t bytes)
+{
+    static const uint32_t step[4] = {1190, 1415, 1682, 2000};
+    if (bytes > SIZE_MAX / 4)
+        return bytes;
+    size_t half = 1;
+    while (half * 2 < bytes)
+        half *= 2;
+    size_t c = 2 * half;
+    for (int i = 0; i < 4; i++) {
+        size_t s = half / 1000 * step[i] + half % 1000 * step[i] / 1000;
+        if (s >= bytes) {
+            c = s;
+            break;
+        }
+    }
+    return (c + 4095) & ~(size_t)4095;
+}
+
+// Under the lock: a spare onto the free queue (freed at the unlock).
+static void spare_drop(os64_media_fed_t *fed, block_t **link)
+{
+    block_t *b = *link;
+    *link = b->next;
+    fed->spare_count--;
+    fed->counts.spare_bytes -= b->capacity + MEDIA_FED_PADDING;
+    b->next = fed->free_queue;
+    fed->free_queue = b;
+}
+
+// The most a spare may hold for an ask of `bytes`: the class of half again
+// the ask, so a block made for an ask of its own class always fits it.
+static size_t spare_bound(size_t bytes)
+{
+    return bytes > SIZE_MAX / 2 ? bytes : slab_capacity(bytes + bytes / 2);
+}
+
+// Under the lock: the smallest spare that holds `bytes` within its bound,
+// taken off the list; NULL when none fits, after letting go of those too
+// big for it.
+static block_t *spare_take(os64_media_fed_t *fed, size_t bytes)
+{
+    size_t bound = spare_bound(bytes);
+    block_t **best = 0;
+    for (block_t **l = &fed->spares; *l; l = &(*l)->next)
+        if ((*l)->capacity >= bytes && (*l)->capacity <= bound && (best == 0 || (*l)->capacity < (*best)->capacity))
+            best = l;
+    if (best != 0) {
+        block_t *b = *best;
+        *best = b->next;
+        fed->spare_count--;
+        fed->counts.spare_bytes -= b->capacity + MEDIA_FED_PADDING;
+        fed->counts.slabs_reused++;
+        return b;
+    }
+    for (block_t **l = &fed->spares; *l;)
+        if ((*l)->capacity > bound)
+            spare_drop(fed, l);
+        else
+            l = &(*l)->next;
+    return 0;
+}
+
+// Under the lock (every caller holds it).
 static void *fed_alloc(void *context, size_t bytes)
 {
     memory_t *m = context;
     if (bytes > SIZE_MAX - sizeof(block_t) - MEDIA_FED_PADDING)
         return 0;
-    block_t *b = os64_malloc(sizeof(block_t) + bytes + MEDIA_FED_PADDING);
-    if (b == 0)
-        return 0;
+    bool spared = m->slabs && bytes >= SPARE_MIN;
+    if (spared)
+        m->fed->last_slab_ask = bytes;
+    block_t *b = spared ? spare_take(m->fed, bytes) : 0;
+    if (b == 0) {
+        size_t capacity = spared ? slab_capacity(bytes) : bytes;
+        b = os64_malloc(sizeof(block_t) + capacity + MEDIA_FED_PADDING);
+        if (b == 0)
+            return 0;
+        b->capacity = capacity;
+        if (spared)
+            m->fed->counts.slabs_made++;
+    }
     b->next = 0;
     b->size = bytes;
     uint8_t *payload = (uint8_t *)(b + 1);
     os64_memset(payload + bytes, 0, MEDIA_FED_PADDING);
     if (m->slabs)
-        m->fed->counts.slab_bytes += bytes + MEDIA_FED_PADDING;
+        m->fed->counts.slab_bytes += b->capacity + MEDIA_FED_PADDING;
     else
-        m->fed->counts.block_bytes += bytes + MEDIA_FED_PADDING;
+        m->fed->counts.block_bytes += b->capacity + MEDIA_FED_PADDING;
     return payload;
 }
 
-// Under the lock (every caller holds it): onto the free queue.
+// Under the lock (every caller holds it): kept as a spare, or onto the free
+// queue.
 static void fed_release(void *context, void *block)
 {
     memory_t *m = context;
     if (block == 0)
         return;
     block_t *b = (block_t *)block - 1;
+    os64_media_fed_t *fed = m->fed;
     if (m->slabs)
-        m->fed->counts.slab_bytes -= b->size + MEDIA_FED_PADDING;
+        fed->counts.slab_bytes -= b->capacity + MEDIA_FED_PADDING;
     else
-        m->fed->counts.block_bytes -= b->size + MEDIA_FED_PADDING;
-    b->next = m->fed->free_queue;
-    m->fed->free_queue = b;
+        fed->counts.block_bytes -= b->capacity + MEDIA_FED_PADDING;
+    if (m->slabs && b->capacity >= SPARE_MIN && !fed->closed && fed->spare_count < SPARES &&
+        b->capacity <= spare_bound(fed->last_slab_ask)) {
+        b->next = fed->spares;
+        fed->spares = b;
+        fed->spare_count++;
+        fed->counts.spare_bytes += b->capacity + MEDIA_FED_PADDING;
+        return;
+    }
+    b->next = fed->free_queue;
+    fed->free_queue = b;
 }
 
 void media_fed_lock(os64_media_fed_t *fed)
@@ -255,6 +365,8 @@ void os64_media_fed_close(os64_media_fed_t *fed)
         return;
     media_fed_lock(fed);
     fed->closed = true;
+    while (fed->spares)
+        spare_drop(fed, &fed->spares);
     while (fed->buffers) {
         os64_media_fed_buffer_t *b = fed->buffers;
         fed->buffers = b->next;

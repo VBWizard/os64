@@ -1530,7 +1530,7 @@ uint64_t yonder_media_bytes(uint32_t *sessions)
         if (m->fed != NULL) {
             os64_media_fed_counts_t c;
             os64_media_fed_counts(m->fed, &c);
-            bytes += c.slab_bytes + c.block_bytes;
+            bytes += c.slab_bytes + c.spare_bytes + c.block_bytes;
         }
     }
     if (sessions != NULL)
@@ -1574,8 +1574,10 @@ bool yonder_media_holdings(uint32_t i, char *out, size_t cap)
     os64_media_fed_counts(m->fed, &fc);
     yonder_census_size(fc.slab_bytes, a, sizeof(a));
     yonder_census_size(fc.frame_bytes, b, sizeof(b));
-    yonder_census_size(fc.block_bytes, c, sizeof(c));
-    holdings_put(out, cap, &at, "; slabs %s held for frames %s, blocks %s", a, b, c);
+    yonder_census_size(fc.spare_bytes, c, sizeof(c));
+    yonder_census_size(fc.block_bytes, d, sizeof(d));
+    holdings_put(out, cap, &at, "; slabs %s held for frames %s, %s kept spare (%lu made, %lu reused), blocks %s", a,
+                 b, c, (unsigned long)fc.slabs_made, (unsigned long)fc.slabs_reused, d);
     os64_media_fed_buffer_counts_t bc;
     for (uint32_t k = 0; os64_media_fed_buffer_counts(m->fed, k, &bc); k++) {
         char from[24], to[24], seconds[24];
