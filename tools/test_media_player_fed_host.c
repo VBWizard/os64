@@ -18,9 +18,11 @@
 // feeds it; muted on a plane asked for once it plays, as yonder asks; and
 // the REJOINS (os64/media_clock.h), on the test's device, a sink that starts
 // late: unmuted while playing; the device another program's, then free; and
-// unmuted, muted and unmuted again inside the sink's start-up. A rejoin must
-// join the ear without holding or stepping the clock, and what sound it let
-// go is counted and at most a second each time.
+// unmuted, muted and unmuted again inside the sink's start-up; and unmuted
+// while another voice of the program's is sounding. A rejoin must join the
+// ear without holding or stepping the clock, and what sound it let go is
+// counted and at most a second each time; beside another voice it must leave
+// that voice's sound in the device, unflushed and unbroken.
 
 #include <math.h>
 #include <pthread.h>
@@ -62,7 +64,7 @@ int64_t os64_sleep(uint64_t ms)
 // the rate from a ring of RING frames; `heard` trails what it took by
 // `delay_us`, and while it has been written and not yet started it says it
 // is playing, as such a sink does. A flush empties the ring and starts the
-// counts again; a sink already pulling goes on pulling.
+// counts again (and is counted); a sink already pulling goes on pulling.
 #define DEV_AUDIO 9001
 #define DEV_POS 9002
 #define DEV_CTL 9003
@@ -71,7 +73,7 @@ static struct {
     pthread_mutex_t m;
     bool on, open, paused;
     int64_t available_at, start_us, first_write, last;
-    uint32_t delay_us, generation;
+    uint32_t delay_us, generation, flushes;
     uint64_t accepted, taken, carry;     // carry: the pull's fraction, in rate * microseconds
 } s_dev = {.m = PTHREAD_MUTEX_INITIALIZER};
 
@@ -154,6 +156,7 @@ int64_t os64_write(int32_t h, const void *b, size_t n)
         if (n >= 5 && memcmp(b, "pause", 5) == 0) s_dev.paused = true;
         if (n >= 6 && memcmp(b, "resume", 6) == 0) s_dev.paused = false;
         if (n >= 5 && memcmp(b, "flush", 5) == 0) {
+            s_dev.flushes++;
             s_dev.generation++;
             s_dev.accepted = s_dev.taken = s_dev.carry = 0;
         }
@@ -485,7 +488,47 @@ typedef struct {
     int64_t mute_us, unmute2_us;    // then muted again, and unmuted again (0: not)
     int64_t free_us;                // the device refuses until this long after the start (another
                                     // program's), then comes free (0: free from the start)
+    bool other;                     // another voice of the program's sounding from before the play to the end
 } play_case_t;
+
+// THE OTHER VOICE: a sound of the program's own with no clock (an <audio>
+// beside the video, a page's beep), its queue kept full of an unbroken
+// timeline by a filler, so the device always holds its sound.
+#define OTHER_FRAMES 9600u
+static struct {
+    os64_lock_t lock;
+    os64_media_queue_t queue;
+    int16_t storage[OTHER_FRAMES * 2];
+    os64_media_output_voice_t voice;
+    int64_t next;                   // the timeline's next frame
+    bool stop;
+} s_other;
+
+static void *other_filler(void *x)
+{
+    (void)x;
+    static int16_t tone[960 * 2];
+    for (uint32_t i = 0; i < 960; i++)
+        tone[2 * i] = tone[2 * i + 1] = (int16_t)(i % 96 < 48 ? 3000 : -3000);
+    for (;;) {
+        os64_lock_acquire(&s_other.lock);
+        bool stop = s_other.stop;
+        while (!stop) {
+            uint32_t room = os64_media_queue_room(&s_other.queue);
+            if (room == 0)
+                break;
+            uint32_t n = room < 960 ? room : 960;
+            uint32_t got = os64_media_queue_push(&s_other.queue, s_other.queue.generation, tone, n, s_other.next);
+            if (got == 0)
+                break;
+            s_other.next += got;
+        }
+        os64_lock_release(&s_other.lock);
+        if (stop)
+            return NULL;
+        os64_sleep(5);
+    }
+}
 
 // yonder's plane helper: the ask waits for the plane to be made.
 static void *plane_ask(void *x)
@@ -542,6 +585,15 @@ static void play(const play_case_t *pc)
     os64_media_player_config_t cfg = {.fed = fed, .want = OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE,
                                       .output = output, .refused = OS64_MEDIA_VOICE_PLAY_ON,
                                       .finished = finished, .ctx = NULL};
+    pthread_t filling;
+    if (pc->other) {
+        memset(&s_other, 0, sizeof(s_other));
+        os64_media_queue_init(&s_other.queue, s_other.storage, OTHER_FRAMES);
+        s_other.voice = (os64_media_output_voice_t){.lock = &s_other.lock, .queue = &s_other.queue,
+                                                    .refused = OS64_MEDIA_VOICE_WAIT, .wants = true, .runs = true,
+                                                    .gain = 0.5, .position = -1};
+        pthread_create(&filling, NULL, other_filler, NULL);
+    }
     pthread_mutex_lock(&s_dev.m);
     s_dev.on = pc->device;
     s_dev.available_at = pc->free_us > 0 ? os64_micros() + pc->free_us : 0;
@@ -549,6 +601,35 @@ static void play(const play_case_t *pc)
     s_dev.delay_us = pc->delay_us;
     s_dev.paused = false;
     pthread_mutex_unlock(&s_dev.m);
+    // The other voice is heard before the media plays: the sink's late
+    // start is behind it by the time the media is unmuted.
+    int64_t other_at = -1, other_last = -1, other_still_since = -1, other_longest_still = 0;
+    uint32_t flushes_at = 0;
+    bool other_rewound = false, other_back = false;
+    if (pc->other) {
+        CHECK(os64_media_output_add(output, &s_other.voice) == 0, "%s: the other voice", pc->name);
+        for (int i = 0; i < 300; i++) {
+            os64_lock_acquire(&s_other.lock);
+            bool sounding = s_other.voice.sounding;
+            os64_lock_release(&s_other.lock);
+            if (sounding) break;
+            os64_sleep(10);
+        }
+        int64_t first = -2;
+        for (int i = 0; i < 300; i++) {
+            os64_lock_acquire(&s_other.lock);
+            other_at = s_other.voice.position;
+            os64_lock_release(&s_other.lock);
+            if (first == -2) first = other_at;
+            if (other_at > first) break;
+            os64_sleep(10);
+        }
+        CHECK(other_at > first, "%s: the other voice is heard before the play", pc->name);
+        pthread_mutex_lock(&s_dev.m);
+        flushes_at = s_dev.flushes;
+        pthread_mutex_unlock(&s_dev.m);
+        other_last = other_at;
+    }
     CHECK(os64_media_player_create(&cfg, &player) == 0, "%s: the player", pc->name);
     os64_media_player_size(player, 320, 180);
     if (pc->muted) os64_media_player_mute(player, true);
@@ -601,6 +682,22 @@ static void play(const play_case_t *pc)
             asked = true;
             os64_media_player_plane_want(player, true);
             pthread_create(&asking, NULL, plane_ask, player);
+        }
+        if (pc->other) {
+            // The other voice's ear moves on and never back, never stands
+            // still and is never let go.
+            os64_lock_acquire(&s_other.lock);
+            int64_t p = s_other.voice.position;
+            other_rewound |= s_other.voice.rewind;
+            os64_lock_release(&s_other.lock);
+            other_back |= p < other_last;
+            if (p == other_last) {
+                if (other_still_since < 0) other_still_since = now;
+                if (now - other_still_since > other_longest_still) other_longest_still = now - other_still_since;
+            } else {
+                other_still_since = -1;
+            }
+            other_last = p;
         }
         if (playing_at >= 0) {
             int64_t lag = (now - playing_at) - (f.position - first_position) * 1000000 / 48000;
@@ -662,6 +759,28 @@ static void play(const play_case_t *pc)
                (unsigned long)f.rejoins, (unsigned long)f.rejoin_dropped, (unsigned long)f.clock.rejoins,
                (unsigned long)f.clock.rejoins_late);
     }
+    if (pc->other) {
+        // The rejoin beside a sounding voice skipped its own queue: the
+        // device was never flushed, and the other voice's sound went on.
+        pthread_mutex_lock(&s_dev.m);
+        uint32_t flushes = s_dev.flushes - flushes_at;
+        pthread_mutex_unlock(&s_dev.m);
+        os64_lock_acquire(&s_other.lock);
+        uint64_t other_dropped = s_other.voice.dropped;
+        int64_t other_position = s_other.voice.position;
+        os64_lock_release(&s_other.lock);
+        CHECK(flushes == 0, "%s: the device was flushed %u times under the other voice", pc->name, flushes);
+        CHECK(other_dropped == 0 && !other_rewound && !other_back,
+              "%s: the other voice let go %lu frames, rewound %d, went back %d", pc->name,
+              (unsigned long)other_dropped, other_rewound, other_back);
+        CHECK(other_longest_still <= STALL_US, "%s: the other voice stood still %ld ms", pc->name,
+              (long)(other_longest_still / 1000));
+        // Its ear kept the wall's pace: ten seconds and the run-in heard.
+        CHECK(other_position - other_at >= 48000 * 97 / 10, "%s: the other voice heard %.3f s", pc->name,
+              (double)(other_position - other_at) / 48000);
+        printf("%s: the other voice heard %.3f s, flushes %u, longest still %ld ms\n", pc->name,
+               (double)(other_position - other_at) / 48000, flushes, (long)(other_longest_still / 1000));
+    }
     // Every picture the decoder made is counted shown, dropped or skipped,
     // but the first, which the open owes and shows uncounted. (The ones it
     // never made, skipping unused pictures while behind, are no picture of
@@ -680,6 +799,22 @@ static void play(const play_case_t *pc)
     os64_media_player_close(player);
     os64_media_fed_close(fed);
     for (int i = 0; i < 500 && !__atomic_load_n(&s_finished, __ATOMIC_ACQUIRE); i++) os64_sleep(10);
+    if (pc->other) {
+        os64_lock_acquire(&s_other.lock);
+        s_other.voice.remove = true;
+        s_other.stop = true;
+        os64_lock_release(&s_other.lock);
+        os64_media_output_ring(output);
+        pthread_join(filling, NULL);
+        bool gone = false;
+        for (int i = 0; i < 300 && !gone; i++) {
+            os64_lock_acquire(&s_other.lock);
+            gone = s_other.voice.gone;
+            os64_lock_release(&s_other.lock);
+            if (!gone) os64_sleep(10);
+        }
+        CHECK(gone, "%s: the other voice let go", pc->name);
+    }
     for (int i = 0; i < 100 && os64_media_output_destroy(output) != 0; i++) os64_sleep(10);
 }
 
@@ -689,19 +824,24 @@ int main(int argc, char **argv)
     load(argv[1], "sync-fed-720p", &s_720);
     load(argv[1], "sync-fed-a48", &s_a48);
     static const play_case_t cases[] = {
-        {"muted", true, 0, false, false, 0, 0, 0, 0, 0, 0},
-        {"refused", false, 0, false, false, 0, 0, 0, 0, 0, 0},
-        {"muted, fed while playing", true, 2, false, false, 0, 0, 0, 0, 0, 0},
-        {"muted, on a plane", true, 0, true, false, 0, 0, 0, 0, 0, 0},
+        {"muted", true, 0, false, false, 0, 0, 0, 0, 0, 0, false},
+        {"refused", false, 0, false, false, 0, 0, 0, 0, 0, 0, false},
+        {"muted, fed while playing", true, 2, false, false, 0, 0, 0, 0, 0, 0, false},
+        {"muted, on a plane", true, 0, true, false, 0, 0, 0, 0, 0, 0, false},
         // Unmuted mid-play on headphones that start late (a Bluetooth sink:
         // nothing pulled for 300 ms, then 150 ms beyond its pull): the
         // picture must not hold, and the sound joins when it is heard.
-        {"unmuted on a late sink", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0},
+        {"unmuted on a late sink", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, false},
         // The device another program's for the first two seconds, then free:
         // the voice gains the device while the picture plays.
-        {"the device comes free", false, 0, false, true, 300000, 150000, 0, 0, 0, 2000000},
+        {"the device comes free", false, 0, false, true, 300000, 150000, 0, 0, 0, 2000000, false},
         // Unmuted, muted and unmuted again inside the sink's start-up.
-        {"unmute, mute, unmute in the start-up", true, 0, false, true, 300000, 150000, 3000000, 3150000, 3250000, 0},
+        {"unmute, mute, unmute in the start-up", true, 0, false, true, 300000, 150000, 3000000, 3150000, 3250000, 0, false},
+        // Unmuted while another voice of the program's sounds: the device
+        // holds a ring of its sound ahead of the media's first frames, so
+        // the ear is late; the rejoin skips the media's queue past it and
+        // leaves the other voice's sound playing.
+        {"unmuted beside another voice", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, true},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) play(&cases[i]);
     printf("media player fed: %u checks, %u failed\n", s_checks, s_failed);
