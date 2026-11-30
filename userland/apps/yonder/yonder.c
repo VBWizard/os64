@@ -4634,6 +4634,12 @@ typedef struct {
 // The task running's (task_begin starts it, task_said reads it).
 static forced_phases_t s_task_phases;
 
+typedef struct {
+    uint64_t calls, pixels, untimed, total, source, outline, mask, paint;
+} ImageDrawCost;
+
+enum { IMAGE_UNAVAILABLE, IMAGE_NO_BOX, IMAGE_SMALL, IMAGE_MEDIUM, IMAGE_LARGE, IMAGE_SHADOW, IMAGE_GROUPS };
+
 // Counted with the processor's time-stamp counter, not a system call: a
 // paint draws thousands of runs. That trusts the cores' counters to agree,
 // which nothing here can check — the thread may move between cores between
@@ -4650,6 +4656,7 @@ static forced_phases_t s_task_phases;
 static struct {
     uint64_t now[PS_COUNT], total[PS_COUNT], most[PS_COUNT], began[PS_COUNT];
     uint32_t depth[PS_COUNT];
+    ImageDrawCost image_draws[IMAGE_GROUPS];
     uint64_t paints, whole, pixels, ticks, schedules, waited, scripts, timers, events, layouts;
     // libui's dirty list: the rectangles the paints published, the most in
     // one, and g.ui.damage_collapses when counting began (a full list made
@@ -10647,6 +10654,71 @@ static const char *ledger_file(const char *file)
 #define LEDGER_CALLEES_SHOWN 10
 #define LEDGER_SAMPLES_SHOWN 20
 
+/* Count the device-space coverage box the renderer actually prepared. A
+ * shadow takes a separate path and has no corresponding foreground mask. */
+static void count_image_draw(void *document, const os64_dom_image_draw_t *draw)
+{
+    if (document != page_doc(&g.page))
+        return;
+    const canvas_image_trace_t *trace = &draw->canvas;
+    unsigned group = !draw->ready ? IMAGE_UNAVAILABLE : trace->shadow ? IMAGE_SHADOW : trace->pixels == 0 ? IMAGE_NO_BOX
+                   : trace->pixels <= 1024 ? IMAGE_SMALL : trace->pixels <= 16384 ? IMAGE_MEDIUM : IMAGE_LARGE;
+    ImageDrawCost *cost = &s_cost.image_draws[group];
+    cost->calls++;
+    cost->pixels += trace->pixels;
+    // Skipped stages have no timestamp. A counter that reversed anywhere
+    // along this draw cannot give disjoint durations for it.
+    uint64_t outline_start = trace->outline_start ? trace->outline_start : draw->acquired;
+    uint64_t outline_end = trace->outline_end ? trace->outline_end : outline_start;
+    uint64_t mask_start = trace->mask_start ? trace->mask_start : outline_end;
+    uint64_t mask_end = trace->mask_end ? trace->mask_end : mask_start;
+    uint64_t paint_start = trace->paint_start ? trace->paint_start : mask_end;
+    uint64_t paint_end = trace->paint_end ? trace->paint_end : paint_start;
+    if (draw->acquired < draw->began || outline_start < draw->acquired || outline_end < outline_start ||
+        mask_start < outline_end || mask_end < mask_start ||
+        paint_start < mask_end || paint_end < paint_start || draw->finished < paint_end) {
+        cost->untimed++;
+        return;
+    }
+    cost->total += draw->finished - draw->began;
+    cost->source += draw->acquired - draw->began;
+    cost->outline += outline_end - outline_start;
+    cost->mask += mask_end - mask_start;
+    cost->paint += paint_end - paint_start;
+}
+
+static void diag_image_draw_reading(Page *p, uint32_t n)
+{
+    static const char *const names[IMAGE_GROUPS] = {
+        "source unavailable", "no coverage box", "1-1024 px", "1025-16384 px", "over 16384 px", "shadow path"
+    };
+    if (s_ledger != YONDER_LEDGER_PROFILE)
+        return;
+    uint64_t rate = ledger_sample_ticks();
+    DiagText t = {0};
+    for (unsigned i = 0; i < IMAGE_GROUPS; i++) {
+        const ImageDrawCost *c = &s_cost.image_draws[i];
+        if (!c->calls)
+            continue;
+        uint64_t other = c->total - c->source - c->outline - c->mask - c->paint;
+        dt_put(&t, "%s%s: %lu calls, %lu box pixels, %lu.%lu ms total "
+               "(source %lu.%lu, outline %lu.%lu, coverage mask %lu.%lu, sample and composite %lu.%lu, other %lu.%lu)",
+               t.s ? "; " : "", names[i], (unsigned long)c->calls, (unsigned long)c->pixels,
+               LEDGER_MS(ledger_tenths(c->total, rate)), LEDGER_MS(ledger_tenths(c->source, rate)),
+               LEDGER_MS(ledger_tenths(c->outline, rate)), LEDGER_MS(ledger_tenths(c->mask, rate)), LEDGER_MS(ledger_tenths(c->paint, rate)),
+               LEDGER_MS(ledger_tenths(other, rate)));
+        if (c->untimed)
+            dt_put(&t, ", %lu draws untimed (clock reversed)", (unsigned long)c->untimed);
+    }
+    char key[48];
+    os64_snprintf(key, sizeof(key), "canvas drawImage reading %u", (unsigned)n);
+    yonder_diag_reading_fact(p->diag, key, t.short_of_memory ? "not written: no memory for the draw breakdown" :
+                           t.s ? dt_text(&t) : "no draws");
+    if (t.short_of_memory)
+        yonder_diag_short(p->diag);
+    os64_free(t.s);
+}
+
 // The profile's functions that cost most since the ledger began or was
 // last reset (a reading resets it), each where it is defined and the
 // function it was called from, into `u`: the line `script profile` and
@@ -10965,6 +11037,7 @@ static void diag_paint_reading(Page *p, uint32_t n)
     os64_free(e.s);
     diag_ledger_reading(p, n);
     diag_profile_reading(p, n);
+    diag_image_draw_reading(p, n);
     diag_thread_reading(p, n);
     if (s_layout_profile) {
         char needed[768], nkey[40];
@@ -17351,6 +17424,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
         .view = {view_read, view_scroll, doc, view_scroll_element}, .computed = script_computed, .text_style = script_text_style,
+        .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
                   media_settings, media_facts, media_activated, media_can_play, media_failed_told},
