@@ -11,7 +11,7 @@ MS.3.2,"yonder's provider over libmedia's fed media, and the test pages",MS.2 MS
 
 MS.4,"Real players: honest isTypeSupported, playback quality, replies that stream as they arrive",MS.3,todo,,"The first P5 run on a real page"
 
-MS.5,"The quota and eviction under a long watch, changeType, the live range",MS.4,todo,,"What an evening of watching costs; quota sizes tuned from the P5"
+MS.5,"The quota and eviction under a long watch, changeType, the live range",MS.4,code,,"What an evening of watching costs; quota sizes tuned from the P5"
 
 Q1,"Which containers and codecs does v1 answer yes to?",,ruled,,"Chris 2026-11-26: H.264 and AAC in fragmented MP4 only; 1080p is enough for now"
 Q2,"Encrypted media in v1?",,ruled,,"Chris 2026-11-26: no; a later conversation"
