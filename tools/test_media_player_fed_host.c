@@ -21,8 +21,9 @@
 // unmuted, muted and unmuted again inside the sink's start-up; and unmuted
 // while another voice of the program's is sounding. A rejoin must join the
 // ear without holding or stepping the clock, and what sound it let go is
-// counted and at most a second each time; beside another voice it must leave
-// that voice's sound in the device, unflushed and unbroken.
+// counted and at most a second each time (beside another voice, twice the
+// ring and the delay); beside another voice it must leave that voice's sound
+// in the device, unflushed and unbroken.
 
 #include <math.h>
 #include <pthread.h>
@@ -739,7 +740,7 @@ static void play(const play_case_t *pc)
     CHECK(f.buffers == 0, "%s: buffered %lu times", pc->name, (unsigned long)f.buffers);
     if (pc->unmute_us > 0 || pc->free_us > 0) {
         // The sound joined the ear, at a rejoin (never the start's hold),
-        // and what it let go to do so was counted and at most a second.
+        // and what it let go to do so was counted and bounded.
         pthread_mutex_lock(&s_dev.m);
         uint64_t accepted = s_dev.accepted, taken = s_dev.taken;
         pthread_mutex_unlock(&s_dev.m);
@@ -751,8 +752,12 @@ static void play(const play_case_t *pc)
         // A sink that starts late after the voice's first frames makes the
         // ear late: that sound is let go. Unmuted again inside the start-up,
         // the ear may reach the fresh frames within the bound, letting none.
+        // Beside another voice the media is first heard behind the ring and
+        // the delay, and its next frames go that far ahead again: twice
+        // that, and a tenth of a second of rounds.
         bool late = pc->mute_us == 0;
-        CHECK((!late || (f.rejoins >= 1 && f.rejoin_dropped > 0)) && f.rejoin_dropped <= 48000 * (uint64_t)f.rejoins,
+        uint64_t bound = pc->other ? 2 * (RING + (uint64_t)pc->delay_us * 48000 / 1000000) + 4800 : 48000;
+        CHECK((!late || (f.rejoins >= 1 && f.rejoin_dropped > 0)) && f.rejoin_dropped <= bound * f.rejoins,
               "%s: %lu rejoins let go %lu frames", pc->name, (unsigned long)f.rejoins,
               (unsigned long)f.rejoin_dropped);
         printf("%s: rejoins %lu letting %lu frames go; clock joined %lu, late reports %lu\n", pc->name,

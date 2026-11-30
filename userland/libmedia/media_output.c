@@ -519,10 +519,15 @@ static void hear(os64_media_output_t *o, device_t *d, round_t *r, uint32_t n, co
             // A report is advancing only when the ear has moved: PLAYING says
             // the ring holds sound, not that the ear has heard it, and a
             // still ear while PLAYING is the clock's trust's to notice. Any
-            // state but PLAYING is said at once (the stream stopped).
+            // state but PLAYING is said at once (the stream stopped). An ear
+            // short of the voice's first frame has heard nothing of it (the
+            // device holds other voices' sound ahead of it), and says
+            // nothing: named as heard, that frame would join a clock the
+            // device's ring early.
             bool voice_moved = ear->raw > v->priv.last_heard;
+            bool reached = ear->raw >= v->priv.anchors.anchor[0].stream;
             v->priv.last_heard = ear->raw;
-            if (voice_moved || !ear->playing) {
+            if (reached && (voice_moved || !ear->playing)) {
                 int64_t heard = os64_media_voice_heard(&v->priv.anchors, ear->raw);
                 os64_media_clock_heard(v->clock, v->priv.clock_generation, heard + v->sync, ear->micros,
                                        voice_moved && ear->playing, now);
@@ -561,12 +566,15 @@ static void hear(os64_media_output_t *o, device_t *d, round_t *r, uint32_t n, co
 // The picture does not wait; that much of the sound is let go. With no
 // other voice's sound unheard in the device, the device is flushed and the
 // voice goes on from its queue at the reading plus the sink's delay, which
-// a sink already pulling makes heard on time. With others sounding, what
-// the device holds plays out under them, the voice's queue skips past it,
-// and the reports of it are passed over until the stream reaches the
-// voice's next frames. What is let go is the voice's frames the device held
-// unheard and its queue up to that point: no more than a ring and the
-// sink's delay at a time. Counted in the voice's rejoins and rejoin_dropped.
+// a sink already pulling makes heard on time. With others sounding, the
+// device is not flushed: the voice's frames it holds play out under them,
+// heard late, its queue skips past to where the stream will be when its
+// next frames are heard, and the late reports of the frames playing out
+// start no second rejoin. What is let go is the voice's frames the device
+// held unheard and its queue up to that point. Alone that is at most a
+// ring and the sink's delay; beside others about twice that, since the
+// voice was first heard a ring and a delay late and its next frames go a
+// ring and a delay ahead. Counted in the voice's rejoins and rejoin_dropped.
 // The owner may seek, pause or change the source while the device is
 // flushed (its lock is let go for that): the rejoin is looked at again
 // under the lock, and abandoned if one of those ended it.

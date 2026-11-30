@@ -19,7 +19,9 @@
 // - tells the voice's clock (os64/media_clock.h), when it has one, what
 //   the ear heard: only when the ear has moved (a PLAYING stream whose ear
 //   stands still says nothing, so the clock's trust decides) or the stream
-//   has stopped; and with no clock, keeps `position` itself;
+//   has stopped, and only once the ear has reached the voice's first frame
+//   (before that it has heard none of it, whatever other voices it hears);
+//   and with no clock, keeps `position` itself;
 // - drops, from a voice with a clock that is not being heard (it does not
 //   want sound, or the device is refused), the frames its clock has passed,
 //   and from a voice with a clock that writes again after a gap in the
