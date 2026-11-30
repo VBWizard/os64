@@ -652,8 +652,14 @@ static bool s_script_audit;
 // Leaving is the ordinary way out, so the page's departure record is
 // written as it always is.
 #define EXIT_QUIET_MS 3000
+// How long leaving waits for its window's planes to go before keeping the
+// window to the end (window_leave).
+#define LEAVE_WINDOW_WAIT_MS 1000
 #define EXIT_GIVE_UP_MS 120000
 static bool s_exit_when_loaded;
+// `--leave-times`: the leave line says how long each step of leaving took
+// (leave_times_said), for a close that seems slow.
+static bool s_leave_times;
 static uint64_t s_exit_started, s_exit_quiet_from;
 
 // THE PAGE FILES (YONDER_DIAGNOSTICS.md): the directory yonder.conf's
@@ -2980,6 +2986,9 @@ typedef struct {
 // A media element's player (player.h): over an `<audio controls>` box, along
 // the bottom of a `<video controls>` one.
 #define PLAYER_ASKS 4
+// Two clicks on a video's picture this close together are a double-click,
+// which toggles full screen (VIDEO.md § 9, As built (V8 slice 3)).
+#define PLAYER_DOUBLE_CLICK_MS 500u
 typedef struct {
     yonder_player_t p;              // first: libui's widget is the player's
     const os64_html_node_t *node;   // held by `document`
@@ -2992,6 +3001,12 @@ typedef struct {
         double value;
     } asks[PLAYER_ASKS];
     int32_t nasks;
+    // The full-screen button pressed, or a double-click: done at the loop's
+    // turn too, as the asks are (players_ask_run).
+    bool full_asked;
+    // A click on the picture: when it was made, in ticks, so a second soon
+    // after on the same picture is a double-click (player_click); 0, none.
+    uint64_t picture_click_tick;
     // A video's strip over its picture (strip.h): whether it is drawn and
     // its buffering mark, settled by strips_turn. `played` is the element
     // seen playing once since its `src` (`src_hash`) last changed, so an
@@ -3025,7 +3040,16 @@ typedef struct {
     int32_t x, y;                       // window coordinates, for a mouse event
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
     bool held;                          // the primary button was down as it was queued
+    uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
 } Input;
+
+// The window event being handled (window_event): its enqueue tick, which
+// the inputs it queues carry, so what they do can be timed from when the
+// person did it rather than from when the loop got to it; 0 between events.
+static uint64_t s_event_tick;
+// Whether the last Tab the window was given was Shift+Tab: a focus that
+// arrives by the keyboard after one came backwards (strips_turn).
+static bool s_tab_back;
 
 // What a box was before its click, which a cancelled click puts back.
 #define WAS_CHECKED 1u
@@ -13257,6 +13281,18 @@ static void player_act(yonder_player_t *p, os64_dom_media_control_t what, double
     (void)os64_gui_event_ring(g.win, BELL_MEDIA);
 }
 
+// The full-screen button pressed (or Enter or Space on it), or a
+// double-click on the picture: noted for the loop's turn, which enters or
+// leaves (players_ask_run). A second before that turn undoes the first.
+static void player_full(yonder_player_t *p, void *user)
+{
+    (void)p;
+    Player *pl = user;
+    yonder_strip_moved(&pl->strip, yonder_now_ms());
+    pl->full_asked = !pl->full_asked;
+    (void)os64_gui_event_ring(g.win, BELL_MEDIA);
+}
+
 static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_t *ev);
 
 // A wheel a player has no use for scrolls the page under it.
@@ -13283,6 +13319,19 @@ static void players_ask_run(void)
                 task_said(host, true, "media controls", &out, began);
         }
         pl->nasks = 0;
+        // The full-screen button: leave if this element is the fullscreen
+        // element (as Escape does, C.7), else ask for it, a task of its own.
+        if (pl->full_asked && host != NULL) {
+            if (yonder_scripts_fullscreen_element(host) == pl->node) {
+                fs_leave(true);
+            } else {
+                os64_js_outcome_t out;
+                int64_t began = task_begin(host);
+                (void)yonder_scripts_fullscreen_request(host, pl->node, &out);
+                task_said(host, true, "full-screen button", &out, began);
+            }
+        }
+        pl->full_asked = false;
     }
 }
 
@@ -13809,7 +13858,8 @@ static void video_rate_say(void)
                     "over); gap the longest the glass went without a new one, ms, while it played in view and the "
                     "window was not wholly covered (one partly behind another, the video hidden, reads as a "
                     "gap); pick the pace's picks "
-                    "a second; drop its drops a second; plane 1 on its plane, 0 not\n");
+                    "a second; drop its drops a second; plane 1 on its plane, 0 not; strip 1 its controls' strip "
+                    "drawn, 0 hidden, - no controls\n");
     }
     for (int32_t i = 0; i < VIDEOS_MAX; i++) {
         Video *v = &s_videos[i];
@@ -13827,8 +13877,12 @@ static void video_rate_say(void)
             video_rate_tenths(drops, sizeof(drops), vf.pace.dropped - last->dropped, now - last->ms);
         }
         *last = (__typeof__(*last)){now, glass, vf.pace.shown, vf.pace.dropped, true};
-        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d\n", (unsigned long)now, (int)i,
-                    gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0);
+        const char *strip = "-";
+        for (int32_t k = 0; k < g.nplayers; k++)
+            if (g.players[k]->video && g.players[k]->node == v->node)
+                strip = yonder_strip_drawn(&g.players[k]->strip) ? "1" : "0";
+        os64_printf("video-rate,t=%lu,v=%d,scr=%s,gap=%lu,pick=%s,drop=%s,plane=%d,strip=%s\n", (unsigned long)now,
+                    (int)i, gfps, (unsigned long)(v->glass_gap_us / 1000), fps, drops, v->placed ? 1 : 0, strip);
         v->glass_gap_us = 0;
     }
 }
@@ -15095,6 +15149,37 @@ static void plane_hide_free(int32_t i)
     s_plane_hides[i] = (__typeof__(s_plane_hides[0])){0};
 }
 
+// Leaving (main, before yonder_media_stop): no publish follows, so each
+// hide owed by a closed session is made here, on its own, with the last
+// picture written back into the window where the hole was. A plane left
+// placed keeps its player's show thread until the closing bound
+// (os64/media_show.h): the window, which the kernel keeps while a plane of
+// it lives, could not go before it (window_leave), and yonder_media_stop
+// waits for every player to finish.
+static void planes_hides_leaving(void)
+{
+    os64_gui_surface_t *s = &g.ui.ctx->surf;
+    os64_gui_rect_t window = {0, 0, (int32_t)s->width, (int32_t)s->height};
+    for (int32_t i = 0; i < PLANE_HIDES_MAX; i++) {
+        if (!s_plane_hides[i].owed)
+            continue;
+        const __typeof__(s_plane_hides[0]) *h = &s_plane_hides[i];
+        os64_gui_rect_t met, in;
+        if (h->copy != NULL && os64_rect_intersect(h->clip, window, &met) &&
+            os64_rect_intersect(met, h->origin, &in)) {
+            for (int32_t y = in.y; y < in.y + in.h; y++)
+                os64_memcpy(s->pixels + (size_t)y * s->pitch_px + in.x,
+                            h->copy + (size_t)(y - h->origin.y) * h->copy_w + (in.x - h->origin.x),
+                            (size_t)in.w * sizeof(uint32_t));
+        }
+        // A plane already gone (its bound passed) answers NO_PLANE: nothing
+        // is owed either way.
+        os64_gui_plane_edit_t hide = {.plane = h->name, .hide = 1};
+        (void)os64_gui_window_publish_edits(g.win, &h->clip, &hide, 1);
+        plane_hide_free(i);
+    }
+}
+
 // The edits this publish carries: the places that change, then (with
 // `owed`) the hides owed by closed sessions. What the kernel's rule 2 asks
 // the publish's damage to cover grows `*all`: a place whose overlays alone
@@ -15404,19 +15489,44 @@ static bool player_holds(const Player *pl, int32_t x, int32_t y)
 // picture, its play or pause, and a move for its strip, from which a
 // pause pins it and a play is timed. On a drawn strip it is the strip's
 // own press (with pointer events the strip is handed the press, and the
-// click still names the video), and nothing more is done. False when no
+// click still names the video), and nothing more is done. `tick` is when
+// the click was made (its event's enqueue tick; 0, now). False when no
 // <video controls> with a player is under it.
-static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
+static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y, uint64_t tick)
 {
+    // A click anywhere else in a player ends any double-click begun on a
+    // picture, so the two clicks of one are the picture's own and the
+    // element ends as it was.
     for (int32_t i = 0; i < g.nplayers; i++)
-        if (g.players[i]->video && player_holds(g.players[i], x, y))
+        if (g.players[i]->video && player_holds(g.players[i], x, y)) {
+            for (int32_t k = 0; k < g.nplayers; k++)
+                g.players[k]->picture_click_tick = 0;
             return true;
+        }
+    os64_ticks_t clock = {0};
+    (void)os64_ticks(&clock);
+    if (tick == 0)
+        tick = clock.ticks;
+    uint64_t window = (uint64_t)PLAYER_DOUBLE_CLICK_MS * clock.per_second / 1000;
     for (int32_t i = 0; i < g.nplayers; i++) {
         Player *pl = g.players[i];
         if (pl->node != node || !pl->video)
             continue;
         yonder_player_toggle(&g.ui, &pl->p);
-        yonder_strip_moved(&pl->strip, yonder_now_ms());
+        // A second click soon after the first is a double-click: full
+        // screen, entered or left. Its two clicks have played and paused
+        // (or the reverse), so the element ends as it was. Timed from when
+        // the clicks were made, not when the loop reached them: two clicks
+        // a second apart that waited behind a script are not a double.
+        uint64_t first = pl->picture_click_tick;
+        for (int32_t k = 0; k < g.nplayers; k++)
+            g.players[k]->picture_click_tick = 0;
+        if (pl->p.can_full && first != 0 && tick >= first && tick - first <= window)
+            player_full(&pl->p, pl);
+        else
+            pl->picture_click_tick = tick;
+        uint64_t now = yonder_now_ms();
+        yonder_strip_moved(&pl->strip, now);
         strips_turn(false);
         return true;
     }
@@ -15427,10 +15537,22 @@ static bool player_click(const os64_html_node_t *node, int32_t x, int32_t y)
 // is settled against it.
 static void players_show(void)
 {
+    const os64_html_node_t *full = yonder_scripts_fullscreen_element(g.page.scripts);
     for (int32_t i = 0; i < g.nplayers; i++) {
+        Player *pl = g.players[i];
         os64_dom_media_view_t view;
-        if (yonder_scripts_media_view(g.page.scripts, g.players[i]->node, &view))
-            (void)yonder_player_show(&g.ui, &g.players[i]->p, &view);
+        if (yonder_scripts_media_view(g.page.scripts, pl->node, &view))
+            (void)yonder_player_show(&g.ui, &pl->p, &view);
+        // The full-screen button: shown where full screen can be had,
+        // drawn as leaving while this element has it; and Tab reaches it.
+        bool can = pl->video && yonder_scripts_fullscreen_allowed(g.page.scripts, pl->node);
+        bool is = full == pl->node;
+        if (can != pl->p.can_full || is != pl->p.is_full) {
+            pl->p.can_full = can;
+            pl->p.is_full = is;
+            os64_ui_mark_dirty(&g.ui, &pl->p.w);
+        }
+        pl->p.w.accepts_tab = can;
     }
     strips_turn(false);
 }
@@ -15440,6 +15562,34 @@ static void players_show(void)
 // the pointer moved, which is a move for the strip whose box it is over.
 // A strip shown or hidden is placed again (players_place); a mark shown or
 // gone marks the box, since the mark is painted with the picture.
+// What the player's focus means now: a focus that arrived without a press
+// is the keyboard's, and arriving by Shift+Tab it lands on the last stop,
+// the full-screen button. The button's stop lasts while the player has the
+// focus and the button is there; a cancelled gesture (the window's resize
+// at full screen's edge) does not end it. Settled at each turn and after
+// each Tab the window is given, so a key queued behind the Tab finds the
+// stop it moved to.
+static void player_focus_settle(Player *pl)
+{
+    os64_ui_widget_t *w = &pl->p.w;
+    yonder_player_parts_t parts;
+    yonder_player_layout(&pl->p, &parts);
+    if (w->focused && !pl->had_focus) {
+        bool on_full = !pl->p.by_press && s_tab_back && parts.full.w > 0;
+        if (pl->p.keyed != !pl->p.by_press || pl->p.on_full != on_full) {
+            pl->p.keyed = !pl->p.by_press;
+            pl->p.on_full = on_full;
+            os64_ui_mark_dirty(&g.ui, w);           // its focus ring
+        }
+    }
+    if (pl->p.on_full && (!w->focused || parts.full.w == 0)) {
+        pl->p.on_full = false;
+        os64_ui_mark_dirty(&g.ui, w);
+    }
+    pl->had_focus = w->focused;
+    pl->p.by_press = false;
+}
+
 static void strips_turn(bool moved)
 {
     uint64_t now = yonder_now_ms();
@@ -15469,13 +15619,7 @@ static void strips_turn(bool moved)
                        py < part.y + part.h;
         os64_ui_widget_t *w = &pl->p.w;
         st->over_strip = player_holds(pl, g.pointer_x, g.pointer_y);
-        // A focus that arrived without a press is the keyboard's.
-        if (w->focused && !pl->had_focus && pl->p.keyed != !pl->p.by_press) {
-            pl->p.keyed = !pl->p.by_press;
-            os64_ui_mark_dirty(&g.ui, w);           // its focus ring
-        }
-        pl->had_focus = w->focused;
-        pl->p.by_press = false;
+        player_focus_settle(pl);
         st->focused = w->focused && pl->p.keyed;
         st->dragging = pl->p.drag != YONDER_PLAYER_DRAG_NONE;
         // Waiting is buffering unless it waits for the sound device.
@@ -15617,6 +15761,7 @@ static void players_build(void)
                 break;
             }
             yonder_player(&pl->p, player_act, player_pass, pl);
+            pl->p.full = video ? player_full : NULL;
             pl->video = video;
             pl->p.over_picture = video;
             yonder_strip_init(&pl->strip);
@@ -20058,7 +20203,7 @@ static void input_queue(InputKind kind, const os64_html_node_t *node, const os64
     // A press is held from its mousedown until its mouseup; the mouseup and
     // its click are queued before the press is let go.
     bool held = g.pressed_node != NULL && kind != IN_MOUSEUP && kind != IN_CLICK;
-    g.inputs[g.ninputs++] = (Input){kind, node, related, doc, x, y, was, held};
+    g.inputs[g.ninputs++] = (Input){kind, node, related, doc, x, y, was, held, s_event_tick};
 }
 
 static void input_release(const Input *in)
@@ -20377,7 +20522,7 @@ static void inputs_run(void)
                 break;
             // A click on a <video controls>' picture plays or pauses it,
             // unless a listener prevented it.
-            if (player_click(in.node, in.x, in.y))
+            if (player_click(in.node, in.x, in.y, in.tick))
                 break;
             // The listeners may have rebuilt the page: the image is found
             // again, and is gone if they took it away.
@@ -26364,6 +26509,9 @@ static void interface_font_retry(void)
 // every way out is a clean exit with code 0, so without it the log cannot
 // tell a close the person asked for from one nobody did.
 static const char *s_leaving;
+// Which call answered the error that ended it, with its arguments, so one
+// occurrence is enough to say where to look ("" when none did).
+static char s_failed_call[160];
 
 static void on_close(os64_ui_t *ui)
 {
@@ -26389,12 +26537,86 @@ static const char *gui_err_name(int64_t rc)
 
 // One line in the log naming the way the window loop ended: the close,
 // libui's quit, or the event wait's answer (`woke`, anything but 1).
+// BAD_ARGS from the wait or a poll is the kernel refusing to copy its
+// answer out to yonder (the handle woken, or the event popped: that event is
+// lost, and accepted as lost). Its cause is not known, so a browser does not
+// die of one: each is logged, with the call, its arguments and the stack
+// pointer to place the address against, and the loop tries again; only
+// LOOP_REFUSALS_MAX in a row end it. Any other error ends it at once (a
+// terminate, a window gone). True when the loop goes on.
+#define LOOP_REFUSALS_MAX 3
+static uint32_t s_loop_refusals;    // in a row; a turn that answers starts them again
+
+static bool loop_refused(int64_t rc)
+{
+    if (rc != OS64_GUI_ERR_BAD_ARGS)
+        return false;
+    uintptr_t sp;
+    __asm__ volatile("mov %0, rsp" : "=r"(sp));
+    s_loop_refusals++;
+    bool again = s_loop_refusals < LOOP_REFUSALS_MAX;
+    char said[320];
+    os64_snprintf(said, sizeof(said), "yonder: refused %u of %u in a row: %s answered %ld (%s), the stack at %p; %s",
+                  (unsigned)s_loop_refusals, (unsigned)LOOP_REFUSALS_MAX, s_failed_call, (long)rc, gui_err_name(rc),
+                  (void *)sp, again ? "trying again" : "leaving");
+    os64_debug_log(said);
+    if (again)
+        s_failed_call[0] = '\0';
+    return again;
+}
+
+// Leaving's steps, timed for `--leave-times`: micros() as each ends.
+enum { LEAVE_BEGUN, LEAVE_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA, LEAVE_DONE, LEAVE_STEPS };
+static int64_t s_leave_at[LEAVE_STEPS];
+
+static void leave_mark(int step)
+{
+    s_leave_at[step] = os64_micros();
+}
+
+static void leave_times_said(bool window_early)
+{
+    if (!s_leave_times)
+        return;
+    static const char *const kStep[LEAVE_STEPS] = {"", "the workers", "the pages", "the planes' hides",
+                                                   "the window", "the media", "the rest"};
+    char said[320];
+    size_t at = (size_t)os64_snprintf(said, sizeof(said), "yonder: leaving took %ld ms (the window gone %s):",
+                                      (long)((s_leave_at[LEAVE_DONE] - s_leave_at[LEAVE_BEGUN]) / 1000),
+                                      window_early ? "early" : "last");
+    for (int i = LEAVE_WORKERS; i < LEAVE_STEPS && at < sizeof(said); i++)
+        at += (size_t)os64_snprintf(said + at, sizeof(said) - at, "%s %s %ld ms", i == LEAVE_WORKERS ? "" : ",",
+                                    kStep[i], (long)((s_leave_at[i] - s_leave_at[i - 1]) / 1000));
+    os64_debug_log(said);
+    os64_printf("%s\n", said);
+}
+
+// Leaving: yonder's window off the glass as soon as the kernel will take
+// it, which is once no plane of it lives (a plane is a window's child), so
+// whatever the rest of leaving costs, nobody watches a window that no
+// longer answers. Every player is closed by now, and each show thread
+// destroys its unplaced plane and ends within a pass; a window still held
+// after LEAVE_WINDOW_WAIT_MS (a popup the menus kept, a plane slow to go)
+// is destroyed at the end instead. True when gone.
+static bool window_leave(void)
+{
+    int64_t until = os64_micros() + (int64_t)LEAVE_WINDOW_WAIT_MS * 1000;
+    for (;;) {
+        int64_t rc = os64_gui_window_destroy(g.win);
+        if (rc == 0)
+            return true;
+        if (rc != OS64_GUI_ERR_BUSY || os64_micros() >= until)
+            return false;
+        (void)os64_sleep(5);
+    }
+}
+
 static void left_said(int64_t woke)
 {
-    char said[192];
+    char said[320];
     if (woke != 1)
-        os64_snprintf(said, sizeof(said), "yonder: leaving: waiting for or reading events answered %ld (%s)",
-                      (long)woke, gui_err_name(woke));
+        os64_snprintf(said, sizeof(said), "yonder: leaving: waiting for or reading events answered %ld (%s): %s",
+                      (long)woke, gui_err_name(woke), s_failed_call[0] ? s_failed_call : "a call that named none");
     else if (s_leaving != NULL)
         os64_snprintf(said, sizeof(said), "yonder: leaving: %s", s_leaving);
     else if (g.ui.quit)
@@ -26591,8 +26813,14 @@ static int64_t event_poll(void *opaque, os64_gui_event_t *event)
 static int64_t window_poll(void *user, int64_t handle, os64_gui_event_t *event)
 {
     (void)user;
-    if (handle != g.win)
-        return g.native.poll(g.native.user, handle, event);
+    if (handle != g.win) {
+        int64_t rc = g.native.poll(g.native.user, handle, event);
+        if (rc < 0)
+            os64_snprintf(s_failed_call, sizeof(s_failed_call),
+                          "gui_event_poll(%ld, %p), a window of yonder's not its own (yonder's is %ld)", (long)handle,
+                          (void *)event, (long)g.win);
+        return rc;
+    }
     bool quarantine = !os64_ui_dispatcher_can_create(&g.dispatcher);
     return yonder_event_batch_draining(&g.batch, event, event_poll, NULL, quarantine) ? 1 : 0;
 }
@@ -26647,9 +26875,24 @@ static void page_touch_note(const os64_gui_event_t *ev)
 // because a widget is handed moves only while a button is held and the
 // status line follows its current position; the question bar answers by
 // its own rules.
+static void window_event_handle(const os64_gui_event_t *event);
+
 static void window_event(void *user, const os64_gui_event_t *event)
 {
     (void)user;
+    if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
+        s_tab_back = (event->key.modifiers & OS64_GUI_MOD_SHIFT) != 0;
+    s_event_tick = event->tick;
+    window_event_handle(event);
+    s_event_tick = 0;
+    if (event->type == OS64_GUI_EVENT_KEY_DOWN && event->key.ascii == '\t')
+        for (int32_t i = 0; i < g.nplayers; i++)
+            if (g.players[i]->video)
+                player_focus_settle(g.players[i]);
+}
+
+static void window_event_handle(const os64_gui_event_t *event)
+{
     if (!g.running || g.ui.quit)
         return;
     const os64_gui_event_t ev = *event;
@@ -26817,6 +27060,8 @@ int main(int argc, char **argv)
         }
         else if (os64_streq(argv[arg], "--exit-when-loaded"))
             s_exit_when_loaded = true;
+        else if (os64_streq(argv[arg], "--leave-times"))
+            s_leave_times = true;
         else
             os64_printf("yonder: no switch %s; it is passed over\n", argv[arg]);
     }
@@ -27044,8 +27289,14 @@ int main(int argc, char **argv)
             s_cost.waited += slept;
             if (slept > s_cost.slept_most)
                 s_cost.slept_most = slept;
-            if (woke != 1)
+            if (woke != 1) {
+                os64_snprintf(s_failed_call, sizeof(s_failed_call),
+                              "gui_event_wait_any(%p), yonder's window %ld, after %lu us asleep", (void *)&ready,
+                              (long)g.win, (unsigned long)(slept * 1000 / (counter_per_ms() ? counter_per_ms() : 1)));
+                if (loop_refused(woke))
+                    continue;
                 break;
+            }
         }
         g.batch.consumed = 0;
         g.batch.drained = false;
@@ -27054,7 +27305,18 @@ int main(int argc, char **argv)
         int64_t events = os64_ui_dispatcher_turn(&g.dispatcher, false);
         if (events < 0) {
             woke = events;
+            if (!s_failed_call[0])
+                os64_snprintf(s_failed_call, sizeof(s_failed_call), "the dispatcher's turn");
+            if (loop_refused(events))
+                continue;
             break;
+        }
+        if (s_loop_refusals > 0) {
+            char said[96];
+            os64_snprintf(said, sizeof(said), "yonder: the wait and the polls answered again after %u refused",
+                          (unsigned)s_loop_refusals);
+            os64_debug_log(said);
+            s_loop_refusals = 0;
         }
         if (looking && events == 0 && !g.batch.held) {
             looking = false;
@@ -27162,6 +27424,7 @@ int main(int argc, char **argv)
         yonder_lt_step_end(&s_lt, os64_micros());
 
     left_said(woke);
+    leave_mark(LEAVE_BEGUN);
     if (os64_window_placement_save_state(&g.ui.placement, g.win) != 0)
         os64_debug_log("yonder: could not save maximized window state");
     // The Settings dialog, the popup controller (an open list or menu goes
@@ -27180,6 +27443,7 @@ int main(int argc, char **argv)
     // what they held, before anything they could touch goes away.
     os64_work_pool_destroy(g.pool);
     g.pool = NULL;                      // and no teardown below cancels through it
+    leave_mark(LEAVE_WORKERS);
     downloads_drop();
     head_faces_drop();
     if (g.asker == ASK_REQUEST)
@@ -27194,10 +27458,21 @@ int main(int argc, char **argv)
     page_clear(&g.page);
     page_clear(&g.coming.page);
     way_history_clear(&g.way);
-    // Every page's binding has closed its media sessions by here; the
-    // sessions' threads use the jar, the cache and the preflight cache,
-    // all freed below.
+    leave_mark(LEAVE_PAGES);
+    // Every page's binding has closed its media sessions by here, and a
+    // video whose plane was placed has its hide owed (video_remove): made
+    // now, so no player waits out its closing bound in yonder_media_stop.
+    planes_hides_leaving();
+    leave_mark(LEAVE_HIDES);
+    // Then every player closed, so their planes go, and the window with
+    // them: nothing below draws or publishes.
+    yonder_media_close_players();
+    bool window_gone = window_leave();
+    leave_mark(LEAVE_WINDOW);
+    // The sessions' threads use the jar, the cache and the preflight
+    // cache, all freed below.
     yonder_media_stop();
+    leave_mark(LEAVE_MEDIA);
     // After the departure write (page_clear), which reads its counts.
     yonder_paint_cache_free(g.paint_cache);
     g.paint_cache = NULL;
@@ -27230,6 +27505,9 @@ int main(int argc, char **argv)
     webfonts_families_free(&s_arriving.families);
     os64_font_family_cache_destroy(s_faces.families);
     os64_text_destroy(s_faces.text);
-    os64_gui_window_destroy(g.win);
+    if (!window_gone)
+        os64_gui_window_destroy(g.win);
+    leave_mark(LEAVE_DONE);
+    leave_times_said(window_gone);
     return 0;
 }

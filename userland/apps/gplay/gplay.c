@@ -319,10 +319,10 @@ static void readout_lines(app_t *a, const os64_media_player_facts_t *f, bool pla
                   f->decoded, f->decoded_depth, f->ready, f->ready_depth,
                   (unsigned long)(f->sound_queued * 1000ull / RATE), f->frames_held,
                   (unsigned long)(f->frames_bytes / 1024));
-    os64_snprintf(lines[n++], READOUT_CHARS, "ear: stills %lu, held ahead %lu, stepped behind %lu; rejoins %lu, %lu ms let go",
-                  (unsigned long)f->clock.stills, (unsigned long)f->clock.held_ahead,
-                  (unsigned long)f->clock.jumped_behind, (unsigned long)f->rejoins,
-                  (unsigned long)(f->rejoin_dropped * 1000ull / RATE));
+    os64_snprintf(lines[n++], READOUT_CHARS, "ear: start held %ld ms, stills %lu, held ahead %lu, stepped %lu; rejoins %lu, %lu ms let go",
+                  (long)(f->clock.start_held_us / 1000), (unsigned long)f->clock.stills,
+                  (unsigned long)f->clock.held_ahead, (unsigned long)f->clock.jumped_behind,
+                  (unsigned long)f->rejoins, (unsigned long)(f->rejoin_dropped * 1000ull / RATE));
     char cost[48];
     conversion_text(&f->convert, cost, sizeof(cost));
     os64_snprintf(lines[n++], READOUT_CHARS, "convert %ux%u from %ux%u, %s, %s", f->convert.w, f->convert.h,
@@ -778,8 +778,10 @@ static void say_counts(app_t *a, const os64_media_player_facts_t *f, bool placed
                 (unsigned long)f->clock.starts_late, (unsigned long)f->clock.starves, f->delay_us / 1000,
                 (long)(f->sync * 1000 / RATE));
     const uint64_t *age = f->clock.report_ages;
-    os64_printf("  ear: first heard after %ld ms; stills %lu, held ahead %lu, stepped behind %lu (trust %ld ms)\n",
-                (long)(f->clock.start_wait_us / 1000), (unsigned long)f->clock.stills,
+    os64_printf("  ear: first heard after %ld ms, start held %ld ms; stills %lu, held ahead %lu, stepped behind %lu "
+                "(trust %ld ms)\n",
+                (long)(f->clock.start_wait_us / 1000), (long)(f->clock.start_held_us / 1000),
+                (unsigned long)f->clock.stills,
                 (unsigned long)f->clock.held_ahead, (unsigned long)f->clock.jumped_behind,
                 (long)(f->clock.still_us / 1000));
     os64_printf("  rejoins: %lu, %lu ms of sound let go (%lu frames); joined %lu, late reports %lu\n",

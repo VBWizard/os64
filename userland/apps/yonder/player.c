@@ -23,7 +23,7 @@
 
 // ── The arithmetic ──────────────────────────────────────────────────────
 
-void yonder_player_parts(os64_gui_rect_t b, yonder_player_parts_t *out)
+void yonder_player_parts(os64_gui_rect_t b, bool full, yonder_player_parts_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
     int32_t h = b.h > 0 ? b.h : 0;
@@ -34,6 +34,12 @@ void yonder_player_parts(os64_gui_rect_t b, yonder_player_parts_t *out)
     int64_t x = b.x + pad, end = (int64_t)b.x + b.w - pad;
     out->play = (os64_gui_rect_t){(int32_t)x, y, button, button};
     x += button + pad;
+    // The full-screen button at the right end, placed before the speaker
+    // so it is the last of the two to go.
+    if (full && end - x >= button) {
+        out->full = (os64_gui_rect_t){(int32_t)(end - button), y, button, button};
+        end -= button + pad;
+    }
     if (end - x >= button) {
         out->mute = (os64_gui_rect_t){(int32_t)(end - button), y, button, button};
         end -= button + pad;
@@ -51,6 +57,11 @@ void yonder_player_parts(os64_gui_rect_t b, yonder_player_parts_t *out)
     }
     if (end > x)
         out->seek = (os64_gui_rect_t){(int32_t)x, b.y, (int32_t)(end - x), h};
+}
+
+void yonder_player_layout(const yonder_player_t *p, yonder_player_parts_t *out)
+{
+    yonder_player_parts(p->w.bounds, p->over_picture && p->can_full && p->full != NULL, out);
 }
 
 // A clock past this many seconds (some 31,700 years) is a damaged header's,
@@ -158,6 +169,33 @@ static void speaker_icon(os64_gui_surface_t *s, os64_gui_rect_t r, bool muted, d
     }
 }
 
+// Four corners, as brackets: pointing out to enter full screen, in to
+// leave it.
+static void full_icon(os64_gui_surface_t *s, os64_gui_rect_t r, bool leaving, uint32_t ink)
+{
+    int32_t side = r.h / 2, arm = side * 3 / 8, thick = side / 8 > 0 ? side / 8 : 1;
+    if (arm < 2)
+        arm = 2;
+    int32_t x0 = r.x + (r.w - side) / 2, y0 = r.y + (r.h - side) / 2, x1 = x0 + side, y1 = y0 + side;
+    // Each corner's two arms, from the corner point (cx, cy) along dx, dy.
+    for (int32_t k = 0; k < 4; k++) {
+        bool right = k & 1, low = k & 2;
+        int32_t cx = right ? x1 : x0, cy = low ? y1 : y0;
+        int32_t dx = right ? -1 : 1, dy = low ? -1 : 1;
+        if (leaving) {
+            // The corner moved in by an arm, its arms pointing back out.
+            cx += dx * arm;
+            cy += dy * arm;
+            dx = -dx;
+            dy = -dy;
+        }
+        int32_t hx = dx > 0 ? cx : cx - arm + 1, vy = dy > 0 ? cy : cy - arm + 1;
+        int32_t hy = dy > 0 ? cy : cy - thick + 1, vx = dx > 0 ? cx : cx - thick + 1;
+        os64_draw_fill_rect(s, (os64_gui_rect_t){hx, hy, arm, thick}, ink);
+        os64_draw_fill_rect(s, (os64_gui_rect_t){vx, vy, thick, arm}, ink);
+    }
+}
+
 // What has arrived, between the track and the text in tone: two fifths of
 // the way from one to the other in each channel, so it stands apart from
 // the empty track and from what has played in any theme, as other
@@ -225,8 +263,6 @@ static void player_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_u
         paper = BAND_PAPER;
         ink = BAND_INK;
         os64_draw_fill_rect_alpha(s, w->bounds, 0x000000u, BAND_ALPHA);
-        if (w->focused && p->keyed)
-            os64_draw_rect(s, w->bounds, t->focus_ring);
     } else {
         int32_t radius = w->bounds.h / 2;
         os64_draw_fill_round_rect(s, w->bounds, radius, t->panel_bg);
@@ -234,7 +270,11 @@ static void player_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_u
                              w->focused ? t->focus_ring : t->panel_border);
     }
     yonder_player_parts_t parts;
-    yonder_player_parts(w->bounds, &parts);
+    yonder_player_layout(p, &parts);
+    // The keyboard's ring: around the button when it is the stop, else the
+    // band.
+    if (p->over_picture && w->focused && p->keyed)
+        os64_draw_rect(s, p->on_full && parts.full.w > 0 ? parts.full : w->bounds, t->focus_ring);
     bool broken = v->error != 0;
     if (broken)
         ink = t->disabled_fg;
@@ -244,6 +284,8 @@ static void player_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_u
         pause_icon(s, parts.play, ink);
     if (parts.mute.w > 0)
         speaker_icon(s, parts.mute, v->muted, v->volume, ink);
+    if (parts.full.w > 0)
+        full_icon(s, parts.full, p->is_full, p->over_picture ? BAND_INK : t->label_fg);
     // Busy and broken are said where the bar and the time are: there is
     // nothing to move along until the sound can be had.
     const char *note = broken ? "Cannot play this sound" : v->busy ? "Sound is busy" : NULL;
@@ -292,6 +334,13 @@ void yonder_player_toggle(os64_ui_t *ui, yonder_player_t *p)
     toggle(ui, p);
 }
 
+static void full_flip(os64_ui_t *ui, yonder_player_t *p)
+{
+    if (p->full != NULL)
+        p->full(p, p->user);
+    os64_ui_mark_dirty(ui, &p->w);
+}
+
 static void mute_flip(os64_ui_t *ui, yonder_player_t *p)
 {
     bool on = !p->view.muted;
@@ -323,7 +372,7 @@ static void volume_to(os64_ui_t *ui, yonder_player_t *p, double v)
 static void drag_to(os64_ui_t *ui, yonder_player_t *p, int32_t x)
 {
     yonder_player_parts_t parts;
-    yonder_player_parts(p->w.bounds, &parts);
+    yonder_player_layout(p, &parts);
     if (p->drag == YONDER_PLAYER_DRAG_SEEK) {
         double t = yonder_player_value_at(parts.seek, x, p->view.duration);
         if (t != p->drag_value) {
@@ -398,8 +447,31 @@ static bool player_key(yonder_player_t *p, os64_ui_t *ui, const os64_gui_event_t
         p->seq = SEQ_ESC;
         return true;
     }
+    // Tab: the strip's stop, then the full-screen button's, then the next
+    // widget (libui hands a widget literal Tab only while it accepts it,
+    // which the window sets while the button is shown).
+    if (a == '\t') {
+        bool back = (ev->key.modifiers & OS64_GUI_MOD_SHIFT) != 0;
+        yonder_player_parts_t parts;
+        yonder_player_layout(p, &parts);
+        if (!back && !p->on_full && parts.full.w > 0) {
+            p->on_full = true;
+        } else if (back && p->on_full) {
+            p->on_full = false;
+        } else {
+            p->on_full = false;
+            (void)os64_ui_focus_next(ui, back, true);
+        }
+        os64_ui_mark_dirty(ui, &p->w);
+        return true;
+    }
     if (a == ' ' || a == '\r' || a == '\n') {
-        toggle(ui, p);
+        yonder_player_parts_t parts;
+        yonder_player_layout(p, &parts);
+        if (p->on_full && parts.full.w > 0)
+            full_flip(ui, p);
+        else
+            toggle(ui, p);
         return true;
     }
     if (a == 'm' || a == 'M') {
@@ -413,7 +485,7 @@ static bool player_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_even
 {
     yonder_player_t *p = (yonder_player_t *)w;
     yonder_player_parts_t parts;
-    yonder_player_parts(w->bounds, &parts);
+    yonder_player_layout(p, &parts);
     switch (ev->type) {
     case OS64_GUI_EVENT_MOUSE_BUTTON_DOWN: {
         if (ev->mouse.button != OS64_GUI_MOUSE_LEFT)
@@ -426,6 +498,8 @@ static bool player_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_even
             toggle(ui, p);
         } else if (in(parts.mute, x, y)) {
             mute_flip(ui, p);
+        } else if (in(parts.full, x, y)) {
+            full_flip(ui, p);
         } else if (in(parts.seek, x, y) && p->view.seekable && !p->view.busy && p->view.error == 0) {
             p->drag = YONDER_PLAYER_DRAG_SEEK;
             p->drag_value = -1;
@@ -507,7 +581,7 @@ static bool same_drawing(const yonder_player_t *p, const os64_dom_media_view_t *
     if ((uint64_t)(a->position > 0 ? a->position : 0) != (uint64_t)(b->position > 0 ? b->position : 0))
         return false;
     yonder_player_parts_t parts;
-    yonder_player_parts(p->w.bounds, &parts);
+    yonder_player_layout(p, &parts);
     double length = a_nan ? 0 : a->duration;
     if (!(length > 0) || !isfinite(length))
         return true;

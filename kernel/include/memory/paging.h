@@ -163,6 +163,10 @@ uintptr_t paging_resolve_user_writable(pt_entry_t *pml4v, uint64_t va);
 // and a task's table pages live until its burial, which cannot come while
 // one of its threads is in a syscall.
 bool paging_user_page_reachable(pt_entry_t *pml4v, uint64_t va, bool for_write);
+// The same walk, handing back the entries it read (PML4 first) and how many
+// (`*read`, 0 to 4; the last is where it stopped), each read once, so what
+// it judged is what a caller records.
+bool paging_user_page_walk(pt_entry_t *pml4v, uint64_t va, bool for_write, uint64_t entries[4], uint8_t *read);
 
 void validatePagingHierarchy(uintptr_t address);
 void init_os64_paging_tables();
