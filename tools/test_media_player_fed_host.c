@@ -1,0 +1,496 @@
+// test_media_player_fed_host.c — libmedia's PLAYER over a fed media, on the
+// host (tools/test_media_player_fed_host.sh builds it over the pinned
+// FFmpeg with the player, the output and the cores as os64 builds them).
+//
+// What it holds: a player that is playing keeps its clock moving. Each case
+// plays the fed fixture (tools/pages/sync-fed-720p and -a48, ten seconds)
+// to its end while a caller asks for a picture at every 60 Hz blank, as
+// yonder does, and samples the clock against the wall: no stretch of wall
+// may pass with the clock standing still (THE STALL, longer than a few
+// display frames), the end must come the media's length after the start,
+// no buffering may be entered, and every picture made is counted shown,
+// dropped or skipped.
+//
+// The cases are the ones a page makes: muted (a mute takes a picture
+// media's voice away, its clock monotonic); with the sound refused (no
+// device here: the voice plays on and the clock goes monotonic too); muted
+// with the rest of the media fed while it plays, in thirds, as mse-basic
+// feeds it; and muted on a plane asked for once it plays, as yonder asks.
+
+#include <math.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "os64/media.h"
+#include "os64/media_fed.h"
+#include "os64/media_output.h"
+#include "os64/media_player.h"
+
+// ---------------------------------------------------------------- libos64 on the host
+
+int64_t os64_micros(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+int64_t os64_sleep(uint64_t ms)
+{
+    usleep((useconds_t)(ms * 1000));
+    return 0;
+}
+
+// No device on the host: the output is refused, as a machine with no sound is.
+int64_t os64_open(const char *path, const char *mode) { (void)path; (void)mode; return -1; }
+int64_t os64_write(int32_t h, const void *b, size_t n) { (void)h; (void)b; (void)n; return -1; }
+int64_t os64_write_for(int32_t h, const void *b, size_t n, uint64_t ms) { (void)h; (void)b; (void)n; (void)ms; return -1; }
+int64_t os64_close(int32_t h) { (void)h; return 0; }
+
+// Threads: a handle is a slot in this table.
+#define THREADS_MAX 256
+static pthread_t s_threads[THREADS_MAX];
+static int s_thread_count;
+typedef struct { int64_t (*fn)(void *); void *arg; } start_t;
+static void *thread_start(void *x)
+{
+    start_t s = *(start_t *)x;
+    free(x);
+    return (void *)(intptr_t)s.fn(s.arg);
+}
+int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
+{
+    (void)name;
+    pthread_t t;
+    start_t *s = malloc(sizeof(*s));
+    s->fn = fn;
+    s->arg = arg;
+    if (pthread_create(&t, NULL, thread_start, s) != 0) return -1;
+    int h = __atomic_fetch_add(&s_thread_count, 1, __ATOMIC_RELAXED);
+    if (h >= THREADS_MAX) { printf("more than %d threads\n", THREADS_MAX); exit(2); }
+    s_threads[h] = t;
+    return h + 1;     // the handle names the slot; 0 is no handle
+}
+int64_t os64_thread_join(int32_t handle, int64_t *retval)
+{
+    void *r;
+    if (handle < 1 || handle > THREADS_MAX || pthread_join(s_threads[handle - 1], &r) != 0) return -1;
+    if (retval) *retval = (int64_t)(intptr_t)r;
+    return 0;
+}
+
+// Bells: a flag under a mutex, and a condition to wait on.
+typedef struct { pthread_mutex_t m; pthread_cond_t c; bool rung, used; } bell_t;
+static bell_t s_bells[64];
+static pthread_mutex_t s_bells_lock = PTHREAD_MUTEX_INITIALIZER;
+#include "os64/bell.h"
+int64_t os64_bell_make(os64_bell_t *b)
+{
+    pthread_mutex_lock(&s_bells_lock);
+    for (int i = 0; i < 64; i++)
+        if (!s_bells[i].used) {
+            s_bells[i].used = true;
+            s_bells[i].rung = false;
+            pthread_mutex_init(&s_bells[i].m, NULL);
+            pthread_cond_init(&s_bells[i].c, NULL);
+            b->handle = i;
+            pthread_mutex_unlock(&s_bells_lock);
+            return 0;
+        }
+    pthread_mutex_unlock(&s_bells_lock);
+    b->handle = -1;
+    return -1;
+}
+int64_t os64_bell_ring(os64_bell_t *b)
+{
+    if (b == NULL || b->handle < 0) return -1;
+    bell_t *x = &s_bells[b->handle];
+    pthread_mutex_lock(&x->m);
+    x->rung = true;
+    pthread_cond_broadcast(&x->c);
+    pthread_mutex_unlock(&x->m);
+    return 0;
+}
+int64_t os64_bell_wait(os64_bell_t *b, uint64_t ms)
+{
+    if (b == NULL || b->handle < 0) { os64_sleep(ms); return -1; }
+    bell_t *x = &s_bells[b->handle];
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += (time_t)(ms / 1000);
+    t.tv_nsec += (long)(ms % 1000) * 1000000;
+    if (t.tv_nsec >= 1000000000) { t.tv_sec++; t.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&x->m);
+    while (!x->rung)
+        if (pthread_cond_timedwait(&x->c, &x->m, &t) != 0) break;
+    bool rung = x->rung;
+    x->rung = false;
+    pthread_mutex_unlock(&x->m);
+    return rung ? 0 : -1;
+}
+void os64_bell_close(os64_bell_t *b)
+{
+    if (b == NULL || b->handle < 0) return;
+    os64_bell_ring(b);
+    pthread_mutex_lock(&s_bells_lock);
+    s_bells[b->handle].used = false;
+    pthread_mutex_unlock(&s_bells_lock);
+    b->handle = -1;
+}
+
+// The GUI: one plane at a time, made when planes are on (else every call is
+// refused), its surface the plane's size, and its frame waits answered as
+// the kernel answers them: a poke at once, a frame at each 60 Hz blank while
+// the plane is placed (from PLACE_AFTER_US after it is made, as a page's
+// publish places it), the patience before that.
+#include "os64/gui.h"
+#define PLACE_AFTER_US 100000
+static struct {
+    pthread_mutex_t m;
+    pthread_cond_t c;
+    bool on;                // planes are made
+    bool made, poked;
+    int64_t made_at;
+    uint32_t *pixels;
+    uint32_t w, h;
+    uint64_t frames, waits_patience;
+} s_gui = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+
+#define PERIOD_NS 16666667ull
+uint64_t os64_syscall_host(uint64_t n, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
+{
+    (void)a;
+    pthread_mutex_lock(&s_gui.m);
+    uint64_t r = (uint64_t)-1;
+    if (!s_gui.on) {
+        pthread_mutex_unlock(&s_gui.m);
+        return r;
+    }
+    switch (n) {
+    case SYSCALL_GUI_PLANE_CREATE:
+        if (!s_gui.made) {
+            s_gui.made = true;
+            s_gui.made_at = os64_micros();
+            s_gui.w = (uint32_t)b;
+            s_gui.h = (uint32_t)c;
+            s_gui.pixels = calloc((size_t)s_gui.w * s_gui.h, 4);
+            r = 1;
+        }
+        break;
+    case SYSCALL_GUI_PLANE_SURFACE: {
+        os64_gui_plane_surface_t *out = (os64_gui_plane_surface_t *)(uintptr_t)c;
+        *out = (os64_gui_plane_surface_t){s_gui.pixels, s_gui.w, s_gui.w, s_gui.h, 0};
+        r = 0;
+        break;
+    }
+    case SYSCALL_GUI_PLANE_PUBLISH:
+        r = 0;
+        break;
+    case SYSCALL_GUI_PLANE_DESTROY:
+        free(s_gui.pixels);
+        s_gui.pixels = NULL;
+        s_gui.made = false;
+        r = 0;
+        break;
+    case SYSCALL_GUI_PLANE_POKE:
+        s_gui.poked = true;
+        pthread_cond_broadcast(&s_gui.c);
+        r = 0;
+        break;
+    case SYSCALL_GUI_PLANE_FRAME_WAIT: {
+        os64_gui_plane_frame_t *out = (os64_gui_plane_frame_t *)(uintptr_t)d;
+        int64_t now = os64_micros(), patience_end = now + (int64_t)c * 1000;
+        int64_t period = (int64_t)(PERIOD_NS / 1000);
+        for (;;) {
+            now = os64_micros();
+            bool placed = s_gui.made && now >= s_gui.made_at + PLACE_AFTER_US;
+            if (s_gui.poked) {
+                s_gui.poked = false;
+                *out = (os64_gui_plane_frame_t){.why = OS64_GUI_PLANE_POKED, .placed = placed};
+                break;
+            }
+            int64_t blank = (now / period + 1) * period;
+            int64_t until = placed ? blank : s_gui.made_at + PLACE_AFTER_US;
+            if (until > patience_end && c != OS64_GUI_PLANE_WAIT_FOREVER) until = patience_end;
+            if (now >= until) {
+                if (placed && now >= blank - 100) {
+                    s_gui.frames++;
+                    *out = (os64_gui_plane_frame_t){.why = OS64_GUI_PLANE_FRAME, .period_ns = (uint32_t)PERIOD_NS,
+                                                    .number = (uint64_t)(blank / period), .blank_us = (uint64_t)blank,
+                                                    .placed = 1};
+                } else {
+                    s_gui.waits_patience++;
+                    *out = (os64_gui_plane_frame_t){.why = OS64_GUI_PLANE_PATIENCE, .placed = placed};
+                }
+                break;
+            }
+            struct timespec t;
+            clock_gettime(CLOCK_REALTIME, &t);
+            int64_t wait_ns = (until - now) * 1000;
+            t.tv_sec += (time_t)(wait_ns / 1000000000);
+            t.tv_nsec += (long)(wait_ns % 1000000000);
+            if (t.tv_nsec >= 1000000000) { t.tv_sec++; t.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&s_gui.c, &s_gui.m, &t);
+        }
+        r = 0;
+        break;
+    }
+    default:
+        break;
+    }
+    pthread_mutex_unlock(&s_gui.m);
+    return r;
+}
+
+// ---------------------------------------------------------------- the checks
+
+static unsigned s_checks, s_failed;
+#define CHECK(ok, ...)                                                   \
+    do {                                                                 \
+        s_checks++;                                                      \
+        if (!(ok)) {                                                     \
+            s_failed++;                                                  \
+            printf("FAIL: ");                                            \
+            printf(__VA_ARGS__);                                         \
+            printf("\n");                                                \
+        }                                                                \
+    } while (0)
+
+// ---------------------------------------------------------------- the fixture
+
+typedef struct {
+    uint8_t *data;
+    size_t size;
+    long init[2];
+    int count;
+    long frag[8][2];
+} rendition_t;
+
+static void *slurp(const char *path, size_t *size)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { printf("cannot read %s\n", path); exit(2); }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *d = malloc((size_t)n + 1);
+    if (fread(d, 1, (size_t)n, f) != (size_t)n) exit(2);
+    fclose(f);
+    d[n] = 0;
+    *size = (size_t)n;
+    return d;
+}
+
+static void load(const char *dir, const char *name, rendition_t *r)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.mp4", dir, name);
+    r->data = slurp(path, &r->size);
+    snprintf(path, sizeof(path), "%s/%s.json", dir, name);
+    size_t n;
+    char *j = slurp(path, &n);
+    char *p = strstr(j, "\"init\"");
+    if (!p || sscanf(strchr(p, '[') + 1, "%ld , %ld", &r->init[0], &r->init[1]) != 2) exit(2);
+    p = strchr(strstr(j, "\"fragments\""), '[') + 1;
+    r->count = 0;
+    while ((p = strchr(p, '[')) != NULL && r->count < 8) {
+        if (sscanf(p + 1, "%ld , %ld", &r->frag[r->count][0], &r->frag[r->count][1]) != 2) break;
+        r->count++;
+        p++;
+    }
+    free(j);
+}
+
+static rendition_t s_720, s_a48;
+
+static void append(os64_media_fed_t *fed, os64_media_fed_buffer_t *b, const rendition_t *r, long off, long len)
+{
+    CHECK(os64_media_fed_take(fed, b, r->data + off, (size_t)len), "take %ld bytes", len);
+    os64_media_fed_result_t res;
+    os64_media_fed_parse(fed, b, &res);
+    CHECK(res.status == OS64_MEDIA_FED_DONE, "parse: %s", res.message);
+}
+
+// ---------------------------------------------------------------- a play
+
+static bool s_finished;
+static void finished(void *ctx) { (void)ctx; __atomic_store_n(&s_finished, true, __ATOMIC_RELEASE); }
+
+#define STALL_US 100000     // six display frames with the clock standing still
+
+typedef struct {
+    const char *name;
+    bool muted;
+    int before;             // fragments appended before play (each kind); the rest fed while it plays
+    bool plane;             // a plane asked for once it plays, as yonder asks
+} play_case_t;
+
+// yonder's plane helper: the ask waits for the plane to be made.
+static void *plane_ask(void *x)
+{
+    (void)os64_media_player_plane((os64_media_player_t *)x, 1);
+    return NULL;
+}
+
+// The rest of the fragments, fed as mse-basic feeds them: each kind's
+// fragment in thirds, the picture's then the sound's, a page's turn apart,
+// then the end.
+typedef struct {
+    os64_media_fed_t *fed;
+    os64_media_fed_buffer_t *v, *a;
+    int from;
+} feed_t;
+
+static void *feeder(void *x)
+{
+    feed_t *f = x;
+    for (int i = f->from; i < s_720.count; i++) {
+        const rendition_t *r[2] = {&s_720, &s_a48};
+        os64_media_fed_buffer_t *b[2] = {f->v, f->a};
+        for (int k = 0; k < 2; k++) {
+            long off = r[k]->frag[i][0], len = r[k]->frag[i][1], cut1 = len / 3, cut2 = 2 * len / 3;
+            long at[4] = {0, cut1, cut2, len};
+            for (int p = 0; p < 3; p++) {
+                (void)os64_media_fed_evict(f->fed, b[k], (size_t)(at[p + 1] - at[p]), NAN);
+                append(f->fed, b[k], r[k], off + at[p], at[p + 1] - at[p]);
+                os64_sleep(30);
+            }
+        }
+    }
+    os64_media_fed_end(f->fed);
+    return NULL;
+}
+
+static void play(const play_case_t *pc)
+{
+    os64_media_fed_t *fed;
+    os64_media_output_t *output;
+    os64_media_player_t *player;
+    s_finished = false;
+    CHECK(os64_media_fed_create(&fed) == 0, "%s: the fed media", pc->name);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a48, s_a48.init[0], s_a48.init[1]);
+    int before = pc->before > 0 ? pc->before : s_720.count;
+    for (int i = 0; i < before; i++) append(fed, v, &s_720, s_720.frag[i][0], s_720.frag[i][1]);
+    for (int i = 0; i < before; i++) append(fed, a, &s_a48, s_a48.frag[i][0], s_a48.frag[i][1]);
+    if (before == s_720.count) os64_media_fed_end(fed);
+    CHECK(os64_media_output_create(&output) == 0, "%s: the output", pc->name);
+    os64_media_player_config_t cfg = {.fed = fed, .want = OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE,
+                                      .output = output, .refused = OS64_MEDIA_VOICE_PLAY_ON,
+                                      .finished = finished, .ctx = NULL};
+    CHECK(os64_media_player_create(&cfg, &player) == 0, "%s: the player", pc->name);
+    os64_media_player_size(player, 320, 180);
+    if (pc->muted) os64_media_player_mute(player, true);
+    pthread_mutex_lock(&s_gui.m);
+    s_gui.on = pc->plane;
+    s_gui.frames = s_gui.waits_patience = 0;
+    pthread_mutex_unlock(&s_gui.m);
+    pthread_t asking;
+    bool asked = false;
+    os64_media_player_play(player);
+    feed_t feed = {fed, v, a, before};
+    pthread_t feeding;
+    bool fed_later = before < s_720.count;
+    if (fed_later) pthread_create(&feeding, NULL, feeder, &feed);
+
+    const int64_t period = 16667;
+    int64_t began = os64_micros(), playing_at = -1, ended_at = -1;
+    int64_t last_position = -1, still_since = -1, longest_still = 0, still_at = -1;
+    // How far the clock fell behind the wall since it started playing: the
+    // whole of every hold, however it was made of short ones.
+    int64_t first_position = -1, behind = 0, behind_at = -1;
+    os64_media_player_facts_t f;
+    while (os64_micros() - began < 30000000) {
+        os64_media_player_frame_t fr;
+        int64_t now = os64_micros();
+        (void)os64_media_player_frame(player, now + period, period, &fr);
+        os64_media_player_facts(player, &f);
+        if (f.state == OS64_MEDIA_PLAYER_FAILED) break;
+        if (f.state == OS64_MEDIA_PLAYER_ENDED) { ended_at = now; break; }
+        if (f.state == OS64_MEDIA_PLAYER_PLAYING && playing_at < 0) {
+            playing_at = now;
+            first_position = f.position;
+        }
+        if (pc->plane && !asked && playing_at >= 0 && now - playing_at >= 200000) {
+            asked = true;
+            os64_media_player_plane_want(player, true);
+            pthread_create(&asking, NULL, plane_ask, player);
+        }
+        if (playing_at >= 0) {
+            int64_t lag = (now - playing_at) - (f.position - first_position) * 1000000 / 48000;
+            if (lag > behind) {
+                behind = lag;
+                behind_at = f.position;
+            }
+            // The clock stands still while the position does not move.
+            if (f.position == last_position) {
+                if (still_since < 0) still_since = now;
+                if (now - still_since > longest_still) {
+                    longest_still = now - still_since;
+                    still_at = f.position;
+                }
+            } else {
+                still_since = -1;
+            }
+            last_position = f.position;
+        }
+        os64_sleep(16);
+    }
+    os64_media_player_facts(player, &f);
+    CHECK(f.failure == 0 && ended_at >= 0, "%s: ended (state %d, failure %d)", pc->name, f.state, f.failure);
+    if (fed_later) pthread_join(feeding, NULL);
+    if (asked) pthread_join(asking, NULL);
+    if (pc->plane)
+        CHECK(f.plane_state == OS64_MEDIA_PLANE_ON || f.plane_published > 0, "%s: the plane (state %d)", pc->name,
+              f.plane_state);
+    CHECK(longest_still <= STALL_US, "%s: the clock stood still %ld ms at %.3f s", pc->name,
+          (long)(longest_still / 1000), (double)still_at / 48000);
+    CHECK(behind <= STALL_US, "%s: the clock fell %ld ms behind the wall by %.3f s", pc->name,
+          (long)(behind / 1000), (double)behind_at / 48000);
+    double took = playing_at >= 0 && ended_at >= 0 ? (double)(ended_at - playing_at) / 1e6 : -1;
+    CHECK(took > 9.7 && took < 10.4, "%s: played %.3f s of wall for ten seconds", pc->name, took);
+    CHECK(f.buffers == 0, "%s: buffered %lu times", pc->name, (unsigned long)f.buffers);
+    // Every picture the decoder made is counted shown, dropped or skipped,
+    // but the first, which the open owes and shows uncounted. (The ones it
+    // never made, skipping unused pictures while behind, are no picture of
+    // the pace's: DEBTS § their count.)
+    uint64_t counted = f.pace.shown + f.pace.dropped + f.pace.skipped;
+    CHECK(counted + 1 == f.media.pictures_out, "%s: %lu pictures counted (%lu shown, %lu dropped, %lu skipped) of %lu made",
+          pc->name, (unsigned long)counted, (unsigned long)f.pace.shown, (unsigned long)f.pace.dropped,
+          (unsigned long)f.pace.skipped, (unsigned long)f.media.pictures_out);
+    printf("%s: plane state %d, published %lu, frames %lu, waits ended by patience %lu\n", pc->name, f.plane_state,
+           (unsigned long)f.plane_published, (unsigned long)s_gui.frames, (unsigned long)s_gui.waits_patience);
+    printf("%s: %.3f s, %ld ms behind at most, longest still %ld ms, buffers %lu, shown %lu dropped %lu skipped %lu, resyncs %lu, "
+           "clock %d\n", pc->name, took, (long)(behind / 1000), (long)(longest_still / 1000), (unsigned long)f.buffers,
+           (unsigned long)f.pace.shown, (unsigned long)f.pace.dropped, (unsigned long)f.pace.skipped,
+           (unsigned long)f.pace.resyncs, f.clock_state);
+
+    os64_media_player_close(player);
+    os64_media_fed_close(fed);
+    for (int i = 0; i < 500 && !__atomic_load_n(&s_finished, __ATOMIC_ACQUIRE); i++) os64_sleep(10);
+    for (int i = 0; i < 100 && os64_media_output_destroy(output) != 0; i++) os64_sleep(10);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) { printf("usage: %s <tools/pages>\n", argv[0]); return 2; }
+    load(argv[1], "sync-fed-720p", &s_720);
+    load(argv[1], "sync-fed-a48", &s_a48);
+    static const play_case_t cases[] = {
+        {"muted", true, 0, false},
+        {"refused", false, 0, false},
+        {"muted, fed while playing", true, 2, false},
+        {"muted, on a plane", true, 0, true},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) play(&cases[i]);
+    printf("media player fed: %u checks, %u failed\n", s_checks, s_failed);
+    return s_failed == 0 ? 0 : 1;
+}
