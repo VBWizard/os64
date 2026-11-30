@@ -128,6 +128,10 @@ bool yonder_media_player_facts(yonder_media_t *m, os64_media_player_facts_t *out
 bool yonder_media_plane_ask(yonder_media_t *m, int64_t win) { (void)m; (void)win; fake_plane.asks++; return true; }
 void yonder_media_plane_want(yonder_media_t *m, bool want) { (void)m; fake_plane.want = want; }
 int64_t yonder_media_plane_gap_take(yonder_media_t *m) { (void)m; int64_t g = fake_plane.gap; fake_plane.gap = 0; return g; }
+/* The record's media holdings and the census's media bytes: no sessions
+   here hold anything counted. */
+bool yonder_media_holdings(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
+uint64_t yonder_media_bytes(uint32_t *sessions) { if (sessions) *sessions = 0; return 0; }
 bool yonder_media_shown(yonder_media_t *m, os64_media_player_view_t *out)
 {
     (void)m;
