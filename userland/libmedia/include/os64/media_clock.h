@@ -61,7 +61,8 @@
 //   as drift and worked off by the slew. That is how the two readings join:
 //   the reading at that report is where following starts, so it neither
 //   stands still nor steps. (Ahead by more than the bound, the drift is
-//   more than the bound, and the slew takes it all.)
+//   more than the bound, and the slew takes it all: the reports after it
+//   allow what that slew has left to do, and step only past it.)
 // - STARVED: a report that says the ear is not advancing (the sound ran
 //   dry, the stream was held) holds the reading, drift and all, because
 //   the sound is the master. IT HOLDS FOR AS LONG AS IT IS TOLD: a fresh
@@ -157,7 +158,9 @@ typedef struct {
     int64_t heard_wall;     // ... and when it reached the ear
     int64_t drift;          // FOLLOWING: the reading minus the heard view, at `slew_since` (units),
                             // never more than the bound either way, but after a rejoin's join with the
-                            // ear ahead of the reading
+                            // ear ahead of the reading, until the slew has worked that within it
+    int64_t rejoin_drift;   // that join's drift (units, below minus the bound), and when it was set:
+    int64_t rejoin_wall;    // reports meanwhile allow what its slew leaves, never stepping it; 0 none
     int64_t late;           // AWAITING: frames the ear was behind the reading at the last report,
                             // more than the bound; 0 for none (os64_media_clock_late)
     int64_t slew_since;     // FOLLOWING: wall when the drift starts being worked off

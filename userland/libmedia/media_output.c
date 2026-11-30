@@ -567,6 +567,9 @@ static void hear(os64_media_output_t *o, device_t *d, round_t *r, uint32_t n, co
 // voice's next frames. What is let go is the voice's frames the device held
 // unheard and its queue up to that point: no more than a ring and the
 // sink's delay at a time. Counted in the voice's rejoins and rejoin_dropped.
+// The owner may seek, pause or change the source while the device is
+// flushed (its lock is let go for that): the rejoin is looked at again
+// under the lock, and abandoned if one of those ended it.
 static void rejoin(device_t *d, round_t *r, uint32_t n, const ear_t *ear, int64_t now)
 {
     if (!ear->known)
@@ -578,17 +581,23 @@ static void rejoin(device_t *d, round_t *r, uint32_t n, const ear_t *ear, int64_
             continue;
         os64_lock_acquire(v->lock);
         int64_t late = os64_media_clock_late(v->clock);
+        uint32_t queue_generation = v->queue->generation;
+        uint32_t clock_generation = os64_media_clock_generation(v->clock);
         os64_lock_release(v->lock);
-        if (late <= 0 || ear->raw < v->priv.rejoin_mark)
+        if (late <= 0 || ear->raw < v->priv.rejoin_mark || queue_generation != v->priv.generation ||
+            clock_generation != v->priv.clock_generation)
             continue;
         bool others = false;
         for (uint32_t j = 0; j < n; j++)
             others |= j != i && unheard(r[j].v, ear);
         uint64_t end = os64_media_voice_stream_end(&v->priv.anchors);
         uint64_t held = v->priv.anchors.anchors > 0 && end > ear->raw ? end - ear->raw : 0;
+        // How far ahead of the ear the voice's next frame will go: with
+        // others, behind all the device holds, which `heard` already counts
+        // the sink's delay into; alone after a flush, the sink's delay.
         uint64_t lead = delay;
         if (others) {
-            lead += d->written > ear->raw ? d->written - ear->raw : 0;
+            lead = d->written > ear->raw ? d->written - ear->raw : 0;
             v->priv.rejoin_mark = d->written;
         } else {
             control(d, "flush\n");
@@ -596,6 +605,12 @@ static void rejoin(device_t *d, round_t *r, uint32_t n, const ear_t *ear, int64_
             v->priv.rejoin_mark = 0;
         }
         os64_lock_acquire(v->lock);
+        if (os64_media_clock_late(v->clock) <= 0 || v->queue->generation != queue_generation ||
+            os64_media_clock_generation(v->clock) != clock_generation ||
+            os64_media_clock_state(v->clock, now) != OS64_MEDIA_CLOCK_AWAITING) {
+            os64_lock_release(v->lock);
+            continue;
+        }
         int64_t target = os64_media_clock_read(v->clock, now) + (int64_t)lead;
         uint64_t skipped = 0;
         int64_t front;

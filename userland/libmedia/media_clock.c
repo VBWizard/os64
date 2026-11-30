@@ -185,6 +185,7 @@ void os64_media_clock_play(os64_media_clock_t *c, int64_t now)
 void os64_media_clock_pause(os64_media_clock_t *c, int64_t now)
 {
     c->late = 0;
+    c->rejoin_drift = 0;
     if (c->mode == MODE_PAUSED)
         return;
     now = at_or_after(c, now);
@@ -197,6 +198,7 @@ void os64_media_clock_pause(os64_media_clock_t *c, int64_t now)
 uint32_t os64_media_clock_seek(os64_media_clock_t *c, int64_t frame, int64_t now)
 {
     c->late = 0;
+    c->rejoin_drift = 0;
     now = at_or_after(c, now);
     leave_start(c, now);
     int64_t value = frame * UNITS_PER_FRAME;
@@ -216,6 +218,7 @@ void os64_media_clock_source(os64_media_clock_t *c, int source, int64_t now)
         return;
     c->source = source;
     c->late = 0;
+    c->rejoin_drift = 0;
     if (c->mode == MODE_PAUSED)
         return;
     now = at_or_after(c, now);
@@ -272,6 +275,10 @@ bool os64_media_clock_heard(os64_media_clock_t *c, uint32_t generation, int64_t 
         c->since = now;
         c->slew_since = now;
         c->drift = d;
+        // The ear ahead by more than the bound: the slew owns that drift
+        // until it is within the bound, and the next reports must not step it.
+        c->rejoin_drift = d < -BOUND_UNITS ? d : 0;
+        c->rejoin_wall = now;
         c->mode = MODE_FOLLOWING;
         c->rejoins++;
         return true;
@@ -305,9 +312,23 @@ bool os64_media_clock_heard(os64_media_clock_t *c, uint32_t generation, int64_t 
             c->held_ahead++;          // a hold, counted once however many reports it spans
     } else if (d < -BOUND_UNITS) {
         // Behind by more: a step forward to the bound (the pace drops what
-        // it passes); the slew takes the rest.
-        d = -BOUND_UNITS;
-        c->jumped_behind++;
+        // it passes); the slew takes the rest. After a rejoin that joined
+        // with the ear further ahead, what that drift's slew has not yet
+        // worked off is allowed too, and the reports' scatter beside it.
+        int64_t lower = -BOUND_UNITS;
+        if (c->rejoin_drift < 0) {
+            int64_t inherited = slewed(c->rejoin_drift, now - c->rejoin_wall) - NEAR_UNITS;
+            if (inherited < lower)
+                lower = inherited;
+            else
+                c->rejoin_drift = 0;
+        }
+        if (d < lower) {
+            d = lower;
+            c->jumped_behind++;
+        }
+    } else {
+        c->rejoin_drift = 0;
     }
     c->drift = d;
     c->mode = MODE_FOLLOWING;

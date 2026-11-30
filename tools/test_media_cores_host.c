@@ -286,6 +286,10 @@ static void clock_cases(void)
               os64_media_clock_read(&c, 1 * SEC) == 48000 && os64_media_clock_drift(&c, 1 * SEC) == -frames_in(300 * MS) &&
               c.jumped_behind == 0 && c.rejoins == 1,
           "a rejoin's ear ahead: following, the reading where it was, 300 ms for the slew");
+    os64_media_clock_heard(&c, 0, 48000 + frames_in(310 * MS), 1010 * MS, true, 1010 * MS);
+    CHECK(c.jumped_behind == 0 && os64_media_clock_read(&c, 1010 * MS) >= 48000 + frames_in(10 * MS) &&
+              os64_media_clock_read(&c, 1010 * MS) < 48000 + frames_in(15 * MS),
+          "and the next report keeps that slew: no step");
     // A seek, a pause or a change of source forgets a lateness not yet taken.
     os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
     os64_media_clock_play(&c, 0);
@@ -597,13 +601,17 @@ static void clock_random(int rounds)
             continue;
         }
         if (c.rejoins != joins) {
-            int64_t d = os64_media_clock_drift(&c, now);
-            floor = d - 1 < -4801 ? d - 1 : -4801;
-        } else if (c.reports != reports && os64_media_clock_state(&c, now) == OS64_MEDIA_CLOCK_FOLLOWING) {
-            floor = -4801;   // a report taken while following: its drift is the bound's again
+            // A join with the ear ahead: its drift, less the reports' scatter
+            // later reports may add before a step (10 ms), is the floor.
+            int64_t d = os64_media_clock_drift(&c, now) - 480 - 1;
+            floor = d < -4801 ? d : -4801;
+        } else if (c.reports != reports && os64_media_clock_state(&c, now) == OS64_MEDIA_CLOCK_FOLLOWING &&
+                   c.rejoin_drift == 0) {
+            floor = -4801;   // a report taken while following, no rejoin's drift left: the bound's again
         }
         if (c.jumped_behind != jumps)
-            CHECK(os64_media_clock_read(&c, now) >= before && os64_media_clock_drift(&c, now) == -4800,
+            CHECK(os64_media_clock_read(&c, now) >= before && os64_media_clock_drift(&c, now) <= -4800 &&
+                      os64_media_clock_drift(&c, now) >= floor,
                   "round %d: a report behind by more than the bound steps forward to it", round);
         else
             CHECK(os64_media_clock_read(&c, now) == before, "round %d: an event stepped the reading (%lld to %lld)",
