@@ -1483,6 +1483,49 @@ static void dom_fetch_stream_cases(void)
           "stream: a piece past the limit is the runtime's limit");
     free(big);
     fixture_free(&f);
+
+    /* A streamed body's arrayBuffer() is its pieces joined, handed over
+     * whole: its own buffer, the bytes in order, and the page's to detach;
+     * bytes() is a Uint8Array over the whole of a buffer of its own; and a
+     * second read of a body is refused. */
+    FakeNet jnet = {0};
+    f = net_fixture("http://example.test/", &jnet);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f,
+        "globalThis.log=[];fetch('/j').then(r=>r.arrayBuffer()).then(b=>{"
+        "log.push('ab:'+b.byteLength+':'+new TextDecoder().decode(b));"
+        "const t=structuredClone(b,{transfer:[b]});log.push('moved:'+b.byteLength+':'+t.byteLength)});"
+        "fetch('/k').then(r=>r.bytes().then(u=>{log.push('u8:'+(u instanceof Uint8Array)+':'+u.byteOffset+':'+"
+        "(u.buffer.byteLength===u.length)+':'+new TextDecoder().decode(u));"
+        "return r.arrayBuffer()}).catch(e=>log.push('again:'+e.name)));",
+        "stream: two bodies read whole");
+    net_head(&f, &jnet, 0, &hq);
+    net_piece(&f, &jnet, 0, "abc");
+    net_piece(&f, &jnet, 0, "defg");
+    net_end(&f, &jnet, 0, true);
+    net_head(&f, &jnet, 1, &hq);
+    net_piece(&f, &jnet, 1, "xy");
+    net_piece(&f, &jnet, 1, "z");
+    net_end(&f, &jnet, 1, true);
+    dom_script(&f, FETCH_ASSERT "assert(log.join()==='ab:7:abcdefg,moved:0:7,u8:true:0:true:xyz,again:TypeError',"
+               "log.join());", "stream: arrayBuffer() and bytes() of streamed bodies");
+    /* The join is never shown to the page on its way: a `then` the page
+     * defines on Object.prototype is not asked of it, so the buffer handed
+     * over is held by nobody else. */
+    dom_script(&f,
+        "globalThis.seen=[];Object.defineProperty(Object.prototype,'then',{configurable:true,"
+        "get(){if(this instanceof Uint8Array)seen.push(this);return undefined}});"
+        "globalThis.got=null;fetch('/l').then(r=>r.arrayBuffer()).then(b=>{got=b});",
+        "stream: a body read under a page's own then");
+    net_head(&f, &jnet, 2, &hq);
+    net_piece(&f, &jnet, 2, "pq");
+    net_piece(&f, &jnet, 2, "rs");
+    net_end(&f, &jnet, 2, true);
+    dom_script(&f, FETCH_ASSERT "delete Object.prototype.then;"
+               "assert(got instanceof ArrayBuffer&&new TextDecoder().decode(got)==='pqrs'&&seen.length===0,"
+               "String(got&&got.byteLength)+':'+seen.length);",
+               "stream: the join handed over was never handed to a page's then");
+    fixture_free(&f);
 }
 
 /* A streamed answer's steps (head, piece, end), with one of them cut at
