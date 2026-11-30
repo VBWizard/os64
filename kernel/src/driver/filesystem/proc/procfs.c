@@ -1182,35 +1182,26 @@ static bool proc_heap_read(task_t *task, os64_heap_report_t *r, os64_heap_report
 	return true;
 }
 
-// The libraries the task has mapped, each once, with the address its first
-// page runs at and its file's identity: what a `caller` line's address is
-// read against offline, against the build that identity names.
+// The libraries the task has mapped, the program among them, each with the
+// address its first page runs at and its file's identity: what a `caller`
+// line's address is read against offline, against the build that identity
+// names. Walked from the task's own list of loaded objects, not its
+// mappings, so a heap of many regions cannot push them out of view; the list
+// is made at the task's creation and let go at its burial, and is read here
+// on the terms the rest of this file reads a task.
 static void proc_heap_libraries(synth_text_t *t, task_t *task)
 {
-	vma_facts_t *facts = kmalloc(PROC_MAX_LIST_WALK * sizeof(vma_facts_t));
-	if (facts == NULL)
+	if (task->shared_objects == NULL)
 		return;
-	size_t count = vma_copy_all_facts(task, facts, PROC_MAX_LIST_WALK, NULL);
-	const shared_object_t *seen[64];
-	size_t nseen = 0;
-	// A library mapping's `file` stays good to read while the task lives, as
-	// proc_gen_maps says of its own reads.
-	for (size_t i = 0; i < count; i++)
+	for (dlist_node_t *node = task->shared_objects->head; node != NULL; node = node->next)
 	{
-		if (!(facts[i].flags & MAP_SHARED_LIBRARY) || facts[i].file == NULL)
+		const shared_object_t *so = (const shared_object_t *)node->data;
+		if (so == NULL)
 			continue;
-		const shared_object_t *so = (const shared_object_t *)facts[i].file;
-		bool known = false;
-		for (size_t k = 0; k < nseen && !known; k++)
-			known = seen[k] == so;
-		if (known || nseen == sizeof(seen) / sizeof(seen[0]))
-			continue;
-		seen[nseen++] = so;
 		char path[TASK_MAX_PATH_LEN * 4];
 		synth_text_escape(so->path, path, sizeof(path));
 		synth_text_addf(t, "lib\t0x%lx ident %lu %s\n", (uint64_t)shared_object_page_va(so, 0), so->ident, path);
 	}
-	kfree(facts);
 }
 
 static void proc_gen_heap(synth_text_t *t, task_t *task)

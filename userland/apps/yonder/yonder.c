@@ -10844,7 +10844,9 @@ static bool effects_lines(DiagText *e)
 static void heap_callers_lines(Page *p)
 {
     os64_heap_report_t heap;
-    os64_heap_report_copy(&heap);
+    if (os64_heap_report_copy_sized(&heap, sizeof(heap)) != sizeof(heap) ||
+        !(heap.extensions & OS64_HEAP_REPORT_CALLERS))
+        heap.callers_used = 0;
     DiagText t = {0}, l = {0};
     uint64_t used = heap.callers_used < OS64_HEAP_CALLERS ? heap.callers_used : OS64_HEAP_CALLERS;
     for (uint64_t i = 0; i < OS64_HEAP_CALLERS; i++) {

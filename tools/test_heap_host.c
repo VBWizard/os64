@@ -26,6 +26,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <setjmp.h>
+#include <stdbool.h>
 
 #define OS64_HEAP_SOURCE   // the heap's own doors, the `_from` ones too (os64/mem.h)
 #include "os64/heap.h"
@@ -1026,6 +1027,26 @@ static void t_callers(void)
     os64_free(a);
     CHECK((gReport->generation & 1) == 0, "the report was left mid-transaction");
     CHECK(os64_heap_verify() == 0, "heap does not verify after the callers' regions");
+
+    // The plain copy keeps the version-1 size a program built before the
+    // rows passes (os64/mem.h): nothing past it is written, and the copy
+    // says it carries no extension. The sized copy hands over the rows.
+    static unsigned char buf[sizeof(os64_heap_report_t) + 64];
+    memset(buf, 0xEE, sizeof(buf));
+    os64_heap_report_copy((os64_heap_report_t *)buf);
+    bool untouched = true;
+    for (size_t i = OS64_HEAP_REPORT_V1_BYTES; i < sizeof(buf); i++)
+        untouched = untouched && buf[i] == 0xEE;
+    CHECK(untouched, "the plain copy wrote past the version-1 bytes");
+    CHECK(((os64_heap_report_t *)buf)->extensions == 0, "the plain copy says it carries an extension");
+    os64_heap_report_t whole;
+    CHECK(os64_heap_report_copy_sized(&whole, sizeof(whole)) == sizeof(whole) &&
+          (whole.extensions & OS64_HEAP_REPORT_CALLERS) && whole.callers_used == gReport->callers_used,
+          "the sized copy does not carry the rows");
+    memset(buf, 0xEE, sizeof(buf));
+    CHECK(os64_heap_report_copy_sized((os64_heap_report_t *)buf, OS64_HEAP_REPORT_V1_BYTES) == OS64_HEAP_REPORT_V1_BYTES &&
+          ((os64_heap_report_t *)buf)->extensions == 0 && buf[OS64_HEAP_REPORT_V1_BYTES] == 0xEE,
+          "a short sized copy wrote past its size or kept the extension bit");
 }
 
 int main(void)

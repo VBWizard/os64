@@ -954,8 +954,23 @@ void os64_heap_report_copy(os64_heap_report_t *out)
 	if (out == NULL)
 		return;
 	heap_lock();
-	*out = gReport;
+	os64_memcpy(out, &gReport, OS64_HEAP_REPORT_V1_BYTES);
 	heap_unlock();
+	out->extensions = 0;
+}
+
+size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size)
+{
+	if (out == NULL)
+		return 0;
+	if (size > sizeof(gReport))
+		size = sizeof(gReport);
+	heap_lock();
+	os64_memcpy(out, &gReport, size);
+	heap_unlock();
+	if (size < sizeof(gReport))
+		out->extensions = 0;    // a copy short of the rows says it carries none
+	return size;
 }
 
 // ── malloc ──────────────────────────────────────────────────────────────────

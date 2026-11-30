@@ -170,8 +170,18 @@ uint64_t os64_heap_verify(void);
 // This program's own heap report (os64/heap.h), the figures /proc/<pid>/heap
 // renders, without the text round trip: a program that wants to say what it
 // holds (yonder's page record, MEMORY_CENSUS.md) reads them directly. Never
-// torn. Costs one lock and a copy of the struct.
+// torn. Costs one lock and a copy.
+//
+// It copies the VERSION-1 fields alone (OS64_HEAP_REPORT_V1_BYTES), with no
+// extension bit set in the copy: a program built before an extension passes
+// a buffer of that size, and the library it runs against may be newer.
 void os64_heap_report_copy(os64_heap_report_t *out);
+// The report's first `size` bytes, at most the whole of it, extensions and
+// all, into `out`; returns how many were copied. A program asks for what its
+// own build of the struct holds (`sizeof`), so a newer library never writes
+// past it, and reads an extension only when the copy's `extensions` has its
+// bit, which an older library never sets.
+size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size);
 
 // Tell the kernel where this program's heap report lives, so procfs can
 // render /proc/<pid>/heap. LIBRARY PLUMBING — os64_heap_init calls it once
