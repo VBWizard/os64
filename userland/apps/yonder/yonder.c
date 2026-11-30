@@ -5507,6 +5507,12 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
         catalog+=((p->pics[i].encoded!=NULL)+(p->pics[i].full!=NULL)+(p->pics[i].address!=NULL))*sizeof(yonder_picture_backing_t);
     yonder_census_owner(sheet,"picture catalog",catalog,(uint64_t)p->npics,"entries");
     yonder_census_owner(sheet, "image sources", image_sources_cost(p), p->image_source_count, "elements");
+    // Every open media session's counted storage (yonder_media_bytes). The
+    // sessions are the window's, not this page's; the pictures FFmpeg holds
+    // for them are in no count (no call of its reaches them).
+    uint32_t sessions = 0;
+    uint64_t media = yonder_media_bytes(&sessions);
+    yonder_census_owner(sheet, "media", media, sessions, "sessions");
     yonder_scripts_census(p->scripts, sheet, detail);
 }
 
@@ -10445,6 +10451,10 @@ static bool paint_lines(DiagText *t, DiagText *u)
     char media_line[320];
     for (uint32_t i = 0; yonder_media_report(i, media_line, sizeof(media_line)); i++)
         dt_put(t, "; media %u %s", (unsigned)i, media_line);
+    // And what each holds.
+    char holdings[1024];
+    for (uint32_t i = 0; yonder_media_holdings(i, holdings, sizeof(holdings)); i++)
+        dt_put(t, "; media %u holds %s", (unsigned)i, holdings);
 
     // The bells the loop took, then the ticker's own counts: its rings —
     // more than the bells when rings were made before the loop took one —

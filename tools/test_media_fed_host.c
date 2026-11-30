@@ -277,6 +277,60 @@ static void straight(void)
     os64_media_fed_close(fed);
 }
 
+// The holdings a page's reading shows: each buffer's ranges, frames and
+// quota and its input's storage; the slabs against the frames; and an
+// eviction counted with the bytes it removed.
+static void buffer_counts(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    long largest = 0;
+    for (int i = 0; i < s_720.count; i++) {
+        append_frag(fed, v, &s_720, i);
+        largest = s_720.frag[i][1] > largest ? s_720.frag[i][1] : largest;
+    }
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_buffer_counts_t bv, ba, none;
+    CHECK(os64_media_fed_buffer_counts(fed, 0, &bv) && os64_media_fed_buffer_counts(fed, 1, &ba) &&
+          !os64_media_fed_buffer_counts(fed, 2, &none), "counts: two buffers, no third");
+    CHECK(bv.video && !bv.audio && ba.audio && !ba.video, "counts: the kinds");
+    CHECK(bv.ranges == 1 && bv.start > 0 && bv.start < 0.04 && bv.end > 9.9 && bv.seconds > 9.9 &&
+          bv.seconds < 10.01, "counts: the picture holds %u ranges, [%g, %g), %g s", bv.ranges, bv.start, bv.end,
+          bv.seconds);
+    CHECK(bv.quota == OS64_MEDIA_QUOTA_PICTURE && ba.quota == OS64_MEDIA_QUOTA_SOUND, "counts: quotas %llu %llu",
+          (unsigned long long)bv.quota, (unsigned long long)ba.quota);
+    CHECK(bv.input_bytes >= (uint64_t)largest && bv.evictions == 0 && bv.evicted_bytes == 0,
+          "counts: input %llu for a largest append of %ld, %llu evictions", (unsigned long long)bv.input_bytes,
+          largest, (unsigned long long)bv.evictions);
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.frame_bytes == bv.frame_bytes + ba.frame_bytes && bv.frame_bytes > 0 && ba.frame_bytes > 0,
+          "counts: frames %llu = %llu + %llu", (unsigned long long)c.frame_bytes,
+          (unsigned long long)bv.frame_bytes, (unsigned long long)ba.frame_bytes);
+    CHECK(c.slab_bytes >= c.frame_bytes && c.block_bytes >= bv.input_bytes + ba.input_bytes,
+          "counts: slabs %llu for frames %llu, blocks %llu", (unsigned long long)c.slab_bytes,
+          (unsigned long long)c.frame_bytes, (unsigned long long)c.block_bytes);
+    // A quota of half the frames held: the next append's eviction takes
+    // whole units from the front, and is counted.
+    media_fed_lock(fed);
+    os64_media_track_t *t = media_fed_track(fed, OS64_MEDIA_FRAGMENT_VIDEO, NULL);
+    if (t != NULL) t->quota = bv.frame_bytes / 2;
+    media_fed_unlock(fed);
+    bool fits = os64_media_fed_evict(fed, v, 1000, NAN);
+    os64_media_fed_buffer_counts_t after;
+    os64_media_fed_buffer_counts(fed, 0, &after);
+    CHECK(t != NULL && fits && after.evictions == 1 && after.evicted_bytes == bv.frame_bytes - after.frame_bytes &&
+          after.frame_bytes + 1000 <= bv.frame_bytes / 2 && after.start > bv.start,
+          "counts: an eviction to %llu of %llu: %llu evictions taking %llu, now from %g",
+          (unsigned long long)after.frame_bytes, (unsigned long long)bv.frame_bytes,
+          (unsigned long long)after.evictions, (unsigned long long)after.evicted_bytes, after.start);
+    os64_media_fed_close(fed);
+}
+
 static void quality_switch(void)
 {
     os64_media_fed_t *fed;
@@ -832,6 +886,7 @@ int main(int argc, char **argv)
     CHECK(!os64_media_fed_type_supported("audio/mp4; codecs=\"mp4a.40.34\""), "MP3 in MP4 is refused");
     CHECK(!os64_media_fed_type_supported("audio/mp4"), "no codecs is refused");
     straight();
+    buffer_counts();
     quality_switch();
     seek_unbuffered();
     two_threads();
