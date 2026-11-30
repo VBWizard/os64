@@ -490,6 +490,7 @@ typedef struct {
     int64_t free_us;                // the device refuses until this long after the start (another
                                     // program's), then comes free (0: free from the start)
     bool other;                     // another voice of the program's sounding from before the play to the end
+    int64_t sync;                   // frames added to every heard report (gplay's sync dial)
 } play_case_t;
 
 // THE OTHER VOICE: a sound of the program's own with no clock (an <audio>
@@ -633,6 +634,7 @@ static void play(const play_case_t *pc)
     }
     CHECK(os64_media_player_create(&cfg, &player) == 0, "%s: the player", pc->name);
     os64_media_player_size(player, 320, 180);
+    os64_media_player_sync(player, pc->sync);
     if (pc->muted) os64_media_player_mute(player, true);
     pthread_mutex_lock(&s_gui.m);
     s_gui.on = pc->plane;
@@ -760,6 +762,12 @@ static void play(const play_case_t *pc)
         CHECK((!late || (f.rejoins >= 1 && f.rejoin_dropped > 0)) && f.rejoin_dropped <= bound * f.rejoins,
               "%s: %lu rejoins let go %lu frames", pc->name, (unsigned long)f.rejoins,
               (unsigned long)f.rejoin_dropped);
+        // One late join is one rejoin: the sound let go lands where the ear
+        // will hear it on time, the sync dial counted, so no report after it
+        // is late again.
+        CHECK(!late || pc->other || (f.rejoins == 1 && f.clock.rejoins == 1),
+              "%s: %lu rejoins for one late join (the clock joined %lu times)", pc->name, (unsigned long)f.rejoins,
+              (unsigned long)f.clock.rejoins);
         printf("%s: rejoins %lu letting %lu frames go; clock joined %lu, late reports %lu\n", pc->name,
                (unsigned long)f.rejoins, (unsigned long)f.rejoin_dropped, (unsigned long)f.clock.rejoins,
                (unsigned long)f.clock.rejoins_late);
@@ -829,24 +837,28 @@ int main(int argc, char **argv)
     load(argv[1], "sync-fed-720p", &s_720);
     load(argv[1], "sync-fed-a48", &s_a48);
     static const play_case_t cases[] = {
-        {"muted", true, 0, false, false, 0, 0, 0, 0, 0, 0, false},
-        {"refused", false, 0, false, false, 0, 0, 0, 0, 0, 0, false},
-        {"muted, fed while playing", true, 2, false, false, 0, 0, 0, 0, 0, 0, false},
-        {"muted, on a plane", true, 0, true, false, 0, 0, 0, 0, 0, 0, false},
+        {"muted", true, 0, false, false, 0, 0, 0, 0, 0, 0, false, 0},
+        {"refused", false, 0, false, false, 0, 0, 0, 0, 0, 0, false, 0},
+        {"muted, fed while playing", true, 2, false, false, 0, 0, 0, 0, 0, 0, false, 0},
+        {"muted, on a plane", true, 0, true, false, 0, 0, 0, 0, 0, 0, false, 0},
         // Unmuted mid-play on headphones that start late (a Bluetooth sink:
         // nothing pulled for 300 ms, then 150 ms beyond its pull): the
         // picture must not hold, and the sound joins when it is heard.
-        {"unmuted on a late sink", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, false},
+        {"unmuted on a late sink", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, false, 0},
         // The device another program's for the first two seconds, then free:
         // the voice gains the device while the picture plays.
-        {"the device comes free", false, 0, false, true, 300000, 150000, 0, 0, 0, 2000000, false},
+        {"the device comes free", false, 0, false, true, 300000, 150000, 0, 0, 0, 2000000, false, 0},
         // Unmuted, muted and unmuted again inside the sink's start-up.
-        {"unmute, mute, unmute in the start-up", true, 0, false, true, 300000, 150000, 3000000, 3150000, 3250000, 0, false},
+        {"unmute, mute, unmute in the start-up", true, 0, false, true, 300000, 150000, 3000000, 3150000, 3250000, 0, false, 0},
         // Unmuted while another voice of the program's sounds: the device
         // holds a ring of its sound ahead of the media's first frames, so
         // the ear is late; the rejoin skips the media's queue past it and
         // leaves the other voice's sound playing.
-        {"unmuted beside another voice", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, true},
+        {"unmuted beside another voice", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, true, 0},
+        // Unmuted on the late sink with the sync dial at -200 ms: the sound
+        // let go is reckoned on the media's own frames, not the dial's.
+        {"unmuted on a late sink, the dial at -200 ms", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, false,
+         -9600},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) play(&cases[i]);
     printf("media player fed: %u checks, %u failed\n", s_checks, s_failed);
