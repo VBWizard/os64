@@ -304,6 +304,7 @@ static void voices_restart(device_t *d, round_t *r, uint32_t n, int64_t now, boo
         v->priv.stale = false;
         os64_media_voice_reset(&v->priv.anchors);
         v->priv.last_heard = 0;
+        v->priv.rejoin_mark = 0;    // a stream position, and the stream begins again
         os64_lock_acquire(v->lock);
         v->written -= lost;
         v->dropped += lost;
@@ -550,6 +551,68 @@ static void hear(os64_media_output_t *o, device_t *d, round_t *r, uint32_t n, co
         d->moved_at = now;
         if (ear->known)
             d->last_heard = ear->raw;
+    }
+}
+
+// A REJOIN (os64/media_clock.h): a voice whose clock took the heard source
+// while it ran, and whose sound the ear hears later than the clock's
+// reading by more than the bound (the sink began pulling after its first
+// frames went to it, or a ring of other voices' sound lay ahead of them).
+// The picture does not wait; that much of the sound is let go. With no
+// other voice's sound unheard in the device, the device is flushed and the
+// voice goes on from its queue at the reading plus the sink's delay, which
+// a sink already pulling makes heard on time. With others sounding, what
+// the device holds plays out under them, the voice's queue skips past it,
+// and the reports of it are passed over until the stream reaches the
+// voice's next frames. What is let go is the voice's frames the device held
+// unheard and its queue up to that point: no more than a ring and the
+// sink's delay at a time. Counted in the voice's rejoins and rejoin_dropped.
+static void rejoin(device_t *d, round_t *r, uint32_t n, const ear_t *ear, int64_t now)
+{
+    if (!ear->known)
+        return;
+    uint64_t delay = (uint64_t)d->delay_us * RATE / 1000000u;
+    for (uint32_t i = 0; i < n; i++) {
+        os64_media_output_voice_t *v = r[i].v;
+        if (v->clock == NULL)
+            continue;
+        os64_lock_acquire(v->lock);
+        int64_t late = os64_media_clock_late(v->clock);
+        os64_lock_release(v->lock);
+        if (late <= 0 || ear->raw < v->priv.rejoin_mark)
+            continue;
+        bool others = false;
+        for (uint32_t j = 0; j < n; j++)
+            others |= j != i && unheard(r[j].v, ear);
+        uint64_t end = os64_media_voice_stream_end(&v->priv.anchors);
+        uint64_t held = v->priv.anchors.anchors > 0 && end > ear->raw ? end - ear->raw : 0;
+        uint64_t lead = delay;
+        if (others) {
+            lead += d->written > ear->raw ? d->written - ear->raw : 0;
+            v->priv.rejoin_mark = d->written;
+        } else {
+            control(d, "flush\n");
+            voices_restart(d, r, n, now, false);
+            v->priv.rejoin_mark = 0;
+        }
+        os64_lock_acquire(v->lock);
+        int64_t target = os64_media_clock_read(v->clock, now) + (int64_t)lead;
+        uint64_t skipped = 0;
+        int64_t front;
+        while ((front = os64_media_queue_front(v->queue)) >= 0 && front < target) {
+            uint64_t want = (uint64_t)(target - front);
+            uint32_t got = os64_media_queue_take(v->queue, NULL, want < DROP_CHUNK ? (uint32_t)want : DROP_CHUNK, NULL);
+            if (got == 0)
+                break;
+            skipped += got;
+        }
+        v->dropped += skipped;
+        v->rejoins++;
+        v->rejoin_dropped += skipped + held;
+        os64_media_clock_late_taken(v->clock);
+        if (skipped > 0 && v->room != NULL)
+            v->room(v->ctx);
+        os64_lock_release(v->lock);
     }
 }
 
@@ -887,6 +950,7 @@ static int64_t audio_main(void *arg)
             continue;
         }
         hear(o, &d, r, n, &ear, now);
+        rejoin(&d, r, n, &ear, now);
         os64_lock_acquire(&o->lock);
         o->facts.delay_us = d.delay_us;
         os64_lock_release(&o->lock);

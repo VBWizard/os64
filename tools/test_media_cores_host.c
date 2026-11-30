@@ -255,6 +255,45 @@ static void clock_cases(void)
     CHECK(os64_media_clock_heard(&c, 0, 144000 + 4800, 3 * SEC, true, 3 * SEC) &&
           os64_media_clock_drift(&c, 3 * SEC) == -4800, "the first report is drift");
 
+    // A REJOIN never holds and never steps (the header). The sink begins
+    // late: at 1.4 s the ear hears the frame the rejoin's reading had at
+    // 1.0 s, 400 ms behind. The reading runs on and says how late.
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_source(&c, OS64_MEDIA_CLOCK_HEARD, 1 * SEC);
+    CHECK(os64_media_clock_heard(&c, 0, 48000, 1400 * MS, true, 1400 * MS) &&
+              os64_media_clock_state(&c, 1400 * MS) == OS64_MEDIA_CLOCK_AWAITING &&
+              os64_media_clock_late(&c) == frames_in(400 * MS) && c.rejoins_late == 1 && c.held_ahead == 0,
+          "a rejoin's late ear: the clock awaits on, saying 400 ms late, nothing held");
+    CHECK(os64_media_clock_read(&c, 1400 * MS) == frames_in(1400 * MS) &&
+              os64_media_clock_read(&c, 1500 * MS) == frames_in(1500 * MS),
+          "the reading runs at real time through it");
+    os64_media_clock_late_taken(&c);
+    CHECK(os64_media_clock_late(&c) == 0, "the player takes the lateness");
+    // The sound let go, the ear is 50 ms behind at 1.6 s: following joins
+    // from the reading it has, no step, the 50 ms the slew's.
+    CHECK(os64_media_clock_heard(&c, 0, frames_in(1550 * MS), 1600 * MS, true, 1600 * MS) &&
+              os64_media_clock_state(&c, 1600 * MS) == OS64_MEDIA_CLOCK_FOLLOWING && c.rejoins == 1,
+          "a report within the bound joins the ear");
+    CHECK(os64_media_clock_read(&c, 1600 * MS) == frames_in(1600 * MS) &&
+              os64_media_clock_drift(&c, 1600 * MS) == frames_in(50 * MS) && c.jumped_behind == 0,
+          "and the reading carries on from where it was: no step");
+    // The ear AHEAD by 300 ms at a rejoin: no step either; the slew takes it all.
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_source(&c, OS64_MEDIA_CLOCK_HEARD, 1 * SEC);
+    CHECK(os64_media_clock_heard(&c, 0, 48000 + frames_in(300 * MS), 1 * SEC, true, 1 * SEC) &&
+              os64_media_clock_read(&c, 1 * SEC) == 48000 && os64_media_clock_drift(&c, 1 * SEC) == -frames_in(300 * MS) &&
+              c.jumped_behind == 0 && c.rejoins == 1,
+          "a rejoin's ear ahead: following, the reading where it was, 300 ms for the slew");
+    // A seek, a pause or a change of source forgets a lateness not yet taken.
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
+    os64_media_clock_play(&c, 0);
+    os64_media_clock_source(&c, OS64_MEDIA_CLOCK_HEARD, 1 * SEC);
+    os64_media_clock_heard(&c, 0, 0, 1400 * MS, true, 1400 * MS);
+    os64_media_clock_source(&c, OS64_MEDIA_CLOCK_MONOTONIC, 1500 * MS);
+    CHECK(os64_media_clock_late(&c) == 0, "a mute forgets a lateness");
+
     // Starved: a report not advancing holds, drift and all, for as long as told.
     os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
     os64_media_clock_play(&c, 0);
@@ -298,6 +337,8 @@ static void clock_cases(void)
     CHECK(!os64_media_clock_heard(&c, 0, 0, 0, true, 0), "no report is taken while paused");
     os64_media_clock_play(&c, 1 * SEC);
     CHECK(os64_media_clock_state(&c, 1 * SEC) == OS64_MEDIA_CLOCK_STARTING, "a play on the new source holds");
+    CHECK(os64_media_clock_read(&c, 1100 * MS) == 0 && c.rejoins == 0 && c.rejoins_late == 0,
+          "paused, given its voice, then played: a START, held, not a rejoin");
 
     // THE STILL EAR. A report is trusted for still_us past the moment it
     // describes; then the reading holds where that left it and the state
@@ -337,9 +378,11 @@ static void clock_cases(void)
 
     // A whole second ahead of the ear: the reading holds until the ear is
     // within the bound (0.9 s), then the slew takes the last 100 ms.
-    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
+    // (Following from a start and an ear in step: a rejoin's report is
+    // never held, the case above.)
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
     os64_media_clock_play(&c, 0);
-    os64_media_clock_source(&c, OS64_MEDIA_CLOCK_HEARD, 10 * SEC);
+    ear_reports(&c, 0, 0, 0, 9990 * MS);
     os64_media_clock_heard(&c, 0, 9 * FRAMES_PER_SEC, 10 * SEC, true, 10 * SEC);
     CHECK(c.held_ahead == 1 && c.jumped_behind == 0, "held ahead, counted");
     CHECK(os64_media_clock_drift(&c, 10 * SEC) == 48000, "a second ahead");
@@ -357,9 +400,9 @@ static void clock_cases(void)
     CHECK(c.held_ahead == 1, "held once");
 
     // A second BEHIND: one step forward to the bound, then the slew.
-    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_MONOTONIC);
+    os64_media_clock_init(&c, OS64_MEDIA_CLOCK_HEARD);
     os64_media_clock_play(&c, 0);
-    os64_media_clock_source(&c, OS64_MEDIA_CLOCK_HEARD, 10 * SEC);
+    ear_reports(&c, 0, 0, 0, 9990 * MS);
     os64_media_clock_heard(&c, 0, 11 * FRAMES_PER_SEC, 10 * SEC, true, 10 * SEC);
     CHECK(c.jumped_behind == 1 && c.held_ahead == 0, "jumped, counted");
     CHECK(os64_media_clock_read(&c, 10 * SEC) == 11 * FRAMES_PER_SEC - 4800 &&
@@ -493,6 +536,9 @@ static void clock_random(int rounds)
     os64_media_clock_t c;
     os64_media_clock_init(&c, rnd() % 2 ? OS64_MEDIA_CLOCK_HEARD : OS64_MEDIA_CLOCK_MONOTONIC);
     int64_t now = 0, ear = 0;     // the made-up ear: where the sound is, in frames
+    // The least drift there may be: the bound's, but after a rejoin that
+    // joined with the ear further ahead, that drift (the slew only shrinks it).
+    int64_t floor = -4801;
     for (int round = 0; round < rounds; round++) {
         int64_t step = (int64_t)(rnd() % (300 * MS)) + 1;
         // Between events: readings never fall back, and run at most a
@@ -516,7 +562,7 @@ static void clock_random(int rounds)
                 CHECK(r - r0 >= real - real / 20 - 2, "round %d: ran slower than the slew", round);
             if (state == OS64_MEDIA_CLOCK_FOLLOWING || state == OS64_MEDIA_CLOCK_STILL) {
                 int64_t d = os64_media_clock_drift(&c, t);
-                CHECK(d >= -4801 && (d <= 4801 || t < slewing_from), "round %d: %lld frames from the ear's view",
+                CHECK(d >= floor && (d <= 4801 || t < slewing_from), "round %d: %lld frames from the ear's view",
                       round, (long long)d);
             }
             if (state == OS64_MEDIA_CLOCK_PAUSED || state == OS64_MEDIA_CLOCK_STARVED ||
@@ -526,7 +572,7 @@ static void clock_random(int rounds)
         now += step;
         ear += frames_in(step) + (int64_t)(rnd() % 200) - 100;
         int64_t before = os64_media_clock_read(&c, now);
-        uint64_t jumps = c.jumped_behind;
+        uint64_t jumps = c.jumped_behind, joins = c.rejoins, reports = c.reports;
         uint64_t op = rnd() % 100;
         uint32_t generation = os64_media_clock_generation(&c);
         if (op < 50) {
@@ -549,6 +595,12 @@ static void clock_random(int rounds)
             continue;
         } else {
             continue;
+        }
+        if (c.rejoins != joins) {
+            int64_t d = os64_media_clock_drift(&c, now);
+            floor = d - 1 < -4801 ? d - 1 : -4801;
+        } else if (c.reports != reports && os64_media_clock_state(&c, now) == OS64_MEDIA_CLOCK_FOLLOWING) {
+            floor = -4801;   // a report taken while following: its drift is the bound's again
         }
         if (c.jumped_behind != jumps)
             CHECK(os64_media_clock_read(&c, now) >= before && os64_media_clock_drift(&c, now) == -4800,

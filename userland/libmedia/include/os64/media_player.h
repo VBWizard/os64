@@ -270,6 +270,8 @@ typedef struct {
     os64_media_counts_t media;
     uint64_t pictures_decoded, conversions, reconversions, buffers;
     uint64_t sound_decoded, sound_written, sound_dropped, refusals, stalls;
+    uint64_t rejoins, rejoin_dropped;   // the voice's: sound let go at a rejoin, times and frames
+                                        // (os64/media_clock.h, os64/media_output.h)
     // The plane (OS64_MEDIA_PLANE_*), as the show thread holds it.
     int plane_state;
     uint32_t plane_name;            // the GUI's name for it, 0 none

@@ -319,9 +319,10 @@ static void readout_lines(app_t *a, const os64_media_player_facts_t *f, bool pla
                   f->decoded, f->decoded_depth, f->ready, f->ready_depth,
                   (unsigned long)(f->sound_queued * 1000ull / RATE), f->frames_held,
                   (unsigned long)(f->frames_bytes / 1024));
-    os64_snprintf(lines[n++], READOUT_CHARS, "ear: stills %lu, held ahead %lu, stepped behind %lu",
+    os64_snprintf(lines[n++], READOUT_CHARS, "ear: stills %lu, held ahead %lu, stepped behind %lu; rejoins %lu, %lu ms let go",
                   (unsigned long)f->clock.stills, (unsigned long)f->clock.held_ahead,
-                  (unsigned long)f->clock.jumped_behind);
+                  (unsigned long)f->clock.jumped_behind, (unsigned long)f->rejoins,
+                  (unsigned long)(f->rejoin_dropped * 1000ull / RATE));
     char cost[48];
     conversion_text(&f->convert, cost, sizeof(cost));
     os64_snprintf(lines[n++], READOUT_CHARS, "convert %ux%u from %ux%u, %s, %s", f->convert.w, f->convert.h,
@@ -781,6 +782,10 @@ static void say_counts(app_t *a, const os64_media_player_facts_t *f, bool placed
                 (long)(f->clock.start_wait_us / 1000), (unsigned long)f->clock.stills,
                 (unsigned long)f->clock.held_ahead, (unsigned long)f->clock.jumped_behind,
                 (long)(f->clock.still_us / 1000));
+    os64_printf("  rejoins: %lu, %lu ms of sound let go (%lu frames); joined %lu, late reports %lu\n",
+                (unsigned long)f->rejoins, (unsigned long)(f->rejoin_dropped * 1000ull / RATE),
+                (unsigned long)f->rejoin_dropped, (unsigned long)f->clock.rejoins,
+                (unsigned long)f->clock.rejoins_late);
     os64_printf("  report ages: to 20 ms %lu, 40 %lu, 60 %lu, 80 %lu, 120 %lu, over %lu\n", (unsigned long)age[0],
                 (unsigned long)age[1], (unsigned long)age[2], (unsigned long)age[3], (unsigned long)age[4],
                 (unsigned long)age[5]);

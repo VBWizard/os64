@@ -111,6 +111,10 @@ typedef struct os64_media_output_voice {
     bool delay_known;
     uint64_t written, dropped;      // frames written to the device; frames let go unheard
     uint64_t refusals, stalls;      // the device's, while this voice was in the output
+    // A REJOIN (os64/media_clock.h): the sound let go because the ear heard
+    // it later than the clock's reading by more than the bound, each time,
+    // and how many frames in all (counted in `dropped` too).
+    uint64_t rejoins, rejoin_dropped;
 
     // The audio thread's alone; the owner never touches it.
     struct {
@@ -125,6 +129,8 @@ typedef struct os64_media_output_voice {
         } piece[8];                 // where its frames lie in the block last written
         uint32_t pieces;            // 0 once that block is all in the device
         bool stale;                 // a clock voice stopped wanting sound: its frames in the device are from before
+        uint64_t rejoin_mark;       // a rejoin skipped past what the device held: reports before the
+                                    // stream reaches here are of that, and say nothing new
     } priv;
 } os64_media_output_voice_t;
 

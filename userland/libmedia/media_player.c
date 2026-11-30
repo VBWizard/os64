@@ -2004,6 +2004,8 @@ void os64_media_player_facts(os64_media_player_t *p, os64_media_player_facts_t *
     f.sound_written = p->voice.written;
     f.sound_dropped = p->voice.dropped + p->pcm_flushed;
     f.refusals = p->voice.refusals;
+    f.rejoins = p->voice.rejoins;
+    f.rejoin_dropped = p->voice.rejoin_dropped;
     f.stalls = p->voice.stalls;
     f.media = p->media_counts;
     f.plane_state = p->plane_state;
