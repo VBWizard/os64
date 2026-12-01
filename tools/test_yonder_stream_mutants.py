@@ -72,8 +72,9 @@ mutants = [
      '    g.stream.scripting = g.scripts_on;\n    stream_modern_capture();\n    if (crumb != NULL)',
      '    g.stream.scripting = false;\n    stream_modern_capture();\n    if (crumb != NULL)', WINDOW),
     ('window-resume-past-script', YONDER,
-     '        r = os64_html_parser_resume(g.stream.parser);\n    }\n    return r;',
-     '        break;\n    }\n    return r;', WINDOW),
+     '        r = os64_html_parser_resume(g.stream.parser);\n        if (s_lt.on)\n'
+     '            lt_parse(g.stream.parser, "a resume past a script not run", 0, lt_from);',
+     '        (void)lt_from;\n        break;', WINDOW),
     ('window-cancel-on-refusal', YONDER,
      '    if (g.nav.id != 0 && g.pool != NULL)\n        os64_work_cancel(g.pool, g.nav.id);\n    g.nav.id = 0;\n    stream_finish(OS64_FETCH_OK, NULL);',
      '    stream_finish(OS64_FETCH_OK, NULL);', WINDOW),
