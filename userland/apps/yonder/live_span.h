@@ -21,7 +21,7 @@
 //      end's start of play with it.
 //   3. A shown end never steps back while its real end moves only forward:
 //      it is the larger of rule 1's and what it showed last (an early step,
-//      a seek back, a paused page's steps behind it).
+//      a seek back the page made, a paused page's steps behind it).
 //   4. A real end that moves BACK starts that end over: shown = real until
 //      its next forward move. So is a first sight: shown = real.
 //   5. The shown span is never empty or inverted: a start that reaches the
