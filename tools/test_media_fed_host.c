@@ -61,6 +61,13 @@
 // 19  THE SAME RENDITION AFTER A RETYPE in the middle of the read: no
 //     reopen, no resync, every picture once. And the slabs: after a retype
 //     to 1080p, rounds of its fragments reuse the spares and make none.
+// 20  THE QUOTA (os64_media_fed_quota): a buffer added after the setter
+//     takes its quotas, one added before keeps the defaults, and 0 is the
+//     default. At 16 KiB of picture, appends ahead of the play position
+//     fill it and the next is refused (QuotaExceededError) with nothing
+//     evicted from the protected ten seconds; a removal behind makes room
+//     and the same append fits. And the flag's spelling
+//     (os64_media_fed_quota_parse): good values, and each malformed part.
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -1253,6 +1260,78 @@ static void retype_same_rendition(void)
     os64_media_fed_close(fed);
 }
 
+// Case 20.
+static void quota(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    os64_media_fed_buffer_t *before = os64_media_fed_add(fed, kHigh);
+    os64_media_fed_quota(fed, 16 << 10, 0);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, kHigh);
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, before, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, v, &s_480, s_480.init[0], s_480.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    os64_media_fed_buffer_counts_t cb, cv, ca;
+    os64_media_fed_buffer_counts(fed, 0, &cb);
+    os64_media_fed_buffer_counts(fed, 1, &cv);
+    os64_media_fed_buffer_counts(fed, 2, &ca);
+    CHECK(cb.quota == OS64_MEDIA_QUOTA_PICTURE && cv.quota == 16u << 10 && ca.quota == OS64_MEDIA_QUOTA_SOUND,
+          "quota: before %llu, picture %llu, sound (0: default) %llu", (unsigned long long)cb.quota,
+          (unsigned long long)cv.quota, (unsigned long long)ca.quota);
+    // Appends ahead of a play position at 1 s until one is refused (at 0 it
+    // would be in no range, the pictures starting two frames late, and so
+    // protect nothing).
+    int taken = 0;
+    bool refused = false;
+    for (int i = 0; i < s_480.count && !refused; i++) {
+        uint64_t held = frame_bytes(fed);
+        if (!os64_media_fed_evict(fed, v, (size_t)s_480.frag[i][1], 1.0)) {
+            refused = true;
+            CHECK(frame_bytes(fed) == held, "quota: the refusal evicted nothing from the protected ten seconds");
+            // A removal behind the position (as a player answers), and the same append fits.
+            os64_media_fed_result_t res;
+            os64_media_fed_remove(fed, v, 0, 4.0, &res);
+            CHECK(os64_media_fed_evict(fed, v, (size_t)s_480.frag[i][1], 4.5), "quota: after a removal the append fits");
+            append_frag(fed, v, &s_480, i);
+        } else {
+            append_frag(fed, v, &s_480, i);
+            taken++;
+        }
+    }
+    CHECK(refused && taken >= 2 && taken <= 4, "quota: %d fragments of 480p taken before the refusal at 16 KiB", taken);
+    printf("quota: %d fragments of 480p taken at 16 KiB before the refusal\n", taken);
+    os64_media_fed_close(fed);
+
+    // Before its init a buffer's kind is unknown, and the larger quota holds it.
+    os64_media_fed_create(&fed);
+    os64_media_fed_quota(fed, 8u << 10, 16u << 10);
+    os64_media_fed_buffer_t *fresh = os64_media_fed_add(fed, kHigh);
+    CHECK(!os64_media_fed_evict(fed, fresh, 17u << 10, NAN) && os64_media_fed_evict(fed, fresh, 15u << 10, NAN),
+          "quota: before its init, held to the larger quota");
+    os64_media_fed_close(fed);
+
+    // The flag's spelling.
+    uint64_t p = 1, q = 1;
+    const char *why = NULL;
+    CHECK(os64_media_fed_quota_parse("16K,8K", &p, &q, &why) && p == 16u << 10 && q == 8u << 10, "parse: 16K,8K");
+    CHECK(os64_media_fed_quota_parse("2M", &p, &q, &why) && p == 2u << 20 && q == 0, "parse: 2M alone");
+    CHECK(os64_media_fed_quota_parse("4096M,4194304K", &p, &q, &why) && p == 4096ull << 20 && q == 4096ull << 20,
+          "parse: the largest");
+    static const struct { const char *text, *part; } kBad[] = {
+        { "0K", "picture" }, { "16", "picture" }, { "", "picture" }, { "K", "picture" }, { "4097M", "picture" },
+        { "16G", "picture" }, { "-1K", "picture" }, { "16K,", "sound" }, { "16K,8", "sound" }, { "16K,0M", "sound" },
+        { "16Kx", "after" }, { "16K,8K,4K", "after" }, { "16K 8K", "after" },
+    };
+    for (size_t i = 0; i < sizeof(kBad) / sizeof(kBad[0]); i++) {
+        p = q = 7;
+        why = NULL;
+        bool ok = os64_media_fed_quota_parse(kBad[i].text, &p, &q, &why);
+        CHECK(!ok && p == 7 && q == 7 && why != NULL && strstr(why, kBad[i].part) != NULL,
+              "parse: \"%s\" is malformed in its %s part (%s)", kBad[i].text, kBad[i].part, why ? why : "no why");
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) { printf("usage: test_media_fed_host <pages> <crcs>\n"); return 2; }
@@ -1294,6 +1373,7 @@ int main(int argc, char **argv)
     retype_owes_an_init();
     retype_main_to_high();
     retype_same_rendition();
+    quota();
     printf("media fed: %u checks, %u failed\n", s_checks, s_failed);
     return s_failed != 0;
 }
