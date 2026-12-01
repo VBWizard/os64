@@ -77,6 +77,7 @@
 
 #include "../avtest/sine_m4a.h"
 #include "../avtest/sine_mp3.h"
+#include "buffer_source_checks.h"
 
 #define PASS 0x3ED10000
 #define FAIL(step) ((int)(PASS | (step)))
@@ -885,6 +886,7 @@ typedef struct {
     uint32_t channels, frames;
     double squares;
     bool bad_channel, refuse;
+    float *prefix;
 } PlanarTally;
 
 static bool read_planes(void *opaque, const float *const *planes, uint32_t channels, uint32_t frames)
@@ -896,6 +898,7 @@ static bool read_planes(void *opaque, const float *const *planes, uint32_t chann
         if (channels == 6)
             for (uint32_t c = 0; c < channels; ++c)
                 t->bad_channel |= planes[c][i] != kSurround[c] / 32768.0f;
+        if (t->prefix && t->frames + i < SOURCE_CLIP) t->prefix[t->frames + i] = planes[0][i];
         t->squares += (double)planes[0][i] * planes[0][i];
     }
     t->frames += frames;
@@ -921,7 +924,8 @@ static int step_buffer_decode(void)
     if (os64_media_decode_buffer(&src, 48000, budget, read_planes, &t) != OS64_MEDIA_NO_MEMORY)
         return FAIL(27);
     src = source_of(&mem, kSineMp3, sizeof(kSineMp3), true);
-    t = (PlanarTally){.channels = 1};
+    static float clip[SOURCE_CLIP];
+    t = (PlanarTally){.channels = 1, .prefix = clip};
     r = os64_media_decode_buffer(&src, 48000, 48000 * sizeof(float), read_planes, &t);
     double ppm = t.frames ? __builtin_sqrt(t.squares / t.frames) * 1e6 : 0;
     if (r || t.frames != 48000 || t.bad_channel ||
@@ -929,6 +933,9 @@ static int step_buffer_decode(void)
         say("planar MP3 (frames, RMS per million)", t.frames, (long)ppm);
         return FAIL(28);
     }
+    int voices = source_pairs(clip);
+    if (voices) { say("paired MP3 playback check", voices, 0); return FAIL(29); }
+    os64_printf("mediatest: 360 overlapping starts from one MP3 decode, samples and completions verified\n");
     os64_printf("mediatest: six independent WAV channels, output quota and sink refusal, "
                 "mono MP3 at 48000 frames verified\n");
     return 0;

@@ -10,3 +10,4 @@ WA.1.5,Independent fixtures and hardware acceptance,WA.1.4,todo,,Verify latency 
 WA.1.8,Compatibility decision and default-on release,WA.1.5,todo,,ADDED 2026-12-01 after review to gate default-on on actual page outcomes and approval
 WA.1.10,Float32 planar rate conversion for buffered decode,,done,#812,ADDED 2026-12-01 because decoded channels need independent filter history and sub-S16 precision at the context rate
 WA.1.11,Decode complete media sources into bounded Float32 blocks,WA.1.10,done,#813,ADDED 2026-12-01 to validate native WAV and MP3 decode and expansion limits before scheduling asynchronous JS jobs
+WA.1.12,Render independent one-shot sources from acquired PCM,WA.1.11,doing,,ADDED 2026-12-01 to isolate paired effect starts and rate changes from the HTML media event queue and compare rendered samples and completion frames
