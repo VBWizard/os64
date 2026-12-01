@@ -937,6 +937,14 @@ void os64_heap_report_copy(os64_heap_report_t *out) {
     out->bytes_mapped=(uint64_t)64<<20;
     out->bytes_live=(uint64_t)48<<20;
 }
+/* The same report, as much of it as the caller's size holds. */
+size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size) {
+    os64_heap_report_t whole;
+    os64_heap_report_copy(&whole);
+    if (size > sizeof(whole)) size = sizeof(whole);
+    memcpy(out,&whole,size);
+    return size;
+}
 int64_t os64_conf_set(const char *file, const char *key, const char *value) {
     check(os64_streq(file,"yonder.conf"),"settings save Yonder configuration");
     if(os64_streq(key,"scripts")) os64_strcopy(saved_scripts,sizeof(saved_scripts),value);
