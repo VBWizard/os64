@@ -62,7 +62,6 @@ mutants = [
     ('a-buffer-before-its-init-is-held-to-the-default', T,
      'incoming > (b->quota_picture > b->quota_sound ? b->quota_picture : b->quota_sound)',
      'incoming > OS64_MEDIA_QUOTA_PICTURE'),
-    ('the-spelling-takes-0', F, 'if (unit == 0 || n == 0 ||', 'if (unit == 0 ||'),
     ('the-spelling-takes-no-suffix', F, "*s == 'M' || *s == 'm' ? 1024u * 1024u : 0;", "*s == 'M' || *s == 'm' ? 1024u * 1024u : 1;"),
     ('the-spelling-takes-trailing-text', F, "if (bad == 0 && *p != '\\0')", "if (0 && bad == 0 && *p != '\\0')"),
     ('the-spelling-has-no-ceiling', F, 'n * unit > 4096ull * 1024 * 1024', '0'),

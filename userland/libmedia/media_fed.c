@@ -464,7 +464,8 @@ void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_
     media_fed_unlock(fed);
 }
 
-// One `<count>K` or `<count>M` at *p, moving *p past it: 0 when it is not one.
+// One `<count>K` or `<count>M` at *p, moving *p past it: 0 when it is not
+// one, which is also what a count of 0 comes to.
 static uint64_t quota_term(const char **p)
 {
     const char *s = *p;
@@ -477,7 +478,7 @@ static uint64_t quota_term(const char **p)
     if (digits == 0 || (*s >= '0' && *s <= '9'))
         return 0;
     uint64_t unit = *s == 'K' || *s == 'k' ? 1024u : *s == 'M' || *s == 'm' ? 1024u * 1024u : 0;
-    if (unit == 0 || n == 0 || n * unit > 4096ull * 1024 * 1024)
+    if (unit == 0 || n * unit > 4096ull * 1024 * 1024)
         return 0;
     *p = s + 1;
     return n * unit;
