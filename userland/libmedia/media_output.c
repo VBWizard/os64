@@ -401,10 +401,15 @@ static void tell_voices_locked(os64_media_output_t *o, device_t *d, int64_t now)
     }
 }
 
-// Who is in the mix: the voices already there (never more than the most),
-// then those that want sound while there is room. A full mix with one
-// waiting gives up the voices that do not play. A voice removed and not in
-// the mix is let go. The output's lock held.
+// Under the voice lock. A start needs a slot before it can learn the sink
+// delay and run. A paused preload can use spare capacity to learn it early.
+static bool playback_requested(const os64_media_output_voice_t *v)
+{
+    return v->clock == NULL || v->runs || v->starting;
+}
+
+// Keep existing members and their queued device frames when there is room.
+// Reserve enough slots for playback before admitting idle preloads.
 static uint32_t members_locked(os64_media_output_t *o, round_t *r)
 {
     uint32_t n = 0, waiting = 0;
@@ -412,7 +417,7 @@ static uint32_t members_locked(os64_media_output_t *o, round_t *r)
     while (*link != NULL) {
         os64_media_output_voice_t *v = *link;
         os64_lock_acquire(v->lock);
-        bool remove = v->remove, wants = v->wants && !remove;
+        bool remove = v->remove, active = v->wants && !remove && playback_requested(v);
         if (remove && !v->priv.mixed) {
             *link = v->priv.next;
             o->facts.voices--;
@@ -424,22 +429,24 @@ static uint32_t members_locked(os64_media_output_t *o, round_t *r)
         os64_lock_release(v->lock);
         if (v->priv.mixed && n < OS64_MEDIA_OUTPUT_VOICES)
             r[n++] = (round_t){.v = v};
-        else if (!v->priv.mixed && wants)
+        else if (!v->priv.mixed && active)
             waiting++;
         link = &v->priv.next;
     }
-    if (n == OS64_MEDIA_OUTPUT_VOICES && waiting > 0) {
+    uint32_t spare = OS64_MEDIA_OUTPUT_VOICES - n;
+    if (waiting > spare) {
+        uint32_t evict = waiting - spare;
         uint32_t kept = 0;
         for (uint32_t i = 0; i < n; i++) {
             os64_media_output_voice_t *v = r[i].v;
             os64_lock_acquire(v->lock);
-            bool plays = v->wants && !v->remove && (v->clock == NULL || v->runs);
-            os64_lock_release(v->lock);
-            if (plays) {
+            bool active = v->wants && !v->remove && playback_requested(v);
+            if (active || evict == 0) {
+                os64_lock_release(v->lock);
                 r[kept++] = r[i];
                 continue;
             }
-            os64_lock_acquire(v->lock);
+            evict--;
             if (v->sounding) {
                 v->sounding = false;
                 look(v);
@@ -458,13 +465,17 @@ static uint32_t members_locked(os64_media_output_t *o, round_t *r)
         if (v->priv.mixed)
             continue;
         os64_lock_acquire(v->lock);
-        bool wants = v->wants && !v->remove;
-        if (wants) {
+        bool active = playback_requested(v);
+        bool admit = v->wants && !v->remove &&
+                     (active || waiting < OS64_MEDIA_OUTPUT_VOICES - n);
+        if (admit) {
+            if (active && waiting > 0)
+                waiting--;
             v->priv.generation = v->queue->generation;
             v->priv.clock_generation = v->clock != NULL ? os64_media_clock_generation(v->clock) : 0;
         }
         os64_lock_release(v->lock);
-        if (!wants)
+        if (!admit)
             continue;
         v->priv.mixed = true;
         v->priv.stale = false;
@@ -1087,6 +1098,9 @@ int os64_media_output_add(os64_media_output_t *o, os64_media_output_voice_t *v)
     if (o == NULL || v == NULL || v->lock == NULL || v->queue == NULL)
         return OS64_MEDIA_BAD_ARGS;
     os64_lock_acquire(&o->lock);
+    os64_lock_acquire(v->lock);
+    v->starting = false;
+    os64_lock_release(v->lock);
     v->priv = (__typeof__(v->priv)){0};
     v->priv.next = o->voices;
     o->voices = v;
