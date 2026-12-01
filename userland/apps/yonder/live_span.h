@@ -16,7 +16,9 @@
 //      the play position then is kept with S. Shown = real + the play
 //      since, up to S.
 //   2. Play is measured by the play position, so the shown end stands still
-//      while the media is paused, and moves at the media's own rate.
+//      while the media is paused, and moves at the media's own rate. A seek
+//      the controls ask is no play: yonder_live_span_jumped moves each
+//      end's start of play with it.
 //   3. A shown end never steps back while its real end moves only forward:
 //      it is the larger of rule 1's and what it showed last (an early step,
 //      a seek back, a paused page's steps behind it).
@@ -43,6 +45,10 @@ typedef struct {
 
 // Forget both ends (a finite duration, a new media, no span).
 void yonder_live_span_reset(yonder_live_span_t *l);
+
+// The play position moved by `by` seconds without play (a seek the
+// controls asked): each end's walk keeps the play it had.
+void yonder_live_span_jumped(yonder_live_span_t *l, double by);
 
 // The real span [real_from, real_to] (non-empty, finite) at play position
 // `position` (seconds; not finite counts as no play) folded into the shown

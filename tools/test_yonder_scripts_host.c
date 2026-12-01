@@ -3192,6 +3192,40 @@ static void player_cases(void) {
         (void)yonder_player_show(&g.ui, &lp, &lv);
         check(lp.shown_from == 22.5 && lp.shown_to == 30.5,
               "player: a live bar after a finite one starts from the real span, not where the old walk stood");
+        /* Codex #810: a press and its release at one pixel of a paused live
+         * bar seek to one time, the element's view landing between them. */
+        lv.bar_from = 2; lv.bar_to = 10; lv.position = 6; lv.paused = true;
+        yonder_live_span_reset(&lp.live);
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        lv.bar_from = 4; lv.bar_to = 12;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        down.mouse.x = parts.seek.x + parts.seek.w / 2;
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        double chose = s_player_value[0];
+        lv.position = chose;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        up = down;
+        up.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        check(s_player_asked >= 1 && s_player_value[s_player_asked - 1] == chose,
+              "player: a press and release at one pixel of a live bar seek to the one time");
+        lv.position = chose;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        check(lp.shown_from == 4 && lp.shown_to == 12, "player: the seek it asked walked neither end");
+        /* Held while playing: the span under the pointer holds still until
+         * the release, so the pixel keeps its time while play walks on. */
+        lv.paused = false;
+        lv.bar_from = 6; lv.bar_to = 14;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        chose = s_player_value[0];
+        lv.position = chose + 1;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        check(s_player_asked >= 1 && s_player_value[s_player_asked - 1] == chose,
+              "player: under a seek drag a live bar's span holds still, the release seeking where the press did");
         yonder_player_release(&lp);
     }
 

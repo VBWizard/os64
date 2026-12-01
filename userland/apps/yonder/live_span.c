@@ -2,9 +2,19 @@
 
 #include "live_span.h"
 
+#include <math.h>
+
 void yonder_live_span_reset(yonder_live_span_t *l)
 {
     l->from.known = l->to.known = false;
+}
+
+void yonder_live_span_jumped(yonder_live_span_t *l, double by)
+{
+    if (!isfinite(by))
+        return;
+    l->from.at += by;
+    l->to.at += by;
 }
 
 // One end: rules 1 to 4.

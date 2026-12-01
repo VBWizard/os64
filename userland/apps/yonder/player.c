@@ -385,6 +385,8 @@ static void mute_flip(os64_ui_t *ui, yonder_player_t *p)
 static void seek_to(os64_ui_t *ui, yonder_player_t *p, double t)
 {
     ask(p, OS64_DOM_MEDIA_SEEK, t);
+    // The jump is no play: a live bar's ends do not walk for it.
+    yonder_live_span_jumped(&p->live, t - p->view.position);
     p->view.position = t;
     os64_ui_mark_dirty(ui, &p->w);
 }
@@ -645,6 +647,13 @@ bool yonder_player_show(os64_ui_t *ui, yonder_player_t *p, const os64_dom_media_
     double lo, hi, from = NAN, to = NAN;
     if (seek_span(view, &lo, &hi) && isinf(view->duration) && view->duration > 0) {
         yonder_live_span_follow(&p->live, lo, hi, view->position, &from, &to);
+        // Under a seek drag the span a press maps into holds still, so the
+        // pointer's pixel keeps the time it chose; it catches up after.
+        double held_from, held_to;
+        if (p->drag == YONDER_PLAYER_DRAG_SEEK && bar_span(p, &held_from, &held_to)) {
+            from = held_from;
+            to = held_to;
+        }
     } else {
         yonder_live_span_reset(&p->live);
         if (seek_span(view, &lo, &hi)) {

@@ -49,9 +49,10 @@ struct yonder_player {
     // The span the seek bar is drawn against, for `view` (yonder_player_show
     // makes it): the view's bar_from and bar_to for a finite duration; for a
     // duration without end, the live span that moves at the pace of play
-    // between the page's steps (live_span.h), `live` its state. NaN, NaN
-    // with no span. A seek asked from the bar is held to the view's real
-    // span.
+    // between the page's steps (live_span.h), `live` its state, held still
+    // while a seek drag is under way. NaN, NaN with no span. A seek asked
+    // from the bar is held to the view's real span, and is no play to the
+    // live span.
     double shown_from, shown_to;
     yonder_live_span_t live;
     yonder_player_act_t act;

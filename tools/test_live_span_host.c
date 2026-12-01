@@ -126,6 +126,16 @@ static void huge_step(void)
     check(to_after(&l, 12, 0.5) == 12.5, "part way along a walk");
     check(to_after(&l, 12, NAN) == 12.5, "a position that is not a number mid-walk walks no further");
     check(to_after(&l, 12, -3) == 12.5, "a seek back mid-walk leaves the end where it stood");
+    /* A seek the controls asked is no play. */
+    yonder_live_span_reset(&l);
+    (void)to_after(&l, 10, 0);
+    (void)to_after(&l, 12, 0);
+    check(to_after(&l, 12, 0.5) == 12.5, "the walk before a seek");
+    yonder_live_span_jumped(&l, 3);
+    check(to_after(&l, 12, 3.5) == 12.5, "rule 2: a seek forward the controls asked does not walk the end");
+    check(to_after(&l, 12, 4) == 13, "rule 2: play after it walks on from where it stood");
+    yonder_live_span_jumped(&l, NAN);
+    check(to_after(&l, 12, 4) == 13, "a jump that is not a number changes nothing");
 }
 
 static void first_sight_and_reset(void)
