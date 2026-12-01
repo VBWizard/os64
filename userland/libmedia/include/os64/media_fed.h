@@ -84,6 +84,9 @@ typedef struct { double start, end; } os64_media_fed_range_t;
 typedef struct {
     uint64_t slab_bytes;        // the segment parser's storage: its slabs (their padding included), its
                                 // sample list and the box it holds
+    uint64_t spare_bytes;       // released slabs kept for the next media segment's
+    uint64_t slabs_made;        // slabs of a recyclable size made afresh (each a region on os64)
+    uint64_t slabs_reused;      // and taken from the spares instead
     uint64_t frame_bytes;       // the coded frames' own bytes, which the quotas count
     uint64_t block_bytes;       // the rest of its storage: the buffers, their frame and range lists,
                                 // the initialization segments' configurations and the append inputs

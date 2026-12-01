@@ -12,7 +12,7 @@
 typedef struct media_picture {
     os64_media_picture_t pub;       // first: the caller's handle points at it
     AVFrame *frame;                 // the decoder's frame, one reference of our own
-    struct media_picture *next;     // on the media's released list
+    struct media_picture *next;     // on the media's released list, or its spares (media.c)
 } media_picture_t;
 
 static inline const AVFrame *media_picture_frame(const os64_media_picture_t *p)
