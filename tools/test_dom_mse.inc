@@ -1099,6 +1099,7 @@ static void dom_mse_counts_cases(void)
     if (!fixture_ready(&f)) return;
     check(os64_dom_mse_counts(f.binding, &c) && c.sources == 0 && c.type_count == 0, "mse counts: a fresh binding's");
     mse_with_buffer(&f, "mse counts: a buffer");
+    fed_refuse_retype = true;       /* changeType's refusal below is the host's no */
     mse_script(&f,
         "MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"');"
         "MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"');"
