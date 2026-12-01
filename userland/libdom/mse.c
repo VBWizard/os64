@@ -858,13 +858,13 @@ static JSValue buffer_abort(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b)
     return JS_UNDEFINED;
 }
 
-/* changeType(type) (MSE § 3.x). Every refusal comes before anything
+/* changeType(type) (§ 5.2). Every refusal comes before anything
  * changes, as in Chromium: the host's can_retype is asked whether this
  * buffer can become the type, and only on its yes is an ended source
  * reopened and the buffer retyped (reset parser state, an init segment
- * owed before the next media segment). A change of kind is the host's yes
- * like any supported type; its init segment is then the append error. A
- * host without the pair refuses every type. */
+ * owed before the next media segment). The host says yes to a change of
+ * kind as to any supported type, and that kind's init segment is then the
+ * append error. With a host that lacks the pair, every type is refused. */
 static JSValue buffer_change_type(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, JSValueConst value)
 {
     const char *type = JS_ToCString(ctx, value);

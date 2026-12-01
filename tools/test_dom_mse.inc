@@ -660,7 +660,7 @@ static FedBuffer *mse_retype_fixture(DomFixture *f, const char *what)
 #define MSE_MAIN "'video/mp4; codecs=\"avc1.4d401e\"'"
 #define MSE_DECODE_END "'sb:updatestart sb:error sb:updateend ms:sourceended v:error'"
 
-/* changeType (MSE § 3.x; MSE_DOM.md § 5): its three exceptions, the
+/* changeType (MSE § 5.2; MSE_DOM.md § 1): its three exceptions, the
  * refusal that changes nothing, ended to open before the retype, and what
  * the host then owes. */
 static void dom_mse_change_type_cases(void)
