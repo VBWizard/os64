@@ -195,12 +195,12 @@ static void read_alerts(void)
 }
 
 const module_info_t modules[MODULE_COUNT] = {
-    [TOWER] = {"Alerts", 'T', true, read_alerts},
-    [WIRED] = {"Ethernet", 'E', true, read_network},
-    [WIFI]  = {"Wi-Fi", 'W', true, read_wifi},
-    [AUDIO] = {"Audio", 'A', true, read_audio},
-    [CLOCK] = {"Clock", 'C', true, read_clock},
-    [POWER] = {"Power", 'P', false, NULL}
+    [TOWER] = {"Alerts", 'T', tower_slot, alerts_section, read_alerts},
+    [WIRED] = {"Ethernet", 'E', wired_slot, wired_section, read_network},
+    [WIFI]  = {"Wi-Fi", 'W', wifi_slot, wifi_section, read_wifi},
+    [AUDIO] = {"Audio", 'A', audio_slot, audio_section, read_audio},
+    [CLOCK] = {"Clock", 'C', clock_slot, clock_section, read_clock},
+    [POWER] = {"Power", 'P', NULL, power_section, NULL}
 };
 
 void lookout_refresh(bool mounts)

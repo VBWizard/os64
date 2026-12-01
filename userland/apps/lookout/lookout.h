@@ -7,13 +7,6 @@
 #define LOOKOUT_SLOTS 24
 enum module { TOWER, WIRED, WIFI, AUDIO, CLOCK, POWER, MODULE_COUNT, DIVIDER = MODULE_COUNT };
 typedef struct {
-    const char *name;
-    char key;
-    bool compact;
-    void (*refresh)(void);
-} module_info_t;
-extern const module_info_t modules[MODULE_COUNT];
-typedef struct {
     char order[LOOKOUT_SLOTS + 1], enabled[MODULE_COUNT + 1];
     bool pinned, switcher, sounds;
 } layout_t;
@@ -24,6 +17,19 @@ typedef struct {
     os64_alert_snapshot_t history;
     uint64_t pending;
 } status_t;
+
+typedef void slot_paint_t(os64_ui_t *,os64_gui_surface_t *,os64_gui_rect_t,const status_t *);
+typedef void panel_section_t(int *y,int x,int width,const status_t *);
+typedef struct {
+    const char *name;
+    char key;
+    slot_paint_t *compact;
+    panel_section_t *section;
+    void (*refresh)(void);
+} module_info_t;
+extern const module_info_t modules[MODULE_COUNT];
+extern slot_paint_t tower_slot, wired_slot, wifi_slot, audio_slot, clock_slot;
+extern panel_section_t alerts_section, wired_section, wifi_section, audio_section, clock_section, power_section;
 
 extern layout_t layout;
 extern status_t status;

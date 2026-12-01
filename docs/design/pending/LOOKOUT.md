@@ -67,6 +67,10 @@ Lookout owns its layout editor. Its sole entry point is **Arrange Lookout…** i
 
 ![The native Arrange Lookout window has a module list, a quiet preview and separate pin, switcher and sound preferences.](lookout/guest-arrange.png)
 
+In this guest, switching the session to Paper with a 26-pixel Interface font preserved an unsaved Audio placement. The live corner still has its speaker and the preview keeps Audio in the panel.
+
+![A red tower in the light theme and an Arrange preview with a two-line storage alert.](lookout/guest-large-type.png)
+
 The compact strip has one row. Each component occupies the full inner height, with a width measured for its content. Center each glyph or label vertically and use the whole slot for selection and pointer input. A larger Interface font grows the row as a unit. Multiple rows are a future design question.
 
 **Add separator** inserts a narrow, full-height layout item at the chosen boundary, including either end. Draw its vertical line slightly inset at top and bottom. Separators can be repeated, moved and removed individually using the same drag and keyboard controls as modules. Their positions belong to the saved layout and survive moving or removing a neighboring module. In the live corner they only provide spacing and a visual division.

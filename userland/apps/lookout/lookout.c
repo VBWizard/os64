@@ -287,7 +287,7 @@ static const char *const captions[CONTROL_COUNT] = {
 
 // Lay out the diagnostic by word, retaining UTF-8 code points when a long
 // mount name must break within a word. Paint and measurement share each cut.
-static int detail_lines(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,int width)
+static int wrapped_lines(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,int width,int inset,int top)
 {
     const char *start=w->text;
     int height=os64_ui_font_row_height(&sheet.ui,OS64_FONT_ROLE_UI), lines=0;
@@ -307,7 +307,7 @@ static int detail_lines(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,int width)
         }
         if (ctx)
             os64_ui_draw_text(&sheet.ui,NULL,OS64_FONT_ROLE_UI,&ctx->surf,w->bounds,
-                              w->bounds.x,w->bounds.y+lines*height,start,end-start,
+                              w->bounds.x+inset,w->bounds.y+top+lines*height,start,end-start,
                               sheet.ui.theme.label_fg,sheet.ui.theme.panel_bg);
         ++lines;
         start=end;
@@ -319,20 +319,15 @@ static int detail_lines(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,int width)
 static void paint_detail(os64_ui_widget_t *w,os64_draw_ctx_t *ctx,const os64_ui_theme_t *t)
 {
     os64_draw_fill_rect(&ctx->surf,w->bounds,t->panel_bg);
-    detail_lines(w,ctx,w->bounds.w);
+    wrapped_lines(w,ctx,w->bounds.w,0,0);
 }
 
 static void paint_summary(os64_ui_widget_t *w,os64_draw_ctx_t *ctx,const os64_ui_theme_t *t)
 {
     os64_draw_fill_rect(&ctx->surf,w->bounds,t->panel_bg);
-    int x=w->bounds.x;
-    if (highlighted) {
+    if (highlighted)
         os64_draw_round_rect(&ctx->surf,w->bounds,t->control_radius,critical_ink,critical_ink);
-        x+=6;
-    }
-    int y=w->bounds.y+(w->bounds.h-os64_ui_font_row_height(&sheet.ui,OS64_FONT_ROLE_UI))/2;
-    os64_ui_draw_text(&sheet.ui,&w->run,OS64_FONT_ROLE_UI,&ctx->surf,w->bounds,x,y,
-                      w->text,os64_strlen(w->text),t->label_fg,t->panel_bg);
+    wrapped_lines(w,ctx,max(1,w->bounds.w-12),6,4);
 }
 
 static void build_controls(void)
@@ -374,8 +369,13 @@ static void place(int id,int x,int y,int width,int height,const char *text)
 
 static void full(int id,int *y,int x,int width,const char *text)
 {
-    place(id,x,*y,width,row,text);
-    *y+=row+pad;
+    int height=row;
+    if (id==SUMMARY && text) {
+        control(id)->text=text;
+        height=max(row,wrapped_lines(control(id),NULL,max(1,width-12),6,4)+8);
+    }
+    place(id,x,*y,width,height,text);
+    *y+=height+pad;
 }
 
 static void pair(int first,int second,int *y,int x,int width)
@@ -428,7 +428,7 @@ static void event_card(int *y,int x,int width,bool preview)
             os64_strcopy(detail,sizeof(detail),e->detail);
             for (char *p=detail;*p;++p) if ((unsigned char)*p<32) *p=' ';
             control(DETAIL)->text=detail;
-            int h=detail_lines(control(DETAIL),NULL,width);
+            int h=wrapped_lines(control(DETAIL),NULL,width,0,0);
             place(DETAIL,x,*y,width,h,detail);
             *y+=h+pad;
         }
@@ -440,30 +440,62 @@ static void event_card(int *y,int x,int width,bool preview)
     if (entries>1) pair(PREVIOUS,NEXT,y,x,width);
 }
 
-static void module_rows(int *y,int x,int width,const layout_t *cfg,status_t *s)
+void alerts_section(int *y,int x,int width,const status_t *s)
 {
-    if (module_enabled(cfg,AUDIO)) {
-        if (s->volume<0) full(AUDIO_LEVEL,y,x,width,"Audio unavailable");
-        else {
-            os64_snprintf(audio_text,sizeof(audio_text),"Audio   %d%%",s->volume);
-            full(AUDIO_LEVEL,y,x,width,audio_text);
-            slider.value=s->volume;
-            control(MUTE)->text=s->volume?"Mute":"Unmute";
-            int bw=min(width/2,max(row*3,80));
-            place(VOLUME,x,*y,width-bw-pad,row,NULL);
-            place(MUTE,x+width-bw,*y,bw,row,NULL);
-            *y+=row+pad;
-        }
-    }
-    if (module_enabled(cfg,WIRED)) {
-        os64_snprintf(wired_text,sizeof(wired_text),"Ethernet   %s",s->ethernet);
-        full(ETHERNET,y,x,width,wired_text);
-    }
-    if (module_enabled(cfg,WIFI)) {
-        os64_snprintf(wifi_text,sizeof(wifi_text),"Wi-Fi   %s",s->wifi);
-        full(WIRELESS,y,x,width,wifi_text);
-    }
-    if (module_enabled(cfg,CLOCK)) full(DATE,y,x,width,s->date);
+    if (page==ARRANGE && !sample_alert) return;
+    event_card(y,x,width,page==ARRANGE);
+    if (s->readonly[0]) full(MOUNTS,y,x,width,s->readonly);
+}
+
+void audio_section(int *y,int x,int width,const status_t *s)
+{
+    if (s->volume<0) { full(AUDIO_LEVEL,y,x,width,"Audio unavailable"); return; }
+    os64_snprintf(audio_text,sizeof(audio_text),"Audio   %d%%",s->volume);
+    full(AUDIO_LEVEL,y,x,width,audio_text);
+    slider.value=s->volume;
+    control(MUTE)->text=s->volume?"Mute":"Unmute";
+    int bw=min(width/2,max(row*3,80));
+    place(VOLUME,x,*y,width-bw-pad,row,NULL);
+    place(MUTE,x+width-bw,*y,bw,row,NULL);
+    *y+=row+pad;
+}
+
+void wired_section(int *y,int x,int width,const status_t *s)
+{
+    os64_snprintf(wired_text,sizeof(wired_text),"Ethernet   %s",s->ethernet);
+    full(ETHERNET,y,x,width,wired_text);
+}
+
+void wifi_section(int *y,int x,int width,const status_t *s)
+{
+    os64_snprintf(wifi_text,sizeof(wifi_text),"Wi-Fi   %s",s->wifi);
+    full(WIRELESS,y,x,width,wifi_text);
+}
+
+void clock_section(int *y,int x,int width,const status_t *s)
+{
+    full(DATE,y,x,width,s->date);
+}
+
+void power_section(int *y,int x,int width,const status_t *s)
+{
+    (void)s;
+    if (page==ARRANGE) {
+        full(POWER_BTN,y,x,width,preview_power?"Close power preview":"Power...");
+        if (preview_power) pair(REBOOT,OFF,y,x,width);
+    } else pair(ARRANGE_BTN,POWER_BTN,y,x,width);
+}
+
+static void module_rows(int *y,int x,int width,const layout_t *cfg,const status_t *s)
+{
+    // Errors lead, volume stays within reach, and power shares the footer.
+    if (module_enabled(cfg,TOWER)) modules[TOWER].section(y,x,width,s);
+    if (module_enabled(cfg,AUDIO)) modules[AUDIO].section(y,x,width,s);
+    for (int i=0;i<MODULE_COUNT;++i)
+        if (i!=TOWER && i!=AUDIO && i!=POWER && module_enabled(cfg,i))
+            modules[i].section(y,x,width,s);
+    if (module_enabled(cfg,POWER)) modules[POWER].section(y,x,width,s);
+    else if (page==PANEL) full(ARRANGE_BTN,y,x,width,NULL);
 }
 
 static void editor(int width)
@@ -489,12 +521,7 @@ static void editor(int width)
     int sh=strip_height(&sheet.ui);
     place(PREVIEW,right+rw-sw,ry,sw,sh,NULL);
     ry+=sh+pad;
-    if (sample_alert && module_enabled(&draft,TOWER)) event_card(&ry,right,rw,true);
     module_rows(&ry,right,rw,&draft,&sample);
-    if (module_enabled(&draft,POWER)) {
-        full(POWER_BTN,&ry,right,rw,preview_power?"Close power preview":"Power...");
-        if (preview_power) pair(REBOOT,OFF,&ry,right,rw);
-    }
     y=max(y,ry)+pad;
     if (feedback[0]) full(NOTICE,&y,pad,width-2*pad,feedback);
     pair(CANCEL,SAVE,&y,pad,width-2*pad);
@@ -512,14 +539,8 @@ static void sheet_layout(void)
     int y=pad, inner=width-2*pad;
     if (page==ARRANGE) editor(width);
     else if (page==PANEL) {
-        if (module_enabled(&layout,TOWER)) {
-            event_card(&y,pad,inner,false);
-            if (status.readonly[0]) full(MOUNTS,&y,pad,inner,status.readonly);
-        }
         module_rows(&y,pad,inner,&layout,&status);
         if (feedback[0]) full(NOTICE,&y,pad,inner,feedback);
-        if (module_enabled(&layout,POWER)) pair(ARRANGE_BTN,POWER_BTN,&y,pad,inner);
-        else full(ARRANGE_BTN,&y,pad,inner,NULL);
     } else if (page==POWER_MENU) {
         full(HEADING,&y,pad,inner,"Power");
         pair(REBOOT,OFF,&y,pad,inner);
@@ -546,6 +567,45 @@ static void sheet_layout(void)
         if (w->hidden==visible[i]) os64_ui_set_hidden(&sheet.ui,w,!visible[i]);
     }
     os64_ui_mark_dirty(&sheet.ui,&sheet.root);
+}
+
+typedef struct { int width, height, top; } sheet_size_t;
+
+// The editor grows its rows and scrolls when the screen is shorter than the
+// layout. Stage the catalog viewport so libui prepares its candidate row runs.
+static os64_font_status_t plan_sheet_font(os64_ui_t *ui,void *user,void **out)
+{
+    sheet_size_t *size=user;
+    int scale=strip_height(ui);
+    int width=page==ARRANGE ? max(590,scale*16) : max(330,scale*10);
+    int height=page==ARRANGE ? max(510,scale*16) : (int)sheet.ctx.surf.height;
+    size->width=min(width,(int)screen_w-8);
+    size->height=min(height,(int)screen_h-scale-24);
+    size->top=scale+10;
+    if (size->height<scale || size->width<scale) return OS64_FONT_LIMIT;
+    os64_ui_widget_stage_bounds(&sheet.root,(os64_gui_rect_t){0,0,size->width,size->height});
+    if (page==ARRANGE) {
+        os64_gui_rect_t box=catalog.w.bounds;
+        box.h=(os64_ui_font_row_height(ui,OS64_FONT_ROLE_UI)+8)*(MODULE_COUNT+1)+4;
+        os64_ui_widget_stage_bounds(&catalog.w,box);
+    }
+    *out=size;
+    return OS64_FONT_OK;
+}
+
+static void apply_sheet_font(os64_ui_t *ui,void *user,void *plan)
+{
+    (void)ui; (void)user;
+    sheet_size_t *size=plan;
+    if (os64_gui_window_set_content_size(sheet.win,size->width,size->height)==0)
+        os64_draw_ctx_refresh(&sheet.ctx);
+    os64_gui_corner_place(sheet.win,OS64_GUI_CORNER_SKIP_SWITCHER,8,size->top);
+    sheet_layout();
+}
+
+static void discard_sheet_font(os64_ui_t *ui,void *user,void *plan)
+{
+    (void)ui; (void)user; (void)plan;
 }
 
 static void open_page(enum page target)
@@ -581,6 +641,8 @@ static void open_page(enum page target)
                           .wifi="Disconnected",.volume=40,.link=true};
     }
     build_controls();
+    static sheet_size_t font_size;
+    os64_ui_font_planner(&sheet.ui,plan_sheet_font,apply_sheet_font,discard_sheet_font,&font_size);
     os64_ui_font_follow(&sheet.ui);
     os64_gui_corner_place(sheet.win,OS64_GUI_CORNER_SKIP_SWITCHER,8,y);
     sheet_layout();
@@ -679,16 +741,6 @@ static void sheet_event(const os64_gui_event_t *ev)
     if (ev->type==OS64_GUI_EVENT_MOUSE_BUTTON_DOWN || ev->type==OS64_GUI_EVENT_KEY_DOWN)
         pressed_ack=displayed;
     os64_ui_dispatch(&sheet.ui,ev);
-    if (ev->type==OS64_GUI_EVENT_APPEARANCE) {
-        int scale=strip_height(&sheet.ui);
-        int width=page==ARRANGE?max(590,scale*16):max(330,scale*10);
-        int height=page==ARRANGE?max(510,scale*16):(int)sheet.ctx.surf.height;
-        width=min(width,(int)screen_w-8);
-        height=min(height,(int)screen_h-scale-24);
-        if (os64_gui_window_set_content_size(sheet.win,width,height)==0)
-            os64_draw_ctx_refresh(&sheet.ctx);
-        os64_gui_corner_place(sheet.win,OS64_GUI_CORNER_SKIP_SWITCHER,8,scale+10);
-    }
     if (ev->type==OS64_GUI_EVENT_WINDOW_RESIZE) os64_draw_ctx_refresh(&sheet.ctx);
     if (ev->type==OS64_GUI_EVENT_KEY_DOWN && sheet.ui.focus) {
         os64_gui_rect_t r=sheet.ui.focus->bounds;
