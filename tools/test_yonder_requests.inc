@@ -485,8 +485,9 @@ static void request_stream_case(void) {
     check(fake_reads<8 && s_streamed==NULL,"stream: the job stopped reading once the page cancelled");
     request_drop();
 
-    /* What a reaped job's pipe still holds goes a piece a turn, never all
-     * in one turn: the window paints between them. */
+    /* What a reaped job's pipe still holds goes a megabyte a turn at most
+     * (pieces of 64 KiB while the page asks), never all in one turn, and
+     * the head takes its turn alone: the window paints between them. */
     fake_fetch_reset();
     static char three[3 * 1024 * 1024 + 512];
     memset(three,'z',sizeof(three)-1);

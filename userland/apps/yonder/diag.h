@@ -271,6 +271,26 @@ void yonder_diag_timeline_fact(yonder_diag_t *d, const char *key, const char *va
 // YONDER_DIAG_SUMMARY_FACTS.
 #define YONDER_DIAG_SUMMARY_FACTS 32
 void yonder_diag_summary_fact(yonder_diag_t *d, const char *key, const char *value);
+// What one streamed request's body cost inside its pipe (yonder.c, at the
+// request's end). The record keeps a page's streamed requests as one small
+// block whatever their number: the totals over all of them, and the
+// YONDER_DIAG_STREAMED_NOTABLE largest and slowest by name. Its keys are
+// fixed ("streamed requests", "streamed largest <n>", "streamed slowest
+// <n>") and its room is its own, YONDER_DIAG_STREAMED_FACTS, so a page
+// that fetches a segment a request for an hour neither grows the record
+// nor takes an ordinary fact's place.
+typedef struct {
+    const char *what;           // the request: "<method> <url>"
+    uint64_t bytes;             // handed to the page
+    uint32_t pieces;
+    uint32_t allocations;       // the ring's birth and its grows
+    uint64_t copied;            // the bytes its grows copied
+    uint32_t big;               // pieces of 128 KiB or more
+    uint64_t us;                // from its submission to its end
+} yonder_streamed_one_t;
+#define YONDER_DIAG_STREAMED_NOTABLE 8
+#define YONDER_DIAG_STREAMED_FACTS (1 + 2 * YONDER_DIAG_STREAMED_NOTABLE)
+void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one);
 // The same line, for the page's Media Source Extensions block (yonder.c's
 // diag_mse: what a player called and was told, and the fed buffers' quota
 // and evictions), rewritten whole at each write of the record: a long watch

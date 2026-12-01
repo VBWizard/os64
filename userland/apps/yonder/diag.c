@@ -16,8 +16,10 @@ typedef struct {
 // ordinary facts', the head's (yonder_diag_head_fact), the readings'
 // (yonder_diag_reading_fact), the load timeline's
 // (yonder_diag_timeline_fact), the measuring switches' summaries
-// (yonder_diag_summary_fact) and the MSE block (yonder_diag_mse_fact).
-typedef enum { ROOM_FACTS, ROOM_HEAD, ROOM_READINGS, ROOM_TIMELINE, ROOM_SUMMARY, ROOM_MSE, ROOMS } FactRoom;
+// (yonder_diag_summary_fact), the streamed requests' block
+// (yonder_diag_streamed_one) and the MSE block (yonder_diag_mse_fact).
+typedef enum { ROOM_FACTS, ROOM_HEAD, ROOM_READINGS, ROOM_TIMELINE, ROOM_SUMMARY, ROOM_STREAMED, ROOM_MSE,
+               ROOMS } FactRoom;
 
 // The lines that met no room are counted as distinct lines, as the file
 // says them: each is kept by its key (`gone`) so a line asked for again —
@@ -64,9 +66,27 @@ typedef struct {
     uint64_t us[3], n[3];
 } LayoutOnes;
 
+// What the record keeps of its streamed requests (yonder_diag_streamed_one):
+// the totals, and the largest and the slowest, each list in order, largest
+// or slowest first, its names cut to STREAMED_WHAT_MAX so keeping one
+// allocates nothing.
+#define STREAMED_WHAT_MAX 160
+typedef struct {
+    char what[STREAMED_WHAT_MAX];
+    uint64_t bytes, copied, us;
+    uint32_t pieces, allocations;
+} StreamedOne;
+typedef struct {
+    uint64_t requests, bytes, copied, grows, longest_us;
+    uint64_t pieces, allocations, big;
+    StreamedOne largest[YONDER_DIAG_STREAMED_NOTABLE], slowest[YONDER_DIAG_STREAMED_NOTABLE];
+    uint32_t nlargest, nslowest;
+} StreamedOnes;
+
 struct yonder_diag {
     yonder_layout_stats_t layout, layout_stream;
     LayoutOnes ones, ones_stream;
+    StreamedOnes streamed;
     char *url;
     uint32_t seq;
     struct yonder_diag_claim claim;
@@ -560,7 +580,8 @@ static void fact_set(yonder_diag_t *d, const char *key, const char *value, FactR
 {
     static const uint32_t kQuota[ROOMS] = {YONDER_DIAG_FACTS_MAX, YONDER_DIAG_HEAD_FACTS,
                                            YONDER_DIAG_READING_FACTS, YONDER_DIAG_TIMELINE_FACTS,
-                                           YONDER_DIAG_SUMMARY_FACTS, YONDER_DIAG_MSE_FACTS};
+                                           YONDER_DIAG_SUMMARY_FACTS, YONDER_DIAG_STREAMED_FACTS,
+                                           YONDER_DIAG_MSE_FACTS};
     if (d == NULL)
         return;
     Table *t = &d->facts;
@@ -866,7 +887,7 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap)
     // line missing from the record is named by its room; past the lines the
     // record can tell apart (`and more not counted`) none is.
     static const char *const kRooms[ROOMS] = {"plain lines", "head lines", "readings", "timeline lines",
-                                              "summaries", "MSE lines"};
+                                              "summaries", "streamed lines", "MSE lines"};
     uint32_t lost_in[ROOMS] = {0};
     for (uint32_t i = 0; i < d->facts.ngone; i++)
         if (d->facts.gone[i].room < ROOMS) lost_in[d->facts.gone[i].room]++;
@@ -1768,6 +1789,73 @@ static void layout_one(yonder_diag_t *d, const yonder_layout_one_t *one, LayoutO
     os64_snprintf(slow_key, sizeof(slow_key), "%s slowest", key);
     yonder_diag_summary_fact(d, slow_key, line);
 }
+// `one` into a list kept in order of its bytes, or with `by_time` of its
+// time, the most first, at most YONDER_DIAG_STREAMED_NOTABLE long (a tie
+// goes after those already there): false when it is not among them.
+static bool streamed_rank(StreamedOne *list, uint32_t *n, const StreamedOne *one, bool by_time)
+{
+    uint64_t key = by_time ? one->us : one->bytes;
+    uint32_t at = *n;
+    while (at > 0 && key > (by_time ? list[at - 1].us : list[at - 1].bytes))
+        at--;
+    if (at == YONDER_DIAG_STREAMED_NOTABLE)
+        return false;
+    uint32_t last = *n < YONDER_DIAG_STREAMED_NOTABLE ? *n : YONDER_DIAG_STREAMED_NOTABLE - 1;
+    for (uint32_t i = last; i > at; i--)
+        list[i] = list[i - 1];
+    list[at] = *one;
+    if (*n < YONDER_DIAG_STREAMED_NOTABLE)
+        (*n)++;
+    return true;
+}
+
+static void streamed_line(yonder_diag_t *d, const char *list, uint32_t i, const StreamedOne *one)
+{
+    char key[40], value[STREAMED_WHAT_MAX + 160], ms[24];
+    os64_snprintf(key, sizeof(key), "streamed %s %u", list, (unsigned)(i + 1));
+    ms_text(one->us, ms, sizeof(ms));
+    os64_snprintf(value, sizeof(value), "%s: %lu bytes in %u pieces, %s ms, %u allocations, %lu bytes copied",
+                  one->what, (unsigned long)one->bytes, one->pieces, ms, one->allocations,
+                  (unsigned long)one->copied);
+    fact_set(d, key, value, ROOM_STREAMED);
+}
+
+void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one)
+{
+    if (d == NULL || one == NULL)
+        return;
+    StreamedOnes *s = &d->streamed;
+    s->requests++;
+    s->bytes += one->bytes;
+    s->pieces += one->pieces;
+    s->allocations += one->allocations;
+    s->grows += one->allocations > 0 ? one->allocations - 1 : 0;
+    s->copied += one->copied;
+    s->big += one->big;
+    if (one->us > s->longest_us)
+        s->longest_us = one->us;
+    char line[256], ms[24];
+    ms_text(s->longest_us, ms, sizeof(ms));
+    os64_snprintf(line, sizeof(line),
+                  "%lu requests, %lu bytes in %lu pieces, %lu allocations (%lu grows), %lu bytes copied in the "
+                  "pipes, %lu pieces of 128 KiB or more, the longest %s ms",
+                  (unsigned long)s->requests, (unsigned long)s->bytes, (unsigned long)s->pieces,
+                  (unsigned long)s->allocations, (unsigned long)s->grows, (unsigned long)s->copied,
+                  (unsigned long)s->big, ms);
+    fact_set(d, "streamed requests", line, ROOM_STREAMED);
+    StreamedOne mine = {.bytes = one->bytes, .copied = one->copied, .us = one->us, .pieces = one->pieces,
+                        .allocations = one->allocations};
+    os64_snprintf(mine.what, sizeof(mine.what), "%s", one->what != NULL ? one->what : "?");
+    // A list's lines are written again whole when one enters it, each at
+    // its place.
+    if (streamed_rank(s->largest, &s->nlargest, &mine, false))
+        for (uint32_t i = 0; i < s->nlargest; i++)
+            streamed_line(d, "largest", i, &s->largest[i]);
+    if (streamed_rank(s->slowest, &s->nslowest, &mine, true))
+        for (uint32_t i = 0; i < s->nslowest; i++)
+            streamed_line(d, "slowest", i, &s->slowest[i]);
+}
+
 void yonder_diag_layout_one(yonder_diag_t *d, const yonder_layout_one_t *one)
 {
     if (d) layout_one(d, one, &d->ones, "layout");

@@ -131,14 +131,15 @@ bool yonder_media_report(uint32_t i, char *out, size_t cap);
 // The `i`th open session's holdings for the record's reading: a video's
 // pictures (the decoded and ready queues against their depths, and the
 // converted pictures' storage), and a fed session's media (the parser's
-// storage, mostly slabs, against the coded frames they hold; its other
-// blocks; and per buffer what is buffered, the frames' bytes against the
-// quota, the evictions and the append input's storage). False past the last
-// session. Window.
+// storage, mostly slabs, against the coded frames they hold; the slabs
+// kept spare for the next segment, and how many were made and reused; its
+// other blocks; and per buffer what
+// is buffered, the frames' bytes against the quota, the evictions and the
+// append input's storage). False past the last session. Window.
 bool yonder_media_holdings(uint32_t i, char *out, size_t cap);
 // What the open sessions hold that is counted (the converted pictures'
-// storage, and a fed media's slabs and blocks), and how many sessions there
-// are: the census's "media". Window.
+// storage, and a fed media's slabs, spare slabs and blocks), and how many
+// sessions there are: the census's "media". Window.
 uint64_t yonder_media_bytes(uint32_t *sessions);
 // The open fed sessions' buffers summed, for the record's MSE block: how
 // many, the coded frames they keep against their quotas, and the evictions

@@ -410,12 +410,13 @@ static bool pump_ahead(yonder_media_t *m, uint64_t ahead)
             if (state.unread > 0 && !yonder_media_take_more(&m->window, m->at, ahead))
                 break;
             if (state.unread > 0) {
-                uint8_t *piece = NULL;
-                size_t n = yonder_fetch_pipe_take(m->pipe, YONDER_FETCH_PIPE_TAKE_MAX, &piece);
-                if (n == 0)
+                // Straight from the pipe into the window: one copy.
+                size_t n;
+                const uint8_t *piece = yonder_fetch_pipe_borrow(m->pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+                if (piece == NULL)
                     break;
                 bool kept = keep(m, piece, n);
-                os64_free(piece);
+                yonder_fetch_pipe_give_back(m->pipe, kept ? n : 0);
                 if (!kept) {
                     m->failed = true;
                     return true;
@@ -1530,7 +1531,7 @@ uint64_t yonder_media_bytes(uint32_t *sessions)
         if (m->fed != NULL) {
             os64_media_fed_counts_t c;
             os64_media_fed_counts(m->fed, &c);
-            bytes += c.slab_bytes + c.block_bytes;
+            bytes += c.slab_bytes + c.spare_bytes + c.block_bytes;
         }
     }
     if (sessions != NULL)
@@ -1597,8 +1598,10 @@ bool yonder_media_holdings(uint32_t i, char *out, size_t cap)
     os64_media_fed_counts(m->fed, &fc);
     yonder_census_size(fc.slab_bytes, a, sizeof(a));
     yonder_census_size(fc.frame_bytes, b, sizeof(b));
-    yonder_census_size(fc.block_bytes, c, sizeof(c));
-    holdings_put(out, cap, &at, "; slabs %s held for frames %s, blocks %s", a, b, c);
+    yonder_census_size(fc.spare_bytes, c, sizeof(c));
+    yonder_census_size(fc.block_bytes, d, sizeof(d));
+    holdings_put(out, cap, &at, "; slabs %s held for frames %s, %s kept spare (%lu made, %lu reused), blocks %s", a,
+                 b, c, (unsigned long)fc.slabs_made, (unsigned long)fc.slabs_reused, d);
     os64_media_fed_buffer_counts_t bc;
     for (uint32_t k = 0; os64_media_fed_buffer_counts(m->fed, k, &bc); k++) {
         char from[24], to[24], seconds[24];
