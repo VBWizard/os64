@@ -44,8 +44,8 @@
 //   is closed and tried again every OS64_MEDIA_OUTPUT_RETRY_MS. Meanwhile a
 //   voice WAITs (`busy`, its clock held) or PLAYs ON (its clock monotonic)
 //   as its owner chose.
-// - at most OS64_MEDIA_OUTPUT_VOICES are mixed at once; one more that
-//   wants sound is `busy` until one leaves.
+// - a starting or running voice gets a slot ahead of a paused preload.
+//   With OS64_MEDIA_OUTPUT_VOICES active, a further start waits for room.
 //
 // LOCKS: the output's own lock is taken before a voice's (the owner's), and
 // never after one: an owner never calls into the output while holding its
@@ -90,6 +90,7 @@ typedef struct os64_media_output_voice {
                                     // written; a voice that wants and does not run holds the device
                                     // paused if nobody else plays. With no clock, `wants` is both
     bool remove;                    // the owner is done: the output lets go, then sets `gone`
+    bool starting;                  // buffering for playback: needs the sink delay before runs can become true
     double gain;                    // 0 to 1; 0 is a silent voice, still mixed (only `wants` false removes it)
     int64_t sync;                   // frames added to every report to `clock` (gplay's sync dial)
 
@@ -138,7 +139,8 @@ int os64_media_output_create(os64_media_output_t **out);
 int os64_media_output_destroy(os64_media_output_t *o);
 
 // Adds a voice the owner has filled in (its told fields zeroed, `position`
-// -1). Not under the owner's lock. Returns 0, or OS64_MEDIA_BAD_ARGS.
+// -1). Registration clears starting; the owner can request a start once added.
+// Not under the owner's lock. Returns 0, or OS64_MEDIA_BAD_ARGS.
 int os64_media_output_add(os64_media_output_t *o, os64_media_output_voice_t *v);
 
 // Rings the audio thread: an owner changed what it asks (play, pause, a
