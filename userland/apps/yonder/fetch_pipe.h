@@ -50,8 +50,9 @@ void yonder_fetch_pipe_release(yonder_fetch_pipe_t *pipe);
 bool yonder_fetch_pipe_head(yonder_fetch_pipe_t *pipe, const yonder_fetched_t *head);
 // The body's length, when the head says it (-1 when it does not, which is
 // also the answer for a coded body: its Content-Length is the coded bytes',
-// not the decoded ones the ring holds): a body under 64 KiB has a ring of
-// its own size (fetch_pipe.c § GROWTH). Before the first lend.
+// not the decoded ones the ring holds): a body under 64 KiB has a ring
+// just past its own size, and a longer one's ring grows once, to the rest
+// of the body (fetch_pipe.c § GROWTH). Before the first lend.
 void yonder_fetch_pipe_expect(yonder_fetch_pipe_t *pipe, int64_t length);
 // Free space for the body's next bytes, read off the wire straight into it
 // and then committed: its start, and its length in `*length`. It waits
@@ -81,15 +82,18 @@ const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe);
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe);
 // What the body has cost inside the pipe, for the page's record: the bytes
 // and pieces handed to the reader, the allocations the pipe made for the
-// body (the ring's birth and its grows), the bytes it copied (a grow's),
-// and the pieces of 128 KiB or more (each would become a page's chunk the
-// engine's allocator maps and unmaps).
+// body (the ring's birth and its grows) and the grows alone, the bytes it
+// copied (a grow's), the pieces of 128 KiB or more (each would become a
+// page's chunk the engine's allocator maps and unmaps), and whether the
+// body came with a length the ring could use (yonder_fetch_pipe_expect).
 typedef struct {
     uint64_t bytes;
     uint32_t pieces;
     uint32_t allocations;
+    uint32_t grows;
     uint64_t copied;
     uint32_t big;
+    bool length;
 } yonder_fetch_pipe_counts_t;
 void yonder_fetch_pipe_counts(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_counts_t *out);
 // The oldest unread bytes, at most `max`, in place: their start, and their
