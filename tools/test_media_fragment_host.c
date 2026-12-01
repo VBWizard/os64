@@ -1368,6 +1368,44 @@ static void raw_rules(void)
 
 // ── Holds and reset ────────────────────────────────────────────────────────
 
+// changeType's pending init (os64_media_fragment_owe_init): a moof before
+// the next init is MEDIA_BEFORE_INIT, and stays so through a reset; the
+// next init clears it, and the moof after it parses whole.
+static void owed_init(void)
+{
+    model_t m = { 0 };
+    dinit_t d = av_init();
+    write_init(&m, &d);
+    size_t init_end = m.out.n;
+    dseg_t s = { .n = 1 };
+    s.f[0] = full_traf(1, 0, 10, 512);
+    write_segment(&m, &s);
+    sink_ctx_t c = { 0 };
+    os64_media_fragment_t p;
+    os64_media_fragment_sink_t sink = { on_init, on_frame, &c };
+    long live0 = s_live;
+    os64_media_fragment_init(&p, &kMemory, &sink);
+    check(os64_media_fragment_append(&p, m.out.d, m.out.n) == OS64_MEDIA_FRAGMENT_MORE, "owed init: a stream");
+    os64_media_fragment_reset(&p);
+    os64_media_fragment_owe_init(&p);
+    int before = c.got.n;
+    check(os64_media_fragment_append(&p, m.out.d + init_end, m.out.n - init_end) < 0 &&
+              os64_media_fragment_error(&p) == OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT && c.got.n == before,
+          "owed init: a moof before the init is refused, no frame out");
+    os64_media_fragment_reset(&p);
+    check(os64_media_fragment_append(&p, m.out.d + init_end, m.out.n - init_end) < 0 &&
+              os64_media_fragment_error(&p) == OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT,
+          "owed init: still owed after a reset");
+    os64_media_fragment_reset(&p);
+    check(os64_media_fragment_append(&p, m.out.d, m.out.n) == OS64_MEDIA_FRAGMENT_MORE && c.got.n == before + 11,
+          "owed init: the init, then its moof whole (%d events)", c.got.n - before);
+    os64_media_fragment_destroy(&p);
+    check(s_live == live0, "owed init: %ld blocks not given back", s_live - live0);
+    free(c.got.e);
+    free(c.held);
+    model_free(&m);
+}
+
 static void holds_and_reset(void)
 {
     model_t m = { 0 };
@@ -1532,6 +1570,7 @@ int main(void)
     rules();
     raw_rules();
     holds_and_reset();
+    owed_init();
     parsing_media_flag();
     corruption();
     printf("media fragment: %lu checks, %lu failed\n", s_checks, s_failed);

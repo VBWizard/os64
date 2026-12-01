@@ -42,6 +42,25 @@
 //     missing at most.
 // 14  A SEEK TO A SOUND RANGE AFTER A GAP: the sound's run-in stays out of
 //     the range before the gap, and the sound plays from the target.
+// 15  CHANGETYPE'S QUESTION (os64_media_fed_can_retype): a type the fed
+//     media takes, a change of kind among them, is yes; an unsupported
+//     type, a removed buffer and a closed fed media are no; nothing changes.
+// 16  RETYPE IS RESET PARSER STATE: every track needs a random access point
+//     and its last decode time, last duration and highest end are unset,
+//     from the retype itself; no kept frame or range moves; half an init
+//     held is dropped; an ended fed media is reopened; in sequence mode the
+//     group start becomes the group end.
+// 17  AN INIT IS OWED after a retype: a media segment before it is the
+//     append error, with nothing kept, and stays so through that error's
+//     reset; the init pays it. A change of kind is the append error at its
+//     init (a different number of picture and sound tracks).
+// 18  MAIN TO HIGH through a retype: Main 480p's first two fragments, a
+//     retype, then High 720p's init and its last three. Every picture of
+//     both, bit-exact and of its size; one reopen; and after 60 pictures
+//     of the new configuration, no picture wrapper or AVFrame is made.
+// 19  THE SAME RENDITION AFTER A RETYPE in the middle of the read: no
+//     reopen, no resync, every picture once. And the slabs: after a retype
+//     to 1080p, rounds of its fragments reuse the spares and make none.
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -969,6 +988,271 @@ static void append_after_end(void)
     os64_media_fed_close(fed);
 }
 
+// ---------------------------------------------------------------- changeType
+
+static const char *const kHigh = "video/mp4; codecs=\"avc1.640020\"";
+static rendition_t s_480main;
+static uint32_t s_crc480main[700];
+static int s_n480main;
+
+// Under the lock: the coded frame processing state of a buffer's picture track.
+typedef struct { bool need_rap; int64_t last_dts, last_duration, highest_end, group_start, group_end; } track_state_t;
+static track_state_t track_state(os64_media_fed_t *fed, os64_media_fed_buffer_t *b)
+{
+    media_fed_lock(fed);
+    os64_media_buffer_t *tb = media_fed_buffer_tracks(b);
+    os64_media_track_t *t = os64_media_buffer_track(tb, OS64_MEDIA_FRAGMENT_VIDEO);
+    track_state_t st = { t->need_rap, t->last_dts, t->last_duration, t->highest_end, tb->group_start, tb->group_end };
+    media_fed_unlock(fed);
+    return st;
+}
+
+static uint64_t frame_bytes(os64_media_fed_t *fed)
+{
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    return c.frame_bytes;
+}
+
+// Case 15.
+static void retype_question(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);          // so the fed media outlives its close here
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, kHigh);
+    os64_media_fed_buffer_t *w = os64_media_fed_add(fed, kHigh);
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append_frag(fed, v, &s_720, 0);
+    track_state_t before = track_state(fed, v);
+    uint64_t bytes = frame_bytes(fed);
+    CHECK(os64_media_fed_can_retype(fed, v, "video/mp4; codecs=\"avc1.4d401e\""), "can retype: another profile");
+    CHECK(os64_media_fed_can_retype(fed, v, "audio/mp4; codecs=\"mp4a.40.2\""),
+          "can retype: a change of kind is a supported type (refused at its init)");
+    CHECK(!os64_media_fed_can_retype(fed, v, "video/webm; codecs=\"vp9\""), "can retype: WebM is refused");
+    CHECK(!os64_media_fed_can_retype(fed, v, "video/mp4"), "can retype: no codecs is refused");
+    CHECK(!os64_media_fed_can_retype(fed, v, NULL) && !os64_media_fed_can_retype(NULL, v, kHigh) &&
+          !os64_media_fed_can_retype(fed, NULL, kHigh), "can retype: NULLs are refused");
+    track_state_t after = track_state(fed, v);
+    CHECK(after.need_rap == before.need_rap && after.last_dts == before.last_dts &&
+          after.highest_end == before.highest_end && frame_bytes(fed) == bytes,
+          "can retype: the question changes nothing");
+    os64_media_fed_remove_buffer(fed, w);
+    CHECK(!os64_media_fed_can_retype(fed, w, kHigh), "can retype: a removed buffer is refused");
+    os64_media_fed_close(fed);
+    CHECK(!os64_media_fed_can_retype(fed, v, kHigh), "can retype: a closed fed media is refused");
+    media_fed_release(fed);
+}
+
+// Case 16.
+static void retype_resets(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, kHigh);
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append_frag(fed, v, &s_720, 0);
+    append_frag(fed, v, &s_720, 1);
+    track_state_t before = track_state(fed, v);
+    CHECK(!before.need_rap && before.last_dts != OS64_MEDIA_NO_TIME && before.last_duration != OS64_MEDIA_NO_TIME &&
+          before.highest_end != OS64_MEDIA_NO_TIME, "retype: the track's state is set before");
+    os64_media_fed_range_t r0[4], r1[4];
+    uint32_t n0 = os64_media_fed_ranges(fed, v, false, r0, 4, NULL);
+    uint64_t bytes = frame_bytes(fed);
+    // Half the next init held across appends, then the retype.
+    CHECK(os64_media_fed_take(fed, v, s_480main.data + s_480main.init[0], (size_t)s_480main.init[1] / 2), "half an init");
+    os64_media_fed_result_t res;
+    os64_media_fed_parse(fed, v, &res);
+    CHECK(res.status == OS64_MEDIA_FED_DONE && res.inits == 0, "half an init: held");
+    os64_media_fed_end(fed);            // after the take, which would itself have reopened it
+    os64_media_fed_retype(fed, v, "video/mp4; codecs=\"avc1.4d401e\"", &res);
+    CHECK(res.status == OS64_MEDIA_FED_DONE && !res.parsing_media, "retype: done");
+    track_state_t after = track_state(fed, v);
+    CHECK(after.need_rap && after.last_dts == OS64_MEDIA_NO_TIME && after.last_duration == OS64_MEDIA_NO_TIME &&
+          after.highest_end == OS64_MEDIA_NO_TIME,
+          "retype: needs a random access point (%d), last dts, last duration and highest end unset", after.need_rap);
+    uint32_t n1 = os64_media_fed_ranges(fed, v, false, r1, 4, NULL);
+    CHECK(n1 == n0 && n0 == 1 && r1[0].start == r0[0].start && r1[0].end == r0[0].end && frame_bytes(fed) == bytes,
+          "retype: no kept frame or range moves");
+    media_fed_lock(fed);
+    bool ended = media_fed_ended(fed);
+    media_fed_unlock(fed);
+    CHECK(!ended, "retype: an ended fed media is reopened");
+    // The whole init now parses: the half before it was dropped.
+    append(fed, v, &s_480main, s_480main.init[0], s_480main.init[1]);
+    append_frag(fed, v, &s_480main, 2);
+    // Sequence mode: the retype's reset starts the next group at the group end.
+    os64_media_fed_set(fed, v, OS64_MEDIA_FED_SEQUENCE, 0, OS64_MEDIA_FED_GROUP_AT_END, 0, INFINITY);
+    append_frag(fed, v, &s_480main, 3);
+    track_state_t seq = track_state(fed, v);
+    os64_media_fed_retype(fed, v, kHigh, &res);
+    track_state_t seq_after = track_state(fed, v);
+    CHECK(seq.group_end != OS64_MEDIA_NO_TIME && seq_after.group_start == seq.group_end,
+          "retype in sequence mode: the group starts at the group end (%lld, %lld)",
+          (long long)seq_after.group_start, (long long)seq.group_end);
+    os64_media_fed_close(fed);
+}
+
+// Case 17.
+static void retype_owes_an_init(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, kHigh);
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append_frag(fed, v, &s_720, 0);
+    os64_media_fed_result_t res;
+    os64_media_fed_retype(fed, v, kHigh, &res);
+    uint64_t bytes = frame_bytes(fed);
+    const char *before_init = os64_media_fragment_rule_name(OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT);
+    for (int i = 0; i < 2; i++) {
+        CHECK(os64_media_fed_take(fed, v, s_720.data + s_720.frag[1][0], (size_t)s_720.frag[1][1]), "take");
+        os64_media_fed_parse(fed, v, &res);
+        CHECK(res.status == OS64_MEDIA_FED_ERROR && strcmp(res.message, before_init) == 0 && !res.frames &&
+              frame_bytes(fed) == bytes, "owed init (%d): a media segment before it is the append error (%s), nothing kept",
+              i, res.message);
+    }
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append_frag(fed, v, &s_720, 1);
+    CHECK(frame_bytes(fed) > bytes, "owed init: the init pays it, and its media segment is kept");
+    // A change of kind: the other kind's init is the append error.
+    os64_media_fed_retype(fed, v, "audio/mp4; codecs=\"mp4a.40.2\"", &res);
+    bytes = frame_bytes(fed);
+    CHECK(os64_media_fed_take(fed, v, s_a44.data + s_a44.init[0], (size_t)s_a44.init[1]), "take");
+    os64_media_fed_parse(fed, v, &res);
+    CHECK(res.status == OS64_MEDIA_FED_ERROR &&
+          strcmp(res.message, os64_media_fragment_rule_name(OS64_MEDIA_FRAGMENT_TRACK_COUNT_CHANGED)) == 0 &&
+          frame_bytes(fed) == bytes, "change of kind: its init is the append error (%s)", res.message);
+    os64_media_fed_close(fed);
+}
+
+// Case 18.
+static void retype_main_to_high(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.4d401e\"");
+    append(fed, v, &s_480main, s_480main.init[0], s_480main.init[1]);
+    append_frag(fed, v, &s_480main, 0);
+    append_frag(fed, v, &s_480main, 1);
+    CHECK(os64_media_fed_can_retype(fed, v, kHigh), "main to high: can retype");
+    os64_media_fed_result_t res;
+    os64_media_fed_retype(fed, v, kHigh, &res);
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    for (int i = 2; i < s_720.count; i++) append_frag(fed, v, &s_720, i);
+    os64_media_fed_end(fed);
+    os64_media_t *m = open_fed(fed);
+    if (m == NULL) return;
+    int16_t pcm[2 * 4096];
+    int pictures = 0, bad = 0, wrong_size = 0;
+    uint64_t callocs = 0, frames = 0;
+    for (;;) {
+        os64_media_got_t got;
+        int r = os64_media_next(m, OS64_MEDIA_WANT_PICTURE, pcm, 4096, &got);
+        if (r != 0 || got.kind == OS64_MEDIA_GOT_END || got.kind == OS64_MEDIA_GOT_WAIT) break;
+        if (got.kind != OS64_MEDIA_GOT_PICTURE) continue;
+        bool first = pictures < 240;
+        if (pictures < 700) {
+            bad += picture_crc(got.picture) != (first ? s_crc480main[pictures] : s_crc720[pictures]);
+            wrong_size += got.picture->width != (first ? 854u : 1280u);
+        }
+        os64_media_picture_release(m, got.picture);
+        if (++pictures == 300) {       // 60 of the new configuration
+            callocs = __atomic_load_n(&s_callocs, __ATOMIC_RELAXED);
+            frames = __atomic_load_n(&s_frames_made, __ATOMIC_RELAXED);
+        }
+    }
+    CHECK(pictures == s_n720, "main to high: %d pictures, %d expected", pictures, s_n720);
+    CHECK(bad == 0 && wrong_size == 0, "main to high: %d pictures differ, %d of the wrong size", bad, wrong_size);
+    CHECK(s_callocs == callocs && s_frames_made == frames,
+          "main to high: after the new configuration's first 60, %llu callocs and %llu AVFrames for %d pictures",
+          (unsigned long long)(s_callocs - callocs), (unsigned long long)(s_frames_made - frames), pictures - 300);
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.reopens == 1 && c.resyncs == 0, "main to high: %llu reopens, %llu resyncs", (unsigned long long)c.reopens,
+          (unsigned long long)c.resyncs);
+    os64_media_close(m);
+    media_fed_release(fed);
+    os64_media_fed_close(fed);
+}
+
+static int append_720_rest(void *ctx)
+{
+    void **p = ctx;
+    os64_media_fed_t *fed = p[0];
+    os64_media_fed_buffer_t *v = p[1];
+    if (p[2] != NULL) return 0;
+    p[2] = v;
+    for (int i = 2; i < s_720.count; i++) append_frag(fed, v, &s_720, i);
+    os64_media_fed_end(fed);
+    return 1;
+}
+
+// Case 19.
+static void retype_same_rendition(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, kHigh);
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append_frag(fed, v, &s_720, 0);
+    append_frag(fed, v, &s_720, 1);
+    os64_media_t *m = open_fed(fed);
+    if (m == NULL) return;
+    // Read into the buffered fragments, then the retype and the same init
+    // again while the cursor is mid-range, then the rest.
+    int16_t pcm[2 * 4096];
+    int early = 0;
+    uint32_t crc[100];
+    while (early < 100) {
+        os64_media_got_t got;
+        int r = os64_media_next(m, OS64_MEDIA_WANT_PICTURE, pcm, 4096, &got);
+        if (r != 0 || got.kind == OS64_MEDIA_GOT_END || got.kind == OS64_MEDIA_GOT_WAIT) break;
+        if (got.kind != OS64_MEDIA_GOT_PICTURE) continue;
+        crc[early++] = picture_crc(got.picture);
+        os64_media_picture_release(m, got.picture);
+    }
+    os64_media_fed_result_t res;
+    os64_media_fed_retype(fed, v, kHigh, &res);
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    void *ctx[3] = { fed, v, NULL };
+    static pulled_t got;
+    pull(m, &got, append_720_rest, ctx);
+    int bad = 0;
+    for (int i = 0; i < early; i++) bad += crc[i] != s_crc720[i];
+    for (int i = 0; i < got.pictures && early + i < 700; i++) bad += got.crc[i] != s_crc720[early + i];
+    CHECK(early == 100 && early + got.pictures == s_n720 && bad == 0,
+          "same rendition: %d then %d pictures, %d expected, %d differ", early, got.pictures, s_n720, bad);
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.reopens == 0 && c.resyncs == 0, "same rendition: %llu reopens, %llu resyncs", (unsigned long long)c.reopens,
+          (unsigned long long)c.resyncs);
+    os64_media_close(m);
+    media_fed_release(fed);
+    os64_media_fed_close(fed);
+
+    // The slabs across a retype: 1080p after it reuses its spares.
+    os64_media_fed_create(&fed);
+    v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.4d401e\"");
+    append(fed, v, &s_480main, s_480main.init[0], s_480main.init[1]);
+    for (int i = 0; i < s_480main.count; i++) append_frag(fed, v, &s_480main, i);
+    os64_media_fed_retype(fed, v, kHigh, &res);
+    append(fed, v, &s_1080, s_1080.init[0], s_1080.init[1]);
+    for (int round = 0; round < 2; round++)
+        for (int i = 0; i < s_1080.count; i++) append_frag(fed, v, &s_1080, i);
+    os64_media_fed_counts(fed, &c);
+    uint64_t made = c.slabs_made, reused = c.slabs_reused;
+    for (int round = 0; round < 3; round++)
+        for (int i = 0; i < s_1080.count; i++) append_frag(fed, v, &s_1080, i);
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.slabs_made == made && c.slabs_reused == reused + 3 * (uint64_t)s_1080.count,
+          "slabs across a retype: three rounds made %llu and reused %llu", (unsigned long long)(c.slabs_made - made),
+          (unsigned long long)(c.slabs_reused - reused));
+    os64_media_fed_close(fed);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) { printf("usage: test_media_fed_host <pages> <crcs>\n"); return 2; }
@@ -977,9 +1261,12 @@ int main(int argc, char **argv)
     load(argv[1], "sync-fed-480p", &s_480);
     load(argv[1], "sync-fed-a44", &s_a44);
     load(argv[1], "sync-fed-1080p", &s_1080);
+    load(argv[1], "sync-fed-480p-main", &s_480main);
     s_n720 = load_crcs(argv[2], "sync-fed-720p", s_crc720, 700);
     s_n480 = load_crcs(argv[2], "sync-fed-480p", s_crc480, 700);
-    CHECK(s_n720 == 600 && s_n480 == 600, "the references: %d and %d pictures", s_n720, s_n480);
+    s_n480main = load_crcs(argv[2], "sync-fed-480p-main", s_crc480main, 700);
+    CHECK(s_n720 == 600 && s_n480 == 600 && s_n480main == 600, "the references: %d, %d and %d pictures", s_n720,
+          s_n480, s_n480main);
     // The types a MediaSource buffer takes: the parser's codecs only.
     CHECK(os64_media_fed_type_supported("audio/mp4; codecs=\"mp4a.40.2\""), "AAC-LC is taken");
     CHECK(os64_media_fed_type_supported("audio/mp4; codecs=\"mp4a.40.5\""), "HE-AAC is taken");
@@ -1002,6 +1289,11 @@ int main(int argc, char **argv)
     append_after_end();
     switch_at_the_read_point();
     seek_across_a_sound_gap();
+    retype_question();
+    retype_resets();
+    retype_owes_an_init();
+    retype_main_to_high();
+    retype_same_rendition();
     printf("media fed: %u checks, %u failed\n", s_checks, s_failed);
     return s_failed != 0;
 }

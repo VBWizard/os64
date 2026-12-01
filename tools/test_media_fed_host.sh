@@ -133,7 +133,7 @@ static inline int64_t os64_bell_ring(os64_bell_t *b) { (void)b; return 0; }
 static inline int64_t os64_bell_wait(os64_bell_t *b, uint64_t ms) { (void)b; (void)ms; return 0; }
 EOF
 
-for f in sync-fed-720p sync-fed-480p; do
+for f in sync-fed-720p sync-fed-480p sync-fed-480p-main; do
     ffmpeg -hide_banner -loglevel error -i "tools/pages/$f.mp4" -f framecrc "$work/$f.framecrc"
 done
 

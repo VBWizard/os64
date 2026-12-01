@@ -17450,6 +17450,18 @@ static bool fed_type_supported(void *opaque, const char *type)
     (void)opaque;
     return os64_media_fed_type_supported(type);
 }
+static bool fed_can_retype(void *opaque, void *session, void *buffer, const char *type)
+{
+    (void)opaque;
+    return os64_media_fed_can_retype(yonder_media_fed(session), buffer, type);
+}
+static void fed_retype(void *opaque, void *session, void *buffer, const char *type, os64_dom_fed_result_t *out)
+{
+    (void)opaque;
+    os64_media_fed_result_t r;
+    os64_media_fed_retype(yonder_media_fed(session), buffer, type, &r);
+    fed_result(&r, out);
+}
 
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
@@ -17478,7 +17490,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .media_source = s_mse,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
-                fed_type_supported},
+                fed_type_supported, fed_can_retype, fed_retype},
         .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .zoom = script_zoom,
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
         .referrer = referrer, .last_modified = modified, .focus = script_focus,

@@ -62,8 +62,8 @@ void yonder_media_close(yonder_media_t *m) { (void)m; }
 /* A fed session opens only with `fake_fed_on` (yonder_media_open above),
  * else a page's MediaSource fails to attach. os64/media_fed.h's calls, which
  * yonder's fed provider links against: with the fake on, a buffer is made
- * and has no room for anything (evict false); otherwise they refuse. The
- * host's type answer is yes for MP4. */
+ * and has no room for anything (evict false); otherwise they refuse, and a
+ * retype is never allowed. The host's type answer is yes for MP4. */
 os64_media_fed_t *yonder_media_fed(yonder_media_t *m)
 {
     return m == (yonder_media_t *)&fake_fed_session ? (os64_media_fed_t *)&fake_fed_media : NULL;
@@ -98,6 +98,11 @@ uint32_t os64_media_fed_ranges(os64_media_fed_t *fed, os64_media_fed_buffer_t *b
 { (void)fed; (void)buf; (void)ended; (void)out; (void)cap; if (highest_end) *highest_end = NAN; return 0; }
 void os64_media_fed_duration(os64_media_fed_t *fed, double seconds) { (void)fed; (void)seconds; }
 void os64_media_fed_end(os64_media_fed_t *fed) { (void)fed; }
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type)
+{ (void)fed; (void)buf; (void)type; return false; }
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out)
+{ (void)fed; (void)buf; (void)type; fed_refused(out); }
 void yonder_media_play(yonder_media_t *m) { (void)m; }
 void yonder_media_pause(yonder_media_t *m) { (void)m; }
 void yonder_media_seek(yonder_media_t *m, double seconds, uint64_t generation) { (void)m; (void)seconds; (void)generation; }

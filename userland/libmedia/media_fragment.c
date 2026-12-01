@@ -559,6 +559,7 @@ static os64_media_fragment_rule_t parse_moov(os64_media_fragment_t *p, rd_t moov
     }
     p->ignored_count = ignored_count;
     p->have_init = true;
+    p->init_owed = false;
     return OS64_MEDIA_FRAGMENT_OK;
 }
 
@@ -953,6 +954,8 @@ static int begin_box(os64_media_fragment_t *p, uint32_t resets)
             return fail(p, OS64_MEDIA_FRAGMENT_SAMPLE_OUTSIDE_MDAT);
         if (type == BOX_MOOF && !p->have_init)
             return fail(p, OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT);
+        if (type == BOX_MOOF && p->init_owed)
+            return fail(p, OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT);
         uint64_t cap = p->memory.max_box ? p->memory.max_box : OS64_MEDIA_FRAGMENT_DEFAULT_MAX_BOX;
         if (size > cap)
             return fail(p, OS64_MEDIA_FRAGMENT_BOX_TOO_LARGE);
@@ -1103,7 +1106,7 @@ const char *os64_media_fragment_rule_name(os64_media_fragment_rule_t rule)
         [OS64_MEDIA_FRAGMENT_MDAT_TOO_LARGE] = "an mdat larger than the parser holds",
         [OS64_MEDIA_FRAGMENT_TOO_MANY_SAMPLES] = "a moof names more frames than the parser holds",
         [OS64_MEDIA_FRAGMENT_MALFORMED] = "a field runs past the box it sits in",
-        [OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT] = "a media segment before any init segment",
+        [OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT] = "a media segment before the init segment it needs",
         [OS64_MEDIA_FRAGMENT_NO_MVEX] = "an init segment without mvex",
         [OS64_MEDIA_FRAGMENT_INIT_HAS_SAMPLES] = "an init segment with samples of its own",
         [OS64_MEDIA_FRAGMENT_NO_TRACKS] = "an init segment with no picture or sound track",
@@ -1151,6 +1154,11 @@ void os64_media_fragment_reset(os64_media_fragment_t *p)
     p->sample_count = 0;
     p->sample_next = 0;
     p->error = OS64_MEDIA_FRAGMENT_OK;
+}
+
+void os64_media_fragment_owe_init(os64_media_fragment_t *p)
+{
+    p->init_owed = true;
 }
 
 void os64_media_fragment_destroy(os64_media_fragment_t *p)
