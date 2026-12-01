@@ -8,6 +8,16 @@ Lookout puts the time, network links, output volume and serious system errors in
 
 *Enlarged concept study. Both views show the same desktop corner. The volume and network readings are illustrative.*
 
+## Appearance
+
+Use the two studies as visual references for the tower silhouette, line icons, thin inset separators, full-height slots, steady clock digits and right-aligned panel. Use the current Appearance Workshop theme for their rendering. The compact strip, open panel and Arrange preview share the same drawing and measurement code. Theme padding, control radius and the Interface font size determine how much room the composition needs.
+
+Use libui's panel background and border for surfaces, label foreground for clock digits and icon strokes, separator color for dividers and focus ring for keyboard focus. Use standard libui controls for the settings, volume slider and action buttons. Let the installed window decoration draw the editor's frame. For the critical lantern, propose a shared theme color with a red default for existing themes. The current libui palette has no critical-alert color. Keep the exclamation mark and count readable in the theme's foreground even when the alert hue is hard to distinguish.
+
+Follow the Workshop **Interface** font family and size for the clock, panel and Arrange controls. Standard controls draw from their libui context. Lookout must enroll its windows in font updates, dispatch appearance changes, and use the current theme when painting custom icons and surfaces. On a live font change, remeasure the digit slots and panel and keep the corner anchored. Use gclock's clock measurement and the libui settings dialog's font handling as precedents.
+
+For visual acceptance, compare guest screenshots with the studies under a similar dark theme. With Arrange open and a layout edit pending, apply a light theme and a larger Interface font. Check the live corner, panel and preview for legible text and focus, aligned separators, steady clock width and an intact edit. Check the critical badge in both themes.
+
 ## Application boundary
 
 Lookout runs as a standalone userland application, `/bin/lookout`. The desktop shell can launch it through the existing `start = /bin/lookout` entry in `gui.conf`. This follows the same process boundary as grootmenu, which receives the wallpaper click coordinates at launch. Lookout can also start from a shell in a graphical session and obtain its own screen dimensions through `os64_gui_screen_info`. Launch and normal child reaping are the desktop shell's entire role. Lookout owns its windows, modules and settings and reads status directly from the relevant system interfaces.
