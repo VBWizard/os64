@@ -32,6 +32,8 @@ static int selection, anchor, chosen, event_index, scroll_y;
 static int drag_slot = -1;
 static bool preview_power, show_detail, sample_alert, pin_edited, running = true, tower_only, alarm_band;
 static uint32_t screen_w, screen_h;
+static int strip_right=8, strip_top=8;
+static bool corner_policy_available, at_alert_corner;
 static uint64_t next_sound;
 static char summary[256], detail[256], audio_text[64], wired_text[300], wifi_text[128];
 static char feedback[128], event_time[64];
@@ -90,10 +92,48 @@ static void paint_preview(os64_ui_widget_t *w,os64_draw_ctx_t *ctx,const os64_ui
     strip_paint(w,ctx,&draft,&sample,selection,false);
 }
 
+// Use the live frame, including the editor's decorations. A panel near the
+// bottom opens above the tower, with both axes constrained to the desktop.
+static void sheet_position(int width,int height,int *x,int *y)
+{
+    os64_gui_window_state_t tower;
+    if (os64_gui_window_get_state(corner.win,&tower)<0) {
+        *x=max(0,(int)screen_w-width-8);
+        *y=strip_height(&corner.ui)+10;
+        return;
+    }
+    int below=tower.y+(int)tower.height+2;
+    int above=tower.y-height-2;
+    bool prefer_above=below+height>(int)screen_h && tower.y>(int)screen_h-below;
+    *x=max(0,min(tower.x+(int)tower.width-width,(int)screen_w-width));
+    *y=max(0,min(prefer_above?above:below,(int)screen_h-height));
+}
+
+static void place_sheet(void)
+{
+    os64_gui_window_state_t st;
+    if (sheet.win<=0 || os64_gui_window_get_state(sheet.win,&st)<0) return;
+    int x,y;
+    sheet_position(st.width,st.height,&x,&y);
+    int right=max(0,(int)screen_w-x-(int)st.width);
+    os64_gui_corner_place(sheet.win,OS64_GUI_CORNER_SKIP_SWITCHER,right,y);
+}
+
 static void refresh_corner(void)
 {
     unsigned flags=layout.switcher ? 0 : OS64_GUI_CORNER_SKIP_SWITCHER;
     if (alarm_band) flags |= OS64_GUI_CORNER_ATTENTION;
+    os64_gui_window_state_t st;
+    if (os64_gui_window_get_state(corner.win,&st)<0) return;
+    int right=max(0,min((int)screen_w,(int)screen_w-st.x-(int)st.width));
+    int top=max(0,min((int)screen_h,st.y));
+    if (!at_alert_corner) {
+        strip_right=right;
+        strip_top=top;
+    }
+    // The WM grants the attention band at the top right. Keep the user's
+    // normal placement for the strip and panel when the alarm is opened.
+    at_alert_corner=alarm_band;
     tower_only=alarm_band && os64_gui_corner_place(corner.win,flags,8,8)==1;
     int width=min((int)screen_w,strip_width(&corner.ui,&layout,status.pending,tower_only));
     int height=min((int)screen_h,strip_height(&corner.ui));
@@ -102,7 +142,8 @@ static void refresh_corner(void)
             os64_draw_ctx_refresh(&corner.ctx);
     }
     corner.root.bounds=(os64_gui_rect_t){0,0,corner.ctx.surf.width,corner.ctx.surf.height};
-    os64_gui_corner_place(corner.win,flags,8,8);
+    int placed_top=at_alert_corner?8:min(strip_top,max(0,(int)screen_h-height));
+    corner_policy_available=os64_gui_corner_place(corner.win,flags,at_alert_corner?8:strip_right,placed_top)>=0;
     os64_ui_mark_dirty(&corner.ui,&corner.root);
 }
 
@@ -399,6 +440,11 @@ static void event_card(int *y,int x,int width,bool preview)
         full(ACK,y,x,width,"Acknowledge");
         return;
     }
+    if (!status.alerts_available && !entries) {
+        full(SUMMARY,y,x,width,corner_policy_available ? "Alert history unavailable" :
+             "Boot the Lookout kernel to enable alerts, Mute and the Alt+Tab setting.");
+        return;
+    }
     if (!status.alerts_available) full(NOTICE,y,x,width,"Alert history unavailable");
     if (!entries) { full(SUMMARY,y,x,width,"No recent errors"); return; }
     event_index=min(max(0,event_index),entries-1);
@@ -558,6 +604,7 @@ static void sheet_layout(void)
             os64_draw_ctx_refresh(&sheet.ctx);
             height=sheet.ctx.surf.height;
             sheet.root.bounds.h=height;
+            place_sheet();
         }
     }
     int limit=max(0,sheet_bottom-height);
@@ -569,7 +616,7 @@ static void sheet_layout(void)
     os64_ui_mark_dirty(&sheet.ui,&sheet.root);
 }
 
-typedef struct { int width, height, top; } sheet_size_t;
+typedef struct { int width, height; } sheet_size_t;
 
 // The editor grows its rows and scrolls when the screen is shorter than the
 // layout. Stage the catalog viewport so libui prepares its candidate row runs.
@@ -581,7 +628,6 @@ static os64_font_status_t plan_sheet_font(os64_ui_t *ui,void *user,void **out)
     int height=page==ARRANGE ? max(510,scale*16) : (int)sheet.ctx.surf.height;
     size->width=min(width,(int)screen_w-8);
     size->height=min(height,(int)screen_h-scale-24);
-    size->top=scale+10;
     if (size->height<scale || size->width<scale) return OS64_FONT_LIMIT;
     os64_ui_widget_stage_bounds(&sheet.root,(os64_gui_rect_t){0,0,size->width,size->height});
     if (page==ARRANGE) {
@@ -599,7 +645,7 @@ static void apply_sheet_font(os64_ui_t *ui,void *user,void *plan)
     sheet_size_t *size=plan;
     if (os64_gui_window_set_content_size(sheet.win,size->width,size->height)==0)
         os64_draw_ctx_refresh(&sheet.ctx);
-    os64_gui_corner_place(sheet.win,OS64_GUI_CORNER_SKIP_SWITCHER,8,size->top);
+    place_sheet();
     sheet_layout();
 }
 
@@ -622,11 +668,12 @@ static void open_page(enum page target)
     int height=page==ARRANGE?max(510,scale*16):page==PANEL?max(320,scale*11):scale*4;
     width=min(width,(int)screen_w-8);
     height=min(height,(int)screen_h-scale-24);
-    int y=scale+10;
+    int x,y;
+    sheet_position(width,height,&x,&y);
     bool framed=page==ARRANGE;
     uint64_t flags=framed?0:OS64_GUI_WINDOW_NO_DECORATIONS;
     if (!new_window(&sheet,framed?"Arrange Lookout":"Lookout",width,height,
-                    (int)screen_w-width-8,y,flags)) {
+                    x,y,flags)) {
         page=requested=CLOSED;
         os64_complain("lookout: could not open panel");
         return;
@@ -644,7 +691,7 @@ static void open_page(enum page target)
     static sheet_size_t font_size;
     os64_ui_font_planner(&sheet.ui,plan_sheet_font,apply_sheet_font,discard_sheet_font,&font_size);
     os64_ui_font_follow(&sheet.ui);
-    os64_gui_corner_place(sheet.win,OS64_GUI_CORNER_SKIP_SWITCHER,8,y);
+    place_sheet();
     sheet_layout();
     if (page==CONFIRM_OFF || page==CONFIRM_REBOOT)
         os64_ui_set_focus(&sheet.ui,control(CANCEL));
@@ -694,6 +741,8 @@ static void corner_event(const os64_gui_event_t *ev)
     } else if (enter_key(ev) || (ev->type==OS64_GUI_EVENT_MOUSE_BUTTON_DOWN &&
                                  ev->mouse.button==OS64_GUI_MOUSE_LEFT)) {
         requested=page==CLOSED?PANEL:CLOSED;
+    } else if (ev->type==OS64_GUI_EVENT_WINDOW_PLACEMENT) {
+        place_sheet();
     } else if (ev->type==OS64_GUI_EVENT_WINDOW_PIN_CHANGED) {
         os64_gui_window_state_t st;
         if (os64_gui_window_get_state(corner.win,&st)==0) {
@@ -704,8 +753,10 @@ static void corner_event(const os64_gui_event_t *ev)
     } else {
         os64_ui_dispatch(&corner.ui,ev);
         if (ev->type==OS64_GUI_EVENT_APPEARANCE) critical_ink=os64_ui_alert_color();
-        if (ev->type==OS64_GUI_EVENT_APPEARANCE || ev->type==OS64_GUI_EVENT_WINDOW_RESIZE)
+        if (ev->type==OS64_GUI_EVENT_APPEARANCE || ev->type==OS64_GUI_EVENT_WINDOW_RESIZE) {
             refresh_corner();
+            place_sheet();
+        }
     }
 }
 
@@ -780,6 +831,7 @@ int main(void)
         if (requested!=page) {
             open_page(requested);
             alarm_band=status.pending && page==CLOSED; refresh_corner();
+            place_sheet();
         }
     }
     destroy(&sheet);
