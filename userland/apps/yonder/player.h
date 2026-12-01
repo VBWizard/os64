@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "dom/media.h"
+#include "live_span.h"
 #include "os64/ui.h"
 
 // The box's size, CSS pixels: Chrome's player's, which pages are laid out
@@ -45,6 +46,14 @@ struct yonder_player {
     // shows it at once, so a second press before the element's next view
     // asks from there; the next view says what the element did.
     os64_dom_media_view_t view;
+    // The span the seek bar is drawn against, for `view` (yonder_player_show
+    // makes it): the view's bar_from and bar_to for a finite duration; for a
+    // duration without end, the live span that moves at the pace of play
+    // between the page's steps (live_span.h), `live` its state. NaN, NaN
+    // with no span. A seek asked from the bar is held to the view's real
+    // span.
+    double shown_from, shown_to;
+    yonder_live_span_t live;
     yonder_player_act_t act;
     void *user;
     // A wheel it has no use for (anywhere but the volume), handed on: the

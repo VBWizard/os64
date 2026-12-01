@@ -1,0 +1,53 @@
+#ifndef YONDER_LIVE_SPAN_H
+#define YONDER_LIVE_SPAN_H
+
+// live_span.h: the span a live stream's seek bar is drawn against (MSE_DOM.md
+// § 1, the controls' row). A page moves a live stream's seekable range a
+// segment at a time, so a bar drawn straight over the real range has its
+// thumb creep along and snap back at every step. The SHOWN span moves each
+// end at the pace of play between the page's steps instead, so a page that
+// steps S seconds every S seconds of play holds the thumb still. The real
+// span (os64_dom_media_view_t's bar_from and bar_to) stays what a seek is
+// held to. Pure, so tools/test_live_span_host.sh drives it and
+// tools/test_live_span_mutants.py breaks each rule.
+//
+// THE RULES, for each end on its own:
+//   1. When the real end moves FORWARD by S (at most YONDER_LIVE_STEP_CAP),
+//      the play position then is kept with S. Shown = real + the play
+//      since, up to S.
+//   2. Play is measured by the play position, so the shown end stands still
+//      while the media is paused, and moves at the media's own rate.
+//   3. A shown end never steps back while its real end moves only forward:
+//      it is the larger of rule 1's and what it showed last (an early step,
+//      a seek back, a paused page's steps behind it).
+//   4. A real end that moves BACK starts that end over: shown = real until
+//      its next forward move. So is a first sight: shown = real.
+//   5. The shown span is never empty or inverted: a start that reaches the
+//      end is put back at the real start.
+
+#include <stdbool.h>
+
+#define YONDER_LIVE_STEP_CAP 10.0   // seconds: a larger forward move is walked this far, then waits
+
+typedef struct {
+    bool known;         // the end has been seen
+    double real;        // the real end last seen
+    double shown;       // what was shown last
+    double step;        // the last forward move, capped (0 before any)
+    double at;          // the play position when it came
+} yonder_live_end_t;
+
+typedef struct {
+    yonder_live_end_t from, to;
+} yonder_live_span_t;
+
+// Forget both ends (a finite duration, a new media, no span).
+void yonder_live_span_reset(yonder_live_span_t *l);
+
+// The real span [real_from, real_to] (non-empty, finite) at play position
+// `position` (seconds; not finite counts as no play) folded into the shown
+// span, written to *from and *to.
+void yonder_live_span_follow(yonder_live_span_t *l, double real_from, double real_to, double position, double *from,
+                             double *to);
+
+#endif

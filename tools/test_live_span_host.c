@@ -1,0 +1,165 @@
+// A live seek bar's shown span (userland/apps/yonder/live_span.c) on the
+// host, one case per rule of live_span.h. tools/test_live_span_host.sh.
+
+#include <math.h>
+#include <stdio.h>
+
+#include "../userland/apps/yonder/live_span.h"
+
+static unsigned checks, failures;
+
+static void check(int ok, const char *what)
+{
+    checks++;
+    if (!ok) {
+        failures++;
+        printf("FAIL: %s\n", what);
+    }
+}
+
+#define TRACK 600.0   // a bar's track in pixels: "to a pixel" is 1/600 of the span
+
+// A page that keeps an 8 s window and moves both ends 2 s every 2 s of
+// play, the position 4 s past the window's start: the P5's mse-live.html.
+static void p5_sequence(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    double first = NAN, worst = 0;
+    int steps_back = 0;
+    double last_from = -INFINITY, last_to = -INFINITY;
+    for (int i = 0; i <= 300; i++) {
+        double t = i * 0.1;
+        double real_to = 10.03 + 2 * floor(t / 2 + 1e-9);
+        double real_from = real_to - 8;
+        double position = t + 6.03;
+        double from, to;
+        yonder_live_span_follow(&l, real_from, real_to, position, &from, &to);
+        if (from < last_from || to < last_to)
+            steps_back++;
+        last_from = from;
+        last_to = to;
+        if (t < 2)
+            continue;           // before the first step the span is the real one (rule 4)
+        double f = (position - from) / (to - from);
+        if (isnan(first))
+            first = f;
+        if (fabs(f - first) > worst)
+            worst = fabs(f - first);
+    }
+    check(worst * TRACK < 1, "the P5's steps: the thumb holds still to a pixel across twenty-eight seconds");
+    check(steps_back == 0, "the P5's steps: neither shown end ever steps back");
+    check(fabs(first - 0.5) < 0.01, "the P5's steps: the thumb stands where play stands in the window");
+}
+
+// The window's end alone: real ends given, the position given.
+static double to_after(yonder_live_span_t *l, double real_to, double position)
+{
+    double from, to;
+    yonder_live_span_follow(l, real_to - 8, real_to, position, &from, &to);
+    return to;
+}
+
+static void late_and_early(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    (void)to_after(&l, 10, 0);
+    (void)to_after(&l, 12, 0);                     // a step of 2 at position 0
+    check(to_after(&l, 12, 1.5) == 13.5, "rule 1: the end walks with play, up to its step");
+    check(to_after(&l, 12, 3) == 14, "a late step: the end waits at its step");
+    check(to_after(&l, 14, 3) == 14, "a late step: when it comes the end moves on, never back");
+    check(to_after(&l, 14, 4) == 15, "a late step: and walks again from there");
+    // An early step: only 0.5 s of play since the last one.
+    (void)to_after(&l, 16, 5);
+    check(to_after(&l, 16, 5.5) == 16.5, "the walk after a step");
+    check(to_after(&l, 18, 5.5) == 18, "an early step of 2: the end moves forward only");
+    // An early step smaller than the play since: rule 3 holds it.
+    check(to_after(&l, 18, 7) == 19.5, "the walk again");
+    check(to_after(&l, 18.5, 7) == 19.5, "rule 3: a step smaller than the play since never pulls the end back");
+    check(to_after(&l, 18.5, 7.5) == 19.5, "rule 3: and the end holds until the new walk passes it");
+    check(to_after(&l, 18.5, 8) == 19.5, "rule 1 within rule 3: the small step's walk stops at its own size, below");
+    check(to_after(&l, 20.5, 8) == 20.5, "rule 3: the next step past it carries the end on");
+}
+
+static void paused(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    (void)to_after(&l, 10, 0);
+    (void)to_after(&l, 12, 0);
+    double held = to_after(&l, 12, 1.5);           // paused here
+    check(held == 13.5, "paused: the end where play left it");
+    check(to_after(&l, 12, 1.5) == held, "paused: it stands still");
+    check(to_after(&l, 13, 1.5) == held, "paused: a step that does not pass it leaves it");
+    check(to_after(&l, 13, 1.5) == held, "paused: and it does not walk while paused");
+    check(to_after(&l, 15, 1.5) == 15, "paused: a step past it carries it to the real end");
+    check(to_after(&l, 17, 1.5) == 17, "paused: and the next one too, no further");
+    check(to_after(&l, 17, 1.5) == 17, "paused: three steps on, it still stands at the real end");
+}
+
+static void moved_back(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    (void)to_after(&l, 10, 0);
+    (void)to_after(&l, 12, 0);
+    (void)to_after(&l, 12, 1);
+    check(to_after(&l, 9, 1) == 9, "rule 4: a real end that moves back is shown at once");
+    check(to_after(&l, 9, 3) == 9, "rule 4: and not walked before its next forward move");
+    check(to_after(&l, 11, 3) == 11 && to_after(&l, 11, 4) == 12, "rule 4: the next forward move walks again");
+}
+
+static void huge_step(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    (void)to_after(&l, 10, 0);
+    (void)to_after(&l, 40, 0);
+    check(to_after(&l, 40, 5) == 45, "the cap: a large step is walked as far as play goes");
+    check(to_after(&l, 40, 20) == 40 + YONDER_LIVE_STEP_CAP, "the cap: never further than the cap");
+}
+
+static void first_sight_and_reset(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    double from, to;
+    yonder_live_span_follow(&l, 2, 10, 5, &from, &to);
+    check(from == 2 && to == 10, "rule 4: a first sight is the real span");
+    yonder_live_span_follow(&l, 2, 10, 9, &from, &to);
+    check(from == 2 && to == 10, "rule 4: and stays it before any forward move, whatever plays");
+    yonder_live_span_follow(&l, 4, 12, 9, &from, &to);
+    yonder_live_span_follow(&l, 4, 12, 10, &from, &to);
+    check(from == 5 && to == 13, "both ends walk");
+    yonder_live_span_reset(&l);
+    yonder_live_span_follow(&l, 4, 12, 30, &from, &to);
+    check(from == 4 && to == 12, "a reset forgets every step");
+    yonder_live_span_follow(&l, 4, 12, NAN, &from, &to);
+    check(from == 4 && to == 12, "a position that is not a number is no play");
+}
+
+static void never_empty(void)
+{
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    double from, to;
+    yonder_live_span_follow(&l, 4, 12, 0, &from, &to);
+    yonder_live_span_follow(&l, 11, 12, 0, &from, &to);   // the start steps 7, the end not at all
+    yonder_live_span_follow(&l, 11, 12, 5, &from, &to);
+    check(from < to, "rule 5: a start walked to the end leaves the span non-empty");
+    check(from == 11, "rule 5: and is put back at the real start");
+}
+
+int main(void)
+{
+    p5_sequence();
+    late_and_early();
+    paused();
+    moved_back();
+    huge_step();
+    first_sight_and_reset();
+    never_empty();
+    printf("live span: %u checks, %u failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

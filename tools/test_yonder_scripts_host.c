@@ -3047,11 +3047,13 @@ static void player_cases(void) {
         yonder_player_t lp;
         yonder_player(&lp, player_asks_note, player_pass_note, NULL);
         lp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
-        lp.view.duration = INFINITY;
-        lp.view.bar_from = 100;
-        lp.view.bar_to = 160;
-        lp.view.seekable = true;
-        lp.view.position = 130;
+        os64_dom_media_view_t lv = lp.view;
+        lv.duration = INFINITY;
+        lv.bar_from = 100;
+        lv.bar_to = 160;
+        lv.seekable = true;
+        lv.position = 130;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
         yonder_player_layout(&lp, &parts);
         os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
         down.mouse.button = OS64_GUI_MOUSE_LEFT;
@@ -3089,6 +3091,59 @@ static void player_cases(void) {
         char clock[48];
         yonder_player_time(130, INFINITY, clock, sizeof(clock));
         check(os64_streq(clock, "2:10"), "player: a stream without end shows its position alone");
+        yonder_player_release(&lp);
+    }
+    {
+        /* A live bar's shown span (live_span.h) through the player: the
+         * P5's page moved an 8 s window 2 s every 2 s of play, and the
+         * thumb holds still against it; a press past the real end seeks no
+         * further than it; the stream's end gives [0, duration] at once. */
+        yonder_player_t lp;
+        yonder_player(&lp, player_asks_note, player_pass_note, NULL);
+        lp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+        yonder_player_layout(&lp, &parts);
+        double track = parts.seek.w;
+        os64_dom_media_view_t lv = lp.view;
+        lv.duration = INFINITY;
+        lv.seekable = true;
+        double first = NAN, worst = 0;
+        for (int i = 0; i <= 209; i++) {     /* to 0.9 s past a step: the shown end walked past the real */
+            double t = i * 0.1;
+            lv.bar_to = 10.03 + 2 * floor(t / 2 + 1e-9);
+            lv.bar_from = lv.bar_to - 8;
+            lv.position = t + 6.03;
+            (void)yonder_player_show(&g.ui, &lp, &lv);
+            if (t < 2)
+                continue;
+            double f = (lv.position - lp.shown_from) / (lp.shown_to - lp.shown_from);
+            if (isnan(first))
+                first = f;
+            if (fabs(f - first) > worst)
+                worst = fabs(f - first);
+        }
+        check(worst * track < 1, "player: the P5's live steps hold the thumb still to a pixel");
+        check(lp.shown_to > lp.view.bar_to, "player: a live bar's shown end walks past the real one between steps");
+        os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        down.mouse.button = OS64_GUI_MOUSE_LEFT;
+        down.mouse.x = parts.seek.x + parts.seek.w - 1; down.mouse.y = parts.seek.y + parts.seek.h / 2;
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        check(s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_SEEK && s_player_value[0] == lp.view.bar_to,
+              "player: a press past a live bar's real end seeks to the real end, no further");
+        os64_gui_event_t up = down;
+        up.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        lv.duration = 30;
+        lv.bar_from = 0;
+        lv.bar_to = 30;
+        lv.position = 26;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        check(lp.shown_from == 0 && lp.shown_to == 30, "player: the stream's end gives the bar [0, duration] at once");
+        lv.duration = INFINITY;
+        lv.bar_from = 22;
+        lv.bar_to = 30;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        check(lp.shown_from == 22 && lp.shown_to == 30, "player: a live bar after a finite one starts from the real span");
         yonder_player_release(&lp);
     }
 
