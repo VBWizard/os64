@@ -1,0 +1,7 @@
+id,task,depends_on,status,done_in,notes
+WA.1,Buffered Web Audio playback,,design-review,,Direct API fixtures and hardware acceptance in WEB_AUDIO.md
+WA.1.1,Channel-preserving decode and AudioBuffer acquisition,,todo,,Prove mono and stereo output and ownership across edits
+WA.1.2,Source scheduling and gain graph,WA.1.1,todo,,Sample-level tests for timing and independent voices
+WA.1.3,Bounded rendering and output integration,WA.1.2,todo,,Delayed sink and simultaneous HTML audio
+WA.1.4,Window bindings and context lifecycle,WA.1.3,todo,,Activation and safe completion across realm retirement
+WA.1.5,Independent fixtures and hardware acceptance,WA.1.4,todo,,Check worker creations and silence after the final scheduled sound
