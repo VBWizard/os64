@@ -1258,6 +1258,8 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
         session_free(m);
         return NULL;
     }
+    if (m->fed != NULL)
+        os64_media_fed_quota(m->fed, s_env.fed_quota_picture, s_env.fed_quota_sound);
     m->opening = true;              // until the player's first look (player_look)
     // On the list before the player starts, so a decoding thread that runs
     // at once is already one a freed loader slot rings.
@@ -1537,6 +1539,29 @@ uint64_t yonder_media_bytes(uint32_t *sessions)
     if (sessions != NULL)
         *sessions = n;
     return bytes;
+}
+
+void yonder_media_fed_totals(yonder_media_fed_totals_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    os64_lock_acquire(&s_audio.lock);
+    yonder_media_t *list = s_audio.sessions;
+    os64_lock_release(&s_audio.lock);
+    // As yonder_media_bytes: the list changes only on this thread, and a
+    // session's fed media lives while m->fed is set.
+    for (yonder_media_t *m = list; m != NULL; m = m->next) {
+        if (m->closed || m->fed == NULL)
+            continue;
+        out->sessions++;
+        os64_media_fed_buffer_counts_t bc;
+        for (uint32_t k = 0; os64_media_fed_buffer_counts(m->fed, k, &bc); k++) {
+            out->buffers++;
+            out->frame_bytes += bc.frame_bytes;
+            out->quota += bc.quota;
+            out->evictions += bc.evictions;
+            out->evicted_bytes += bc.evicted_bytes;
+        }
+    }
 }
 
 bool yonder_media_holdings(uint32_t i, char *out, size_t cap)

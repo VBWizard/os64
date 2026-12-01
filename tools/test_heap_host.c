@@ -26,7 +26,9 @@
 #include <string.h>
 #include <stdint.h>
 #include <setjmp.h>
+#include <stdbool.h>
 
+#define OS64_HEAP_SOURCE   // the heap's own doors, the `_from` ones too (os64/mem.h)
 #include "os64/heap.h"
 #include "os64/mem.h"
 
@@ -946,6 +948,111 @@ static void t_soak(void)
            (unsigned long)gReport->calls_map, (unsigned long)gReport->calls_unmap);
 }
 
+// WHO MAPS (os64/heap.h): the row booked to `caller`, or NULL.
+static const os64_heap_caller_t *row_of(uint64_t caller)
+{
+    for (uint64_t i = 0; i < gReport->callers_used; i++)
+        if (gReport->callers[i].caller == caller)
+            return &gReport->callers[i];
+    if (gReport->callers[OS64_HEAP_CALLERS - 1].caller == caller)
+        return &gReport->callers[OS64_HEAP_CALLERS - 1];
+    return NULL;
+}
+
+// Two call sites of their own, and a wrapper that hands its caller through.
+static void *__attribute__((noinline)) big_site_a(void) { return os64_malloc(200 * 1024); }
+static void *__attribute__((noinline)) big_site_b(void) { return os64_calloc(1, 300 * 1024); }
+static void *__attribute__((noinline)) wrapper(size_t n) { return os64_malloc_from(n, __builtin_return_address(0)); }
+static void *__attribute__((noinline)) wrapped_a(void) { return wrapper(150 * 1024); }
+static void *__attribute__((noinline)) wrapped_b(void) { return wrapper(160 * 1024); }
+// Past a pool's size, so the block cannot grow in place.
+static void *__attribute__((noinline)) grow_site(void *p) { return os64_realloc(p, 2 * 1024 * 1024); }
+
+static void t_callers(void)
+{
+    CHECK(gReport->extensions & OS64_HEAP_REPORT_CALLERS, "the report does not say it carries callers");
+    CHECK(row_of(OS64_HEAP_CALLER_POOLS) != NULL && row_of(OS64_HEAP_CALLER_POOLS)->taken >= 1,
+          "the heap's own pools are not booked to their row");
+    uint64_t used = gReport->callers_used;
+
+    // Each call site its own row, and each region its row's: taken, then
+    // given back, the bytes alike both ways.
+    void *a = big_site_a(), *b = big_site_b();
+    CHECK(gReport->callers_used == used + 2, "two call sites made %llu rows", (unsigned long long)(gReport->callers_used - used));
+    const os64_heap_caller_t *ra = &gReport->callers[used], *rb = &gReport->callers[used + 1];
+    CHECK(ra->caller != rb->caller && ra->caller > OS64_HEAP_CALLER_OTHERS && rb->caller > OS64_HEAP_CALLER_OTHERS,
+          "two call sites share a caller");
+    CHECK(ra->caller - (uint64_t)(uintptr_t)big_site_a < 256 && rb->caller - (uint64_t)(uintptr_t)big_site_b < 256,
+          "a row's caller is not inside the function that asked");
+    CHECK(ra->taken == 1 && ra->given == 0 && ra->bytes_taken >= 200 * 1024, "a region taken was not booked");
+    os64_free(a);
+    os64_free(b);
+    CHECK(ra->given == 1 && ra->bytes_given == ra->bytes_taken && rb->given == 1 && rb->bytes_given == rb->bytes_taken,
+          "a region given back was not booked to its own row");
+    a = big_site_a();
+    CHECK(gReport->callers_used == used + 2 && ra->taken == 2, "a caller seen before made a row again");
+    os64_free(a);
+
+    // Through a wrapper, each of its callers is named, not the wrapper.
+    used = gReport->callers_used;
+    void *w1 = wrapped_a(), *w2 = wrapped_b();
+    CHECK(gReport->callers_used == used + 2 &&
+          gReport->callers[used].caller - (uint64_t)(uintptr_t)wrapped_a < 256 &&
+          gReport->callers[used + 1].caller - (uint64_t)(uintptr_t)wrapped_b < 256,
+          "a wrapper's regions are booked to the wrapper, not to its callers");
+    os64_free(w1);
+    os64_free(w2);
+
+    // A realloc that moves to a region of its own books it to realloc's caller.
+    used = gReport->callers_used;
+    void *g = grow_site(os64_malloc(64));
+    CHECK(g != NULL && gReport->callers_used == used + 1 &&
+          gReport->callers[used].caller - (uint64_t)(uintptr_t)grow_site < 256,
+          "a realloc's new region is not booked to realloc's caller");
+    os64_free(g);
+
+    // The rows fill, never move, and the rest go to OTHERS.
+    uint64_t first = gReport->callers[2].caller, first_taken = gReport->callers[2].taken;
+    for (uint64_t i = 0; gReport->callers_used < OS64_HEAP_CALLERS - 1; i++)
+        os64_free(os64_malloc_from(130 * 1024, (const void *)(uintptr_t)(0x100000 + i * 16)));
+    CHECK(gReport->callers_used == OS64_HEAP_CALLERS - 1, "the rows did not fill");
+    for (int i = 0; i < 5; i++)
+        os64_free(os64_malloc_from(130 * 1024, (const void *)(uintptr_t)(0x900000 + i * 16)));
+    const os64_heap_caller_t *others = &gReport->callers[OS64_HEAP_CALLERS - 1];
+    CHECK(gReport->callers_used == OS64_HEAP_CALLERS - 1 && others->caller == OS64_HEAP_CALLER_OTHERS &&
+          others->taken == 5 && others->given == 5, "callers past the table are not booked to OTHERS");
+    CHECK(gReport->callers[2].caller == first && gReport->callers[2].taken == first_taken, "a row moved");
+    a = big_site_a();
+    CHECK(ra->taken == 3, "a caller with a row went to OTHERS once the table filled");
+    os64_free(a);
+    CHECK((gReport->generation & 1) == 0, "the report was left mid-transaction");
+    CHECK(os64_heap_verify() == 0, "heap does not verify after the callers' regions");
+
+    // The plain copy keeps the version-1 size a program built before the
+    // rows passes (os64/mem.h): nothing past it is written, and the copy
+    // says it carries no extension. The sized copy hands over the rows.
+    static unsigned char buf[sizeof(os64_heap_report_t) + 64];
+    memset(buf, 0xEE, sizeof(buf));
+    os64_heap_report_copy((os64_heap_report_t *)buf);
+    bool untouched = true;
+    for (size_t i = OS64_HEAP_REPORT_V1_BYTES; i < sizeof(buf); i++)
+        untouched = untouched && buf[i] == 0xEE;
+    CHECK(untouched, "the plain copy wrote past the version-1 bytes");
+    CHECK(((os64_heap_report_t *)buf)->extensions == 0, "the plain copy says it carries an extension");
+    os64_heap_report_t whole;
+    CHECK(os64_heap_report_copy_sized(&whole, sizeof(whole)) == sizeof(whole) &&
+          (whole.extensions & OS64_HEAP_REPORT_CALLERS) && whole.callers_used == gReport->callers_used,
+          "the sized copy does not carry the rows");
+    memset(buf, 0xEE, sizeof(buf));
+    CHECK(os64_heap_report_copy_sized((os64_heap_report_t *)buf, OS64_HEAP_REPORT_V1_BYTES) == OS64_HEAP_REPORT_V1_BYTES &&
+          ((os64_heap_report_t *)buf)->extensions == 0 && buf[OS64_HEAP_REPORT_V1_BYTES] == 0xEE,
+          "a short sized copy wrote past its size or kept the extension bit");
+    memset(buf, 0xEE, sizeof(buf));
+    CHECK(os64_heap_report_copy_sized((os64_heap_report_t *)buf, 0) == 0 && buf[0] == 0xEE && buf[12] == 0xEE &&
+          os64_heap_report_copy_sized((os64_heap_report_t *)buf, 8) == 8 && buf[8] == 0xEE && buf[12] == 0xEE,
+          "a copy too short to reach the extensions word wrote past its size");
+}
+
 int main(void)
 {
     printf("libos64 heap — host tests\n");
@@ -959,6 +1066,7 @@ int main(void)
     t_realloc();
     t_shrink_coalesce();
     t_big_and_giveback();
+    t_callers();
     t_aligned();
     t_soak();
     t_aligned_soak();

@@ -296,10 +296,13 @@ static void voice_asks(os64_media_player_t *p)
     bool wants = p->has_sound && !mute_drops_voice(p) && !p->sound_over && !p->quit;
     p->voice.gain = voice_gain(p, p->has_picture);
     bool runs = p->state == OS64_MEDIA_PLAYER_PLAYING || p->state == OS64_MEDIA_PLAYER_ENDED;
-    if (wants != p->voice.wants || runs != p->voice.runs || p->sync != p->voice.sync || p->quit != p->voice.remove)
+    bool starting = p->state == OS64_MEDIA_PLAYER_BUFFERING;
+    if (wants != p->voice.wants || runs != p->voice.runs || starting != p->voice.starting ||
+        p->sync != p->voice.sync || p->quit != p->voice.remove)
         p->ring_output = true;
     p->voice.wants = wants;
     p->voice.runs = runs;
+    p->voice.starting = starting;
     p->voice.sync = p->sync;
     p->voice.remove = p->quit;
 }

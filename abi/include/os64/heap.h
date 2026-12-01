@@ -1,6 +1,7 @@
 #ifndef OS64_ABI_HEAP_H
 #define OS64_ABI_HEAP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // The heap report — one struct, published once by libos64's malloc and
@@ -30,7 +31,16 @@
 // rest of /proc (PROC.md): the file is a REPORT, not a struct — fields may
 // be appended, and `version` tells the kernel which ones it may believe.
 // The struct itself IS shared memory between the two rings, so it changes
-// only with a version bump, and the kernel validates before it believes.
+// only with a version bump or an EXTENSION, and the kernel validates before
+// it believes.
+//
+// AN EXTENSION, NOT A BUMP. A kernel refuses a version it does not know,
+// and a program can be newer than its kernel (a userland-only install), so
+// a block appended after the version-1 fields is announced by a bit in
+// `extensions` instead: an older kernel reads the version-1 bytes
+// (OS64_HEAP_REPORT_V1_BYTES) and never looks at the word; a newer one reads
+// those first and the rest only when the bit is there, since a program
+// older than the bit ends at them.
 
 #define OS64_HEAP_REPORT_MAGIC    0x4845415052505421ULL   // "HEAPRPT!"
 #define OS64_HEAP_REPORT_VERSION  1
@@ -47,11 +57,34 @@
 #define OS64_HEAP_CLASSES         16
 #define OS64_HEAP_CLASS_MIN_SHIFT 4    // bucket 0 starts at 16 bytes
 
+// OS64_HEAP_REPORT_CALLERS: WHO MAPS. Every region the heap takes from the
+// kernel (a map) and gives back (an unmap) is booked to the code that asked:
+// the return address past the allocator's door, or past a wrapper that hands
+// its own caller's address through a `_from` door (os64/mem.h). A row is
+// made the first time an address takes a region and never moves or goes, so
+// two readings subtract row by row; a table that replaced its least used row
+// would make that subtraction meaningless. The last row is OTHERS (`caller`
+// OS64_HEAP_CALLER_OTHERS), every caller that came once the rest were made;
+// the heap's own pools are booked to OS64_HEAP_CALLER_POOLS. The addresses
+// are raw: /proc/<pid>/heap prints the task's libraries and their bases
+// beside them, and a record is mapped to names offline.
+#define OS64_HEAP_REPORT_CALLERS  0x1u
+#define OS64_HEAP_CALLERS         64
+#define OS64_HEAP_CALLER_POOLS    0u
+#define OS64_HEAP_CALLER_OTHERS   1u
+
+typedef struct
+{
+	uint64_t caller;
+	uint64_t taken, given;               // regions
+	uint64_t bytes_taken, bytes_given;   // their sizes as mapped
+} os64_heap_caller_t;
+
 typedef struct
 {
 	uint64_t magic;              // OS64_HEAP_REPORT_MAGIC, or the kernel says nothing
 	uint32_t version;            // OS64_HEAP_REPORT_VERSION
-	uint32_t reserved;           // zero — keeps the 64-bit fields 8-aligned
+	uint32_t extensions;         // OS64_HEAP_REPORT_* blocks after the version-1 fields
 
 	// Bumped to ODD before each mutation and back to EVEN after, so a reader
 	// that catches the struct mid-update can SAY SO instead of publishing
@@ -92,6 +125,14 @@ typedef struct
 	uint64_t calls_unmap;        // regions GIVEN BACK, ever — brk could not
 
 	uint64_t live_by_class[OS64_HEAP_CLASSES];
+
+	// OS64_HEAP_REPORT_CALLERS
+	uint64_t callers_used;
+	os64_heap_caller_t callers[OS64_HEAP_CALLERS];
 } os64_heap_report_t;
+
+// The version-1 fields, all a kernel or a program older than any extension
+// knows.
+#define OS64_HEAP_REPORT_V1_BYTES offsetof(os64_heap_report_t, callers_used)
 
 #endif // OS64_ABI_HEAP_H

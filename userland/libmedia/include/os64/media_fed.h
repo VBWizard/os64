@@ -109,6 +109,20 @@ void os64_media_fed_close(os64_media_fed_t *fed);
 // naming no codecs is refused, as other browsers refuse it.
 bool os64_media_fed_type_supported(const char *type);
 
+// The quotas, in bytes of coded frames, of each picture and sound track
+// in a buffer added from now on (0 keeps that kind's default,
+// OS64_MEDIA_QUOTA_PICTURE or _SOUND). Buffers already added keep theirs.
+// For a test of eviction and QuotaExceededError (a browser's command line,
+// never a page's).
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes);
+// A quota written as `<picture>[,<sound>]`, each a whole number of bytes
+// followed by K (KiB) or M (MiB), either case, at most 4096M: true with the bytes, or
+// false with *why (a static text naming the part that was wrong) and both
+// outputs untouched. A missing sound leaves *sound 0 (its default). A
+// count of 0, a missing suffix and anything after the last suffix are
+// malformed.
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why);
+
 // A buffer for `type` (os64_media_fed_type_supported's), or NULL: a type
 // not taken, no memory, or once the player has picked the tracks it
 // decodes (the first time every buffer held an initialization segment).
@@ -122,7 +136,7 @@ void os64_media_fed_remove_buffer(os64_media_fed_t *fed, os64_media_fed_buffer_t
 // still could not hold them (QuotaExceededError).
 bool os64_media_fed_evict(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, size_t incoming, double play);
 // The append's bytes copied into the buffer's input: false for no memory.
-// An append, like a removal, reopens an ended fed media.
+// An append, like a removal or a retype, reopens an ended fed media.
 bool os64_media_fed_take(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const uint8_t *bytes, size_t length);
 // The segment parser loop over what was taken; and the last parse's answer
 // again (poll) while it is PENDING.
@@ -130,6 +144,22 @@ void os64_media_fed_parse(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, o
 void os64_media_fed_poll(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, os64_media_fed_result_t *out);
 // The reset parser state algorithm (MSE § 3.5.2).
 void os64_media_fed_reset(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, os64_media_fed_result_t *out);
+// changeType's two halves, asked in this order so a refusal changes
+// nothing. can_retype: whether the buffer can become `type` (the MIME type
+// and its parameters): os64_media_fed_type_supported's answer, and the
+// buffer still in the fed media (a close removes every buffer). It writes
+// nothing. A change of kind is not refused here: its init segment is the
+// append error (a different number of picture or sound tracks), as
+// Chromium answers it. retype: reset parser state, with an init segment
+// now owed (a media segment before it is the append error), and an ended
+// fed media reopened. No kept frame moves. The next init may carry other
+// H.264 or AAC configurations, and the decoder drains and reopens at its
+// first frame as at any change of configuration. Nothing of `type` is
+// kept: v1 decodes one codec per kind, so there is no codec rule for it
+// to lift (DEBTS.md).
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type);
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out);
 // Coded frame removal of [start, end), seconds.
 void os64_media_fed_remove(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, double start, double end,
                            os64_media_fed_result_t *out);
@@ -148,7 +178,8 @@ uint32_t os64_media_fed_ranges(os64_media_fed_t *fed, os64_media_fed_buffer_t *b
 // each change: the player's length.
 void os64_media_fed_duration(os64_media_fed_t *fed, double seconds);
 // endOfStream() without an error: nothing more is coming, so each kind ends
-// at the end of what its track holds. The next take or removal reopens it.
+// at the end of what its track holds. The next take, removal or retype
+// reopens it.
 void os64_media_fed_end(os64_media_fed_t *fed);
 
 void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out);

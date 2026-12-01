@@ -45,6 +45,10 @@ mutants = [
     # A media segment before its init; frames left unserved.
     ('a-moof-before-any-init-is-taken', F,
      '        if (type == BOX_MOOF && !p->have_init)\n            return fail(p, OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT);', ''),
+    ('an-owed-init-is-not-held-to', F,
+     '        if (type == BOX_MOOF && p->init_owed)\n            return fail(p, OS64_MEDIA_FRAGMENT_MEDIA_BEFORE_INIT);', ''),
+    ('an-init-does-not-pay-what-is-owed', F, '    p->init_owed = false;\n', ''),
+    ('a-reset-forgets-an-owed-init', F, '    p->resets++;\n', '    p->resets++;\n    p->init_owed = false;\n'),
     ('frames-left-at-the-next-moof-are-forgotten', F,
      '        if (samples_pending(p))\n            return fail(p, OS64_MEDIA_FRAGMENT_SAMPLE_OUTSIDE_MDAT);\n        if (type == BOX_MOOF', '        if (type == BOX_MOOF'),
     ('a-frame-before-its-mdat-is-taken', F,

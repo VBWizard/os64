@@ -43,8 +43,11 @@ static void refuse(os64_webp_status_t status)
 {
     if (active->refusal == OS64_WEBP_OK) active->refusal = status;
 }
-void *webp_port_malloc(size_t n)
+/* A region the heap takes for the block is booked to the libwebp code that
+ * asked (os64/mem.h, the `_from` doors). */
+void *__attribute__((noinline)) webp_port_malloc(size_t n)
 {
+    const void *caller = __builtin_return_address(0);
     if (n > SIZE_MAX - sizeof(allocation) ||
         n + sizeof(allocation) > active->cap - active->used) {
         refuse(OS64_WEBP_LIMIT); return NULL;
@@ -52,7 +55,7 @@ void *webp_port_malloc(size_t n)
 #ifdef OS64_WEBP_BENCH
     int64_t before = os64_micros();
 #endif
-    allocation *p = os64_malloc(n + sizeof(*p));
+    allocation *p = os64_malloc_from(n + sizeof(*p), caller);
 #ifdef OS64_WEBP_BENCH
     active->profile->allocate_us += os64_micros() - before;
 #endif

@@ -55,9 +55,10 @@ enum { USER_REFUSAL_SECOND_NONE, USER_REFUSAL_SECOND_STILL_NO, USER_REFUSAL_SECO
 typedef struct {
     uint64_t at_us;             // micros_now()
     uint64_t cpu;
-    uint64_t task, thread;
-    uint64_t owner;             // the thread's own task (ownerTask): the check walks cls->task's tables,
-                                // and the two disagreeing would be a walk of the wrong address space
+    uint64_t task, thread;      // the task whose tables the check walked (the thread's own, for a
+                                // refusal before any walk), and the running thread
+    uint64_t owner;             // the thread's own task (ownerTask), read at the refusal: the two
+                                // disagreeing would be a walk of the wrong address space
     char name[USER_REFUSAL_NAME];   // the task's, cut, not terminated when full
     int64_t syscall;            // the call the thread was in (-1 none)
     uint8_t door, test, second;

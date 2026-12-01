@@ -60,7 +60,9 @@ os64_slurp_status_t os64_slurp(const char *path, size_t cap,
     // cap + 1 so the NUL always has a home, even for a file that fills the
     // cap exactly. The terminator is a courtesy to text callers and is never
     // counted in the length.
-    uint8_t *buf = (uint8_t *)os64_malloc(cap + 1);
+    // Booked to os64_slurp's caller (os64/mem.h, the `_from` doors): a
+    // whole file is often a region, and who read it is the question.
+    uint8_t *buf = (uint8_t *)os64_malloc_from(cap + 1, __builtin_return_address(0));
     if (buf == NULL) {
         os64_close(h);
         return OS64_SLURP_NO_MEMORY;

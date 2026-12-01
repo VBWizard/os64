@@ -108,14 +108,22 @@ static os64_gui_rect_t track_of(os64_gui_rect_t bar)
     return (os64_gui_rect_t){bar.x + thumb / 2, bar.y + (bar.h - th) / 2, bar.w - thumb, th};
 }
 
-double yonder_player_value_at(os64_gui_rect_t bar, int32_t x, double length)
+double yonder_player_value_at(os64_gui_rect_t bar, int32_t x, double from, double to)
 {
     os64_gui_rect_t t = track_of(bar);
-    if (t.w <= 0 || !(length > 0) || !isfinite(length))
-        return 0;
+    if (t.w <= 0 || !(to > from) || !isfinite(from) || !isfinite(to))
+        return from;
     double f = ((double)x - t.x) / t.w;
     f = f < 0 ? 0 : f > 1 ? 1 : f;
-    return f * length;
+    return from + f * (to - from);
+}
+
+// The seek bar's span (the view's bar_from and bar_to): false with none.
+static bool seek_span(const os64_dom_media_view_t *v, double *from, double *to)
+{
+    *from = v->bar_from;
+    *to = v->bar_to;
+    return v->bar_to > v->bar_from && isfinite(v->bar_from) && isfinite(v->bar_to);
 }
 
 // ── Painting ────────────────────────────────────────────────────────────
@@ -210,19 +218,22 @@ static uint32_t arrived_ink(const os64_ui_theme_t *t)
     return out;
 }
 
-// A bar: the track, what has arrived of it (from `from` to `have`), what
-// has played, and the thumb.
-static void bar_paint(os64_gui_surface_t *s, os64_gui_rect_t bar, double from, double have, double at,
-                      double length, bool live, const os64_ui_theme_t *t)
+// A bar spanning `lo` to `hi`: the track, what has arrived of it (from
+// `from` to `have`), what has played to `at`, and the thumb. The track
+// alone with no span.
+static void bar_paint(os64_gui_surface_t *s, os64_gui_rect_t bar, double lo, double hi, double from, double have,
+                      double at, bool live, const os64_ui_theme_t *t)
 {
     os64_gui_rect_t track = track_of(bar);
     if (track.w <= 0)
         return;
     os64_draw_fill_rect(s, track, t->scroll_track);
+    double length = hi - lo;
     if (!(length > 0) || !isfinite(length))
         return;
-    int32_t ahead = (int32_t)(have / length * track.w + 0.5), done = (int32_t)(at / length * track.w + 0.5);
-    int32_t start = (int32_t)(from / length * track.w + 0.5);
+    int32_t ahead = (int32_t)((have - lo) / length * track.w + 0.5);
+    int32_t done = (int32_t)((at - lo) / length * track.w + 0.5);
+    int32_t start = (int32_t)((from - lo) / length * track.w + 0.5);
     ahead = ahead < 0 ? 0 : ahead > track.w ? track.w : ahead;
     done = done < 0 ? 0 : done > track.w ? track.w : done;
     start = start < done ? done : start > track.w ? track.w : start;
@@ -299,12 +310,14 @@ static void player_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_u
         char clock[48];
         yonder_player_time(at, v->duration, clock, sizeof(clock));
         text_paint(w, &p->time_run, s, parts.time, clock, ink, paper);
-        if (!p->over_picture || (v->duration > 0 && isfinite(v->duration)))
-            bar_paint(s, parts.seek, v->arrived_from, v->arrived, at, v->duration, v->seekable, t);
+        double lo, hi;
+        bool span = seek_span(v, &lo, &hi);
+        if (!p->over_picture || span)
+            bar_paint(s, parts.seek, lo, hi, v->arrived_from, v->arrived, at, v->seekable, t);
     }
     if (parts.volume.w > 0) {
         double volume = p->drag == YONDER_PLAYER_DRAG_VOLUME ? p->drag_value : v->muted ? 0 : v->volume;
-        bar_paint(s, parts.volume, 0, 1, volume, 1, !broken, t);
+        bar_paint(s, parts.volume, 0, 1, 0, 1, volume, !broken, t);
     }
 }
 
@@ -374,13 +387,15 @@ static void drag_to(os64_ui_t *ui, yonder_player_t *p, int32_t x)
     yonder_player_parts_t parts;
     yonder_player_layout(p, &parts);
     if (p->drag == YONDER_PLAYER_DRAG_SEEK) {
-        double t = yonder_player_value_at(parts.seek, x, p->view.duration);
+        double lo, hi;
+        (void)seek_span(&p->view, &lo, &hi);
+        double t = yonder_player_value_at(parts.seek, x, lo, hi);
         if (t != p->drag_value) {
             p->drag_value = t;
             seek_to(ui, p, t);
         }
     } else if (p->drag == YONDER_PLAYER_DRAG_VOLUME) {
-        double v = yonder_player_value_at(parts.volume, x, 1);
+        double v = yonder_player_value_at(parts.volume, x, 0, 1);
         if (v != p->drag_value) {
             p->drag_value = v;
             volume_to(ui, p, v);
@@ -419,15 +434,16 @@ static bool player_key(yonder_player_t *p, os64_ui_t *ui, const os64_gui_event_t
         // Not a burst after all: this key is decoded as itself.
     } else if (p->seq == SEQ_CSI) {
         p->seq = 0;
-        double now = p->view.position, v = p->view.volume;
+        double now = p->view.position, v = p->view.volume, lo, hi;
+        bool span = seek_span(&p->view, &lo, &hi);
         switch (a) {
         case 'D':
-            if (p->view.seekable)
-                seek_to(ui, p, now > SEEK_STEP ? now - SEEK_STEP : 0);
+            if (p->view.seekable && span)
+                seek_to(ui, p, now - SEEK_STEP > lo ? now - SEEK_STEP : lo);
             return true;
         case 'C':
-            if (p->view.seekable)
-                seek_to(ui, p, now + SEEK_STEP < p->view.duration ? now + SEEK_STEP : p->view.duration);
+            if (p->view.seekable && span)
+                seek_to(ui, p, now + SEEK_STEP < hi ? now + SEEK_STEP : hi);
             return true;
         case 'A': volume_to(ui, p, v + VOLUME_STEP); return true;
         case 'B': volume_to(ui, p, v - VOLUME_STEP); return true;
@@ -559,6 +575,7 @@ void yonder_player(yonder_player_t *p, yonder_player_act_t act,
     p->view.paused = true;
     p->view.volume = 1;
     p->view.duration = NAN;
+    p->view.bar_from = p->view.bar_to = NAN;
 }
 
 void yonder_player_release(yonder_player_t *p)
@@ -580,15 +597,19 @@ static bool same_drawing(const yonder_player_t *p, const os64_dom_media_view_t *
         return false;
     if ((uint64_t)(a->position > 0 ? a->position : 0) != (uint64_t)(b->position > 0 ? b->position : 0))
         return false;
+    double lo, hi, b_lo, b_hi;
+    bool span = seek_span(a, &lo, &hi), b_span = seek_span(b, &b_lo, &b_hi);
+    if (span != b_span || (span && (lo != b_lo || hi != b_hi)))
+        return false;
+    if (!span)
+        return true;
     yonder_player_parts_t parts;
     yonder_player_layout(p, &parts);
-    double length = a_nan ? 0 : a->duration;
-    if (!(length > 0) || !isfinite(length))
-        return true;
+    double length = hi - lo;
     int32_t w = track_of(parts.seek).w;
-    return (int32_t)(a->position / length * w) == (int32_t)(b->position / length * w) &&
-           (int32_t)(a->arrived / length * w) == (int32_t)(b->arrived / length * w) &&
-           (int32_t)(a->arrived_from / length * w) == (int32_t)(b->arrived_from / length * w);
+    return (int32_t)((a->position - lo) / length * w) == (int32_t)((b->position - lo) / length * w) &&
+           (int32_t)((a->arrived - lo) / length * w) == (int32_t)((b->arrived - lo) / length * w) &&
+           (int32_t)((a->arrived_from - lo) / length * w) == (int32_t)((b->arrived_from - lo) / length * w);
 }
 
 bool yonder_player_show(os64_ui_t *ui, yonder_player_t *p, const os64_dom_media_view_t *view)

@@ -163,12 +163,6 @@ static gui_plane_t *plane_lookup(window_t *win, uint32_t name, int64_t *err)
 	return &win->planes[slot];
 }
 
-static thread_t *current_thread(void)
-{
-	core_local_storage_t *cls = get_core_local_storage();
-	return cls ? cls->currentThread : NULL;
-}
-
 // The plane the creator names, or NULL with the error. Under kGuiLock.
 static gui_plane_t *creator_plane_locked(int64_t handle, uint32_t name, window_t **win_out, int64_t *err)
 {

@@ -112,6 +112,8 @@ int os64_media_player_create(const os64_media_player_config_t *cfg, os64_media_p
    and a close of one never comes. */
 int os64_media_fed_create(os64_media_fed_t **out) { *out = NULL; return OS64_MEDIA_NO_MEMORY; }
 void os64_media_fed_close(os64_media_fed_t *fed) { (void)fed; }
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes)
+{ (void)fed; (void)picture_bytes; (void)sound_bytes; }
 void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out) { (void)fed; memset(out, 0, sizeof(*out)); }
 bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out)
 { (void)fed; (void)index; memset(out, 0, sizeof(*out)); return false; }

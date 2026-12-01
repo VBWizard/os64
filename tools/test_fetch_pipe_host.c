@@ -13,7 +13,14 @@
 //     the writer waits, and goes on once the span is given back.
 //  4  A RELEASE WITH A SPAN BORROWED: the writer lets go while the reader
 //     holds a span; the span stays good until the reader's own release.
-//  5  THE BIRTH follows a small Content-Length.
+//  5  THE BIRTH follows a small Content-Length, a byte past it at least.
+//  6  THE FIRST GROW, from the body's length: a reader that keeps up never
+//     grows the ring; one that lags, with a length, grows it once, to the
+//     rest of the body, copying no more than the 64 KiB birth, and the
+//     lend for the read that finds the end needs no grow, even when the
+//     rest was a multiple of 4 KiB; with a length the body outruns,
+//     doubling takes over past it; with none, it doubles as it always
+//     has. The counts say which bodies had a length.
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
@@ -285,6 +292,12 @@ static void birth_follows_the_length(void)
     yonder_fetch_pipe_release(p);
     yonder_fetch_pipe_release(p);
     p = yonder_fetch_pipe_new(no_ring, NULL);
+    yonder_fetch_pipe_expect(p, 8192);
+    CHECK(yonder_fetch_pipe_lend(p, &room, NULL, NULL) != NULL && room == 16384,
+          "an 8,192-byte body: past it, 16 KiB, so the read at its end has room (%zu)", room);
+    yonder_fetch_pipe_release(p);
+    yonder_fetch_pipe_release(p);
+    p = yonder_fetch_pipe_new(no_ring, NULL);
     yonder_fetch_pipe_expect(p, 20000);
     CHECK(yonder_fetch_pipe_lend(p, &room, NULL, NULL) != NULL && room == 32768, "a 20,000-byte body: 32 KiB (%zu)",
           room);
@@ -297,6 +310,74 @@ static void birth_follows_the_length(void)
     yonder_fetch_pipe_release(p);
 }
 
+// Take everything unread, checking each byte against its count.
+static uint64_t drain(yonder_fetch_pipe_t *p, uint64_t from)
+{
+    for (;;) {
+        size_t n;
+        const uint8_t *at = yonder_fetch_pipe_borrow(p, (size_t)1 << 20, &n);
+        if (at == NULL || n == 0)
+            return from;
+        size_t bad = 0;
+        for (size_t k = 0; k < n; k++)
+            bad += at[k] != byte_at(from + k);
+        CHECK(bad == 0, "drain: %zu bytes wrong from %llu", bad, (unsigned long long)from);
+        yonder_fetch_pipe_give_back(p, n);
+        from += n;
+    }
+}
+
+static yonder_fetch_pipe_counts_t lagging(int64_t length, size_t total)
+{
+    yonder_fetch_pipe_t *p = yonder_fetch_pipe_new(no_ring, NULL);
+    yonder_fetch_pipe_expect(p, length);
+    CHECK(put(p, 0, total), "lagging: the writer puts %zu bytes with nothing read", total);
+    // The lend before the read that finds the end, as stream_body makes it.
+    size_t room;
+    CHECK(yonder_fetch_pipe_lend(p, &room, NULL, NULL) != NULL && room > 0, "lagging: room for the read at the end");
+    yonder_fetch_pipe_end(p, true);
+    CHECK(drain(p, 0) == total, "lagging: every byte arrives");
+    yonder_fetch_pipe_counts_t c;
+    yonder_fetch_pipe_counts(p, &c);
+    yonder_fetch_pipe_release(p);
+    yonder_fetch_pipe_release(p);
+    return c;
+}
+
+static void first_grow(void)
+{
+    // A reader that keeps up: half the ring at a time, all of it read.
+    yonder_fetch_pipe_t *p = yonder_fetch_pipe_new(no_ring, NULL);
+    yonder_fetch_pipe_expect(p, 4 << 20);
+    uint64_t at = 0, read = 0;
+    while (at < (4u << 20)) {
+        CHECK(put(p, at, 32768), "keeps up: put");
+        at += 32768;
+        read = drain(p, read);
+    }
+    yonder_fetch_pipe_counts_t c;
+    yonder_fetch_pipe_counts(p, &c);
+    CHECK(read == at && c.grows == 0 && c.allocations == 1 && c.copied == 0 && c.length,
+          "keeps up: 4 MiB through the 64 KiB birth, %u grows, %llu copied", c.grows, (unsigned long long)c.copied);
+    yonder_fetch_pipe_release(p);
+    yonder_fetch_pipe_release(p);
+
+    c = lagging(1000000, 1000000);
+    CHECK(c.grows == 1 && c.copied <= 65536 && c.allocations == 2 && c.length,
+          "lags with a length: %u grows (one), %llu copied (at most the birth)", c.grows, (unsigned long long)c.copied);
+    c = lagging(100 * 1024, 100 * 1024);
+    CHECK(c.grows == 1 && c.copied == 65536,
+          "lags with a length a multiple of 4 KiB: still one grow, the read at the end needing none (%u grows, %llu "
+          "copied)", c.grows, (unsigned long long)c.copied);
+    c = lagging(100 * 1024, 300 * 1024);
+    CHECK(c.grows == 3 && c.copied == 65536 + 106496 + 212992,
+          "lags past a length the body outran: the jump to it, then doubling (%u grows, %llu copied)", c.grows,
+          (unsigned long long)c.copied);
+    c = lagging(-1, 300 * 1024);
+    CHECK(c.grows == 3 && c.copied == 65536 + 131072 + 262144 && !c.length,
+          "lags with no length: doubling as before (%u grows, %llu copied)", c.grows, (unsigned long long)c.copied);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -304,6 +385,7 @@ int main(void)
     second_grow_waits();
     release_with_a_span();
     birth_follows_the_length();
+    first_grow();
     two_threads();
     CHECK(live == 0, "nothing leaked (%ld blocks live)", live);
     printf("%s fetch pipe: %u checks, %u failed\n", s_failed ? "FAIL" : "PASS", s_checks, s_failed);

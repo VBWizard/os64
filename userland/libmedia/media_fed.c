@@ -96,6 +96,7 @@ struct os64_media_fed {
     uint64_t changes;           // moves when a buffer goes
     bool ended;
     double duration;
+    uint64_t quota_picture, quota_sound;    // os64_media_fed_quota's, for buffers added after it
     block_t *free_queue;
     block_t *spares;            // released slabs kept for the next mdat (SLABS ARE RECYCLED)
     uint32_t spare_count;
@@ -358,6 +359,8 @@ int os64_media_fed_create(os64_media_fed_t **out)
     fed->block_memory = (memory_t){ fed, false };
     fed->holders = 1;
     fed->duration = __builtin_nan("");
+    fed->quota_picture = OS64_MEDIA_QUOTA_PICTURE;
+    fed->quota_sound = OS64_MEDIA_QUOTA_SOUND;
     *out = fed;
     return 0;
 }
@@ -451,6 +454,61 @@ bool os64_media_fed_type_supported(const char *type)
     return any && os64_media_type_supported(type) == OS64_MEDIA_TYPE_PROBABLY;
 }
 
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes)
+{
+    if (fed == 0)
+        return;
+    media_fed_lock(fed);
+    fed->quota_picture = picture_bytes ? picture_bytes : OS64_MEDIA_QUOTA_PICTURE;
+    fed->quota_sound = sound_bytes ? sound_bytes : OS64_MEDIA_QUOTA_SOUND;
+    media_fed_unlock(fed);
+}
+
+// One `<count>K` or `<count>M` at *p, moving *p past it: 0 when it is not
+// one, which is also what a count of 0 comes to.
+static uint64_t quota_term(const char **p)
+{
+    const char *s = *p;
+    uint64_t n = 0;
+    int digits = 0;
+    while (*s >= '0' && *s <= '9' && digits < 7) {     // 4096M is 4194304K: seven digits at most
+        n = n * 10 + (uint64_t)(*s++ - '0');
+        digits++;
+    }
+    if (digits == 0 || (*s >= '0' && *s <= '9'))
+        return 0;
+    uint64_t unit = *s == 'K' || *s == 'k' ? 1024u : *s == 'M' || *s == 'm' ? 1024u * 1024u : 0;
+    if (unit == 0 || n * unit > 4096ull * 1024 * 1024)
+        return 0;
+    *p = s + 1;
+    return n * unit;
+}
+
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why)
+{
+    const char *bad = 0;
+    const char *p = text != 0 ? text : "";
+    uint64_t pic = quota_term(&p), snd = 0;
+    if (pic == 0)
+        bad = "the picture's size is not a count of 1 to 4096M with a K or M after it";
+    else if (*p == ',') {
+        p++;
+        snd = quota_term(&p);
+        if (snd == 0)
+            bad = "the sound's size is not a count of 1 to 4096M with a K or M after it";
+    }
+    if (bad == 0 && *p != '\0')
+        bad = "text after the last size";
+    if (bad != 0) {
+        if (why)
+            *why = bad;
+        return false;
+    }
+    *picture = pic;
+    *sound = snd;
+    return true;
+}
+
 os64_media_fed_buffer_t *os64_media_fed_add(os64_media_fed_t *fed, const char *type)
 {
     if (fed == 0 || !os64_media_fed_type_supported(type))
@@ -467,6 +525,8 @@ os64_media_fed_buffer_t *os64_media_fed_add(os64_media_fed_t *fed, const char *t
         os64_media_fragment_init(&b->parser, &pm, &sink);
         os64_media_track_memory_t tm = { fed_alloc, fed_release, &fed->block_memory };
         os64_media_buffer_init(&b->track, &tm);
+        b->track.quota_picture = fed->quota_picture;
+        b->track.quota_sound = fed->quota_sound;
         b->init_duration = __builtin_nan("");
         os64_media_fed_buffer_t **tail = &fed->buffers;
         while (*tail)
@@ -622,6 +682,43 @@ void os64_media_fed_reset(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, o
     os64_media_fragment_reset(&buf->parser);
     os64_media_buffer_reset_parser(&buf->track);
     result(buf, out);
+    media_fed_unlock(fed);
+}
+
+// Under the lock: whether the buffer is still one of the fed media's.
+static bool listed(const os64_media_fed_t *fed, const os64_media_fed_buffer_t *buf)
+{
+    for (const os64_media_fed_buffer_t *b = fed->buffers; b; b = b->next)
+        if (b == buf)
+            return true;
+    return false;
+}
+
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type)
+{
+    if (fed == 0 || buf == 0 || !os64_media_fed_type_supported(type))
+        return false;
+    media_fed_lock(fed);
+    bool can = listed(fed, buf);        // a close removes every buffer
+    media_fed_unlock(fed);
+    return can;
+}
+
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out)
+{
+    (void)type;
+    if (fed == 0 || buf == 0 || out == 0)
+        return;
+    media_fed_lock(fed);
+    begin(buf, out);
+    buf->input_length = 0;
+    os64_media_fragment_reset(&buf->parser);
+    os64_media_fragment_owe_init(&buf->parser);
+    os64_media_buffer_reset_parser(&buf->track);
+    fed->ended = false;
+    result(buf, out);
+    ring(fed);          // the end is gone, which readiness is judged by
     media_fed_unlock(fed);
 }
 
@@ -796,6 +893,11 @@ bool media_fed_ended(const os64_media_fed_t *fed)
 double media_fed_duration(const os64_media_fed_t *fed)
 {
     return fed->duration;
+}
+
+os64_media_buffer_t *media_fed_buffer_tracks(os64_media_fed_buffer_t *buf)
+{
+    return &buf->track;
 }
 
 void media_fed_count_resync(os64_media_fed_t *fed)

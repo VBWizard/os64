@@ -333,6 +333,21 @@ mutants = [
     ('fs-record-never-freed', 'fullscreen', 'fullscreen', '    d_free(dom, dom->fullscreen);\n    dom->fullscreen = NULL;', '    dom->fullscreen = NULL;'),
     # Media Source Extensions (mse.c, and its share of media.c and blob_url.c):
     # each breaks one row of MSE_DOM.md's tables.
+    ('mse-count-table-unbounded', 'mse', 'mse', '    if (c->type_count == OS64_DOM_MSE_TYPES_MAX) {\n        c->types_others++;\n        return;\n    }', '    if (c->type_count == OS64_DOM_MSE_TYPES_MAX + 1) {\n        c->types_others++;\n        return;\n    }'),
+    ('mse-count-others-lost', 'mse', 'mse', '        c->types_others++;\n        return;', '        return;'),
+    ('mse-count-type-cut-short', 'mse', 'mse', "    for (; type[n] != '\\0' && n < sizeof(kept) - 1; n++)", "    for (; type[n] != '\\0' && n < sizeof(kept) - 9; n++)"),
+    ('mse-count-unprintable-kept', 'mse', 'mse', "        kept[n] = type[n] >= 0x20 && type[n] < 0x7f ? type[n] : '?';", '        kept[n] = type[n];'),
+    ('mse-count-repeat-is-new', 'mse', 'mse', '            c->types[i].asked++;\n            return;', '            c->types[i].asked++;'),
+    ('mse-count-answer-lost', 'mse', 'mse', '    t->yes = yes;', '    t->yes = yes && false;'),
+    ('mse-count-yes-unsummed', 'mse', 'mse', '        dom->mse->counts.type_yes += yes;', '        dom->mse->counts.type_yes += 0;'),
+    ('mse-count-full-as-memory', 'mse', 'mse', '        dom->mse->counts.quota_full++;', '        dom->mse->counts.quota_memory++;'),
+    ('mse-count-abort-before-checks', 'mse', 'mse', '    if (b->removing) return d_error(ctx, "InvalidStateError", "A removal is running");\n    dom->mse->counts.aborts++;', '    dom->mse->counts.aborts++;\n    if (b->removing) return d_error(ctx, "InvalidStateError", "A removal is running");'),
+    ('mse-count-add-refusal-unseen', 'mse', 'mse', '    else if (!type_playable(dom, type)) {\n        c->buffers_refused++;', '    else if (!type_playable(dom, type)) {'),
+    ('mse-count-end-kind-lost', 'mse', 'mse', '        dom->mse->counts.ends[error == END_NETWORK ? OS64_DOM_MSE_END_NETWORK\n                              : error == END_DECODE ? OS64_DOM_MSE_END_DECODE : OS64_DOM_MSE_END_NONE]++;', '        dom->mse->counts.ends[OS64_DOM_MSE_END_NETWORK]++;'),
+    ('mse-count-attach-unseen', 'mse', 'mse', '    dom->mse->counts.attached++;\n', ''),
+    ('mse-live-bar-absent', 'mse', 'media', '    } else if (isinf(m->duration) && fed && fed_seekable_count != 0 && fed_seekable.end > fed_seekable.start) {', '    } else if (false) {'),
+    ('mse-bar-span-ignored', 'mse', 'media', '    out->seekable = f.seekable && m->ready >= R_METADATA && out->bar_to > out->bar_from;', '    out->seekable = f.seekable && m->ready >= R_METADATA && isfinite(m->duration) && m->duration > 0;'),
+    ('mse-bar-not-the-window', 'mse', 'media', '        out->bar_to = fed_seekable.end;', '        out->bar_to = m->duration;'),
     ('mse-type-codecs-required', 'mse', 'mse', '    if (codecs == NULL) return false;', '    if (codecs == NULL) return true;'),
     ('mse-type-level-unbounded', 'mse', 'mse', 'return level > 0 && level <= 0x33 ? 1 : 0;', 'return level > 0 ? 1 : 0;'),
     ('mse-type-any-profile', 'mse', 'mse', '        if (profile != 0x42 && profile != 0x4D && profile != 0x64) return 0;', '        (void)profile;'),
@@ -405,6 +420,15 @@ mutants = [
     ('mse-ranges-never-ended', 'mse', 'mse', 'b->handle, s->ready == MS_ENDED, out, cap, &top);', 'b->handle, false, out, cap, &top);'),
     ('mse-offset-assignment-unsaid', 'mse', 'mse', '        push_settings(dom, b, OS64_DOM_FED_GROUP_AT_OFFSET);', '        push_settings(dom, b, OS64_DOM_FED_GROUP_KEEP);'),
     ('mse-parent-before-conversion', 'mse', 'mse', '        double v;\n        if (JS_ToFloat64(ctx, &v, value) < 0) return JS_EXCEPTION;\n        if (!isfinite(v)) return JS_ThrowTypeError(ctx, "The offset is not finite");\n        if ((s = parent_of(dom, b)) == NULL) return removed_error(ctx);', '        double v;\n        s = parent_of(dom, b);\n        if (JS_ToFloat64(ctx, &v, value) < 0) return JS_EXCEPTION;\n        if (!isfinite(v)) return JS_ThrowTypeError(ctx, "The offset is not finite");\n        if (s == NULL) return removed_error(ctx);'),
+    ('mse-change-type-empty-allowed', 'mse', 'mse', "    if (type[0] == '\\0') result = JS_ThrowTypeError(ctx, \"The type is empty\");\n    else if (s == NULL) result = removed_error(ctx);", "    if (false) result = JS_ThrowTypeError(ctx, \"The type is empty\");\n    else if (s == NULL) result = removed_error(ctx);"),
+    ('mse-change-type-removed-unseen', 'mse', 'mse', '    else if (s == NULL) result = removed_error(ctx);', '    else if (s == NULL) result = d_error(ctx, "NotSupportedError", "removed");'),
+    ('mse-change-type-while-updating', 'mse', 'mse', '    else if (b->updating) result = d_error(ctx, "InvalidStateError", "The SourceBuffer is updating");\n    else if (host(dom)->can_retype', '    else if (false) result = d_error(ctx, "InvalidStateError", "The SourceBuffer is updating");\n    else if (host(dom)->can_retype'),
+    ('mse-change-type-table-skipped', 'mse', 'mse', '             !type_playable(dom, type))\n        result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");', '             false)\n        result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");'),
+    ('mse-change-type-host-no-ignored', 'mse', 'mse', '        if (!host(dom)->can_retype(host(dom)->opaque, s->session, b->handle, type)) {', '        if (false && !host(dom)->can_retype(host(dom)->opaque, s->session, b->handle, type)) {'),
+    ('mse-change-type-refusal-reopens', 'mse', 'mse', '            d_provider_leave(dom);\n            result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");', '            reopen(dom, s);\n            d_provider_leave(dom);\n            result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");'),
+    ('mse-change-type-no-reopen', 'mse', 'mse', '            reopen(dom, s);\n            os64_dom_fed_result_t r', '            os64_dom_fed_result_t r'),
+    ('mse-change-type-result-lost', 'mse', 'mse', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);\n            take_result(b, &r);', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);'),
+    ('mse-change-type-no-retype', 'mse', 'mse', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);\n', ''),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read

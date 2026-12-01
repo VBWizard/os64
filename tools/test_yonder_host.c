@@ -1651,6 +1651,16 @@ static void scale_reference_cases(void)
         }
     }
     expect("scale: the column and row worked once equal every pixel asking, to the bit", same && cases > 0, first);
+    // A kept part exposes the sampled pixel before it is laid over a background.
+    uint32_t pixels[4] = {0x00112233, 0x00112233, 0x00112233, 0x00112233}, sample = 1;
+    draw2d_surface_t source = {pixels, 2, 2, 8, sizeof(pixels), DRAW2D_ARGB8_STRAIGHT};
+    os64_gui_rect_t center = {1, 1, 1, 1};
+    expect("scale: uniform transparent colour gives transparent black in the kept part",
+           yonder_scale_part(&sample, 1, center, 3, 3, &source) && sample == 0, "");
+    pixels[0] = 0xff000000; pixels[1] = 0xff0101ff;
+    pixels[2] = 0xff000100; pixels[3] = 0xff000000;
+    expect("scale: opaque taps round once after mixing both rows",
+           yonder_scale_part(&sample, 1, center, 3, 3, &source) && sample == 0xff000140, "");
 }
 
 // KEPT CANVAS PICTURES (canvas_keep.h): a canvas drawn through the keep
