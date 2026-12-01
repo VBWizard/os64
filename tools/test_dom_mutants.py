@@ -333,6 +333,9 @@ mutants = [
     ('fs-record-never-freed', 'fullscreen', 'fullscreen', '    d_free(dom, dom->fullscreen);\n    dom->fullscreen = NULL;', '    dom->fullscreen = NULL;'),
     # Media Source Extensions (mse.c, and its share of media.c and blob_url.c):
     # each breaks one row of MSE_DOM.md's tables.
+    ('mse-live-bar-absent', 'mse', 'media', '    } else if (isinf(m->duration) && fed && fed_seekable_count != 0 && fed_seekable.end > fed_seekable.start) {', '    } else if (false) {'),
+    ('mse-bar-span-ignored', 'mse', 'media', '    out->seekable = f.seekable && m->ready >= R_METADATA && out->bar_to > out->bar_from;', '    out->seekable = f.seekable && m->ready >= R_METADATA && isfinite(m->duration) && m->duration > 0;'),
+    ('mse-bar-not-the-window', 'mse', 'media', '        out->bar_to = fed_seekable.end;', '        out->bar_to = m->duration;'),
     ('mse-type-codecs-required', 'mse', 'mse', '    if (codecs == NULL) return false;', '    if (codecs == NULL) return true;'),
     ('mse-type-level-unbounded', 'mse', 'mse', 'return level > 0 && level <= 0x33 ? 1 : 0;', 'return level > 0 ? 1 : 0;'),
     ('mse-type-any-profile', 'mse', 'mse', '        if (profile != 0x42 && profile != 0x4D && profile != 0x64) return 0;', '        (void)profile;'),

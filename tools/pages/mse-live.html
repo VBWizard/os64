@@ -4,9 +4,11 @@
 <!--
   Media Source Extensions (MSE_DOM.md; MS.5.1): a live source, as a live
   stream's player makes one. The duration is +Infinity; the 480p clip is
-  fed three times over with a rising timestampOffset (30 s of stream), a
-  window of 8 s kept by removing what falls behind it, and
-  setLiveSeekableRange moved with the window. Needs yonder's `mse = on`.
+  fed three times over with a rising timestampOffset (30 s of stream), each
+  fragment appended once the position is within 4 s of it (a live stream
+  arrives at its own pace), a window of 8 s kept by removing what falls
+  behind it, and setLiveSeekableRange moved with the window. Needs
+  yonder's `mse = on`.
 
   What to look for: the strip shows the position alone and a seek bar over
   the window (as Chromium's controls do for a live stream), the thumb moving
@@ -31,9 +33,12 @@
 <script src="mse-common.js"></script>
 <script>
   const v = document.getElementById('v');
-  MSE.watch(v, 75);
+  MSE.watch(v, 100);
   MSE.quality(v);
-  const WINDOW = 8, LOOPS = 3, near = (a, b) => Math.abs(a - b) < 0.05;
+  // AHEAD: how far past the position a fragment may be appended, as a live
+  // stream arrives at its own pace, so the window's start stays behind the
+  // position.
+  const WINDOW = 8, AHEAD = 4, LOOPS = 3, near = (a, b) => Math.abs(a - b) < 0.05;
   const held = [];
   function check(ok, what) {
     MSE.note((ok ? 'held: ' : 'BROKE: ') + what + '  (seekable ' + MSE.ranges(v.seekable) + ', buffered ' +
@@ -45,6 +50,14 @@
     return new Promise(resolve => {
       v.addEventListener('seeked', () => resolve(v.currentTime), {once: true});
       v.currentTime = t;
+    });
+  }
+  // Until the position is past `t`.
+  function reached(t) {
+    return new Promise(resolve => {
+      if (v.currentTime >= t) return resolve();
+      const tick = () => { if (v.currentTime >= t) { v.removeEventListener('timeupdate', tick); resolve(); } };
+      v.addEventListener('timeupdate', tick);
     });
   }
   // The window kept: what is behind its start removed, the live range moved
@@ -66,6 +79,7 @@
     for (let k = 0; k < LOOPS; k++) {
       sb.timestampOffset = k * span;
       for (let i = 0; i < video.index.fragments.length; i++) {
+        await reached(k * span + video.index.fragments[i][2] - AHEAD);
         await MSE.append(sb, MSE.fragment(video, i));
         window = await slide(ms, sb);
       }
@@ -75,7 +89,11 @@
               'seekable is the live range with what is buffered, one range');
         const before = await seekTo(0);
         check(near(before, v.seekable.start(0)), 'a seek before the window lands at its start (' + before.toFixed(2) + ')');
-        const past = await seekTo(1e6);
+        // Past the window: the target is its end, read at once (the seek's
+        // new position); `seeked` waits for the frames there, which the
+        // next loop's appends bring, as a live player's would.
+        v.currentTime = 1e6;
+        const past = v.currentTime;
         check(near(past, v.seekable.end(0)), 'a seek past the window lands at its end (' + past.toFixed(2) + ')');
       }
     }

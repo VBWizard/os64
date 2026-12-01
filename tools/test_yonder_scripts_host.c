@@ -3077,6 +3077,15 @@ static void player_cases(void) {
         s_player_asked = 0;
         player_key_now(&lp, 0x1b, 0x4d); player_key_now(&lp, '[', 0); player_key_now(&lp, 'C', 0);
         check(s_player_asked == 0, "player: a live stream with no window seeks nowhere");
+        /* The window sliding with the position still is a new drawing. */
+        os64_dom_media_view_t was = lp.view, slid;
+        was.bar_from = 100; was.bar_to = 160; was.seekable = true; was.position = 130;
+        (void)yonder_player_show(&g.ui, &lp, &was);
+        slid = was;
+        slid.bar_from = 110; slid.bar_to = 170;
+        g.ui.any_dirty = false;
+        check(yonder_player_show(&g.ui, &lp, &slid) && g.ui.any_dirty,
+              "player: a live window that slides is painted again, the position unchanged");
         char clock[48];
         yonder_player_time(130, INFINITY, clock, sizeof(clock));
         check(os64_streq(clock, "2:10"), "player: a stream without end shows its position alone");
