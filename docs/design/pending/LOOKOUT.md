@@ -33,7 +33,15 @@ Use per-device link information from `/sys/net/<card>` for Ethernet. A live link
 
 ## Arrange Lookout
 
-Open **Arrange Lookout…** from the panel. Use the same preview-first idea as Appearance Workshop. Show the corner at its actual desktop size and Interface font, with its open panel directly below. Alongside it, list the available modules. The tower anchors the left edge. The default order beside it is Ethernet, Wi-Fi, Audio, Clock.
+Open **Arrange Lookout…** from the panel. Use the same preview-first idea as Appearance Workshop. Show the corner at its actual desktop size and Interface font, with its open panel directly below. Alongside it, list the available modules. The tower anchors the left side as the first module. The default strip reads **Tower | Ethernet · Wi-Fi · Audio | Clock**. Here the vertical strokes are separators and the dots indicate ordinary spacing.
+
+![Arrange Lookout with Audio newly added after Wi-Fi. A blue outline marks its full-height slot. Two thin separators group the tower, the status icons and the clock.](lookout/arrange-study.png)
+
+*Audio is selected in the unsaved preview. Move it, add a divider beside it, or save the arrangement.*
+
+The compact strip has one row. Each component occupies the full inner height, with a width measured for its content. Center each glyph or label vertically and use the whole slot for selection and pointer input. A larger Interface font grows the row as a unit. Multiple rows are a future design question.
+
+**Add separator** inserts a narrow, full-height layout item at the chosen boundary, including either end. Draw its vertical line slightly inset at top and bottom. Separators can be repeated, moved and removed individually using the same drag and keyboard controls as modules. Their positions belong to the saved layout and survive moving or removing a neighboring module. In the live corner they only provide spacing and a visual division.
 
 On a fresh configuration, use that default. Once someone has saved a layout, newly registered modules appear in **Available** until chosen. For example, select Wi-Fi in the corner preview, choose **Add Audio**, and the speaker appears immediately after Wi-Fi with the clock still at the end. With no selection, insert before the clock if present, or after the last compact module. Show that position in the preview immediately. A headset connecting or disconnecting updates Audio in its chosen position.
 
@@ -41,7 +49,7 @@ Drag a module to move it, or use the labeled move buttons with the keyboard. Cho
 
 Switch between **Quiet** and **Critical alert** to see whether the badge fits beside the chosen modules. Both use the applet's own drawing and sizing with sample data. Sample volume, acknowledgement and power controls act only on that preview. Real alerts continue through the live corner while editing. **Save layout** writes the personal configuration and applies it on success. **Cancel** discards the draft. A failed save keeps the draft open and the live layout intact.
 
-Check the design by starting from a saved corner with Wi-Fi and Clock, making Audio available, inserting it between those two modules and moving it to panel-only. Verify the preview at a large Interface font, cancel once, then save and reopen. The saved order and placements should survive restart, and the real output volume and alert state should be identical throughout the preview exercise.
+Check the design by starting from a saved corner with Wi-Fi and Clock, making Audio available, inserting it between those two modules and moving it to panel-only. Verify the preview at a large Interface font, cancel once, then save and reopen. Add two separators, move one with the keyboard, and remove a neighboring module. Both separators should retain their place among the surviving items. The saved order and placements should survive restart, and the real output volume and alert state should be identical throughout the preview exercise.
 
 ## Sound controls and reminders
 
