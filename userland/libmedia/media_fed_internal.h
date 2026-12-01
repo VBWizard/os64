@@ -19,7 +19,7 @@
 // let go at its finish; the fed media is freed by whichever of the two
 // holders lets go last. The bell, NULL for none, is rung whenever what a
 // cursor could read changes (a parse that added frames or an init, a
-// removal, the end, a buffer removed, the close).
+// removal, the end, a retype, a buffer removed, the close).
 void media_fed_hold(os64_media_fed_t *fed, os64_bell_t *bell);
 void media_fed_release(os64_media_fed_t *fed);
 
@@ -49,6 +49,9 @@ bool media_fed_ended(const os64_media_fed_t *fed);
 uint32_t media_fed_buffered(os64_media_fed_t *fed, int64_t from, os64_media_time_range_t *out, uint32_t cap);
 // Under the lock: the duration (NaN unknown, INFINITY none).
 double media_fed_duration(const os64_media_fed_t *fed);
+// Under the lock: a buffer's track buffer, for the host test to read the
+// coded frame processing state reset parser state leaves.
+os64_media_buffer_t *media_fed_buffer_tracks(os64_media_fed_buffer_t *buf);
 // Under the lock: the counts the decoding side keeps.
 void media_fed_count_resync(os64_media_fed_t *fed);
 void media_fed_count_sound(os64_media_fed_t *fed, uint64_t silence_frames, uint64_t cut_frames);
