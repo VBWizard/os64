@@ -6,9 +6,9 @@
 // buffers' blocks come back through `release`, which may be called under
 // the lock (a cut, an eviction, a slab's last hold dropped by a decoder);
 // it only threads the block onto the FREE QUEUE through the block's own
-// header, so it allocates nothing, and media_fed_unlock frees the queue
-// after letting go. A slab is the big free: hundreds of kilobytes, an
-// unmap under the heap's lock.
+// header (or keeps a slab as a spare: SLABS ARE RECYCLED), so it allocates
+// nothing, and media_fed_unlock frees the queue after letting go. A slab is
+// the big free: hundreds of kilobytes, an unmap under the heap's lock.
 //
 // EVERY BLOCK HAS 64 ZEROED BYTES AFTER IT (MEDIA_FED_PADDING): FFmpeg's
 // decoders read up to that far past a packet's data. A frame at the end of
@@ -28,13 +28,40 @@
 
 #define PIECE (64u * 1024u)     // a parse holds the lock for this much input at a time
 
-// The header before every block the memory functions give: its size, and
-// the free queue's link once it is released.
+// The header before every block the memory functions give: the size asked,
+// the capacity it was made with (a recycled slab's may be more), the free
+// queue's or the spares' link once it is released, and a spare's passes.
 typedef struct block {
     struct block *next;
-    uint64_t size;
+    uint64_t size, capacity;
+    uint64_t passes;            // a spare's: slab asks since it was kept that it could not serve
 } block_t;
-_Static_assert(sizeof(block_t) == 16, "a block's payload stays 16-aligned");
+_Static_assert(sizeof(block_t) % 16 == 0, "a block's payload stays 16-aligned");
+
+// SLABS ARE RECYCLED. A playing stream with its quota met frees a slab at
+// every eviction and asks for one at the next mdat, and on os64 a block this
+// size is a region of its own: a map and an unmap each. So a released slab
+// of at least SPARE_MIN (the heap's region threshold) is kept as a SPARE,
+// SPARES of them at most, and an ask takes the smallest spare that holds it
+// and is no bigger than the class of half again the ask. An ask no spare
+// fits makes its block a quarter octave class big (at most 19% over, and a
+// page's multiple), so that the next mdat, a little larger or smaller, fits
+// it when it comes back.
+// A SPARE NOBODY CAN USE GOES, so a quality drop pins no big slab: an ask of
+// that size lets go of every spare bigger than its bound, and a release
+// keeps none bigger than the latest such ask's; and since a stream whose
+// segments fall under SPARE_MIN makes no such ask at all, every slab ask of
+// any size (a smaller segment, the sound's beside it, the parser's own)
+// counts a pass against each spare it cannot use, and a spare passed over
+// SPARE_PASSES times is let go. (A spare that fits but was not the one
+// taken is not passed over.) Spares are kept only while the page holds the
+// fed media; its close lets them go.
+#ifndef MEDIA_FED_SPARE_MIN             // a host test's, to recycle its small fixture's slabs
+#define MEDIA_FED_SPARE_MIN (128u * 1024u)
+#endif
+#define SPARE_MIN MEDIA_FED_SPARE_MIN
+#define SPARES 2
+#define SPARE_PASSES 4
 
 typedef struct {
     os64_media_fed_t *fed;
@@ -47,6 +74,7 @@ struct os64_media_fed_buffer {
     os64_media_buffer_t track;
     uint8_t *input;             // taken, not yet parsed: grown by doubling, kept while open
     size_t input_length, input_capacity;
+    uint64_t evictions, evicted_bytes;  // os64_media_fed_buffer_counts_t's
     os64_media_fed_result_t last;
     // What the parse in hand saw, from the parser's sink.
     uint32_t inits;
@@ -68,41 +96,152 @@ struct os64_media_fed {
     uint64_t changes;           // moves when a buffer goes
     bool ended;
     double duration;
+    uint64_t quota_picture, quota_sound;    // os64_media_fed_quota's, for buffers added after it
     block_t *free_queue;
+    block_t *spares;            // released slabs kept for the next mdat (SLABS ARE RECYCLED)
+    uint32_t spare_count;
+    size_t last_slab_ask;       // the latest recyclable ask: a released slab past its bound is not kept
     os64_bell_t *bell;
     os64_media_fed_counts_t counts;
 };
 
 // ---------------------------------------------------------------- memory
 
+// A recycled slab's capacity for `bytes`: the next quarter octave class
+// (half a power of two times 2^(k/4), in thousandths), a page's multiple.
+static size_t slab_capacity(size_t bytes)
+{
+    static const uint32_t step[4] = {1190, 1415, 1682, 2000};
+    if (bytes > SIZE_MAX / 4)
+        return bytes;
+    size_t half = 1;
+    while (half * 2 < bytes)
+        half *= 2;
+    size_t c = 2 * half;
+    for (int i = 0; i < 4; i++) {
+        size_t s = half / 1000 * step[i] + half % 1000 * step[i] / 1000;
+        if (s >= bytes) {
+            c = s;
+            break;
+        }
+    }
+    return (c + 4095) & ~(size_t)4095;
+}
+
+// Under the lock: a spare onto the free queue (freed at the unlock).
+static void spare_drop(os64_media_fed_t *fed, block_t **link)
+{
+    block_t *b = *link;
+    *link = b->next;
+    fed->spare_count--;
+    fed->counts.spare_bytes -= b->capacity + MEDIA_FED_PADDING;
+    b->next = fed->free_queue;
+    fed->free_queue = b;
+}
+
+// The most a spare may hold for an ask of `bytes`: the class of half again
+// the ask, so a block made for an ask of its own class always fits it.
+static size_t spare_bound(size_t bytes)
+{
+    return bytes > SIZE_MAX / 2 ? bytes : slab_capacity(bytes + bytes / 2);
+}
+
+// Under the lock, at every slab ask of `bytes` (recyclable or not): the
+// spares bigger than a recyclable ask's bound go, and each spare the ask
+// cannot use is passed over once, and goes at its SPARE_PASSES'th.
+static void spares_age(os64_media_fed_t *fed, size_t bytes, bool recyclable)
+{
+    size_t bound = recyclable ? spare_bound(bytes) : 0;
+    for (block_t **l = &fed->spares; *l;) {
+        block_t *b = *l;
+        bool usable = recyclable && b->capacity >= bytes && b->capacity <= bound;
+        if (recyclable && b->capacity > bound) {
+            spare_drop(fed, l);
+            continue;
+        }
+        if (!usable && ++b->passes >= SPARE_PASSES) {
+            spare_drop(fed, l);
+            continue;
+        }
+        l = &b->next;
+    }
+}
+
+// Under the lock: the smallest spare that holds `bytes` within its bound,
+// taken off the list; NULL when none fits.
+static block_t *spare_take(os64_media_fed_t *fed, size_t bytes)
+{
+    size_t bound = spare_bound(bytes);
+    block_t **best = 0;
+    for (block_t **l = &fed->spares; *l; l = &(*l)->next)
+        if ((*l)->capacity >= bytes && (*l)->capacity <= bound && (best == 0 || (*l)->capacity < (*best)->capacity))
+            best = l;
+    if (best == 0)
+        return 0;
+    block_t *b = *best;
+    *best = b->next;
+    fed->spare_count--;
+    fed->counts.spare_bytes -= b->capacity + MEDIA_FED_PADDING;
+    fed->counts.slabs_reused++;
+    return b;
+}
+
+// Under the lock (every caller holds it).
 static void *fed_alloc(void *context, size_t bytes)
 {
     memory_t *m = context;
     if (bytes > SIZE_MAX - sizeof(block_t) - MEDIA_FED_PADDING)
         return 0;
-    block_t *b = os64_malloc(sizeof(block_t) + bytes + MEDIA_FED_PADDING);
-    if (b == 0)
-        return 0;
+    bool spared = m->slabs && bytes >= SPARE_MIN;
+    if (spared)
+        m->fed->last_slab_ask = bytes;
+    block_t *b = spared ? spare_take(m->fed, bytes) : 0;
+    if (m->slabs)
+        spares_age(m->fed, bytes, spared);
+    if (b == 0) {
+        size_t capacity = spared ? slab_capacity(bytes) : bytes;
+        b = os64_malloc(sizeof(block_t) + capacity + MEDIA_FED_PADDING);
+        if (b == 0)
+            return 0;
+        b->capacity = capacity;
+        if (spared)
+            m->fed->counts.slabs_made++;
+    }
     b->next = 0;
     b->size = bytes;
     uint8_t *payload = (uint8_t *)(b + 1);
     os64_memset(payload + bytes, 0, MEDIA_FED_PADDING);
     if (m->slabs)
-        m->fed->counts.slab_bytes += bytes + MEDIA_FED_PADDING;
+        m->fed->counts.slab_bytes += b->capacity + MEDIA_FED_PADDING;
+    else
+        m->fed->counts.block_bytes += b->capacity + MEDIA_FED_PADDING;
     return payload;
 }
 
-// Under the lock (every caller holds it): onto the free queue.
+// Under the lock (every caller holds it): kept as a spare, or onto the free
+// queue.
 static void fed_release(void *context, void *block)
 {
     memory_t *m = context;
     if (block == 0)
         return;
     block_t *b = (block_t *)block - 1;
+    os64_media_fed_t *fed = m->fed;
     if (m->slabs)
-        m->fed->counts.slab_bytes -= b->size + MEDIA_FED_PADDING;
-    b->next = m->fed->free_queue;
-    m->fed->free_queue = b;
+        fed->counts.slab_bytes -= b->capacity + MEDIA_FED_PADDING;
+    else
+        fed->counts.block_bytes -= b->capacity + MEDIA_FED_PADDING;
+    if (m->slabs && b->capacity >= SPARE_MIN && !fed->closed && fed->spare_count < SPARES &&
+        b->capacity <= spare_bound(fed->last_slab_ask)) {
+        b->passes = 0;
+        b->next = fed->spares;
+        fed->spares = b;
+        fed->spare_count++;
+        fed->counts.spare_bytes += b->capacity + MEDIA_FED_PADDING;
+        return;
+    }
+    b->next = fed->free_queue;
+    fed->free_queue = b;
 }
 
 void media_fed_lock(os64_media_fed_t *fed)
@@ -220,6 +359,8 @@ int os64_media_fed_create(os64_media_fed_t **out)
     fed->block_memory = (memory_t){ fed, false };
     fed->holders = 1;
     fed->duration = __builtin_nan("");
+    fed->quota_picture = OS64_MEDIA_QUOTA_PICTURE;
+    fed->quota_sound = OS64_MEDIA_QUOTA_SOUND;
     *out = fed;
     return 0;
 }
@@ -250,6 +391,8 @@ void os64_media_fed_close(os64_media_fed_t *fed)
         return;
     media_fed_lock(fed);
     fed->closed = true;
+    while (fed->spares)
+        spare_drop(fed, &fed->spares);
     while (fed->buffers) {
         os64_media_fed_buffer_t *b = fed->buffers;
         fed->buffers = b->next;
@@ -311,6 +454,61 @@ bool os64_media_fed_type_supported(const char *type)
     return any && os64_media_type_supported(type) == OS64_MEDIA_TYPE_PROBABLY;
 }
 
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes)
+{
+    if (fed == 0)
+        return;
+    media_fed_lock(fed);
+    fed->quota_picture = picture_bytes ? picture_bytes : OS64_MEDIA_QUOTA_PICTURE;
+    fed->quota_sound = sound_bytes ? sound_bytes : OS64_MEDIA_QUOTA_SOUND;
+    media_fed_unlock(fed);
+}
+
+// One `<count>K` or `<count>M` at *p, moving *p past it: 0 when it is not
+// one, which is also what a count of 0 comes to.
+static uint64_t quota_term(const char **p)
+{
+    const char *s = *p;
+    uint64_t n = 0;
+    int digits = 0;
+    while (*s >= '0' && *s <= '9' && digits < 7) {     // 4096M is 4194304K: seven digits at most
+        n = n * 10 + (uint64_t)(*s++ - '0');
+        digits++;
+    }
+    if (digits == 0 || (*s >= '0' && *s <= '9'))
+        return 0;
+    uint64_t unit = *s == 'K' || *s == 'k' ? 1024u : *s == 'M' || *s == 'm' ? 1024u * 1024u : 0;
+    if (unit == 0 || n * unit > 4096ull * 1024 * 1024)
+        return 0;
+    *p = s + 1;
+    return n * unit;
+}
+
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why)
+{
+    const char *bad = 0;
+    const char *p = text != 0 ? text : "";
+    uint64_t pic = quota_term(&p), snd = 0;
+    if (pic == 0)
+        bad = "the picture's size is not a count of 1 to 4096M with a K or M after it";
+    else if (*p == ',') {
+        p++;
+        snd = quota_term(&p);
+        if (snd == 0)
+            bad = "the sound's size is not a count of 1 to 4096M with a K or M after it";
+    }
+    if (bad == 0 && *p != '\0')
+        bad = "text after the last size";
+    if (bad != 0) {
+        if (why)
+            *why = bad;
+        return false;
+    }
+    *picture = pic;
+    *sound = snd;
+    return true;
+}
+
 os64_media_fed_buffer_t *os64_media_fed_add(os64_media_fed_t *fed, const char *type)
 {
     if (fed == 0 || !os64_media_fed_type_supported(type))
@@ -327,6 +525,8 @@ os64_media_fed_buffer_t *os64_media_fed_add(os64_media_fed_t *fed, const char *t
         os64_media_fragment_init(&b->parser, &pm, &sink);
         os64_media_track_memory_t tm = { fed_alloc, fed_release, &fed->block_memory };
         os64_media_buffer_init(&b->track, &tm);
+        b->track.quota_picture = fed->quota_picture;
+        b->track.quota_sound = fed->quota_sound;
         b->init_duration = __builtin_nan("");
         os64_media_fed_buffer_t **tail = &fed->buffers;
         while (*tail)
@@ -352,13 +552,28 @@ void os64_media_fed_remove_buffer(os64_media_fed_t *fed, os64_media_fed_buffer_t
     media_fed_unlock(fed);
 }
 
+// Under the lock: the coded frames' bytes the buffer keeps, which its quotas count.
+static uint64_t buffer_frame_bytes(const os64_media_fed_buffer_t *b)
+{
+    uint64_t bytes = 0;
+    for (uint32_t k = 0; k < b->track.track_count; k++)
+        bytes += b->track.track[k].bytes;
+    return bytes;
+}
+
 bool os64_media_fed_evict(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, size_t incoming, double play)
 {
     if (fed == 0 || buf == 0)
         return false;
     media_fed_lock(fed);
+    uint64_t before = buffer_frame_bytes(buf);
     bool fits = os64_media_buffer_make_room(&buf->track, incoming, ns_of(play, OS64_MEDIA_NO_TIME)) ==
                 OS64_MEDIA_TRACK_OK;
+    uint64_t after = buffer_frame_bytes(buf);
+    if (after < before) {
+        buf->evictions++;
+        buf->evicted_bytes += before - after;
+    }
     ring(fed);          // an eviction may take what a cursor was in
     media_fed_unlock(fed);
     return fits;
@@ -470,6 +685,43 @@ void os64_media_fed_reset(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, o
     media_fed_unlock(fed);
 }
 
+// Under the lock: whether the buffer is still one of the fed media's.
+static bool listed(const os64_media_fed_t *fed, const os64_media_fed_buffer_t *buf)
+{
+    for (const os64_media_fed_buffer_t *b = fed->buffers; b; b = b->next)
+        if (b == buf)
+            return true;
+    return false;
+}
+
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type)
+{
+    if (fed == 0 || buf == 0 || !os64_media_fed_type_supported(type))
+        return false;
+    media_fed_lock(fed);
+    bool can = listed(fed, buf);        // a close removes every buffer
+    media_fed_unlock(fed);
+    return can;
+}
+
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out)
+{
+    (void)type;
+    if (fed == 0 || buf == 0 || out == 0)
+        return;
+    media_fed_lock(fed);
+    begin(buf, out);
+    buf->input_length = 0;
+    os64_media_fragment_reset(&buf->parser);
+    os64_media_fragment_owe_init(&buf->parser);
+    os64_media_buffer_reset_parser(&buf->track);
+    fed->ended = false;
+    result(buf, out);
+    ring(fed);          // the end is gone, which readiness is judged by
+    media_fed_unlock(fed);
+}
+
 void os64_media_fed_remove(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, double start, double end,
                            os64_media_fed_result_t *out)
 {
@@ -557,9 +809,46 @@ void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out)
     *out = fed->counts;
     out->frame_bytes = 0;
     for (os64_media_fed_buffer_t *b = fed->buffers; b; b = b->next)
-        for (uint32_t k = 0; k < b->track.track_count; k++)
-            out->frame_bytes += b->track.track[k].bytes;
+        out->frame_bytes += buffer_frame_bytes(b);
     media_fed_unlock(fed);
+}
+
+bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out)
+{
+    if (out == 0)
+        return false;
+    *out = (os64_media_fed_buffer_counts_t){ .start = __builtin_nan(""), .end = __builtin_nan("") };
+    if (fed == 0)
+        return false;
+    os64_media_time_range_t ns[OS64_MEDIA_FED_COUNTED_RANGES];
+    media_fed_lock(fed);
+    os64_media_fed_buffer_t *b = fed->buffers;
+    for (uint32_t i = 0; b && i < index; i++)
+        b = b->next;
+    uint32_t n = 0;
+    if (b) {
+        out->audio = b->audio;
+        out->video = b->video;
+        out->frame_bytes = buffer_frame_bytes(b);
+        for (uint32_t k = 0; k < b->track.track_count; k++)
+            out->quota += b->track.track[k].quota;
+        out->evictions = b->evictions;
+        out->evicted_bytes = b->evicted_bytes;
+        out->input_bytes = b->input_capacity;
+        n = os64_media_buffer_buffered(&b->track, ns, OS64_MEDIA_FED_COUNTED_RANGES, fed->ended);
+    }
+    media_fed_unlock(fed);
+    if (!b)
+        return false;
+    out->ranges = n;
+    uint32_t kept = n < OS64_MEDIA_FED_COUNTED_RANGES ? n : OS64_MEDIA_FED_COUNTED_RANGES;
+    for (uint32_t i = 0; i < kept; i++)
+        out->seconds += os64_media_ns_to_seconds(ns[i].end - ns[i].start);
+    if (kept > 0) {
+        out->start = os64_media_ns_to_seconds(ns[0].start);
+        out->end = os64_media_ns_to_seconds(ns[kept - 1].end);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- the decoding side
@@ -604,6 +893,11 @@ bool media_fed_ended(const os64_media_fed_t *fed)
 double media_fed_duration(const os64_media_fed_t *fed)
 {
     return fed->duration;
+}
+
+os64_media_buffer_t *media_fed_buffer_tracks(os64_media_fed_buffer_t *buf)
+{
+    return &buf->track;
 }
 
 void media_fed_count_resync(os64_media_fed_t *fed)

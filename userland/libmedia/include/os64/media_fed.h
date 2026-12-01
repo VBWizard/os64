@@ -82,8 +82,14 @@ typedef struct { double start, end; } os64_media_fed_range_t;
 
 // What the fed media holds and has done, for a player's report and tests.
 typedef struct {
-    uint64_t slab_bytes;        // media segment storage held (slabs, their padding included)
+    uint64_t slab_bytes;        // the segment parser's storage: its slabs (their padding included), its
+                                // sample list and the box it holds
+    uint64_t spare_bytes;       // released slabs kept for the next media segment's
+    uint64_t slabs_made;        // slabs of a recyclable size made afresh (each a region on os64)
+    uint64_t slabs_reused;      // and taken from the spares instead
     uint64_t frame_bytes;       // the coded frames' own bytes, which the quotas count
+    uint64_t block_bytes;       // the rest of its storage: the buffers, their frame and range lists,
+                                // the initialization segments' configurations and the append inputs
     uint64_t resyncs;           // a cursor's place lost (its frames removed or evicted)
     uint64_t silence_frames;    // output frames of silence put into gaps in the sound
     uint64_t cut_frames;        // output frames cut where sound overlapped
@@ -103,6 +109,20 @@ void os64_media_fed_close(os64_media_fed_t *fed);
 // naming no codecs is refused, as other browsers refuse it.
 bool os64_media_fed_type_supported(const char *type);
 
+// The quotas, in bytes of coded frames, of each picture and sound track
+// in a buffer added from now on (0 keeps that kind's default,
+// OS64_MEDIA_QUOTA_PICTURE or _SOUND). Buffers already added keep theirs.
+// For a test of eviction and QuotaExceededError (a browser's command line,
+// never a page's).
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes);
+// A quota written as `<picture>[,<sound>]`, each a whole number of bytes
+// followed by K (KiB) or M (MiB), either case, at most 4096M: true with the bytes, or
+// false with *why (a static text naming the part that was wrong) and both
+// outputs untouched. A missing sound leaves *sound 0 (its default). A
+// count of 0, a missing suffix and anything after the last suffix are
+// malformed.
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why);
+
 // A buffer for `type` (os64_media_fed_type_supported's), or NULL: a type
 // not taken, no memory, or once the player has picked the tracks it
 // decodes (the first time every buffer held an initialization segment).
@@ -116,7 +136,7 @@ void os64_media_fed_remove_buffer(os64_media_fed_t *fed, os64_media_fed_buffer_t
 // still could not hold them (QuotaExceededError).
 bool os64_media_fed_evict(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, size_t incoming, double play);
 // The append's bytes copied into the buffer's input: false for no memory.
-// An append, like a removal, reopens an ended fed media.
+// An append, like a removal or a retype, reopens an ended fed media.
 bool os64_media_fed_take(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const uint8_t *bytes, size_t length);
 // The segment parser loop over what was taken; and the last parse's answer
 // again (poll) while it is PENDING.
@@ -124,6 +144,22 @@ void os64_media_fed_parse(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, o
 void os64_media_fed_poll(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, os64_media_fed_result_t *out);
 // The reset parser state algorithm (MSE § 3.5.2).
 void os64_media_fed_reset(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, os64_media_fed_result_t *out);
+// changeType's two halves, asked in this order so a refusal changes
+// nothing. can_retype: whether the buffer can become `type` (the MIME type
+// and its parameters): os64_media_fed_type_supported's answer, and the
+// buffer still in the fed media (a close removes every buffer). It writes
+// nothing. A change of kind is not refused here: its init segment is the
+// append error (a different number of picture or sound tracks), as
+// Chromium answers it. retype: reset parser state, with an init segment
+// now owed (a media segment before it is the append error), and an ended
+// fed media reopened. No kept frame moves. The next init may carry other
+// H.264 or AAC configurations, and the decoder drains and reopens at its
+// first frame as at any change of configuration. Nothing of `type` is
+// kept: v1 decodes one codec per kind, so there is no codec rule for it
+// to lift (DEBTS.md).
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type);
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out);
 // Coded frame removal of [start, end), seconds.
 void os64_media_fed_remove(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, double start, double end,
                            os64_media_fed_result_t *out);
@@ -142,10 +178,32 @@ uint32_t os64_media_fed_ranges(os64_media_fed_t *fed, os64_media_fed_buffer_t *b
 // each change: the player's length.
 void os64_media_fed_duration(os64_media_fed_t *fed, double seconds);
 // endOfStream() without an error: nothing more is coming, so each kind ends
-// at the end of what its track holds. The next take or removal reopens it.
+// at the end of what its track holds. The next take, removal or retype
+// reopens it.
 void os64_media_fed_end(os64_media_fed_t *fed);
 
 void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out);
+
+#define OS64_MEDIA_FED_COUNTED_RANGES 64
+
+// One buffer's holdings and evictions, for a player's report.
+typedef struct {
+    bool audio, video;          // the tracks its first initialization segment holds
+    uint32_t ranges;            // buffered ranges, as `buffered` joins them
+    // Of the first OS64_MEDIA_FED_COUNTED_RANGES of them (more is a page
+    // appending tiny pieces out of order): the first's start and the last
+    // read's end (seconds; NaN with none), and their lengths summed.
+    double start, end;
+    double seconds;
+    uint64_t frame_bytes;       // the coded frames kept, as the quotas count them
+    uint64_t quota;             // the buffer's tracks' quotas summed
+    uint64_t evictions;         // evictions before an append that removed frames
+    uint64_t evicted_bytes;     // the frames' bytes those removed
+    uint64_t input_bytes;       // the append input's storage, kept while the buffer is open
+} os64_media_fed_buffer_counts_t;
+
+// The `index`th buffer's (in the order added): false when there is none.
+bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out);
 
 #pragma GCC visibility pop
 #endif

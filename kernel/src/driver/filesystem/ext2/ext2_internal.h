@@ -5,7 +5,7 @@
 // ext2.c (the read paths and mount, verified 2026-07-18 against a filesystem
 // os64 never touched) and ext2_write.c (the write paths, born 2026-08-04 —
 // the day os64 wrote its first ext2 byte). Nothing outside this directory
-// includes this header; the public face stays ext2_vfs.h (the op tables) and
+// in the kernel includes this header; the public face stays ext2_vfs.h and
 // vfs.h (ext2_initialize_filesystem). It lives beside the .c files rather
 // than in include/ for exactly that reason.
 
@@ -251,7 +251,7 @@ uint32_t ext2_openref_count(ext2_fs_t *e, uint32_t ino);
 // lets a running program be replaced on disk. The list lives ON DISK in the
 // superblock's s_last_orphan; see the essay above ext2_orphan_add for why
 // that matters more than the convenience of an in-memory one.
-// Last close just happened: if `ino` is a pending orphan, free it now.
+// Caller holds write_lock from the last refcount drop through this call.
 void ext2_orphan_reap_if_pending(vfs_filesystem_t *fs, ext2_fs_t *e, uint32_t ino);
 // Mount time: reclaim whatever the previous mount died still holding open.
 // Announces on the glass when it finds anything — a silent recovery would

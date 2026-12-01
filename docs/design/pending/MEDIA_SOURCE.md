@@ -322,6 +322,13 @@ of the one that followed it.
 **The quota** is per track, in bytes of frames kept: 150 MB for a picture
 and 12 MB for a sound, Chromium's defaults, set in one place. An append's
 bytes are shared between a muxed SourceBuffer's tracks by their quotas.
+A buffer before its first init, whose kind is not yet known, is held to the
+larger of the two. A test may make them small (MS.5.3): yonder's
+`--mse-quota=<picture>[,<sound>]`, each a count with `K` or `M` after it
+(`--mse-quota=16K,8K`), sets every fed media's quotas through
+`os64_media_fed_quota`, and says so on its output. It is a command-line
+flag and nothing else, so no machine keeps a small quota by accident and
+nothing a page can cause sets one.
 
 **Eviction** frees whole units:
 1. **First behind the play position:** the front of the earliest range,
@@ -362,6 +369,17 @@ plane, the voice).
   configuration, at that frame, unless the configuration is byte-equal to
   the open one; the picture thread already takes a picture of any size. Opens and closes stay under
   libmedia's one FFmpeg lock, on the decoding thread, as today.
+- **changeType** (MS.5.2) is two calls, asked in order so a refusal
+  changes nothing (Chromium's order). `os64_media_fed_can_retype` answers
+  `type_supported` for the new type, and a change of kind is answered
+  like any supported type, as Chromium's `CanChangeType` answers it: its
+  init segment is then the append error (TRACK_COUNT_CHANGED).
+  `os64_media_fed_retype` is reset parser state with an init segment
+  owed (a media segment before it is MEDIA_BEFORE_INIT), and an ended
+  fed media reopened. The new codecs need nothing more, because v1 takes
+  one codec per kind: a later init of another H.264 profile reopens the
+  decoder at its first frame as above, and MSE's rule that a later init's
+  codecs match the buffer's has nothing here to lift (DEBTS).
 - **Starvation.** The play position leaving the buffered range holds the
   clock (the sound stops cleanly, the picture holds) and the element says
   `waiting`; frames arriving there start it again. A decoding thread that

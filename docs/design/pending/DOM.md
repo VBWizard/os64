@@ -2269,7 +2269,7 @@ and reported its layouts. D7c did the rest (§ D7c, as built).
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| Arrow keys and other VT100 bursts as key events | libui owns the burst decoder; a key event per byte would lie | a page that steers with arrow keys |
+| PS/2 arrows and other navigation keys sent as VT100 bursts | Yonder delivers dedicated HID arrows on press and release. The PS/2 extended-arrow path supplies the press burst but omits the release. | keyboard navigation on PS/2 or pages binding additional navigation keys |
 | `history.go(n)` past one step, and a script's refresh chain cap | one step covers back and forward; a chain of script navigations is not counted as a declared refresh's is | a page that walks history, or a page that navigates itself in a loop |
 | A link or form a page still arriving asks to follow or send | it has no model until it arrives | a page that clicks itself before it has loaded |
 | Inline script source captured once, at prepare | HTML's rule; a script whose text is changed after it is connected runs what it had then | none expected |

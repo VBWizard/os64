@@ -11,8 +11,11 @@
 #define CANVAS_PAGE_BYTES ((size_t)128 * 1024 * 1024)
 typedef union { max_align_t alignment; size_t bytes; } CanvasAllocation;
 static JSClassID canvas_slot, gradient_slot;
-os64_geometry_status_t d_canvas_allocate(void *opaque, size_t size, void **out)
+/* Booked to the canvas or geometry code that asked (os64/mem.h, the `_from`
+ * doors): a surface or a path's points. */
+os64_geometry_status_t __attribute__((noinline)) d_canvas_allocate(void *opaque, size_t size, void **out)
 {
+    const void *caller = __builtin_return_address(0);
     os64_dom_t *dom = opaque;
     *out = NULL;
     if (size > SIZE_MAX - sizeof(CanvasAllocation)) return OS64_GEOMETRY_LIMIT;
@@ -20,7 +23,7 @@ os64_geometry_status_t d_canvas_allocate(void *opaque, size_t size, void **out)
     if (total > CANVAS_PAGE_BYTES - dom->canvas_bytes ||
         (dom->cluster && total > dom->cluster->limits.canvas_bytes - dom->cluster->canvas_bytes))
         return OS64_GEOMETRY_LIMIT;
-    CanvasAllocation *p = os64_malloc(total);
+    CanvasAllocation *p = os64_malloc_from(total, caller);
     if (!p) return OS64_GEOMETRY_NO_MEMORY;
     p->bytes = total;
     dom->canvas_bytes += total;

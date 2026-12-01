@@ -1157,17 +1157,12 @@ static bool proc_copy_task_bytes(task_t *task, uintptr_t task_va,
 //
 // A program with no libos64 heap (a raw fixture, a foreign binary) says so
 // plainly rather than pretending to have an empty heap.
-static void proc_gen_heap(synth_text_t *t, task_t *task)
+// The task's report, its first `want` bytes: false when it could not be
+// read at all, and `*stable` whether two copies bracketed one even
+// generation.
+static bool proc_heap_read(task_t *task, os64_heap_report_t *r, os64_heap_report_t *check, size_t want,
+                           bool *stable)
 {
-	os64_heap_report_t r;
-
-	if (task->heapReportVirt == 0)
-	{
-		synth_text_addf(t, "heap\tnone\n");
-		synth_text_addf(t, "why\tthis task never registered one (no libos64 malloc)\n");
-		return;
-	}
-
 	// SEQLOCK READ (PR #26, Codex's catch): the copy is byte-sequential and
 	// `generation` sits at offset 16, long before the counters — so a single
 	// pass can capture an EVEN generation and then counters a writer is
@@ -1176,18 +1171,65 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 	// both generations match and are even — equality across the second copy's
 	// generation read brackets the first copy's entire window. A heap busy
 	// enough to defeat four attempts is reported torn, never guessed at.
-	os64_heap_report_t check;
-	bool stable = false;
-	for (int attempt = 0; attempt < 4 && !stable; attempt++)
+	*stable = false;
+	for (int attempt = 0; attempt < 4 && !*stable; attempt++)
 	{
-		if (!proc_copy_task_bytes(task, task->heapReportVirt, &r, sizeof(r)) ||
-		    !proc_copy_task_bytes(task, task->heapReportVirt, &check, sizeof(check)))
-		{
-			synth_text_addf(t, "heap\tunreadable\n");
-			synth_text_addf(t, "report_at\t%p\n", (void *)task->heapReportVirt);
-			return;
-		}
-		stable = ((r.generation & 1) == 0) && (check.generation == r.generation);
+		if (!proc_copy_task_bytes(task, task->heapReportVirt, r, want) ||
+		    !proc_copy_task_bytes(task, task->heapReportVirt, check, want))
+			return false;
+		*stable = ((r->generation & 1) == 0) && (check->generation == r->generation);
+	}
+	return true;
+}
+
+// The libraries the task has mapped, the program among them, each with the
+// address its first page runs at and its file's identity: what a `caller`
+// line's address is read against offline, against the build that identity
+// names. Walked from the task's own list of loaded objects, not its
+// mappings, so a heap of many regions cannot push them out of view; the list
+// is made at the task's creation and let go at its burial, and is read here
+// on the terms the rest of this file reads a task.
+static void proc_heap_libraries(synth_text_t *t, task_t *task)
+{
+	if (task->shared_objects == NULL)
+		return;
+	for (dlist_node_t *node = task->shared_objects->head; node != NULL; node = node->next)
+	{
+		const shared_object_t *so = (const shared_object_t *)node->data;
+		if (so == NULL)
+			continue;
+		char path[TASK_MAX_PATH_LEN * 4];
+		synth_text_escape(so->path, path, sizeof(path));
+		synth_text_addf(t, "lib\t0x%lx ident %lu %s\n", (uint64_t)shared_object_page_va(so, 0), so->ident, path);
+	}
+}
+
+static void proc_gen_heap(synth_text_t *t, task_t *task)
+{
+	os64_heap_report_t r, check;
+
+	if (task->heapReportVirt == 0)
+	{
+		synth_text_addf(t, "heap\tnone\n");
+		synth_text_addf(t, "why\tthis task never registered one (no libos64 malloc)\n");
+		return;
+	}
+
+	// The version-1 bytes first, which every program has (os64/heap.h, AN
+	// EXTENSION, NOT A BUMP), then the whole report when the program says it
+	// carries more: reading past a version-1 program's report would read
+	// whatever its memory holds next, or fail on a page it never mapped.
+	memset(&r, 0, sizeof(r));
+	bool stable = false;
+	bool read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_V1_BYTES, &stable);
+	if (read && r.magic == OS64_HEAP_REPORT_MAGIC && r.version == OS64_HEAP_REPORT_VERSION &&
+	    (r.extensions & OS64_HEAP_REPORT_CALLERS))
+		read = proc_heap_read(task, &r, &check, sizeof(r), &stable);
+	if (!read)
+	{
+		synth_text_addf(t, "heap\tunreadable\n");
+		synth_text_addf(t, "report_at\t%p\n", (void *)task->heapReportVirt);
+		return;
 	}
 
 	if (r.magic != OS64_HEAP_REPORT_MAGIC || r.version != OS64_HEAP_REPORT_VERSION)
@@ -1265,6 +1307,30 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 		                (uint64_t)1 << (i + OS64_HEAP_CLASS_MIN_SHIFT),
 		                r.live_by_class[i]);
 	}
+
+	// WHO MAPS (os64/heap.h): one line a row, raw addresses, then the
+	// libraries to read them against. `callers_used` is the program's
+	// number, so it is held to the table before it indexes anything.
+	if (!(r.extensions & OS64_HEAP_REPORT_CALLERS))
+		return;
+	uint64_t used = r.callers_used < OS64_HEAP_CALLERS ? r.callers_used : OS64_HEAP_CALLERS;
+	for (uint64_t i = 0; i < OS64_HEAP_CALLERS; i++)
+	{
+		const os64_heap_caller_t *c = &r.callers[i];
+		bool others = i == OS64_HEAP_CALLERS - 1 && c->caller == OS64_HEAP_CALLER_OTHERS;
+		if ((i >= used && !others) || c->taken == 0)
+			continue;
+		char who[24];
+		if (others)
+			snprintf(who, sizeof(who), "others");
+		else if (c->caller == OS64_HEAP_CALLER_POOLS)
+			snprintf(who, sizeof(who), "pools");
+		else
+			snprintf(who, sizeof(who), "0x%lx", c->caller);
+		synth_text_addf(t, "caller\t%s taken %lu given %lu bytes_taken %lu bytes_given %lu\n", who, c->taken,
+		                c->given, c->bytes_taken, c->bytes_given);
+	}
+	proc_heap_libraries(t, task);
 }
 
 static void proc_gen_thread_status(synth_text_t *t, task_t *task, thread_t *th)

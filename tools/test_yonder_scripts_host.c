@@ -62,8 +62,8 @@ void yonder_media_close(yonder_media_t *m) { (void)m; }
 /* A fed session opens only with `fake_fed_on` (yonder_media_open above),
  * else a page's MediaSource fails to attach. os64/media_fed.h's calls, which
  * yonder's fed provider links against: with the fake on, a buffer is made
- * and has no room for anything (evict false); otherwise they refuse. The
- * host's type answer is yes for MP4. */
+ * and has no room for anything (evict false); otherwise they refuse, and a
+ * retype is never allowed. The host's type answer is yes for MP4. */
 os64_media_fed_t *yonder_media_fed(yonder_media_t *m)
 {
     return m == (yonder_media_t *)&fake_fed_session ? (os64_media_fed_t *)&fake_fed_media : NULL;
@@ -98,6 +98,13 @@ uint32_t os64_media_fed_ranges(os64_media_fed_t *fed, os64_media_fed_buffer_t *b
 { (void)fed; (void)buf; (void)ended; (void)out; (void)cap; if (highest_end) *highest_end = NAN; return 0; }
 void os64_media_fed_duration(os64_media_fed_t *fed, double seconds) { (void)fed; (void)seconds; }
 void os64_media_fed_end(os64_media_fed_t *fed) { (void)fed; }
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why)
+{ (void)text; (void)picture; (void)sound; if (why) *why = "not in this host"; return false; }
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type)
+{ (void)fed; (void)buf; (void)type; return false; }
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out)
+{ (void)fed; (void)buf; (void)type; fed_refused(out); }
 void yonder_media_play(yonder_media_t *m) { (void)m; }
 void yonder_media_pause(yonder_media_t *m) { (void)m; }
 void yonder_media_seek(yonder_media_t *m, double seconds, uint64_t generation) { (void)m; (void)seconds; (void)generation; }
@@ -128,6 +135,10 @@ bool yonder_media_player_facts(yonder_media_t *m, os64_media_player_facts_t *out
 bool yonder_media_plane_ask(yonder_media_t *m, int64_t win) { (void)m; (void)win; fake_plane.asks++; return true; }
 void yonder_media_plane_want(yonder_media_t *m, bool want) { (void)m; fake_plane.want = want; }
 int64_t yonder_media_plane_gap_take(yonder_media_t *m) { (void)m; int64_t g = fake_plane.gap; fake_plane.gap = 0; return g; }
+/* The record's media holdings and the census's media bytes: no sessions
+   here hold anything counted. */
+bool yonder_media_holdings(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
+uint64_t yonder_media_bytes(uint32_t *sessions) { if (sessions) *sessions = 0; return 0; }
 bool yonder_media_shown(yonder_media_t *m, os64_media_player_view_t *out)
 {
     (void)m;
@@ -172,6 +183,10 @@ bool yonder_media_failure_take(yonder_media_t *m, int code, char *out, size_t ca
     return true;
 }
 bool yonder_media_report(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
+/* The fed sessions' totals the record's MSE block reads: what
+ * `fake_fed_totals` says. */
+static yonder_media_fed_totals_t fake_fed_totals;
+void yonder_media_fed_totals(yonder_media_fed_totals_t *out) { *out = fake_fed_totals; }
 size_t yonder_media_seconds(double s, char *out, size_t cap) { (void)s; if (cap > 0) out[0] = '\0'; return 0; }
 int yonder_media_can_play(const char *type) { (void)type; return 0; }
 void yonder_media_reap(void) {}
@@ -3605,6 +3620,64 @@ static void input_window_keys(void) {
     check(probe_text_is("log","took w"),"input: the same key with the page focused is the page's");
     probe_drop();
 }
+static void hid_arrow_press(uint8_t usage, char direction)
+{
+    os64_gui_event_t ev = {.type=OS64_GUI_EVENT_KEY_DOWN,
+                           .key={.scancode=usage, .modifiers=OS64_GUI_MOD_HID}};
+    const char bytes[] = {0x1b, '[', direction};
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        ev.key.ascii = bytes[i];
+        window_event(NULL, &ev);
+    }
+}
+
+static void hid_arrow_release(uint8_t usage)
+{
+    os64_gui_event_t ev = {.type=OS64_GUI_EVENT_KEY_UP,
+                           .key={.scancode=usage, .modifiers=OS64_GUI_MOD_HID}};
+    window_event(NULL, &ev);
+}
+
+static void input_hid_arrows(void)
+{
+    probe_page("<p id=log>-</p><div style='height:1800px'>room to scroll</div><script>"
+        "var held={}, events=[], cancel=true;"
+        "function record(e){if(e.type==='keydown')held[e.keyCode]=1;"
+        "if(e.type==='keyup')delete held[e.keyCode];"
+        "events.push(e.type+'/'+e.key+'/'+e.which);"
+        "document.getElementById('log').textContent=events.join(' ')+' held '+Object.keys(held).join(',');"
+        "if(cancel)e.preventDefault();}"
+        "document.addEventListener('keydown',record);document.addEventListener('keyup',record);"
+        "document.addEventListener('keypress',record);</script>", true);
+    script_turn();
+    bool was_running = g.running;
+    g.running = true;
+    g.view.cls = &kViewClass;
+    os64_ui_set_focus(&g.ui, &g.view);
+    inputs_run();
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_press(0x4f, 'C');
+    hid_arrow_release(0x51);
+    check(probe_text_is("log","keydown/ArrowDown/40 keydown/ArrowRight/39 keyup/ArrowDown/40 held 39")
+          && g.sy == 0 && g.seq == 0,
+          "HID arrows: a held diagonal, one independent release, and no canceled scroll");
+    hid_arrow_release(0x4f);
+    hid_arrow_press(0x50, 'D');
+    hid_arrow_release(0x50);
+    hid_arrow_press(0x52, 'A');
+    hid_arrow_release(0x52);
+    check(probe_text_is("log","keydown/ArrowDown/40 keydown/ArrowRight/39 keyup/ArrowDown/40 "
+          "keyup/ArrowRight/39 keydown/ArrowLeft/37 keyup/ArrowLeft/37 keydown/ArrowUp/38 keyup/ArrowUp/38 held "),
+          "HID arrows: four physical keys report the game codes on both edges without a keypress");
+    check(yonder_scripts_address(g.page.scripts,"javascript:void(cancel=false)",NULL) && script_turn(),
+          "HID arrows: the page releases its scroll shortcut");
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_release(0x51);
+    check(g.sy > 0 && g.seq == 0, "HID arrows: an uncanceled burst scrolls the view");
+    g.running = was_running;
+    probe_drop();
+}
+
 static void input_forms(void) {
     probe_page("<form id=f action=/send><input id=field name=q><input id=tick type=checkbox name=t>"
         "<button id=send>send</button><button id=undo type=reset>undo</button></form><p id=log>-</p>"
@@ -4044,6 +4117,7 @@ static void input_cases(void) {
     input_hover();
     input_forms();
     input_window_keys();
+    input_hid_arrows();
     input_ui_events();
     input_script_buttons();
     input_validation();
@@ -8460,8 +8534,6 @@ static void diag_picture_unasked_case(void) {
     probe_drop();
 }
 
-/* A sheet's background in a scheme nothing fetches is refused before the
- * table too, and on the record. */
 /* A line that met no room is counted once, however often it is asked
  * for: a condition looked at each layout, a section written again whole. */
 static void diag_lost_distinct_case(void) {
@@ -8638,6 +8710,9 @@ static void diag_fact_short_case(void) {
     check(empty==0,"diag: a new fact short of memory is never an empty line");
     yonder_diag_free(d);
 }
+/* A sheet's background in a scheme nothing fetches is refused before the
+ * table too, and on the record; so is one whose address does not resolve,
+ * by the address as the sheet wrote it. */
 static void diag_css_unasked_case(void) {
     /* A page whose only picture is refused before the table: nothing will
      * ever come in to write the record, so meeting it writes it. */
@@ -8656,6 +8731,15 @@ static void diag_css_unasked_case(void) {
     char text[2048]; yonder_diag_render(g.page.diag,text,sizeof(text));
     check(has(text,"MISSING picture-scheme ftp (1)") && g.page.unasked==1,
         "diag: a sheet's picture refused before the table is on the record, once");
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_drop();
+    probe_page("<style>p{background-image:url('http://[bad')}</style><p>x</p>",true);
+    g.page.diag=diag_new_claimed("http://u.test/",1);
+    css_pictures(&g.page);
+    css_pictures(&g.page);
+    yonder_diag_render(g.page.diag,text,sizeof(text));
+    check(has(text,"FAILED picture: http://[bad: the address was refused (1)") && g.page.unasked==1,
+        "diag: a sheet's picture whose address does not resolve is on the record as written, once");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
 }
@@ -9113,6 +9197,9 @@ static void diag_page_cases(void) {
         "diag: frames and embeds are recorded as drawn as nothing, an object with its fallback is not");
     check(!has(text,"unsupported"),"diag: a frame, whose stand-in takes a click to its document, is never unsupported");
     loop_drop();
+    text=diag_file("/tmp/diag",name);
+    check(has(text,"MISSING element iframe (2)\n") && has(text,"MISSING element embed (1)\n"),
+        "diag: looking again at departure counts the frames and the embed once");
 
     /* With Modern Web off a canvas is the page's failure, one line however many
      * there are, a script's own among them; with scripts off it is its
@@ -9508,6 +9595,35 @@ static void diag_keep_cases(void) {
         check(has(big,"\nlayout line 1: x\n") && has(big,"\nlayout line 32: x\n") && !has(big,"\nlayout line past:") &&
               has(big,"\npaint reading 1: at y 0\n"),
               "keep: the measuring switches' summaries have a room of their own, apart from the readings'");
+        free(big); yonder_diag_free(d);
+        /* A streamed request a segment for an hour is one small block: its
+         * totals and the eight largest and slowest, in a room of their own,
+         * so the ordinary facts after them are still kept. */
+        d=yonder_diag_new("http://fixture.test/streamed",1,0);
+        for(unsigned i=0;i<2000;i++) {
+            char what[64]; snprintf(what,sizeof(what),"POST http://fixture.test/segment/%u",i);
+            yonder_streamed_one_t one={.what=what,.bytes=1000+i,.pieces=2,.allocations=1+2*(i%3==0),.grows=2*(i%3==0),
+                                       .copied=(i%3==0)*512,.big=0,.us=(uint64_t)((i*7919u)%2000u)*1000u,.length=(i%2==0)};
+            yonder_diag_streamed_one(d,&one);
+        }
+        yonder_diag_fact(d,"late ordinary","kept");
+        big=malloc(1<<17); yonder_diag_render(d,big,1<<17);
+        unsigned streamed_lines=0; for(const char *q=big;(q=strstr(q,"\nstreamed "))!=NULL;q++) streamed_lines++;
+        check(streamed_lines==YONDER_DIAG_STREAMED_FACTS && has(big,"\nlate ordinary: kept\n"),
+              "keep: two thousand streamed requests are eighteen lines, and the ordinary room is untouched");
+        check(has(big,"\nstreamed requests: 2000 requests, 3999000 bytes in 4000 pieces, 3334 allocations (1334 grows), "
+                      "341504 bytes copied in the pipes, 0 pieces of 128 KiB or more, the longest 1999.0 ms\n"),
+              "keep: the streamed totals count every request");
+        check(has(big,"\nstreamed split: with a length 1668 allocations, 668 grows, 171008 bytes copied; without one 1666 "
+                      "allocations, 666 grows, 170496 bytes copied; 667 requests grew\n"),
+              "keep: the streamed split counts the bodies with a length apart, and the requests that grew");
+        check(has(big,"\nstreamed largest 1: POST http://fixture.test/segment/1999: 2999 bytes in 2 pieces") &&
+              has(big,"\nstreamed largest 8: POST http://fixture.test/segment/1992: 2992 bytes in 2 pieces") &&
+              !has(big,"\nstreamed largest 9:"),
+              "keep: the largest streamed requests are kept, largest first, eight of them");
+        check(has(big,", 1999.0 ms, ") && has(big,", 1992.0 ms, ") && !has(big,"\nstreamed slowest 9:") &&
+              strstr(big,", 1999.0 ms, ")<strstr(big,", 1998.0 ms, "),
+              "keep: the slowest streamed requests are kept, slowest first, eight of them");
         free(big); yonder_diag_free(d);
     }
 
@@ -14317,7 +14433,47 @@ static void mse_switch_cases(void)
     check(os64_streq(text, "open QuotaExceededError false") && fake_fed_evicts == 1,
           "mse provider: a full buffer's append is QuotaExceededError, nothing taken");
     if (!os64_streq(text, "open QuotaExceededError false")) printf("  saw '%s'\n", text);
+    /* The record's MSE block (L3): four lines in a room of their own, there
+     * even when a long watch has filled the ordinary room first. */
+    bool own_record = g.page.diag == NULL;
+    if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/mse", 1, 0);
+    char key[32];
+    for (int i = 0; i < YONDER_DIAG_FACTS_MAX + 8; i++) {
+        snprintf(key, sizeof(key), "filler %d", i);
+        yonder_diag_fact(g.page.diag, key, "x");
+    }
+    fake_fed_totals = (yonder_media_fed_totals_t){.sessions = 1, .buffers = 1, .frame_bytes = 3u << 20,
+                                                  .quota = 150u << 20, .evictions = 2, .evicted_bytes = 1u << 20};
+    diag_mse(&g.page);
+    static char rec[96 * 1024];
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strstr(rec, "mse calls: MediaSources 1 made, 1 attached; isTypeSupported 0 asked, 0 yes; "
+                      "addSourceBuffer 1 added, 0 refused; appendBuffer 0") != NULL,
+          "mse block: the calls counted, past a full ordinary room");
+    check(strstr(rec, "mse types asked: video/mp4; codecs=\"avc1.640020\" yes x1") != NULL,
+          "mse block: the types asked, with the answer and how often");
+    check(strstr(rec, "mse quota: appendBuffer's QuotaExceededError: 1 with the buffer full after eviction, "
+                      "0 with no memory for the bytes") != NULL, "mse block: the full buffer's refusal counted");
+    check(strstr(rec, "mse fed buffers: 1 fed sessions open, 1 buffers: frames 3.00M of quota 150M; "
+                      "2 evictions taking 1.00M") != NULL, "mse block: the fed buffers' quota and evictions");
+    diag_mse(&g.page);
+    size_t first = strlen(rec);
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strlen(rec) == first, "mse block: written again, the same four lines replaced, none added");
+    if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
     probe_drop();
+    /* A page whose script never touched MSE has no block (its binding has
+     * MediaSource, and every count is 0). */
+    probe_page("<!doctype html><p>plain</p><script>var x=1;</script>", true);
+    script_turn();
+    own_record = g.page.diag == NULL;
+    if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/plain", 1, 0);
+    diag_mse(&g.page);
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strstr(rec, "mse ") == NULL, "mse block: none for a page that never touched MSE");
+    if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
+    probe_drop();
+    fake_fed_totals = (yonder_media_fed_totals_t){0};
     fake_fed_on = false;
     s_mse = was;
 }

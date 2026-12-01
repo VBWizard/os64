@@ -63,6 +63,7 @@ int os64_snprintf(char *out, size_t cap, const char *fmt, ...)
     va_end(ap);
     return n;
 }
+int32_t os64_vsnprintf(char *out, size_t cap, const char *fmt, va_list args) { return vsnprintf(out, cap, fmt, args); }
 int64_t os64_micros(void) { static int64_t now = 1000; return now += 1000; }
 int64_t os64_sleep(uint64_t ms) { (void)ms; return 0; }
 void os64_yield(void) {}
@@ -111,6 +112,13 @@ int os64_media_player_create(const os64_media_player_config_t *cfg, os64_media_p
    and a close of one never comes. */
 int os64_media_fed_create(os64_media_fed_t **out) { *out = NULL; return OS64_MEDIA_NO_MEMORY; }
 void os64_media_fed_close(os64_media_fed_t *fed) { (void)fed; }
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes)
+{ (void)fed; (void)picture_bytes; (void)sound_bytes; }
+void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out) { (void)fed; memset(out, 0, sizeof(*out)); }
+bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out)
+{ (void)fed; (void)index; memset(out, 0, sizeof(*out)); return false; }
+size_t yonder_census_size(uint64_t bytes, char *out, size_t cap)
+{ return (size_t)snprintf(out, cap, "%lu", (unsigned long)bytes); }
 /* A close the player carries out at once: it will never read again. */
 void os64_media_player_close(os64_media_player_t *p)
 {
@@ -165,7 +173,9 @@ void yonder_fetch_release(void *raw, void *product)
 void yonder_fetch_pipe_look(yonder_fetch_pipe_t *pipe, yonder_fetch_pipe_state_t *out) { (void)pipe; memset(out, 0, sizeof(*out)); }
 const yonder_fetched_t *yonder_fetch_pipe_headed(yonder_fetch_pipe_t *pipe) { (void)pipe; return NULL; }
 void yonder_fetch_pipe_ask(yonder_fetch_pipe_t *pipe) { (void)pipe; }
-size_t yonder_fetch_pipe_take(yonder_fetch_pipe_t *pipe, size_t max, uint8_t **out) { (void)pipe; (void)max; *out = NULL; return 0; }
+const uint8_t *yonder_fetch_pipe_borrow(yonder_fetch_pipe_t *pipe, size_t max, size_t *length)
+{ (void)pipe; (void)max; *length = 0; return NULL; }
+void yonder_fetch_pipe_give_back(yonder_fetch_pipe_t *pipe, size_t length) { (void)pipe; (void)length; }
 int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, void **out)
 { (void)job; (void)cancelled; (void)ctx; *out = NULL; return 0; }
 os64_dom_blob_t *os64_dom_blob_hold(os64_dom_blob_t *blob) { return blob; }

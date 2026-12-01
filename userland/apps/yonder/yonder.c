@@ -48,6 +48,7 @@
 #include "bar.h"
 #include "mail.h"
 #include "keys.h"
+#include "os64/media_track.h"     // OS64_MEDIA_QUOTA_PICTURE and _SOUND, for --mse-quota
 #include "os64/mediakeys.h"
 #include "media.h"
 #include "plane_place.h"
@@ -263,10 +264,12 @@ static uint64_t animation_time_ms(void)
 // serif, sans and mono, each regular, bold, italic and bold italic, at any
 // size, from `fonts.conf`'s family lines or the shipped DejaVu faces.
 
-static void *text_alloc(void *ctx, size_t n)
+// The text provider's memory: a region the heap takes for it is booked to
+// the libflow code that asked (os64/mem.h, the `_from` doors).
+static void *__attribute__((noinline)) text_alloc(void *ctx, size_t n)
 {
     (void)ctx;
-    return os64_malloc(n);
+    return os64_malloc_from(n, __builtin_return_address(0));
 }
 
 static void text_free(void *ctx, void *p, size_t n)
@@ -3399,6 +3402,7 @@ static struct {
     char focus_value[512];
     size_t focus_len;
     uint8_t key_seq;
+    uint8_t cancelled_arrow_bursts;
 } g;   // zeroed: the session's histories are large, and .data would carry them in the file
 
 // What marked the whole view for a paint (mark_whole), counted by the
@@ -4634,6 +4638,12 @@ typedef struct {
 // The task running's (task_begin starts it, task_said reads it).
 static forced_phases_t s_task_phases;
 
+typedef struct {
+    uint64_t calls, pixels, untimed, total, source, outline, mask, paint;
+} ImageDrawCost;
+
+enum { IMAGE_UNAVAILABLE, IMAGE_NO_BOX, IMAGE_SMALL, IMAGE_MEDIUM, IMAGE_LARGE, IMAGE_SHADOW, IMAGE_GROUPS };
+
 // Counted with the processor's time-stamp counter, not a system call: a
 // paint draws thousands of runs. That trusts the cores' counters to agree,
 // which nothing here can check — the thread may move between cores between
@@ -4650,6 +4660,7 @@ static forced_phases_t s_task_phases;
 static struct {
     uint64_t now[PS_COUNT], total[PS_COUNT], most[PS_COUNT], began[PS_COUNT];
     uint32_t depth[PS_COUNT];
+    ImageDrawCost image_draws[IMAGE_GROUPS];
     uint64_t paints, whole, pixels, ticks, schedules, waited, scripts, timers, events, layouts;
     // libui's dirty list: the rectangles the paints published, the most in
     // one, and g.ui.damage_collapses when counting began (a full list made
@@ -5115,6 +5126,13 @@ static bool s_planes_off_asked;
 // fed path against a plain file on one page.
 static bool s_mse;
 static int s_mse_asked;             // 1 on, -1 off, 0 as the file says
+// `--mse-quota=<picture>[,<sound>]` (each a count with K or M after it,
+// os64_media_fed_quota_parse): small quotas for every fed media's buffers,
+// so a test page meets eviction and QuotaExceededError in seconds. A
+// command-line flag and nothing else: no yonder.conf key, so no machine
+// keeps a small quota by accident and nothing a page can cause sets one.
+// 0 keeps a kind's default.
+static uint64_t s_mse_quota_picture, s_mse_quota_sound;
 
 // `--plane-check[=N]`: at every Nth paint that places a video (each one
 // unless said), the hole's content is composed over the picture with the
@@ -5525,6 +5543,12 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
         catalog+=((p->pics[i].encoded!=NULL)+(p->pics[i].full!=NULL)+(p->pics[i].address!=NULL))*sizeof(yonder_picture_backing_t);
     yonder_census_owner(sheet,"picture catalog",catalog,(uint64_t)p->npics,"entries");
     yonder_census_owner(sheet, "image sources", image_sources_cost(p), p->image_source_count, "elements");
+    // Every open media session's counted storage (yonder_media_bytes). The
+    // sessions are the window's, not this page's; the pictures FFmpeg holds
+    // for them are in no count (no call of its reaches them).
+    uint32_t sessions = 0;
+    uint64_t media = yonder_media_bytes(&sessions);
+    yonder_census_owner(sheet, "media", media, sessions, "sessions");
     yonder_scripts_census(p->scripts, sheet, detail);
 }
 
@@ -5702,10 +5726,75 @@ static void holders_text(const Page *p, char *out, size_t cap)
                   (unsigned long)w.collections_dead);
 }
 
+// Appends at `*at` in `out`, cut at `cap`.
+static void mse_put(char *out, size_t cap, size_t *at, const char *fmt, ...) OS64_PRINTF(4, 5);
+static void mse_put(char *out, size_t cap, size_t *at, const char *fmt, ...)
+{
+    if (*at + 1 >= cap)
+        return;
+    va_list args;
+    va_start(args, fmt);
+    int n = os64_vsnprintf(out + *at, cap - *at, fmt, args);
+    va_end(args);
+    if (n > 0)
+        *at += (size_t)n < cap - *at ? (size_t)n : cap - *at - 1;
+}
+
+// THE PAGE'S MSE BLOCK (MSE_TRACKER.csv MS.5, L3): what its script asked of
+// Media Source Extensions and was told (os64_dom_mse_counts), and the open
+// fed buffers' quota and evictions (yonder_media_fed_totals), as a fixed
+// four lines in a room of their own, so a long watch's record says what the
+// player called and whether the quota was ever met. Written with the
+// record; a page that never touched MSE has no block.
+static void diag_mse(Page *p)
+{
+    os64_dom_mse_counts_t c;
+    if (!yonder_scripts_mse_counts(page_scripts(p), &c) || (c.sources == 0 && c.type_asked == 0 && c.type_count == 0))
+        return;
+    char line[2900];
+    size_t at = 0;
+    mse_put(line, sizeof(line), &at, "MediaSources %u made, %u attached; isTypeSupported %u asked, %u yes; "
+            "addSourceBuffer %u added, %u refused; appendBuffer %lu, remove %lu, abort %lu; append errors %u; "
+            "changeType %u, %u refused; live range set %u, cleared %u; endOfStream %u, \"network\" %u, "
+            "\"decode\" %u; decode errors while playing %u",
+            (unsigned)c.sources, (unsigned)c.attached, (unsigned)c.type_asked, (unsigned)c.type_yes,
+            (unsigned)c.buffers_added, (unsigned)c.buffers_refused, (unsigned long)c.appends,
+            (unsigned long)c.removes, (unsigned long)c.aborts, (unsigned)c.append_errors, (unsigned)c.change_types,
+            (unsigned)c.change_types_refused, (unsigned)c.live_sets, (unsigned)c.live_clears,
+            (unsigned)c.ends[OS64_DOM_MSE_END_NONE], (unsigned)c.ends[OS64_DOM_MSE_END_NETWORK],
+            (unsigned)c.ends[OS64_DOM_MSE_END_DECODE], (unsigned)c.decode_errors);
+    yonder_diag_mse_fact(p->diag, "mse calls", line);
+    at = 0;
+    for (uint32_t i = 0; i < c.type_count; i++)
+        mse_put(line, sizeof(line), &at, "%s%s %s x%u", i > 0 ? "; " : "", c.types[i].type,
+                c.types[i].yes ? "yes" : "no", (unsigned)c.types[i].asked);
+    if (c.type_count == 0)
+        mse_put(line, sizeof(line), &at, "none");
+    if (c.types_others > 0)
+        mse_put(line, sizeof(line), &at, "; and %u asks of other types past the first %u", (unsigned)c.types_others,
+                (unsigned)OS64_DOM_MSE_TYPES_MAX);
+    yonder_diag_mse_fact(p->diag, "mse types asked", line);
+    at = 0;
+    mse_put(line, sizeof(line), &at, "appendBuffer's QuotaExceededError: %u with the buffer full after eviction, "
+            "%u with no memory for the bytes", (unsigned)c.quota_full, (unsigned)c.quota_memory);
+    yonder_diag_mse_fact(p->diag, "mse quota", line);
+    yonder_media_fed_totals_t t;
+    yonder_media_fed_totals(&t);
+    char frames[16], quota[16], evicted[16];
+    yonder_census_size(t.frame_bytes, frames, sizeof(frames));
+    yonder_census_size(t.quota, quota, sizeof(quota));
+    yonder_census_size(t.evicted_bytes, evicted, sizeof(evicted));
+    at = 0;
+    mse_put(line, sizeof(line), &at, "%u fed sessions open, %u buffers: frames %s of quota %s; %lu evictions taking %s",
+            (unsigned)t.sessions, (unsigned)t.buffers, frames, quota, (unsigned long)t.evictions, evicted);
+    yonder_diag_mse_fact(p->diag, "mse fed buffers", line);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_mse(p);
     diag_elements(d, page_doc(p), p->scripts, p->scripting, p->modern);
     if (p->cascade != NULL)
         diag_cascade(d, p->cascade);
@@ -7469,10 +7558,11 @@ static void open_address(const char *typed, NavKind kind, const way_position_t *
 
 // ── Pictures ────────────────────────────────────────────────────────────
 
-static char *copy_text(const char *text)
+// Booked to copy_text's caller (os64/mem.h, the `_from` doors).
+static char *__attribute__((noinline)) copy_text(const char *text)
 {
     size_t n = os64_strlen(text) + 1;
-    char *out = os64_malloc(n);
+    char *out = os64_malloc_from(n, __builtin_return_address(0));
     if (out != NULL)
         os64_memcpy(out, text, n);
     return out;
@@ -10463,6 +10553,10 @@ static bool paint_lines(DiagText *t, DiagText *u)
     char media_line[320];
     for (uint32_t i = 0; yonder_media_report(i, media_line, sizeof(media_line)); i++)
         dt_put(t, "; media %u %s", (unsigned)i, media_line);
+    // And what each holds.
+    char holdings[1024];
+    for (uint32_t i = 0; yonder_media_holdings(i, holdings, sizeof(holdings)); i++)
+        dt_put(t, "; media %u holds %s", (unsigned)i, holdings);
 
     // The bells the loop took, then the ticker's own counts: its rings —
     // more than the bells when rings were made before the loop took one —
@@ -10636,6 +10730,71 @@ static const char *ledger_file(const char *file)
 
 #define LEDGER_CALLEES_SHOWN 10
 #define LEDGER_SAMPLES_SHOWN 20
+
+/* Count the device-space coverage box the renderer actually prepared. A
+ * shadow takes a separate path and has no corresponding foreground mask. */
+static void count_image_draw(void *document, const os64_dom_image_draw_t *draw)
+{
+    if (document != page_doc(&g.page))
+        return;
+    const canvas_image_trace_t *trace = &draw->canvas;
+    unsigned group = !draw->ready ? IMAGE_UNAVAILABLE : trace->shadow ? IMAGE_SHADOW : trace->pixels == 0 ? IMAGE_NO_BOX
+                   : trace->pixels <= 1024 ? IMAGE_SMALL : trace->pixels <= 16384 ? IMAGE_MEDIUM : IMAGE_LARGE;
+    ImageDrawCost *cost = &s_cost.image_draws[group];
+    cost->calls++;
+    cost->pixels += trace->pixels;
+    // Skipped stages have no timestamp. A counter that reversed anywhere
+    // along this draw cannot give disjoint durations for it.
+    uint64_t outline_start = trace->outline_start ? trace->outline_start : draw->acquired;
+    uint64_t outline_end = trace->outline_end ? trace->outline_end : outline_start;
+    uint64_t mask_start = trace->mask_start ? trace->mask_start : outline_end;
+    uint64_t mask_end = trace->mask_end ? trace->mask_end : mask_start;
+    uint64_t paint_start = trace->paint_start ? trace->paint_start : mask_end;
+    uint64_t paint_end = trace->paint_end ? trace->paint_end : paint_start;
+    if (draw->acquired < draw->began || outline_start < draw->acquired || outline_end < outline_start ||
+        mask_start < outline_end || mask_end < mask_start ||
+        paint_start < mask_end || paint_end < paint_start || draw->finished < paint_end) {
+        cost->untimed++;
+        return;
+    }
+    cost->total += draw->finished - draw->began;
+    cost->source += draw->acquired - draw->began;
+    cost->outline += outline_end - outline_start;
+    cost->mask += mask_end - mask_start;
+    cost->paint += paint_end - paint_start;
+}
+
+static void diag_image_draw_reading(Page *p, uint32_t n)
+{
+    static const char *const names[IMAGE_GROUPS] = {
+        "source unavailable", "no coverage box", "1-1024 px", "1025-16384 px", "over 16384 px", "shadow path"
+    };
+    if (s_ledger != YONDER_LEDGER_PROFILE)
+        return;
+    uint64_t rate = ledger_sample_ticks();
+    DiagText t = {0};
+    for (unsigned i = 0; i < IMAGE_GROUPS; i++) {
+        const ImageDrawCost *c = &s_cost.image_draws[i];
+        if (!c->calls)
+            continue;
+        uint64_t other = c->total - c->source - c->outline - c->mask - c->paint;
+        dt_put(&t, "%s%s: %lu calls, %lu box pixels, %lu.%lu ms total "
+               "(source %lu.%lu, outline %lu.%lu, coverage mask %lu.%lu, sample and composite %lu.%lu, other %lu.%lu)",
+               t.s ? "; " : "", names[i], (unsigned long)c->calls, (unsigned long)c->pixels,
+               LEDGER_MS(ledger_tenths(c->total, rate)), LEDGER_MS(ledger_tenths(c->source, rate)),
+               LEDGER_MS(ledger_tenths(c->outline, rate)), LEDGER_MS(ledger_tenths(c->mask, rate)), LEDGER_MS(ledger_tenths(c->paint, rate)),
+               LEDGER_MS(ledger_tenths(other, rate)));
+        if (c->untimed)
+            dt_put(&t, ", %lu draws untimed (clock reversed)", (unsigned long)c->untimed);
+    }
+    char key[48];
+    os64_snprintf(key, sizeof(key), "canvas drawImage reading %u", (unsigned)n);
+    yonder_diag_reading_fact(p->diag, key, t.short_of_memory ? "not written: no memory for the draw breakdown" :
+                           t.s ? dt_text(&t) : "no draws");
+    if (t.short_of_memory)
+        yonder_diag_short(p->diag);
+    os64_free(t.s);
+}
 
 // The profile's functions that cost most since the ledger began or was
 // last reset (a reading resets it), each where it is defined and the
@@ -10864,6 +11023,53 @@ static bool effects_lines(DiagText *e)
     return true;
 }
 
+// WHO MAPS (os64/heap.h): every row of the heap's table of who took
+// regions, since the program began, as raw addresses, and the libraries to
+// read them against (their bases and file identities, which only the kernel
+// knows: /proc/self/heap's `lib` lines). Two lines, written again at each
+// reading; the addresses are mapped to names offline.
+static void heap_callers_lines(Page *p)
+{
+    os64_heap_report_t heap;
+    if (os64_heap_report_copy_sized(&heap, sizeof(heap)) != sizeof(heap) ||
+        !(heap.extensions & OS64_HEAP_REPORT_CALLERS))
+        heap.callers_used = 0;
+    DiagText t = {0}, l = {0};
+    uint64_t used = heap.callers_used < OS64_HEAP_CALLERS ? heap.callers_used : OS64_HEAP_CALLERS;
+    for (uint64_t i = 0; i < OS64_HEAP_CALLERS; i++) {
+        const os64_heap_caller_t *c = &heap.callers[i];
+        bool others = i == OS64_HEAP_CALLERS - 1 && c->caller == OS64_HEAP_CALLER_OTHERS;
+        if ((i >= used && !others) || c->taken == 0)
+            continue;
+        char who[24];
+        if (others)
+            os64_snprintf(who, sizeof(who), "others");
+        else if (c->caller == OS64_HEAP_CALLER_POOLS)
+            os64_snprintf(who, sizeof(who), "pools");
+        else
+            os64_snprintf(who, sizeof(who), "0x%lx", (unsigned long)c->caller);
+        dt_put(&t, "%s%s taken %lu given %lu, %lu bytes taken", t.s != NULL ? "; " : "", who,
+               (unsigned long)c->taken, (unsigned long)c->given, (unsigned long)c->bytes_taken);
+    }
+    uint8_t *file = NULL;
+    size_t length = 0;
+    if (os64_slurp("/proc/self/heap", 64 * 1024, &file, &length) == OS64_SLURP_OK) {
+        for (size_t at = 0; at < length;) {
+            size_t end = at;
+            while (end < length && file[end] != '\n')
+                end++;
+            if (end - at > 4 && os64_memcmp(file + at, "lib\t", 4) == 0)
+                dt_put(&l, "%s%.*s", l.s != NULL ? "; " : "", (int)(end - at - 4), (const char *)file + at + 4);
+            at = end + 1;
+        }
+        os64_free(file);
+    }
+    yonder_diag_fact(p->diag, "heap callers", t.s != NULL ? dt_text(&t) : "none");
+    yonder_diag_fact(p->diag, "heap libraries", l.s != NULL ? dt_text(&l) : "none");
+    os64_free(t.s);
+    os64_free(l.s);
+}
+
 static void diag_paint(Page *p)
 {
     DiagText t = {0}, u = {0}, w = {0}, h = {0};
@@ -10872,6 +11078,7 @@ static void diag_paint(Page *p)
     heap_regions_reading(&h);
     yonder_diag_fact(p->diag, "heap", dt_text(&h));
     os64_free(h.s);
+    heap_callers_lines(p);
     if (timed)
         yonder_diag_fact(p->diag, "paint stages", dt_text(&u));
     else
@@ -10955,6 +11162,7 @@ static void diag_paint_reading(Page *p, uint32_t n)
     os64_free(e.s);
     diag_ledger_reading(p, n);
     diag_profile_reading(p, n);
+    diag_image_draw_reading(p, n);
     diag_thread_reading(p, n);
     if (s_layout_profile) {
         char needed[768], nkey[40];
@@ -17324,6 +17532,18 @@ static bool fed_type_supported(void *opaque, const char *type)
     (void)opaque;
     return os64_media_fed_type_supported(type);
 }
+static bool fed_can_retype(void *opaque, void *session, void *buffer, const char *type)
+{
+    (void)opaque;
+    return os64_media_fed_can_retype(yonder_media_fed(session), buffer, type);
+}
+static void fed_retype(void *opaque, void *session, void *buffer, const char *type, os64_dom_fed_result_t *out)
+{
+    (void)opaque;
+    os64_media_fed_result_t r;
+    os64_media_fed_retype(yonder_media_fed(session), buffer, type, &r);
+    fed_result(&r, out);
+}
 
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
@@ -17341,6 +17561,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .activate = script_activate, .write = script_write, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
         .view = {view_read, view_scroll, doc, view_scroll_element}, .computed = script_computed, .text_style = script_text_style,
+        .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
                   media_settings, media_facts, media_activated, media_can_play, media_failed_told},
@@ -17352,7 +17573,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .media_source = s_mse,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
-                fed_type_supported},
+                fed_type_supported, fed_can_retype, fed_retype},
         .storage = s_storage, .timing = &g.stream.timing, .screen = s_screen, .zoom = script_zoom,
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
         .referrer = referrer, .last_modified = modified, .focus = script_focus,
@@ -17703,6 +17924,9 @@ typedef struct Streamed {
     // the step's caller lets it go once the step returns.
     bool busy, cancelled;
     uint64_t turn;              // the last bodies_turn that handed it a step
+    size_t turn_bytes;          // the pieces' bytes that turn handed it
+    char *record;               // the request as its record names it ("<method> <url>"), or NULL
+    uint64_t began_us;          // its submission, for its record
 } Streamed;
 
 static Streamed *s_streamed;
@@ -17715,6 +17939,9 @@ static uint64_t s_bodies_turns;
 // however fast they come (a speed test's downloads ask as fast as they
 // are handed pieces).
 #define BODIES_TURN_US 16000
+// A request handed pieces in a turn goes on being handed them, while it
+// asks, until this many bytes.
+#define BODIES_TURN_BYTES ((size_t)1024 * 1024)
 // The window rings itself, and a pipe's writer rings it, only once main
 // has made the window: a host that drives pages without one never rings.
 static bool s_bells;
@@ -17740,8 +17967,27 @@ static void keys_bell(void)
         (void)os64_gui_event_ring(g.win, BELL_KEYS);
 }
 
+// What a streamed body cost inside its pipe, into the page's record's
+// block of streamed requests (yonder_diag_streamed_one).
+static void streamed_record(const Streamed *e)
+{
+    yonder_scripts_t *host = e->record != NULL ? scripts_for(e->serial) : NULL;
+    yonder_diag_t *diag = host != NULL ? yonder_scripts_diag(host) : NULL;
+    if (diag == NULL)
+        return;
+    yonder_fetch_pipe_counts_t c;
+    yonder_fetch_pipe_counts(e->pipe, &c);
+    uint64_t now = os64_micros();
+    yonder_streamed_one_t one = {.what = e->record, .bytes = c.bytes, .pieces = c.pieces,
+                                 .allocations = c.allocations, .grows = c.grows, .copied = c.copied, .big = c.big,
+                                 .us = now > e->began_us ? now - e->began_us : 0, .length = c.length};
+    yonder_diag_streamed_one(diag, &one);
+}
+
 static void streamed_free(Streamed *e)
 {
+    streamed_record(e);
+    os64_free(e->record);
     for (Streamed **link = &s_streamed; *link != NULL; link = &(*link)->next)
         if (*link == e) {
             *link = e->next;
@@ -17838,27 +18084,30 @@ static bool body_step(Streamed *e, int step, const uint8_t *bytes, size_t length
     return ran && !e->cancelled;
 }
 
-// The next piece the pipe holds handed to the page. Bytes there is no
-// memory to copy out end the body as a network error part way, so the
-// page's read is answered. False when the entry is done with.
+// The next piece the pipe holds handed to the page, in place: the binding
+// copies it into the page's chunk, and it is given back. False when the
+// entry is done with.
 static bool body_piece(Streamed *e)
 {
-    uint8_t *bytes;
-    size_t n = yonder_fetch_pipe_take(e->pipe, YONDER_FETCH_PIPE_TAKE_MAX, &bytes);
-    if (n == 0) {
+    size_t n;
+    const uint8_t *bytes = yonder_fetch_pipe_borrow(e->pipe, YONDER_FETCH_PIPE_CHUNK_MAX, &n);
+    if (bytes == NULL) {
         (void)body_step(e, BODY_END, NULL, 0, false);
         return false;
     }
     e->asked = false;
+    e->turn_bytes += n;
     bool going = body_step(e, BODY_PIECE, bytes, n, false);
-    os64_free(bytes);
+    yonder_fetch_pipe_give_back(e->pipe, n);
     return going;
 }
 
 // Each streamed request's news handed to its page: the head when it came,
 // a piece when the page asked (or its job was reaped) and one is there,
-// the end once every byte was taken; one step a request, within
-// BODIES_TURN_US. True when a step was left owed, which also rings the
+// the end once every byte was taken; one step a request a turn, except
+// that pieces go on while their bytes that turn stay under BODIES_TURN_BYTES
+// (a piece is at most YONDER_FETCH_PIPE_CHUNK_MAX, so a megabyte is not
+// sixteen turns), all within BODIES_TURN_US. True when a step was left owed, which also rings the
 // loop for the next turn. A step can run a task that cancels any request,
 // so the walk starts over after each one. A turn of the loop's; a
 // writer's bell (BELL_BODY) is what wakes the loop for it.
@@ -17891,14 +18140,18 @@ static bool bodies_turn(void)
             bool end = e->head_given && st.unread == 0 && (st.ended || e->reaped);
             if (!head && !piece && !end)
                 continue;
-            if (e->turn == turn || os64_micros() - began > BODIES_TURN_US) {
+            bool more = e->turn == turn && piece && e->turn_bytes < BODIES_TURN_BYTES;
+            if ((e->turn == turn && !more) || os64_micros() - began > BODIES_TURN_US) {
                 owed = s_bodies_asked = true;
                 continue;
             }
+            if (e->turn != turn)
+                e->turn_bytes = 0;
             e->turn = turn;
             bool going;
             if (head) {
                 e->head_given = true;
+                e->turn_bytes = BODIES_TURN_BYTES;     // a head is its turn's one step
                 going = body_step(e, BODY_HEAD, NULL, 0, false);
             } else if (piece) {
                 going = body_piece(e);
@@ -17930,18 +18183,29 @@ static uint64_t script_request(void *opaque, uint64_t serial, uint32_t token, co
         e = NULL;
     }
     job->pipe = pipe;
+    // The request's name for the record, made while the job is still this
+    // thread's.
+    char *record = NULL;
+    if (e != NULL) {
+        size_t n = os64_strlen(job->request.method) + os64_strlen(job->url) + 2;
+        record = os64_malloc(n);
+        if (record != NULL)
+            os64_snprintf(record, n, "%s %s", job->request.method, job->url);
+    }
     os64_work_t work = {yonder_fetch_run, yonder_fetch_release, job,
                         job->module ? YONDER_FETCH_MODULE_RESERVE : YONDER_FETCH_RESERVE};
-    job->submitted_us = os64_micros();
+    uint64_t submitted = job->submitted_us = os64_micros();
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
         yonder_fetch_release(job, NULL);
         yonder_fetch_pipe_release(pipe);
+        os64_free(record);
         os64_free(e);
         return 0;
     }
     if (e != NULL) {
-        *e = (Streamed){.next = s_streamed, .serial = serial, .token = token, .id = id, .pipe = pipe};
+        *e = (Streamed){.next = s_streamed, .serial = serial, .token = token, .id = id, .pipe = pipe,
+                        .record = record, .began_us = submitted};
         s_streamed = e;
     }
     return id;
@@ -20767,6 +21031,7 @@ static void input_lost(void)
     yonder_scripts_pointer_cancel(g.page.scripts);
     s_pointer_cancel_owed = true;
     g.seq = g.key_seq = 0;
+    g.cancelled_arrow_bursts = 0;
     g.pressed_link = -1;
     if (g.pressed_node != NULL)
         os64_html_release(g.pointer_doc, g.pressed_node);
@@ -20778,14 +21043,37 @@ static void input_lost(void)
 // the control holding focus (the page's body when the view has it, or
 // nothing does). A cancelled one is not typed. A key typed into the
 // window's own controls — the address field, the bar — is no page's: a
-// page that takes single keys as shortcuts would take them from there. Keys in a VT100 burst (the arrows, ESC [ A)
-// are libui's own and are not dispatched (DOM.md § D7b, as built: Booked).
+// page that takes single keys as shortcuts would take them from there.
 static bool key_event(const os64_gui_event_t *ev)
 {
-    if (!scripts_live() || (ev->type != OS64_GUI_EVENT_KEY_DOWN && ev->type != OS64_GUI_EVENT_KEY_UP))
+    if (ev->type != OS64_GUI_EVENT_KEY_DOWN && ev->type != OS64_GUI_EVENT_KEY_UP)
         return false;
     unsigned char a = (unsigned char)ev->key.ascii;
-    if (ev->type == OS64_GUI_EVENT_KEY_DOWN) {
+    bool down = ev->type == OS64_GUI_EVENT_KEY_DOWN;
+    const char *arrow = NULL;
+    uint32_t arrow_code = 0;
+    uint8_t burst_bit = 0;
+    // HID usages identify both edges. On press the driver sends ESC, '['
+    // and a direction letter, tagged with the same usage. Decide the native
+    // default on the first byte so a widget receives a complete burst or none.
+    if ((ev->key.modifiers & OS64_GUI_MOD_HID) &&
+        ev->key.scancode >= 0x4f && ev->key.scancode <= 0x52) {
+        static const struct { const char *name; uint32_t code; } arrows[] = {
+            {"ArrowRight", 39}, {"ArrowLeft", 37}, {"ArrowDown", 40}, {"ArrowUp", 38}
+        };
+        unsigned index = ev->key.scancode - 0x4f;
+        burst_bit = (uint8_t)(1u << index);
+        if (down && a != 0x1b && a != 0)
+            return (g.cancelled_arrow_bursts & burst_bit) != 0;
+        g.cancelled_arrow_bursts &= (uint8_t)~burst_bit;
+        arrow = arrows[index].name;
+        arrow_code = arrows[index].code;
+        if (down)
+            g.key_seq = 0;
+    }
+    if (!scripts_live())
+        return false;
+    if (down && !arrow) {
         if (a == 0x1b) {
             g.key_seq = 1;
             return false;
@@ -20798,8 +21086,8 @@ static bool key_event(const os64_gui_event_t *ev)
             return false;
         }
     }
-    bool printable = a >= 0x20 && a != 0x7f;
-    if (!printable && a != '\r' && a != '\n' && a != '\b' && a != 0x7f && a != '\t')
+    bool printable = !arrow && a >= 0x20 && a != 0x7f;
+    if (!arrow && !printable && a != '\r' && a != '\n' && a != '\b' && a != 0x7f && a != '\t')
         return false;
     // A player's keys are its element's, as a native control's are in
     // other browsers: the page hears them, may prevent them, and they are
@@ -20813,9 +21101,9 @@ static bool key_event(const os64_gui_event_t *ev)
     if (printable)
         name[os64_utf8_encode(a, name)] = '\0';
     os64_dom_event_t key = {.bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
-                            .key = printable ? name : a == '\t' ? "Tab" : a == '\b' || a == 0x7f
+                            .key = arrow ? arrow : printable ? name : a == '\t' ? "Tab" : a == '\b' || a == 0x7f
                                    ? "Backspace" : "Enter",
-                            .key_code = a >= 'a' && a <= 'z' ? (uint32_t)(a - 'a' + 'A')
+                            .key_code = arrow ? arrow_code : a >= 'a' && a <= 'z' ? (uint32_t)(a - 'a' + 'A')
                                       : a == '\n' ? 13 : a == 0x7f ? 8 : a,
                             .shift = (ev->key.modifiers & OS64_GUI_MOD_SHIFT) != 0,
                             .ctrl = (ev->key.modifiers & OS64_GUI_MOD_CTRL) != 0,
@@ -20826,8 +21114,10 @@ static bool key_event(const os64_gui_event_t *ev)
         return false;
     }
     key.type = "keydown";
-    if (page_event(&key, target))
+    if (page_event(&key, target)) {
+        g.cancelled_arrow_bursts |= burst_bit;
         return true;
+    }
     if (!printable)
         return false;
     // A keypress's codes are its character's, keyCode as well as charCode
@@ -21994,18 +22284,21 @@ static void glass_text(void *ctx, const flow_box_t *b, int32_t x, int32_t baseli
 }
 
 #define YONDER_SVG_MEMORY_MAX ((size_t)64 * 1024 * 1024)
-static os64_geometry_status_t svg_allocate(void *ctx, size_t bytes, void **out)
+// A region the heap takes for it is booked to the libsvg code that asked
+// (os64/mem.h, the `_from` doors).
+static os64_geometry_status_t __attribute__((noinline)) svg_allocate(void *ctx, size_t bytes, void **out)
 {
+    const void *caller = __builtin_return_address(0);
     Page *p = ctx;
     *out = NULL;
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         yonder_svg_cache_trim(p->svg_cache);
     if (bytes > YONDER_SVG_MEMORY_MAX - p->svg_bytes)
         return OS64_GEOMETRY_LIMIT;
-    *out = os64_malloc(bytes);
+    *out = os64_malloc_from(bytes, caller);
     if (!*out) {
         yonder_svg_cache_trim(p->svg_cache);
-        *out = os64_malloc(bytes);
+        *out = os64_malloc_from(bytes, caller);
     }
     if (!*out)
         return OS64_GEOMETRY_NO_MEMORY;
@@ -27176,6 +27469,17 @@ int main(int argc, char **argv)
             s_mse_asked = 1;
         else if (os64_streq(argv[arg], "--mse=off"))
             s_mse_asked = -1;
+        else if (os64_strlen(argv[arg]) >= 12 && os64_memcmp(argv[arg], "--mse-quota=", 12) == 0) {
+            const char *why = "";
+            if (os64_media_fed_quota_parse(argv[arg] + 12, &s_mse_quota_picture, &s_mse_quota_sound, &why))
+                os64_printf("yonder: MSE quotas picture %lu KiB, sound %lu KiB (--mse-quota)\n",
+                            (unsigned long)((s_mse_quota_picture ? s_mse_quota_picture : OS64_MEDIA_QUOTA_PICTURE) >> 10),
+                            (unsigned long)((s_mse_quota_sound ? s_mse_quota_sound : OS64_MEDIA_QUOTA_SOUND) >> 10));
+            else
+                os64_printf("yonder: %s: %s; the default quotas are kept (%lu MiB picture, %lu MiB sound)\n", argv[arg],
+                            why, (unsigned long)(OS64_MEDIA_QUOTA_PICTURE >> 20),
+                            (unsigned long)(OS64_MEDIA_QUOTA_SOUND >> 20));
+        }
         else if (os64_streq(argv[arg], "--plane-check"))
             s_plane_check = 1;
         else if (os64_strlen(argv[arg]) > 14 && os64_memcmp(argv[arg], "--plane-check=", 14) == 0) {
@@ -27353,7 +27657,8 @@ int main(int argc, char **argv)
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
-    const yonder_media_env_t media_env = {g.way.jar, s_preflight, g.cache, media_bell};
+    const yonder_media_env_t media_env = {g.way.jar, s_preflight, g.cache, media_bell, s_mse_quota_picture,
+                                          s_mse_quota_sound};
     yonder_media_start(&media_env);
     g.settle_due = YONDER_NEVER;
     g.ticker = yonder_ticker_start(g.win, BELL_TICK);

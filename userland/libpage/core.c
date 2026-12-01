@@ -84,8 +84,11 @@ char *p_copy(os64_page_t *page, const char *s, size_t n)
     return out;
 }
 
-bool p_grow(void **items, int32_t *cap, int32_t count, size_t size)
+// A region the heap takes for the array is booked to p_grow's caller
+// (os64/mem.h, the `_from` doors).
+bool __attribute__((noinline)) p_grow(void **items, int32_t *cap, int32_t count, size_t size)
 {
+    const void *caller = __builtin_return_address(0);
     if (count < *cap)
         return true;
     if (*cap > INT32_MAX / 2)
@@ -93,7 +96,7 @@ bool p_grow(void **items, int32_t *cap, int32_t count, size_t size)
     int32_t want = *cap != 0 ? *cap * 2 : 16;
     if (size != 0 && (size_t)want > SIZE_MAX / size)
         return false;
-    void *bigger = os64_realloc(*items, (size_t)want * size);
+    void *bigger = os64_realloc_from(*items, (size_t)want * size, caller);
     if (bigger == NULL)
         return false;
     *items = bigger;

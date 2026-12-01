@@ -77,7 +77,10 @@
 //    mdia, stbl or stsd; a sample entry's avcC or esds; a moof's traf,
 //    format § 4) is MALFORMED;
 //  - a media segment (a moof) before any init segment is
-//    MEDIA_BEFORE_INIT (MSE § 5.5.1 step 6.1);
+//    MEDIA_BEFORE_INIT (MSE § 5.5.1 step 6.1), and so is one after
+//    os64_media_fragment_owe_init and before the next init segment (the
+//    segment parser loop refuses one while a changeType's initialization
+//    segment is pending);
 //  - an init segment without mvex is NO_MVEX, one with samples of its own
 //    (entries in stts, stsc, stco, co64 or stsz) INIT_HAS_SAMPLES (format § 3);
 //  - an init segment with no picture or sound track is NO_TRACKS; one with
@@ -288,6 +291,7 @@ typedef struct {
     uint32_t ignored_size[OS64_MEDIA_FRAGMENT_MAX_IGNORED];  // and trex's default size
     uint32_t ignored_count;
     bool have_init;
+    bool init_owed;             // os64_media_fragment_owe_init's: no moof until the next init
     // The current moof's samples, ordered by stream position.
     os64_media_fragment_sample_t *sample;
     uint32_t sample_capacity, sample_count, sample_next;
@@ -309,8 +313,13 @@ bool os64_media_fragment_parsing_media(const os64_media_fragment_t *p);
 const char *os64_media_fragment_rule_name(os64_media_fragment_rule_t rule);
 // The spec's reset parser state (MSE § 5.5.2): a partial box and an
 // unfinished mdat are dropped, the error is cleared, and the init segment
-// is kept, so the media segments after an abort() still parse.
+// is kept, so the media segments after an abort() still parse. An owed
+// init stays owed.
 void os64_media_fragment_reset(os64_media_fragment_t *p);
+// changeType's "pending initialization segment for changeType" flag (MSE,
+// changeType): until an init segment is accepted, a moof is MEDIA_BEFORE_INIT.
+// The track counts the first init set still bind the next one.
+void os64_media_fragment_owe_init(os64_media_fragment_t *p);
 void os64_media_fragment_destroy(os64_media_fragment_t *p);
 
 void os64_media_fragment_slab_hold(os64_media_fragment_slab_t *slab);
