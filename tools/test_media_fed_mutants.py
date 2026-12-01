@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to libmedia's fed media glue
-(userland/libmedia/media_fed.c), against tools/test_media_fed_host.sh: a
+(userland/libmedia/media_fed.c, and the quotas the track buffer takes from
+it in media_track.c), against tools/test_media_fed_host.sh: a
 mutant is CAUGHT when the suite fails, MISSED when it passes, which means a
 test is missing and gets written. A build failure is neither.
 
@@ -26,6 +27,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 F = 'userland/libmedia/media_fed.c'
+T = 'userland/libmedia/media_track.c'
 CASES = 'bash tools/test_media_fed_host.sh "$OS64_FFMPEG_ARCHIVE"'
 
 mutants = [
@@ -49,6 +51,21 @@ mutants = [
      '    os64_media_buffer_reset_parser(&buf->track);\n    fed->ended = false;\n    result(buf, out);',
      '    os64_media_buffer_reset_parser(&buf->track);\n    os64_media_buffer_remove(&buf->track, 0, OS64_MEDIA_TIME_MAX);\n'
      '    fed->ended = false;\n    result(buf, out);'),
+    # The quota (os64_media_fed_quota, its spelling, and the track buffer's own quotas).
+    ('a-quota-setter-is-ignored', F,
+     '        b->track.quota_picture = fed->quota_picture;\n        b->track.quota_sound = fed->quota_sound;\n', ''),
+    ('a-quota-of-0-is-not-the-default', F,
+     'fed->quota_sound = sound_bytes ? sound_bytes : OS64_MEDIA_QUOTA_SOUND;', 'fed->quota_sound = sound_bytes;'),
+    ('the-quotas-go-to-the-wrong-kinds', T,
+     't->quota = t->kind == OS64_MEDIA_FRAGMENT_VIDEO ? b->quota_picture : b->quota_sound;',
+     't->quota = t->kind == OS64_MEDIA_FRAGMENT_VIDEO ? b->quota_sound : b->quota_picture;'),
+    ('a-buffer-before-its-init-is-held-to-the-default', T,
+     'incoming > (b->quota_picture > b->quota_sound ? b->quota_picture : b->quota_sound)',
+     'incoming > OS64_MEDIA_QUOTA_PICTURE'),
+    ('the-spelling-takes-0', F, 'if (unit == 0 || n == 0 ||', 'if (unit == 0 ||'),
+    ('the-spelling-takes-no-suffix', F, "*s == 'M' || *s == 'm' ? 1024u * 1024u : 0;", "*s == 'M' || *s == 'm' ? 1024u * 1024u : 1;"),
+    ('the-spelling-takes-trailing-text', F, "if (bad == 0 && *p != '\\0')", "if (0 && bad == 0 && *p != '\\0')"),
+    ('the-spelling-has-no-ceiling', F, 'n * unit > 4096ull * 1024 * 1024', '0'),
 ]
 
 caught, missed, unbuilt = [], [], []

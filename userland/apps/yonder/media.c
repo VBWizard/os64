@@ -1258,6 +1258,8 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
         session_free(m);
         return NULL;
     }
+    if (m->fed != NULL)
+        os64_media_fed_quota(m->fed, s_env.fed_quota_picture, s_env.fed_quota_sound);
     m->opening = true;              // until the player's first look (player_look)
     // On the list before the player starts, so a decoding thread that runs
     // at once is already one a freed loader slot rings.

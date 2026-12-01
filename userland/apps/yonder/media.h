@@ -32,12 +32,15 @@ typedef struct yonder_media yonder_media_t;
 // until yonder_media_stop: the browser's cookies, preflight cache and HTTP
 // cache, and how a thread tells the window it has news (rings the window's
 // media bell; any thread may call it). The agent is each request's own
-// (yonder_media_request_t).
+// (yonder_media_request_t). `fed_quota_picture` and `fed_quota_sound`: the
+// quotas of every fed media's buffers (os64_media_fed_quota; 0 for the
+// default), from --mse-quota.
 typedef struct {
     way_jar_t *jar;
     way_preflight_t *preflight;
     way_cache_t *cache;
     void (*ring)(void);
+    uint64_t fed_quota_picture, fed_quota_sound;
 } yonder_media_env_t;
 
 // The resource: its absolute address (http, https, data:, blob: or file:),
