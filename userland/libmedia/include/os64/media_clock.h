@@ -51,9 +51,9 @@
 //   the device first takes this start's sound
 //   (os64_media_clock_device_took), which can be later, so it measures the
 //   sink's latency and not the player's. A hold already run out is never
-//   lengthened: the reading has moved. A media paused, given its voice,
-//   then played is a START: the hold. No ear, no hold: the monotonic
-//   source (no sound, muted, refused) starts running at once.
+//   lengthened: the reading has moved. No ear, no hold: the
+//   monotonic source (no sound, muted, refused) starts running at once.
+//   A media paused, given its voice, then played is a START: the hold.
 // - NOT A HOLD: A REJOIN. A RUNNING media that gains its voice takes the
 //   heard source while it runs (os64_media_clock_source), and that is
 //   always the same rejoin, whatever gave it the voice: an unmute, the

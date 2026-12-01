@@ -319,8 +319,7 @@ static void readout_lines(app_t *a, const os64_media_player_facts_t *f, bool pla
                   f->decoded, f->decoded_depth, f->ready, f->ready_depth,
                   (unsigned long)(f->sound_queued * 1000ull / RATE), f->frames_held,
                   (unsigned long)(f->frames_bytes / 1024));
-    os64_snprintf(lines[n++], READOUT_CHARS,
-                  "ear: start held %ld ms, stills %lu, held ahead %lu, stepped behind %lu; rejoins %lu, %lu ms let go",
+    os64_snprintf(lines[n++], READOUT_CHARS, "ear: start held %ld ms, stills %lu, held ahead %lu, stepped %lu; rejoins %lu, %lu ms let go",
                   (long)(f->clock.start_held_us / 1000), (unsigned long)f->clock.stills,
                   (unsigned long)f->clock.held_ahead, (unsigned long)f->clock.jumped_behind,
                   (unsigned long)f->rejoins, (unsigned long)(f->rejoin_dropped * 1000ull / RATE));
