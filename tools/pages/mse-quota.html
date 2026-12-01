@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A full SourceBuffer</title>
+<!--
+  Media Source Extensions (MSE_DOM.md; MS.5.3): what a page meets when a
+  SourceBuffer is full, and that a player's answer works. Run it with a
+  small picture quota, `yonder --mse-quota=16K,8K` (a flag only, so no
+  page can set it); yonder's output says the quota it set. The 480p
+  clip's five fragments are looped three times with a rising
+  timestampOffset, thirty seconds of picture, each fragment appended as
+  soon as the last append ended.
+
+  What it checks:
+  - The refusal: an append that cannot fit throws QuotaExceededError at
+    once, with `updating` false, no `updatestart`, and `buffered` as it
+    was.
+  - The first refusal is answered as hls.js answers it: wait for play to
+    move on by a fragment, remove what is behind, append the same bytes
+    again. Every later one as Shaka answers it: wait a fragment, append
+    again, the host evicting what is behind to make room. Every retry
+    must be taken.
+  - Eviction behind: an append taken whose `buffered` starts later than
+    before it, with nothing removed by the page.
+  - It plays to `ended` with no element error.
+  PASS with at least one refusal and one eviction. Without a small quota
+  nothing is refused, and the page says SKIP rather than pass for the
+  wrong reason.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  video { background: #888; display: block; }
+  #log { font: 13px monospace; background: #f4f4f4; padding: 8px; white-space: pre-wrap; }
+</style>
+<h1>A full SourceBuffer</h1>
+<video id="v" controls autoplay muted width="640" height="360"></video>
+<pre id="log"></pre>
+<script src="mse-common.js"></script>
+<script>
+  const LOOPS = 3;
+  const v = document.getElementById('v');
+  MSE.watch(v, 150);
+  MSE.quality(v);
+
+  const start = sb => sb.buffered.length ? sb.buffered.start(0) : NaN;
+  // Resolves once play has reached `t` seconds.
+  const reached = t => new Promise(resolve => {
+    const look = () => {
+      if (v.currentTime < t) return;
+      v.removeEventListener('timeupdate', look);
+      resolve();
+    };
+    v.addEventListener('timeupdate', look);
+    look();
+  });
+  // Resolves once the play position is inside what is buffered: a position
+  // in no range is protected by nothing, and eviction would take the oldest.
+  const inside = () => new Promise(resolve => {
+    const look = () => {
+      const b = v.buffered;
+      if (v.currentTime <= 0 || b.length === 0 || v.currentTime < b.start(0) || v.currentTime >= b.end(0)) return;
+      v.removeEventListener('timeupdate', look);
+      resolve();
+    };
+    v.addEventListener('timeupdate', look);
+    look();
+  });
+  const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  // One append: {refused: true} at a QuotaExceededError, the refusal's
+  // own rules checked; otherwise {done}, a promise of its updateend.
+  async function tryAppend(sb, bytes) {
+    const before = MSE.ranges(sb.buffered);
+    let started = false;
+    const onStart = () => { started = true; };
+    sb.addEventListener('updatestart', onStart);
+    try {
+      sb.appendBuffer(bytes);
+    } catch (e) {
+      if (e.name !== 'QuotaExceededError') throw new Error('the append threw ' + e.name);
+      if (sb.updating) throw new Error('updating after the refusal');
+      if (MSE.ranges(sb.buffered) !== before) throw new Error('buffered moved at the refusal: ' + before + ' to ' +
+                                                              MSE.ranges(sb.buffered));
+      await nextTask();
+      sb.removeEventListener('updatestart', onStart);
+      if (started) throw new Error('updatestart after the refusal');
+      return {refused: true};
+    }
+    sb.removeEventListener('updatestart', onStart);
+    return {refused: false, done: new Promise((resolve, reject) => {
+      const done = () => { sb.removeEventListener('error', failed); resolve(); };
+      const failed = () => { sb.removeEventListener('updateend', done); reject(new Error('append error')); };
+      sb.addEventListener('updateend', done, {once: true});
+      sb.addEventListener('error', failed, {once: true});
+    })};
+  }
+
+  (async () => {
+    const low = await MSE.clip('sync-fed-480p');
+    const frags = low.index.fragments;
+    const span = frags[frags.length - 1][2] + frags[frags.length - 1][3];
+    const {ms, buffers: [vb]} = await MSE.open(v, [MSE.VIDEO_480]);
+    await MSE.append(vb, MSE.init(low));
+    // Six seconds to start on (a small quota holds a little more), and
+    // play() asked for: with no end to the stream and so little ahead,
+    // autoplay's HAVE_ENOUGH_DATA may never come.
+    const FIRST = 3;
+    for (let i = 0; i < FIRST; i++) await MSE.append(vb, MSE.fragment(low, i));
+    v.play().catch(e => MSE.note('play(): ' + e.name));
+    await inside();
+    MSE.note('playing inside ' + MSE.ranges(v.buffered));
+
+    let refusals = 0, retries = 0, evictions = 0;
+    for (let loop = 0; loop < LOOPS; loop++) {
+      for (let i = loop === 0 ? FIRST : 0; i < frags.length; i++) {
+        if (i === 0) vb.timestampOffset = loop * span;
+        const bytes = MSE.fragment(low, i);
+        const was = start(vb);
+        let r = await tryAppend(vb, bytes);
+        let removed = false;
+        if (r.refused) {
+          refusals++;
+          MSE.note('refused at ' + (loop * span + frags[i][2]) + ' s, t ' + v.currentTime.toFixed(2) + ', buffered ' +
+                   MSE.ranges(vb.buffered));
+          await reached(v.currentTime + frags[i][3] + 0.2);
+          if (refusals === 1 && v.currentTime - 1 > start(vb)) {
+            await MSE.remove(vb, 0, v.currentTime - 1);
+            removed = true;
+            MSE.note('removed behind: buffered ' + MSE.ranges(vb.buffered));
+          }
+          r = await tryAppend(vb, bytes);
+          if (r.refused) throw new Error('the retry at ' + (loop * span + frags[i][2]) + ' s was refused too');
+          retries++;
+        }
+        await r.done;
+        if (!removed && start(vb) > was) {
+          evictions++;
+          MSE.note('evicted behind: buffered ' + MSE.ranges(vb.buffered));
+        }
+      }
+    }
+    ms.endOfStream();
+    v.addEventListener('ended', () => {
+      const what = 'evictions ' + evictions + ', refusals ' + refusals + ', retries ' + retries + ', ended at ' +
+                   v.currentTime.toFixed(2);
+      if (v.error) MSE.verdict(false, 'the element failed, code ' + v.error.code);
+      else if (refusals === 0) MSE.skip('no refusal, so no small quota on this run (' + what + ')');
+      else MSE.verdict(evictions > 0 && retries === refusals, what);
+    });
+    v.addEventListener('error', () => MSE.verdict(false, 'the element failed, code ' + v.error.code));
+  })().catch(e => MSE.verdict(false, e.message));
+</script>

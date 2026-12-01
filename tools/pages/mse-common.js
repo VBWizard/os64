@@ -7,6 +7,8 @@
 // output (console.log), and ends with ONE line a harness reads:
 //   MSE VERDICT <page>: PASS <what held>
 //   MSE VERDICT <page>: FAIL <why>
+//   MSE VERDICT <page>: SKIP <why> (the run could not test what the page
+//   tests, so it neither passes nor fails)
 // The title carries the readyState, the time and the verdict once it is in.
 
 const MSE = (() => {
@@ -21,14 +23,16 @@ const MSE = (() => {
     console.log(line);
   }
 
-  function verdict(ok, what) {
+  function decide(word, what) {
     if (decided) return;
     decided = true;
-    const line = 'MSE VERDICT ' + page + ': ' + (ok ? 'PASS ' : 'FAIL ') + what;
+    const line = 'MSE VERDICT ' + page + ': ' + word + ' ' + what;
     if (log) log.textContent += line + '\n';
     console.log(line);
-    document.title = (ok ? 'PASS ' : 'FAIL ') + page;
+    document.title = word + ' ' + page;
   }
+  const verdict = (ok, what) => decide(ok ? 'PASS' : 'FAIL', what);
+  const skip = what => decide('SKIP', what);
 
   function ranges(r) {
     const out = [];
@@ -139,6 +143,6 @@ const MSE = (() => {
   const VIDEO_480 = 'video/mp4; codecs="avc1.64001f"';
   const VIDEO_720 = 'video/mp4; codecs="avc1.640020"';
   const AUDIO = 'audio/mp4; codecs="mp4a.40.2"';
-  return {note, verdict, ranges, clip, init, fragment, append, appendCut, remove, open, watch, quality,
+  return {note, verdict, skip, ranges, clip, init, fragment, append, appendCut, remove, open, watch, quality,
           VIDEO_480, VIDEO_720, AUDIO};
 })();
