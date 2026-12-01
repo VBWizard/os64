@@ -98,15 +98,18 @@ void h_error(os64_html_parser_t *p, const char *name)
     if (n != SIZE_MAX)
         p->d->pub.parse_errors++;
 }
-void *d_alloc(HDoc *d, size_t size, int64_t *why)
+// A region the heap takes for the block is booked to d_alloc's caller
+// (os64/mem.h, the `_from` doors).
+void *__attribute__((noinline)) d_alloc(HDoc *d, size_t size, int64_t *why)
 {
+    const void *caller = __builtin_return_address(0);
     if (size > SIZE_MAX - sizeof(HBlock) ||
         size + sizeof(HBlock) > d->budget - d->pub.arena_bytes ||
         (d->charge_group && size + sizeof(HBlock) > d->charge_group->limit - d->charge_group->bytes)) {
         *why = OS64_HTML_ARENA_EXHAUSTED;
         return NULL;
     }
-    HBlock *b = os64_malloc(sizeof(*b) + size);
+    HBlock *b = os64_malloc_from(sizeof(*b) + size, caller);
     if (!b) {
         *why = OS64_HTML_NO_MEMORY;
         return NULL;
