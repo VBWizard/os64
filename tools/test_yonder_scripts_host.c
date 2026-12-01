@@ -3473,6 +3473,64 @@ static void input_window_keys(void) {
     check(probe_text_is("log","took w"),"input: the same key with the page focused is the page's");
     probe_drop();
 }
+static void hid_arrow_press(uint8_t usage, char direction)
+{
+    os64_gui_event_t ev = {.type=OS64_GUI_EVENT_KEY_DOWN,
+                           .key={.scancode=usage, .modifiers=OS64_GUI_MOD_HID}};
+    const char bytes[] = {0x1b, '[', direction};
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        ev.key.ascii = bytes[i];
+        window_event(NULL, &ev);
+    }
+}
+
+static void hid_arrow_release(uint8_t usage)
+{
+    os64_gui_event_t ev = {.type=OS64_GUI_EVENT_KEY_UP,
+                           .key={.scancode=usage, .modifiers=OS64_GUI_MOD_HID}};
+    window_event(NULL, &ev);
+}
+
+static void input_hid_arrows(void)
+{
+    probe_page("<p id=log>-</p><div style='height:1800px'>room to scroll</div><script>"
+        "var held={}, events=[], cancel=true;"
+        "function record(e){if(e.type==='keydown')held[e.keyCode]=1;"
+        "if(e.type==='keyup')delete held[e.keyCode];"
+        "events.push(e.type+'/'+e.key+'/'+e.which);"
+        "document.getElementById('log').textContent=events.join(' ')+' held '+Object.keys(held).join(',');"
+        "if(cancel)e.preventDefault();}"
+        "document.addEventListener('keydown',record);document.addEventListener('keyup',record);"
+        "document.addEventListener('keypress',record);</script>", true);
+    script_turn();
+    bool was_running = g.running;
+    g.running = true;
+    g.view.cls = &kViewClass;
+    os64_ui_set_focus(&g.ui, &g.view);
+    inputs_run();
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_press(0x4f, 'C');
+    hid_arrow_release(0x51);
+    check(probe_text_is("log","keydown/ArrowDown/40 keydown/ArrowRight/39 keyup/ArrowDown/40 held 39")
+          && g.sy == 0 && g.seq == 0,
+          "HID arrows: a held diagonal, one independent release, and no canceled scroll");
+    hid_arrow_release(0x4f);
+    hid_arrow_press(0x50, 'D');
+    hid_arrow_release(0x50);
+    hid_arrow_press(0x52, 'A');
+    hid_arrow_release(0x52);
+    check(probe_text_is("log","keydown/ArrowDown/40 keydown/ArrowRight/39 keyup/ArrowDown/40 "
+          "keyup/ArrowRight/39 keydown/ArrowLeft/37 keyup/ArrowLeft/37 keydown/ArrowUp/38 keyup/ArrowUp/38 held "),
+          "HID arrows: four physical keys report the game codes on both edges without a keypress");
+    check(yonder_scripts_address(g.page.scripts,"javascript:void(cancel=false)",NULL) && script_turn(),
+          "HID arrows: the page releases its scroll shortcut");
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_release(0x51);
+    check(g.sy > 0 && g.seq == 0, "HID arrows: an uncanceled burst scrolls the view");
+    g.running = was_running;
+    probe_drop();
+}
+
 static void input_forms(void) {
     probe_page("<form id=f action=/send><input id=field name=q><input id=tick type=checkbox name=t>"
         "<button id=send>send</button><button id=undo type=reset>undo</button></form><p id=log>-</p>"
@@ -3912,6 +3970,7 @@ static void input_cases(void) {
     input_hover();
     input_forms();
     input_window_keys();
+    input_hid_arrows();
     input_ui_events();
     input_script_buttons();
     input_validation();

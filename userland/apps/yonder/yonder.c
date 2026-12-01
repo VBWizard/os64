@@ -3399,6 +3399,7 @@ static struct {
     char focus_value[512];
     size_t focus_len;
     uint8_t key_seq;
+    uint8_t cancelled_arrow_bursts;
 } g;   // zeroed: the session's histories are large, and .data would carry them in the file
 
 // What marked the whole view for a paint (mark_whole), counted by the
@@ -20820,6 +20821,7 @@ static void input_lost(void)
     yonder_scripts_pointer_cancel(g.page.scripts);
     s_pointer_cancel_owed = true;
     g.seq = g.key_seq = 0;
+    g.cancelled_arrow_bursts = 0;
     g.pressed_link = -1;
     if (g.pressed_node != NULL)
         os64_html_release(g.pointer_doc, g.pressed_node);
@@ -20831,14 +20833,37 @@ static void input_lost(void)
 // the control holding focus (the page's body when the view has it, or
 // nothing does). A cancelled one is not typed. A key typed into the
 // window's own controls — the address field, the bar — is no page's: a
-// page that takes single keys as shortcuts would take them from there. Keys in a VT100 burst (the arrows, ESC [ A)
-// are libui's own and are not dispatched (DOM.md § D7b, as built: Booked).
+// page that takes single keys as shortcuts would take them from there.
 static bool key_event(const os64_gui_event_t *ev)
 {
-    if (!scripts_live() || (ev->type != OS64_GUI_EVENT_KEY_DOWN && ev->type != OS64_GUI_EVENT_KEY_UP))
+    if (ev->type != OS64_GUI_EVENT_KEY_DOWN && ev->type != OS64_GUI_EVENT_KEY_UP)
         return false;
     unsigned char a = (unsigned char)ev->key.ascii;
-    if (ev->type == OS64_GUI_EVENT_KEY_DOWN) {
+    bool down = ev->type == OS64_GUI_EVENT_KEY_DOWN;
+    const char *arrow = NULL;
+    uint32_t arrow_code = 0;
+    uint8_t burst_bit = 0;
+    // HID usages identify both edges. On press the driver sends ESC, '['
+    // and a direction letter, tagged with the same usage. Decide the native
+    // default on the first byte so a widget receives a complete burst or none.
+    if ((ev->key.modifiers & OS64_GUI_MOD_HID) &&
+        ev->key.scancode >= 0x4f && ev->key.scancode <= 0x52) {
+        static const struct { const char *name; uint32_t code; } arrows[] = {
+            {"ArrowRight", 39}, {"ArrowLeft", 37}, {"ArrowDown", 40}, {"ArrowUp", 38}
+        };
+        unsigned index = ev->key.scancode - 0x4f;
+        burst_bit = (uint8_t)(1u << index);
+        if (down && a != 0x1b && a != 0)
+            return (g.cancelled_arrow_bursts & burst_bit) != 0;
+        g.cancelled_arrow_bursts &= (uint8_t)~burst_bit;
+        arrow = arrows[index].name;
+        arrow_code = arrows[index].code;
+        if (down)
+            g.key_seq = 0;
+    }
+    if (!scripts_live())
+        return false;
+    if (down && !arrow) {
         if (a == 0x1b) {
             g.key_seq = 1;
             return false;
@@ -20851,8 +20876,8 @@ static bool key_event(const os64_gui_event_t *ev)
             return false;
         }
     }
-    bool printable = a >= 0x20 && a != 0x7f;
-    if (!printable && a != '\r' && a != '\n' && a != '\b' && a != 0x7f && a != '\t')
+    bool printable = !arrow && a >= 0x20 && a != 0x7f;
+    if (!arrow && !printable && a != '\r' && a != '\n' && a != '\b' && a != 0x7f && a != '\t')
         return false;
     // A player's keys are its element's, as a native control's are in
     // other browsers: the page hears them, may prevent them, and they are
@@ -20866,9 +20891,9 @@ static bool key_event(const os64_gui_event_t *ev)
     if (printable)
         name[os64_utf8_encode(a, name)] = '\0';
     os64_dom_event_t key = {.bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_KEY,
-                            .key = printable ? name : a == '\t' ? "Tab" : a == '\b' || a == 0x7f
+                            .key = arrow ? arrow : printable ? name : a == '\t' ? "Tab" : a == '\b' || a == 0x7f
                                    ? "Backspace" : "Enter",
-                            .key_code = a >= 'a' && a <= 'z' ? (uint32_t)(a - 'a' + 'A')
+                            .key_code = arrow ? arrow_code : a >= 'a' && a <= 'z' ? (uint32_t)(a - 'a' + 'A')
                                       : a == '\n' ? 13 : a == 0x7f ? 8 : a,
                             .shift = (ev->key.modifiers & OS64_GUI_MOD_SHIFT) != 0,
                             .ctrl = (ev->key.modifiers & OS64_GUI_MOD_CTRL) != 0,
@@ -20879,8 +20904,10 @@ static bool key_event(const os64_gui_event_t *ev)
         return false;
     }
     key.type = "keydown";
-    if (page_event(&key, target))
+    if (page_event(&key, target)) {
+        g.cancelled_arrow_bursts |= burst_bit;
         return true;
+    }
     if (!printable)
         return false;
     // A keypress's codes are its character's, keyCode as well as charCode
