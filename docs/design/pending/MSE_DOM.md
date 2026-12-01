@@ -90,7 +90,7 @@ saying why.**
 | `appendBuffer(data)` | table 3.1 | from prepare append: InvalidStateError (removed; updating; the element has an error); QuotaExceededError (still full after eviction); TypeError (detached buffer: WebIDL) |
 | `abort()` | table 3.2 | InvalidStateError (removed); InvalidStateError (parent not "open"); InvalidStateError (range removal running) |
 | `remove(start, end)` | table 3.3 | InvalidStateError (removed); InvalidStateError (updating); TypeError (duration NaN); TypeError (start < 0 or > duration); TypeError (end ≤ start or NaN) |
-| `changeType(type)` | § 5: reset parser state, pending-init flag set; ended→open | TypeError (empty); InvalidStateError (removed); InvalidStateError (updating); NotSupportedError. **v1 refuses every type** (NotSupportedError after the checks); MS.5 owns the switch (a DEBTS row) |
+| `changeType(type)` | § 5: the host asked (`can_retype`, § 4) before anything changes; on its yes, ended→open, then the host retypes the buffer (`retype`: reset parser state, an init segment owed before the next media segment) | TypeError (empty); InvalidStateError (removed); InvalidStateError (updating); NotSupportedError (a type isTypeSupported refuses, the host's no, or a host without the pair), with nothing changed. A change of kind is the host's yes like any supported type; its init segment is then the append error (MS.5.2) |
 | `audioTracks` `videoTracks` `textTracks` | absent in v1 (decision 8) | — |
 | `onupdatestart` `onupdate` `onupdateend` `onerror` `onabort` | handler attributes | — |
 
@@ -123,7 +123,8 @@ activeSourceBuffers). Every add/remove event on them is QUEUED (§ 6).
 | closed | element's resource fetch reaches local mode with this source (src = its object URL, the URL resolved in the MediaSource registry) | open | S: `[[has ever been attached]]`; S: element's delaying-the-load-event flag false; S: provider `fed_open` (§ 4); S: readyState "open"; Q: `sourceopen` at the MediaSource. Element continues its local-mode resource fetch |
 | open or ended | attach attempted again (another element, the same URL) | unchanged | the OTHER element runs "cannot be fetched at all" (§ 3.15.1 step 1.4: readyState not "closed") |
 | open | `endOfStream()` / `endOfStream("network"/"decode")`; or append error (decode) | ended | table 2.3 |
-| ended | appendBuffer, remove, `mode`/`timestampOffset` set, changeType | open | S: readyState "open"; Q: `sourceopen` — before the operation's own checks that may still throw (§ 5's quirk, kept) |
+| ended | appendBuffer, remove, `mode`/`timestampOffset` set | open | S: readyState "open"; Q: `sourceopen` — before the operation's own checks that may still throw (§ 5's quirk, kept) |
+| ended | changeType, once its checks and the host's `can_retype` said yes | open | S: readyState "open"; Q: `sourceopen` — after every check, so a refused changeType leaves the source ended (the spec's step order, and Chromium's) |
 | open or ended | detach: the element's load algorithm, a new `src`, `removeAttribute('src')` + load, the dedicated media source failure steps (an end of stream with an error at HAVE_NOTHING, table 2.3; Chromium's choice, which neither standard makes), page teardown (no events then) | closed | S: readyState "closed"; S: duration NaN; S: activeSourceBuffers emptied, Q: `removesourcebuffer` at it; S: sourceBuffers emptied, Q: `removesourcebuffer` at it; Q: `sourceclose`. Each SourceBuffer becomes "removed" (every member that checks throws). Each SB with an APPEND in flight: Q `abort`, Q `updateend` at it FIRST (§ 9.1), then the lists' events and `sourceclose` as listed; a REMOVE in flight: cancelled, no events. Last, S: provider `fed_close` |
 
 The element's own events at attach are the media element's as today for a
@@ -238,6 +239,7 @@ holds a lock of the session's.
 | `fed_end` | session | — | no more frames: the end of the highest range is `ended` |
 | `fed_close` | session | — | detach: the session and every SB freed |
 | `type_supported` (optional) | MIME type with its parameters, no session | yes / no | whether the host plays a SourceBuffer of that type (libmedia's `os64_media_fed_type_supported`); isTypeSupported and addSourceBuffer say yes only when § 7's table and this both do; absent, the table alone answers |
+| `can_retype` and `retype` (optional, both or neither) | `can_retype`: session, sb, the type; `retype`: the same and `out *` | `can_retype`: yes / no, changing nothing; `retype`: as `reset` | changeType's halves (MS.5.2, § 2's row): `can_retype` is asked after changeType's checks and says yes to any type `type_supported` takes while the buffer is listed, a change of kind included; `retype` is reset parser state, an init segment owed before the next media segment (a media segment first is the append error, and the debt survives `abort()`), and an ended media reopened (libmedia's `os64_media_fed_retype`). Absent, changeType answers NotSupportedError |
 | (existing) `play`, `pause`, `seek`, `settings`, `facts` | session | as today | as today; `facts` fills current/future/enough from the ranges and the play position (MS § 5), the two playback-quality counters (`frames_shown`, `frames_dropped`), and `error` = `OS64_DOM_MEDIA_ERR_DECODE` when the decoder refuses a frame; `probed`, `duration` and `seekable` are not read |
 
 | Kept by | What |

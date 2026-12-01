@@ -41,6 +41,12 @@ typedef struct {
     os64_dom_fed_result_t held;     /* what the poll answers once the parse is done */
     int parses, polls, resets, removes, takes, evicts, assigned;
     bool asked_ended;               /* the last ranges call's `ended` */
+    /* changeType, as the host keeps it: the kinds of the buffer's first
+     * init ("v", "a", "av"), an init owed by a retype, the retypes and the
+     * questions asked. */
+    char kinds[8];
+    bool owed;
+    int retypes, retype_asks;
 } FedBuffer;
 
 typedef struct {
@@ -56,6 +62,7 @@ typedef struct {
 static FedSession fed_sessions[4];
 static size_t fed_opened, fed_closed;
 static bool fed_refuse_add;
+static bool fed_refuse_retype;      /* can_retype's answer is no */
 
 static void *fed_open(void *opaque, const os64_html_node_t *node)
 {
@@ -154,6 +161,16 @@ static void fed_parse(void *opaque, void *session, void *buffer, os64_dom_fed_re
         char kinds[8];
         double x, y;
         if (sscanf(word, "init:%7[av]:%lf", kinds, &x) == 2 || sscanf(word, "init:%7[av]:nan", kinds) == 1) {
+            /* After a retype, an init of other kinds than the buffer's
+             * first is the append error, as the host's parser answers it
+             * (MSE § 5.5.7's track counts, through a changeType). */
+            if (b->retypes > 0 && b->kinds[0] != '\0' && strcmp(kinds, b->kinds) != 0) {
+                out->status = OS64_DOM_FED_ERROR;
+                snprintf(out->message, sizeof(out->message), "an init segment with another number of tracks of a kind");
+                break;
+            }
+            if (b->kinds[0] == '\0') snprintf(b->kinds, sizeof(b->kinds), "%s", kinds);
+            b->owed = false;
             /* The first init's tracks and duration are reported (the seam's
              * rule: the first decides the duration). */
             if (out->inits++ == 0) {
@@ -162,6 +179,11 @@ static void fed_parse(void *opaque, void *session, void *buffer, os64_dom_fed_re
                 out->init_duration = strstr(word, ":nan") != NULL ? NAN : x;
             }
         } else if (sscanf(word, "frames:%lf:%lf", &x, &y) == 2) {
+            if (b->owed) {
+                out->status = OS64_DOM_FED_ERROR;
+                snprintf(out->message, sizeof(out->message), "a media segment before the init segment it needs");
+                break;
+            }
             double start = x + b->offset, end = y + b->offset;
             if (b->mode == OS64_DOM_FED_SEQUENCE) {
                 double at = isnan(b->group_start) ? b->group_end : b->group_start;
@@ -271,9 +293,26 @@ static void fed_end(void *opaque, void *session)
     ((FedSession *)session)->ends++;
 }
 
+/* changeType's pair: yes unless told otherwise; the retype is a reset, an
+ * init owed and the type kept. */
+static bool fed_can_retype(void *opaque, void *session, void *buffer, const char *type)
+{
+    (void)opaque; (void)session; (void)type;
+    ((FedBuffer *)buffer)->retype_asks++;
+    return !fed_refuse_retype;
+}
+static void fed_retype(void *opaque, void *session, void *buffer, const char *type, os64_dom_fed_result_t *out)
+{
+    FedBuffer *b = buffer;
+    fed_reset(opaque, session, buffer, out);
+    b->owed = true;
+    b->retypes++;
+    snprintf(b->type, sizeof(b->type), "%s", type);
+}
+
 static const os64_dom_fed_provider_t fed_provider = {
     NULL, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take, fed_parse, fed_poll, fed_reset,
-    fed_remove, fed_set, fed_ranges, fed_duration, fed_end, NULL, NULL, NULL,
+    fed_remove, fed_set, fed_ranges, fed_duration, fed_end, NULL, fed_can_retype, fed_retype,
 };
 
 /* A MediaSource's object URL names it with a random UUID. */
@@ -305,6 +344,7 @@ static DomFixture mse_fixture(DomFixture *slot)
     memset(fed_sessions, 0, sizeof(fed_sessions));
     fed_opened = fed_closed = 0;
     fed_refuse_add = false;
+    fed_refuse_retype = false;
     memset(media_sessions, 0, sizeof(media_sessions));
     media_opened = media_closed = 0;
     media_activated = media_refuse = false;
@@ -471,7 +511,7 @@ static void dom_mse_buffer_cases(void)
         "throws('TypeError',()=>sb.appendBuffer('text'));"
         "sb.mode='bogus';assert(sb.mode==='segments','an unknown mode is no assignment');"
         "throws('TypeError',()=>{sb.timestampOffset=Infinity});throws('TypeError',()=>{sb.appendWindowStart=-1});"
-        "throws('TypeError',()=>{sb.appendWindowEnd=0});throws('NotSupportedError',()=>sb.changeType('video/mp4'));"
+        "throws('TypeError',()=>{sb.appendWindowEnd=0});throws('NotSupportedError',()=>sb.changeType('video/webm; codecs=\"vp9\"'));"
         "throws('TypeError',()=>sb.changeType(''));"
         "throws('TypeError',()=>sb.remove(0,1));",
         "mse: a SourceBuffer");
@@ -601,6 +641,127 @@ static void dom_mse_sequence_cases(void)
     mse_script(&f, "assert(sb.updating&&heard()==='sb:updatestart','still parsing');", "mse: still parsing");
     media_turn(&f, "mse: pending turn 3");
     mse_script(&f, "assert(!sb.updating&&heard()==='sb:update sb:updateend','the poll ended it');", "mse: parsed elsewhere");
+    fixture_free(&f);
+}
+
+/* A buffer whose init and first frames are in, for changeType's cases:
+ * globals v, ms, sb, and the events heard so far cleared. */
+static FedBuffer *mse_retype_fixture(DomFixture *f, const char *what)
+{
+    mse_fixture(f);
+    if (!fixture_ready(f)) return NULL;
+    mse_with_buffer(f, what);
+    mse_script(f, "heard();sb.appendBuffer(B('init:v:10 frames:0:4'));", what);
+    media_turn(f, what);
+    mse_script(f, "heard();", what);
+    return &fed_sessions[0].buffers[0];
+}
+
+#define MSE_MAIN "'video/mp4; codecs=\"avc1.4d401e\"'"
+#define MSE_DECODE_END "'sb:updatestart sb:error sb:updateend ms:sourceended v:error'"
+
+/* changeType (MSE § 3.x; MSE_DOM.md § 5): its three exceptions, the
+ * refusal that changes nothing, ended to open before the retype, and what
+ * the host then owes. */
+static void dom_mse_change_type_cases(void)
+{
+    DomFixture f;
+    FedBuffer *b = mse_retype_fixture(&f, "mse changeType: refusals");
+    if (b == NULL) return;
+    /* Refusals on an ended source: nothing reopens, and the host is asked
+     * only about a type isTypeSupported takes. */
+    fed_refuse_retype = true;
+    mse_script(&f, "ms.endOfStream();", "mse changeType: ended");
+    media_turn(&f, "mse changeType: ended turn");
+    mse_script(&f, "heard();assert(ms.readyState==='ended');"
+                   "throws('TypeError',()=>sb.changeType(''));"
+                   "throws('NotSupportedError',()=>sb.changeType('video/webm; codecs=\"vp9\"'));"
+                   "throws('NotSupportedError',()=>sb.changeType(" MSE_MAIN "));"
+                   "assert(ms.readyState==='ended','a refusal reopens nothing');",
+               "mse changeType: refused");
+    check(b->retype_asks == 1 && b->retypes == 0, "mse changeType: the host asked once, nothing retyped");
+    media_turn(&f, "mse changeType: refused turn");
+    mse_script(&f, "const h=heard();assert(h==='','no sourceopen: '+h);", "mse changeType: refused, quiet");
+    /* The host's yes: open at once, sourceopen queued, the buffer retyped
+     * and still listed and active. */
+    fed_refuse_retype = false;
+    mse_script(&f, "const r=sb.changeType(" MSE_MAIN ");"
+                   "assert(r===undefined&&ms.readyState==='open'&&!sb.updating,'opened at once');"
+                   "assert(ms.sourceBuffers[0]===sb&&ms.activeSourceBuffers[0]===sb,'still listed and active');",
+               "mse changeType: accepted");
+    check(b->retypes == 1 && b->resets == 1 && b->owed && strcmp(b->type, "video/mp4; codecs=\"avc1.4d401e\"") == 0,
+          "mse changeType: the host retyped the buffer to the type");
+    media_turn(&f, "mse changeType: accepted turn");
+    mse_script(&f, "const h=heard();assert(h==='ms:sourceopen','reopened: '+h);", "mse changeType: sourceopen");
+    /* The new init, then its frames, past the duration endOfStream set. */
+    mse_script(&f, "sb.appendBuffer(B('init:v:nan frames:4:8'));", "mse changeType: the new init");
+    media_turn(&f, "mse changeType: the new init's turn");
+    mse_script(&f, "const h=heard();assert(h==='sb:updatestart v:durationchange sb:update sb:updateend','taken: '+h);"
+                   "assert(R(sb.buffered)==='0-8'&&ms.duration===8&&v.error===null,R(sb.buffered));",
+               "mse changeType: the new init taken");
+    check(!b->owed, "mse changeType: the init paid what was owed");
+    fixture_free(&f);
+
+    /* A media segment before the init the retype owes: the append error. */
+    b = mse_retype_fixture(&f, "mse changeType: frames first");
+    if (b == NULL) return;
+    mse_script(&f, "sb.changeType(" MSE_MAIN ");sb.appendBuffer(B('frames:4:6'));", "mse changeType: frames first");
+    media_turn(&f, "mse changeType: frames first turn");
+    mse_script(&f, "const h=heard();assert(h===" MSE_DECODE_END ",'frames first: '+h);"
+                   "assert(v.error.code===3&&R(sb.buffered)==='0-4','nothing kept');",
+               "mse changeType: frames first refused");
+    fixture_free(&f);
+
+    /* The retype resets parser state: a media segment half parsed no
+     * longer holds the mode. */
+    b = mse_retype_fixture(&f, "mse changeType: parser state");
+    if (b == NULL) return;
+    mse_script(&f, "sb.appendBuffer(B('frames:4:6 media'));", "mse changeType: half a segment");
+    media_turn(&f, "mse changeType: half a segment turn");
+    mse_script(&f, "throws('InvalidStateError',()=>{sb.mode='sequence'});sb.changeType(" MSE_MAIN ");"
+                   "sb.mode='sequence';assert(sb.mode==='sequence','the mode is free again');",
+               "mse changeType: parser state reset");
+    fixture_free(&f);
+
+    /* The owed init survives abort(). */
+    b = mse_retype_fixture(&f, "mse changeType: abort");
+    if (b == NULL) return;
+    mse_script(&f, "sb.changeType(" MSE_MAIN ");sb.abort();sb.appendBuffer(B('frames:4:6'));", "mse changeType: abort");
+    media_turn(&f, "mse changeType: abort turn");
+    mse_script(&f, "const h=heard();assert(h===" MSE_DECODE_END ",'after abort: '+h);", "mse changeType: still owed");
+    fixture_free(&f);
+
+    /* A change of kind returns; the other kind's init is the append error. */
+    b = mse_retype_fixture(&f, "mse changeType: kind");
+    if (b == NULL) return;
+    mse_script(&f, "assert(sb.changeType('audio/mp4; codecs=\"mp4a.40.2\"')===undefined,'a change of kind returns');"
+                   "sb.appendBuffer(B('init:a:nan'));",
+               "mse changeType: kind");
+    check(b->retypes == 1, "mse changeType: a change of kind is retyped");
+    media_turn(&f, "mse changeType: kind turn");
+    mse_script(&f, "const h=heard();assert(h===" MSE_DECODE_END ",'another kind: '+h);assert(v.error.code===3);",
+               "mse changeType: another kind's init refused");
+    fixture_free(&f);
+
+    /* While updating, and once removed: InvalidStateError, the host not
+     * asked. */
+    b = mse_retype_fixture(&f, "mse changeType: updating");
+    if (b == NULL) return;
+    mse_script(&f, "sb.appendBuffer(B('frames:4:6'));throws('InvalidStateError',()=>sb.changeType(" MSE_MAIN "));",
+               "mse changeType: updating");
+    media_turn(&f, "mse changeType: updating turn");
+    mse_script(&f, "heard();ms.removeSourceBuffer(sb);throws('InvalidStateError',()=>sb.changeType(" MSE_MAIN "));",
+               "mse changeType: removed");
+    check(b->retype_asks == 0 && b->retypes == 0, "mse changeType: neither asked the host");
+    fixture_free(&f);
+
+    /* A host without the pair refuses every type, as v1 did. */
+    mse_fixture(&f);
+    if (!fixture_ready(&f)) return;
+    os64_dom_set_fed(f.binding, &fed_provider_no_aac);
+    mse_with_buffer(&f, "mse changeType: no pair");
+    mse_script(&f, "throws('NotSupportedError',()=>sb.changeType(" MSE_MAIN "));", "mse changeType: no pair");
+    check(fed_sessions[0].buffers[0].retypes == 0, "mse changeType: nothing retyped without the pair");
     fixture_free(&f);
 }
 
@@ -916,6 +1077,7 @@ static void dom_mse_cases(void)
     dom_mse_buffer_cases();
     dom_mse_sequence_cases();
     dom_mse_end_cases();
+    dom_mse_change_type_cases();
     dom_mse_remove_cases();
     dom_mse_detach_cases();
     dom_mse_lifetime_cases();

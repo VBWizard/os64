@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>changeType</title>
+<!--
+  Media Source Extensions (MSE_DOM.md § 5; MS.5.2): SourceBuffer.changeType.
+  The large picture plays the H.264 Main 480p clip's first two fragments,
+  then its SourceBuffer changes type to H.264 High and takes the 720p clip's
+  initialization segment and its last three fragments, as a player does
+  when its renditions differ in profile. The two small pictures each fail
+  on purpose, one after a change of kind (a picture buffer changed to sound
+  and given the sound's initialization segment), one after a media segment
+  appended before the initialization segment a change of type owes. The
+  three exceptions of changeType's first steps are checked along the way:
+  an empty type, a buffer still updating, and a buffer removed from its
+  MediaSource. Needs yonder's `mse = on`.
+
+  What to look for: at four seconds the large picture sharpens with no
+  stall, and `resize` says 854x480 then 1280x720; the small pictures stay
+  grey. PASS once the large picture's `ended` fires having seen both sizes,
+  with every check above held.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  video { background: #888; display: inline-block; vertical-align: top; margin-right: 8px; }
+  #log { font: 13px monospace; background: #f4f4f4; padding: 8px; white-space: pre-wrap; }
+</style>
+<h1>changeType</h1>
+<video id="v" controls autoplay muted width="640" height="360"></video>
+<video id="k" muted width="160" height="90"></video>
+<video id="w" muted width="160" height="90"></video>
+<pre id="log"></pre>
+<script src="mse-common.js"></script>
+<script>
+  const MAIN = 'video/mp4; codecs="avc1.4d401e"';
+  const v = document.getElementById('v'), k = document.getElementById('k'), w = document.getElementById('w');
+  const sizes = [];
+  const held = [];
+  v.addEventListener('resize', () => sizes.push(v.videoWidth + 'x' + v.videoHeight));
+  MSE.watch(v, 90);
+  MSE.quality(v);
+
+  function check(ok, what) {
+    if (!ok) throw new Error(what);
+    held.push(what);
+    MSE.note('held: ' + what);
+  }
+  function throwsNamed(name, f) {
+    try { f(); } catch (e) { return e.name === name; }
+    return false;
+  }
+  // True when the append ends in the append error.
+  const appendFails = (sb, bytes) => MSE.append(sb, bytes).then(() => false, () => true);
+
+  (async () => {
+    const [main, high, sound] = await Promise.all([MSE.clip('sync-fed-480p-main'), MSE.clip('sync-fed-720p'),
+                                                   MSE.clip('sync-fed-a48')]);
+
+    // A change of kind: changeType returns; the other kind's init segment
+    // is the append error, and the element's decode error.
+    {
+      const {ms, buffers: [kb]} = await MSE.open(k, [MAIN]);
+      await MSE.append(kb, MSE.init(main));
+      await MSE.append(kb, MSE.fragment(main, 0));
+      check(kb.changeType(MSE.AUDIO) === undefined, 'a change of kind returns');
+      check(await appendFails(kb, MSE.init(sound)) && k.error && k.error.code === 3,
+            'the other kind\'s init segment is the decode error');
+      ms.removeSourceBuffer(kb);
+      check(throwsNamed('InvalidStateError', () => kb.changeType(MAIN)), 'a removed buffer: InvalidStateError');
+    }
+
+    // A media segment before the init segment the change of type owes.
+    {
+      const {buffers: [wb]} = await MSE.open(w, [MAIN]);
+      await MSE.append(wb, MSE.init(main));
+      await MSE.append(wb, MSE.fragment(main, 0));
+      wb.changeType(MSE.VIDEO_720);
+      check(await appendFails(wb, MSE.fragment(high, 1)) && w.error && w.error.code === 3,
+            'a media segment before the owed init segment is the append error');
+    }
+
+    // The large picture: Main 480p to four seconds, then High 720p.
+    const {ms, buffers: [vb]} = await MSE.open(v, [MAIN]);
+    check(throwsNamed('TypeError', () => vb.changeType('')), 'an empty type: TypeError');
+    await MSE.append(vb, MSE.init(main));
+    await MSE.append(vb, MSE.fragment(main, 0));
+    const second = MSE.append(vb, MSE.fragment(main, 1));
+    check(throwsNamed('InvalidStateError', () => vb.changeType(MSE.VIDEO_720)), 'while updating: InvalidStateError');
+    await second;
+    MSE.note('Main 480p to 4 s: buffered ' + MSE.ranges(v.buffered));
+    check(vb.changeType(MSE.VIDEO_720) === undefined, 'Main to High returns');
+    await MSE.append(vb, MSE.init(high));
+    for (let i = 2; i < high.index.fragments.length; i++) await MSE.append(vb, MSE.fragment(high, i));
+    MSE.note('High 720p from 4 s: buffered ' + MSE.ranges(v.buffered));
+    ms.endOfStream();
+    v.addEventListener('ended', () => {
+      const first = sizes.indexOf('854x480'), then = sizes.lastIndexOf('1280x720');
+      MSE.verdict(first >= 0 && then > first && !v.error, held.length + ' checks held, ended at ' +
+                  v.currentTime.toFixed(2) + ', sizes seen ' + sizes.join(' then '));
+    });
+    v.addEventListener('error', () => MSE.verdict(false, 'the element failed, code ' + v.error.code));
+  })().catch(e => MSE.verdict(false, e.message));
+</script>

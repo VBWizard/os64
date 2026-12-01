@@ -36,10 +36,9 @@
  *
  * What it leaves out (DEBTS.md): a MediaSource in a worker and its
  * MediaSourceHandle, ManagedMediaSource, the AudioTrack and VideoTrack
- * lists (the element has neither), and changeType, which refuses every
- * type. isTypeSupported answers H.264 and AAC-LC in MP4 alone, of those
- * only what the host says it plays when it says, and nothing while no fed
- * host is installed. */
+ * lists (the element has neither). isTypeSupported answers H.264 and
+ * AAC-LC in MP4 alone, of those only what the host says it plays when it
+ * says, and nothing while no fed host is installed. */
 
 enum { MS_CLOSED, MS_OPEN, MS_ENDED };
 enum { END_NONE, END_NETWORK, END_DECODE };
@@ -859,6 +858,42 @@ static JSValue buffer_abort(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b)
     return JS_UNDEFINED;
 }
 
+/* changeType(type) (MSE § 3.x). Every refusal comes before anything
+ * changes, as in Chromium: the host's can_retype is asked whether this
+ * buffer can become the type, and only on its yes is an ended source
+ * reopened and the buffer retyped (reset parser state, an init segment
+ * owed before the next media segment). A change of kind is the host's yes
+ * like any supported type; its init segment is then the append error. A
+ * host without the pair refuses every type. */
+static JSValue buffer_change_type(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, JSValueConst value)
+{
+    const char *type = JS_ToCString(ctx, value);
+    if (type == NULL) return JS_EXCEPTION;
+    DMediaSource *s = parent_of(dom, b);
+    JSValue result = JS_UNDEFINED;
+    if (type[0] == '\0') result = JS_ThrowTypeError(ctx, "The type is empty");
+    else if (s == NULL) result = removed_error(ctx);
+    else if (b->updating) result = d_error(ctx, "InvalidStateError", "The SourceBuffer is updating");
+    else if (host(dom)->can_retype == NULL || host(dom)->retype == NULL || b->handle == NULL ||
+             !type_playable(dom, type))
+        result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");
+    else if (!d_provider_begin(dom, ctx)) result = JS_EXCEPTION;
+    else {
+        if (!host(dom)->can_retype(host(dom)->opaque, s->session, b->handle, type)) {
+            d_provider_leave(dom);
+            result = d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change to that type");
+        } else {
+            reopen(dom, s);
+            os64_dom_fed_result_t r = {.timestamp_offset = NAN, .highest_pts = NAN, .group_end = NAN};
+            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);
+            take_result(b, &r);
+            d_provider_leave(dom);
+        }
+    }
+    JS_FreeCString(ctx, type);
+    return result;
+}
+
 /* remove(start, end) (§ 5.2) and the range removal's synchronous half
  * (§ 5.5.6). */
 static JSValue buffer_remove(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, int argc, JSValueConst *argv)
@@ -978,16 +1013,7 @@ static JSValue buffer_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     }
     case B_APPEND: return buffer_append(dom, ctx, b, argc, argv);
     case B_ABORT: return buffer_abort(dom, ctx, b);
-    case B_CHANGE_TYPE: {
-        const char *type = JS_ToCString(ctx, value);
-        if (type == NULL) return JS_EXCEPTION;
-        bool empty = type[0] == '\0';
-        JS_FreeCString(ctx, type);
-        if (empty) return JS_ThrowTypeError(ctx, "The type is empty");
-        if (parent_of(dom, b) == NULL) return removed_error(ctx);
-        if (b->updating) return d_error(ctx, "InvalidStateError", "The SourceBuffer is updating");
-        return d_error(ctx, "NotSupportedError", "This SourceBuffer cannot change its type");
-    }
+    case B_CHANGE_TYPE: return buffer_change_type(dom, ctx, b, value);
     case B_REMOVE: return buffer_remove(dom, ctx, b, argc, argv);
     default: return JS_ThrowTypeError(ctx, "Unknown SourceBuffer member");
     }
