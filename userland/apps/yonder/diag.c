@@ -79,6 +79,9 @@ typedef struct {
 typedef struct {
     uint64_t requests, bytes, copied, grows, longest_us;
     uint64_t pieces, allocations, big;
+    // The split by whether a body had a length ([1]) or not ([0]), and the
+    // requests whose ring grew at all.
+    uint64_t split_allocations[2], split_grows[2], split_copied[2], grew;
     StreamedOne largest[YONDER_DIAG_STREAMED_NOTABLE], slowest[YONDER_DIAG_STREAMED_NOTABLE];
     uint32_t nlargest, nslowest;
 } StreamedOnes;
@@ -1829,8 +1832,13 @@ void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one
     s->bytes += one->bytes;
     s->pieces += one->pieces;
     s->allocations += one->allocations;
-    s->grows += one->allocations > 0 ? one->allocations - 1 : 0;
+    s->grows += one->grows;
     s->copied += one->copied;
+    int k = one->length ? 1 : 0;
+    s->split_allocations[k] += one->allocations;
+    s->split_grows[k] += one->grows;
+    s->split_copied[k] += one->copied;
+    s->grew += one->grows > 0;
     s->big += one->big;
     if (one->us > s->longest_us)
         s->longest_us = one->us;
@@ -1843,6 +1851,13 @@ void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one
                   (unsigned long)s->allocations, (unsigned long)s->grows, (unsigned long)s->copied,
                   (unsigned long)s->big, ms);
     fact_set(d, "streamed requests", line, ROOM_STREAMED);
+    os64_snprintf(line, sizeof(line),
+                  "with a length %lu allocations, %lu grows, %lu bytes copied; without one %lu allocations, %lu "
+                  "grows, %lu bytes copied; %lu requests grew",
+                  (unsigned long)s->split_allocations[1], (unsigned long)s->split_grows[1],
+                  (unsigned long)s->split_copied[1], (unsigned long)s->split_allocations[0],
+                  (unsigned long)s->split_grows[0], (unsigned long)s->split_copied[0], (unsigned long)s->grew);
+    fact_set(d, "streamed split", line, ROOM_STREAMED);
     StreamedOne mine = {.bytes = one->bytes, .copied = one->copied, .us = one->us, .pieces = one->pieces,
                         .allocations = one->allocations};
     os64_snprintf(mine.what, sizeof(mine.what), "%s", one->what != NULL ? one->what : "?");

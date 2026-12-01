@@ -24,6 +24,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 MAIL = 'userland/apps/yonder/mail.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+DIAG = 'userland/apps/yonder/diag.c'
 LOAD = 'userland/libway/load.c'
 SESSION = 'userland/libway/session.c'
 RING = 'tools/test_yonder_stream_host.sh'
@@ -34,6 +35,9 @@ PURE = 'tools/test_way_host.sh'
 # (name, file, old, new, harness). Each breaks one rule the design states;
 # none supplies a replacement expectation.
 mutants = [
+    # The record's streamed split (diag.c, yonder_diag_streamed_one).
+    ('the-split-ignores-the-length', DIAG, '    int k = one->length ? 1 : 0;', '    int k = 0;', WINDOW),
+    ('the-split-counts-grows-as-requests', DIAG, '    s->grew += one->grows > 0;', '    s->grew += one->grows;', WINDOW),
     # The ring
     ('ring-wrap', MAIL,
      'uint32_t i = (m->first + m->count) % YONDER_STREAM_CHUNKS;',

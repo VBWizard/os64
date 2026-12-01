@@ -17979,8 +17979,8 @@ static void streamed_record(const Streamed *e)
     yonder_fetch_pipe_counts(e->pipe, &c);
     uint64_t now = os64_micros();
     yonder_streamed_one_t one = {.what = e->record, .bytes = c.bytes, .pieces = c.pieces,
-                                 .allocations = c.allocations, .copied = c.copied, .big = c.big,
-                                 .us = now > e->began_us ? now - e->began_us : 0};
+                                 .allocations = c.allocations, .grows = c.grows, .copied = c.copied, .big = c.big,
+                                 .us = now > e->began_us ? now - e->began_us : 0, .length = c.length};
     yonder_diag_streamed_one(diag, &one);
 }
 
