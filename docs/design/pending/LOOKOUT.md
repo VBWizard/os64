@@ -33,7 +33,7 @@ Use per-device link information from `/sys/net/<card>` for Ethernet. A live link
 
 ## Arrange Lookout
 
-Open **Arrange Lookout…** from the panel. Use the same preview-first idea as Appearance Workshop. Show the corner at its actual desktop size and Interface font, with its open panel directly below. Alongside it, list the available modules. The tower anchors the left side as the first module. The default strip reads **Tower | Ethernet · Wi-Fi · Audio | Clock**. Here the vertical strokes are separators and the dots indicate ordinary spacing.
+Lookout owns its layout editor. Its sole entry point is **Arrange Lookout…** in the Lookout panel. Layout changes apply to this applet. Controls such as system volume still act on the shared Os64 setting. Use the same preview-first idea as Appearance Workshop. Show the corner at its actual desktop size and Interface font, with its open panel directly below. Alongside it, list the available modules. The tower anchors the left side as the first module. The default strip reads **Tower | Ethernet · Wi-Fi · Audio | Clock**. Here the vertical strokes are separators and the dots indicate ordinary spacing.
 
 ![Arrange Lookout with Audio newly added after Wi-Fi. A blue outline marks its full-height slot. Two thin separators group the tower, the status icons and the clock.](lookout/arrange-study.png)
 
