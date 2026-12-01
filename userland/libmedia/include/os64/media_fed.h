@@ -132,11 +132,11 @@ void os64_media_fed_poll(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, os
 void os64_media_fed_reset(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, os64_media_fed_result_t *out);
 // changeType's two halves, asked in this order so a refusal changes
 // nothing. can_retype: whether the buffer can become `type` (the MIME type
-// and its parameters): os64_media_fed_type_supported's answer, the buffer
-// still in the fed media, the fed media not closed. It writes nothing. A
-// change of kind is not refused here: its init segment is the append
-// error (a different number of picture or sound tracks), as Chromium
-// answers it. retype: reset parser state, with an init segment
+// and its parameters): os64_media_fed_type_supported's answer, and the
+// buffer still in the fed media (a close removes every buffer). It writes
+// nothing. A change of kind is not refused here: its init segment is the
+// append error (a different number of picture or sound tracks), as
+// Chromium answers it. retype: reset parser state, with an init segment
 // now owed (a media segment before it is the append error), and an ended
 // fed media reopened. No kept frame moves. The next init may carry other
 // H.264 or AAC configurations, and the decoder drains and reopens at its

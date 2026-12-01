@@ -1053,7 +1053,6 @@ static void retype_resets(void)
     append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
     append_frag(fed, v, &s_720, 0);
     append_frag(fed, v, &s_720, 1);
-    os64_media_fed_end(fed);
     track_state_t before = track_state(fed, v);
     CHECK(!before.need_rap && before.last_dts != OS64_MEDIA_NO_TIME && before.last_duration != OS64_MEDIA_NO_TIME &&
           before.highest_end != OS64_MEDIA_NO_TIME, "retype: the track's state is set before");
@@ -1065,6 +1064,7 @@ static void retype_resets(void)
     os64_media_fed_result_t res;
     os64_media_fed_parse(fed, v, &res);
     CHECK(res.status == OS64_MEDIA_FED_DONE && res.inits == 0, "half an init: held");
+    os64_media_fed_end(fed);            // after the take, which would itself have reopened it
     os64_media_fed_retype(fed, v, "video/mp4; codecs=\"avc1.4d401e\"", &res);
     CHECK(res.status == OS64_MEDIA_FED_DONE && !res.parsing_media, "retype: done");
     track_state_t after = track_state(fed, v);

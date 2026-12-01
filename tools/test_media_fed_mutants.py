@@ -33,8 +33,7 @@ mutants = [
     ('can-retype-ignores-the-type', F,
      '    if (fed == 0 || buf == 0 || !os64_media_fed_type_supported(type))\n        return false;\n    media_fed_lock(fed);\n    bool can',
      '    if (fed == 0 || buf == 0 || type == 0)\n        return false;\n    media_fed_lock(fed);\n    bool can'),
-    ('can-retype-takes-a-removed-buffer', F, 'bool can = !fed->closed && listed(fed, buf);', 'bool can = !fed->closed;'),
-    ('can-retype-takes-a-closed-fed-media', F, 'bool can = !fed->closed && listed(fed, buf);', 'bool can = listed(fed, buf);'),
+    ('can-retype-takes-a-removed-buffer', F, 'bool can = listed(fed, buf);', 'bool can = true;'),
     # The retype (os64_media_fed_retype).
     ('retype-keeps-the-parser', F,
      '    os64_media_fragment_reset(&buf->parser);\n    os64_media_fragment_owe_init(&buf->parser);',

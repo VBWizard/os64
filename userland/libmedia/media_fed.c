@@ -639,7 +639,7 @@ bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *b
     if (fed == 0 || buf == 0 || !os64_media_fed_type_supported(type))
         return false;
     media_fed_lock(fed);
-    bool can = !fed->closed && listed(fed, buf);
+    bool can = listed(fed, buf);        // a close removes every buffer
     media_fed_unlock(fed);
     return can;
 }
