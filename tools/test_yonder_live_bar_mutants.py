@@ -12,34 +12,6 @@ from the bytes read before the change, checked byte for byte, whatever
 happens. Run it through tools/mutants_parallel.py (with --with kernel), never
 beside another harness that edits the same tree; the per-mutant logs are in
 --logs.
-"""One deliberate break at a time to the controls' full-screen button
-(docs/design/pending/VIDEO.md § 9, As built (V8 slice 3)): where the strip
-puts it and when, the keyboard's two stops, a press on it, and the
-double-click on the picture -- against the scripted host's player cases.
-A mutant is CAUGHT when they fail, MISSED when they pass, which means a
-test is missing and gets written. A build failure is neither.
-
-The shape is test_yonder_corners_mutants.py's: each mutant is applied to the
-worktree's copy of its file, the cases are run, and the file is put back
-from the bytes read before the change, checked byte for byte, whatever
-happens. Run it through tools/mutants_parallel.py, never beside another
-harness that edits the same tree; the per-mutant logs are in --logs.
-
-Left out, because no case can see it: the icon's drawing (corners out or
-in is a picture), and whether the button's press rings the bell.
-"""One deliberate break at a time to the controls' seek bar over a span
-(VIDEO.md and MSE_DOM.md; MS.5.1): the bar's value over [from, to], the
-arrows held to the span's ends, the span read from the view, and a sliding
-live window painted again -- against the scripted host's player cases. A
-mutant is CAUGHT when they fail, MISSED when they pass, which means a test is
-missing and gets written. A build failure is neither.
-
-The shape is test_yonder_player_full_mutants.py's: each mutant is applied to
-the worktree's copy of its file, the cases are run, and the file is put back
-from the bytes read before the change, checked byte for byte, whatever
-happens. Run it through tools/mutants_parallel.py (with --with kernel), never
-beside another harness that edits the same tree; the per-mutant logs are in
---logs.
 """
 import argparse
 import pathlib
