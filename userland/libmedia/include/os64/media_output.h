@@ -61,7 +61,9 @@
 
 #pragma GCC visibility push(default)
 
-#define OS64_MEDIA_OUTPUT_VOICES           16
+// A clocked sound holds its slot until its last frame reaches the ear.
+// Allow for simultaneous short effects still in a delayed sink's pipeline.
+#define OS64_MEDIA_OUTPUT_VOICES           32
 #define OS64_MEDIA_OUTPUT_WRITE_PATIENCE_MS 20
 #define OS64_MEDIA_OUTPUT_RETRY_MS         500
 #define OS64_MEDIA_OUTPUT_IDLE_CLOSE_MS    3000

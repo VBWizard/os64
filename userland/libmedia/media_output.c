@@ -4,8 +4,8 @@
 // THE ROUND. Each turn of the audio thread decides who is in the mix,
 // opens or gives back the device, takes a block from every voice that
 // plays, mixes and writes it, and reads where the ear is, for each voice.
-// It waits on the output's bell when it wrote nothing, and is otherwise
-// paced by the write (which waits at most a write's patience for room).
+// Writes pace a lone voice. A shared mix also bounds how far it writes
+// ahead of the sink, so a newly playing voice can join the next blocks.
 //
 // THE COUNTERS. The thread counts the frames it has written since the
 // device's counters last began (an open, a flush, or a generation it did
@@ -26,6 +26,7 @@
 
 #define RATE OS64_AUDIO_RATE
 #define WRITE_FRAMES 1024u
+#define MIX_LEAD_FRAMES (2u * WRITE_FRAMES)
 // The runs a block may take from one voice (a short clip on loop wraps more
 // than once in a block), and the least a block is cut to for a voice its
 // runs or anchors hold back (see the block, below).
@@ -73,6 +74,7 @@ typedef struct {
     int64_t micros;                     // when
     uint64_t heard;                     // `raw` carried on to now while the stream plays
     uint64_t passed;                    // a frame the ear has certainly passed (what prunes anchors)
+    uint32_t queued;                    // frames still in the device ring, before the sink's own delay
     bool playing;
     bool drained;                       // the sink has every frame written and the ring ran dry
 } ear_t;
@@ -157,6 +159,7 @@ static void device_heard(device_t *d, ear_t *ear, bool *lost)
     if (pos.accepted > d->written)
         return;
     ear->known = true;
+    ear->queued = pos.queued;
     ear->raw = pos.heard;
     ear->micros = (int64_t)pos.micros;
     ear->drained = pos.taken >= d->written && pos.state == OS64_AUDIO_STARVED;
@@ -837,7 +840,11 @@ static int64_t audio_main(void *arg)
         // would fall silent for the rest of a block another voice filled, so
         // the block is cut to what it can give (never below BLOCK_FLOOR).
         uint32_t block = 0;
-        if (!failed && d.carry_frames == 0) {
+        // Frames already in the ring cannot be remixed. With several voices,
+        // leave room for a start between rounds. Keep servicing their clocks
+        // and ends even when enough sound is queued.
+        bool lead_full = n > 1 && d.written != 0 && ear.known && ear.queued >= MIX_LEAD_FRAMES;
+        if (!failed && d.carry_frames == 0 && !lead_full) {
             uint32_t limit = WRITE_FRAMES;
             for (uint32_t i = 0; i < n; i++) {
                 os64_media_output_voice_t *v = r[i].v;
