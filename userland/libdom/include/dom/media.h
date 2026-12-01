@@ -250,6 +250,40 @@ typedef enum {
     OS64_DOM_MEDIA_SESSION_STOP,
 } os64_dom_media_session_action_t;
 
+/* What the page's script asked of Media Source Extensions and what it was
+ * told, counted since the binding was made, for the host's record (a page
+ * that met a player shows what it called). Counting allocates nothing: the
+ * types asked are a fixed table, each cut to OS64_DOM_MSE_TYPE_CHARS - 1
+ * bytes with every byte outside printable ASCII as '?', and the asks of
+ * types once it is full are counted in `types_others`. */
+#define OS64_DOM_MSE_TYPES_MAX 32
+#define OS64_DOM_MSE_TYPE_CHARS 64
+typedef struct {
+    char type[OS64_DOM_MSE_TYPE_CHARS];
+    uint32_t asked;     /* by isTypeSupported, addSourceBuffer or changeType */
+    bool yes;           /* what isTypeSupported answers for it */
+} os64_dom_mse_type_t;
+typedef enum { OS64_DOM_MSE_END_NONE, OS64_DOM_MSE_END_NETWORK, OS64_DOM_MSE_END_DECODE, OS64_DOM_MSE_ENDS } os64_dom_mse_end_t;
+typedef struct {
+    uint32_t sources;               /* MediaSources made */
+    uint32_t attached;              /* of those, opened by an element */
+    uint32_t type_asked, type_yes;  /* isTypeSupported's calls, and its yeses */
+    uint32_t buffers_added;         /* addSourceBuffer's SourceBuffers */
+    uint32_t buffers_refused;       /* addSourceBuffer's NotSupportedError and QuotaExceededError */
+    uint64_t appends, removes, aborts;   /* appendBuffer, remove and abort that passed their checks */
+    uint32_t quota_full;            /* appendBuffer's QuotaExceededError: the buffer full after eviction */
+    uint32_t quota_memory;          /* appendBuffer's QuotaExceededError: no memory for the bytes */
+    uint32_t append_errors;         /* appends ended by the append error (their bytes broke a rule,
+                                     * or no memory for their task): the source ends, "decode" */
+    uint32_t change_types, change_types_refused;
+    uint32_t live_sets, live_clears;     /* setLiveSeekableRange, clearLiveSeekableRange that passed */
+    uint32_t ends[OS64_DOM_MSE_ENDS];    /* endOfStream by its error */
+    uint32_t decode_errors;         /* a source ended by a frame its decoder refused during play */
+    os64_dom_mse_type_t types[OS64_DOM_MSE_TYPES_MAX];  /* in the order first asked */
+    uint32_t type_count;
+    uint32_t types_others;          /* asks of a type not in the full table */
+} os64_dom_mse_counts_t;
+
 #pragma GCC visibility push(default)
 /* Install or replace (NULL removes) the host, outside callbacks. A media
  * element on a page with none plays nothing: canPlayType answers "", and a
@@ -303,5 +337,9 @@ bool os64_dom_media_session_state(os64_dom_t *dom, os64_dom_media_session_t *out
  * document's session is asked. False when there is no session. */
 bool os64_dom_media_session_action(os64_dom_t *dom, os64_dom_media_session_action_t action,
                                    os64_js_outcome_t *outcome);
+/* The binding's own counts (a frame's binding keeps its own), copied out;
+ * false, zeroed, in a binding with no MediaSource (the media_source switch
+ * clear). Owner thread; no script. */
+bool os64_dom_mse_counts(const os64_dom_t *dom, os64_dom_mse_counts_t *out);
 #pragma GCC visibility pop
 #endif
