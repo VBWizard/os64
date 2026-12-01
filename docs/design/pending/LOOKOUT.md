@@ -8,6 +8,12 @@ Lookout puts the time, network links, output volume and serious system errors in
 
 *Enlarged concept study. Both views show the same desktop corner. The volume and network readings are illustrative.*
 
+## Application boundary
+
+Lookout runs as a standalone userland application, `/bin/lookout`. The desktop shell can launch it through the existing `start = /bin/lookout` entry in `gui.conf`. This follows the same process boundary as grootmenu, which receives the wallpaper click coordinates at launch. Lookout can also start from a shell in a graphical session and obtain its own screen dimensions through `os64_gui_screen_info`. Launch and normal child reaping are the desktop shell's entire role. Lookout owns its windows, modules and settings and reads status directly from the relevant system interfaces.
+
+The window manager stacks a focused fullscreen window above pinned windows. That already lets the quiet corner disappear behind a game. Showing the critical tower above that game while preserving its focus and pointer capture requires window-manager support for a compact alert overlay. Lookout supplies the alert content and handles acknowledgement. The window manager owns its placement in the stacking order and input routing. Verify both states with Lookout launched directly while the game is running.
+
 ## A minute at the desktop
 
 - **Quiet.** A small lookout tower, an Ethernet jack, a Wi-Fi glyph, a speaker and the time share one titlebar-free surface. Use the desktop's Interface face and colors. Size the strip to its enabled modules and font, with steady-width clock digits and room for the alert marker. In fullscreen the quiet corner yields the screen.
