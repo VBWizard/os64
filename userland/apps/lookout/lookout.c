@@ -134,9 +134,16 @@ static void refresh_corner(void)
     // The WM grants the attention band at the top right. Keep the user's
     // normal placement for the strip and panel when the alarm is opened.
     at_alert_corner=alarm_band;
-    tower_only=alarm_band && os64_gui_corner_place(corner.win,flags,8,8)==1;
-    int width=min((int)screen_w,strip_width(&corner.ui,&layout,status.pending,tower_only));
-    int height=min((int)screen_h,strip_height(&corner.ui));
+    int width=strip_width(&corner.ui,&layout,status.pending,false);
+    int height=strip_height(&corner.ui);
+    tower_only=alarm_band && (os64_gui_corner_place(corner.win,flags,8,8)==1 ||
+               width>OS64_GUI_ATTENTION_MAX_WIDTH || height>OS64_GUI_ATTENTION_MAX_HEIGHT);
+    if (tower_only) {
+        width=min(strip_width(&corner.ui,&layout,status.pending,true),OS64_GUI_ATTENTION_MAX_WIDTH);
+        height=min(height,OS64_GUI_ATTENTION_MAX_HEIGHT);
+    }
+    width=min(width,(int)screen_w);
+    height=min(height,(int)screen_h);
     if ((int)corner.ctx.surf.width!=width || (int)corner.ctx.surf.height!=height) {
         if (os64_gui_window_set_content_size(corner.win,width,height)==0)
             os64_draw_ctx_refresh(&corner.ctx);

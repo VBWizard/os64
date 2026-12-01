@@ -599,7 +599,11 @@ int64_t gui_corner_place(int64_t handle, uint64_t options, uint64_t right, uint6
 			if (w->frame.x != x || w->frame.y != y) wm_move(w, x, y);
 			window_t *front = wm_focus_root(wm_focused());
 			bool fullscreen = front && front->owner != w->owner && (front->flags & GUI_WINDOW_FULL_SCREEN);
-			bool compact = w->frame.w <= 256 && w->frame.h <= 128 && right <= 16 && top <= 16;
+			// Any primary can request this band. Limit how much of a game it can
+			// cover, even if its owner stalls and never withdraws the request.
+			bool compact = w->frame.w <= OS64_GUI_ATTENTION_MAX_WIDTH &&
+			               w->frame.h <= OS64_GUI_ATTENTION_MAX_HEIGHT &&
+			               right <= OS64_GUI_ATTENTION_MAX_INSET && top <= OS64_GUI_ATTENTION_MAX_INSET;
 			wm_corner_policy(w, options & OS64_GUI_CORNER_SKIP_SWITCHER,
 			                 (options & OS64_GUI_CORNER_ATTENTION) && compact &&
 			                 w->primary_app[0] && storage_alert_pending());

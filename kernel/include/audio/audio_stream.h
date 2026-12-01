@@ -101,8 +101,8 @@ typedef struct audio_pulled
 	bool     yours;        // false: another sink is the sink. `out` is untouched
 } audio_pulled_t;
 
-// Fill `out` with `frames` frames: the ring's (one generation's, the gain
-// applied), then silence. Stamps the position with `now_us`.
+// Mix a notification with at most one generation of media and pad with silence.
+// Pulling the notification during a pause leaves the media position untouched.
 audio_pulled_t audio_stream_pull(audio_stream_t *s, const void *sink, int16_t *out,
                                  uint32_t frames, uint64_t now_us);
 
@@ -142,8 +142,7 @@ void audio_stream_position(const audio_stream_t *s, os64_audio_position_t *out);
 bool audio_stream_writer_should_wake(const audio_stream_t *s);
 // Has the null sink's clock anything to run for.
 bool audio_stream_has_work(const audio_stream_t *s);
-// Has `sink` sound to take: it is the sink, the ring holds frames, and the
-// stream is not paused. An open with nothing written is not sound.
+// The attached sink has sound when a notification or unpaused media is queued.
 bool audio_stream_has_sound(const audio_stream_t *s, const void *sink);
 
 // The null sink's clock: frames due at `now_us` for a sink anchored at

@@ -255,8 +255,9 @@ typedef struct window
     uint16_t  client_handle;  // assigned before birth focus notifications
     bool      retiring;      // task sweep excludes doomed focus successors
 
-    char primary_app[128];
-    bool skip_switcher, attention;
+    char primary_app[128];   // executable name for duplicate-launch activation, empty on secondary windows
+    bool skip_switcher;      // opt out of keyboard cycling while remaining focusable
+    bool attention;          // raised alert without taking keyboard focus
     char      title[GUI_WINDOW_TITLE_MAX];
 
     // Effective content floors; popup defaults are capped by birth capacity.

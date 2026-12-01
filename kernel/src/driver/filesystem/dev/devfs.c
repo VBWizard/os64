@@ -44,9 +44,10 @@ typedef enum
 	DEV_NODE_AUDIO,      // "/audio" — the sound stream; a handle kind (its write waits)
 	DEV_NODE_AUDIOPOS,   // "/audiopos" — the playback position; a handle kind (its read is asked for every picture a player shows)
 	DEV_NODE_AUDIOTAP,   // "/audiotap" — what the sink was given; a handle kind (its read waits)
-	DEV_NODE_AUDIOCTL,   // "/audioctl" — pause, resume, flush, format: a line of text
-	DEV_NODE_VOLUME,     // "/volume" — 0 to 100: a line of text
-	DEV_NODE_ALERTS, DEV_NODE_ALERTACK,
+	DEV_NODE_AUDIOCTL,   // "/audioctl" — pause, resume, flush, format, chime: a line of text
+	DEV_NODE_VOLUME,     // "/volume" — percentage on read; percentage, mute or unmute on write
+	DEV_NODE_ALERTS,     // "/alerts" — boot-local history captured at open
+	DEV_NODE_ALERTACK,   // "/alertack" — acknowledges a specific observed record or summary
 	DEV_NODE_MEDIAKEYS   // "/mediakeys" — a media-key session; a handle kind (its read waits)
 } dev_node_t;
 
@@ -78,12 +79,12 @@ static const dev_entry_t kDevNodes[] = {
 };
 static const int kDevNodeCount = (int)(sizeof(kDevNodes) / sizeof(kDevNodes[0]));
 
-// Alerts attach an immutable snapshot after this header. Snapshot and text
-// readers keep a byte cursor across short reads.
+// Device operations supply or consume bytes directly. Only /alerts needs
+// storage after the handle so short reads see the same snapshot throughout.
 typedef struct
 {
 	dev_node_t node;
-	size_t     text_read;
+	size_t     read_offset;
 } dev_file_handle_t;
 
 // The directory handle: a cursor into kDevNodes, nothing more.
@@ -135,7 +136,9 @@ static dev_node_t dev_parse_path(const char *path)
 
 // ── File operations ─────────────────────────────────────────────────────────
 
-// Alert snapshots are read-only. Acknowledgements use a separate write endpoint.
+// The ordinary virtual devices accept each file mode so /dev/full, for
+// example, can accept an open and fail the write. Opening /alerts captures
+// history for reading; any client can acknowledge it by writing /alertack.
 static int dev_open(vfs_file_t **vfs_file, const char *path, const char *mode,
                     vfs_filesystem_t *vfs_fs)
 {
@@ -170,7 +173,7 @@ static int dev_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	}
 
 	h->node = node;
-	h->text_read = 0;
+	h->read_offset = 0;
 	if (node == DEV_NODE_ALERTS)
 		storage_alert_snapshot((os64_alert_snapshot_t *)(h + 1));
 
@@ -211,11 +214,11 @@ static int dev_read(vfs_file_t *vfs_file, void *buffer, size_t size)
 	switch (h->node)
 	{
 		case DEV_NODE_ALERTS: {
-			size_t pos = __atomic_load_n(&h->text_read, __ATOMIC_RELAXED), n;
+			size_t pos = __atomic_load_n(&h->read_offset, __ATOMIC_RELAXED), n;
 			do {
 				size_t left = sizeof(os64_alert_snapshot_t) - pos;
 				n = size < left ? size : left;
-			} while (!__atomic_compare_exchange_n(&h->text_read, &pos, pos + n, false,
+			} while (!__atomic_compare_exchange_n(&h->read_offset, &pos, pos + n, false,
 												   __ATOMIC_RELAXED, __ATOMIC_RELAXED));
 			memcpy(buffer, (char *)(h + 1) + pos, n);
 			return (int)n;
@@ -272,13 +275,13 @@ static int dev_read(vfs_file_t *vfs_file, void *buffer, size_t size)
 			char text[96];
 			size_t have = h->node == DEV_NODE_VOLUME ? audio_volume_text(text, sizeof(text))
 			                                         : audio_control_text(text, sizeof(text));
-			if (h->text_read >= have)
+			if (h->read_offset >= have)
 				return 0;
-			size_t n = have - h->text_read;
+			size_t n = have - h->read_offset;
 			if (n > size)
 				n = size;
-			memcpy(buffer, text + h->text_read, n);
-			h->text_read += n;
+			memcpy(buffer, text + h->read_offset, n);
+			h->read_offset += n;
 			return (int)n;
 		}
 

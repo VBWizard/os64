@@ -133,9 +133,6 @@ bool os64_ui_theme_session(os64_ui_theme_t *theme, uint64_t *installed, uint64_t
 #define OS64_UI_APPLY_CONFLICT  (-2)
 #define OS64_UI_APPLY_INVALID   (-3)
 #define OS64_UI_APPLY_EXHAUSTED (-5)
-// Read the latest session, merge the specified components, compare/publish.
-// Returns 0 on success, optionally reports the published generation. A
-// conflict leaves the draft intact for an explicit retry. No files are saved.
 // The alert color travels as a theme-envelope extension so installed binaries
 // keep the layout of their embedded os64_ui_theme_t and widget contexts.
 #define OS64_UI_ALERT_DEFAULT 0xffff4048u
@@ -147,6 +144,9 @@ int os64_ui_theme_apply_alert(const os64_ui_theme_t *, uint32_t components,
 int os64_ui_theme_save_alert(const char *, const os64_ui_theme_t *, const char *base,
                             size_t base_length, bool replace, const uint32_t *alert);
 int64_t os64_ui_theme_startup_alert(const os64_ui_theme_t *, const uint32_t *alert);
+// Read the latest session, merge the specified components, compare/publish.
+// Returns 0 on success, optionally reports the published generation. A
+// conflict leaves the draft intact for an explicit retry. No files are saved.
 int os64_ui_theme_apply(const os64_ui_theme_t *draft, uint32_t components,
                         uint64_t *published);
 

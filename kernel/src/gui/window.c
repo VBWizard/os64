@@ -318,12 +318,7 @@ static void unlink_window(window_t *w)
 	w->above = w->below = NULL;
 }
 
-// WHICH BAND A WINDOW LIVES IN. The z-list had two bands from 2026-08-23
-// (pin-on-top), three once the desktop moved to ring 3 (the desktop
-// shell's window is a client like any other, and the only thing that makes
-// it the desktop is that nothing can get beneath it), and four with full
-// screen.
-//
+// Stacking bands, highest first.
 //   4  ATTENTION — compact alert indicator, independent of keyboard focus
 //   3  FRONT    — the full-screen window whose own focus chain holds focus,
 //                 and the popups it owns (s_front); nothing else ranks here
@@ -339,7 +334,7 @@ static void unlink_window(window_t *w)
 // window's own flags costs one line here; one that moves with focus, as
 // rank 3 does, also needs front_set to relink the windows it moves.
 //
-// Rank 3 is not a flag anyone sets: it follows focus. front_set, which
+// The attention band follows wm_corner_policy. The front band follows focus. front_set, which
 // focus_window calls at every focus change, moves s_front and relinks the
 // windows whose rank that changed (window_t.front), so the list is sorted
 // by band again before anything else reads it, as link_on_top assumes.

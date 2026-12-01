@@ -98,21 +98,26 @@ static void read_network(void)
     int64_t dir=os64_opendir("/sys/net");
     os64_dirent_t entry;
     int64_t rc=-1;
+    bool read_failed=false;
     status.link=false;
     status.ethernet[0]=0;
     while (dir>=0 && (rc=os64_readdir(dir,&entry))==1) {
         const char *name=entry.name;
+        // Skip loopback and avoid generating known system reports on every poll.
+        // A link line identifies adapters among the remaining entries.
         if ((entry.flags & OS64_DE_DIR) || os64_streq(name,"lo") || os64_streq(name,"wifi") ||
             os64_streq(name,"tcp") || os64_streq(name,"ip") || os64_streq(name,"dhcp") ||
             os64_streq(name,"knet")) continue;
         char path[320], report[512];
         os64_snprintf(path,sizeof(path),"/sys/net/%s",name);
         int n=read_bytes(path,report,sizeof(report)-1);
-        report[n<0 ? 0 : n]=0;
-        const char *link="unavailable";
+        if (n<0) { read_failed=true; continue; }
+        report[n]=0;
+        const char *link=NULL;
         for (char *line=report; line; ) {
             char *next=os64_strchr(line,'\n');
             if (next) *next++=0;
+            if (os64_strlen(line)>=5 && !os64_memcmp(line,"link:",5)) link="unavailable";
             if (os64_streq(line,"link: down")) link="down";
             if (os64_streq(line,"link: up") || (os64_strlen(line)>=9 && !os64_memcmp(line,"link: up,",9))) {
                 link="up";
@@ -120,12 +125,13 @@ static void read_network(void)
             }
             line=next;
         }
+        if (!link) continue;
         size_t used=os64_strlen(status.ethernet);
         os64_snprintf(status.ethernet+used,sizeof(status.ethernet)-used,"%s%s %s",used?", ":"",name,link);
     }
     if (dir>=0) os64_close(dir);
     if (!status.ethernet[0])
-        os64_strcopy(status.ethernet,sizeof(status.ethernet),rc<0?"Unavailable":"No adapter");
+        os64_strcopy(status.ethernet,sizeof(status.ethernet),(rc<0 || read_failed)?"Unavailable":"No adapter");
 }
 
 static void read_mounts(void)
@@ -147,6 +153,7 @@ static void read_mounts(void)
             if (*word) *word++ = 0;
         }
         if (i != 7 || !os64_streq(fields[1],"ext2") || !os64_streq(fields[6],"ro")) continue;
+        os64_unescape_field(fields[0]);
         size_t len = os64_strlen(status.readonly);
         os64_snprintf(status.readonly+len,sizeof(status.readonly)-len,"%s%s",
                       len ? ", " : "Read-only: ", fields[0]);

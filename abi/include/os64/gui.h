@@ -590,16 +590,17 @@ static inline int64_t os64_gui_window_focus(int64_t handle)
 static inline int64_t os64_gui_window_set_pinned(int64_t handle,bool pinned)
 { return (int64_t)os64_syscall2(SYSCALL_GUI_WINDOW_SET_PINNED,(uint64_t)handle,pinned?1:0); }
 
-// Apply the switcher policy and right-edge placement of an ordinary applet.
-// Returns 1 when another app holds the fullscreen front, 0 otherwise.
-// ATTENTION admits a compact primary over that front during a pending alert.
-// RETURN_FOCUS alone hands focus back on explicit dismissal.
+// Maximum footprint and edge insets for a primary window to claim attention.
+#define OS64_GUI_ATTENTION_MAX_WIDTH 256
+#define OS64_GUI_ATTENTION_MAX_HEIGHT 128
+#define OS64_GUI_ATTENTION_MAX_INSET 16
 #define OS64_GUI_CORNER_SKIP_SWITCHER 1u
 #define OS64_GUI_CORNER_ATTENTION 2u
 #define OS64_GUI_CORNER_RETURN_FOCUS 4u
 // Anchor an owned window and apply its switcher and attention preferences.
 // Returns 1 with another application in focused fullscreen, 0 otherwise.
-// RETURN_FOCUS alone restores the most recent other application.
+// OS64_GUI_CORNER_ATTENTION requests a bounded primary indicator during a pending alarm.
+// OS64_GUI_CORNER_RETURN_FOCUS alone restores the most recent other application and ignores the insets.
 static inline int64_t os64_gui_corner_place(int64_t h, unsigned options, unsigned right, unsigned top)
 { return (int64_t)os64_syscall4(SYSCALL_GUI_CORNER_PLACE, h, options, right, top); }
 

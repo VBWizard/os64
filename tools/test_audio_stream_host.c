@@ -642,6 +642,47 @@ static void test_chime(void)
     CHECK(!audio_stream_has_work(&T));
     CHECK(audio_stream_resume(&T));
     CHECK_EQ(audio_stream_pull(&T, NULL, out, 2, 21).frames, 2);
+    CHECK(audio_stream_chime(&T));
+    audio_stream_sink_attach(&T, &T);
+    CHECK(!audio_stream_has_sound(&T, &T));
+    CHECK(audio_stream_chime(&T));
+    audio_stream_sink_failed(&T, &T);
+    CHECK(!audio_stream_has_sound(&T, &T));
+}
+
+static void test_chime_mix(void)
+{
+    enum { frames = 512 };
+    int16_t tone[frames * 2], quiet[frames * 2], mixed[16];
+    t_open();
+    CHECK(audio_stream_chime(&T));
+    CHECK_EQ(audio_stream_pull(&T, NULL, tone, frames, 1).frames, frames);
+
+    t_open();
+    CHECK(audio_stream_set_volume(&T, 50));
+    CHECK(audio_stream_chime(&T));
+    CHECK_EQ(audio_stream_pull(&T, NULL, quiet, frames, 1).frames, frames);
+    for (unsigned i = 0; i < frames * 2; i++)
+        CHECK_EQ(quiet[i], tone[i] / 4);
+
+    uint32_t gen = t_open();
+    CHECK(audio_stream_chime(&T));
+    uint8_t pcm[4];
+    frame_bytes(pcm, 32767, -32768);
+    bool positive = false, negative = false;
+    for (unsigned base = 0; base < frames; base += 8) {
+        for (unsigned i = 0; i < 8; ++i)
+            CHECK_EQ(audio_stream_write(&T, pcm, sizeof(pcm), gen), sizeof(pcm));
+        CHECK_EQ(audio_stream_pull(&T, NULL, mixed, 8, base).frames, 8);
+        for (unsigned i = 0; i < 8; ++i) {
+            int sample = tone[(base + i) * 2];
+            positive |= sample > 0;
+            negative |= sample < 0;
+            CHECK_EQ(mixed[i * 2], sample > 0 ? 32767 : 32767 + sample);
+            CHECK_EQ(mixed[i * 2 + 1], sample < 0 ? -32768 : -32768 + sample);
+        }
+    }
+    CHECK(positive && negative);
 }
 
 static void test_gain(void)
@@ -978,6 +1019,7 @@ int main(int argc, char **argv)
 	test_underruns_are_counted_once_a_spell();
 	test_pause_freezes_and_refuses();
 	test_chime();
+	test_chime_mix();
 	test_gain();
 	test_volume_owned();
 	test_heard_is_taken_less_the_delay();

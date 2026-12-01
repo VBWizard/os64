@@ -128,7 +128,15 @@ void tower_slot(os64_ui_t *ui,os64_gui_surface_t *surface,os64_gui_rect_t box,co
     else os64_snprintf(badge,sizeof(badge),"!%u",(unsigned)s->pending);
     os64_gui_rect_t marker={box.x+box.h-2,box.y+4,box.w-box.h,box.h-8};
     os64_draw_round_rect(surface,marker,ui->theme.control_radius,critical_ink,critical_ink);
-    int top=box.y+(box.h-os64_ui_font_row_height(ui,OS64_FONT_ROLE_UI))/2;
+    int row_height=os64_ui_font_row_height(ui,OS64_FONT_ROLE_UI);
+    // A bounded attention window may be smaller than the user's selected face.
+    // Keep the alert count legible using the embedded 8x16 face in that case.
+    if (row_height+12>box.h || slot_width(ui,'T',s->pending)>box.w) {
+        os64_draw_text_clipped(surface,box,box.x+box.h+1,box.y+(box.h-16)/2,
+                               badge,os64_strlen(badge),ui->theme.label_fg,critical_ink);
+        return;
+    }
+    int top=box.y+(box.h-row_height)/2;
     os64_ui_draw_text(ui,NULL,OS64_FONT_ROLE_UI,surface,box,box.x+box.h+1,top,
                       badge,os64_strlen(badge),ui->theme.label_fg,ui->theme.panel_bg);
 }
@@ -146,6 +154,7 @@ void strip_paint(os64_ui_widget_t *w,os64_draw_ctx_t *ctx,const layout_t *cfg,
     for (int i=0; order[i]; ++i) {
         char key=order[i];
         int width=slot_width(ui,key,s->pending);
+        if (tower_only && width>r.w-8) width=r.w-8;
         os64_gui_rect_t box={x,r.y,width,r.h};
         if (key=='|') os64_draw_vline(&ctx->surf,x+width/2,r.y+5,r.h-10,t->menu_sep);
         else {

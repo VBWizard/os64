@@ -5,6 +5,9 @@
 #include "strings/sprintf.h"
 
 static spinlock_t lock;
+// Publication can run under the filesystem write lock. Fixed storage bounds
+// the work and avoids allocation. Keep the count of expired pending records
+// so wrapping the history cannot silently acknowledge an alarm.
 static os64_alert_snapshot_t history;
 
 void storage_alert_publish(const char *mount, const char *detail)
