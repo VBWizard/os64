@@ -42,11 +42,14 @@ mutants = [
     ('ring-grow-forgets-the-last-byte', R, '        if (left < len)\n            len = (size_t)left;\n', '        (void)left;\n'),
     # The grow's size (yonder_fetch_ring_grow_size).
     ('ring-grow-ignores-the-length', R,
-     '    uint64_t want = length >= 0 && (uint64_t)length > g->r ? (uint64_t)length - g->r : 0;',
+     '    uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r + 1 : 0;',
      '    uint64_t want = 0;\n    (void)length;'),
     ('ring-grow-counts-from-the-writer', R,
-     '    uint64_t want = length >= 0 && (uint64_t)length > g->r ? (uint64_t)length - g->r : 0;',
-     '    uint64_t want = length >= 0 && (uint64_t)length > g->w ? (uint64_t)length - g->w : 0;'),
+     '    uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r + 1 : 0;',
+     '    uint64_t want = length >= 0 && (uint64_t)length >= g->w ? (uint64_t)length - g->w + 1 : 0;'),
+    ('ring-grow-leaves-no-room-for-the-end', R,
+     '    uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r + 1 : 0;',
+     '    uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r : 0;'),
 ]
 
 caught, missed, unbuilt = [], [], []

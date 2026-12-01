@@ -7,8 +7,8 @@
 // the counts and the pointers alone, never across a copy, an allocation, a
 // free or a network read.
 //
-// GROWTH. The ring is born at the body's length when a Content-Length says
-// it is small, else at 64 KiB: a reader that keeps up never needs more,
+// GROWTH. The ring is born just past the body's length when a
+// Content-Length says it is small, else at 64 KiB: a reader that keeps up never needs more,
 // however long the body. It grows only when it is full, which is when the
 // reader has fallen behind, up to YONDER_FETCH_PIPE_WINDOW, where the
 // writer waits for the reader instead. With a length it grows at once to
@@ -147,8 +147,10 @@ void yonder_fetch_pipe_expect(yonder_fetch_pipe_t *p, int64_t length)
         return;
     size_t birth = RING_BIRTH;
     if ((uint64_t)length < RING_BIRTH) {
+        // Past the body by a byte at least: the read that finds its end
+        // needs room, and a ring the body filled would grow for it.
         birth = RING_FLOOR;
-        while (birth < (size_t)length)
+        while (birth <= (size_t)length)
             birth *= 2;
     }
     os64_lock_acquire(&p->lock);

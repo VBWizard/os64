@@ -50,9 +50,9 @@ void yonder_fetch_pipe_release(yonder_fetch_pipe_t *pipe);
 bool yonder_fetch_pipe_head(yonder_fetch_pipe_t *pipe, const yonder_fetched_t *head);
 // The body's length, when the head says it (-1 when it does not, which is
 // also the answer for a coded body: its Content-Length is the coded bytes',
-// not the decoded ones the ring holds): a body under 64 KiB has a ring of
-// its own size, and a longer one's ring grows once, to the rest of the
-// body (fetch_pipe.c § GROWTH). Before the first lend.
+// not the decoded ones the ring holds): a body under 64 KiB has a ring
+// just past its own size, and a longer one's ring grows once, to the rest
+// of the body (fetch_pipe.c § GROWTH). Before the first lend.
 void yonder_fetch_pipe_expect(yonder_fetch_pipe_t *pipe, int64_t length);
 // Free space for the body's next bytes, read off the wire straight into it
 // and then committed: its start, and its length in `*length`. It waits

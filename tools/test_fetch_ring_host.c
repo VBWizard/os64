@@ -88,8 +88,13 @@ static void grow_sizes(void)
           yonder_fetch_ring_grow_size(&g, 1000000, win));
     CHECK(yonder_fetch_ring_grow_size(&g, 100000, win) == 131072,
           "a length no more than the ring holds (the body outran it): it doubles");
-    CHECK(yonder_fetch_ring_grow_size(&g, 40000 + 65536, win) == 131072, "exactly the ring: it doubles");
-    CHECK(yonder_fetch_ring_grow_size(&g, 40000 + 65537, win) == 69632, "one byte more: the next 4 KiB");
+    CHECK(yonder_fetch_ring_grow_size(&g, 40000 + 65535, win) == 131072, "a byte less than the ring: it doubles");
+    CHECK(yonder_fetch_ring_grow_size(&g, 40000 + 65536, win) == 69632,
+          "exactly the ring (the body is in, the read that finds its end needs a byte): the next 4 KiB");
+    g = (yonder_fetch_ring_t){.r = 0, .w = 65536, .cap = 65536};
+    CHECK(yonder_fetch_ring_grow_size(&g, 102400, win) == 106496,
+          "a rest of 100 KiB: a byte past it, so its last byte leaves room (%zu)",
+          yonder_fetch_ring_grow_size(&g, 102400, win));
     CHECK(yonder_fetch_ring_grow_size(&g, (int64_t)1 << 40, win) == win, "a length past the window: the window");
     g = (yonder_fetch_ring_t){.r = 0, .w = 12u << 20, .cap = 12u << 20};
     CHECK(yonder_fetch_ring_grow_size(&g, -1, win) == win, "a doubling past the window stops at it");
