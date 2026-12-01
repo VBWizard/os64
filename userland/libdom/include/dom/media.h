@@ -209,9 +209,9 @@ typedef struct {
     double duration;        /* duration: NaN unknown, INFINITY for no end */
     /* The span a seek bar covers, seconds: [0, duration] for a known,
      * finite duration; for a duration without end, a MediaSource's
-     * seekable range (MSE § 10.1: a live range with what is buffered),
-     * as Chromium's controls draw their timeline over it; NaN, NaN with
-     * neither. */
+     * seekable range (MSE § 10.1: its live range with what is buffered,
+     * or with no live range what is buffered from 0), as Chromium's
+     * controls draw their timeline over it; NaN, NaN with neither. */
     double bar_from, bar_to;
     double arrived;         /* buffered's end, seconds */
     double arrived_from;    /* buffered's start, seconds */
