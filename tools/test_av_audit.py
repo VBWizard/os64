@@ -98,7 +98,7 @@ for needed_api in ('avformat_open_input', 'avcodec_send_packet', 'avcodec_receiv
 # and libmath's double-precision functions. A new import is a new
 # dependency somebody should have decided on.
 undefined = {l.split()[-1] for l in run('x86_64-elf-nm', '-D', '-u', SO).splitlines()}
-allowed_os64 = {'os64_malloc', 'os64_malloc_aligned', 'os64_realloc', 'os64_free', 'os64_memchr', 'os64_memcmp', 'os64_memcpy',
+allowed_os64 = {'os64_malloc', 'os64_malloc_aligned_from', 'os64_realloc', 'os64_free', 'os64_memchr', 'os64_memcmp', 'os64_memcpy',
                 'os64_memmove', 'os64_memset', 'os64_strchr', 'os64_strcmp', 'os64_strlen', 'os64_strrchr',
                 'os64_snprintf', 'os64_vsnprintf', 'os64_micros', 'os64_exit',
                 # the C names the compiler emits for a copy or a fill it recognises
@@ -279,7 +279,7 @@ for line in media_disasm.splitlines():
         continue
     if routine and re.search(r'<s_lock(?:\+0x[0-9a-f]+)?>', line):
         lock_users.add(routine)
-LOCK_TAKERS = {'os64_media_open_for', 'media_open_fed', 'os64_media_close', 'fed_reopen'}
+LOCK_TAKERS = {'open_source', 'media_open_fed', 'os64_media_close', 'fed_reopen'}
 check(lock_users == LOCK_TAKERS,
       f's_lock is taken by {sorted(lock_users)}, not exactly {sorted(LOCK_TAKERS)} '
       '(libmedia/media.c § THREADS)')

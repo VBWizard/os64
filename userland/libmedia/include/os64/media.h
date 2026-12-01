@@ -138,6 +138,16 @@ int os64_media_open(const os64_media_source_t *src, os64_media_t **out, os64_med
 // media is pulled with os64_media_next, which can answer that it waits).
 int64_t os64_media_decode(os64_media_t *m, int16_t *out, uint32_t frames);
 
+// Decode the first audio track of a complete byte source at the requested
+// integral rate (8000–96000 Hz). The sink borrows one plane per channel for
+// this call, in decoder channel order. A false return refuses further output.
+// Negative results invalidate prior blocks. The owner discards them on error.
+// max_sample_bytes limits actual output, including samples emitted at drain.
+typedef bool (*os64_media_planar_sink_t)(void *opaque, const float *const *planes,
+                                         uint32_t channels, uint32_t frames);
+int os64_media_decode_buffer(const os64_media_source_t *src, uint32_t rate, size_t max_sample_bytes,
+                             os64_media_planar_sink_t sink, void *opaque);
+
 // The next sound os64_media_decode or os64_media_next gives starts at
 // output frame `frame`; for a media opened for its picture, the next
 // picture out is the one showing at `frame` (the last whose time is at or
