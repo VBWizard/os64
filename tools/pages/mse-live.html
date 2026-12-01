@@ -7,12 +7,14 @@
   fed three times over with a rising timestampOffset (30 s of stream), each
   fragment appended once the position is within 4 s of it (a live stream
   arrives at its own pace), a window of 8 s kept by removing what falls
-  behind it, and setLiveSeekableRange moved with the window. Needs
-  yonder's `mse = on`.
+  behind it, and setLiveSeekableRange moved with the window. A picture
+  alone: no sound on this page. Needs yonder's `mse = on`.
 
   What to look for: the strip shows the position alone and a seek bar over
-  the window (as Chromium's controls do for a live stream), the thumb moving
-  along it as the window slides.
+  the window (as Chromium's controls do for a live stream). The page moves
+  the window 2 s at a time; the bar's ends follow at the pace of play, so
+  the thumb holds still where play stands in the window rather than
+  creeping along and snapping back at each step.
 
   Checked, in order, each logged:
   - duration is Infinity, and seekable is one range: the live range joined

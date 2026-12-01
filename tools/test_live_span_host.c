@@ -118,6 +118,14 @@ static void huge_step(void)
     (void)to_after(&l, 40, 0);
     check(to_after(&l, 40, 5) == 45, "the cap: a large step is walked as far as play goes");
     check(to_after(&l, 40, 20) == 40 + YONDER_LIVE_STEP_CAP, "the cap: never further than the cap");
+    (void)to_after(&l, 42, 20);
+    check(to_after(&l, 42, 20.5) == 50, "rule 3: a step that lands below the walk so far leaves the end held");
+    yonder_live_span_reset(&l);
+    (void)to_after(&l, 10, 0);
+    (void)to_after(&l, 12, 0);
+    check(to_after(&l, 12, 0.5) == 12.5, "part way along a walk");
+    check(to_after(&l, 12, NAN) == 12.5, "a position that is not a number mid-walk walks no further");
+    check(to_after(&l, 12, -3) == 12.5, "a seek back mid-walk leaves the end where it stood");
 }
 
 static void first_sight_and_reset(void)
