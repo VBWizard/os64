@@ -31,6 +31,18 @@ Start with built-in modules selected through the normal Os64 config search order
 
 Use per-device link information from `/sys/net/<card>` for Ethernet. A live link alone cannot establish internet reachability. Distinguish missing hardware, a reported disconnection and unavailable status. Verify what the wireless driver can actually report before choosing whether to draw signal-strength bars. Follow the clock's minute boundary and refresh network state at a modest independent cadence. Idle Lookout should let a running game have the CPU between changes.
 
+## Arrange Lookout
+
+Open **Arrange Lookout…** from the panel. Use the same preview-first idea as Appearance Workshop. Show the corner at its actual desktop size and Interface font, with its open panel directly below. Alongside it, list the available modules. The tower anchors the left edge. The default order beside it is Ethernet, Wi-Fi, Audio, Clock.
+
+On a fresh configuration, use that default. Once someone has saved a layout, newly registered modules appear in **Available** until chosen. For example, select Wi-Fi in the corner preview, choose **Add Audio**, and the speaker appears immediately after Wi-Fi with the clock still at the end. With no selection, insert before the clock if present, or after the last compact module. Show that position in the preview immediately. A headset connecting or disconnecting updates Audio in its chosen position.
+
+Drag a module to move it, or use the labeled move buttons with the keyboard. Choose **Panel only** to keep its controls within reach while freeing its space in the corner. Choose **Remove** to return it to Available. Modules offer the placements they support. Power belongs in the footer, and pending critical events lead the panel whenever Alerts is enabled.
+
+Switch between **Quiet** and **Critical alert** to see whether the badge fits beside the chosen modules. Both use the applet's own drawing and sizing with sample data. Sample volume, acknowledgement and power controls act only on that preview. Real alerts continue through the live corner while editing. **Save layout** writes the personal configuration and applies it on success. **Cancel** discards the draft. A failed save keeps the draft open and the live layout intact.
+
+Check the design by starting from a saved corner with Wi-Fi and Clock, making Audio available, inserting it between those two modules and moving it to panel-only. Verify the preview at a large Interface font, cancel once, then save and reopen. The saved order and placements should survive restart, and the real output volume and alert state should be identical throughout the preview exercise.
+
 ## Sound controls and reminders
 
 The Audio module reads the system output level from `/dev/volume` and writes changes there, as gplay does for its volume keys. Show the applied level, including changes from another application or a headset. Arrow keys adjust a focused slider. Mute should silence system output and Unmute should restore the previous level. The current interface exposes a percentage from 0 to 100. Agree on shared mute and restore semantics at that interface before shipping the toggle, so two clients cannot restore conflicting saved levels.
