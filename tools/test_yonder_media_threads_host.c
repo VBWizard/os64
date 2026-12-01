@@ -107,6 +107,10 @@ int os64_media_player_create(const os64_media_player_config_t *cfg, os64_media_p
     *out = (os64_media_player_t *)&s_dummy_player;
     return 0;
 }
+/* No case opens a fed session (a MediaSource's): its fed media is refused,
+   and a close of one never comes. */
+int os64_media_fed_create(os64_media_fed_t **out) { *out = NULL; return OS64_MEDIA_NO_MEMORY; }
+void os64_media_fed_close(os64_media_fed_t *fed) { (void)fed; }
 /* A close the player carries out at once: it will never read again. */
 void os64_media_player_close(os64_media_player_t *p)
 {
