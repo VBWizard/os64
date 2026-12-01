@@ -53,6 +53,7 @@
 
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "census.h"
 #include "media_bytes.h"
 #include "os64/audio.h"
 #include "os64/bell.h"
@@ -65,6 +66,7 @@
 #include "os64/url.h"
 
 #include <math.h>
+#include <stdarg.h>
 
 #define RATE OS64_AUDIO_RATE
 // The most of a resource kept (media_bytes.h's window): every arrived byte
@@ -1488,6 +1490,108 @@ bool yonder_media_report(uint32_t i, char *out, size_t cap)
                   m->picture ? "video" : "audio", kind, (long)size, ranges ? ", ranges" : "",
                   arrived ? ", all arrived" : "", requests, refused, length, length_at,
                   f.looked_us >= f.length_us ? "looked after" : "NO LOOK AFTER", told_text, told_at, read_at);
+    return true;
+}
+
+// Appends at `*at`, cut at `cap`.
+static void holdings_put(char *out, size_t cap, size_t *at, const char *fmt, ...) OS64_PRINTF(4, 5);
+static void holdings_put(char *out, size_t cap, size_t *at, const char *fmt, ...)
+{
+    if (*at + 1 >= cap)
+        return;
+    va_list args;
+    va_start(args, fmt);
+    int n = os64_vsnprintf(out + *at, cap - *at, fmt, args);
+    va_end(args);
+    if (n > 0)
+        *at += (size_t)n < cap - *at ? (size_t)n : cap - *at - 1;
+}
+
+uint64_t yonder_media_bytes(uint32_t *sessions)
+{
+    uint64_t bytes = 0;
+    uint32_t n = 0;
+    os64_lock_acquire(&s_audio.lock);
+    yonder_media_t *list = s_audio.sessions;
+    os64_lock_release(&s_audio.lock);
+    // The list changes only on this thread (an open, the reap), and a
+    // session's fed media lives while m->fed is set (yonder_media_close).
+    for (yonder_media_t *m = list; m != NULL; m = m->next) {
+        if (m->closed)
+            continue;
+        n++;
+        os64_lock_acquire(&m->lock);
+        os64_media_player_t *p = m->player_closed ? NULL : m->player;
+        os64_lock_release(&m->lock);
+        if (p != NULL) {
+            os64_media_player_facts_t f;
+            os64_media_player_facts(p, &f);
+            bytes += f.frames_bytes;
+        }
+        if (m->fed != NULL) {
+            os64_media_fed_counts_t c;
+            os64_media_fed_counts(m->fed, &c);
+            bytes += c.slab_bytes + c.block_bytes;
+        }
+    }
+    if (sessions != NULL)
+        *sessions = n;
+    return bytes;
+}
+
+bool yonder_media_holdings(uint32_t i, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0)
+        return false;
+    out[0] = '\0';
+    os64_lock_acquire(&s_audio.lock);
+    yonder_media_t *m = s_audio.sessions;
+    for (uint32_t n = 0; m != NULL && (n < i || m->closed); m = m->next)
+        if (!m->closed)
+            n++;
+    os64_lock_release(&s_audio.lock);
+    if (m == NULL)
+        return false;
+    os64_lock_acquire(&m->lock);
+    os64_media_player_t *p = m->player_closed ? NULL : m->player;
+    os64_lock_release(&m->lock);
+    size_t at = 0;
+    char a[16], b[16], c[16], d[16];
+    if (p != NULL && m->picture) {
+        os64_media_player_facts_t f = {0};
+        os64_media_player_facts(p, &f);
+        yonder_census_size(f.frames_bytes, a, sizeof(a));
+        holdings_put(out, cap, &at, "pictures decoded %u of %u, ready %u of %u, converted %u holding %s at %ux%u",
+                     (unsigned)f.decoded, (unsigned)f.decoded_depth, (unsigned)f.ready, (unsigned)f.ready_depth,
+                     (unsigned)f.frames_held, a, (unsigned)f.convert.w, (unsigned)f.convert.h);
+    } else {
+        holdings_put(out, cap, &at, p == NULL ? "no player" : "a sound alone");
+    }
+    // The page's hold keeps the fed media while m->fed is set, and only
+    // this thread clears it (yonder_media_close).
+    if (m->fed == NULL)
+        return true;
+    os64_media_fed_counts_t fc;
+    os64_media_fed_counts(m->fed, &fc);
+    yonder_census_size(fc.slab_bytes, a, sizeof(a));
+    yonder_census_size(fc.frame_bytes, b, sizeof(b));
+    yonder_census_size(fc.block_bytes, c, sizeof(c));
+    holdings_put(out, cap, &at, "; slabs %s held for frames %s, blocks %s", a, b, c);
+    os64_media_fed_buffer_counts_t bc;
+    for (uint32_t k = 0; os64_media_fed_buffer_counts(m->fed, k, &bc); k++) {
+        char from[24], to[24], seconds[24];
+        yonder_media_seconds(bc.start, from, sizeof(from));
+        yonder_media_seconds(bc.end, to, sizeof(to));
+        yonder_media_seconds(bc.seconds, seconds, sizeof(seconds));
+        yonder_census_size(bc.frame_bytes, a, sizeof(a));
+        yonder_census_size(bc.quota, b, sizeof(b));
+        yonder_census_size(bc.evicted_bytes, c, sizeof(c));
+        yonder_census_size(bc.input_bytes, d, sizeof(d));
+        holdings_put(out, cap, &at, "; buffer %u %s: %s in %u ranges, %s to %s, frames %s of %s, %lu evictions "
+                     "taking %s, input %s", (unsigned)k,
+                     bc.video && bc.audio ? "video+audio" : bc.video ? "video" : bc.audio ? "audio" : "no init yet",
+                     seconds, (unsigned)bc.ranges, from, to, a, b, (unsigned long)bc.evictions, c, d);
+    }
     return true;
 }
 

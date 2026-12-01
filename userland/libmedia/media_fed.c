@@ -47,6 +47,7 @@ struct os64_media_fed_buffer {
     os64_media_buffer_t track;
     uint8_t *input;             // taken, not yet parsed: grown by doubling, kept while open
     size_t input_length, input_capacity;
+    uint64_t evictions, evicted_bytes;  // os64_media_fed_buffer_counts_t's
     os64_media_fed_result_t last;
     // What the parse in hand saw, from the parser's sink.
     uint32_t inits;
@@ -89,6 +90,8 @@ static void *fed_alloc(void *context, size_t bytes)
     os64_memset(payload + bytes, 0, MEDIA_FED_PADDING);
     if (m->slabs)
         m->fed->counts.slab_bytes += bytes + MEDIA_FED_PADDING;
+    else
+        m->fed->counts.block_bytes += bytes + MEDIA_FED_PADDING;
     return payload;
 }
 
@@ -101,6 +104,8 @@ static void fed_release(void *context, void *block)
     block_t *b = (block_t *)block - 1;
     if (m->slabs)
         m->fed->counts.slab_bytes -= b->size + MEDIA_FED_PADDING;
+    else
+        m->fed->counts.block_bytes -= b->size + MEDIA_FED_PADDING;
     b->next = m->fed->free_queue;
     m->fed->free_queue = b;
 }
@@ -352,13 +357,28 @@ void os64_media_fed_remove_buffer(os64_media_fed_t *fed, os64_media_fed_buffer_t
     media_fed_unlock(fed);
 }
 
+// Under the lock: the coded frames' bytes the buffer keeps, which its quotas count.
+static uint64_t buffer_frame_bytes(const os64_media_fed_buffer_t *b)
+{
+    uint64_t bytes = 0;
+    for (uint32_t k = 0; k < b->track.track_count; k++)
+        bytes += b->track.track[k].bytes;
+    return bytes;
+}
+
 bool os64_media_fed_evict(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, size_t incoming, double play)
 {
     if (fed == 0 || buf == 0)
         return false;
     media_fed_lock(fed);
+    uint64_t before = buffer_frame_bytes(buf);
     bool fits = os64_media_buffer_make_room(&buf->track, incoming, ns_of(play, OS64_MEDIA_NO_TIME)) ==
                 OS64_MEDIA_TRACK_OK;
+    uint64_t after = buffer_frame_bytes(buf);
+    if (after < before) {
+        buf->evictions++;
+        buf->evicted_bytes += before - after;
+    }
     ring(fed);          // an eviction may take what a cursor was in
     media_fed_unlock(fed);
     return fits;
@@ -557,9 +577,46 @@ void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out)
     *out = fed->counts;
     out->frame_bytes = 0;
     for (os64_media_fed_buffer_t *b = fed->buffers; b; b = b->next)
-        for (uint32_t k = 0; k < b->track.track_count; k++)
-            out->frame_bytes += b->track.track[k].bytes;
+        out->frame_bytes += buffer_frame_bytes(b);
     media_fed_unlock(fed);
+}
+
+bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out)
+{
+    if (out == 0)
+        return false;
+    *out = (os64_media_fed_buffer_counts_t){ .start = __builtin_nan(""), .end = __builtin_nan("") };
+    if (fed == 0)
+        return false;
+    os64_media_time_range_t ns[OS64_MEDIA_FED_COUNTED_RANGES];
+    media_fed_lock(fed);
+    os64_media_fed_buffer_t *b = fed->buffers;
+    for (uint32_t i = 0; b && i < index; i++)
+        b = b->next;
+    uint32_t n = 0;
+    if (b) {
+        out->audio = b->audio;
+        out->video = b->video;
+        out->frame_bytes = buffer_frame_bytes(b);
+        for (uint32_t k = 0; k < b->track.track_count; k++)
+            out->quota += b->track.track[k].quota;
+        out->evictions = b->evictions;
+        out->evicted_bytes = b->evicted_bytes;
+        out->input_bytes = b->input_capacity;
+        n = os64_media_buffer_buffered(&b->track, ns, OS64_MEDIA_FED_COUNTED_RANGES, fed->ended);
+    }
+    media_fed_unlock(fed);
+    if (!b)
+        return false;
+    out->ranges = n;
+    uint32_t kept = n < OS64_MEDIA_FED_COUNTED_RANGES ? n : OS64_MEDIA_FED_COUNTED_RANGES;
+    for (uint32_t i = 0; i < kept; i++)
+        out->seconds += os64_media_ns_to_seconds(ns[i].end - ns[i].start);
+    if (kept > 0) {
+        out->start = os64_media_ns_to_seconds(ns[0].start);
+        out->end = os64_media_ns_to_seconds(ns[kept - 1].end);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- the decoding side
