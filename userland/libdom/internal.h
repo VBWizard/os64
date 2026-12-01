@@ -512,6 +512,8 @@ struct os64_dom {
     DMutationConsumer *mutation_consumers, canvas_mutations;
     bool mutation_installed;
     size_t canvas_bytes;
+    size_t audio_sample_bytes;
+    os64_dom_web_audio_provider_t web_audio;
     os64_dom_image_provider_t image_provider;
     os64_dom_draw_image_fn draw_image_observer;
     void *draw_image_opaque;
@@ -1570,6 +1572,7 @@ bool d_secure_context(const os64_dom_t *context);
 int d_bars_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_external_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+int d_audio_buffer_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_image_data_install(os64_dom_t *, JSContext *, JSValueConst);
 int d_image_data_settings(JSContext *, JSValueConst);
 /* Clone reads internal fields, not page-replaceable getters. The returned

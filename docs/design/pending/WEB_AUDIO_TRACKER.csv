@@ -1,7 +1,8 @@
 id,task,depends_on,status,done_in,notes
-WA.1,Buffered Web Audio playback,,design-review,,Direct API and hardware gates plus default-on approval in WEB_AUDIO.md
-WA.1.6,Development switch and provider seam,,todo,,ADDED 2026-12-01 after review to test bindings against a fake before exposing the backend
-WA.1.1,Channel-preserving decode and AudioBuffer bindings,WA.1.6,todo,,Exercise acquisition across script edits with the fake provider and account for decoded storage
+WA.1,Buffered Web Audio playback,,code,,Direct API and hardware gates plus default-on approval in WEB_AUDIO.md
+WA.1.6,Development switch and provider seam,,doing,,ADDED 2026-12-01 after review to test bindings against a fake before exposing the backend
+WA.1.1,Channel-preserving decode and AudioBuffer bindings,WA.1.6,doing,,Exercise acquisition across script edits with the fake provider and account for decoded storage
+WA.1.9,Standalone AudioBuffer and sample accounting,,doing,,ADDED 2026-12-01 to validate mutable channels and transferred backing storage independently of decode and playback
 WA.1.7,AudioParam timeline and rate interpolation,WA.1.6,todo,,ADDED 2026-12-01 after review to give automation and fractional-rate PCM their own proofs
 WA.1.2,Source scheduling and gain graph,WA.1.1 WA.1.7,todo,,Match PCM for independent voices and channel mixing and retire completed inputs
 WA.1.3,Bounded rendering and output integration,WA.1.2,todo,,Measure warm and cold first takes and release the device through silence
