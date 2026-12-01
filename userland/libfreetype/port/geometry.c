@@ -275,9 +275,8 @@ static Status prepare(Context *c, const Command *path, size_t n, const Map *map,
             extent = maximum(extent, relative);
         }
     }
-    double radius = width * .5 * scale;
     double expansion = width * .5 * (miter + 2);
-    if ((width && radius < .5) || !finite(radius) || (extent + expansion) * scale > GRID_LIMIT)
+    if ((extent + expansion) * scale > GRID_LIMIT)
         return LIMIT;
     /* Include possible stroke excursions in the later floating-point error
      * allowance, not just the input control coordinates. */
@@ -416,7 +415,11 @@ static Status stroke_with_caps(Context *c, const Command *commands, size_t n,
     FT_Vector *dots = NULL;
     unsigned dot_count = 0;
     FT_Error e = 0;
-    if (!style->width)
+    double working_radius = style->width * .5 * f.scale;
+    FT_Pos radius = working_radius < .5 ? 0 : rounded(working_radius);
+    /* The transform selects the working grid. A pen that vanishes there
+     * contributes no centerline ink. Explicit filled caps have their own geometry. */
+    if (!style->width || (!radius && !cap_count))
         goto success;
     e = FT_Stroker_New(c->library, &st);
     if (e) {
@@ -428,9 +431,9 @@ static Status stroke_with_caps(Context *c, const Command *commands, size_t n,
     static const FT_Stroker_LineJoin joins[] = {
         FT_STROKER_LINEJOIN_MITER_FIXED, FT_STROKER_LINEJOIN_MITER_VARIABLE,
         FT_STROKER_LINEJOIN_ROUND, FT_STROKER_LINEJOIN_BEVEL};
-    FT_Stroker_Set(st, rounded(style->width * .5 * f.scale), caps[style->cap], joins[style->join],
+    FT_Stroker_Set(st, radius, caps[style->cap], joins[style->join],
                    rounded(style->miter_limit * 65536));
-    for (size_t i = 0; i < n;) {
+    for (size_t i = 0; radius && i < n;) {
         size_t finish = i + 1;
         while (finish < n && commands[finish].verb != OS64_GEOMETRY_MOVE) {
             if (!spend(c, 1)) {
@@ -575,7 +578,6 @@ static Status stroke_with_caps(Context *c, const Command *commands, size_t n,
     /* Four cubic quarter arcs, like the native stroker's round caps. Append
      * them to the same outline so overlaps receive one coverage/composite.
      * Repeat the on-curve start so reversing winding keeps a legal start. */
-    FT_Pos radius = rounded(style->width * .5 * f.scale);
     FT_Pos control = rounded(radius * 0.5522847498307936);
     FT_Vector circle[13] = {{radius,0},{radius,control},{control,radius},{0,radius},
         {-control,radius},{-radius,control},{-radius,0},{-radius,-control},
