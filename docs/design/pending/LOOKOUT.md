@@ -39,6 +39,10 @@ Use per-device link information from `/sys/net/<card>` for Ethernet. A live link
 
 ## Arrange Lookout
 
+**Stay on top** controls the corner's ordinary window pin. Propose it on by default, as in the shipped gclock configuration. Turning it off lets other ordinary windows cover the corner. A focused fullscreen app covers the quiet corner with either setting. A critical event can still raise the compact tower until acknowledgement. Its overlay leaves the ordinary pin and the Alt+Tab preference intact.
+
+Follow Pulse's settings integration. Create the corner as a borderless, initially unfocused ordinary window and apply the desired pin with `os64_gui_window_set_pinned` after creation. Combining borderless and pinned flags at creation gives the window popup behavior and precludes toggling its pin through that API. The frame pin, Ctrl+Alt+P and the checkbox all refer to the same window-manager state. Read it back on a pin-change event. In Arrange, preview an edit until **Save layout** applies it. Saving unrelated layout changes preserves an externally changed pin. If the window manager refuses a pin change, show the actual state and report the failure.
+
 **Show Lookout in Alt+Tab** is a personal checkbox in Arrange Lookout, off by default. Saving it affects subsequent switcher walks and survives restart. With it enabled, show one Lookout entry. Selecting it and pressing Enter opens the panel. With it disabled, click the tower when the pointer is available or open Lookout from the desktop menu. A critical alert honors the same preference while the tower and chime announce it.
 
 Lookout owns its layout editor. Its sole entry point is **Arrange Lookout…** in the Lookout panel. Layout changes apply to this applet. Controls such as system volume still act on the shared Os64 setting. Use the same preview-first idea as Appearance Workshop. Show the corner at its actual desktop size and Interface font, with its open panel directly below. Alongside it, list the available modules. The tower anchors the left side as the first module. The default strip reads **Tower | Ethernet · Wi-Fi · Audio | Clock**. Here the vertical strokes are separators and the dots indicate ordinary spacing.
@@ -78,6 +82,8 @@ This lets Lookout start after the failure or while the log volume is unwritable.
 ## Desktop fit and review
 
 The shipped `etc/gui.conf` offers gclock as a commented startup example, and the desktop menu can launch it directly. Make Lookout selectable through those same routes. Preserve existing personal startup files and the standalone clock for people who selected it. Review whether a fresh desktop should start Lookout by default. Constrain the panel to the visible desktop at small resolutions and large Interface sizes, with scrolling through the history and a reachable close action.
+
+Test both pin settings over an ordinary window and across restart. Toggle the pin with Ctrl+Alt+P while Lookout has focus and confirm Arrange reflects the change. Raise and acknowledge a critical alert with the corner unpinned and verify it can still be covered afterward.
 
 Check both switcher settings with a fullscreen game holding pointer capture. Alert arrival preserves capture in either setting. With Alt+Tab enabled, switch deliberately and acknowledge by keyboard. With it disabled, verify Lookout stays out of the list even during the alert, then release capture and open the tower.
 
