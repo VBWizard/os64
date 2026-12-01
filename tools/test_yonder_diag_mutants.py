@@ -8,7 +8,13 @@ which means a test is missing and gets written. A build failure is neither.
 The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the harness is run, and the file is put back
 from the bytes read before the change, checked byte for byte, whatever
-happens. Run it from a clean tree; the per-mutant logs are in --logs.
+happens. Run it through tools/mutants_parallel.py with `--with kernel`:
+the scripted-page harness builds the kernel's plane blend, which the
+runner's copies do not carry without it. The DOM host runs its report
+probe alone (`--report`, where libdom's half of a script's failure is
+checked), since its whole suite outlasts a case's time; and before its
+first mutant a worker runs all three suites inside one case's time. The
+per-mutant logs are in --logs.
 """
 import argparse
 import pathlib
@@ -29,7 +35,7 @@ YONDER = 'userland/apps/yonder/yonder.c'
 WINDOW = 'tools/test_yonder_scripts_host.sh'
 REPORT = 'userland/libdom/report.c'
 EVENT = 'userland/libdom/event.c'
-DOM = 'tools/test_dom_host.sh'
+DOM = 'tools/test_dom_host.sh --report'
 MODULES = 'userland/apps/yonder/modules.c'
 CASCADE = 'userland/libgarb/cascade.c'
 GARB = 'tools/test_garb_host.sh'
@@ -299,8 +305,8 @@ for name, rel, old, new, harness in mutants:
         path.write_text(text.replace(old, new))
         with log.open('w') as out:
             try:
-                result = subprocess.run(['bash', '-c', harness if harness.endswith('.sh') else f'python3 {harness}'],
-                                        cwd=root, stdout=out, stderr=out, timeout=900)
+                command = harness if harness.split()[0].endswith('.sh') else f'python3 {harness}'
+                result = subprocess.run(['bash', '-c', command], cwd=root, stdout=out, stderr=out, timeout=1200)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'
