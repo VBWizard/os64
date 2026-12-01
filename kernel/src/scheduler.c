@@ -17,6 +17,7 @@
 #include "accounting.h"
 #include "micros.h"
 #include "thread_reap.h"   // thread_reap_hand_locked — an ended thread's stacks
+#include "wait_if.h"       // a wait returns with the caller's interrupt state
 
 volatile uint64_t mp_isrSavedRAX[MAX_CPUS],mp_isrSavedRBX[MAX_CPUS],mp_isrSavedRCX[MAX_CPUS],mp_isrSavedRDX[MAX_CPUS],mp_isrSavedRSI[MAX_CPUS],
                   mp_isrSavedRDI[MAX_CPUS],mp_isrSavedRBP[MAX_CPUS],mp_isrSavedCR0[MAX_CPUS],mp_isrSavedCR3[MAX_CPUS],mp_isrSavedCR4[MAX_CPUS],
@@ -1301,15 +1302,26 @@ thread_t *scheduler_find_thread_to_run(core_local_storage_t *cls, bool justBrows
 	return threadToRun;
 }
 
-//NOTE: scheduler_trigger issues a STI so it can break things if you want interrupts to be disabled!
+//NOTE: scheduler_trigger turns interrupts ON while it waits for the pass, so
+// it must never be called holding a spinlock; it gives the caller back the
+// interrupt state it had (wait_if.h).
 void scheduler_trigger(core_local_storage_t *cls)
 {
+	// THE CALLER'S INTERRUPT STATE GOES IN AND COMES BACK OUT (wait_if.h).
+	// The prologue below runs with interrupts off whatever the caller had,
+	// so the CPU it reads is the CPU it flags and sends the self-IPI to: a
+	// daemon (IF=1) preempted and moved between those reads would flag one
+	// CPU and wake another. The wait turns them on to take the pass, and the
+	// way out puts back what the caller had.
+	uint64_t entry_flags = wait_if_enter(__builtin_return_address(0));
+	__asm__ volatile("cli" ::: "memory");
 	if (!cls)
 		cls = get_core_local_storage();
 	//If we got here, something in the scheduler called to trigger the scheduler.  Illogical ... find it and fix it!
 	if (mp_inScheduler[cls->cpu])
     {
         printd(DEBUG_SCHEDULER,"scheduler_trigger: ERROR: Called but already in scheduler, exiting!\n");
+        wait_if_leave(entry_flags);
         return;
     }
 //    printd(DEBUG_SCHEDULER,"scheduler_trigger: triggering scheduler\n");
@@ -1332,28 +1344,28 @@ void scheduler_trigger(core_local_storage_t *cls)
     // The ISR may fire before this check and switch us away. The checked
     // loop then exits on our later dispatch without sleeping again.
     __asm__ volatile("sti");
-    // Re-fetch CLS on EVERY check, not just after the loop: the scheduler
-    // pass this triggers switches us out, and since the fan-out we may be
-    // rescheduled on a DIFFERENT core. A stale cls here meant a migrated
-    // thread hlt-waited on its OLD core's flag — which can legitimately be
-    // set (that core mid-trigger for its own tenant), stranding us in hlt on
-    // a core whose timer may be masked (tickless). The core that resumed us
-    // cleared its own flag at scheduler_do entry, so the fresh read exits
-    // immediately.
+    // Re-fetch the CPU on EVERY check, not just after the loop: the
+    // scheduler pass this triggers switches us out, and since the fan-out we
+    // may be rescheduled on a DIFFERENT core. A stale CPU here meant a
+    // migrated thread hlt-waited on its OLD core's flag — which can
+    // legitimately be set (that core mid-trigger for its own tenant),
+    // stranding us in hlt on a core whose timer may be masked (tickless).
+    // The core that resumed us cleared its own flag at scheduler_do entry,
+    // so the fresh read exits immediately.
     for (;;) {
         // Keep the flag check and sti;hlt together under CLI. An IPI that
         // arrives after the check stays pending until STI and wakes HLT;
         // it cannot slip between the check and an unguarded halt.
         __asm__ volatile("cli" ::: "memory");
-        if (!mp_waitingForScheduler[get_core_local_storage()->cpu]) {
-            __asm__ volatile("sti" ::: "memory");
+        if (!mp_waitingForScheduler[current_cpu()])
             break;
-        }
         accounting_self_ipi_halt_begin();
         __asm__ volatile("sti\n\thlt" ::: "memory");
         accounting_self_ipi_halt_end();
     }
-    cls = get_core_local_storage();
+    // Out with interrupts still off from the last check: the caller's state
+    // comes back here, and nothing in between can move this thread.
+    wait_if_leave(entry_flags);
 }
 
 // scheduler_yield() used to live here.  It was retired in favor of

@@ -62,6 +62,7 @@
 #include "user_copy.h"            // user_copy_in/out — the only instructions that touch user memory
 #include "user_refusal.h"         // the doors and tests a refusal is kept by
 #include "os64/audio.h"              // OS64_AUDIO_* — the answers ring 3 is given
+#include "wait_if.h"                 // the last stretch after a wait ends as the handler returns
 
 // The monotonic tick counter (kernel.h) — read by sleep()'s deadline math
 // and handed to ring 3 by ticks().
@@ -654,13 +655,16 @@ uint64_t _syscall_dispatch(
 		vfs_path_enter();
 
 	// The call a refused user copy records (thread.h syscallNow); the
-	// thread's, since a handler that parks may wake on another CPU.
+	// thread's, since a handler that parks may wake on another CPU. It is
+	// also what makes a wait inside the handler time the stretch after it
+	// (wait_if.h), whose last one ends here, as the handler returns.
 	thread_t *caller = current_thread();
 	if (caller != NULL)
 		caller->syscallNow = (int64_t)syscall_number;
 	result = entry->func(
 		prepared_args[0], prepared_args[1], prepared_args[2],
 		prepared_args[3], prepared_args[4], prepared_args[5]);
+	wait_if_syscall_done(syscall_number);
 	if (caller != NULL)
 		caller->syscallNow = -1;
 
@@ -835,8 +839,9 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 
 	// THE TASK IS THE RUNNING THREAD'S OWN, read in ONE load (smp_core.h
 	// current_thread). Never through a stored pointer to this CPU's storage:
-	// a syscall runs with interrupts on after its first park, so the thread
-	// can be moved between reading that pointer and reading its `task`, and
+	// a park can resume the thread on another CPU, and on a WAITSTI boot it
+	// runs with interrupts on after one (wait_if.h), so it can be moved
+	// between reading that pointer and reading its `task`, and
 	// would then walk the tables of whatever task the CPU it left is running.
 	// Nothing is mapped there at this task's addresses, so the check refuses,
 	// and nothing faults. The old two-load read is kept beside it as a
@@ -999,9 +1004,10 @@ static bool prepare_syscall_args(const syscall_entry_t *entry, const uint64_t in
 // on is the one it resumes on (its regs), so a preemption inside the window
 // is safe. The SAVED CR3 is the core's, though, and right only while the
 // syscall stays on the core that saved it: from entry (SFMASK clears IF)
-// until its first park, after which it runs with interrupts on and may be
-// moved (scheduler_trigger). An entry with needs_cr3_switch that parks would
-// need its saved CR3 kept on the thread, not the core.
+// until its first park, which may resume it on another core
+// (scheduler_trigger; wait_if.h gives it back IF=0, but on that core). An
+// entry with needs_cr3_switch that parks would need its saved CR3 kept on
+// the thread, not the core.
 static uint64_t user_cr3_window_open(bool *switched)
 {
         uint64_t original_cr3 = 0;

@@ -2455,8 +2455,10 @@ tcp_conn_t* tcp_conn_dial(net_device_t* dev, uint32_t peer_ip, uint16_t peer_por
 
 long tcp_conn_read(tcp_conn_t* c, void* buf, size_t len, uint64_t deadline)
 {
-	core_local_storage_t* cls = get_core_local_storage();
-	thread_t* self = cls->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 
 	for (;;)
 	{
@@ -2541,8 +2543,10 @@ long tcp_conn_read(tcp_conn_t* c, void* buf, size_t len, uint64_t deadline)
 
 long tcp_conn_write(tcp_conn_t* c, const void* buf, size_t len, uint64_t deadline)
 {
-	core_local_storage_t* cls = get_core_local_storage();
-	thread_t* self = cls->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 	const uint8_t* src = (const uint8_t*)buf;
 	size_t sent = 0;
 
@@ -2740,8 +2744,10 @@ tcp_listener_t* tcp_listener_announce(uint32_t ip, uint16_t port, int64_t* why)
 
 tcp_conn_t* tcp_listener_accept(tcp_listener_t* l, uint64_t deadline, long* why)
 {
-	core_local_storage_t* cls = get_core_local_storage();
-	thread_t* self = cls->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 	tcp_conn_t* got = NULL;
 	long verdict = 0;
 
