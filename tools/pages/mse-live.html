@@ -1,0 +1,112 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A live source</title>
+<!--
+  Media Source Extensions (MSE_DOM.md; MS.5.1): a live source, as a live
+  stream's player makes one. The duration is +Infinity; the 480p clip is
+  fed three times over with a rising timestampOffset (30 s of stream), each
+  fragment appended once the position is within 4 s of it (a live stream
+  arrives at its own pace), a window of 8 s kept by removing what falls
+  behind it, and setLiveSeekableRange moved with the window. Needs
+  yonder's `mse = on`.
+
+  What to look for: the strip shows the position alone and a seek bar over
+  the window (as Chromium's controls do for a live stream), the thumb moving
+  along it as the window slides.
+
+  Checked, in order, each logged:
+  - duration is Infinity, and seekable is one range: the live range joined
+    with what is buffered (MSE section 10.1);
+  - a seek before the window lands at its start, a seek past it at its end;
+  - with the live range cleared, seekable is [0, what is buffered's end];
+  - endOfStream gives the stream an end, and `ended` fires there.
+  PASS once `ended` fires with every check held.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  video { background: #888; display: block; }
+  #log { font: 13px monospace; background: #f4f4f4; padding: 8px; white-space: pre-wrap; }
+</style>
+<h1>A live source</h1>
+<video id="v" controls autoplay muted width="640" height="360"></video>
+<pre id="log"></pre>
+<script src="mse-common.js"></script>
+<script>
+  const v = document.getElementById('v');
+  MSE.watch(v, 100);
+  MSE.quality(v);
+  // AHEAD: how far past the position a fragment may be appended, as a live
+  // stream arrives at its own pace, so the window's start stays behind the
+  // position.
+  const WINDOW = 8, AHEAD = 4, LOOPS = 3, near = (a, b) => Math.abs(a - b) < 0.05;
+  const held = [];
+  function check(ok, what) {
+    MSE.note((ok ? 'held: ' : 'BROKE: ') + what + '  (seekable ' + MSE.ranges(v.seekable) + ', buffered ' +
+             MSE.ranges(v.buffered) + ')');
+    if (!ok) throw new Error(what);
+    held.push(what);
+  }
+  function seekTo(t) {
+    return new Promise(resolve => {
+      v.addEventListener('seeked', () => resolve(v.currentTime), {once: true});
+      v.currentTime = t;
+    });
+  }
+  // Until the position is past `t`.
+  function reached(t) {
+    return new Promise(resolve => {
+      if (v.currentTime >= t) return resolve();
+      const tick = () => { if (v.currentTime >= t) { v.removeEventListener('timeupdate', tick); resolve(); } };
+      v.addEventListener('timeupdate', tick);
+    });
+  }
+  // The window kept: what is behind its start removed, the live range moved
+  // to it.
+  async function slide(ms, sb) {
+    const end = v.buffered.end(v.buffered.length - 1), start = Math.max(0, end - WINDOW);
+    if (v.buffered.start(0) < start - 0.01)
+      await MSE.remove(sb, 0, start);
+    ms.setLiveSeekableRange(start, end);
+    return {start, end};
+  }
+  (async () => {
+    const video = await MSE.clip('sync-fed-480p');
+    const {ms, buffers: [sb]} = await MSE.open(v, [MSE.VIDEO_480]);
+    await MSE.append(sb, MSE.init(video));
+    ms.duration = Infinity;
+    const span = video.index.fragments.reduce((t, f) => Math.max(t, f[2] + f[3]), 0);
+    let window = null;
+    for (let k = 0; k < LOOPS; k++) {
+      sb.timestampOffset = k * span;
+      for (let i = 0; i < video.index.fragments.length; i++) {
+        await reached(k * span + video.index.fragments[i][2] - AHEAD);
+        await MSE.append(sb, MSE.fragment(video, i));
+        window = await slide(ms, sb);
+      }
+      if (k === 0) {
+        check(v.duration === Infinity, 'the duration is Infinity');
+        check(v.seekable.length === 1 && near(v.seekable.start(0), window.start) && near(v.seekable.end(0), window.end),
+              'seekable is the live range with what is buffered, one range');
+        const before = await seekTo(0);
+        check(near(before, v.seekable.start(0)), 'a seek before the window lands at its start (' + before.toFixed(2) + ')');
+        // Past the window: the target is its end, read at once (the seek's
+        // new position); `seeked` waits for the frames there, which the
+        // next loop's appends bring, as a live player's would.
+        v.currentTime = 1e6;
+        const past = v.currentTime;
+        check(near(past, v.seekable.end(0)), 'a seek past the window lands at its end (' + past.toFixed(2) + ')');
+      }
+    }
+    ms.clearLiveSeekableRange();
+    const bufferedEnd = v.buffered.end(v.buffered.length - 1);
+    check(v.seekable.length === 1 && v.seekable.start(0) === 0 && near(v.seekable.end(0), bufferedEnd),
+          'with the live range cleared, seekable is [0, buffered end]');
+    ms.endOfStream();
+    check(isFinite(v.duration) && near(v.duration, bufferedEnd), 'endOfStream gives the stream its end (' +
+          v.duration.toFixed(2) + ')');
+    v.addEventListener('ended', () => MSE.verdict(held.length === 6 && !v.error, held.length + ' checks held, ended at ' +
+                                                  v.currentTime.toFixed(2) + ', buffered ' + MSE.ranges(v.buffered)),
+                       {once: true});
+    v.addEventListener('error', () => MSE.verdict(false, 'the element failed, code ' + v.error.code));
+  })().catch(e => MSE.verdict(false, e.message));
+</script>

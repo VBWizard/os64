@@ -1632,7 +1632,15 @@ bool os64_dom_media_view(os64_dom_t *dom, const os64_html_node_t *node, os64_dom
     out->duration = m->duration;
     out->arrived = isfinite(m->duration) && f.arrived > m->duration ? m->duration : f.arrived;
     out->arrived_from = f.arrived_from > 0 && f.arrived_from < out->arrived ? f.arrived_from : 0;
-    out->seekable = f.seekable && m->ready >= R_METADATA && isfinite(m->duration) && m->duration > 0;
+    out->bar_from = out->bar_to = NAN;
+    if (isfinite(m->duration) && m->duration > 0) {
+        out->bar_from = 0;
+        out->bar_to = m->duration;
+    } else if (isinf(m->duration) && fed && fed_seekable_count != 0 && fed_seekable.end > fed_seekable.start) {
+        out->bar_from = fed_seekable.start;
+        out->bar_to = fed_seekable.end;
+    }
+    out->seekable = f.seekable && m->ready >= R_METADATA && out->bar_to > out->bar_from;
     out->volume = m->volume;
     out->muted = m->muted;
     out->error = m->error;
