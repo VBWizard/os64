@@ -511,6 +511,8 @@ void os64_media_buffer_init(os64_media_buffer_t *b, const os64_media_track_memor
     b->window_end = OS64_MEDIA_TIME_MAX;
     b->group_start = OS64_MEDIA_NO_TIME;
     b->group_end = 0;
+    b->quota_picture = OS64_MEDIA_QUOTA_PICTURE;
+    b->quota_sound = OS64_MEDIA_QUOTA_SOUND;
 }
 
 static void track_unset(os64_media_track_t *t)
@@ -580,7 +582,7 @@ os64_media_track_rule_t os64_media_buffer_init_segment(os64_media_buffer_t *b, c
         for (uint32_t i = 0; i < init->track_count; i++) {
             os64_media_track_t *t = &b->track[b->track_count++];
             *t = (os64_media_track_t){ .memory = b->memory, .kind = init->track[i].kind };
-            t->quota = t->kind == OS64_MEDIA_FRAGMENT_VIDEO ? OS64_MEDIA_QUOTA_PICTURE : OS64_MEDIA_QUOTA_SOUND;
+            t->quota = t->kind == OS64_MEDIA_FRAGMENT_VIDEO ? b->quota_picture : b->quota_sound;
             track_unset(t);
         }
     }
@@ -981,7 +983,8 @@ os64_media_track_rule_t os64_media_buffer_make_room(os64_media_buffer_t *b, uint
         if (t->bytes + share > t->quota)
             fits = false;
     }
-    if (b->track_count == 0 && incoming > OS64_MEDIA_QUOTA_PICTURE)
+    // Before its first init a buffer's kind is unknown: the larger quota.
+    if (b->track_count == 0 && incoming > (b->quota_picture > b->quota_sound ? b->quota_picture : b->quota_sound))
         fits = false;
     return fits ? OS64_MEDIA_TRACK_OK : OS64_MEDIA_TRACK_QUOTA;
 }

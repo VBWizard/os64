@@ -322,6 +322,13 @@ of the one that followed it.
 **The quota** is per track, in bytes of frames kept: 150 MB for a picture
 and 12 MB for a sound, Chromium's defaults, set in one place. An append's
 bytes are shared between a muxed SourceBuffer's tracks by their quotas.
+A buffer before its first init, whose kind is not yet known, is held to the
+larger of the two. A test may make them small (MS.5.3): yonder's
+`--mse-quota=<picture>[,<sound>]`, each a count with `K` or `M` after it
+(`--mse-quota=16K,8K`), sets every fed media's quotas through
+`os64_media_fed_quota`, and says so on its output. It is a command-line
+flag and nothing else, so no machine keeps a small quota by accident and
+nothing a page can cause sets one.
 
 **Eviction** frees whole units:
 1. **First behind the play position:** the front of the earliest range,

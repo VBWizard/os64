@@ -48,6 +48,7 @@
 #include "bar.h"
 #include "mail.h"
 #include "keys.h"
+#include "os64/media_track.h"     // OS64_MEDIA_QUOTA_PICTURE and _SOUND, for --mse-quota
 #include "os64/mediakeys.h"
 #include "media.h"
 #include "plane_place.h"
@@ -5125,6 +5126,13 @@ static bool s_planes_off_asked;
 // fed path against a plain file on one page.
 static bool s_mse;
 static int s_mse_asked;             // 1 on, -1 off, 0 as the file says
+// `--mse-quota=<picture>[,<sound>]` (each a count with K or M after it,
+// os64_media_fed_quota_parse): small quotas for every fed media's buffers,
+// so a test page meets eviction and QuotaExceededError in seconds. A
+// command-line flag and nothing else: no yonder.conf key, so no machine
+// keeps a small quota by accident and nothing a page can cause sets one.
+// 0 keeps a kind's default.
+static uint64_t s_mse_quota_picture, s_mse_quota_sound;
 
 // `--plane-check[=N]`: at every Nth paint that places a video (each one
 // unless said), the hole's content is composed over the picture with the
@@ -27461,6 +27469,17 @@ int main(int argc, char **argv)
             s_mse_asked = 1;
         else if (os64_streq(argv[arg], "--mse=off"))
             s_mse_asked = -1;
+        else if (os64_strlen(argv[arg]) >= 12 && os64_memcmp(argv[arg], "--mse-quota=", 12) == 0) {
+            const char *why = "";
+            if (os64_media_fed_quota_parse(argv[arg] + 12, &s_mse_quota_picture, &s_mse_quota_sound, &why))
+                os64_printf("yonder: MSE quotas picture %lu KiB, sound %lu KiB (--mse-quota)\n",
+                            (unsigned long)((s_mse_quota_picture ? s_mse_quota_picture : OS64_MEDIA_QUOTA_PICTURE) >> 10),
+                            (unsigned long)((s_mse_quota_sound ? s_mse_quota_sound : OS64_MEDIA_QUOTA_SOUND) >> 10));
+            else
+                os64_printf("yonder: %s: %s; the default quotas are kept (%lu MiB picture, %lu MiB sound)\n", argv[arg],
+                            why, (unsigned long)(OS64_MEDIA_QUOTA_PICTURE >> 20),
+                            (unsigned long)(OS64_MEDIA_QUOTA_SOUND >> 20));
+        }
         else if (os64_streq(argv[arg], "--plane-check"))
             s_plane_check = 1;
         else if (os64_strlen(argv[arg]) > 14 && os64_memcmp(argv[arg], "--plane-check=", 14) == 0) {
@@ -27638,7 +27657,8 @@ int main(int argc, char **argv)
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
-    const yonder_media_env_t media_env = {g.way.jar, s_preflight, g.cache, media_bell};
+    const yonder_media_env_t media_env = {g.way.jar, s_preflight, g.cache, media_bell, s_mse_quota_picture,
+                                          s_mse_quota_sound};
     yonder_media_start(&media_env);
     g.settle_due = YONDER_NEVER;
     g.ticker = yonder_ticker_start(g.win, BELL_TICK);
