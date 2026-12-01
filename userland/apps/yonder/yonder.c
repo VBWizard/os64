@@ -27249,7 +27249,7 @@ int main(int argc, char **argv)
             s_mse_asked = 1;
         else if (os64_streq(argv[arg], "--mse=off"))
             s_mse_asked = -1;
-        else if (os64_strlen(argv[arg]) > 12 && os64_memcmp(argv[arg], "--mse-quota=", 12) == 0) {
+        else if (os64_strlen(argv[arg]) >= 12 && os64_memcmp(argv[arg], "--mse-quota=", 12) == 0) {
             const char *why = "";
             if (os64_media_fed_quota_parse(argv[arg] + 12, &s_mse_quota_picture, &s_mse_quota_sound, &why))
                 os64_printf("yonder: MSE quotas picture %lu KiB, sound %lu KiB (--mse-quota)\n",
