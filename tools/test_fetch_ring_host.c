@@ -73,6 +73,28 @@ static void fixed_cases(void)
           "a grow to 12 wraps at the new end: three moves");
 }
 
+// The size a full ring grows to (yonder_fetch_ring_grow_size).
+static void grow_sizes(void)
+{
+    const size_t win = 16u << 20;
+    yonder_fetch_ring_t g = {.r = 0, .w = 65536, .cap = 65536};
+    CHECK(yonder_fetch_ring_grow_size(&g, -1, win) == 131072, "no length: it doubles");
+    CHECK(yonder_fetch_ring_grow_size(&g, 1000000, win) == 1003520,
+          "a length: the room for the rest of the body, to 4 KiB (%zu)", yonder_fetch_ring_grow_size(&g, 1000000, win));
+    g.r = 40000;
+    g.w = 40000 + 65536;
+    CHECK(yonder_fetch_ring_grow_size(&g, 1000000, win) == 962560,
+          "what the reader has taken is not room it needs: length - taken (%zu)",
+          yonder_fetch_ring_grow_size(&g, 1000000, win));
+    CHECK(yonder_fetch_ring_grow_size(&g, 100000, win) == 131072,
+          "a length no more than the ring holds (the body outran it): it doubles");
+    CHECK(yonder_fetch_ring_grow_size(&g, 40000 + 65536, win) == 131072, "exactly the ring: it doubles");
+    CHECK(yonder_fetch_ring_grow_size(&g, 40000 + 65537, win) == 69632, "one byte more: the next 4 KiB");
+    CHECK(yonder_fetch_ring_grow_size(&g, (int64_t)1 << 40, win) == win, "a length past the window: the window");
+    g = (yonder_fetch_ring_t){.r = 0, .w = 12u << 20, .cap = 12u << 20};
+    CHECK(yonder_fetch_ring_grow_size(&g, -1, win) == win, "a doubling past the window stops at it");
+}
+
 // One random run: a buffer of `cap0`, grown by doubling to `max_cap`.
 static void random_run(size_t cap0, size_t max_cap, int steps)
 {
@@ -150,6 +172,7 @@ static void random_run(size_t cap0, size_t max_cap, int steps)
 int main(void)
 {
     fixed_cases();
+    grow_sizes();
     for (int run = 0; run < 400; run++)
         random_run((size_t)1 << (rnd() % 5 + 1), (size_t)1 << (rnd() % 4 + 6), 4000);
     random_run(4096, 65536, 200000);

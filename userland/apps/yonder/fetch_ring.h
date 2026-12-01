@@ -41,4 +41,13 @@ typedef struct {
 int yonder_fetch_ring_grow_plan(const yonder_fetch_ring_t *g, uint64_t from, size_t new_cap,
                                 yonder_fetch_ring_move_t out[3]);
 
+// The size a full ring grows to, at most `window`. With the body's length
+// (`length`, -1 for none) it is the room for all of the body the reader
+// has not taken, length - r rounded up to 4 KiB: what is unread AND what
+// is still to arrive, so the ring is never full again and grows once. The
+// count is `r`, not `w`: the unread bytes stay in the ring alongside what
+// is coming. When that is no more than the ring already holds (a length
+// the body outran, or none), it doubles.
+size_t yonder_fetch_ring_grow_size(const yonder_fetch_ring_t *g, int64_t length, size_t window);
+
 #endif

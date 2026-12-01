@@ -36,6 +36,9 @@ GARB = 'tools/test_garb_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule the design states.
 mutants = [
+    # The streamed split (yonder_diag_streamed_one).
+    ('the-split-ignores-the-length', DIAG, '    int k = one->length ? 1 : 0;', '    int k = 0;', WINDOW),
+    ('the-split-counts-grows-as-requests', DIAG, '    s->grew += one->grows > 0;', '    s->grew += one->grows;', WINDOW),
     # The brief's three.
     ('departure-rewrite-skipped', YONDER,
      '    diag_observe(p, "when the page was left");\n    diag_write(p->diag);',

@@ -8,11 +8,16 @@
 // free or a network read.
 //
 // GROWTH. The ring is born at the body's length when a Content-Length says
-// it is small, else at 64 KiB, and the writer doubles it whenever it is
-// full, up to YONDER_FETCH_PIPE_WINDOW, where it waits for the reader
-// instead. A grow allocates and copies outside the lock (only the writer
-// writes the buffer; the reader only reads it, so both may read it at
-// once) and swaps the new buffer in under the lock. A buffer swapped out
+// it is small, else at 64 KiB: a reader that keeps up never needs more,
+// however long the body. It grows only when it is full, which is when the
+// reader has fallen behind, up to YONDER_FETCH_PIPE_WINDOW, where the
+// writer waits for the reader instead. With a length it grows at once to
+// the room for the rest of the body (yonder_fetch_ring_grow_size), so a
+// lagging body is copied once, its first 64 KiB, where doubling copied up
+// to the ring's final size; without one, or past a length the body
+// outran, it doubles. A grow allocates and copies outside the lock (only
+// the writer writes the buffer; the reader only reads it, so both may
+// read it at once) and swaps the new buffer in under the lock. A buffer swapped out
 // while the reader has a span borrowed in it is RETIRED, kept until the
 // reader gives the span back, and the reader frees it; a second grow waits
 // while one is retired. The ring never shrinks: it is freed with the pipe.
@@ -46,6 +51,7 @@ struct yonder_fetch_pipe {
     yonder_fetch_ring_t g;      // the counts and the buffer's size
     uint8_t *buf;               // the ring's buffer, NULL before the body's first bytes
     size_t birth;               // the size the buffer is born at
+    int64_t length;             // the body's length (yonder_fetch_pipe_expect), -1 for none
     bool borrowed;              // the reader holds a span (in `buf`, or in `retired`)
     uint8_t *retired;           // a buffer grown out of while borrowed, the reader's to free
     yonder_fetch_pipe_counts_t counts;
@@ -63,6 +69,7 @@ yonder_fetch_pipe_t *yonder_fetch_pipe_new(void (*ring)(void *ctx), void *ctx)
     p->ring = ring;
     p->ring_ctx = ctx;
     p->birth = RING_BIRTH;
+    p->length = -1;
     return p;
 }
 
@@ -136,27 +143,34 @@ bool yonder_fetch_pipe_head(yonder_fetch_pipe_t *p, const yonder_fetched_t *head
 
 void yonder_fetch_pipe_expect(yonder_fetch_pipe_t *p, int64_t length)
 {
-    if (length < 0 || (uint64_t)length >= RING_BIRTH)
+    if (length < 0)
         return;
-    size_t birth = RING_FLOOR;
-    while (birth < (size_t)length)
-        birth *= 2;
+    size_t birth = RING_BIRTH;
+    if ((uint64_t)length < RING_BIRTH) {
+        birth = RING_FLOOR;
+        while (birth < (size_t)length)
+            birth *= 2;
+    }
     os64_lock_acquire(&p->lock);
-    if (p->buf == NULL)
+    if (p->buf == NULL) {
         p->birth = birth;
+        p->length = length;
+        p->counts.length = true;
+    }
     os64_lock_release(&p->lock);
 }
 
 // The writer's grow, the ring full and under the window, nothing retired:
-// a buffer twice the size with the unread bytes at their places, swapped
-// in. False on no memory.
+// a buffer of yonder_fetch_ring_grow_size's size with the unread bytes at
+// their places, swapped in. False on no memory.
 static bool grow(yonder_fetch_pipe_t *p)
 {
     os64_lock_acquire(&p->lock);
     yonder_fetch_ring_t g = p->g;
     uint8_t *old = p->buf;
+    int64_t length = p->length;
     os64_lock_release(&p->lock);
-    size_t cap = g.cap * 2;
+    size_t cap = yonder_fetch_ring_grow_size(&g, length, YONDER_FETCH_PIPE_WINDOW);
     uint8_t *bigger = os64_malloc(cap);
     if (bigger == NULL)
         return false;
@@ -176,6 +190,7 @@ static bool grow(yonder_fetch_pipe_t *p)
     else
         spent = old;
     p->counts.allocations++;
+    p->counts.grows++;
     p->counts.copied += copied;
     os64_lock_release(&p->lock);
     os64_free(spent);

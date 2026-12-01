@@ -62,3 +62,15 @@ int yonder_fetch_ring_grow_plan(const yonder_fetch_ring_t *g, uint64_t from, siz
     }
     return moves;
 }
+
+size_t yonder_fetch_ring_grow_size(const yonder_fetch_ring_t *g, int64_t length, size_t window)
+{
+    uint64_t want = length >= 0 && (uint64_t)length > g->r ? (uint64_t)length - g->r : 0;
+    if (want <= g->cap)
+        want = g->cap > window / 2 ? window : (uint64_t)g->cap * 2;
+    else if (want > window)
+        want = window;
+    else
+        want = (want + 4095) & ~(uint64_t)4095;
+    return want > window ? window : (size_t)want;
+}
