@@ -39,6 +39,9 @@ bool yonder_scripts_image_fire(yonder_scripts_t *,os64_js_outcome_t *);
 bool yonder_scripts_media_turn(yonder_scripts_t *scripts);
 bool yonder_scripts_media_pending(const yonder_scripts_t *scripts);
 bool yonder_scripts_media_fire(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
+// What the page asked of Media Source Extensions and was told (dom/media.h's
+// os64_dom_mse_counts); false, zeroed, with no binding or no MediaSource.
+bool yonder_scripts_mse_counts(const yonder_scripts_t *scripts, os64_dom_mse_counts_t *out);
 // An audio element's controls (player.h): its view, and the person's use
 // of them done as script's would be (os64_dom_media_view, _control). A
 // control's play is a task, counted and judged as an event's is.

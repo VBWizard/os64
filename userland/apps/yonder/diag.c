@@ -16,9 +16,10 @@ typedef struct {
 // ordinary facts', the head's (yonder_diag_head_fact), the readings'
 // (yonder_diag_reading_fact), the load timeline's
 // (yonder_diag_timeline_fact), the measuring switches' summaries
-// (yonder_diag_summary_fact) and the streamed requests' block
-// (yonder_diag_streamed_one).
-typedef enum { ROOM_FACTS, ROOM_HEAD, ROOM_READINGS, ROOM_TIMELINE, ROOM_SUMMARY, ROOM_STREAMED, ROOMS } FactRoom;
+// (yonder_diag_summary_fact), the streamed requests' block
+// (yonder_diag_streamed_one) and the MSE block (yonder_diag_mse_fact).
+typedef enum { ROOM_FACTS, ROOM_HEAD, ROOM_READINGS, ROOM_TIMELINE, ROOM_SUMMARY, ROOM_STREAMED, ROOM_MSE,
+               ROOMS } FactRoom;
 
 // The lines that met no room are counted as distinct lines, as the file
 // says them: each is kept by its key (`gone`) so a line asked for again —
@@ -573,15 +574,14 @@ void yonder_diag_failed(yonder_diag_t *d, const char *what, const char *message)
         l->count = saturating(l->count, 1);
 }
 
-// A plain line set. A new one takes a place in its own room: the head's
-// YONDER_DIAG_HEAD_FACTS, the readings' YONDER_DIAG_READING_FACTS, the
-// timeline's YONDER_DIAG_TIMELINE_FACTS, or the ordinary facts'
-// YONDER_DIAG_FACTS_MAX, counted apart so none eats another's.
+// A plain line set. A new one takes a place in its own room (FactRoom),
+// each with its own quota (kQuota), counted apart so none eats another's.
 static void fact_set(yonder_diag_t *d, const char *key, const char *value, FactRoom where)
 {
     static const uint32_t kQuota[ROOMS] = {YONDER_DIAG_FACTS_MAX, YONDER_DIAG_HEAD_FACTS,
                                            YONDER_DIAG_READING_FACTS, YONDER_DIAG_TIMELINE_FACTS,
-                                           YONDER_DIAG_SUMMARY_FACTS, YONDER_DIAG_STREAMED_FACTS};
+                                           YONDER_DIAG_SUMMARY_FACTS, YONDER_DIAG_STREAMED_FACTS,
+                                           YONDER_DIAG_MSE_FACTS};
     if (d == NULL)
         return;
     Table *t = &d->facts;
@@ -639,6 +639,11 @@ void yonder_diag_timeline_fact(yonder_diag_t *d, const char *key, const char *va
 void yonder_diag_summary_fact(yonder_diag_t *d, const char *key, const char *value)
 {
     fact_set(d, key, value, ROOM_SUMMARY);
+}
+
+void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value)
+{
+    fact_set(d, key, value, ROOM_MSE);
 }
 
 // The plain lines whose keys begin `prefix` (or, when `whole`, are exactly
@@ -879,11 +884,10 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap)
     put_lost(&o, "failures", &d->failed);
     put_lost(&o, "facts", &d->facts);
     // Which kind of line the rooms refused or had no memory to keep, so a
-    // reading, a timeline line or a summary missing from the record is
-    // named; past the lines the record can tell apart (`and more not
-    // counted`) none is.
+    // line missing from the record is named by its room; past the lines the
+    // record can tell apart (`and more not counted`) none is.
     static const char *const kRooms[ROOMS] = {"plain lines", "head lines", "readings", "timeline lines",
-                                              "summaries", "streamed lines"};
+                                              "summaries", "streamed lines", "MSE lines"};
     uint32_t lost_in[ROOMS] = {0};
     for (uint32_t i = 0; i < d->facts.ngone; i++)
         if (d->facts.gone[i].room < ROOMS) lost_in[d->facts.gone[i].room]++;

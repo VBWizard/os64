@@ -291,6 +291,13 @@ typedef struct {
 #define YONDER_DIAG_STREAMED_NOTABLE 8
 #define YONDER_DIAG_STREAMED_FACTS (1 + 2 * YONDER_DIAG_STREAMED_NOTABLE)
 void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one);
+// The same line, for the page's Media Source Extensions block (yonder.c's
+// diag_mse: what a player called and was told, and the fed buffers' quota
+// and evictions), rewritten whole at each write of the record: a long watch
+// fills the ordinary room long before it ends, so the block has a room of
+// its own, YONDER_DIAG_MSE_FACTS, room for every line it writes.
+#define YONDER_DIAG_MSE_FACTS 4
+void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value);
 // The plain lines whose keys begin `prefix` let go, the rest kept in
 // order — and so are those of them that met no room, so a set of lines
 // rewritten whole, when there may be fewer now, is counted once.

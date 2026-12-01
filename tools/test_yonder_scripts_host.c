@@ -176,6 +176,10 @@ bool yonder_media_failure_take(yonder_media_t *m, int code, char *out, size_t ca
     return true;
 }
 bool yonder_media_report(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
+/* The fed sessions' totals the record's MSE block reads: what
+ * `fake_fed_totals` says. */
+static yonder_media_fed_totals_t fake_fed_totals;
+void yonder_media_fed_totals(yonder_media_fed_totals_t *out) { *out = fake_fed_totals; }
 size_t yonder_media_seconds(double s, char *out, size_t cap) { (void)s; if (cap > 0) out[0] = '\0'; return 0; }
 int yonder_media_can_play(const char *type) { (void)type; return 0; }
 void yonder_media_reap(void) {}
@@ -14211,7 +14215,47 @@ static void mse_switch_cases(void)
     check(os64_streq(text, "open QuotaExceededError false") && fake_fed_evicts == 1,
           "mse provider: a full buffer's append is QuotaExceededError, nothing taken");
     if (!os64_streq(text, "open QuotaExceededError false")) printf("  saw '%s'\n", text);
+    /* The record's MSE block (L3): four lines in a room of their own, there
+     * even when a long watch has filled the ordinary room first. */
+    bool own_record = g.page.diag == NULL;
+    if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/mse", 1, 0);
+    char key[32];
+    for (int i = 0; i < YONDER_DIAG_FACTS_MAX + 8; i++) {
+        snprintf(key, sizeof(key), "filler %d", i);
+        yonder_diag_fact(g.page.diag, key, "x");
+    }
+    fake_fed_totals = (yonder_media_fed_totals_t){.sessions = 1, .buffers = 1, .frame_bytes = 3u << 20,
+                                                  .quota = 150u << 20, .evictions = 2, .evicted_bytes = 1u << 20};
+    diag_mse(&g.page);
+    static char rec[96 * 1024];
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strstr(rec, "mse calls: MediaSources 1 made, 1 attached; isTypeSupported 0 asked, 0 yes; "
+                      "addSourceBuffer 1 added, 0 refused; appendBuffer 0") != NULL,
+          "mse block: the calls counted, past a full ordinary room");
+    check(strstr(rec, "mse types asked: video/mp4; codecs=\"avc1.640020\" yes x1") != NULL,
+          "mse block: the types asked, with the answer and how often");
+    check(strstr(rec, "mse quota: appendBuffer's QuotaExceededError: 1 with the buffer full after eviction, "
+                      "0 with no memory for the bytes") != NULL, "mse block: the full buffer's refusal counted");
+    check(strstr(rec, "mse fed buffers: 1 fed sessions open, 1 buffers: frames 3.00M of quota 150M; "
+                      "2 evictions taking 1.00M") != NULL, "mse block: the fed buffers' quota and evictions");
+    diag_mse(&g.page);
+    size_t first = strlen(rec);
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strlen(rec) == first, "mse block: written again, the same four lines replaced, none added");
+    if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
     probe_drop();
+    /* A page whose script never touched MSE has no block (its binding has
+     * MediaSource, and every count is 0). */
+    probe_page("<!doctype html><p>plain</p><script>var x=1;</script>", true);
+    script_turn();
+    own_record = g.page.diag == NULL;
+    if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/plain", 1, 0);
+    diag_mse(&g.page);
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strstr(rec, "mse ") == NULL, "mse block: none for a page that never touched MSE");
+    if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
+    probe_drop();
+    fake_fed_totals = (yonder_media_fed_totals_t){0};
     fake_fed_on = false;
     s_mse = was;
 }

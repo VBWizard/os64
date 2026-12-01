@@ -5710,10 +5710,75 @@ static void holders_text(const Page *p, char *out, size_t cap)
                   (unsigned long)w.collections_dead);
 }
 
+// Appends at `*at` in `out`, cut at `cap`.
+static void mse_put(char *out, size_t cap, size_t *at, const char *fmt, ...) OS64_PRINTF(4, 5);
+static void mse_put(char *out, size_t cap, size_t *at, const char *fmt, ...)
+{
+    if (*at + 1 >= cap)
+        return;
+    va_list args;
+    va_start(args, fmt);
+    int n = os64_vsnprintf(out + *at, cap - *at, fmt, args);
+    va_end(args);
+    if (n > 0)
+        *at += (size_t)n < cap - *at ? (size_t)n : cap - *at - 1;
+}
+
+// THE PAGE'S MSE BLOCK (MSE_TRACKER.csv MS.5, L3): what its script asked of
+// Media Source Extensions and was told (os64_dom_mse_counts), and the open
+// fed buffers' quota and evictions (yonder_media_fed_totals), as a fixed
+// four lines in a room of their own, so a long watch's record says what the
+// player called and whether the quota was ever met. Written with the
+// record; a page that never touched MSE has no block.
+static void diag_mse(Page *p)
+{
+    os64_dom_mse_counts_t c;
+    if (!yonder_scripts_mse_counts(page_scripts(p), &c) || (c.sources == 0 && c.type_asked == 0 && c.type_count == 0))
+        return;
+    char line[2900];
+    size_t at = 0;
+    mse_put(line, sizeof(line), &at, "MediaSources %u made, %u attached; isTypeSupported %u asked, %u yes; "
+            "addSourceBuffer %u added, %u refused; appendBuffer %lu, remove %lu, abort %lu; append errors %u; "
+            "changeType %u, %u refused; live range set %u, cleared %u; endOfStream %u, \"network\" %u, "
+            "\"decode\" %u; decode errors while playing %u",
+            (unsigned)c.sources, (unsigned)c.attached, (unsigned)c.type_asked, (unsigned)c.type_yes,
+            (unsigned)c.buffers_added, (unsigned)c.buffers_refused, (unsigned long)c.appends,
+            (unsigned long)c.removes, (unsigned long)c.aborts, (unsigned)c.append_errors, (unsigned)c.change_types,
+            (unsigned)c.change_types_refused, (unsigned)c.live_sets, (unsigned)c.live_clears,
+            (unsigned)c.ends[OS64_DOM_MSE_END_NONE], (unsigned)c.ends[OS64_DOM_MSE_END_NETWORK],
+            (unsigned)c.ends[OS64_DOM_MSE_END_DECODE], (unsigned)c.decode_errors);
+    yonder_diag_mse_fact(p->diag, "mse calls", line);
+    at = 0;
+    for (uint32_t i = 0; i < c.type_count; i++)
+        mse_put(line, sizeof(line), &at, "%s%s %s x%u", i > 0 ? "; " : "", c.types[i].type,
+                c.types[i].yes ? "yes" : "no", (unsigned)c.types[i].asked);
+    if (c.type_count == 0)
+        mse_put(line, sizeof(line), &at, "none");
+    if (c.types_others > 0)
+        mse_put(line, sizeof(line), &at, "; and %u asks of other types past the first %u", (unsigned)c.types_others,
+                (unsigned)OS64_DOM_MSE_TYPES_MAX);
+    yonder_diag_mse_fact(p->diag, "mse types asked", line);
+    at = 0;
+    mse_put(line, sizeof(line), &at, "appendBuffer's QuotaExceededError: %u with the buffer full after eviction, "
+            "%u with no memory for the bytes", (unsigned)c.quota_full, (unsigned)c.quota_memory);
+    yonder_diag_mse_fact(p->diag, "mse quota", line);
+    yonder_media_fed_totals_t t;
+    yonder_media_fed_totals(&t);
+    char frames[16], quota[16], evicted[16];
+    yonder_census_size(t.frame_bytes, frames, sizeof(frames));
+    yonder_census_size(t.quota, quota, sizeof(quota));
+    yonder_census_size(t.evicted_bytes, evicted, sizeof(evicted));
+    at = 0;
+    mse_put(line, sizeof(line), &at, "%u fed sessions open, %u buffers: frames %s of quota %s; %lu evictions taking %s",
+            (unsigned)t.sessions, (unsigned)t.buffers, frames, quota, (unsigned long)t.evictions, evicted);
+    yonder_diag_mse_fact(p->diag, "mse fed buffers", line);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_mse(p);
     diag_elements(d, page_doc(p), p->scripts, p->scripting, p->modern);
     if (p->cascade != NULL)
         diag_cascade(d, p->cascade);
