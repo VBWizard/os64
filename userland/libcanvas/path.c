@@ -345,6 +345,24 @@ static canvas_status_t coverage_box(const canvas_context_t *c,os64_geometry_boun
     if(x1>x0 && y1>y0)*box=(draw2d_damage_t){x0,y0,x1,y1};
     return CANVAS_OK;
 }
+/* Image paths are destination rectangles. Between pixel-aligned vertical
+ * edges their coverage depends only on y, even on fractional horizontal
+ * edges. Match the backend bounds against the device corners before
+ * discarding the horizontal fringe. Narrow draws keep the dense mask. */
+static bool image_row_box(const canvas_context_t *c,const Path *path,
+                          os64_geometry_bounds_t bounds,draw2d_damage_t *box)
+{
+    if(c->state.transform.b!=0 || c->state.transform.c!=0 || box->y1<=box->y0)
+        return false;
+    double x=path->commands[0].p[0].x, opposite=path->commands[1].p[0].x;
+    if(bounds.x_min!=fmin(x,opposite) || bounds.x_max!=fmax(x,opposite) ||
+       floor(x)!=x || floor(opposite)!=opposite)
+        return false;
+    double left=fmax(0,bounds.x_min),right=fmin(c->surface.width,bounds.x_max);
+    if(right-left<32)return false;
+    box->x0=(uint32_t)left;box->x1=(uint32_t)right;
+    return true;
+}
 /* Lines, Beziers and implicit closing edges stay within their control hull.
  * Commands are already in device space. A common outside half-plane proves
  * an empty fill without asking the fixed-point backend to admit far-away
@@ -443,10 +461,15 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
      * origin. Gradients and clearing composites keep full-target coverage. */
     bool compact=b->bounds && (mode==3 || (!gradient &&
         draw2d_zero_coverage_preserves_destination(op)));
+    bool row_coverage=false;
+    uint32_t raster_x=0;
     if(status==CANVAS_OK && compact) {
         os64_geometry_bounds_t bounds={.empty=true};
         if(outline)status=c_geometry_status(b->bounds(geometry,outline,&map,0,0,&bounds));
         if(status==CANVAS_OK)status=coverage_box(c,bounds,&box);
+        raster_x=box.x0;
+        if(status==CANVAS_OK && image && !c->clip && op==DRAW2D_SOURCE_OVER)
+            row_coverage=image_row_box(c,path,bounds,&box);
     }
     if(compact && c->clip) {
         draw2d_damage_t old=c->clip->bounds;
@@ -460,15 +483,23 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
     size_t covered=(size_t)width*height;
     uint8_t *coverage=NULL,*clip_copy=NULL;
     const uint8_t *clip=NULL;
+    /* Keep the dense raster's origin so its fixed-point conversion sees
+     * identical coordinates. The representative column follows any fringe. */
+    if(!row_coverage)raster_x=box.x0;
+    uint32_t raster_width=row_coverage ? box.x0-raster_x+1 : width;
+    size_t mask_bytes=(size_t)raster_width*height;
     if(trace) {
         trace->pixels=covered;
         trace->mask_start=trace->now();
     }
-    if(status==CANVAS_OK && covered)status=c_allocate(c,covered,(void **)&coverage);
+    if(status==CANVAS_OK && covered)status=c_allocate(c,mask_bytes,(void **)&coverage);
     if(status==CANVAS_OK && covered) {
-        for(size_t i=0;i<covered;++i)coverage[i]=0;
-        os64_geometry_target_t target={box.x0,box.y0,width,height,width,covered,coverage,even_odd};
+        for(size_t i=0;i<mask_bytes;++i)coverage[i]=0;
+        os64_geometry_target_t target={raster_x,box.y0,raster_width,height,raster_width,mask_bytes,coverage,even_odd};
         if(outline)status=c_geometry_status(b->raster(geometry,outline,&map,&target));
+        if(status==CANVAS_OK && row_coverage && raster_width>1)
+            for(uint32_t y=0;y<height;++y)
+                coverage[y]=coverage[(size_t)y*raster_width+raster_width-1];
     }
     if(trace)trace->mask_end=trace->now();
     if(outline)b->release(geometry,outline);
@@ -503,13 +534,21 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
     } else if(status==CANVAS_OK) {
         draw2d_damage_t damage;
         if(trace)trace->paint_start=trace->now();
-        draw2d_status_t result=gradient?draw2d_paint_shader(&surface,coverage,clip,covered,&shader,
-            (draw2d_composite_t){c->state.composite,(uint16_t)(c->state.global_alpha*65535+.5)},c->options.max_draw_pixels,&damage):image?draw2d_paint_image_at(&surface,coverage,clip,covered,image,box.x0,box.y0,
-            (draw2d_composite_t){c->state.composite,(uint16_t)(c->state.global_alpha*65535+.5)},
-            c->options.max_draw_pixels,&damage):draw2d_paint_mask(&surface,coverage,clip,covered,
-            (draw2d_solid_t){mode==2?c->state.stroke_argb:c->state.fill_argb},
-            (draw2d_composite_t){mode==1?DRAW2D_CLEAR:c->state.composite,(uint16_t)(c->state.global_alpha*65535+.5)},
-            c->options.max_draw_pixels,&damage);
+        draw2d_composite_t composite={op,(uint16_t)(c->state.global_alpha*65535+.5)};
+        draw2d_status_t result;
+        if(row_coverage)
+            result=draw2d_paint_image_rows_at(&surface,coverage,height,image,box.x0,box.y0,
+                                              composite,c->options.max_draw_pixels,&damage);
+        else if(image)
+            result=draw2d_paint_image_at(&surface,coverage,clip,covered,image,box.x0,box.y0,
+                                         composite,c->options.max_draw_pixels,&damage);
+        else if(gradient)
+            result=draw2d_paint_shader(&surface,coverage,clip,covered,&shader,composite,
+                                       c->options.max_draw_pixels,&damage);
+        else
+            result=draw2d_paint_mask(&surface,coverage,clip,covered,
+                (draw2d_solid_t){mode==2?c->state.stroke_argb:c->state.fill_argb},composite,
+                c->options.max_draw_pixels,&damage);
         if(trace)trace->paint_end=trace->now();
         status=result==DRAW2D_OK?CANVAS_OK:CANVAS_BAD_ARGUMENT;
         if(status==CANVAS_OK && damage.x1>damage.x0 && damage.y1>damage.y0) {
@@ -518,7 +557,7 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
         }
     }
     c_release(c,clip_copy,covered);
-    c_release(c,coverage,covered);
+    c_release(c,coverage,mask_bytes);
 done:
     c_path_release(c,&converted);c_path_release(c,&cut.center);c_path_release(c,&cut.caps);
     return status;
