@@ -15,8 +15,8 @@ probe alone (`--report`, where libdom's half of a script's failure is
 checked), since its whole suite outlasts a case's time; and before its
 first mutant a worker runs all three suites inside one case's time. The
 per-mutant logs are in --logs. A case past its time loses its shell, and
-what the shell started is ended with the runner's process group for the
-call; run directly, the harness leaves it running.
+what the shell started is ended with the call, in the namespace the runner
+gives each one; run directly, the harness leaves it running.
 """
 import argparse
 import pathlib
