@@ -10443,11 +10443,11 @@ static bool paint_lines(DiagText *t, DiagText *u)
         yonder_media_seconds(yonder_scripts_media_view(g.page.scripts, s_videos[i].node, &view) ? view.duration : NAN,
                              duration, sizeof(duration));
         dt_put(t, "; video %d %ux%u: shown %lu, dropped %lu, skipped %lu, starved %lu, resyncs %lu, "
-               "sound written %lu let go %lu, buffering %lu, element duration %s",
+               "sound written %lu let go %lu, rejoins %lu letting %lu go, buffering %lu, element duration %s",
                (int)i, vf.info.width, vf.info.height, (unsigned long)vf.pace.shown,
                (unsigned long)vf.pace.dropped, (unsigned long)vf.pace.skipped, (unsigned long)vf.pace.starved,
                (unsigned long)vf.pace.resyncs, (unsigned long)vf.sound_written, (unsigned long)vf.sound_dropped,
-               (unsigned long)vf.buffers, duration);
+               (unsigned long)vf.rejoins, (unsigned long)vf.rejoin_dropped, (unsigned long)vf.buffers, duration);
         video_glass_reading(t, &s_videos[i], &vf);
         plane_reading(t, &s_videos[i], &vf);
     }
