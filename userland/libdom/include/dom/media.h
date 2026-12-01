@@ -194,6 +194,16 @@ typedef struct {
      * and addSourceBuffer say yes only when libdom's own table and this
      * both do. Called with no session, on the window thread. */
     bool (*type_supported)(void *opaque, const char *type);
+    /* changeType's two halves, both NULL or both set (NULL: changeType
+     * answers NotSupportedError, as v1 did). can_retype: whether `buffer`
+     * can become `type` (one isTypeSupported and type_supported took),
+     * asked before anything changes; it changes nothing. A change of kind
+     * is answered here like any supported type, and its init segment is
+     * then the append error. retype: reset parser state, an init segment
+     * owed before the next media segment, and the end reopened; `out` as
+     * reset's. */
+    bool (*can_retype)(void *opaque, void *session, void *buffer, const char *type);
+    void (*retype)(void *opaque, void *session, void *buffer, const char *type, os64_dom_fed_result_t *out);
 } os64_dom_fed_provider_t;
 
 /* What a media element's controls show (AUDIO_YONDER.md § The controls),

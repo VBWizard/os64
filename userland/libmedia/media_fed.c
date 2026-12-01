@@ -625,6 +625,43 @@ void os64_media_fed_reset(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, o
     media_fed_unlock(fed);
 }
 
+// Under the lock: whether the buffer is still one of the fed media's.
+static bool listed(const os64_media_fed_t *fed, const os64_media_fed_buffer_t *buf)
+{
+    for (const os64_media_fed_buffer_t *b = fed->buffers; b; b = b->next)
+        if (b == buf)
+            return true;
+    return false;
+}
+
+bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type)
+{
+    if (fed == 0 || buf == 0 || !os64_media_fed_type_supported(type))
+        return false;
+    media_fed_lock(fed);
+    bool can = !fed->closed && listed(fed, buf);
+    media_fed_unlock(fed);
+    return can;
+}
+
+void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
+                           os64_media_fed_result_t *out)
+{
+    (void)type;
+    if (fed == 0 || buf == 0 || out == 0)
+        return;
+    media_fed_lock(fed);
+    begin(buf, out);
+    buf->input_length = 0;
+    os64_media_fragment_reset(&buf->parser);
+    os64_media_fragment_owe_init(&buf->parser);
+    os64_media_buffer_reset_parser(&buf->track);
+    fed->ended = false;
+    result(buf, out);
+    ring(fed);          // the end is gone, which readiness is judged by
+    media_fed_unlock(fed);
+}
+
 void os64_media_fed_remove(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, double start, double end,
                            os64_media_fed_result_t *out)
 {
@@ -796,6 +833,11 @@ bool media_fed_ended(const os64_media_fed_t *fed)
 double media_fed_duration(const os64_media_fed_t *fed)
 {
     return fed->duration;
+}
+
+os64_media_buffer_t *media_fed_buffer_tracks(os64_media_fed_buffer_t *buf)
+{
+    return &buf->track;
 }
 
 void media_fed_count_resync(os64_media_fed_t *fed)

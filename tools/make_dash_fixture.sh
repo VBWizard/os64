@@ -7,6 +7,9 @@
 #   sync-fed-1080p.mp4  1920x1080  H.264 High with B-frames
 #   sync-fed-720p.mp4   1280x720   the same
 #   sync-fed-480p.mp4   854x480    the same
+#   sync-fed-480p-main.mp4  854x480  H.264 Main with B-frames (another
+#                       profile, for changeType: a High rendition after it
+#                       is a change of codecs within H.264)
 #   sync-fed-a48.mp4    AAC-LC, 48 kHz stereo
 #   sync-fed-a44.mp4    AAC-LC, 44.1 kHz stereo (a rate 48 kHz output
 #                       frames do not divide: the sound's count is checked)
@@ -28,10 +31,10 @@ top=$(cd "$(dirname "$0")/.." && pwd)
 src=$top/tools/pages/sync-720p60.mp4
 out=$top/tools/pages
 frag='-movflags +frag_keyframe+empty_moov+default_base_moof'
-picture() {   # size bitrate name
+picture() {   # size bitrate name [profile]
     # shellcheck disable=SC2086  # $frag is words
     ffmpeg -hide_banner -loglevel error -y -i "$src" -map 0:v -an \
-        -c:v libx264 -profile:v high -bf 2 -g 120 -keyint_min 120 -sc_threshold 0 \
+        -c:v libx264 -profile:v "${4:-high}" -bf 2 -g 120 -keyint_min 120 -sc_threshold 0 \
         -color_primaries bt709 -color_trc bt709 -colorspace bt709 -s "$1" -b:v "$2" \
         $frag "$out/$3"
 }
@@ -43,9 +46,10 @@ sound() {     # rate name
 picture 1920x1080 1200k sync-fed-1080p.mp4
 picture 1280x720 600k sync-fed-720p.mp4
 picture 854x480 300k sync-fed-480p.mp4
+picture 854x480 300k sync-fed-480p-main.mp4 main
 sound 48000 sync-fed-a48.mp4
 sound 44100 sync-fed-a44.mp4
-for f in sync-fed-1080p sync-fed-720p sync-fed-480p sync-fed-a48 sync-fed-a44; do
+for f in sync-fed-1080p sync-fed-720p sync-fed-480p sync-fed-480p-main sync-fed-a48 sync-fed-a44; do
     python3 -I - "$out/$f.mp4" "$out/$f.json" <<'PY'
 import json, struct, sys
 
