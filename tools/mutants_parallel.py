@@ -60,7 +60,12 @@ ceiling on memory and no swap (--memory-gib, for each worker). A mutant whose
 broken loop prints without end is ended when its log reaches the first, and
 one that allocates without end, or a harness reading back a log, is ended at
 the second; either reads as a failed case or as "no verdict", and the run
-goes on. The first line of a run says which ceilings it has.
+goes on. The first line of a run says which ceilings it has. Nor does
+anything it starts outlive it, short of leaving its process group: each
+baseline suite and each mutant's harness call runs in a group of its own,
+and whatever is left in the group when the call ends is killed (bounded()). So a harness kills nothing by
+name, which would reach every worker's processes and any other session's,
+and turn a timeout in one worker into a catch in another.
 tools/test_mutants_parallel_caps.py runs a mutant of each kind.
 
 Each mutant's harness call is timed, and summary.txt gives the seconds
@@ -75,6 +80,7 @@ import concurrent.futures
 import os
 import pathlib
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -217,16 +223,30 @@ def capped(command):
     return (MEMORY_CAP if MEMORY_CAPPED else []) + FILE_CAP + command
 
 
-def bounded(cmd, cwd, env, log, seconds):
-    """Run cmd in its own process group; past `seconds`, kill all of it."""
-    p = subprocess.Popen(capped(['bash', '-c', cmd]), cwd=cwd, env=env, stdout=log, stderr=log,
-                         start_new_session=True)
+def bounded(command, cwd, env, log, seconds=None):
+    """Run `command` (an argument list) under the ceilings, in a session and
+    process group of its own, and kill what is left of the group when it
+    ends: by itself, or past `seconds` (None: no deadline), when the group
+    is killed leader and all. Its exit code, or 'timeout'.
+
+    A harness that times out one of its cases kills the process it started
+    and leaves that process's children running, still in this group; they
+    end here, with the call, and nothing outside the group is touched. The group's number is
+    its leader's, which cannot be given to another process until the leader
+    is reaped, so the leader is waited for without reaping it (its pidfd
+    reads ready at its exit), the group killed, and only then reaped."""
+    p = subprocess.Popen(capped(command), cwd=cwd, env=env, stdout=log, stderr=log, start_new_session=True)
+    ready = os.pidfd_open(p.pid)
     try:
-        return p.wait(timeout=max(seconds, 0))
-    except subprocess.TimeoutExpired:
+        ended = bool(select.select([ready], [], [], None if seconds is None else max(seconds, 0))[0])
+    finally:
+        os.close(ready)
+    try:
         os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
-        return 'timeout'
+    except ProcessLookupError:
+        pass
+    code = p.wait()
+    return code if ended else 'timeout'
 
 
 # The mark a worker writes in the copy it makes: this run's own words, so
@@ -265,7 +285,7 @@ def work(job):
             with (logs / 'baseline.log').open('a') as b:
                 b.write(f'$ {suite}\n')
                 b.flush()
-                code = bounded(suite, root, env, b, deadline - time.monotonic())
+                code = bounded(['bash', '-c', suite], root, env, b, deadline - time.monotonic())
                 if code != 0:
                     o.write(f'BASELINE FAILED ({code}): {suite} (see {logs / "baseline.log"}; '
                             f'the copy is kept)\n')
@@ -274,8 +294,7 @@ def work(job):
         for name in names:
             o.flush()
             began = time.monotonic()
-            subprocess.run(capped([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)]),
-                           cwd=root, env=env, stdout=o, stderr=subprocess.STDOUT)
+            bounded([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)], root, env, o)
             seconds[name] = time.monotonic() - began
     text = (root / 'out.txt').read_text()
     kept = out / 'logs' / root.name

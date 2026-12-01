@@ -8,6 +8,9 @@ Each mutant is applied to the worktree's copy of its file, the harness is
 run, and the file is put back from the bytes read before the change —
 checked byte for byte — whatever happens. Nothing else is touched. Run it
 from a clean tree and read the summary; the per-mutant logs are in --logs.
+A case past its time loses the process it started, and what that started
+is ended with tools/mutants_parallel.py's process group for the call; run
+directly, the harness leaves it running.
 """
 import argparse
 import pathlib
@@ -138,8 +141,6 @@ for name, rel, old, new, harness in mutants:
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'
-                subprocess.run(['pkill', '-f', 'stream_drive[r]'])
-                subprocess.run(['pkill', '-f', 'yonder-script[s]'])
     finally:
         path.write_bytes(original)
         if path.read_bytes() != original:

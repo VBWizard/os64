@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """The ceilings tools/mutants_parallel.py puts on what it runs: a mutant that
 prints without end is stopped at the file ceiling, one that allocates without
-end at the memory ceiling, and a mutant beside them is judged as usual.
+end at the memory ceiling, one that leaves a process behind has it ended
+with its harness call (while a process of the same name outside the run is
+left alone), and a mutant beside them is judged as usual.
 
     python3 tools/test_mutants_parallel_caps.py
 
 The runner itself is run, with small ceilings, on a tree this test makes with
-mkdtemp and removes at the end: a harness of three mutants and the one suite
-it names. Whether there is a memory ceiling is the runner's to say, in its
+mkdtemp and removes at the end: a harness of a mutant of each kind and the
+one suite it names. Whether there is a memory ceiling is the runner's to say, in its
 first lines, and the test believes that and nothing of its own: where there
 is none, the mutant that allocates has nothing to be stopped by but the
 address-space limit it gives itself, which is there so that this test cannot
 be what takes a machine down, and the case is said to be skipped.
 """
+import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,6 +43,9 @@ mutants = [
     ('allocates-without-end', "ulimit -v 4194304; python3 -c '\nx = []\nfor i in range(1 << 20):\n"
      "    x.append(bytes([1]) * (64 << 20))\n    if i == 32: print(\"PAST THE CEILING\", flush=True)\n'"),
     ('fails-quietly', 'false'),
+    # Leaves a spinner behind it, its pid where the test says, and fails.
+    ('leaves-a-child', "(exec -a caps-leftover bash -c 'while :; do :; done') &\n"
+     'echo $! > "$CAPS_LEFTOVER"; exit 1'),
     ('passes', 'true'),
 ]
 for name, command in mutants:
@@ -53,6 +60,17 @@ for name, command in mutants:
 SUITE = '#!/bin/bash\n# With no argument, the unmutated suite: it passes.\n[ $# -eq 0 ] && exit 0\neval "$1"\n'
 
 
+def leftover(pid):
+    """Whether `pid` is still the mutant's spinner, running: its own name,
+    and not a zombie waiting for whoever inherited it."""
+    try:
+        stat = pathlib.Path(f'/proc/{pid}/stat').read_text()
+        cmdline = pathlib.Path(f'/proc/{pid}/cmdline').read_bytes()
+    except OSError:
+        return False
+    return cmdline.startswith(b'caps-leftover\0') and stat.rpartition(')')[2].split()[0] != 'Z'
+
+
 def main():
     base = pathlib.Path(tempfile.mkdtemp(prefix='caps-test.'))
     failed = 0
@@ -62,17 +80,27 @@ def main():
         print(('ok   ' if ok else 'FAIL ') + what)
         failed += not ok
 
+    # A spinner by the same name as the one a mutant leaves, which is no
+    # process of the run's: the run must not end it.
+    beside = subprocess.Popen(['caps-leftover', '-c', 'while :; do :; done'], executable='/bin/bash')
+    pidfile = base / 'leftover.pid'
+    left = None
     try:
         tree, out = base / 'tree', base / 'out'
         for d in ('userland', 'tools', 'abi', 'shared'):
             (tree / d).mkdir(parents=True)
         (tree / 'tools' / 'fake_mutants.py').write_text(HARNESS)
         (tree / 'tools' / 'fake_suite.sh').write_text(SUITE)
-        names = ['prints-without-end', 'allocates-without-end', 'fails-quietly', 'passes']
+        names = ['prints-without-end', 'allocates-without-end', 'fails-quietly', 'leaves-a-child', 'passes']
         run = subprocess.run([sys.executable, str(RUNNER), 'fake_mutants.py:2', '--src', str(tree), '--out', str(out),
                               '--file-mib', str(FILE_MIB), '--memory-gib', str(MEMORY_GIB), '--only', ','.join(names)],
-                             capture_output=True, text=True, timeout=600)
+                             capture_output=True, text=True, timeout=600, env=dict(os.environ, CAPS_LEFTOVER=str(pidfile)))
         said = run.stdout
+        left = int(pidfile.read_text()) if pidfile.is_file() else None
+        check(left is not None and 'fake_mutants leaves-a-child:' not in said,
+              'the mutant that leaves a spinner behind ran, and is caught')
+        check(left is not None and not leftover(left), 'and its spinner is gone when its harness call is over')
+        check(beside.poll() is None, 'while a process of the same name outside the run is untouched')
         check(f'no file past {FILE_MIB} MiB' in said, 'the run says its file ceiling')
         scope = f'no worker past {MEMORY_GIB} GiB of memory' in said
         check(scope != ('NO MEMORY CEILING' in said), 'the run says whether it has a memory ceiling')
@@ -89,12 +117,18 @@ def main():
             grew = list(out.glob('logs/*/allocates-without-end.log'))
             check(len(grew) == 1 and 'PAST THE CEILING' not in grew[0].read_text(errors='replace'),
                   'and by the memory ceiling, before it held twice that')
-            check('\ncaught ' in said and ' of 4\n' in said, 'and the run reached its summary after it')
+            check('\ncaught ' in said and ' of 5\n' in said, 'and the run reached its summary after it')
         else:
             print('skip the memory ceiling: the runner says it has none here')
         biggest = max((f.stat().st_size for f in out.rglob('*') if f.is_file()), default=0)
         check(biggest <= FILE_MIB << 20, 'nothing the run left is larger than the ceiling')
     finally:
+        # Each spinner stopped by its own pid: the one beside the run, and
+        # the mutant's should the run have left it.
+        beside.kill()
+        beside.wait()
+        if left is not None and leftover(left):
+            os.kill(left, signal.SIGKILL)
         shutil.rmtree(base)
     print(f'mutants_parallel caps: {"all cases held" if not failed else f"{failed} cases FAILED"}')
     return 1 if failed else 0

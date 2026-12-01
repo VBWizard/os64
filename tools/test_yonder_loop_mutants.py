@@ -7,7 +7,10 @@ means a test is missing and gets written. A build failure is neither.
 The shape is test_yonder_stream_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the harness is run, and the file is put back
 from the bytes read before the change — checked byte for byte — whatever
-happens. Run it from a clean tree; the per-mutant logs are in --logs.
+happens. Run it from a clean tree; the per-mutant logs are in --logs. A
+case past its time loses its shell, and what the shell started is ended
+with tools/mutants_parallel.py's process group for the call; run directly,
+the harness leaves it running.
 """
 import argparse
 import pathlib
@@ -286,7 +289,6 @@ for name, rel, old, new, harness in mutants:
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'
-                subprocess.run(['pkill', '-f', 'yonder-script[s]'])
     finally:
         path.write_bytes(original)
         if path.read_bytes() != original:
