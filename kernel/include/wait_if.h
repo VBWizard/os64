@@ -27,9 +27,10 @@
 //     that set it, how many, and how many of 1 ms or more.
 //   - KERNEL THREADS ENTERING A WAIT WITH INTERRUPTS OFF: a wait entered with
 //     IF=0 outside a syscall, a page fault and call_in_kernel_context, each
-//     of which puts IF back on its own way out (sysret, iretq, popfq), and
-//     by a thread that is not dying (whose last breath halts). A kernel
-//     thread has no such door, so under B it would stay off for good.
+//     of which puts IF back on its own way out (sysret, iretq, popfq), by a
+//     thread that is not dying (whose last breath halts) and not abandoning
+//     its continuation (sigreturn's resume, whose park never returns). A
+//     kernel thread has no such door, so under B it would stay off for good.
 //     Zero is the expected number; the first is logged under
 //     DEBUG_EXCEPTIONS with its return address.
 

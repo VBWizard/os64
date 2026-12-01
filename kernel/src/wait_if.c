@@ -77,13 +77,17 @@ uint64_t wait_if_enter(const void *ret)
         return flags;
     // Entered with interrupts off. Each of these puts them back on its own
     // way out, or needs them no more; anything else is a kernel thread that
-    // B would leave off. A dying thread (`exiting`, from the start of its
-    // teardown) is the last kind: a death by an exception or by a signal
-    // delivered at a syscall's exit tears down outside any syscall, and its
-    // last breath halts with nothing after it that wants interrupts on.
+    // B would leave off. Two kinds need them no more. A dying thread
+    // (`exiting`, from the start of its teardown): a death by an exception
+    // or by a signal delivered at a syscall's exit tears down outside any
+    // syscall, and its last breath halts. And a thread abandoning its
+    // continuation (`execDontSaveRegisters`: sigreturn's resume of an
+    // interrupted spin, which has left its syscall): the park never returns
+    // here, and the context it resumes is crafted with the user's flags.
     uintptr_t rsp;
     __asm__ volatile("mov %0, rsp" : "=r"(rsp));
-    if (self != NULL && (self->syscallNow >= 0 || in_fault(self) || self->exiting))
+    if (self != NULL && (self->syscallNow >= 0 || in_fault(self) || self->exiting ||
+                         self->execDontSaveRegisters))
         return flags;
     if (kernel_scratch_stack_owner(rsp) >= 0)   // call_in_kernel_context's body
         return flags;
