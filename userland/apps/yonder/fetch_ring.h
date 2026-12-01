@@ -48,7 +48,8 @@ int yonder_fetch_ring_grow_plan(const yonder_fetch_ring_t *g, uint64_t from, siz
 // again and grows once, and the byte is room for the read that finds the
 // body's end. The count is `r`, not `w`: the unread bytes stay in the
 // ring alongside what is coming. When that is no more than the ring
-// already holds (a length the body outran, or none), it doubles.
+// already holds (a length the body outran, or none), it is four times the
+// ring, held to the window like the rest.
 size_t yonder_fetch_ring_grow_size(const yonder_fetch_ring_t *g, int64_t length, size_t window);
 
 #endif
