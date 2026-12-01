@@ -54,7 +54,7 @@ mutants = [
      ''),
     ('a-seek-is-play',
      '    l->from.at += by;\n    l->to.at += by;\n',
-     ''),
+     '    (void)l;\n'),
     ('a-reset-forgets-one-end',
      '    l->from.known = l->to.known = false;',
      '    l->from.known = false;'),
