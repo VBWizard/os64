@@ -655,7 +655,7 @@ uint64_t _syscall_dispatch(
 
 	// The call a refused user copy records (thread.h syscallNow); the
 	// thread's, since a handler that parks may wake on another CPU.
-	thread_t *caller = get_core_local_storage()->currentThread;
+	thread_t *caller = current_thread();
 	if (caller != NULL)
 		caller->syscallNow = (int64_t)syscall_number;
 	result = entry->func(
@@ -819,7 +819,7 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 	uintptr_t addr = (uintptr_t)user_ptr;
 	if (addr < PAGE_SIZE)
 	{
-		user_copy_refused(door, USER_REFUSAL_FIRST_PAGE, user_ptr, length, for_write, 0, NULL, 0,
+		user_copy_refused(NULL, door, USER_REFUSAL_FIRST_PAGE, user_ptr, length, for_write, 0, NULL, 0,
 		                  USER_REFUSAL_SECOND_NONE);
 		return false;
 	}
@@ -828,16 +828,26 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 	// zero is refused rather than turned into a small end.
 	if (addr >= USER_CANONICAL_MAX || length > USER_CANONICAL_MAX - addr)
 	{
-		user_copy_refused(door, USER_REFUSAL_CEILING, user_ptr, length, for_write, 0, NULL, 0,
+		user_copy_refused(NULL, door, USER_REFUSAL_CEILING, user_ptr, length, for_write, 0, NULL, 0,
 		                  USER_REFUSAL_SECOND_NONE);
 		return false;
 	}
 
-	core_local_storage_t *cls = get_core_local_storage();
-	task_t *task = cls ? cls->task : NULL;
+	// THE TASK IS THE RUNNING THREAD'S OWN, read in ONE load (smp_core.h
+	// current_thread). Never through a stored pointer to this CPU's storage:
+	// a syscall runs with interrupts on after its first park, so the thread
+	// can be moved between reading that pointer and reading its `task`, and
+	// would then walk the tables of whatever task the CPU it left is running.
+	// Nothing is mapped there at this task's addresses, so the check refuses,
+	// and nothing faults. The old two-load read is kept beside it as a
+	// tripwire, counting the times it would have named another task
+	// (user_copy_moved_check; /sys/memory/usercopy's `moved mid-check`).
+	thread_t *thread = current_thread();
+	task_t *task = thread != NULL ? (task_t *)thread->ownerTask : NULL;
+	user_copy_moved_check(task);
 	if (task == NULL)
 	{
-		user_copy_refused(door, USER_REFUSAL_NO_TASK, user_ptr, length, for_write, 0, NULL, 0,
+		user_copy_refused(NULL, door, USER_REFUSAL_NO_TASK, user_ptr, length, for_write, 0, NULL, 0,
 		                  USER_REFUSAL_SECOND_NONE);
 		return false;
 	}
@@ -858,7 +868,7 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 		uintptr_t leaf = paging_walk_paging_table_keep_flags((pt_entry_t *)task->pml4v, page, true);
 		if (leaf != 0xbadbadba && (leaf & PAGE_PRESENT) && !(leaf & PAGE_USER))
 		{
-			user_copy_refused(door, USER_REFUSAL_SUPERVISOR, user_ptr, length, for_write, page, walk, walked,
+			user_copy_refused(task, door, USER_REFUSAL_SUPERVISOR, user_ptr, length, for_write, page, walk, walked,
 			                  USER_REFUSAL_SECOND_NONE);
 			ok = false;
 			break;
@@ -872,14 +882,14 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 			uint64_t again[4];
 			uint8_t read_again;
 			bool now = paging_user_page_walk((pt_entry_t *)task->pml4v, page, for_write, again, &read_again);
-			user_copy_refused(door, USER_REFUSAL_NO_MAPPING, user_ptr, length, for_write, page, walk, walked,
+			user_copy_refused(task, door, USER_REFUSAL_NO_MAPPING, user_ptr, length, for_write, page, walk, walked,
 			                  now ? USER_REFUSAL_SECOND_REACHABLE : USER_REFUSAL_SECOND_STILL_NO);
 			ok = false;
 			break;
 		}
 		if (for_write && !(facts.prot & PROT_WRITE))
 		{
-			user_copy_refused(door, USER_REFUSAL_NOT_WRITABLE, user_ptr, length, for_write, page, walk, walked,
+			user_copy_refused(task, door, USER_REFUSAL_NOT_WRITABLE, user_ptr, length, for_write, page, walk, walked,
 			                  USER_REFUSAL_SECOND_NONE);
 			ok = false;
 			break;
@@ -894,7 +904,7 @@ static bool user_range_accessible(const void *user_ptr, size_t length, bool for_
 // refusals are.
 static void null_refused(uint8_t door, size_t length, bool for_write)
 {
-	user_copy_refused(door, USER_REFUSAL_IS_NULL, NULL, length, for_write, 0, NULL, 0, USER_REFUSAL_SECOND_NONE);
+	user_copy_refused(NULL, door, USER_REFUSAL_IS_NULL, NULL, length, for_write, 0, NULL, 0, USER_REFUSAL_SECOND_NONE);
 }
 
 bool validate_and_copy_user_data(const void* user_ptr, size_t length, void* kernel_buffer)
@@ -933,15 +943,12 @@ void log_syscall_invocation(const syscall_entry_t* entry, const uint64_t args[6]
            args[0], args[1], args[2], args[3], args[4], args[5]);
 }
 
+// This CPU's number in one load (smp_core.h current_cpu): the caller may run
+// with interrupts on, and a pointer to the storage read first could be the
+// storage of a CPU the thread has since left.
 static inline uint32_t get_current_cpu_index(void)
 {
-	core_local_storage_t *cls = get_core_local_storage();
-	if (!cls)
-	{
-		return 0;
-	}
-
-	uint64_t cpu = cls->cpu;
+	uint64_t cpu = current_cpu();
 	if (cpu >= MAX_CPUS)
 	{
 		return 0;
@@ -988,9 +995,13 @@ static bool prepare_syscall_args(const syscall_entry_t *entry, const uint64_t in
 // with needs_cr3_switch), but user pointers only resolve under the USER CR3.
 // The copy helpers below therefore run inside a "window": open() drops back to
 // the user CR3 the dispatcher saved for this core (when there is one), and
-// close() restores whatever was loaded before.  Interrupts are masked for the
-// whole syscall (SFMASK clears IF), so the window can't be preempted while the
-// "wrong" CR3 is live.
+// close() restores whatever was loaded before. The CR3 a thread is preempted
+// on is the one it resumes on (its regs), so a preemption inside the window
+// is safe. The SAVED CR3 is the core's, though, and right only while the
+// syscall stays on the core that saved it: from entry (SFMASK clears IF)
+// until its first park, after which it runs with interrupts on and may be
+// moved (scheduler_trigger). An entry with needs_cr3_switch that parks would
+// need its saved CR3 kept on the thread, not the core.
 static uint64_t user_cr3_window_open(bool *switched)
 {
         uint64_t original_cr3 = 0;
