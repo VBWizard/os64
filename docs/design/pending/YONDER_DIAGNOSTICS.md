@@ -448,8 +448,9 @@ was shown, or since its record was last written on asking:
   record short of memory, since its samples go with the reset.
 
 - With `ledger = profile`, **`canvas drawImage reading N`** groups the
-  visible document's calls by the area of the destination coverage buffer in
-  bitmap pixels, after transform and clipping and including the raster fringe.
+  visible document's calls by the area of the destination paint box in bitmap
+  pixels, after transform and clipping, including any retained raster fringe.
+  A mask shared across a row still counts the painted width.
   Each group gives calls, summed box pixels and milliseconds for source
   acquisition, outline creation, coverage-mask allocation/clear/rasterization,
   and pixel sampling/compositing. The remaining time includes bounds, clip

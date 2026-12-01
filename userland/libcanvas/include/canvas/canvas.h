@@ -146,7 +146,7 @@ canvas_status_t canvas_draw_image(canvas_context_t *,const draw2d_surface_t *,bo
 /* Optional synchronous trace of a single image draw. Supply a zeroed record
  * with a non-reentrant clock. Mask time includes allocating and clearing
  * coverage. Paint time covers sampling and compositing. Pixels is the area
- * of the clipped coverage buffer, including the rasterizer's fringe. Shadows
+ * of the destination paint box, including any retained raster fringe. Shadows
  * use a separate renderer. Unreached phases leave their timestamps zero. */
 typedef struct {
     uint64_t (*now)(void);

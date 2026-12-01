@@ -97,6 +97,49 @@ static void compact_images(void)
     o.budget=0;OK(canvas_destroy(c));CHECK(!o.live);
 }
 
+static uint32_t image_raster_width;
+static os64_geometry_status_t measure_image_raster(os64_geometry_context_t *ctx,
+    const os64_geometry_outline_t *outline,const os64_geometry_map_t *map,
+    const os64_geometry_target_t *target)
+{
+    image_raster_width=target->width;
+    return os64_freetype_geometry_v1()->raster(ctx,outline,map,target);
+}
+
+static void image_row_masks(void)
+{
+    os64_geometry_backend_t measured=*os64_freetype_geometry_v1(),dense=measured;
+    measured.raster=measure_image_raster;dense.bounds=NULL;
+    const uint32_t colors[]={0xff1950e3,0x7f58be83,0x004468ac,0xffffa080};
+    draw2d_surface_t image={(void *)colors,2,2,8,sizeof(colors),DRAW2D_ARGB8_STRAIGHT};
+    static const struct { double x,width; os64_geometry_map_t map; bool rows; } cases[]={
+        {7,64,{1,0,0,1,0,0},true}, {-16,112,{1,0,0,1,0,0},true},
+        {4,64,{-1,0,0,-1,77,60},true}, {7.25,64,{1,0,0,1,0,0},false},
+        {4,31,{1,0,0,1,0,0},false}, {4,64,{1,.125,0,1,0,0},false}
+    };
+    for(unsigned t=0;t<sizeof(cases)/sizeof(cases[0]);++t)for(unsigned mode=0;mode<3;++mode) {
+        Owner owners[2]={{0},{0}};canvas_context_t *c[2];draw2d_damage_t damage[2];
+        for(unsigned i=0;i<2;++i) {
+            canvas_options_t opts=options(&owners[i]);opts.geometry=i?&dense:&measured;
+            OK(canvas_create(&opts,96,64,&c[i]));
+            OK(canvas_set_fill(c[i],0xff2f5173));OK(canvas_fill_rect(c[i],0,0,96,64));
+            OK(canvas_ack_damage(c[i]));OK(canvas_transform(c[i],&cases[t].map,true));
+            OK(canvas_set_smoothing(c[i],mode!=1,0));
+            if(mode==2)OK(canvas_set_alpha(c[i],.45));
+            image_raster_width=0;
+            OK(canvas_draw_image(c[i],&image,false,0,0,2,2,cases[t].x,2.375,cases[t].width,41.21875));
+            CHECK(!canvas_origin_clean(c[i]));
+            if(!i)CHECK(image_raster_width && ((image_raster_width<=3)==cases[t].rows));
+            OK(canvas_damage(c[i],&damage[i]));
+        }
+        canvas_bitmap_t a=bitmap(c[0]),b=bitmap(c[1]);
+        CHECK(a.capacity==b.capacity && !memcmp(a.pixels,b.pixels,a.capacity));
+        CHECK(damage[0].x0==damage[1].x0 && damage[0].x1==damage[1].x1 &&
+              damage[0].y0==damage[1].y0 && damage[0].y1==damage[1].y1);
+        for(unsigned i=0;i<2;++i){OK(canvas_destroy(c[i]));CHECK(!owners[i].live);}
+    }
+}
+
 static void image_region_contract(void)
 {
     uint32_t source[]={0xffff0000,0xff00ff00,0xff0000ff,0xffffffff},destination[4]={0};
@@ -110,6 +153,10 @@ static void image_region_contract(void)
     CHECK(!memcmp(source,destination,sizeof(source)));
     CHECK(damage.x0==0&&damage.y0==0&&damage.x1==2&&damage.y1==2);
     CHECK(draw2d_paint_image_at(&surface,coverage,NULL,4,&image,4,5,op,3,&damage)==DRAW2D_LIMIT);
+    CHECK(!damage.x1&&!memcmp(source,destination,sizeof(source)));
+    CHECK(draw2d_paint_image_rows_at(&surface,coverage,1,&image,4,5,op,4,&damage)==DRAW2D_LIMIT);
+    CHECK(!damage.x1&&!memcmp(source,destination,sizeof(source)));
+    CHECK(draw2d_paint_image_rows_at(&surface,coverage,2,&image,4,5,op,3,&damage)==DRAW2D_LIMIT);
     CHECK(!damage.x1&&!memcmp(source,destination,sizeof(source)));
     image.device_to_source.a=DBL_MAX;
     CHECK(draw2d_paint_image_at(&surface,coverage,NULL,4,&image,UINT32_MAX,5,op,4,&damage)==DRAW2D_LIMIT);
