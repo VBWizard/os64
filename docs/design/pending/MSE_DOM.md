@@ -256,7 +256,7 @@ holds a lock of the session's.
 | HAVE_CURRENT/FUTURE/ENOUGH, `loadeddata`, `canplay`, `canplaythrough`, `playing` | `facts.current/future/enough` (the session judges the ranges against the position, MS § 5); libdom's existing `ready_to` | thresholds in yonder, reported |
 | `waiting` | the play position leaving the buffered range (facts drop to HAVE_METADATA or CURRENT while playing) | existing `ready_to` |
 | seeking into a gap | `seek` as today, the target held to the MediaSource's seekable range (§ 1's table; none: no seek), never the session's seekable fact; the session holds `seeked` until frames arrive there; § 3.15.3 drops readyState to HAVE_METADATA | `seeking` S as today; `seeked` when `facts.seeked` matches |
-| `buffered` / `seekable` | § 1's table, from `ranges` | `DTimeRanges` grows to N ranges (decision 6); the native controls' view (`os64_dom_media_view`) takes its bar and its seekability from the same, never from the session's facts |
+| `buffered` / `seekable` | § 1's table, from `ranges` | `DTimeRanges` grows to N ranges (decision 6); the native controls' view (`os64_dom_media_view`) takes its bar and its seekability from the same, never from the session's facts; for a duration without end its bar spans the seekable range (`bar_from`, `bar_to`), as Chromium's timeline does for a live stream, and the time shows the position alone (MS.5.1) |
 | `duration`, `durationchange` | MediaSource (table 2.4) | `fold_facts`' duration path is skipped for a fed record |
 | `ended` | after `fed_end`, the position reaching the highest end (`facts.ended`) | as today: `timeupdate`, `pause`, `ended` |
 | decode error during play (a frame refused long after its append) | `facts.error` = `OS64_DOM_MEDIA_ERR_DECODE` (the existing fact and code: the decoder's error, not the network's) | libdom runs the end of stream algorithm with "decode" for an attached fed element (MediaSource "ended", Q `sourceended`, then the element's media-data-corrupted path: MediaError 3, `error`); afterwards prepare append throws InvalidStateError (recent element error) |
@@ -354,3 +354,33 @@ same table in its own PR.
 **DEBTS rows this slice adds:** AudioTrack/VideoTrack lists (the element's and
 the SourceBuffer's); `changeType` (MS.5); worker MSE and `MediaSourceHandle`;
 `ManagedMediaSource`; HE-AAC's no.
+
+## 11. What a page asked, for the record (MS.5, L3, as built)
+
+libdom counts what a page's script asks of MSE and what it is told
+(`os64_dom_mse_counts`, `dom/media.h`), per binding, from the binding's birth:
+- MediaSources made and attached;
+- isTypeSupported's asks and yeses;
+- SourceBuffers added and refused;
+- appends, removals and aborts that passed their checks;
+- append errors;
+- QuotaExceededError, the buffer full after eviction apart from no memory;
+- changeType asked and refused;
+- the live range set and cleared;
+- endOfStream by its error;
+- decode errors in play.
+
+The types asked (by isTypeSupported, addSourceBuffer and changeType) are a
+fixed table of 32, each with how often it was asked and isTypeSupported's
+answer:
+- each type is cut to 63 bytes, and any byte outside printable ASCII becomes `?`;
+- asks past the table are counted as others;
+- counting allocates nothing.
+
+yonder writes them as the record's MSE block (`diag_mse`), four lines in a room
+of their own (`YONDER_DIAG_MSE_FACTS`) at each write of the record, beside the
+open fed buffers' frames against their quotas and their evictions. A page that
+never touched MSE has no block. The proof:
+- `dom_mse_counts_cases` (DOM host, `--mse`);
+- the scripted host's `mse block` cases, which include a full ordinary room;
+- the `mse-count-*` DOM mutants and `test_yonder_mse_block_mutants.py`.

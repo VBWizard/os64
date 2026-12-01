@@ -7,6 +7,13 @@ void os64_dom_set_images(os64_dom_t *dom,const os64_dom_image_provider_t *provid
 {
     if(dom&&!dom->closed&&!dom->departure_finishing&&!dom->departure_finished)dom->image_provider=provider?*provider:(os64_dom_image_provider_t){0};
 }
+void os64_dom_set_draw_image_observer(os64_dom_t *dom,os64_dom_draw_image_fn observer,void *opaque)
+{
+    if(dom && !dom->closed) {
+        dom->draw_image_observer=observer;
+        dom->draw_image_opaque=opaque;
+    }
+}
 typedef struct {
     os64_dom_t *owner;
     os64_dom_image_provider_t provider;
@@ -229,6 +236,45 @@ static JSValue exported(JSContext *ctx,JSValueConst self,int argc,JSValueConst *
     }
     d_canvas_release(dom,bytes,total);return result;
 }
+static JSValue draw_from_source(JSContext *ctx,os64_dom_t *dom,DValue *e,const os64_html_node_t *source_node,
+                                unsigned count,const double *v,os64_dom_image_draw_t *draw)
+{
+    os64_dom_t *source_owner=d_owner(dom,source_node);
+    os64_dom_image_view_t image={0};DImageLoan loan={0};
+    if(source_node->tag==OS64_HTML_TAG_CANVAS) {
+        DValue *source=d_find(dom,source_node);
+        if(d_canvas_prepare(source)!=CANVAS_OK)return d_error(ctx,"InvalidStateError","Canvas source is unavailable");
+        canvas_bitmap_t bitmap;
+        if(canvas_bitmap(d_more_peek(source)->canvas,&bitmap)!=CANVAS_OK||!bitmap.width||!bitmap.height)
+            return d_error(ctx,"InvalidStateError","Canvas source has no pixels");
+        image.surface=(draw2d_surface_t){(void *)bitmap.pixels,bitmap.width,bitmap.height,bitmap.stride,bitmap.capacity,DRAW2D_ARGB8_PREMULTIPLIED};
+        image.origin_clean=canvas_origin_clean(d_more_peek(source)->canvas);
+    } else {
+        if(!d_require_active(source_owner,ctx))return JS_EXCEPTION;
+        os64_dom_image_status_t status=image_acquire(source_owner,source_node,true,&image,&loan);
+        if(status!=OS64_DOM_IMAGE_READY) {
+            image_release(&loan,&image);
+            return status==OS64_DOM_IMAGE_PENDING?JS_UNDEFINED:
+                d_error(ctx,status==OS64_DOM_IMAGE_REFUSED?"QuotaExceededError":"InvalidStateError","Image source is unavailable");
+        }
+    }
+    if(draw) {
+        draw->acquired=os64_js_ledger_now();
+        draw->ready=true;
+    }
+    double density=image_density(&image);
+    double sx=0,sy=0,sw=image.surface.width,sh=image.surface.height,dx=v[0],dy=v[1],
+        dw=density>0?sw/density:UINT32_MAX,dh=density>0?sh/density:UINT32_MAX;
+    if(count==4){dw=v[2];dh=v[3];}
+    if(count==8){sx=v[0]*density;sy=v[1]*density;sw=v[2]*density;sh=v[3]*density;dx=v[4];dy=v[5];dw=v[6];dh=v[7];}
+    d_canvas_sync(e);
+    canvas_context_t *canvas=d_more_peek(e)->canvas;
+    canvas_status_t status=CANVAS_OK;
+    if(canvas)status=canvas_draw_image_traced(canvas,&image.surface,image.origin_clean,
+        sx,sy,sw,sh,dx,dy,dw,dh,draw?&draw->canvas:NULL);
+    image_release(&loan,&image);
+    return d_canvas_result(ctx,status);
+}
 static JSValue member_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int argc, JSValueConst *argv, int magic)
 {
     dom = e->dom;
@@ -261,34 +307,14 @@ static JSValue member_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int argc, J
     unsigned count=argc>=9?8:argc>=5?4:2;double v[8];
     for(unsigned i=0;i<count;++i)if(JS_ToFloat64(ctx,&v[i],argv[i+1])<0)return JS_EXCEPTION;
     for(unsigned i=0;i<count;++i)if(!isfinite(v[i]))return JS_UNDEFINED;
-    os64_dom_t *source_owner=d_owner(dom,source_node);
-    os64_dom_image_view_t image={0};DImageLoan loan={0};
-    if(source_node->tag==OS64_HTML_TAG_CANVAS) {
-        DValue *source=d_find(dom,source_node);
-        if(d_canvas_prepare(source)!=CANVAS_OK)return d_error(ctx,"InvalidStateError","Canvas source is unavailable");
-        canvas_bitmap_t bitmap;
-        if(canvas_bitmap(d_more_peek(source)->canvas,&bitmap)!=CANVAS_OK||!bitmap.width||!bitmap.height)
-            return d_error(ctx,"InvalidStateError","Canvas source has no pixels");
-        image.surface=(draw2d_surface_t){(void *)bitmap.pixels,bitmap.width,bitmap.height,bitmap.stride,bitmap.capacity,DRAW2D_ARGB8_PREMULTIPLIED};
-        image.origin_clean=canvas_origin_clean(d_more_peek(source)->canvas);
-    } else {
-        if(!d_require_active(source_owner,ctx))return JS_EXCEPTION;
-        os64_dom_image_status_t status=image_acquire(source_owner,source_node,true,&image,&loan);
-        if(status!=OS64_DOM_IMAGE_READY) {
-            image_release(&loan,&image);
-            return status==OS64_DOM_IMAGE_PENDING?JS_UNDEFINED:
-                d_error(ctx,status==OS64_DOM_IMAGE_REFUSED?"QuotaExceededError":"InvalidStateError","Image source is unavailable");
-        }
-    }
-    double density=image_density(&image);
-    double sx=0,sy=0,sw=image.surface.width,sh=image.surface.height,dx=v[0],dy=v[1],
-        dw=density>0?sw/density:UINT32_MAX,dh=density>0?sh/density:UINT32_MAX;
-    if(count==4){dw=v[2];dh=v[3];}
-    if(count==8){sx=v[0]*density;sy=v[1]*density;sw=v[2]*density;sh=v[3]*density;dx=v[4];dy=v[5];dw=v[6];dh=v[7];}
-    d_canvas_sync(e);
-    canvas_status_t status=d_more_peek(e)->canvas?canvas_draw_image(d_more_peek(e)->canvas,&image.surface,image.origin_clean,sx,sy,sw,sh,dx,dy,dw,dh):CANVAS_OK;
-    image_release(&loan,&image);
-    return d_canvas_result(ctx,status);
+    if(!dom->draw_image_observer)
+        return draw_from_source(ctx,dom,e,source_node,count,v,NULL);
+    os64_dom_image_draw_t draw={.canvas.now=os64_js_ledger_now,.began=os64_js_ledger_now()};
+    JSValue result=draw_from_source(ctx,dom,e,source_node,count,v,&draw);
+    draw.finished=os64_js_ledger_now();
+    if(!draw.ready)draw.acquired=draw.finished;
+    dom->draw_image_observer(dom->draw_image_opaque,&draw);
+    return result;
 }
 static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {

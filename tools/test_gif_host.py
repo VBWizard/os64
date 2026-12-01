@@ -179,6 +179,8 @@ def fixtures(work):
         save(name+'-no-raster', base[:25]+trailing_control+suffix+b';', early_malformed)
     save('trailing-gce-bad-terminator', base[:-1]+trailing_control[:-1]+b'\x01;', early_malformed)
     save('comment-keeps-gce', gif(2, 2, transparent=0, extensions=b'!\xfe'+blocks(b'hi')))
+    save('nul-padding', base+bytes(9), first_ref)
+    save('junk-after-padding', base+bytes(9)+b'x', early_malformed)
     save('trailing-data', base+b'junk', early_malformed)
     save('missing-trailer', base[:-1], early_malformed)
     for w, h, status in ((0,1,early_malformed), (1,0,early_malformed),

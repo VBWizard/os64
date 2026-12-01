@@ -22,14 +22,17 @@ static const char *const kMemKindNames[OS64_DOM_MEM_KINDS] = {
     [OS64_DOM_MEM_TIMER] = "timer", [OS64_DOM_MEM_URL] = "url", [OS64_DOM_MEM_TEXT] = "text",
 };
 
-void *d_alloc_kind(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind)
+// `caller` is who a region the heap takes for the block is booked to
+// (os64/mem.h, the `_from` doors): the libdom code that asked, which the
+// two doors below read as their own return address.
+static void *alloc_from(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind, const void *caller)
 {
     if ((unsigned)kind >= OS64_DOM_MEM_KINDS) kind = OS64_DOM_MEM_OTHER;
     if (size > D_BLOCK_SIZE_MASK - sizeof(DBlock)) return NULL;
     size_t total = sizeof(DBlock) + size;
     if (total > dom->options.max_bytes - dom->bytes ||
         (dom->cluster && total > dom->cluster->limits.dom_bytes - dom->cluster->bytes)) return NULL;
-    DBlock *block = os64_malloc(total);
+    DBlock *block = os64_malloc_from(total, caller);
     if (block == NULL) return NULL;
     block->word = total | (size_t)kind << D_BLOCK_KIND_SHIFT;
     block->owner = dom;
@@ -43,9 +46,19 @@ void *d_alloc_kind(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind)
     return block + 1;
 }
 
-void *d_alloc(os64_dom_t *dom, size_t size)
+void *__attribute__((noinline)) d_alloc_kind(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind)
 {
-    return d_alloc_kind(dom, size, OS64_DOM_MEM_OTHER);
+    return alloc_from(dom, size, kind, __builtin_return_address(0));
+}
+
+void *d_alloc_kind_from(os64_dom_t *dom, size_t size, os64_dom_mem_kind_t kind, const void *caller)
+{
+    return alloc_from(dom, size, kind, caller);
+}
+
+void *__attribute__((noinline)) d_alloc(os64_dom_t *dom, size_t size)
+{
+    return alloc_from(dom, size, OS64_DOM_MEM_OTHER, __builtin_return_address(0));
 }
 
 void d_free(os64_dom_t *dom, void *ptr)

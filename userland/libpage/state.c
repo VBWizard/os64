@@ -41,14 +41,17 @@ void p_state_reclaim(os64_page_state_t *state)
         state_block_free(block);
     }
 }
-void *p_state_alloc(os64_page_state_t *state, size_t size)
+// A region the heap takes for the block is booked to p_state_alloc's caller
+// (os64/mem.h, the `_from` doors).
+void *__attribute__((noinline)) p_state_alloc(os64_page_state_t *state, size_t size)
 {
-    if (!state) return os64_malloc(size);
+    const void *caller = __builtin_return_address(0);
+    if (!state) return os64_malloc_from(size, caller);
     if (size > SIZE_MAX - sizeof(PStateBlock)) return NULL;
     size_t total = size + sizeof(PStateBlock);
     if (total > state->max_bytes - state->bytes ||
         (state->group && total > state->group->limit - state->group->bytes)) return NULL;
-    PStateBlock *block = os64_malloc(total);
+    PStateBlock *block = os64_malloc_from(total, caller);
     if (!block) return NULL;
     *block = (PStateBlock){.data = {.size = total, .owner = state}};
     state->bytes += total;

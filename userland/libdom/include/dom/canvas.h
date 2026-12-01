@@ -46,6 +46,17 @@ typedef struct {
 } os64_dom_text_provider_t;
 #pragma GCC visibility push(default)
 void os64_dom_set_text(os64_dom_t *,const os64_dom_text_provider_t *);
+/* A draw with valid arguments, timed after their conversion to avoid charging
+ * reentrant script. A source that could not be borrowed has ready=false and
+ * its lookup lasts through return. All timestamps use os64_js_ledger_now.
+ * The observer borrows the record synchronously and must not enter JS. */
+typedef struct {
+    canvas_image_trace_t canvas;
+    uint64_t began, acquired, finished;
+    bool ready;
+} os64_dom_image_draw_t;
+typedef void (*os64_dom_draw_image_fn)(void *, const os64_dom_image_draw_t *);
+void os64_dom_set_draw_image_observer(os64_dom_t *, os64_dom_draw_image_fn, void *);
 void os64_dom_set_images(os64_dom_t *,const os64_dom_image_provider_t *);
 /* Poll wrapped image elements for a completed request. No script enters here;
  * consume marks one event delivered before the host dispatches it as a task.

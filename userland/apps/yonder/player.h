@@ -109,6 +109,9 @@ void yonder_player_parts(os64_gui_rect_t bounds, bool full, yonder_player_parts_
 // The parts as this player draws them: its bounds, its button if it has one.
 void yonder_player_layout(const yonder_player_t *p, yonder_player_parts_t *out);
 size_t yonder_player_time(double position, double duration, char *out, size_t cap);
-double yonder_player_value_at(os64_gui_rect_t bar, int32_t x, double length);
+// The value under `x` on a bar spanning `from` to `to` (the seek bar's span,
+// os64_dom_media_view_t's bar_from and bar_to; 0 to 1 for the volume),
+// held to the span; `from` when the span is empty or unknown.
+double yonder_player_value_at(os64_gui_rect_t bar, int32_t x, double from, double to);
 
 #endif

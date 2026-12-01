@@ -193,10 +193,155 @@ static draw2d_pixel_t sample(const draw2d_image_t *image,double x,double y)
     draw2d_pixel_t bottom=interpolate(image_pixel(&image->surface,ix,iy+1),image_pixel(&image->surface,ix+1,iy+1),sx-ix);
     return interpolate(top,bottom,sy-iy);
 }
+typedef struct {
+    uint32_t first, second;
+    double fraction;
+} SampleAxis;
+
+/* Outside the sheet both bilinear taps clamp to the same texel. Clamp
+ * before converting so even a large finite translation is representable. */
+static SampleAxis sample_axis(double center, uint32_t extent)
+{
+    double p = center - .5;
+    if (p <= 0)
+        return (SampleAxis){0, 0, 0};
+    uint32_t last = extent - 1;
+    if (p >= last)
+        return (SampleAxis){last, last, 0};
+    uint32_t first = (uint32_t)p;
+    return (SampleAxis){first, first + 1, p - first};
+}
+
+static draw2d_pixel_t straight_pixel(uint32_t argb)
+{
+    /* Expanding both bytes by 257 and multiplying over 65535 reduces to
+     * round(channel_byte * expanded_alpha / 255). */
+    uint32_t alpha = (argb >> 24) * 257;
+    return (draw2d_pixel_t){alpha, (((argb >> 16) & 255) * alpha + 127) / 255,
+                            (((argb >> 8) & 255) * alpha + 127) / 255,
+                            ((argb & 255) * alpha + 127) / 255};
+}
+
+/* The source rows are immutable. On a flat horizontal span, the vertical
+ * interpolation gives the same color at every destination x in the span. */
+static bool flat_rows(const uint32_t *top, const uint32_t *bottom, uint32_t lo, uint32_t hi)
+{
+    uint32_t upper = top[lo], lower = bottom[lo];
+    for (uint32_t i = lo; i < hi; ++i)
+        if (top[i + 1] != upper || bottom[i + 1] != lower)
+            return false;
+    return true;
+}
+
+/* Mixed spans retain the horizontal-then-vertical rounding of sample(). */
+static void paint_image_span(uint32_t *row, const uint8_t *mask, uint32_t first, uint32_t end,
+                             const uint32_t *top, const uint32_t *bottom, const SampleAxis *columns,
+                             double fraction_y)
+{
+    for (uint32_t i = first; i < end; ++i) {
+        if (!mask[i]) continue;
+        SampleAxis sx = columns[i];
+        uint32_t tl = top[sx.first], tr = top[sx.second];
+        uint32_t bl = bottom[sx.first], br = bottom[sx.second];
+        if (((tl | tr | bl | br) >> 24) == 0)
+            continue;
+        draw2d_pixel_t color;
+        if (tl == tr && tl == bl && tl == br) {
+            if (mask[i] == 255 && (tl >> 24) == 255) {
+                row[i] = tl;
+                continue;
+            }
+            color = straight_pixel(tl);
+        } else if (tl == tr && bl == br) {
+            color = interpolate(straight_pixel(tl), straight_pixel(bl), fraction_y);
+        } else if (tl == bl && tr == br) {
+            color = interpolate(straight_pixel(tl), straight_pixel(tr), sx.fraction);
+        } else {
+            draw2d_pixel_t upper = interpolate(straight_pixel(tl), straight_pixel(tr), sx.fraction);
+            draw2d_pixel_t lower = interpolate(straight_pixel(bl), straight_pixel(br), sx.fraction);
+            color = interpolate(upper, lower, fraction_y);
+        }
+        if (mask[i] != 255)
+            color = draw2d_scale(color, (uint16_t)mask[i] * 257);
+        if (color.a != 65535)
+            color = draw2d_over(color, draw2d_unpack(row[i]));
+        row[i] = draw2d_pack(color);
+    }
+}
+
+static void paint_scaled_over(const draw2d_surface_t *dest, const uint8_t *coverage,
+                              const draw2d_image_t *image, uint32_t origin_x, uint32_t origin_y,
+                              bool row_coverage, draw2d_damage_t *damage)
+{
+    enum { SPAN = 32 };
+    uint8_t full[SPAN];
+    for (unsigned i = 0; i < SPAN; ++i) full[i] = 255;
+    const draw2d_surface_t *src = &image->surface;
+    const os64_geometry_map_t *map = &image->device_to_source;
+    draw2d_damage_t touched = {dest->width, dest->height, 0, 0};
+    for (uint32_t x = 0; x < dest->width;) {
+        uint32_t count = dest->width - x < SPAN ? dest->width - x : SPAN;
+        SampleAxis columns[SPAN];
+        for (uint32_t i = 0; i < count; ++i)
+            columns[i] = sample_axis(map->a * ((double)origin_x + x + i + .5) + map->tx, src->width);
+        /* The axis map is monotone even for a reflection. Limit the probe
+         * by destination work when a reduction jumps across a large sheet. */
+        uint32_t lo = columns[map->a < 0 ? count - 1 : 0].first;
+        uint32_t hi = columns[map->a < 0 ? 0 : count - 1].second;
+        for (uint32_t y = 0; y < dest->height; ++y) {
+            uint8_t repeated[SPAN];
+            const uint8_t *mask;
+            uint32_t first = 0, end = count;
+            if (row_coverage) {
+                uint8_t value = coverage[y];
+                if (!value) continue;
+                mask = full;
+                if (value != 255) {
+                    for (unsigned i = 0; i < SPAN; ++i) repeated[i] = value;
+                    mask = repeated;
+                }
+            } else {
+                mask = coverage + (size_t)y * dest->width + x;
+                while (first < end && !mask[first]) ++first;
+                if (first == end) continue;
+                while (!mask[end - 1]) --end;
+            }
+            if (x + first < touched.x0) touched.x0 = x + first;
+            if (x + end > touched.x1) touched.x1 = x + end;
+            if (y < touched.y0) touched.y0 = y;
+            if (y + 1 > touched.y1) touched.y1 = y + 1;
+
+            SampleAxis sy = sample_axis(map->d * ((double)origin_y + y + .5) + map->ty, src->height);
+            const uint8_t *base = src->pixels;
+            const uint32_t *top = (const uint32_t *)(base + (size_t)sy.first * src->stride);
+            const uint32_t *bottom = (const uint32_t *)(base + (size_t)sy.second * src->stride);
+            uint32_t *row = (uint32_t *)((uint8_t *)dest->pixels + (size_t)y * dest->stride) + x;
+            if (count >= 8 && hi - lo <= 2 * count && flat_rows(top, bottom, lo, hi)) {
+                uint32_t upper = top[lo], lower = bottom[lo];
+                if (((upper | lower) >> 24) == 0)
+                    continue;
+                if (((upper & lower) >> 24) == 255) {
+                    uint32_t packed = upper == lower ? upper :
+                        draw2d_pack(interpolate(draw2d_unpack(upper), draw2d_unpack(lower), sy.fraction));
+                    if (mask == full) {
+                        for (uint32_t i = 0; i < count; ++i) row[i] = packed;
+                        continue;
+                    }
+                    while (first < end && mask[first] == 255)
+                        row[first++] = packed;
+                }
+            }
+            paint_image_span(row, mask, first, end, top, bottom, columns, sy.fraction);
+        }
+        x += count;
+    }
+    if (damage && touched.x1)
+        *damage = touched;
+}
 static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *coverage,
     const uint8_t *clip,size_t length,draw2d_solid_t source,draw2d_composite_t op,
     uint64_t max_pixels,draw2d_damage_t *damage,const draw2d_image_t *image,const draw2d_shader_t *shader,
-    uint32_t origin_x,uint32_t origin_y)
+    uint32_t origin_x,uint32_t origin_y,bool row_coverage)
 {
     if(damage)*damage=(draw2d_damage_t){0};
     draw2d_status_t status=draw2d_surface_validate(s);
@@ -204,8 +349,16 @@ static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *cover
     if(s->format==DRAW2D_ARGB8_STRAIGHT || op.operation<DRAW2D_SOURCE_OVER || op.operation>DRAW2D_LIGHTER)
         return DRAW2D_UNSUPPORTED;
     uint64_t count=(uint64_t)s->width*s->height;
-    if(count>length || count>max_pixels)return DRAW2D_LIMIT;
+    uint64_t mask_bytes = row_coverage && count ? s->height : count;
+    if(mask_bytes>length || count>max_pixels)return DRAW2D_LIMIT;
     if(count && !coverage)return DRAW2D_BAD_ARGUMENT;
+    if (count && image && image->smoothing && !clip &&
+        image->surface.format == DRAW2D_ARGB8_STRAIGHT && s->format == DRAW2D_ARGB8_PREMULTIPLIED &&
+        image->device_to_source.b == 0 && image->device_to_source.c == 0 &&
+        op.operation == DRAW2D_SOURCE_OVER && op.opacity == 65535) {
+        paint_scaled_over(s, coverage, image, origin_x, origin_y, row_coverage, damage);
+        return DRAW2D_OK;
+    }
     /* With these operators zero shape coverage preserves the destination.
      * Other operators must still clear pixels outside the shape, within the
      * clip. Avoid both shading and writing the sparse path's empty coverage. */
@@ -215,7 +368,7 @@ static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *cover
         unsigned char *row=(unsigned char *)s->pixels+(size_t)y*s->stride;
         for(uint32_t x=0;x<s->width;++x) {
             size_t at=(size_t)y*s->width+x;
-            uint16_t cv=(uint16_t)coverage[at]*257,cl=clip?(uint16_t)clip[at]*257:65535;
+            uint16_t cv=(uint16_t)coverage[row_coverage ? y : at]*257,cl=clip?(uint16_t)clip[at]*257:65535;
             if(!cl || (bounded && !cv))continue;
             if(x<touched.x0)touched.x0=x;
             if(y<touched.y0)touched.y0=y;
@@ -237,10 +390,10 @@ static draw2d_status_t paint_mask(const draw2d_surface_t *s,const uint8_t *cover
 draw2d_status_t draw2d_paint_mask(const draw2d_surface_t *s,const uint8_t *coverage,
     const uint8_t *clip,size_t length,draw2d_solid_t source,draw2d_composite_t op,
     uint64_t max_pixels,draw2d_damage_t *damage)
-{ return paint_mask(s,coverage,clip,length,source,op,max_pixels,damage,NULL,NULL,0,0); }
-draw2d_status_t draw2d_paint_image_at(const draw2d_surface_t *s,const uint8_t *coverage,
+{ return paint_mask(s,coverage,clip,length,source,op,max_pixels,damage,NULL,NULL,0,0,false); }
+static draw2d_status_t paint_image_at(const draw2d_surface_t *s,const uint8_t *coverage,
     const uint8_t *clip,size_t length,const draw2d_image_t *image,uint32_t origin_x,uint32_t origin_y,draw2d_composite_t op,
-    uint64_t max_pixels,draw2d_damage_t *damage)
+    uint64_t max_pixels,draw2d_damage_t *damage,bool row_coverage)
 {
     if(damage)*damage=(draw2d_damage_t){0};
     if(!s||!image)return DRAW2D_BAD_ARGUMENT;
@@ -253,9 +406,21 @@ draw2d_status_t draw2d_paint_image_at(const draw2d_surface_t *s,const uint8_t *c
     double bx=fabs(m->a)*((double)origin_x+s->width)+fabs(m->c)*((double)origin_y+s->height)+fabs(m->tx);
     double by=fabs(m->b)*((double)origin_x+s->width)+fabs(m->d)*((double)origin_y+s->height)+fabs(m->ty);
     if(!isfinite(bx)||!isfinite(by))return DRAW2D_LIMIT;
-    return paint_mask(s,coverage,clip,length,(draw2d_solid_t){0},op,max_pixels,damage,image,NULL,origin_x,origin_y);
+    return paint_mask(s,coverage,clip,length,(draw2d_solid_t){0},op,max_pixels,damage,image,NULL,origin_x,origin_y,row_coverage);
 }
 
+draw2d_status_t draw2d_paint_image_at(const draw2d_surface_t *s,const uint8_t *coverage,
+    const uint8_t *clip,size_t length,const draw2d_image_t *image,uint32_t origin_x,uint32_t origin_y,draw2d_composite_t op,
+    uint64_t max_pixels,draw2d_damage_t *damage)
+{
+    return paint_image_at(s,coverage,clip,length,image,origin_x,origin_y,op,max_pixels,damage,false);
+}
+draw2d_status_t draw2d_paint_image_rows_at(const draw2d_surface_t *s,const uint8_t *coverage,
+    size_t length,const draw2d_image_t *image,uint32_t origin_x,uint32_t origin_y,draw2d_composite_t op,
+    uint64_t max_pixels,draw2d_damage_t *damage)
+{
+    return paint_image_at(s,coverage,NULL,length,image,origin_x,origin_y,op,max_pixels,damage,true);
+}
 draw2d_status_t draw2d_paint_image(const draw2d_surface_t *s,const uint8_t *coverage,
     const uint8_t *clip,size_t length,const draw2d_image_t *image,draw2d_composite_t op,
     uint64_t max_pixels,draw2d_damage_t *damage)
@@ -268,5 +433,5 @@ draw2d_status_t draw2d_paint_shader(const draw2d_surface_t *s,const uint8_t *cov
 {
     if(damage)*damage=(draw2d_damage_t){0};
     if(!shader||!shader->sample)return DRAW2D_BAD_ARGUMENT;
-    return paint_mask(s,coverage,clip,length,(draw2d_solid_t){0},op,max_pixels,damage,NULL,shader,0,0);
+    return paint_mask(s,coverage,clip,length,(draw2d_solid_t){0},op,max_pixels,damage,NULL,shader,0,0,false);
 }

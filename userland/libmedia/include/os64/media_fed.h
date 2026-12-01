@@ -109,6 +109,20 @@ void os64_media_fed_close(os64_media_fed_t *fed);
 // naming no codecs is refused, as other browsers refuse it.
 bool os64_media_fed_type_supported(const char *type);
 
+// The quotas, in bytes of coded frames, of each picture and sound track
+// in a buffer added from now on (0 keeps that kind's default,
+// OS64_MEDIA_QUOTA_PICTURE or _SOUND). Buffers already added keep theirs.
+// For a test of eviction and QuotaExceededError (a browser's command line,
+// never a page's).
+void os64_media_fed_quota(os64_media_fed_t *fed, uint64_t picture_bytes, uint64_t sound_bytes);
+// A quota written as `<picture>[,<sound>]`, each a whole number of bytes
+// followed by K (KiB) or M (MiB), either case, at most 4096M: true with the bytes, or
+// false with *why (a static text naming the part that was wrong) and both
+// outputs untouched. A missing sound leaves *sound 0 (its default). A
+// count of 0, a missing suffix and anything after the last suffix are
+// malformed.
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why);
+
 // A buffer for `type` (os64_media_fed_type_supported's), or NULL: a type
 // not taken, no memory, or once the player has picked the tracks it
 // decodes (the first time every buffer held an initialization segment).

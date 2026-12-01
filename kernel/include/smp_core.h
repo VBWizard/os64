@@ -1,5 +1,6 @@
 #ifndef SMP_CORE_H
 #define SMP_CORE_H
+#include <stddef.h>
 #include "smp.h"
 #include "msr.h"
 #include "shootdown.h"
@@ -186,6 +187,34 @@ static inline core_local_storage_t* get_core_local_storage(void)
         : "=r"(cls)
     );
     return cls;
+}
+
+// THE RUNNING THREAD AND THIS CPU'S NUMBER, EACH IN ONE LOAD. GS names the
+// CPU executing the load, so a field read through gs in one instruction is
+// this CPU's, wherever the thread ran a moment before. A pointer to the
+// storage (get_core_local_storage) is not: code the scheduler can move to
+// another CPU between reading the pointer and reading through it reads the
+// CPU it left, whose thread and task are somebody else's. That is any code
+// running with interrupts on, and a syscall runs with them on after its
+// first park (scheduler_trigger resumes with `sti`). Read the running thread,
+// its task (thread->ownerTask, which never changes) and the CPU number
+// through these wherever that can happen.
+static inline thread_t *current_thread(void)
+{
+    thread_t *thread;
+    asm volatile("mov %0, qword ptr gs:[%c1]"
+                 : "=r"(thread)
+                 : "i"(offsetof(core_local_storage_t, currentThread)));
+    return thread;
+}
+
+static inline uint64_t current_cpu(void)
+{
+    uint64_t cpu;
+    asm volatile("mov %0, qword ptr gs:[%c1]"
+                 : "=r"(cpu)
+                 : "i"(offsetof(core_local_storage_t, cpu)));
+    return cpu;
 }
 
 // Exception paths can run on an AP before it installs GS, while the BSP's

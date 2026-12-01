@@ -98,6 +98,8 @@ uint32_t os64_media_fed_ranges(os64_media_fed_t *fed, os64_media_fed_buffer_t *b
 { (void)fed; (void)buf; (void)ended; (void)out; (void)cap; if (highest_end) *highest_end = NAN; return 0; }
 void os64_media_fed_duration(os64_media_fed_t *fed, double seconds) { (void)fed; (void)seconds; }
 void os64_media_fed_end(os64_media_fed_t *fed) { (void)fed; }
+bool os64_media_fed_quota_parse(const char *text, uint64_t *picture, uint64_t *sound, const char **why)
+{ (void)text; (void)picture; (void)sound; if (why) *why = "not in this host"; return false; }
 bool os64_media_fed_can_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type)
 { (void)fed; (void)buf; (void)type; return false; }
 void os64_media_fed_retype(os64_media_fed_t *fed, os64_media_fed_buffer_t *buf, const char *type,
@@ -181,6 +183,10 @@ bool yonder_media_failure_take(yonder_media_t *m, int code, char *out, size_t ca
     return true;
 }
 bool yonder_media_report(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
+/* The fed sessions' totals the record's MSE block reads: what
+ * `fake_fed_totals` says. */
+static yonder_media_fed_totals_t fake_fed_totals;
+void yonder_media_fed_totals(yonder_media_fed_totals_t *out) { *out = fake_fed_totals; }
 size_t yonder_media_seconds(double s, char *out, size_t cap) { (void)s; if (cap > 0) out[0] = '\0'; return 0; }
 int yonder_media_can_play(const char *type) { (void)type; return 0; }
 void yonder_media_reap(void) {}
@@ -3038,12 +3044,68 @@ static void player_cases(void) {
         yonder_player_release(&fp);
     }
     yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, false, &parts);
-    check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 10) == 0 &&
-          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 10) == 10 &&
-          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 10) > 4 &&
-          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 10) < 6 &&
-          yonder_player_value_at(parts.seek, parts.seek.x, NAN) == 0,
+    check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 0, 10) == 0 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 0, 10) == 10 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 0, 10) > 4 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 0, 10) < 6 &&
+          yonder_player_value_at(parts.seek, parts.seek.x, 0, NAN) == 0,
           "player: the bar's value is held to its ends, and a length not known seeks nowhere");
+    check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 100, 160) == 100 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 100, 160) == 160 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 100, 160) > 127 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 100, 160) < 133,
+          "player: a live window's bar spans the window, its ends held");
+    {
+        /* A stream without end (a live MediaSource): the bar over the
+         * seekable window, as Chromium's timeline; a press and the arrows
+         * seek inside it, and the time shows the position alone. */
+        yonder_player_t lp;
+        yonder_player(&lp, player_asks_note, player_pass_note, NULL);
+        lp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+        lp.view.duration = INFINITY;
+        lp.view.bar_from = 100;
+        lp.view.bar_to = 160;
+        lp.view.seekable = true;
+        lp.view.position = 130;
+        yonder_player_layout(&lp, &parts);
+        os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        down.mouse.button = OS64_GUI_MOUSE_LEFT;
+        down.mouse.x = parts.seek.x + parts.seek.w - 1; down.mouse.y = parts.seek.y + parts.seek.h / 2;
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        check(s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_SEEK && s_player_value[0] > 155 &&
+              s_player_value[0] <= 160, "player: a press at a live bar's end seeks near the window's end");
+        os64_gui_event_t up = down;
+        up.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        lp.view.position = 158;
+        s_player_asked = 0;
+        player_key_now(&lp, 0x1b, 0x4d); player_key_now(&lp, '[', 0); player_key_now(&lp, 'C', 0);
+        check(s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_SEEK && s_player_value[0] == 160,
+              "player: Right near a live window's end stops at it");
+        lp.view.position = 102;
+        s_player_asked = 0;
+        player_key_now(&lp, 0x1b, 0x4b); player_key_now(&lp, '[', 0); player_key_now(&lp, 'D', 0);
+        check(s_player_asked == 1 && s_player_value[0] == 100, "player: Left near its start stops at the start, not 0");
+        lp.view.bar_from = lp.view.bar_to = NAN;
+        lp.view.seekable = false;
+        s_player_asked = 0;
+        player_key_now(&lp, 0x1b, 0x4d); player_key_now(&lp, '[', 0); player_key_now(&lp, 'C', 0);
+        check(s_player_asked == 0, "player: a live stream with no window seeks nowhere");
+        /* The window sliding with the position still is a new drawing. */
+        os64_dom_media_view_t was = lp.view, slid;
+        was.bar_from = 100; was.bar_to = 160; was.seekable = true; was.position = 130;
+        (void)yonder_player_show(&g.ui, &lp, &was);
+        slid = was;
+        slid.bar_from = 110; slid.bar_to = 170;
+        g.ui.any_dirty = false;
+        check(yonder_player_show(&g.ui, &lp, &slid) && g.ui.any_dirty,
+              "player: a live window that slides is painted again, the position unchanged");
+        char clock[48];
+        yonder_player_time(130, INFINITY, clock, sizeof(clock));
+        check(os64_streq(clock, "2:10"), "player: a stream without end shows its position alone");
+        yonder_player_release(&lp);
+    }
 
     // What the person asks, in order, from presses and keys alone (the
     // player's own state; no element here).
@@ -3478,6 +3540,64 @@ static void input_window_keys(void) {
     check(probe_text_is("log","took w"),"input: the same key with the page focused is the page's");
     probe_drop();
 }
+static void hid_arrow_press(uint8_t usage, char direction)
+{
+    os64_gui_event_t ev = {.type=OS64_GUI_EVENT_KEY_DOWN,
+                           .key={.scancode=usage, .modifiers=OS64_GUI_MOD_HID}};
+    const char bytes[] = {0x1b, '[', direction};
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        ev.key.ascii = bytes[i];
+        window_event(NULL, &ev);
+    }
+}
+
+static void hid_arrow_release(uint8_t usage)
+{
+    os64_gui_event_t ev = {.type=OS64_GUI_EVENT_KEY_UP,
+                           .key={.scancode=usage, .modifiers=OS64_GUI_MOD_HID}};
+    window_event(NULL, &ev);
+}
+
+static void input_hid_arrows(void)
+{
+    probe_page("<p id=log>-</p><div style='height:1800px'>room to scroll</div><script>"
+        "var held={}, events=[], cancel=true;"
+        "function record(e){if(e.type==='keydown')held[e.keyCode]=1;"
+        "if(e.type==='keyup')delete held[e.keyCode];"
+        "events.push(e.type+'/'+e.key+'/'+e.which);"
+        "document.getElementById('log').textContent=events.join(' ')+' held '+Object.keys(held).join(',');"
+        "if(cancel)e.preventDefault();}"
+        "document.addEventListener('keydown',record);document.addEventListener('keyup',record);"
+        "document.addEventListener('keypress',record);</script>", true);
+    script_turn();
+    bool was_running = g.running;
+    g.running = true;
+    g.view.cls = &kViewClass;
+    os64_ui_set_focus(&g.ui, &g.view);
+    inputs_run();
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_press(0x4f, 'C');
+    hid_arrow_release(0x51);
+    check(probe_text_is("log","keydown/ArrowDown/40 keydown/ArrowRight/39 keyup/ArrowDown/40 held 39")
+          && g.sy == 0 && g.seq == 0,
+          "HID arrows: a held diagonal, one independent release, and no canceled scroll");
+    hid_arrow_release(0x4f);
+    hid_arrow_press(0x50, 'D');
+    hid_arrow_release(0x50);
+    hid_arrow_press(0x52, 'A');
+    hid_arrow_release(0x52);
+    check(probe_text_is("log","keydown/ArrowDown/40 keydown/ArrowRight/39 keyup/ArrowDown/40 "
+          "keyup/ArrowRight/39 keydown/ArrowLeft/37 keyup/ArrowLeft/37 keydown/ArrowUp/38 keyup/ArrowUp/38 held "),
+          "HID arrows: four physical keys report the game codes on both edges without a keypress");
+    check(yonder_scripts_address(g.page.scripts,"javascript:void(cancel=false)",NULL) && script_turn(),
+          "HID arrows: the page releases its scroll shortcut");
+    hid_arrow_press(0x51, 'B');
+    hid_arrow_release(0x51);
+    check(g.sy > 0 && g.seq == 0, "HID arrows: an uncanceled burst scrolls the view");
+    g.running = was_running;
+    probe_drop();
+}
+
 static void input_forms(void) {
     probe_page("<form id=f action=/send><input id=field name=q><input id=tick type=checkbox name=t>"
         "<button id=send>send</button><button id=undo type=reset>undo</button></form><p id=log>-</p>"
@@ -3917,6 +4037,7 @@ static void input_cases(void) {
     input_hover();
     input_forms();
     input_window_keys();
+    input_hid_arrows();
     input_ui_events();
     input_script_buttons();
     input_validation();
@@ -14216,7 +14337,47 @@ static void mse_switch_cases(void)
     check(os64_streq(text, "open QuotaExceededError false") && fake_fed_evicts == 1,
           "mse provider: a full buffer's append is QuotaExceededError, nothing taken");
     if (!os64_streq(text, "open QuotaExceededError false")) printf("  saw '%s'\n", text);
+    /* The record's MSE block (L3): four lines in a room of their own, there
+     * even when a long watch has filled the ordinary room first. */
+    bool own_record = g.page.diag == NULL;
+    if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/mse", 1, 0);
+    char key[32];
+    for (int i = 0; i < YONDER_DIAG_FACTS_MAX + 8; i++) {
+        snprintf(key, sizeof(key), "filler %d", i);
+        yonder_diag_fact(g.page.diag, key, "x");
+    }
+    fake_fed_totals = (yonder_media_fed_totals_t){.sessions = 1, .buffers = 1, .frame_bytes = 3u << 20,
+                                                  .quota = 150u << 20, .evictions = 2, .evicted_bytes = 1u << 20};
+    diag_mse(&g.page);
+    static char rec[96 * 1024];
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strstr(rec, "mse calls: MediaSources 1 made, 1 attached; isTypeSupported 0 asked, 0 yes; "
+                      "addSourceBuffer 1 added, 0 refused; appendBuffer 0") != NULL,
+          "mse block: the calls counted, past a full ordinary room");
+    check(strstr(rec, "mse types asked: video/mp4; codecs=\"avc1.640020\" yes x1") != NULL,
+          "mse block: the types asked, with the answer and how often");
+    check(strstr(rec, "mse quota: appendBuffer's QuotaExceededError: 1 with the buffer full after eviction, "
+                      "0 with no memory for the bytes") != NULL, "mse block: the full buffer's refusal counted");
+    check(strstr(rec, "mse fed buffers: 1 fed sessions open, 1 buffers: frames 3.00M of quota 150M; "
+                      "2 evictions taking 1.00M") != NULL, "mse block: the fed buffers' quota and evictions");
+    diag_mse(&g.page);
+    size_t first = strlen(rec);
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strlen(rec) == first, "mse block: written again, the same four lines replaced, none added");
+    if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
     probe_drop();
+    /* A page whose script never touched MSE has no block (its binding has
+     * MediaSource, and every count is 0). */
+    probe_page("<!doctype html><p>plain</p><script>var x=1;</script>", true);
+    script_turn();
+    own_record = g.page.diag == NULL;
+    if (own_record) g.page.diag = yonder_diag_new("http://fixture.test/plain", 1, 0);
+    diag_mse(&g.page);
+    yonder_diag_render(g.page.diag, rec, sizeof(rec));
+    check(strstr(rec, "mse ") == NULL, "mse block: none for a page that never touched MSE");
+    if (own_record) { yonder_diag_free(g.page.diag); g.page.diag = NULL; }
+    probe_drop();
+    fake_fed_totals = (yonder_media_fed_totals_t){0};
     fake_fed_on = false;
     s_mse = was;
 }

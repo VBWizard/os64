@@ -103,15 +103,26 @@ static Tap tap_at(uint32_t u, uint32_t n, int32_t size)
     return t;
 }
 
-// The picture at column `c` and row `r`, mixed from the four source pixels
-// round it by how near each is — their colours weighed by their alphas for
-// a straight source, or directly for a premultiplied source. The result
-// retains the source alpha convention.
-static uint32_t mix(const uint32_t *src, size_t stride, Tap c, Tap r, bool premultiplied)
+// Each horizontal weight sums with its complement to 256, so the red and
+// blue sums fit in separate 16-bit halves. Keep that precision through
+// the vertical mix and round once to match the four-weight sum.
+static uint32_t mix_opaque(const uint32_t p[4], uint32_t fx, uint32_t fy)
 {
-    const uint32_t p[4] = {src[(uint64_t)r.i * stride + c.i], src[(uint64_t)r.i * stride + c.next],
-                           src[(uint64_t)r.next * stride + c.i], src[(uint64_t)r.next * stride + c.next]};
-    const uint32_t w[4] = {(256 - c.f) * (256 - r.f), c.f * (256 - r.f), (256 - c.f) * r.f, c.f * r.f};
+    uint32_t left = 256 - fx, top = 256 - fy;
+    uint32_t upper = (p[0] & 0xff00ff) * left + (p[1] & 0xff00ff) * fx;
+    uint32_t lower = (p[2] & 0xff00ff) * left + (p[3] & 0xff00ff) * fx;
+    uint32_t red = (upper >> 16) * top + (lower >> 16) * fy;
+    uint32_t blue = (upper & 65535) * top + (lower & 65535) * fy;
+    uint32_t upper_g = ((p[0] >> 8) & 255) * left + ((p[1] >> 8) & 255) * fx;
+    uint32_t lower_g = ((p[2] >> 8) & 255) * left + ((p[3] >> 8) & 255) * fx;
+    uint32_t green = upper_g * top + lower_g * fy;
+    return 0xff000000u | ((red + 32768) & 0xff0000) |
+           (((green + 32768) >> 16) << 8) | ((blue + 32768) >> 16);
+}
+
+static uint32_t mix_alpha(const uint32_t p[4], uint32_t fx, uint32_t fy, bool premultiplied)
+{
+    const uint32_t w[4] = {(256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy};
     if (premultiplied) {
         // Two channels to a word, each in a 32-bit half: a weight is at
         // most 65536 and a channel 255, so four weighted channels sum
@@ -143,6 +154,22 @@ static uint32_t mix(const uint32_t *src, size_t stride, Tap c, Tap r, bool premu
         return 0;
     return (uint32_t)((a + 32768) >> 16) << 24 | (uint32_t)((red + a / 2) / a) << 16 |
            (uint32_t)((g + a / 2) / a) << 8 | (uint32_t)((b + a / 2) / a);
+}
+
+// Mix the two source rows at column `c` with vertical weight `fy`.
+// The four colours are weighed by their alphas for
+// a straight source, or directly for a premultiplied source. The result
+// retains the source alpha convention.
+static inline uint32_t mix(const uint32_t *top, const uint32_t *bottom, Tap c, uint32_t fy, bool premultiplied)
+{
+    const uint32_t p[4] = {top[c.i], top[c.next], bottom[c.i], bottom[c.next]};
+    // The four weights sum to 65536. A constant neighborhood reproduces
+    // its pixel exactly, with zero alpha yielding transparent black.
+    if (p[0] == p[1] && p[0] == p[2] && p[0] == p[3])
+        return p[0] >> 24 ? p[0] : 0;
+    if (((p[0] & p[1] & p[2] & p[3]) >> 24) == 255)
+        return mix_opaque(p, c.f, fy);
+    return mix_alpha(p, c.f, fy, premultiplied);
 }
 
 void yonder_tile_picture(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os64_gui_rect_t area,
@@ -188,8 +215,10 @@ void yonder_tile_picture(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os
             uint32_t *out = dst + (uint64_t)y * pitch + cx;
             if (smooth) {
                 Tap r = tap_at(v, sh, tile.h);
+                const uint32_t *top = src + (uint64_t)r.i * sw;
+                const uint32_t *bottom = src + (uint64_t)r.next * sw;
                 for (int32_t k = 0; k < n; k++)
-                    put(&out[k], mix(src, sw, taps[k], r, false), false);
+                    put(&out[k], mix(top, bottom, taps[k], r.f, false), false);
             } else {
                 const uint32_t *row = src + (uint64_t)source_at(v, sh, tile.h) * sw;
                 for (int32_t k = 0; k < n; k++)
@@ -245,8 +274,10 @@ bool yonder_draw_surface(uint32_t *dst, uint32_t pitch, os64_gui_rect_t clip, os
             uint32_t *out = dst + (uint64_t)y * pitch + cx;
             if (smooth) {
                 Tap r = tap_at(v, sh, box.h);
+                const uint32_t *top = src + (uint64_t)r.i * stride;
+                const uint32_t *bottom = src + (uint64_t)r.next * stride;
                 for (int32_t k = 0; k < n; k++)
-                    put(&out[k], mix(src, stride, taps[k], r, premultiplied), premultiplied);
+                    put(&out[k], mix(top, bottom, taps[k], r.f, premultiplied), premultiplied);
             } else {
                 // The source row whose span covers the middle of this one:
                 // floor((v + 1/2) * sh / box.h), in integers.
@@ -278,9 +309,11 @@ bool yonder_scale_part(uint32_t *out, uint32_t pitch, os64_gui_rect_t part, int3
             taps[k] = tap_at((uint32_t)(part.x + cx + k), sw, bw);
         for (int32_t y = 0; y < part.h; y++) {
             Tap r = tap_at((uint32_t)(part.y + y), sh, bh);
+            const uint32_t *top = src + (uint64_t)r.i * stride;
+            const uint32_t *bottom = src + (uint64_t)r.next * stride;
             uint32_t *row = out + (uint64_t)y * pitch + cx;
             for (int32_t k = 0; k < n; k++)
-                row[k] = mix(src, stride, taps[k], r, premultiplied);
+                row[k] = mix(top, bottom, taps[k], r.f, premultiplied);
         }
     }
     return true;

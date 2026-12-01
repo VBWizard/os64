@@ -1,6 +1,9 @@
 /* Controlled OS services for both engine profiles. The runner selects target
  * or instrumented QuickJS; M1's target maths objects are linked unchanged. */
 #define _POSIX_C_SOURCE 200809L
+// This shim stands in for the heap, `_from` doors and all (os64/mem.h): the
+// cross-built engine it links calls them as os64 does.
+#define OS64_HEAP_SOURCE
 #include <stdalign.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +40,12 @@ void os64_free(void *pointer)
     if (pointer) { live--; free((Block *)pointer - 1); }
 }
 
+// A region is what the caller would book on os64; there are none here.
+void *os64_malloc_from(size_t size, const void *caller)
+{
+    (void)caller;
+    return os64_malloc(size);
+}
 void *os64_realloc(void *pointer, size_t size)
 {
     if (!pointer) return os64_malloc(size);

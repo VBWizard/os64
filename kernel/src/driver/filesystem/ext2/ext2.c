@@ -31,7 +31,9 @@
 //   open_lock   — guards only the open-inode refcount table (the
 //                 rm-of-an-open-file refusal, ruled 2026-08-04); held for a
 //                 table scan, never across disk I/O.
-//   READS STAY LOCK-FREE. The argument: readers touch only geometry that is
+//   Open resolves and pins under write_lock. File close holds it from the
+//   refcount drop through orphan cleanup. Reads through a pinned handle
+//   do not take it. The argument: readers touch only geometry that is
 //   immutable after mount; writers mutate only the free-count fields of the
 //   cached sb/GDT, which no read path consumes; and every on-disk metadata
 //   update is a whole-block RMW serialized at the block driver (NVMe
@@ -473,17 +475,22 @@ void ext2_open_handle_init(vfs_file_t **out, vfs_file_t *file,
 	*out = file;
 }
 
+// Pin the object found by the lookup before rm or rename can recycle it.
+static uint32_t ext2_lookup_and_pin(vfs_filesystem_t *fs, ext2_fs_t *e,
+                                    const char *path, uint32_t kind, ext2_inode_t *node)
+{
+	uint64_t flags = spinlock_acquire_irqsave(&e->write_lock);
+	uint32_t ino = ext2_resolve_path(fs, e, path, node);
+	if (ino && ((node->i_mode & EXT2_S_IFMT) != kind || !ext2_openref_register(e, ino)))
+		ino = 0;
+	spinlock_release_irqrestore(&e->write_lock, flags);
+	return ino;
+}
+
 int ext2_open_existing(vfs_file_t **vfs_file, const char *path,
                        vfs_filesystem_t *vfs_fs)
 {
 	ext2_fs_t *e = (ext2_fs_t *)vfs_fs->fs_specific;
-
-	ext2_handle_t probe;
-	uint32_t ino = ext2_resolve_path(vfs_fs, e, path, &probe.inode);
-	if (ino == 0)
-		return -1;
-	if ((probe.inode.i_mode & EXT2_S_IFMT) != EXT2_S_IFREG)
-		return -1;   // directories go through dops; devices/symlinks: later
 
 	ext2_handle_t *h = kmalloc(sizeof(ext2_handle_t));
 	*vfs_file = kmalloc(sizeof(vfs_file_t));
@@ -495,9 +502,9 @@ int ext2_open_existing(vfs_file_t **vfs_file, const char *path,
 		return -1;
 	}
 
-	// Count the inode as open BEFORE the handle exists — rm must never see a
-	// window where the handle lives but the refcount doesn't.
-	if (!ext2_openref_register(e, ino))
+	ext2_inode_t node;
+	uint32_t ino = ext2_lookup_and_pin(vfs_fs, e, path, EXT2_S_IFREG, &node);
+	if (ino == 0)
 	{
 		kfree(h);
 		kfree(*vfs_file);
@@ -505,8 +512,7 @@ int ext2_open_existing(vfs_file_t **vfs_file, const char *path,
 		return -1;
 	}
 
-	ext2_open_handle_init(vfs_file, *vfs_file, h, path, vfs_fs, ino,
-	                      &probe.inode);
+	ext2_open_handle_init(vfs_file, *vfs_file, h, path, vfs_fs, ino, &node);
 	return 0;
 }
 
@@ -622,14 +628,12 @@ static int ext2_close(vfs_file_t *vfs_file)
 	vfs_openfile_mark_closing(vfs_file);
 	ext2_fs_t *e = (ext2_fs_t *)fs->fs_specific;
 	uint32_t closing_ino = h->ino;
-	bool was_last = ext2_openref_unregister(e, closing_ino);
-	// If that was the last handle AND this inode's name is already gone, its
-	// storage has been waiting on exactly this moment. (Cheap when the orphan
-	// list is empty, which is nearly always — see ext2_orphan_reap_if_pending.)
-	if (was_last)
+	// Keep namespace mutation out until this close has finished using the
+	// inode number. Once the count reaches zero, rm can free and reuse it.
+	uint64_t flags = spinlock_acquire_irqsave(&e->write_lock);
+	if (ext2_openref_unregister(e, closing_ino))
 		ext2_orphan_reap_if_pending(fs, e, closing_ino);
-	// Nothing else to flush: the write path is WRITE-THROUGH (every write
-	// commits data and inode before returning), so a close is pure bookkeeping.
+	spinlock_release_irqrestore(&e->write_lock, flags);
 	// Done with `fs` — off the registry now, so an unmount waiting on this
 	// file may proceed. Nothing below touches the filesystem.
 	vfs_openfile_unregister(vfs_file);
@@ -647,11 +651,6 @@ static int ext2_open_dir(vfs_directory_t **vfs_dir, const char *path,
 {
 	ext2_fs_t *e = (ext2_fs_t *)vfs_fs->fs_specific;
 
-	ext2_handle_t probe;
-	uint32_t ino = ext2_resolve_path(vfs_fs, e, path, &probe.inode);
-	if (ino == 0 || (probe.inode.i_mode & EXT2_S_IFMT) != EXT2_S_IFDIR)
-		return -1;
-
 	ext2_handle_t *h = kmalloc(sizeof(ext2_handle_t));
 	*vfs_dir = kmalloc(sizeof(vfs_directory_t));
 	uint8_t *bb = kmalloc(e->block_size);
@@ -664,9 +663,8 @@ static int ext2_open_dir(vfs_directory_t **vfs_dir, const char *path,
 		return -1;
 	}
 
-	// Directories count as open too: rm of a directory somebody is listing
-	// is refused the same as rm of a file somebody is reading.
-	if (!ext2_openref_register(e, ino))
+	uint32_t ino = ext2_lookup_and_pin(vfs_fs, e, path, EXT2_S_IFDIR, &h->inode);
+	if (ino == 0)
 	{
 		kfree(h);
 		kfree(*vfs_dir);
@@ -675,10 +673,9 @@ static int ext2_open_dir(vfs_directory_t **vfs_dir, const char *path,
 		return -1;
 	}
 
-	h->inode = probe.inode;
 	h->ino = ino;
 	h->pos = 0;
-	h->size = probe.inode.i_size;
+	h->size = h->inode.i_size;
 	h->blockbuf = bb;
 	h->blockbuf_index = (uint32_t)~0u;
 

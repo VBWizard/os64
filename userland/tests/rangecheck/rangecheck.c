@@ -20,7 +20,7 @@
 //      task, most recent first, by the test that failed: present without
 //      USER (both ways), mapping not writable, no mapping covers it (the
 //      exit window and the wild address, with the walk read again and still
-//      not reachable), a NULL pointer.
+//      not reachable), a NULL pointer; and its moved mid-check line.
 //
 // Exit codes: 0x3C4E0000 success, 0x3C4E00NN the step that failed.
 
@@ -203,6 +203,12 @@ int main(int argc, char **argv)
                         want[i], s_text);
             FAIL(7);
         }
+    }
+    // The check's task read two ways, counted where they differ (USER_COPY.md
+    // § Which task the check walks): the line is there, whatever its count.
+    if (!has(s_text, "moved mid-check: ")) {
+        os64_printf("rangecheck: no moved mid-check line:\n%s\n", s_text);
+        FAIL(7);
     }
     if (!has(s_text, "second walk: still not reachable")) {
         os64_printf("rangecheck: no refusal there was read again:\n%s\n", s_text);

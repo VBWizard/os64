@@ -86,7 +86,10 @@ static void charged_now(JSMallocState *state)
     if (state->malloc_size > owner->peak_bytes) owner->peak_bytes = state->malloc_size;
 }
 
-static void *allocate(JSMallocState *state, size_t size)
+// `caller` is who a region the heap takes for the block is booked to
+// (os64/mem.h, the `_from` doors): the engine's own call into allocate or
+// resize, which says where in the engine the bytes were asked for.
+static void *allocate_from(JSMallocState *state, size_t size, const void *caller)
 {
     if (size == 0)
         jsport_fatal("zero-byte allocation", __FILE__, __LINE__);
@@ -100,7 +103,7 @@ static void *allocate(JSMallocState *state, size_t size)
         refused(state, JSPORT_ALLOC_LIMIT);
         return NULL;
     }
-    void *ptr = os64_malloc(size + header);
+    void *ptr = os64_malloc_from(size + header, caller);
     if (ptr == NULL) {
         refused(state, JSPORT_ALLOC_OOM);
         return NULL;
@@ -133,10 +136,16 @@ static void release(JSMallocState *state, void *ptr)
     os64_free(block);
 }
 
-static void *resize(JSMallocState *state, void *ptr, size_t size)
+static void *__attribute__((noinline)) allocate(JSMallocState *state, size_t size)
 {
+    return allocate_from(state, size, __builtin_return_address(0));
+}
+
+static void *__attribute__((noinline)) resize(JSMallocState *state, void *ptr, size_t size)
+{
+    const void *caller = __builtin_return_address(0);
     if (ptr == NULL)
-        return size == 0 ? NULL : allocate(state, size);
+        return size == 0 ? NULL : allocate_from(state, size, caller);
     if (size == 0) {
         release(state, ptr);
         return NULL;
@@ -155,7 +164,7 @@ static void *resize(JSMallocState *state, void *ptr, size_t size)
     /* The allocator can round a request above the remaining budget. A separate
      * block lets that failure leave the original bytes and accounting intact.
      * During copying both blocks exist; the limit counts retained allocator charge. */
-    void *next = os64_malloc(size + header);
+    void *next = os64_malloc_from(size + header, caller);
     if (next == NULL) {
         refused(state, JSPORT_ALLOC_OOM);
         return NULL;

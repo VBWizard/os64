@@ -550,8 +550,21 @@ static void dom_mse_buffer_cases(void)
         const os64_html_node_t *node = media_by_id(f.document->document, "fedv");
         os64_dom_media_view_t view;
         check(node != NULL && os64_dom_media_view(f.binding, node, &view) && view.seekable && view.arrived == 4 &&
-                  view.arrived_from == 0,
-              "mse: the controls' view is the MediaSource's buffered and seekable");
+                  view.arrived_from == 0 && view.bar_from == 0 && view.bar_to == 4,
+              "mse: the controls' view is the MediaSource's buffered and seekable, the bar over the duration");
+        /* A stream without end: the bar spans the seekable range (the live
+         * range with what is buffered), as Chromium's timeline does; with
+         * the live range cleared, what is buffered from 0. */
+        mse_script(&f, "ms.duration=Infinity;ms.setLiveSeekableRange(1,30);", "mse: a live source");
+        media_turn(&f, "mse: the live turn");
+        check(node != NULL && os64_dom_media_view(f.binding, node, &view) && isinf(view.duration) && view.seekable &&
+                  view.bar_from == 0 && view.bar_to == 30,
+              "mse: a live source's bar spans its seekable range, and it may be sought");
+        mse_script(&f, "ms.clearLiveSeekableRange();", "mse: the live range cleared");
+        check(os64_dom_media_view(f.binding, node, &view) && view.seekable && view.bar_from == 0 && view.bar_to == 4,
+              "mse: with no live range, the bar spans what is buffered from 0");
+        mse_script(&f, "ms.duration=4;heard();", "mse: the duration back");
+        media_turn(&f, "mse: the duration back's turn");
     }
     /* remove(): its argument checks, then the removal as a task. */
     mse_script(&f, "heard();throws('TypeError',()=>sb.remove(NaN,1));throws('TypeError',()=>sb.remove(5,6));"
@@ -1069,8 +1082,75 @@ static void dom_mse_absent_cases(void)
     fixture_free(&f);
 }
 
+/* The counts a host's record reads (os64_dom_mse_counts): each call counted
+ * where it is answered, refusals apart, and the types asked in a fixed
+ * table, cut and kept printable, past it only counted. */
+static void dom_mse_counts_cases(void)
+{
+    DomFixture f;
+    os64_dom_mse_counts_t c;
+    media_fixture(&f);
+    if (fixture_ready(&f)) {
+        c.sources = 7;
+        check(!os64_dom_mse_counts(f.binding, &c) && c.sources == 0, "mse counts: none, zeroed, without the switch");
+        fixture_free(&f);
+    }
+    mse_fixture(&f);
+    if (!fixture_ready(&f)) return;
+    check(os64_dom_mse_counts(f.binding, &c) && c.sources == 0 && c.type_count == 0, "mse counts: a fresh binding's");
+    mse_with_buffer(&f, "mse counts: a buffer");
+    fed_refuse_retype = true;       /* changeType's refusal below is the host's no */
+    mse_script(&f,
+        "MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"');"
+        "MediaSource.isTypeSupported('video/webm; codecs=\"vp9\"');"
+        "MediaSource.isTypeSupported('video/mp4; codecs=\"avc1.64001f\"');"
+        "MediaSource.isTypeSupported('video/mp4; codecs=\"av01\\u00e9\"'+'x'.repeat(100));"
+        "throws('NotSupportedError',()=>ms.addSourceBuffer('audio/ogg'));"
+        "throws('NotSupportedError',()=>sb.changeType('video/mp4; codecs=\"avc1.4d401f\"'));"
+        "throws('QuotaExceededError',()=>sb.appendBuffer(new Uint8Array(2*1024*1024)));"
+        "sb.appendBuffer(B('init:v:10'));",
+        "mse counts: the calls");
+    media_turn(&f, "mse counts: the append");
+    mse_script(&f, "sb.remove(0,1);throws('InvalidStateError',()=>sb.abort());"
+                   "ms.setLiveSeekableRange(0,5);ms.clearLiveSeekableRange();",
+               "mse counts: a removal and the live range");
+    media_turn(&f, "mse counts: the removal");
+    mse_script(&f, "sb.abort();ms.endOfStream();", "mse counts: abort and the end");
+    media_turn(&f, "mse counts: the end");
+    check(os64_dom_mse_counts(f.binding, &c), "mse counts: read");
+    check(c.sources == 1 && c.attached == 1, "mse counts: one source made and attached");
+    check(c.type_asked == 4 && c.type_yes == 1, "mse counts: isTypeSupported asked 4, yes 1");
+    check(c.buffers_added == 1 && c.buffers_refused == 1, "mse counts: one buffer added, one refused");
+    check(c.appends == 1 && c.quota_full == 1 && c.quota_memory == 0 && c.removes == 1 && c.aborts == 1,
+          "mse counts: the append taken, the full one refused, a removal, and the abort that passed its checks");
+    check(c.change_types == 1 && c.change_types_refused == 1, "mse counts: changeType asked and refused");
+    check(c.live_sets == 1 && c.live_clears == 1, "mse counts: the live range set and cleared");
+    check(c.ends[OS64_DOM_MSE_END_NONE] == 1 && c.ends[OS64_DOM_MSE_END_NETWORK] == 0 && c.append_errors == 0,
+          "mse counts: one endOfStream, no error");
+    /* The types, in the order first asked: addSourceBuffer's (mse_with_buffer),
+     * webm asked twice, the long one cut and its accent made '?', ogg,
+     * changeType's. */
+    check(c.type_count == 5 && strcmp(c.types[0].type, "video/mp4; codecs=\"avc1.64001f\"") == 0 &&
+          c.types[0].yes && c.types[0].asked == 2 &&
+          strcmp(c.types[1].type, "video/webm; codecs=\"vp9\"") == 0 && !c.types[1].yes && c.types[1].asked == 2,
+          "mse counts: the types asked, each once, with how often and the answer");
+    check(strlen(c.types[2].type) == OS64_DOM_MSE_TYPE_CHARS - 1 && strstr(c.types[2].type, "av01?") != NULL &&
+          !c.types[2].yes, "mse counts: a long type cut, and a byte outside printable ASCII made '?'");
+    check(strcmp(c.types[3].type, "audio/ogg") == 0 && strcmp(c.types[4].type, "video/mp4; codecs=\"avc1.4d401f\"") == 0,
+          "mse counts: addSourceBuffer's and changeType's types counted too");
+    /* Past the table, asks are only counted. */
+    mse_script(&f, "for(let i=0;i<40;i++)MediaSource.isTypeSupported('video/mp4; codecs=\"x'+i+'\"');"
+                   "MediaSource.isTypeSupported('video/mp4; codecs=\"x39\"');",
+               "mse counts: many types");
+    check(os64_dom_mse_counts(f.binding, &c) && c.type_count == OS64_DOM_MSE_TYPES_MAX &&
+          c.types_others == 5 + 40 - OS64_DOM_MSE_TYPES_MAX + 1 && c.type_asked == 4 + 41,
+          "mse counts: the table full at its bound, the rest counted as others");
+    fixture_free(&f);
+}
+
 static void dom_mse_cases(void)
 {
+    dom_mse_counts_cases();
     dom_mse_absent_cases();
     dom_mse_interface_cases();
     dom_mse_attach_cases();

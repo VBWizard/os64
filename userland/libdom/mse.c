@@ -38,7 +38,11 @@
  * MediaSourceHandle, ManagedMediaSource, the AudioTrack and VideoTrack
  * lists (the element has neither). isTypeSupported answers H.264 and
  * AAC-LC in MP4 alone, of those only what the host says it plays when it
- * says, and nothing while no fed host is installed. */
+ * says, and nothing while no fed host is installed.
+ *
+ * What a page asks and is told is counted for the host's record
+ * (os64_dom_mse_counts), so a record of a page with a player says what
+ * the player called. */
 
 enum { MS_CLOSED, MS_OPEN, MS_ENDED };
 enum { END_NONE, END_NETWORK, END_DECODE };
@@ -101,6 +105,7 @@ struct DMseState {
     uint32_t url_count, url_cap;
     DMsePoll *polls;                /* SourceBuffers whose parse is PENDING (each held) */
     uint32_t poll_count, poll_cap;
+    os64_dom_mse_counts_t counts;   /* for the host's record (os64_dom_mse_counts) */
 };
 
 static JSClassID media_source_slot, source_buffer_slot, source_buffer_list_slot;
@@ -118,6 +123,41 @@ static DSourceBuffer *buffer_of(os64_dom_t *dom, JSValueConst value)
 {
     DSourceBuffer *b = dom->mse != NULL ? JS_GetOpaque(value, dom->mse->buffer_class) : NULL;
     return b != NULL && b->dom == dom ? b : NULL;
+}
+
+/* `type` counted as asked, with what isTypeSupported answers for it, in
+ * the fixed table (dom/media.h): kept cut and in printable ASCII, so the
+ * count allocates nothing and the record holds no other bytes. */
+static void count_type(os64_dom_t *dom, const char *type, bool yes)
+{
+    os64_dom_mse_counts_t *c = &dom->mse->counts;
+    char kept[OS64_DOM_MSE_TYPE_CHARS];
+    size_t n = 0;
+    for (; type[n] != '\0' && n < sizeof(kept) - 1; n++)
+        kept[n] = type[n] >= 0x20 && type[n] < 0x7f ? type[n] : '?';
+    kept[n] = '\0';
+    for (uint32_t i = 0; i < c->type_count; i++)
+        if (os64_streq(c->types[i].type, kept)) {
+            c->types[i].asked++;
+            return;
+        }
+    if (c->type_count == OS64_DOM_MSE_TYPES_MAX) {
+        c->types_others++;
+        return;
+    }
+    os64_dom_mse_type_t *t = &c->types[c->type_count++];
+    os64_memcpy(t->type, kept, n + 1);
+    t->asked = 1;
+    t->yes = yes;
+}
+
+bool os64_dom_mse_counts(const os64_dom_t *dom, os64_dom_mse_counts_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (dom == NULL || dom->mse == NULL)
+        return false;
+    *out = dom->mse->counts;
+    return true;
 }
 
 /* ── isTypeSupported (MSE § 3.12; MSE_DOM.md § 7) ─────────────────── */
@@ -237,6 +277,13 @@ static bool type_playable(os64_dom_t *dom, const char *type)
 {
     return type_supported(type) &&
            (host(dom)->type_supported == NULL || host(dom)->type_supported(host(dom)->opaque, type));
+}
+
+/* isTypeSupported's answer. With no fed host nothing can play, and a
+ * player told yes would choose MSE over the plain file it falls back to. */
+static bool type_answer(os64_dom_t *dom, const char *type)
+{
+    return host(dom)->open != NULL && type[0] != '\0' && type_playable(dom, type);
 }
 
 static DMediaSource *parent_of(os64_dom_t *dom, DSourceBuffer *b)
@@ -398,6 +445,7 @@ static void take_result(DSourceBuffer *b, const os64_dom_fed_result_t *r)
 /* MSE § 5.5.3. */
 static void append_error(os64_dom_t *dom, DMediaSource *s, DSourceBuffer *b)
 {
+    dom->mse->counts.append_errors++;
     if (b->handle != NULL && host(dom)->reset != NULL) {
         os64_dom_fed_result_t r = {.timestamp_offset = NAN, .highest_pts = NAN, .group_end = NAN};
         host(dom)->reset(host(dom)->opaque, s->session, b->handle, &r);
@@ -557,14 +605,22 @@ static JSValue source_add(os64_dom_t *dom, JSContext *ctx, DMediaSource *s, int 
     const char *type = argc > 0 ? JS_ToCString(ctx, argv[0]) : JS_ToCString(ctx, JS_UNDEFINED);
     if (type == NULL) return JS_EXCEPTION;
     JSValue result;
+    os64_dom_mse_counts_t *c = &dom->mse->counts;
+    if (type[0] != '\0') count_type(dom, type, type_answer(dom, type));
     if (type[0] == '\0') result = JS_ThrowTypeError(ctx, "The type is empty");
-    else if (!type_playable(dom, type)) result = d_error(ctx, "NotSupportedError", "That type is not supported");
-    else if (s->count >= MSE_BUFFERS_MAX) result = d_error(ctx, "QuotaExceededError", "This MediaSource holds no more SourceBuffers");
+    else if (!type_playable(dom, type)) {
+        c->buffers_refused++;
+        result = d_error(ctx, "NotSupportedError", "That type is not supported");
+    } else if (s->count >= MSE_BUFFERS_MAX) {
+        c->buffers_refused++;
+        result = d_error(ctx, "QuotaExceededError", "This MediaSource holds no more SourceBuffers");
+    }
     else if (s->ready != MS_OPEN) result = d_error(ctx, "InvalidStateError", "The MediaSource is not open");
     else if (!d_provider_begin(dom, ctx)) result = JS_EXCEPTION;
     else {
         void *handle = host(dom)->add != NULL ? host(dom)->add(host(dom)->opaque, s->session, type) : NULL;
         d_provider_leave(dom);
+        if (handle == NULL) c->buffers_refused++;
         result = handle == NULL ? d_error(ctx, "QuotaExceededError", "No SourceBuffer of that type can be made now")
                                 : JS_NewObjectClass(ctx, (int)dom->mse->buffer_class);
         if (handle != NULL && !JS_IsException(result)) {
@@ -586,6 +642,7 @@ static JSValue source_add(os64_dom_t *dom, JSContext *ctx, DMediaSource *s, int 
                 s->buffers[s->count] = JS_DupValue(ctx, result);
                 s->active[s->count] = false;
                 s->count++;
+                c->buffers_added++;
                 list_event(dom, s->list, "addsourcebuffer");
             }
         }
@@ -649,9 +706,10 @@ static JSValue source_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (magic == S_IS_TYPE_SUPPORTED) {
         const char *type = JS_ToCString(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
         if (type == NULL) return JS_EXCEPTION;
-        /* With no fed host nothing can play, and a player told yes would
-         * choose MSE over the plain file it falls back to. */
-        bool yes = host(dom)->open != NULL && type[0] != '\0' && type_playable(dom, type);
+        bool yes = type_answer(dom, type);
+        dom->mse->counts.type_asked++;
+        dom->mse->counts.type_yes += yes;
+        count_type(dom, type, yes);
         JS_FreeCString(ctx, type);
         return JS_NewBool(ctx, yes);
     }
@@ -690,6 +748,8 @@ static JSValue source_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
         end_of_stream(dom, s, error);
         d_provider_leave(dom);
+        dom->mse->counts.ends[error == END_NETWORK ? OS64_DOM_MSE_END_NETWORK
+                              : error == END_DECODE ? OS64_DOM_MSE_END_DECODE : OS64_DOM_MSE_END_NONE]++;
         return JS_UNDEFINED;
     }
     case S_LIVE_SET: {
@@ -703,11 +763,13 @@ static JSValue source_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         s->live = true;
         s->live_start = start;
         s->live_end = end;
+        dom->mse->counts.live_sets++;
         return JS_UNDEFINED;
     }
     case S_LIVE_CLEAR:
         if (s->ready != MS_OPEN) return d_error(ctx, "InvalidStateError", "The MediaSource is not open");
         s->live = false;
+        dom->mse->counts.live_clears++;
         return JS_UNDEFINED;
     default: return JS_ThrowTypeError(ctx, "Unknown MediaSource member");
     }
@@ -762,6 +824,7 @@ static JSValue source_constructor(JSContext *ctx, JSValueConst new_target, int a
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
     }
+    dom->mse->counts.sources++;
     return object;
 }
 
@@ -816,8 +879,15 @@ static JSValue buffer_append(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, 
                 host(dom)->evict(host(dom)->opaque, s->session, b->handle, length);
     bool taken = room && host(dom)->take != NULL && host(dom)->take(host(dom)->opaque, s->session, b->handle, bytes, length);
     d_provider_leave(dom);
-    if (!room) return d_error(ctx, "QuotaExceededError", "The SourceBuffer is full");
-    if (!taken) return d_error(ctx, "QuotaExceededError", "No memory for the appended bytes");
+    if (!room) {
+        dom->mse->counts.quota_full++;
+        return d_error(ctx, "QuotaExceededError", "The SourceBuffer is full");
+    }
+    if (!taken) {
+        dom->mse->counts.quota_memory++;
+        return d_error(ctx, "QuotaExceededError", "No memory for the appended bytes");
+    }
+    dom->mse->counts.appends++;
     b->updating = true;
     buffer_event(dom, b, "updatestart");
     b->pending = d_media_queue_work(dom, b->self, append_run, work_left, b);
@@ -839,6 +909,7 @@ static JSValue buffer_abort(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b)
     if (s == NULL) return removed_error(ctx);
     if (s->ready != MS_OPEN) return d_error(ctx, "InvalidStateError", "The MediaSource is not open");
     if (b->removing) return d_error(ctx, "InvalidStateError", "A removal is running");
+    dom->mse->counts.aborts++;
     if (b->updating) {
         work_cancel(dom, b);
         b->updating = false;
@@ -864,13 +935,17 @@ static JSValue buffer_abort(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b)
  * reopened and the buffer retyped (reset parser state, an init segment
  * owed before the next media segment). The host says yes to a change of
  * kind as to any supported type, and that kind's init segment is then the
- * append error. With a host that lacks the pair, every type is refused. */
+ * append error. With a host that lacks the pair, every type is refused.
+ * The record counts the type asked, each call that passed the first three
+ * checks, and each of those that still threw. */
 static JSValue buffer_change_type(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, JSValueConst value)
 {
     const char *type = JS_ToCString(ctx, value);
     if (type == NULL) return JS_EXCEPTION;
     DMediaSource *s = parent_of(dom, b);
     JSValue result = JS_UNDEFINED;
+    bool asked = type[0] != '\0' && s != NULL && !b->updating;
+    if (type[0] != '\0') count_type(dom, type, type_answer(dom, type));
     if (type[0] == '\0') result = JS_ThrowTypeError(ctx, "The type is empty");
     else if (s == NULL) result = removed_error(ctx);
     else if (b->updating) result = d_error(ctx, "InvalidStateError", "The SourceBuffer is updating");
@@ -889,6 +964,10 @@ static JSValue buffer_change_type(os64_dom_t *dom, JSContext *ctx, DSourceBuffer
             take_result(b, &r);
             d_provider_leave(dom);
         }
+    }
+    if (asked) {
+        dom->mse->counts.change_types++;
+        if (JS_IsException(result)) dom->mse->counts.change_types_refused++;
     }
     JS_FreeCString(ctx, type);
     return result;
@@ -909,6 +988,7 @@ static JSValue buffer_remove(os64_dom_t *dom, JSContext *ctx, DSourceBuffer *b, 
     if (isnan(s->duration)) return JS_ThrowTypeError(ctx, "The MediaSource has no duration");
     if (start < 0 || start > s->duration) return JS_ThrowTypeError(ctx, "The start is outside the duration");
     if (isnan(end) || end <= start) return JS_ThrowTypeError(ctx, "The end is not after the start");
+    dom->mse->counts.removes++;
     reopen(dom, s);
     b->remove_start = start;
     b->remove_end = end;
@@ -1128,6 +1208,7 @@ bool d_mse_attach(os64_dom_t *dom, JSValueConst source, void *media, const os64_
     s->media = media;
     s->session = opened;
     s->ready = MS_OPEN;
+    dom->mse->counts.attached++;
     source_event(dom, s, "sourceopen");
     *session = opened;
     return true;
@@ -1248,6 +1329,7 @@ void d_mse_decode_error(os64_dom_t *dom, JSValueConst source)
     DMediaSource *s = source_of(dom, source);
     if (s == NULL || s->ready != MS_OPEN) return;
     s->ready = MS_ENDED;
+    dom->mse->counts.decode_errors++;
     source_event(dom, s, "sourceended");
 }
 
