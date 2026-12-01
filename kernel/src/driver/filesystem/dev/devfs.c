@@ -27,6 +27,7 @@
 #include "audio/audio.h"       // /dev/audio and its neighbours: the sound stream
 #include "audio/media_session.h"   // /dev/mediakeys: a media-key session
 #include "os64/audio.h"
+#include "storage_alerts.h"
 
 // ── The node vocabulary ─────────────────────────────────────────────────────
 
@@ -45,6 +46,7 @@ typedef enum
 	DEV_NODE_AUDIOTAP,   // "/audiotap" — what the sink was given; a handle kind (its read waits)
 	DEV_NODE_AUDIOCTL,   // "/audioctl" — pause, resume, flush, format: a line of text
 	DEV_NODE_VOLUME,     // "/volume" — 0 to 100: a line of text
+	DEV_NODE_ALERTS, DEV_NODE_ALERTACK,
 	DEV_NODE_MEDIAKEYS   // "/mediakeys" — a media-key session; a handle kind (its read waits)
 } dev_node_t;
 
@@ -59,6 +61,8 @@ typedef struct
 } dev_entry_t;
 
 static const dev_entry_t kDevNodes[] = {
+	{ "alerts", DEV_NODE_ALERTS },
+	{ "alertack", DEV_NODE_ALERTACK },
 	{ "null", DEV_NODE_NULL },
 	{ "zero", DEV_NODE_ZERO },
 	{ "full", DEV_NODE_FULL },
@@ -74,10 +78,8 @@ static const dev_entry_t kDevNodes[] = {
 };
 static const int kDevNodeCount = (int)(sizeof(kDevNodes) / sizeof(kDevNodes[0]));
 
-// The open file's private state. There is no snapshot and no buffer — a
-// device answers from its nature, not from stored bytes. The two text nodes
-// (audioctl, volume) keep how far this open has read, so `cat` sees a line
-// and then the end; for every other node the tag is the entire handle.
+// Alerts attach an immutable snapshot after this header. Snapshot and text
+// readers keep a byte cursor across short reads.
 typedef struct
 {
 	dev_node_t node;
@@ -133,11 +135,7 @@ static dev_node_t dev_parse_path(const char *path)
 
 // ── File operations ─────────────────────────────────────────────────────────
 
-// Every device here accepts every access mode: a void that refused to be
-// opened for reading would be a strange void, and /dev/full's whole job is to
-// accept the open and then fail the WRITE. ("d" is the directory mode and
-// belongs to dops — a file open that asks for it is a caller error, not a
-// device.)
+// Alert snapshots are read-only. Acknowledgements use a separate write endpoint.
 static int dev_open(vfs_file_t **vfs_file, const char *path, const char *mode,
                     vfs_filesystem_t *vfs_fs)
 {
@@ -156,10 +154,12 @@ static int dev_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	// a mode its alias does not take, and refusing is the honest answer:
 	// this layer cannot produce a terminal, a screen or a stream.
 	if (node != DEV_NODE_NULL && node != DEV_NODE_ZERO && node != DEV_NODE_FULL &&
-	    node != DEV_NODE_RANDOM && node != DEV_NODE_AUDIOCTL && node != DEV_NODE_VOLUME)
+	    node != DEV_NODE_RANDOM && node != DEV_NODE_AUDIOCTL && node != DEV_NODE_VOLUME &&
+	    !(node == DEV_NODE_ALERTS && mode[0] == 'r') &&
+	    !(node == DEV_NODE_ALERTACK && mode[0] == 'w'))
 		return -1;
 
-	dev_file_handle_t *h = kmalloc(sizeof(dev_file_handle_t));
+	dev_file_handle_t *h = kmalloc(sizeof(*h) + (node == DEV_NODE_ALERTS ? sizeof(os64_alert_snapshot_t) : 0));
 	*vfs_file = kmalloc(sizeof(vfs_file_t));
 	if (h == NULL || *vfs_file == NULL)
 	{
@@ -171,6 +171,8 @@ static int dev_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 
 	h->node = node;
 	h->text_read = 0;
+	if (node == DEV_NODE_ALERTS)
+		storage_alert_snapshot((os64_alert_snapshot_t *)(h + 1));
 
 	// The allocator zeroes everything, so every field not set here — the
 	// pipe pointers, the open-registry links, the position lock — starts at
@@ -208,6 +210,17 @@ static int dev_read(vfs_file_t *vfs_file, void *buffer, size_t size)
 
 	switch (h->node)
 	{
+		case DEV_NODE_ALERTS: {
+			size_t pos = __atomic_load_n(&h->text_read, __ATOMIC_RELAXED), n;
+			do {
+				size_t left = sizeof(os64_alert_snapshot_t) - pos;
+				n = size < left ? size : left;
+			} while (!__atomic_compare_exchange_n(&h->text_read, &pos, pos + n, false,
+												   __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+			memcpy(buffer, (char *)(h + 1) + pos, n);
+			return (int)n;
+		}
+
 		case DEV_NODE_NULL:
 			return 0;   // EOF, immediately and forever — the void is empty
 
@@ -313,6 +326,12 @@ static int dev_write(vfs_file_t *vfs_file, const void *buffer, size_t size)
 
 		// One verb, or one number, a write: taken whole or refused. Neither
 		// waits; both take the stream's lock for a moment (audio/audio.h).
+		case DEV_NODE_ALERTACK: {
+			os64_alert_ack_t request;
+			if (size != sizeof(request)) return -1;
+			memcpy(&request, buffer, size);
+			return storage_alert_ack(request) ? (int)size : -1;
+		}
 		case DEV_NODE_AUDIOCTL:
 			return audio_control(buffer, size) ? (int)size : -1;
 		case DEV_NODE_VOLUME:

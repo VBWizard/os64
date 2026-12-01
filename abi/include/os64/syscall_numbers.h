@@ -792,6 +792,7 @@ typedef enum os64_shutdown_mode
 // Put an owned window over the whole screen or bring it back: arg0 handle,
 // arg1 0 or 1. See os64/gui.h.
 #define SYSCALL_GUI_WINDOW_SET_FULL_SCREEN 78
+#define SYSCALL_GUI_CORNER_PLACE 79
 
 // Owner-task notification: arg0 = window handle, arg1 = nonzero uint32 mask.
 // Bits coalesce outside the input ring; see os64/gui.h.

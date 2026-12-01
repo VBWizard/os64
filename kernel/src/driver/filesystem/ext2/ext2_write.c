@@ -58,6 +58,7 @@
 #include "kmalloc.h"
 #include "ext2_vfs.h"
 #include "ext2_internal.h"
+#include "storage_alerts.h"
 #include "serial_logging.h"
 #include "memset.h"
 #include "memcpy.h"
@@ -68,7 +69,7 @@
 
 // Record through the kernel log ring while the filesystem lock is held.
 // logd owns disk output and may itself be writing this mount.
-static void ext2_alarm(vfs_filesystem_t *fs, const char *fmt, ...)
+static void ext2_report(vfs_filesystem_t *fs, bool demote, const char *fmt, ...)
 {
 	char message[768], mount[VFS_MOUNT_PREFIX_MAX];
 	va_list args;
@@ -78,6 +79,12 @@ static void ext2_alarm(vfs_filesystem_t *fs, const char *fmt, ...)
 	if (length >= (int)sizeof(message))
 		memcpy(message + sizeof(message) - 5, "...\n", 5);
 	bool mounted = vfs_prefix_for_fs(fs, mount, sizeof(mount));
+	if (demote) {
+		bool transitioning = !fs->read_only;
+		vfs_demote_mount_readonly(fs);
+		if (mounted && transitioning)
+			storage_alert_publish(mount[0] ? mount : "/", message);
+	}
 	if (kTestingExpectedNoise && !mounted)
 	{
 		printd(DEBUG_TESTS, "ext2: %s", message);
@@ -1493,7 +1500,7 @@ static uint32_t ext2_create_file(vfs_filesystem_t *fs, ext2_fs_t *e,
 		{
 			// Losing a private reservation is an internal invariant failure,
 			// but the disk still gets the ordinary clean creation failure.
-			ext2_alarm(fs, "exclusive create lost reserved open-inode slot %d\n",
+			ext2_report(fs, false, "exclusive create lost reserved open-inode slot %d\n",
 			           open_slot);
 			ext2_openref_cancel(e, open_slot);
 			ext2_free_inode(fs, e, ino, false);
@@ -1512,7 +1519,7 @@ static uint32_t ext2_create_file(vfs_filesystem_t *fs, ext2_fs_t *e,
 		return 0;
 	}
 	if (inserted == EXT2_DIR_INSERT_PUBLISHED_PARENT_FAILED)
-		ext2_alarm(fs, "file '%s' was created, but parent inode %u mtime could not be written\n",
+		ext2_report(fs, false, "file '%s' was created, but parent inode %u mtime could not be written\n",
 		           path, parent_ino);
 	if (created != NULL)
 		*created = node;
@@ -2266,9 +2273,8 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 		reason = "invalid successor";
 	if (reason)
 	{
-		ext2_alarm(fs, "orphan %u: %s (head %u, predecessor %u) — demoting mount to read-only\n",
+		ext2_report(fs, true, "orphan %u: %s (head %u, predecessor %u) — demoting mount to read-only\n",
 		           ino, reason, e->sb.s_last_orphan, prev);
-		vfs_demote_mount_readonly(fs);
 		return -1;
 	}
 	ext2_inode_t remaining = *node;
@@ -2281,8 +2287,7 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 		// stop allocation in this mount after the record is safely on disk.
 		if (ext2_write_inode_disk(fs, e, ino, &remaining) != 0)
 		{
-			ext2_alarm(fs, "could not persist orphan %u release progress — demoting its mount to read-only\n", ino);
-			vfs_demote_mount_readonly(fs);
+			ext2_report(fs, true, "could not persist orphan %u release progress — demoting its mount to read-only\n", ino);
 		}
 		else if (ext2_free_left_storage_reusable(release_rc))
 		{
@@ -2290,11 +2295,10 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 			// result qualifies, not just the parent-pointer one: a block whose
 			// bitmap write landed while its count writeback did not is every
 			// bit as allocatable as one whose parent still points at it.
-			ext2_alarm(fs, "orphan %u retry map names storage the bitmap already calls free — demoting its mount to read-only\n", ino);
-			vfs_demote_mount_readonly(fs);
+			ext2_report(fs, true, "orphan %u retry map names storage the bitmap already calls free — demoting its mount to read-only\n", ino);
 		}
 		else
-			ext2_alarm(fs, "orphan %u block release deferred; retry map saved for replay\n", ino);
+			ext2_report(fs, false, "orphan %u block release deferred; retry map saved for replay\n", ino);
 		*node = remaining;
 		return -1;
 	}
@@ -2309,8 +2313,7 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 		// Blocks are now reusable but the disk inode may still name them. Stop
 		// all further allocation; after reboot, replay runs before allocation
 		// and the idempotent frees safely finish this inode.
-		ext2_alarm(fs, "could not persist completed orphan %u block release — demoting its mount to read-only\n", ino);
-		vfs_demote_mount_readonly(fs);
+		ext2_report(fs, true, "could not persist completed orphan %u block release — demoting its mount to read-only\n", ino);
 		return -1;
 	}
 	*node = remaining;
@@ -2330,11 +2333,10 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 		// to release the NEW file's storage. Stop allocation until replay.
 		if (ext2_free_left_storage_reusable(inode_rc))
 		{
-			ext2_alarm(fs, "orphan %u freed its inode bitmap bit but not its ledgers — demoting its mount to read-only\n", ino);
-			vfs_demote_mount_readonly(fs);
+			ext2_report(fs, true, "orphan %u freed its inode bitmap bit but not its ledgers — demoting its mount to read-only\n", ino);
 		}
 		else
-			ext2_alarm(fs, "orphan %u inode release deferred until replay\n", ino);
+			ext2_report(fs, false, "orphan %u inode release deferred until replay\n", ino);
 		return -1;
 	}
 
@@ -2353,10 +2355,9 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 	}
 	if (rc != 0)
 	{
-		ext2_alarm(fs, "could not unlink released orphan %u: %s (head %u, predecessor %u, next %u) — demoting mount to read-only\n",
+		ext2_report(fs, true, "could not unlink released orphan %u: %s (head %u, predecessor %u, next %u) — demoting mount to read-only\n",
 		           ino, prev ? "predecessor update failed" : "superblock head update failed",
 		           e->sb.s_last_orphan, prev, remaining.i_dtime);
-		vfs_demote_mount_readonly(fs);
 		return -1;
 	}
 
@@ -2366,7 +2367,7 @@ static int ext2_orphan_release(vfs_filesystem_t *fs, ext2_fs_t *e,
 	remaining.i_dtime = (uint32_t)kSystemCurrentTime;
 	if (ext2_write_inode_disk(fs, e, ino, &remaining) != 0)
 	{
-		ext2_alarm(fs, "could not stamp released orphan %u with its deletion time — run e2fsck\n", ino);
+		ext2_report(fs, false, "could not stamp released orphan %u with its deletion time — run e2fsck\n", ino);
 		return -1;
 	}
 	*node = remaining;
@@ -2381,7 +2382,7 @@ void ext2_orphan_reap_if_pending(vfs_filesystem_t *fs, ext2_fs_t *e, uint32_t in
 	ext2_inode_t node;
 	if (ext2_read_inode(fs, e, ino, &node) != 0)
 	{
-		ext2_alarm(fs, "could not check inode %u at last close (orphan head %u)\n",
+		ext2_report(fs, false, "could not check inode %u at last close (orphan head %u)\n",
 		           ino, e->sb.s_last_orphan);
 		return;
 	}
@@ -2405,7 +2406,7 @@ void ext2_orphan_replay(vfs_filesystem_t *fs, ext2_fs_t *e)
 	{
 		// We can see the debt and cannot pay it. Say so — an unannounced
 		// leak on a read-only mount is still a leak.
-		ext2_alarm(fs, "orphaned inode(s) from a previous mount, but this mount is READ-ONLY — run e2fsck\n");
+		ext2_report(fs, false, "orphaned inode(s) from a previous mount, but this mount is READ-ONLY — run e2fsck\n");
 		return;
 	}
 
@@ -2419,7 +2420,7 @@ void ext2_orphan_replay(vfs_filesystem_t *fs, ext2_fs_t *e)
 		ext2_inode_t node;
 		if (ext2_read_inode(fs, e, ino, &node) != 0)
 		{
-			ext2_alarm(fs, "could not read orphan head %u during replay\n", ino);
+			ext2_report(fs, false, "could not read orphan head %u during replay\n", ino);
 			break;
 		}
 
@@ -2432,9 +2433,8 @@ void ext2_orphan_replay(vfs_filesystem_t *fs, ext2_fs_t *e)
 	// Keep it out of the allocator if replay cannot finish.
 	if (e->sb.s_last_orphan != 0 && !fs->read_only)
 	{
-		ext2_alarm(fs, "incomplete orphan replay (head %u, reaped %u) — demoting mount to read-only\n",
+		ext2_report(fs, true, "incomplete orphan replay (head %u, reaped %u) — demoting mount to read-only\n",
 		           e->sb.s_last_orphan, reaped);
-		vfs_demote_mount_readonly(fs);
 	}
 	spinlock_release_irqrestore(&e->write_lock, lock_flags);
 
@@ -2443,7 +2443,7 @@ void ext2_orphan_replay(vfs_filesystem_t *fs, ext2_fs_t *e)
 		if (kTestingExpectedNoise)
 			printd(DEBUG_TESTS, "ext2: reaped %u orphaned inode(s) in replay drill\n", reaped);
 		else
-			ext2_alarm(fs, "reaped %u orphaned inode(s) left by the previous mount\n", reaped);
+			ext2_report(fs, false, "reaped %u orphaned inode(s) left by the previous mount\n", reaped);
 	}
 }
 
@@ -2545,7 +2545,7 @@ static int ext2_rm(const char *filename, vfs_filesystem_t *vfs_fs)
 			// goes, and a mount after a crash reaps it instead.
 			if (ext2_orphan_add(vfs_fs, e, child_ino, &child) != 0)
 			{
-				ext2_alarm(vfs_fs, "removed '%s' but could not publish orphan %u — run e2fsck\n",
+				ext2_report(vfs_fs, false, "removed '%s' but could not publish orphan %u — run e2fsck\n",
 				           name, child_ino);
 				goto refuse;
 			}
@@ -2686,9 +2686,8 @@ static int ext2_mkdir(char *path, vfs_filesystem_t *vfs_fs)
 		// The child and its name are durable, so freeing either allocation
 		// would turn a stale link count into a dangling dirent. Stop further
 		// mutation and leave e2fsck the intact directory to reconcile.
-		ext2_alarm(vfs_fs, "directory '%s' was created but parent inode %u link count could not be written — demoting mount to read-only\n",
+		ext2_report(vfs_fs, true, "directory '%s' was created but parent inode %u link count could not be written — demoting mount to read-only\n",
 		           path, parent_ino);
-		vfs_demote_mount_readonly(vfs_fs);
 		spinlock_release_irqrestore(&e->write_lock, lock_flags);
 		return -1;
 	}
@@ -2951,13 +2950,12 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 				// Both names and the source's two links are durable now; an
 				// unwind would under-count them. The new parent's missing
 				// backlink count is structural, so stop with both names intact.
-				ext2_alarm(vfs_fs, "rename '%s' -> '%s' published the new name but parent inode %u link count could not be written — demoting mount to read-only\n",
+				ext2_report(vfs_fs, true, "rename '%s' -> '%s' published the new name but parent inode %u link count could not be written — demoting mount to read-only\n",
 				           oldpath, newpath, new_parent_ino);
-				vfs_demote_mount_readonly(vfs_fs);
 				spinlock_release_irqrestore(&e->write_lock, lock_flags);
 				return -1;
 			}
-			ext2_alarm(vfs_fs, "rename '%s' -> '%s' published the new name, but parent inode %u mtime could not be written\n",
+			ext2_report(vfs_fs, false, "rename '%s' -> '%s' published the new name, but parent inode %u mtime could not be written\n",
 			           oldpath, newpath, new_parent_ino);
 		}
 	}
@@ -3020,7 +3018,7 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 			// where they are, and the storage comes back at last close (or at
 			// the next mount, if the machine dies first).
 			if (ext2_orphan_add(vfs_fs, e, dst_ino, &dst) != 0)
-				ext2_alarm(vfs_fs, "rename '%s' -> '%s': displaced inode %u could NOT be orphaned — it will need e2fsck\n",
+				ext2_report(vfs_fs, false, "rename '%s' -> '%s': displaced inode %u could NOT be orphaned — it will need e2fsck\n",
 				       oldpath, newpath, dst_ino);
 		}
 		else
@@ -3033,7 +3031,7 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 				// block-layer panic and loses the recovery path this map provides.
 				int orphan_rc = ext2_orphan_add(vfs_fs, e, dst_ino, &dst);
 				if (orphan_rc != 0)
-					ext2_alarm(vfs_fs, "rename '%s' -> '%s': displaced inode %u could not be released or orphaned — run e2fsck\n",
+					ext2_report(vfs_fs, false, "rename '%s' -> '%s': displaced inode %u could not be released or orphaned — run e2fsck\n",
 					       oldpath, newpath, dst_ino);
 
 				// Every reusable result, not just the indirect-parent one: a
@@ -3041,9 +3039,8 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 				// record still names sitting in the allocator's free pool.
 				if (ext2_free_left_storage_reusable(release_rc))
 				{
-					ext2_alarm(vfs_fs, "inode %u retry map %s after a partial release — forcing mount read-only\n",
+					ext2_report(vfs_fs, true, "inode %u retry map %s after a partial release — forcing mount read-only\n",
 					       dst_ino, orphan_rc == 0 ? "persisted" : "could not be persisted");
-					vfs_demote_mount_readonly(vfs_fs);
 				}
 			}
 		}

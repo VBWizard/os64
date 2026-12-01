@@ -324,6 +324,7 @@ static void unlink_window(window_t *w)
 // it the desktop is that nothing can get beneath it), and four with full
 // screen.
 //
+//   4  ATTENTION — compact alert indicator, independent of keyboard focus
 //   3  FRONT    — the full-screen window whose own focus chain holds focus,
 //                 and the popups it owns (s_front); nothing else ranks here
 //   2  PINNED   — always on top; focused, moved and typed at, never buried
@@ -351,6 +352,7 @@ static uint64_t s_front_since_tick;   // when s_front last changed, for /sys/gui
 // when the window leaves full screen.
 static int band_of(const window_t *w)
 {
+	if (w->attention) return 4;
 	if (w->front) return 3;
 	if ((w->flags & GUI_WINDOW_PINNED) && !(w->flags & GUI_WINDOW_FULL_SCREEN)) return 2;
 	if (w->flags & GUI_WINDOW_DESKTOP) return 0;
@@ -673,6 +675,28 @@ void wm_set_title(window_t *w, const char *title, bool utf8)
 	printd(DEBUG_GUI, "wm: window %u retitled '%s'\n", w->id, w->title);
 }
 
+void wm_corner_return_focus(window_t *w)
+{
+	if (!s_focused || s_focused->owner != w->owner) return;
+	window_t *recent = NULL;
+	for (window_t *p = s_top; p; p = p->below) {
+		if (p->owner == w->owner || p->retiring || wm_is_hidden(p) || (p->flags & GUI_WINDOW_POPUP))
+			continue;
+		if (!recent || p->focusSerial > recent->focusSerial) recent = p;
+	}
+	if (recent) wm_raise(recent);
+}
+
+void wm_corner_policy(window_t *w, bool skip, bool attention)
+{
+	w->skip_switcher = skip;
+	if (w->attention == attention) return;
+	unlink_window(w);
+	w->attention = attention;
+	link_on_top(w);
+	gui_damage_add_locked(w->frame);
+}
+
 void wm_set_pinned(window_t *w, bool pinned)
 {
 	if (desktop_declines(w, "pin"))
@@ -894,6 +918,7 @@ bool wm_full_screen_blank_end(window_t *w, rect_t local)
 
 void wm_move(window_t *w, int32_t x, int32_t y)
 {
+	if (w->attention) wm_corner_policy(w, w->skip_switcher, false);
 	if (full_screen_declines(w, "move"))
 		return;
 	gui_cancel_decoration(w);
@@ -1016,6 +1041,7 @@ bool wm_set_min_size(window_t *w, uint32_t width, uint32_t height)
 
 bool wm_resize(window_t *w, rect_t frame)
 {
+	if (w->attention) wm_corner_policy(w, w->skip_switcher, false);
 	// The SAME clamp the rubber band previewed with — one function, so what
 	// the user let go of is what they get. (When these were two copies of the
 	// arithmetic they would have agreed right up until the first time one of
@@ -1141,7 +1167,7 @@ size_t wm_recency_ids(uint32_t *ids, size_t max)
 	for (window_t *w = s_top; w; w = w->below) {
 		// Alt+Tab selects ordinary applications; their transient popups and
 		// the desktop are not independent switcher destinations.
-		if (w->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_POPUP))
+		if (w->skip_switcher || (w->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_POPUP)))
 			continue;
 		size_t i = n;
 		while (i > 0 && serials[i - 1] < w->focusSerial) {

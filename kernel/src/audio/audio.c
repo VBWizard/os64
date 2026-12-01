@@ -509,7 +509,7 @@ bool audio_sink_sound(const audio_sink_t *sink, bool *paused)
 {
 	uint64_t flags = spinlock_acquire_irqsave(&s_lock);
 	bool sound = audio_stream_has_sound(&s_stream, sink);
-	*paused = s_stream.paused;
+	*paused = s_stream.paused && !s_stream.chime_remaining;
 	spinlock_release_irqrestore(&s_lock, flags);
 	return sound;
 }
@@ -595,7 +595,9 @@ bool audio_control(const char *text, size_t length)
 
 	bool done = false;
 	uint64_t flags = spinlock_acquire_irqsave(&s_lock);
-	if (strcmp(verb, "pause") == 0)
+	if (strcmp(verb, "chime") == 0)
+		done = audio_stream_chime(&s_stream);
+	else if (strcmp(verb, "pause") == 0)
 		done = audio_stream_pause(&s_stream);
 	else if (strcmp(verb, "resume") == 0)
 		done = audio_stream_resume(&s_stream);
@@ -636,16 +638,20 @@ bool audio_volume_write(const char *text, size_t length)
 	char word[8], extra[4];
 	size_t at = 0;
 	size_t n = next_word(text, length, &at, word, sizeof(word));
-	if (n == 0 || n > 3 || next_word(text, length, &at, extra, sizeof(extra)) != 0)
+	if (n == 0 || n >= sizeof(word) || next_word(text, length, &at, extra, sizeof(extra)) != 0)
 		return false;
+	bool mute = strcmp(word, "mute") == 0;
+	bool restore = strcmp(word, "unmute") == 0;
+	if (!mute && !restore && n > 3) return false;
 	uint32_t volume = 0;
-	for (size_t i = 0; i < n; i++)
+	for (size_t i = 0; !mute && !restore && i < n; i++)
 	{
 		if (word[i] < '0' || word[i] > '9')
 			return false;
 		volume = volume * 10 + (uint32_t)(word[i] - '0');
 	}
 	uint64_t flags = spinlock_acquire_irqsave(&s_lock);
+	if (restore) volume = s_stream.last_audible_volume;
 	bool done = audio_stream_set_volume(&s_stream, volume);
 	// A sink that owns the volume carries the number out at its end, which
 	// its next pass reads; the nudge only brings that pass sooner.

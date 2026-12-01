@@ -16,7 +16,7 @@ HEADER
 cat > "$scratch/kernel.h" <<'HEADER'
 #include <stdint.h>
 #include <stdio.h>
-extern volatile uint64_t kSystemCurrentTime;
+extern volatile uint64_t kSystemCurrentTime, kTicksSinceStart;
 HEADER
 truncate -s 8M "$scratch/disk"
 mke2fs -q -t ext2 -F "$scratch/disk"
@@ -24,7 +24,7 @@ cc -std=c11 -g -O1 -Wall -Wextra -Werror -fno-builtin -fsanitize=address,undefin
     -I "$scratch" -I kernel/src/driver/filesystem/ext2 \
     -I kernel/include -I kernel/include/memory -I kernel/include/strings \
     -I kernel/include/driver/filesystem/vfs -I kernel/include/driver/filesystem/ext2 \
-    -I abi/include tools/test_ext2_close_host.c kernel/src/driver/filesystem/ext2/{ext2,ext2_write}.c \
+    -I abi/include tools/test_ext2_close_host.c kernel/src/storage_alerts.c kernel/src/driver/filesystem/ext2/{ext2,ext2_write}.c \
     -o "$scratch/test"
 "$scratch/test" "$scratch/disk"
 e2fsck -fn "$scratch/disk"

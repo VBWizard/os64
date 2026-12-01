@@ -64,6 +64,9 @@
 // Ordinary unowned windows only; applied before the initial surface is read.
 // Preserves START_UNFOCUSED's creation-time focus behavior.
 #define OS64_GUI_CREATE_MAXIMIZED (1ull << 35)
+// One primary window per executable name. A repeat launch requests activation
+// of the existing primary and returns OS64_GUI_ERR_BUSY.
+#define OS64_GUI_CREATE_PRIMARY (1ull << 36)
 // An owned popup is born and focused atomically only while this same-task
 // parent remains focused. Zero retains unowned creation behavior. Owner bits
 // are create-only; readback flags do not contain them. START_UNFOCUSED with
@@ -346,6 +349,8 @@ typedef struct os64_gui_surface
 // way, repaint the whole content and publish it: until the window publishes
 // it shows black (os64_gui_window_set_full_screen).
 #define OS64_GUI_EVENT_WINDOW_FULL_SCREEN 20
+// A second primary launch requested activation. Coalesced per window.
+#define OS64_GUI_EVENT_ACTIVATE 21
 #define OS64_GUI_PLACEMENT_X      (1u << 0)
 #define OS64_GUI_PLACEMENT_Y      (1u << 1)
 #define OS64_GUI_PLACEMENT_WIDTH  (1u << 2)
@@ -584,6 +589,19 @@ static inline int64_t os64_gui_window_focus(int64_t handle)
 // windows are refused. Returns 0, or a negative OS64_GUI_ERR_* without change.
 static inline int64_t os64_gui_window_set_pinned(int64_t handle,bool pinned)
 { return (int64_t)os64_syscall2(SYSCALL_GUI_WINDOW_SET_PINNED,(uint64_t)handle,pinned?1:0); }
+
+// Apply the switcher policy and right-edge placement of an ordinary applet.
+// Returns 1 when another app holds the fullscreen front, 0 otherwise.
+// ATTENTION admits a compact primary over that front during a pending alert.
+// RETURN_FOCUS alone hands focus back on explicit dismissal.
+#define OS64_GUI_CORNER_SKIP_SWITCHER 1u
+#define OS64_GUI_CORNER_ATTENTION 2u
+#define OS64_GUI_CORNER_RETURN_FOCUS 4u
+// Anchor an owned window and apply its switcher and attention preferences.
+// Returns 1 with another application in focused fullscreen, 0 otherwise.
+// RETURN_FOCUS alone restores the most recent other application.
+static inline int64_t os64_gui_corner_place(int64_t h, unsigned options, unsigned right, unsigned top)
+{ return (int64_t)os64_syscall4(SYSCALL_GUI_CORNER_PLACE, h, options, right, top); }
 
 // Put an owned ordinary window over the whole screen, or bring it back.
 //   - Entering is refused for a desktop or popup window (BAD_ARGS); when

@@ -612,6 +612,38 @@ static void test_pause_freezes_and_refuses(void)
 	CHECK_EQ(audio_stream_state(&T), OS64_AUDIO_WAITING);
 }
 
+static void test_chime(void)
+{
+    uint32_t gen = t_open();
+    int16_t out[16];
+    t_write_ramp(gen, 500, 8);
+    CHECK(audio_stream_chime(&T));
+    CHECK(!audio_stream_chime(&T));
+    audio_pulled_t mixed = audio_stream_pull(&T, NULL, out, 6, 19);
+    CHECK_EQ(mixed.frames, 6);
+    CHECK_EQ(out[0], 500);
+    CHECK(out[10] != 505);
+    CHECK_EQ(out[10] - 505, out[11] - (int16_t)~505);
+    CHECK(audio_stream_pause(&T));
+    CHECK(audio_stream_has_work(&T));
+    CHECK_EQ(audio_stream_pull(&T, NULL, out, 8, 20).frames, 8);
+    CHECK(out[8] != 0);
+    os64_audio_position_t position;
+    audio_stream_position(&T, &position);
+    CHECK_EQ(position.taken, 6);
+    CHECK_EQ(position.micros, 19);
+    CHECK_EQ(T.generation, gen);
+    CHECK(audio_stream_set_volume(&T, 37));
+    CHECK(audio_stream_set_volume(&T, 0));
+    CHECK_EQ(T.last_audible_volume, 37);
+    CHECK(!audio_stream_chime(&T));
+    CHECK(!audio_stream_has_work(&T));
+    CHECK(audio_stream_set_volume(&T, T.last_audible_volume));
+    CHECK(!audio_stream_has_work(&T));
+    CHECK(audio_stream_resume(&T));
+    CHECK_EQ(audio_stream_pull(&T, NULL, out, 2, 21).frames, 2);
+}
+
 static void test_gain(void)
 {
 	static const int16_t samples[] = { 32767, -32768, 1, -1, 12345, -12345, 0, 3, -3 };
@@ -945,6 +977,7 @@ int main(int argc, char **argv)
 	test_open_while_draining();
 	test_underruns_are_counted_once_a_spell();
 	test_pause_freezes_and_refuses();
+	test_chime();
 	test_gain();
 	test_volume_owned();
 	test_heard_is_taken_less_the_delay();

@@ -8,6 +8,10 @@ Lookout puts the time, network links, output volume and serious system errors in
 
 *Enlarged concept study. Both views show the same desktop corner. The volume and network readings are illustrative.*
 
+The native guest panel below shows a retained ext2 error. The event occurred during mount, before Lookout started. Acknowledgement quiets the lantern while the separate read-only line follows the current mount state.
+
+![Lookout in Os64 showing an unacknowledged storage event, the affected mount, volume controls and the Ethernet link.](lookout/guest-storage-alert.png)
+
 ## Appearance
 
 Use the two studies as visual references for the tower silhouette, line icons, thin inset separators, full-height slots, steady clock digits and right-aligned panel. Use the current Appearance Workshop theme for their rendering. The compact strip, open panel and Arrange preview share the same drawing and measurement code. Theme padding, control radius and the Interface font size determine how much room the composition needs.
@@ -60,6 +64,8 @@ Lookout owns its layout editor. Its sole entry point is **Arrange Lookout…** i
 ![Arrange Lookout with Audio newly added after Wi-Fi. A blue outline marks its full-height slot. Two thin separators group the tower, the status icons and the clock.](lookout/arrange-study.png)
 
 *Audio is selected in the unsaved preview. Move it, add a divider beside it, or save the arrangement.*
+
+![The native Arrange Lookout window has a module list, a quiet preview and separate pin, switcher and sound preferences.](lookout/guest-arrange.png)
 
 The compact strip has one row. Each component occupies the full inner height, with a width measured for its content. Center each glyph or label vertically and use the whole slot for selection and pointer input. A larger Interface font grows the row as a unit. Multiple rows are a future design question.
 

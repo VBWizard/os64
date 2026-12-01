@@ -57,6 +57,8 @@ typedef struct audio_stream
 	// carries it out at its end (headphones that set their own level) and
 	// the pull applies no gain; otherwise the gain is (volume/100)^2.
 	uint32_t volume;
+	uint32_t last_audible_volume;
+	uint32_t chime_remaining;
 	bool     volume_owned;
 	int32_t  gain_q15;
 
@@ -93,9 +95,9 @@ long audio_stream_write(audio_stream_t *s, const uint8_t *bytes, size_t length, 
 // What a pull tells its sink.
 typedef struct audio_pulled
 {
-	uint32_t frames;       // how many of `out` are the ring's; the rest is silence
-	uint32_t generation;   // the generation those frames belong to
-	bool     paused;       // the stream is paused: `out` is untouched
+	uint32_t frames;       // frames supplied by media or a notification, before trailing silence
+	uint32_t generation;   // media generation at the start of the pull
+	bool     paused;       // paused with no notification: `out` is untouched
 	bool     yours;        // false: another sink is the sink. `out` is untouched
 } audio_pulled_t;
 
@@ -108,6 +110,9 @@ audio_pulled_t audio_stream_pull(audio_stream_t *s, const void *sink, int16_t *o
 bool audio_stream_pause(audio_stream_t *s);
 bool audio_stream_resume(audio_stream_t *s);
 void audio_stream_flush(audio_stream_t *s);
+// Request one notification mixed at the current volume.
+bool audio_stream_chime(audio_stream_t *s);
+
 // /dev/volume's write: the number, 0..100 (more is refused). The gain
 // follows it unless the sink owns the volume, when it stays at unity.
 bool audio_stream_set_volume(audio_stream_t *s, uint32_t volume);
