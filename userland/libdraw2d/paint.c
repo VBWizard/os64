@@ -222,58 +222,100 @@ static draw2d_pixel_t straight_pixel(uint32_t argb)
                             ((argb & 255) * alpha + 127) / 255};
 }
 
-/* Axis-aligned draws share source rows across a scanline. Solid and
- * transparent regions can bypass interpolation, while mixed texels keep
- * the horizontal-then-vertical rounding of sample(). */
+/* The source rows are immutable. On a flat horizontal span, the vertical
+ * interpolation gives the same color at every destination x in the span. */
+static bool flat_rows(const uint32_t *top, const uint32_t *bottom, uint32_t lo, uint32_t hi)
+{
+    uint32_t upper = top[lo], lower = bottom[lo];
+    for (uint32_t i = lo; i < hi; ++i)
+        if (top[i + 1] != upper || bottom[i + 1] != lower)
+            return false;
+    return true;
+}
+
+/* Mixed spans retain the horizontal-then-vertical rounding of sample(). */
+static void paint_image_span(uint32_t *row, const uint8_t *mask, uint32_t first, uint32_t end,
+                             const uint32_t *top, const uint32_t *bottom, const SampleAxis *columns,
+                             double fraction_y)
+{
+    for (uint32_t i = first; i < end; ++i) {
+        if (!mask[i]) continue;
+        SampleAxis sx = columns[i];
+        uint32_t tl = top[sx.first], tr = top[sx.second];
+        uint32_t bl = bottom[sx.first], br = bottom[sx.second];
+        if (((tl | tr | bl | br) >> 24) == 0)
+            continue;
+        draw2d_pixel_t color;
+        if (tl == tr && tl == bl && tl == br) {
+            if (mask[i] == 255 && (tl >> 24) == 255) {
+                row[i] = tl;
+                continue;
+            }
+            color = straight_pixel(tl);
+        } else if (tl == tr && bl == br) {
+            color = interpolate(straight_pixel(tl), straight_pixel(bl), fraction_y);
+        } else if (tl == bl && tr == br) {
+            color = interpolate(straight_pixel(tl), straight_pixel(tr), sx.fraction);
+        } else {
+            draw2d_pixel_t upper = interpolate(straight_pixel(tl), straight_pixel(tr), sx.fraction);
+            draw2d_pixel_t lower = interpolate(straight_pixel(bl), straight_pixel(br), sx.fraction);
+            color = interpolate(upper, lower, fraction_y);
+        }
+        if (mask[i] != 255)
+            color = draw2d_scale(color, (uint16_t)mask[i] * 257);
+        if (color.a != 65535)
+            color = draw2d_over(color, draw2d_unpack(row[i]));
+        row[i] = draw2d_pack(color);
+    }
+}
+
 static void paint_scaled_over(const draw2d_surface_t *dest, const uint8_t *coverage,
                               const draw2d_image_t *image, uint32_t origin_x, uint32_t origin_y,
                               draw2d_damage_t *damage)
 {
+    enum { SPAN = 32 };
     const draw2d_surface_t *src = &image->surface;
     const os64_geometry_map_t *map = &image->device_to_source;
     draw2d_damage_t touched = {dest->width, dest->height, 0, 0};
-    for (uint32_t y = 0; y < dest->height; ++y) {
-        SampleAxis sy = sample_axis(map->d * ((double)origin_y + y + .5) + map->ty, src->height);
-        const uint8_t *base = src->pixels;
-        const uint32_t *top = (const uint32_t *)(base + (size_t)sy.first * src->stride);
-        const uint32_t *bottom = (const uint32_t *)(base + (size_t)sy.second * src->stride);
-        uint32_t *row = (uint32_t *)((uint8_t *)dest->pixels + (size_t)y * dest->stride);
-        const uint8_t *mask = coverage + (size_t)y * dest->width;
-        uint32_t first = dest->width, end = 0;
-        for (uint32_t x = 0; x < dest->width; ++x) {
-            if (!mask[x])
-                continue;
-            if (x < first) first = x;
-            end = x + 1;
-            SampleAxis sx = sample_axis(map->a * ((double)origin_x + x + .5) + map->tx, src->width);
-            uint32_t tl = top[sx.first], tr = top[sx.second];
-            uint32_t bl = bottom[sx.first], br = bottom[sx.second];
-            if (((tl | tr | bl | br) >> 24) == 0)
-                continue;
-            draw2d_pixel_t color;
-            if (tl == tr && tl == bl && tl == br) {
-                if (mask[x] == 255 && (tl >> 24) == 255) {
-                    row[x] = tl;
-                    continue;
-                }
-                color = straight_pixel(tl);
-            } else {
-                draw2d_pixel_t upper = interpolate(straight_pixel(tl), straight_pixel(tr), sx.fraction);
-                draw2d_pixel_t lower = interpolate(straight_pixel(bl), straight_pixel(br), sx.fraction);
-                color = interpolate(upper, lower, sy.fraction);
-            }
-            if (mask[x] != 255)
-                color = draw2d_scale(color, (uint16_t)mask[x] * 257);
-            if (color.a != 65535)
-                color = draw2d_over(color, draw2d_unpack(row[x]));
-            row[x] = draw2d_pack(color);
-        }
-        if (end) {
-            if (first < touched.x0) touched.x0 = first;
-            if (end > touched.x1) touched.x1 = end;
+    for (uint32_t x = 0; x < dest->width;) {
+        uint32_t count = dest->width - x < SPAN ? dest->width - x : SPAN;
+        SampleAxis columns[SPAN];
+        for (uint32_t i = 0; i < count; ++i)
+            columns[i] = sample_axis(map->a * ((double)origin_x + x + i + .5) + map->tx, src->width);
+        /* The axis map is monotone even for a reflection. Limit the probe
+         * by destination work when a reduction jumps across a large sheet. */
+        uint32_t lo = columns[map->a < 0 ? count - 1 : 0].first;
+        uint32_t hi = columns[map->a < 0 ? 0 : count - 1].second;
+        for (uint32_t y = 0; y < dest->height; ++y) {
+            const uint8_t *mask = coverage + (size_t)y * dest->width + x;
+            uint32_t first = 0, end = count;
+            while (first < end && !mask[first]) ++first;
+            if (first == end) continue;
+            while (!mask[end - 1]) --end;
+            if (x + first < touched.x0) touched.x0 = x + first;
+            if (x + end > touched.x1) touched.x1 = x + end;
             if (y < touched.y0) touched.y0 = y;
-            touched.y1 = y + 1;
+            if (y + 1 > touched.y1) touched.y1 = y + 1;
+
+            SampleAxis sy = sample_axis(map->d * ((double)origin_y + y + .5) + map->ty, src->height);
+            const uint8_t *base = src->pixels;
+            const uint32_t *top = (const uint32_t *)(base + (size_t)sy.first * src->stride);
+            const uint32_t *bottom = (const uint32_t *)(base + (size_t)sy.second * src->stride);
+            uint32_t *row = (uint32_t *)((uint8_t *)dest->pixels + (size_t)y * dest->stride) + x;
+            if (count >= 8 && hi - lo <= 2 * count && flat_rows(top, bottom, lo, hi)) {
+                uint32_t upper = top[lo], lower = bottom[lo];
+                if (((upper | lower) >> 24) == 0)
+                    continue;
+                if (((upper & lower) >> 24) == 255) {
+                    uint32_t packed = upper == lower ? upper :
+                        draw2d_pack(interpolate(draw2d_unpack(upper), draw2d_unpack(lower), sy.fraction));
+                    while (first < end && mask[first] == 255)
+                        row[first++] = packed;
+                }
+            }
+            paint_image_span(row, mask, first, end, top, bottom, columns, sy.fraction);
         }
+        x += count;
     }
     if (damage && touched.x1)
         *damage = touched;

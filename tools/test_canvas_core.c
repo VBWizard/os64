@@ -335,36 +335,48 @@ static void sparse_paint(void)
  * Compare both pixels and damage, including untouched destination padding. */
 static void scaled_image_oracle(void)
 {
-    enum { W = 29, H = 15, STRIDE = W + 3 };
-    uint32_t sheet[9][14], fast[H][STRIDE], reference[H][STRIDE];
+    enum { W = 101, H = 15, STRIDE = W + 3, SHEET_W = 90 };
+    uint32_t sheet[9][SHEET_W + 2], fast[H][STRIDE], reference[H][STRIDE];
     uint8_t coverage[H * W], clip[H * W];
     memset(clip, 255, sizeof(clip));
     uint32_t seed = 311;
     for (unsigned y = 0; y < 9; y++) {
-        for (unsigned x = 0; x < 14; x++) {
+        for (unsigned x = 0; x < SHEET_W + 2; x++) {
             seed = seed * 1664525u + 1013904223u;
-            sheet[y][x] = x < 2 ? 0xff197bc4u : x < 4 ? 0x8735451fu :
-                          x < 7 ? seed & 0xffffffu : seed;
+            uint32_t pixel = seed;
+            if (x < 2) pixel = 0xff197bc4u;
+            else if (x < 4) pixel = 0x8735451fu;
+            else if (x < 7) pixel &= 0xffffffu;
+            else if (x >= 32 && x < 64) pixel = 0xff123400u + y * 529u;
+            else if (x >= 64 && x != 79) pixel = 0x00342312u;
+            sheet[y][x] = pixel;
         }
     }
     static const struct { os64_geometry_map_t map; uint32_t ox, oy; } cases[] = {
         {{1,0,0,1,0,0},0,0}, {{.375,0,0,.6,-1.125,-.125},3,2},
         {{-.5,0,0,-.875,15.25,14.75},2,4}, {{3.75,0,0,.25,-12,2},0,0},
+        {{1,0,0,.5,0,.25},0,0}, {{-1,0,0,.5,96,.25},0,0},
         {{0,0,0,0,7.875,3.125},9,8}, {{1,0,0,1,1e150,-1e150},0,0},
         {{1,0,0,1,-4294967289.25,-4294967293.75},UINT32_MAX,UINT32_MAX},
     };
     for (unsigned size = 0; size < 3; size++) {
-        draw2d_image_t image = {.surface={sheet,size == 1 ? 1 : 12,size == 2 ? 1 : 9,
+        draw2d_image_t image = {.surface={sheet,size == 1 ? 1 : SHEET_W,size == 2 ? 1 : 9,
             sizeof(sheet[0]),sizeof(sheet),DRAW2D_ARGB8_STRAIGHT},.smoothing=true};
         for (size_t k = 0; k < sizeof(cases)/sizeof(cases[0]); k++) {
             image.device_to_source = cases[k].map;
-            for (unsigned mask = 0; mask < 3; mask++) {
+            for (unsigned mask = 0; mask < 4; mask++) {
                 for (unsigned y = 0; y < H; y++) {
                     for (unsigned x = 0; x < STRIDE; x++)
                         fast[y][x] = 0xc0317220u + x + y;
-                    for (unsigned x = 0; x < W; x++)
-                        coverage[y*W+x] = mask == 0 ? 0 : mask == 1 ? 255 :
-                            (x > 1 && y > 0 && x < W-1 && y < H-2) ? (uint8_t)(x*47+y*19) : 0;
+                    for (unsigned x = 0; x < W; x++) {
+                        uint8_t value = 0;
+                        if (mask == 1) value = 255;
+                        if (mask == 2 && x > 1 && y > 0 && x < W-1 && y < H-2)
+                            value = (uint8_t)(x*47+y*19);
+                        if (mask == 3 && x % 17 != 0)
+                            value = x % 23 == 0 ? 128 : 255;
+                        coverage[y*W+x] = value;
+                    }
                 }
                 memcpy(reference, fast, sizeof(fast));
                 draw2d_surface_t dest = {fast,W,H,sizeof(fast[0]),sizeof(fast),DRAW2D_ARGB8_PREMULTIPLIED};
