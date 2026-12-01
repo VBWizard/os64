@@ -510,8 +510,21 @@ static void dom_mse_buffer_cases(void)
         const os64_html_node_t *node = media_by_id(f.document->document, "fedv");
         os64_dom_media_view_t view;
         check(node != NULL && os64_dom_media_view(f.binding, node, &view) && view.seekable && view.arrived == 4 &&
-                  view.arrived_from == 0,
-              "mse: the controls' view is the MediaSource's buffered and seekable");
+                  view.arrived_from == 0 && view.bar_from == 0 && view.bar_to == 4,
+              "mse: the controls' view is the MediaSource's buffered and seekable, the bar over the duration");
+        /* A stream without end: the bar spans the seekable range (the live
+         * range with what is buffered), as Chromium's timeline does; with
+         * the live range cleared, what is buffered from 0. */
+        mse_script(&f, "ms.duration=Infinity;ms.setLiveSeekableRange(1,30);", "mse: a live source");
+        media_turn(&f, "mse: the live turn");
+        check(node != NULL && os64_dom_media_view(f.binding, node, &view) && isinf(view.duration) && view.seekable &&
+                  view.bar_from == 0 && view.bar_to == 30,
+              "mse: a live source's bar spans its seekable range, and it may be sought");
+        mse_script(&f, "ms.clearLiveSeekableRange();", "mse: the live range cleared");
+        check(os64_dom_media_view(f.binding, node, &view) && view.seekable && view.bar_from == 0 && view.bar_to == 4,
+              "mse: with no live range, the bar spans what is buffered from 0");
+        mse_script(&f, "ms.duration=4;heard();", "mse: the duration back");
+        media_turn(&f, "mse: the duration back's turn");
     }
     /* remove(): its argument checks, then the removal as a task. */
     mse_script(&f, "heard();throws('TypeError',()=>sb.remove(NaN,1));throws('TypeError',()=>sb.remove(5,6));"

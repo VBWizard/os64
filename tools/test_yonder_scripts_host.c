@@ -3029,12 +3029,59 @@ static void player_cases(void) {
         yonder_player_release(&fp);
     }
     yonder_player_parts((os64_gui_rect_t){0, 0, 300, 54}, false, &parts);
-    check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 10) == 0 &&
-          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 10) == 10 &&
-          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 10) > 4 &&
-          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 10) < 6 &&
-          yonder_player_value_at(parts.seek, parts.seek.x, NAN) == 0,
+    check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 0, 10) == 0 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 0, 10) == 10 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 0, 10) > 4 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 0, 10) < 6 &&
+          yonder_player_value_at(parts.seek, parts.seek.x, 0, NAN) == 0,
           "player: the bar's value is held to its ends, and a length not known seeks nowhere");
+    check(yonder_player_value_at(parts.seek, parts.seek.x - 50, 100, 160) == 100 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w + 50, 100, 160) == 160 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 100, 160) > 127 &&
+          yonder_player_value_at(parts.seek, parts.seek.x + parts.seek.w / 2, 100, 160) < 133,
+          "player: a live window's bar spans the window, its ends held");
+    {
+        /* A stream without end (a live MediaSource): the bar over the
+         * seekable window, as Chromium's timeline; a press and the arrows
+         * seek inside it, and the time shows the position alone. */
+        yonder_player_t lp;
+        yonder_player(&lp, player_asks_note, player_pass_note, NULL);
+        lp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+        lp.view.duration = INFINITY;
+        lp.view.bar_from = 100;
+        lp.view.bar_to = 160;
+        lp.view.seekable = true;
+        lp.view.position = 130;
+        yonder_player_layout(&lp, &parts);
+        os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        down.mouse.button = OS64_GUI_MOUSE_LEFT;
+        down.mouse.x = parts.seek.x + parts.seek.w - 1; down.mouse.y = parts.seek.y + parts.seek.h / 2;
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        check(s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_SEEK && s_player_value[0] > 155 &&
+              s_player_value[0] <= 160, "player: a press at a live bar's end seeks near the window's end");
+        os64_gui_event_t up = down;
+        up.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        lp.view.position = 158;
+        s_player_asked = 0;
+        player_key_now(&lp, 0x1b, 0x4d); player_key_now(&lp, '[', 0); player_key_now(&lp, 'C', 0);
+        check(s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_SEEK && s_player_value[0] == 160,
+              "player: Right near a live window's end stops at it");
+        lp.view.position = 102;
+        s_player_asked = 0;
+        player_key_now(&lp, 0x1b, 0x4b); player_key_now(&lp, '[', 0); player_key_now(&lp, 'D', 0);
+        check(s_player_asked == 1 && s_player_value[0] == 100, "player: Left near its start stops at the start, not 0");
+        lp.view.bar_from = lp.view.bar_to = NAN;
+        lp.view.seekable = false;
+        s_player_asked = 0;
+        player_key_now(&lp, 0x1b, 0x4d); player_key_now(&lp, '[', 0); player_key_now(&lp, 'C', 0);
+        check(s_player_asked == 0, "player: a live stream with no window seeks nowhere");
+        char clock[48];
+        yonder_player_time(130, INFINITY, clock, sizeof(clock));
+        check(os64_streq(clock, "2:10"), "player: a stream without end shows its position alone");
+        yonder_player_release(&lp);
+    }
 
     // What the person asks, in order, from presses and keys alone (the
     // player's own state; no element here).
