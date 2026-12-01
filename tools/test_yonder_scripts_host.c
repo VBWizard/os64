@@ -3082,9 +3082,11 @@ static void player_cases(void) {
         /* The window sliding with the position still is a new drawing. */
         os64_dom_media_view_t was = lp.view, slid;
         was.bar_from = 100; was.bar_to = 160; was.seekable = true; was.position = 130;
+        was.arrived_from = 100; was.arrived = 160;
         (void)yonder_player_show(&g.ui, &lp, &was);
         slid = was;
         slid.bar_from = 110; slid.bar_to = 170;
+        slid.arrived_from = 110; slid.arrived = 170;    /* what has arrived rides the window: only the thumb moves */
         g.ui.any_dirty = false;
         check(yonder_player_show(&g.ui, &lp, &slid) && g.ui.any_dirty,
               "player: a live window that slides is painted again, the position unchanged");
@@ -3123,6 +3125,27 @@ static void player_cases(void) {
         }
         check(worst * track < 1, "player: the P5's live steps hold the thumb still to a pixel");
         check(lp.shown_to > lp.view.bar_to, "player: a live bar's shown end walks past the real one between steps");
+        {
+            /* Painted: play stands half way along the shown span (about 61%
+             * along the real one), so the thumb's middle is the bar's. */
+            static uint32_t px[300 * 54];
+            os64_draw_ctx_t ctx = {.surf = {.pixels = px, .width = 300, .height = 54, .pitch_px = 300}};
+            os64_ui_theme_t th;
+            os64_ui_theme_defaults(&th);
+            yonder_player_class.paint(&lp.w, &ctx, &th);
+            int32_t knob = parts.seek.h * 12 / 54 < 4 ? 4 : parts.seek.h * 12 / 54;
+            int32_t row = parts.seek.y + (parts.seek.h - knob) / 2 + 1;
+            int32_t lo_x = -1, hi_x = -1;
+            for (int32_t x = parts.seek.x; x < parts.seek.x + parts.seek.w; x++)
+                if (px[row * 300 + x] == th.focus_ring) {
+                    if (lo_x < 0)
+                        lo_x = x;
+                    hi_x = x;
+                }
+            int32_t mid = parts.seek.x + parts.seek.w / 2;
+            check(lo_x >= 0 && abs((lo_x + hi_x) / 2 - mid) <= 2,
+                  "player: a live bar's thumb is painted against the shown span, not the real one");
+        }
         os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
         down.mouse.button = OS64_GUI_MOUSE_LEFT;
         down.mouse.x = parts.seek.x + parts.seek.w - 1; down.mouse.y = parts.seek.y + parts.seek.h / 2;
@@ -3140,10 +3163,12 @@ static void player_cases(void) {
         (void)yonder_player_show(&g.ui, &lp, &lv);
         check(lp.shown_from == 0 && lp.shown_to == 30, "player: the stream's end gives the bar [0, duration] at once");
         lv.duration = INFINITY;
-        lv.bar_from = 22;
-        lv.bar_to = 30;
+        lv.bar_from = 22.5;
+        lv.bar_to = 30.5;
+        lv.position = 27;
         (void)yonder_player_show(&g.ui, &lp, &lv);
-        check(lp.shown_from == 22 && lp.shown_to == 30, "player: a live bar after a finite one starts from the real span");
+        check(lp.shown_from == 22.5 && lp.shown_to == 30.5,
+              "player: a live bar after a finite one starts from the real span, not where the old walk stood");
         yonder_player_release(&lp);
     }
 
