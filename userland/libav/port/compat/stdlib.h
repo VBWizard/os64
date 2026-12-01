@@ -20,10 +20,13 @@ _Noreturn void avport_abort(void);
 /* av_malloc's door (config_overrides answers HAVE_POSIX_MEMALIGN 1): FFmpeg
  * aligns its buffers to ALIGN for its SIMD and later frees and reallocs them
  * through plain free and realloc, which libos64's aligned block allows: it
- * is an ordinary block. Inline, so the name never leaves the library. */
-static inline int posix_memalign(void **out, size_t alignment, size_t size)
+ * is an ordinary block. Inline, so the name never leaves the library, and
+ * ALWAYS inline, so its return address is av_malloc's: a region the heap
+ * takes for the buffer is booked to av_malloc's caller (os64/mem.h, the
+ * `_from` doors), the FFmpeg site that asked, not to av_malloc itself. */
+static inline __attribute__((always_inline)) int posix_memalign(void **out, size_t alignment, size_t size)
 {
-    void *p = os64_malloc_aligned(size, alignment < 16 ? 16 : alignment);
+    void *p = os64_malloc_aligned_from(size, alignment < 16 ? 16 : alignment, __builtin_return_address(0));
     if (p == (void *)0)
         return 12; /* ENOMEM */
     *out = p;
