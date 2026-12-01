@@ -30,9 +30,21 @@
 #define PNG_tRNS PNG_CHUNK('t', 'R', 'N', 'S')
 
 typedef struct {
+    uint8_t x, y, dx, dy;
+} png_grid_t;
+
+typedef struct {
+    png_grid_t grid;
+    uint32_t width, height;
+    size_t row_size; // Includes the filter byte.
+} png_pass_t;
+
+typedef struct {
+    png_pass_t passes[7];
+    unsigned pass_count;
     uint32_t width;
     uint32_t height;
-    size_t row_bytes;
+    size_t max_row_size;
     uint64_t filtered_size;
     uint8_t bit_depth;
     uint8_t color_type;
@@ -113,8 +125,25 @@ static uint8_t color_channels(uint8_t color_type)
     return 0;
 }
 
+// Each Adam7 pass filters and packs its own reduced image. A pass with
+// no columns or rows contributes no bytes, including filter bytes.
+static void add_pass(png_info_t *info, png_grid_t grid)
+{
+    if (info->width <= grid.x || info->height <= grid.y)
+        return;
+    png_pass_t *pass = &info->passes[info->pass_count++];
+    pass->grid = grid;
+    pass->width = 1u + (info->width - 1u - grid.x) / grid.dx;
+    pass->height = 1u + (info->height - 1u - grid.y) / grid.dy;
+    uint64_t row_bits = (uint64_t)pass->width * info->channels * info->bit_depth;
+    pass->row_size = 1u + (size_t)((row_bits + 7u) / 8u);
+    if (pass->row_size > info->max_row_size)
+        info->max_row_size = pass->row_size;
+    info->filtered_size += (uint64_t)pass->row_size * pass->height;
+}
+
 static os64_png_status_t parse_ihdr(const uint8_t *chunk, uint32_t length,
-                                    png_info_t *info, bool *unsupported)
+                                    png_info_t *info)
 {
     if (length != 13)
         return OS64_PNG_MALFORMED;
@@ -135,16 +164,19 @@ static os64_png_status_t parse_ihdr(const uint8_t *chunk, uint32_t length,
         return OS64_PNG_MALFORMED;
     if (compression != 0 || filter != 0 || interlace > 1)
         return OS64_PNG_MALFORMED;
-    if (interlace == 1)
-        *unsupported = true;
 
     info->channels = color_channels(info->color_type);
-    uint64_t row_bits = (uint64_t)info->width * info->channels *
-                        info->bit_depth;
-    info->row_bytes = (size_t)((row_bits + 7u) / 8u);
     info->filter_bpp = (uint8_t)((info->channels * info->bit_depth + 7u) / 8u);
-    info->filtered_size = (uint64_t)info->height *
-                          ((uint64_t)info->row_bytes + 1u);
+    if (interlace == 0) {
+        add_pass(info, (png_grid_t){0, 0, 1, 1});
+    } else {
+        static const png_grid_t adam7[] = {
+            {0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4},
+            {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}
+        };
+        for (unsigned i = 0; i < sizeof(adam7) / sizeof(adam7[0]); i++)
+            add_pass(info, adam7[i]);
+    }
     return OS64_PNG_OK;
 }
 
@@ -259,7 +291,7 @@ static os64_png_status_t parse_chunks(const uint8_t *data, size_t length,
             if (seen_ihdr || offset != PNG_SIGNATURE_SIZE)
                 return OS64_PNG_MALFORMED;
             seen_ihdr = true;
-            status = parse_ihdr(chunk, chunk_length, info, &unsupported);
+            status = parse_ihdr(chunk, chunk_length, info);
         } else if (type == PNG_PLTE) {
             if (seen_plte || phase != CHUNKS_BEFORE_IDAT)
                 return OS64_PNG_MALFORMED;
@@ -359,11 +391,11 @@ static uint8_t sample_to_byte(uint16_t sample, uint8_t depth)
     return (uint8_t)(((uint32_t)sample * 255u + max / 2u) / max);
 }
 
-static bool convert_row(const png_info_t *info, const uint8_t *row,
-                        uint32_t *pixels)
+static bool convert_row(const png_info_t *info, const png_pass_t *pass,
+                        const uint8_t *row, uint32_t *pixels)
 {
     uint64_t sample = 0;
-    for (uint32_t x = 0; x < info->width; x++) {
+    for (uint32_t x = 0; x < pass->width; x++) {
         uint16_t red, green, blue, alpha = 255;
         if (info->color_type == 0) {
             uint16_t gray = row_sample(row, sample++, info->bit_depth);
@@ -384,7 +416,7 @@ static bool convert_row(const png_info_t *info, const uint8_t *row,
             uint16_t index = row_sample(row, sample++, info->bit_depth);
             if (index >= info->palette_count)
                 return false;
-            pixels[x] = info->palette[index];
+            pixels[x * pass->grid.dx] = info->palette[index];
             continue;
         } else if (info->color_type == 4) {
             uint16_t gray = row_sample(row, sample++, info->bit_depth);
@@ -401,7 +433,7 @@ static bool convert_row(const png_info_t *info, const uint8_t *row,
             blue = sample_to_byte(b, info->bit_depth);
             alpha = sample_to_byte(a, info->bit_depth);
         }
-        pixels[x] = (uint32_t)alpha << 24 | (uint32_t)red << 16 |
+        pixels[x * pass->grid.dx] = (uint32_t)alpha << 24 | (uint32_t)red << 16 |
                     (uint32_t)green << 8 | blue;
     }
     return true;
@@ -429,16 +461,18 @@ static os64_png_status_t map_zlib_status(os64_zlib_status_t status)
     return OS64_PNG_MALFORMED;
 }
 
-static os64_png_status_t finish_row(const png_info_t *info, uint8_t **current,
-                                    uint8_t **previous, uint32_t row_index,
+static os64_png_status_t finish_row(const png_info_t *info, const png_pass_t *pass,
+                                    uint8_t **current, uint8_t **previous,
+                                    uint32_t row_index,
                                     uint32_t *pixels)
 {
     uint8_t *filtered = *current;
     uint8_t *prior = row_index == 0 ? NULL : *previous + 1u;
-    if (!reverse_filter(filtered + 1u, prior, info->row_bytes,
+    uint32_t y = pass->grid.y + row_index * pass->grid.dy;
+    if (!reverse_filter(filtered + 1u, prior, pass->row_size - 1u,
                         info->filter_bpp, filtered[0]) ||
-        !convert_row(info, filtered + 1u,
-                     pixels + (size_t)row_index * info->width))
+        !convert_row(info, pass, filtered + 1u,
+                     pixels + (size_t)y * info->width + pass->grid.x))
         return OS64_PNG_MALFORMED;
     uint8_t *swap = *previous;
     *previous = *current;
@@ -451,9 +485,10 @@ static os64_png_status_t decode_idat(const uint8_t *data, size_t length,
                                      uint8_t *rows,
                                      os64_zlib_t *zlib)
 {
-    size_t row_size = info->row_bytes + 1u;
+    unsigned pass_index = 0;
+    size_t row_size = info->passes[0].row_size;
     uint8_t *previous = rows;
-    uint8_t *current = rows + row_size;
+    uint8_t *current = rows + info->max_row_size;
     size_t row_have = 0;
     uint32_t row_index = 0;
     bool zlib_done = false;
@@ -471,8 +506,7 @@ static os64_png_status_t decode_idat(const uint8_t *data, size_t length,
                 if (zlib_done)
                     return OS64_PNG_MALFORMED;
 
-                size_t output_length = row_index < info->height
-                                     ? row_size - row_have : 0;
+                size_t output_length = row_size - row_have;
                 uint8_t *output = current + row_have;
                 size_t offered_output = output_length;
                 os64_zlib_status_t zst = os64_zlib_process(
@@ -480,17 +514,23 @@ static os64_png_status_t decode_idat(const uint8_t *data, size_t length,
                     false);
                 row_have += offered_output - output_length;
 
-                if (row_have == row_size) {
+                if (row_size && row_have == row_size) {
+                    const png_pass_t *pass = &info->passes[pass_index];
                     os64_png_status_t status = finish_row(
-                        info, &current, &previous, row_index, pixels);
+                        info, pass, &current, &previous, row_index, pixels);
                     if (status != OS64_PNG_OK)
                         return status;
-                    row_index++;
+                    if (++row_index == pass->height) {
+                        row_index = 0;
+                        pass_index++;
+                        row_size = pass_index < info->pass_count
+                                 ? info->passes[pass_index].row_size : 0;
+                    }
                     row_have = 0;
                 }
 
                 if (zst == OS64_ZLIB_DONE) {
-                    if (row_index != info->height || row_have != 0 ||
+                    if (pass_index != info->pass_count || row_have != 0 ||
                         os64_zlib_output_size(zlib) != info->filtered_size)
                         return OS64_PNG_MALFORMED;
                     zlib_done = true;
@@ -502,7 +542,7 @@ static os64_png_status_t decode_idat(const uint8_t *data, size_t length,
                     // the next pass offers a fresh row; with none remaining,
                     // the inflater's exact output limit distinguishes the
                     // end marker from one forbidden extra decoded byte.
-                    if (row_index < info->height && row_have != 0)
+                    if (row_have != 0)
                         return OS64_PNG_MALFORMED;
                 } else {
                     return map_zlib_status(zst);
@@ -542,8 +582,7 @@ os64_png_status_t os64_png_decode(const uint8_t *data, size_t length,
         return OS64_PNG_LIMIT;
 
     uint32_t *pixels = os64_malloc((size_t)pixel_count * sizeof(*pixels));
-    size_t row_size = info.row_bytes + 1u;
-    uint8_t *rows = os64_malloc(row_size * 2u);
+    uint8_t *rows = os64_malloc(info.max_row_size * 2u);
     os64_zlib_t *zlib = os64_zlib_create(info.filtered_size);
     if (pixels == NULL || rows == NULL || zlib == NULL) {
         os64_free(pixels);
