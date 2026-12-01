@@ -98,6 +98,7 @@ struct DMediaElement {
     uint32_t candidate;             /* which <source> is being tried */
     bool loadeddata;                /* loadeddata fired for this load */
     bool ended;                     /* it has ended playback */
+    bool short_replay;              /* at the end: a loaded short sound that can seek back */
     uint64_t played_seq;            /* when it last began to play (DMediaElements.play_seq), 0 never */
     bool error_seen;                /* the session's error has been acted on */
     bool settings_applied;
@@ -544,9 +545,7 @@ static os64_dom_media_cors_t cors_of(const DMediaElement *m)
         : OS64_DOM_MEDIA_CORS_ANONYMOUS;
 }
 
-/* A DORMANT element gave its session back (step: ended or failed, paused,
- * in no document), which is what lets a page play `new Audio(x)` a
- * thousand times without the host keeping a thousand decoders. play() or
+/* A dormant element released its session in step(). play() or
  * a seek wakes it: a new session for the resource it had, the whole of it
  * wanted. One that will not open is the element's network error. */
 static void session_wake(os64_dom_t *dom, DMediaElement *m)
@@ -841,6 +840,8 @@ static void fold_facts(os64_dom_t *dom, DMediaElement *m)
     if (f.ended && !m->ended && !m->seeking && loop_point) seek(dom, m, 0);
     if (f.ended && !m->ended && !m->seeking && !loop_point) {
         m->ended = true;
+        m->short_replay = m->node->tag == OS64_HTML_TAG_AUDIO && f.loaded && f.seekable &&
+                          m->duration > 0 && m->duration <= 2.0;
         if (isfinite(m->duration)) m->position = m->duration;
         queue(dom, m, "timeupdate", SETTLE_NONE);
         if (!m->paused) {
@@ -912,12 +913,19 @@ static void step(os64_dom_t *dom, DMediaElement *m)
     if (m->select_pending) select_resource(dom, m);
     if (m->session != NULL && (loops(m) != m->loop_seen || wants_all(m) != m->all_seen)) tell_settings(dom, m);
     fold_facts(dom, m);
-    /* Done with, for now: ended or failed, paused, and in no document. Its
-     * session goes back to the host (session_wake). Not a fed session:
-     * closing it is the MediaSource's detach, which the page sees, and
-     * nothing could open it again. */
+    /* An effect pool holds detached Audio wrappers and replays them by
+     * seeking. Keep a seekable short sound from the last eight play starts
+     * while its wrapper is held. Older and discarded effects give their
+     * decoders back. A fed session lives until its MediaSource detaches. */
     if (m->session != NULL && JS_IsUndefined(m->fed) && m->paused && !m->connected && !m->seeking &&
         (m->ended || m->error != 0)) {
+        if (m->error == 0 && m->short_replay && m->played_seq != 0 &&
+            dom->media_elements->play_seq - m->played_seq < 8) {
+            DValue *wrapper = d_find(dom, m->node);
+            if (wrapper != NULL && JS_IsObject(wrapper->value) &&
+                __js_rc(JS_VALUE_GET_PTR(wrapper->value))->ref_count > 1)
+                return;
+        }
         session_close(dom, m);
         m->dormant = true;
     }

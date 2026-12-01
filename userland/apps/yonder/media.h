@@ -128,6 +128,29 @@ bool yonder_media_player_facts(yonder_media_t *m, os64_media_player_facts_t *out
 // `look` followed, the duration told to libdom and when, and when libdom
 // last read it. False past the last session. Window.
 bool yonder_media_report(uint32_t i, char *out, size_t cap);
+// The `i`th open session's holdings for the record's reading: a video's
+// pictures (the decoded and ready queues against their depths, and the
+// converted pictures' storage), and a fed session's media (the parser's
+// storage, mostly slabs, against the coded frames they hold; the slabs
+// kept spare for the next segment, and how many were made and reused; its
+// other blocks; and per buffer what
+// is buffered, the frames' bytes against the quota, the evictions and the
+// append input's storage). False past the last session. Window.
+bool yonder_media_holdings(uint32_t i, char *out, size_t cap);
+// What the open sessions hold that is counted (the converted pictures'
+// storage, and a fed media's slabs, spare slabs and blocks), and how many
+// sessions there are: the census's "media". Window.
+uint64_t yonder_media_bytes(uint32_t *sessions);
+// The open fed sessions' buffers summed, for the record's MSE block: how
+// many, the coded frames they keep against their quotas, and the evictions
+// made before appends and the frames' bytes those took. A closed session's
+// are gone with it. Window.
+typedef struct {
+    uint32_t sessions, buffers;
+    uint64_t frame_bytes, quota;
+    uint64_t evictions, evicted_bytes;
+} yonder_media_fed_totals_t;
+void yonder_media_fed_totals(yonder_media_fed_totals_t *out);
 // A time for the record: seconds to the millisecond, "unknown" for NaN,
 // "no end" for infinity (libos64's printf has no floating point).
 size_t yonder_media_seconds(double s, char *out, size_t cap);

@@ -8,8 +8,11 @@ void d_fold(char *text)
 
 /* QuickJS emits unmatched UTF-16 surrogates as three-byte UTF-8 sequences.
  * Replace these and embedded NUL before crossing native text contracts. */
-bool d_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString *out)
+/* The copy is booked to d_string's caller (os64/mem.h, the `_from` doors):
+ * which binding was handed a string that size is the question. */
+bool __attribute__((noinline)) d_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString *out)
 {
+    const void *caller = __builtin_return_address(0);
     if (!d_context(dom, ctx, OS64_JS_ABI_ID)) return false;
     size_t length;
     const char *source = JS_ToCStringLen(ctx, &length, value);
@@ -23,7 +26,7 @@ bool d_string(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString *out)
         JS_FreeCString(ctx, source);
         goto quota;
     }
-    char *copy = d_alloc_kind(dom, length + extra + 1, OS64_DOM_MEM_TEXT);
+    char *copy = d_alloc_kind_from(dom, length + extra + 1, OS64_DOM_MEM_TEXT, caller);
     if (copy == NULL) { JS_FreeCString(ctx, source); goto quota; }
     size_t n = 0;
     for (size_t i = 0; i < length;) {

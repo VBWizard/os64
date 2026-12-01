@@ -1,4 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
+// This shim stands in for the heap, `_from` doors and all (os64/mem.h): the
+// cross-built engine it links calls them as os64 does.
+#define OS64_HEAP_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +40,8 @@ void *os64_malloc(size_t n)
     block->meta.size = n; live++; live_bytes += n;
     return block + 1;
 }
+// A region is what the caller would book on os64; there are none here.
+void *os64_malloc_from(size_t n, const void *caller) { (void)caller; return os64_malloc(n); }
 size_t os64_malloc_size(const void *p) { return ((const Block *)p)[-1].meta.size; }
 void os64_free(void *p) { if (p) { live--; live_bytes -= os64_malloc_size(p); free((Block *)p - 1); } }
 void *os64_realloc(void *p, size_t n)

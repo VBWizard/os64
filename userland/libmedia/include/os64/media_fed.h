@@ -82,8 +82,14 @@ typedef struct { double start, end; } os64_media_fed_range_t;
 
 // What the fed media holds and has done, for a player's report and tests.
 typedef struct {
-    uint64_t slab_bytes;        // media segment storage held (slabs, their padding included)
+    uint64_t slab_bytes;        // the segment parser's storage: its slabs (their padding included), its
+                                // sample list and the box it holds
+    uint64_t spare_bytes;       // released slabs kept for the next media segment's
+    uint64_t slabs_made;        // slabs of a recyclable size made afresh (each a region on os64)
+    uint64_t slabs_reused;      // and taken from the spares instead
     uint64_t frame_bytes;       // the coded frames' own bytes, which the quotas count
+    uint64_t block_bytes;       // the rest of its storage: the buffers, their frame and range lists,
+                                // the initialization segments' configurations and the append inputs
     uint64_t resyncs;           // a cursor's place lost (its frames removed or evicted)
     uint64_t silence_frames;    // output frames of silence put into gaps in the sound
     uint64_t cut_frames;        // output frames cut where sound overlapped
@@ -146,6 +152,27 @@ void os64_media_fed_duration(os64_media_fed_t *fed, double seconds);
 void os64_media_fed_end(os64_media_fed_t *fed);
 
 void os64_media_fed_counts(os64_media_fed_t *fed, os64_media_fed_counts_t *out);
+
+#define OS64_MEDIA_FED_COUNTED_RANGES 64
+
+// One buffer's holdings and evictions, for a player's report.
+typedef struct {
+    bool audio, video;          // the tracks its first initialization segment holds
+    uint32_t ranges;            // buffered ranges, as `buffered` joins them
+    // Of the first OS64_MEDIA_FED_COUNTED_RANGES of them (more is a page
+    // appending tiny pieces out of order): the first's start and the last
+    // read's end (seconds; NaN with none), and their lengths summed.
+    double start, end;
+    double seconds;
+    uint64_t frame_bytes;       // the coded frames kept, as the quotas count them
+    uint64_t quota;             // the buffer's tracks' quotas summed
+    uint64_t evictions;         // evictions before an append that removed frames
+    uint64_t evicted_bytes;     // the frames' bytes those removed
+    uint64_t input_bytes;       // the append input's storage, kept while the buffer is open
+} os64_media_fed_buffer_counts_t;
+
+// The `index`th buffer's (in the order added): false when there is none.
+bool os64_media_fed_buffer_counts(os64_media_fed_t *fed, uint32_t index, os64_media_fed_buffer_counts_t *out);
 
 #pragma GCC visibility pop
 #endif

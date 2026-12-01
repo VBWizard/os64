@@ -293,8 +293,8 @@ verb. Where the build departs from §§ 3–7, or says what they left open:
 
 A script's request answers in pieces: libdom's contract gained a head, a
 piece and an end (dom.h § A STREAMED ANSWER) and the network's `more`;
-yonder's fetch job writes a body from the network down a PIPE
-(`fetch_pipe.h`) that the window reads out as the page asks;
+yonder's fetch job reads a body from the network straight into a PIPE
+(`fetch_pipe.h`, a byte ring) that the window reads out as the page asks;
 TextDecoderStream and TextEncoderStream joined streams.js. Where the
 build departs from §§ 4–7, or says what they left open:
 
@@ -307,11 +307,22 @@ build departs from §§ 4–7, or says what they left open:
   pool worker for every body a page has not read yet, and a page that
   fetches several bodies before it reads any would starve the pool and
   wait on itself. Inside the job's life the page's reads pace what it is
-  handed (a piece per ask, up to 1 MiB); past it, the realm's memory is
+  handed (a piece per ask, up to 64 KiB); past it, the realm's memory is
   the bound, as rule 3 says.
+- **A byte is copied once on its way through** (2026-11-29). The pipe is
+  a ring the job reads off the wire into and the window copies out of,
+  straight into the page's chunk; it is born at the body's length when a
+  Content-Length says it is small, else at 64 KiB, and doubles to the
+  window while the page reads more slowly than the network. A piece is
+  at most 64 KiB (`YONDER_FETCH_PIPE_CHUNK_MAX`), under the heap's mapping
+  threshold, so a page's chunk is never a map and an unmap under the
+  heap's lock. Before the ring each piece was copied twice inside the
+  pipe and allocated twice, and a slow reader was handed a body of half a
+  megabyte as one chunk.
 - **The window paints between pieces.** A turn of the window's loop
-  hands each streamed request one step at most (its head, a piece, its
-  end), and takes no more steps once 16 ms are spent; what is left rings
+  hands each streamed request one step (its head, a piece, its end), or
+  pieces while it asks for more and they come to less than 1 MiB that
+  turn, and takes no more steps once 16 ms are spent; what is left rings
   the loop for the next turn. A request that asks for more the moment it
   is handed a piece (an XMLHttpRequest always does) would otherwise be
   handed every piece there was in one turn: a speed test's downloads,

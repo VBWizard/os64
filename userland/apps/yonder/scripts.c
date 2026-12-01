@@ -661,6 +661,7 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     os64_dom_set_computed(s->dom, s->options.computed, s->options.opaque);
     os64_dom_set_text_style(s->dom, s->options.text_style, s->options.opaque);
     os64_dom_set_images(s->dom,&s->options.images);
+    os64_dom_set_draw_image_observer(s->dom,s->options.draw_image_observer,s->options.opaque);
     os64_dom_set_media(s->dom, &s->options.media);
     if (s->options.media_source)
         os64_dom_set_fed(s->dom, &s->options.fed);
@@ -2722,6 +2723,15 @@ bool yonder_scripts_media_fire(yonder_scripts_t *s, os64_js_outcome_t *out)
         return false;
     judged(s, out);
     return true;
+}
+
+bool yonder_scripts_mse_counts(const yonder_scripts_t *s, os64_dom_mse_counts_t *out)
+{
+    if (s == NULL || s->dead || s->dom == NULL) {
+        os64_memset(out, 0, sizeof(*out));
+        return false;
+    }
+    return os64_dom_mse_counts(s->dom, out);
 }
 
 bool yonder_scripts_media_view(yonder_scripts_t *s, const os64_html_node_t *node, os64_dom_media_view_t *out)

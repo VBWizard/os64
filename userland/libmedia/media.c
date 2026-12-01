@@ -81,12 +81,13 @@
 // pools and reference counts are shared with the decoder without a lock
 // of their own in this build (AVBufferPool's mutex is an empty function
 // without threads). So a picture is RELEASED from any thread onto the
-// media's `released` list, under `release_lock`, and the list is freed
-// with av_frame_free on the decoding thread, at the top of every call that
-// touches the decoder (`drain_released`). Every call that can touch an
-// FFmpeg reference count or pool therefore runs on the decoding thread,
-// and the converting thread only reads a picture's planes
-// (media_scale.c). tools/test_av_audit.py holds both halves: no call into
+// media's `released` list, under `release_lock`, and the list is given
+// back on the decoding thread (each frame emptied, its buffers back to the
+// pool, and the wrapper kept or freed: A PICTURE'S WRAPPER IS RECYCLED), at
+// the top of every call that touches the decoder (`drain_released`). Every
+// call that can touch an FFmpeg reference count or pool therefore runs on
+// the decoding thread, and the converting thread only reads a picture's
+// planes (media_scale.c). tools/test_av_audit.py holds both halves: no call into
 // libav.so is reachable from os64_media_picture_release, and from
 // os64_media_scaler_convert only the scaler's own.
 
@@ -218,6 +219,8 @@ struct os64_media {
     media_picture_t *ready[2];       // made, not yet given: ready[0] goes first
     os64_lock_t release_lock;        // guards `released`, which any thread may push
     media_picture_t *released;
+    media_picture_t *spare_pictures; // released wrappers kept with their emptied frames (decoding thread)
+    uint32_t spare_count;
     uint64_t pictures_given, pictures_returned;
 
     os64_media_counts_t counts;
@@ -770,6 +773,13 @@ static void picture_free(media_picture_t *p)
     os64_free(p);
 }
 
+// A PICTURE'S WRAPPER IS RECYCLED: a decoded picture would otherwise take
+// a wrapper and an AVFrame and give both back, a few dozen times a second.
+// A released one's frame is emptied (its buffers back to the pool) and the
+// pair kept, SPARE_PICTURES of them at most, for the next picture made; all
+// on the decoding thread, as every frame call is (§ THREADS).
+#define SPARE_PICTURES 32
+
 // What any thread released, back to the decoder's pool: on the decoding
 // thread only (§ THREADS).
 static void drain_released(os64_media_t *m)
@@ -780,10 +790,28 @@ static void drain_released(os64_media_t *m)
     os64_lock_release(&m->release_lock);
     while (list != NULL) {
         media_picture_t *next = list->next;
-        picture_free(list);
+        if (m->spare_count < SPARE_PICTURES) {
+            av_frame_unref(list->frame);
+            list->next = m->spare_pictures;
+            m->spare_pictures = list;
+            m->spare_count++;
+        } else {
+            picture_free(list);
+        }
         m->pictures_returned++;
         list = next;
     }
+}
+
+// The spares, at a close: decoding thread.
+static void spares_free(os64_media_t *m)
+{
+    while (m->spare_pictures != NULL) {
+        media_picture_t *next = m->spare_pictures->next;
+        picture_free(m->spare_pictures);
+        m->spare_pictures = next;
+    }
+    m->spare_count = 0;
 }
 
 // Pictures made and not given: a seek's or a close's to drop.
@@ -807,12 +835,20 @@ static void make_ready(os64_media_t *m, media_picture_t *p)
 // ran out.
 static media_picture_t *picture_from_frame(os64_media_t *m)
 {
-    media_picture_t *p = os64_calloc(1, sizeof(*p));
-    if (p == NULL) return NULL;
-    p->frame = av_frame_alloc();
-    if (p->frame == NULL) {
-        os64_free(p);
-        return NULL;
+    media_picture_t *p = m->spare_pictures;
+    if (p != NULL) {
+        m->spare_pictures = p->next;
+        m->spare_count--;
+        AVFrame *empty = p->frame;
+        *p = (media_picture_t){.frame = empty};
+    } else {
+        p = os64_calloc(1, sizeof(*p));
+        if (p == NULL) return NULL;
+        p->frame = av_frame_alloc();
+        if (p->frame == NULL) {
+            os64_free(p);
+            return NULL;
+        }
     }
     av_frame_move_ref(p->frame, m->pframe);
     if (m->fed != NULL) {
@@ -2014,6 +2050,7 @@ void os64_media_close(os64_media_t *m)
     // keeps its buffer alive after the decoder is gone).
     drain_released(m);
     drop_unready(m);
+    spares_free(m);
     fed_close(m);
     list_free(&m->list[KIND_SOUND]);
     list_free(&m->list[KIND_PICTURE]);

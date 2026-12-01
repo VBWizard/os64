@@ -1263,7 +1263,8 @@ static void sys_gen_memory_reap(synth_text_t *t)
 // copy, or it could not be read in), each answered "not copied" instead of
 // a panic (user_copy.h; USER_COPY.md). None is the expected number outside a
 // program racing its own memory, as /tests/copyrace does on purpose.
-// Then the CHECK'S REFUSALS: their counts, and the last ones kept, most
+// Then the check's task read two ways and the times they differed
+// (user_copy.h's tripwire), then the CHECK'S REFUSALS: their counts, and the last ones kept, most
 // recent first, each with the test that failed and the walk it read
 // (user_refusal.h has the line). A refusal is a program handing the kernel
 // an address it cannot use, or the check misjudging one; the walk and the
@@ -1275,6 +1276,12 @@ static void sys_gen_memory_usercopy(synth_text_t *t)
 	synth_text_addf(t, "recovered: %lu, %lu since last read\n", c.total, c.since_read);
 	if (c.total != 0)
 		synth_text_addf(t, "last: task %lu, at 0x%016lx\n", c.last_task, c.last_cr2);
+	// The check's task read two ways, and the times they differed: a thread
+	// moved between CPUs mid-read (user_copy.h's tripwire). None expected.
+	synth_text_addf(t, "moved mid-check: %lu, %lu since last read\n", c.moved, c.moved_since_read);
+	if (c.moved != 0)
+		synth_text_addf(t, "last moved: task %lu read through CPU %lu's storage (running thread %lu), call %ld\n",
+		                c.moved_task, c.moved_other_cpu, c.moved_other_thread, c.moved_syscall);
 	// The copy of the ring is the read's own: two readers may render at once.
 	user_refusal_t *kept = kmalloc(USER_REFUSAL_KEEP * sizeof(*kept));
 	uint64_t total, since_read, dropped;

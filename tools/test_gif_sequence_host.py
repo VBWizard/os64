@@ -104,6 +104,8 @@ def run(work, real, optimization='2'):
     check('local-palette-change',animation(3,3,[local[0],bytes(changed)],1))
     frames=[frame(2,2,[1]*4),frame(2,2,[2]*4,disposal=3)]
     valid=animation(2,2,frames,0)
+    check('nul-padding',valid+bytes(9),expected=valid)
+    check('junk-after-padding',valid+bytes(9)+b'x',6)
     trailing_control=b'!\xf9\x04\x09\x7b\0\x02\0'
     for suffix in (b'', b'!\xfe'+base.blocks(b'encoder comment')):
         name='trailing-gce-comment' if suffix else 'trailing-gce'

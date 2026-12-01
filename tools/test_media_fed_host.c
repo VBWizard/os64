@@ -60,6 +60,22 @@
 #include "os64/media.h"
 #include "os64/media_fed.h"
 
+// The library's allocations, counted where a steady state must take none:
+// the shim's os64_calloc (a picture's wrapper) and media.c's av_frame_alloc.
+// (The slabs say so themselves: os64_media_fed_counts_t's slabs_made.)
+static uint64_t s_callocs, s_frames_made;
+void *counted_calloc(size_t count, size_t size)
+{
+    __atomic_fetch_add(&s_callocs, 1, __ATOMIC_RELAXED);
+    return calloc(count, size);
+}
+AVFrame *counted_av_frame_alloc(void);
+AVFrame *counted_av_frame_alloc(void)
+{
+    __atomic_fetch_add(&s_frames_made, 1, __ATOMIC_RELAXED);
+    return av_frame_alloc();
+}
+
 static unsigned s_checks, s_failed;
 // Atomic: the feeding thread checks its appends too.
 #define CHECK(ok, ...)                                    \
@@ -230,7 +246,7 @@ static os64_media_t *open_fed(os64_media_fed_t *fed)
 
 // ---------------------------------------------------------------- the cases
 
-static rendition_t s_720, s_480, s_a44;
+static rendition_t s_720, s_480, s_a44, s_1080;
 static uint32_t s_crc720[700], s_crc480[700];
 static int s_n720, s_n480;
 
@@ -274,6 +290,143 @@ static void straight(void)
           (unsigned long long)c.cut_frames, (unsigned long long)c.resyncs, (unsigned long long)c.reopens);
     os64_media_close(m);
     media_fed_release(fed);
+    os64_media_fed_close(fed);
+}
+
+// The holdings a page's reading shows: each buffer's ranges, frames and
+// quota and its input's storage; the slabs against the frames; and an
+// eviction counted with the bytes it removed.
+static void buffer_counts(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    long largest = 0;
+    for (int i = 0; i < s_720.count; i++) {
+        append_frag(fed, v, &s_720, i);
+        largest = s_720.frag[i][1] > largest ? s_720.frag[i][1] : largest;
+    }
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_buffer_counts_t bv, ba, none;
+    CHECK(os64_media_fed_buffer_counts(fed, 0, &bv) && os64_media_fed_buffer_counts(fed, 1, &ba) &&
+          !os64_media_fed_buffer_counts(fed, 2, &none), "counts: two buffers, no third");
+    CHECK(bv.video && !bv.audio && ba.audio && !ba.video, "counts: the kinds");
+    CHECK(bv.ranges == 1 && bv.start > 0 && bv.start < 0.04 && bv.end > 9.9 && bv.seconds > 9.9 &&
+          bv.seconds < 10.01, "counts: the picture holds %u ranges, [%g, %g), %g s", bv.ranges, bv.start, bv.end,
+          bv.seconds);
+    CHECK(bv.quota == OS64_MEDIA_QUOTA_PICTURE && ba.quota == OS64_MEDIA_QUOTA_SOUND, "counts: quotas %llu %llu",
+          (unsigned long long)bv.quota, (unsigned long long)ba.quota);
+    CHECK(bv.input_bytes >= (uint64_t)largest && bv.evictions == 0 && bv.evicted_bytes == 0,
+          "counts: input %llu for a largest append of %ld, %llu evictions", (unsigned long long)bv.input_bytes,
+          largest, (unsigned long long)bv.evictions);
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.frame_bytes == bv.frame_bytes + ba.frame_bytes && bv.frame_bytes > 0 && ba.frame_bytes > 0,
+          "counts: frames %llu = %llu + %llu", (unsigned long long)c.frame_bytes,
+          (unsigned long long)bv.frame_bytes, (unsigned long long)ba.frame_bytes);
+    CHECK(c.slab_bytes >= c.frame_bytes && c.block_bytes >= bv.input_bytes + ba.input_bytes,
+          "counts: slabs %llu for frames %llu, blocks %llu", (unsigned long long)c.slab_bytes,
+          (unsigned long long)c.frame_bytes, (unsigned long long)c.block_bytes);
+    // A quota of half the frames held: the next append's eviction takes
+    // whole units from the front, and is counted.
+    media_fed_lock(fed);
+    os64_media_track_t *t = media_fed_track(fed, OS64_MEDIA_FRAGMENT_VIDEO, NULL);
+    if (t != NULL) t->quota = bv.frame_bytes / 2;
+    media_fed_unlock(fed);
+    bool fits = os64_media_fed_evict(fed, v, 1000, NAN);
+    os64_media_fed_buffer_counts_t after;
+    os64_media_fed_buffer_counts(fed, 0, &after);
+    CHECK(t != NULL && fits && after.evictions == 1 && after.evicted_bytes == bv.frame_bytes - after.frame_bytes &&
+          after.frame_bytes + 1000 <= bv.frame_bytes / 2 && after.start > bv.start,
+          "counts: an eviction to %llu of %llu: %llu evictions taking %llu, now from %g",
+          (unsigned long long)after.frame_bytes, (unsigned long long)bv.frame_bytes,
+          (unsigned long long)after.evictions, (unsigned long long)after.evicted_bytes, after.start);
+    // Every block given back is counted back: with both buffers gone (and
+    // no player holding a slab) nothing is held.
+    os64_media_fed_remove_buffer(fed, v);
+    os64_media_fed_remove_buffer(fed, a);
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.slab_bytes == 0 && c.block_bytes == 0, "counts: with the buffers gone, slabs %llu, blocks %llu",
+          (unsigned long long)c.slab_bytes, (unsigned long long)c.block_bytes);
+    os64_media_fed_close(fed);
+}
+
+// A playing media's pictures take no wrapper and no AVFrame once some have
+// come back: a released picture's are kept for the next.
+static void steady_pictures(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    media_fed_hold(fed, NULL);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");
+    append(fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    for (int i = 0; i < s_720.count; i++) append_frag(fed, v, &s_720, i);
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_end(fed);
+    os64_media_t *m = open_fed(fed);
+    if (m == NULL) return;
+    int16_t pcm[2 * 4096];
+    int pictures = 0;
+    uint64_t callocs = 0, frames = 0;
+    for (;;) {
+        os64_media_got_t got;
+        int r = os64_media_next(m, OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE, pcm, 4096, &got);
+        if (r != 0 || got.kind == OS64_MEDIA_GOT_END || got.kind == OS64_MEDIA_GOT_WAIT) break;
+        if (got.kind != OS64_MEDIA_GOT_PICTURE) continue;
+        os64_media_picture_release(m, got.picture);
+        if (++pictures == 60) {
+            callocs = __atomic_load_n(&s_callocs, __ATOMIC_RELAXED);
+            frames = __atomic_load_n(&s_frames_made, __ATOMIC_RELAXED);
+        }
+    }
+    CHECK(pictures == s_n720, "steady pictures: %d pictures, %d expected", pictures, s_n720);
+    CHECK(s_callocs == callocs && s_frames_made == frames,
+          "steady pictures: after 60, %llu callocs and %llu AVFrames for the next %d pictures",
+          (unsigned long long)(s_callocs - callocs), (unsigned long long)(s_frames_made - frames), pictures - 60);
+    os64_media_close(m);
+    media_fed_release(fed);
+    os64_media_fed_close(fed);
+}
+
+// A stream that keeps appending over what it holds (here each fragment
+// again, whose overlap frees the old frames' slab, as an eviction does)
+// takes no new slab once it has two spares; a switch to smaller segments
+// lets the big spares go; the close lets every spare go.
+static void steady_slabs(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_fed_create(&fed);
+    os64_media_fed_buffer_t *v = os64_media_fed_add(fed, "video/mp4; codecs=\"avc1.640020\"");
+    os64_media_fed_buffer_t *a = os64_media_fed_add(fed, "audio/mp4; codecs=\"mp4a.40.2\"");   // fed at the end
+    append(fed, v, &s_1080, s_1080.init[0], s_1080.init[1]);
+    for (int round = 0; round < 2; round++)
+        for (int i = 0; i < s_1080.count; i++) append_frag(fed, v, &s_1080, i);
+    os64_media_fed_counts_t c;
+    os64_media_fed_counts(fed, &c);
+    uint64_t made = c.slabs_made, reused = c.slabs_reused;
+    for (int round = 0; round < 3; round++)
+        for (int i = 0; i < s_1080.count; i++) append_frag(fed, v, &s_1080, i);
+    os64_media_fed_counts(fed, &c);
+    CHECK(c.slabs_made == made && c.slabs_reused == reused + 3 * (uint64_t)s_1080.count && c.spare_bytes > 0,
+          "steady slabs: three rounds of %d fragments made %llu slabs and reused %llu, %llu bytes spare", s_1080.count,
+          (unsigned long long)(c.slabs_made - made), (unsigned long long)(c.slabs_reused - reused),
+          (unsigned long long)c.spare_bytes);
+    // Segments under the recycling threshold (480p after 1080p, in this
+    // build) make no recyclable ask: each passes over the spares it cannot
+    // use, the 1080p slabs their overlaps free among them, and with the
+    // sound's after them none is left.
+    append(fed, v, &s_480, s_480.init[0], s_480.init[1]);
+    for (int i = 0; i < s_480.count; i++) append_frag(fed, v, &s_480, i);
+    append(fed, a, &s_a44, s_a44.init[0], s_a44.init[1]);
+    for (int i = 0; i < s_a44.count; i++) append_frag(fed, a, &s_a44, i);
+    os64_media_fed_counts(fed, &c);
+    CHECK(s_a44.count >= 4 && c.spare_bytes == 0, "steady slabs: segments under the threshold left %llu spare",
+          (unsigned long long)c.spare_bytes);
     os64_media_fed_close(fed);
 }
 
@@ -823,6 +976,7 @@ int main(int argc, char **argv)
     load(argv[1], "sync-fed-720p", &s_720);
     load(argv[1], "sync-fed-480p", &s_480);
     load(argv[1], "sync-fed-a44", &s_a44);
+    load(argv[1], "sync-fed-1080p", &s_1080);
     s_n720 = load_crcs(argv[2], "sync-fed-720p", s_crc720, 700);
     s_n480 = load_crcs(argv[2], "sync-fed-480p", s_crc480, 700);
     CHECK(s_n720 == 600 && s_n480 == 600, "the references: %d and %d pictures", s_n720, s_n480);
@@ -832,6 +986,9 @@ int main(int argc, char **argv)
     CHECK(!os64_media_fed_type_supported("audio/mp4; codecs=\"mp4a.40.34\""), "MP3 in MP4 is refused");
     CHECK(!os64_media_fed_type_supported("audio/mp4"), "no codecs is refused");
     straight();
+    buffer_counts();
+    steady_pictures();
+    steady_slabs();
     quality_switch();
     seek_unbuffered();
     two_threads();
