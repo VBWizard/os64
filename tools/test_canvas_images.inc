@@ -140,6 +140,39 @@ static void image_row_masks(void)
     }
 }
 
+/* The right and bottom edges stay fractional. The reference draws the
+ * same visible source patch with a small destination that fits the backend. */
+static void oversized_image_slice(void)
+{
+    uint32_t colors[16];
+    for(unsigned i=0;i<16;++i)colors[i]=0xbf000000u+i*0x100805u;
+    draw2d_surface_t image={colors,4,4,16,sizeof(colors),DRAW2D_ARGB8_STRAIGHT};
+    for(unsigned turn=0;turn<3;++turn) {
+        Owner owner[2]={{0},{0}};canvas_context_t *c[2];draw2d_damage_t damage[2];
+        for(unsigned i=0;i<2;++i) {
+            c[i]=drawing(&owner[i]);
+            OK(canvas_set_fill(c[i],0xff308070));OK(canvas_fill_rect(c[i],0,0,32,32));
+            OK(canvas_ack_damage(c[i]));
+            if(turn==1) {
+                os64_geometry_map_t flip={-1,0,0,1,32,0};OK(canvas_transform(c[i],&flip,true));
+            } else if(turn==2) {
+                os64_geometry_map_t rotate={0,1,-1,0,32,0};OK(canvas_transform(c[i],&rotate,true));
+            }
+            if(i==0)
+                OK(canvas_draw_image(c[i],&image,false,0,0,4,4,-8180.75,-8174.5,8192,8192));
+            else
+                OK(canvas_draw_image(c[i],&image,false,4-4./256,4-4./256,4./256,4./256,-20.75,-14.5,32,32));
+            CHECK(!canvas_origin_clean(c[i]));OK(canvas_damage(c[i],&damage[i]));
+        }
+        canvas_bitmap_t a=bitmap(c[0]),b=bitmap(c[1]);
+        CHECK(a.capacity==b.capacity && !memcmp(a.pixels,b.pixels,a.capacity));
+        CHECK(damage[0].x1>damage[0].x0 && damage[0].y1>damage[0].y0 &&
+              damage[0].x0==damage[1].x0 && damage[0].x1==damage[1].x1 &&
+              damage[0].y0==damage[1].y0 && damage[0].y1==damage[1].y1);
+        for(unsigned i=0;i<2;++i){OK(canvas_destroy(c[i]));CHECK(!owner[i].live);}
+    }
+}
+
 static void image_region_contract(void)
 {
     uint32_t source[]={0xffff0000,0xff00ff00,0xff0000ff,0xffffffff},destination[4]={0};

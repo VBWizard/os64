@@ -325,7 +325,7 @@ static void revisions_drawn(void)
 
 int main(void)
 {
-    canvas_baseline_main();converging_round_stroke();outside_fills();compact_coverage();compact_reference();compact_clip_refusal();paths();clips();composite_oracles();refusal();clip_refusal();images();image_refusals();compact_images();image_row_masks();image_region_contract();clipped_image_refusals();paints();
+    canvas_baseline_main();converging_round_stroke();outside_fills();compact_coverage();compact_reference();compact_clip_refusal();paths();clips();composite_oracles();refusal();clip_refusal();images();image_refusals();compact_images();image_row_masks();oversized_image_slice();image_region_contract();clipped_image_refusals();paints();
     shadows();retained_paths();shadow_refusal();revisions_drawn();
     printf("Canvas paths: %zu total assertions passed\n",checks);return 0;
 }

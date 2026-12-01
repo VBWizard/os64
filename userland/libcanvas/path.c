@@ -592,6 +592,34 @@ canvas_status_t c_rectangle(canvas_context_t *c,double x,double y,double w,doubl
     c_path_release(c,&path);return c_leave(c,s);
 }
 
+/* Keep a raster fringe and move offscreen edges by whole device pixels:
+ * the geometry backend quantizes points relative to the first vertex. */
+static double trim_image_edge(double v,uint32_t size)
+{
+    if(v < -2)return -3+(v-floor(v));
+    if(v > (double)size+2)return (double)size+2+(v-floor(v));
+    return v;
+}
+
+/* A magnified image can have a small visible slice of a rectangle too
+ * large for the geometry backend. Trim its device-space outline; the
+ * inverse image map still samples the original source. Sloping edges and
+ * shadows need geometry beyond these independently clamped coordinates. */
+static void trim_image_rect(const canvas_context_t *c,Path *path)
+{
+    Map m=c->state.transform;
+    if(!path->count || !((m.b==0 && m.c==0) || (m.a==0 && m.d==0)) || c_shadows(c))
+        return;
+    Point a=path->commands[0].p[0],b=path->commands[2].p[0];
+    if(fabs(b.x-a.x)<=c->surface.width && fabs(b.y-a.y)<=c->surface.height)return;
+    for(size_t i=0;i<path->count;++i) {
+        if(!points(path->commands[i]))continue;
+        Point *point=&path->commands[i].p[0];
+        point->x=trim_image_edge(point->x,c->surface.width);
+        point->y=trim_image_edge(point->y,c->surface.height);
+    }
+}
+
 bool canvas_origin_clean(const canvas_context_t *c) { return c && c->origin_clean; }
 canvas_status_t canvas_set_smoothing(canvas_context_t *c,bool enabled,unsigned quality)
 {
@@ -646,7 +674,10 @@ canvas_status_t canvas_draw_image_traced(canvas_context_t *c,const draw2d_surfac
         image.surface.pixels=copy;image.surface.stride=stride;image.surface.capacity=bytes;
     }
     Path path={0};status=rectangle_path(c,&path,x,y,width,height);
-    if(status==CANVAS_OK)status=render(c,&path,0,false,&image,trace);
+    if(status==CANVAS_OK) {
+        trim_image_rect(c,&path);
+        status=render(c,&path,0,false,&image,trace);
+    }
     if(status==CANVAS_OK&&!clean)c->origin_clean=false;
     c_path_release(c,&path);c_release(c,copy,bytes);
     return c_leave(c,status);
