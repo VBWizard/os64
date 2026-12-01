@@ -8454,8 +8454,6 @@ static void diag_picture_unasked_case(void) {
     probe_drop();
 }
 
-/* A sheet's background in a scheme nothing fetches is refused before the
- * table too, and on the record. */
 /* A line that met no room is counted once, however often it is asked
  * for: a condition looked at each layout, a section written again whole. */
 static void diag_lost_distinct_case(void) {
@@ -8632,6 +8630,9 @@ static void diag_fact_short_case(void) {
     check(empty==0,"diag: a new fact short of memory is never an empty line");
     yonder_diag_free(d);
 }
+/* A sheet's background in a scheme nothing fetches is refused before the
+ * table too, and on the record; so is one whose address does not resolve,
+ * by the address as the sheet wrote it. */
 static void diag_css_unasked_case(void) {
     /* A page whose only picture is refused before the table: nothing will
      * ever come in to write the record, so meeting it writes it. */
@@ -8650,6 +8651,15 @@ static void diag_css_unasked_case(void) {
     char text[2048]; yonder_diag_render(g.page.diag,text,sizeof(text));
     check(has(text,"MISSING picture-scheme ftp (1)") && g.page.unasked==1,
         "diag: a sheet's picture refused before the table is on the record, once");
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_drop();
+    probe_page("<style>p{background-image:url('http://[bad')}</style><p>x</p>",true);
+    g.page.diag=diag_new_claimed("http://u.test/",1);
+    css_pictures(&g.page);
+    css_pictures(&g.page);
+    yonder_diag_render(g.page.diag,text,sizeof(text));
+    check(has(text,"FAILED picture: http://[bad: the address was refused (1)") && g.page.unasked==1,
+        "diag: a sheet's picture whose address does not resolve is on the record as written, once");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
 }
@@ -9107,6 +9117,9 @@ static void diag_page_cases(void) {
         "diag: frames and embeds are recorded as drawn as nothing, an object with its fallback is not");
     check(!has(text,"unsupported"),"diag: a frame, whose stand-in takes a click to its document, is never unsupported");
     loop_drop();
+    text=diag_file("/tmp/diag",name);
+    check(has(text,"MISSING element iframe (2)\n") && has(text,"MISSING element embed (1)\n"),
+        "diag: looking again at departure counts the frames and the embed once");
 
     /* With Modern Web off a canvas is the page's failure, one line however many
      * there are, a script's own among them; with scripts off it is its
