@@ -219,8 +219,62 @@ static void dom_media_effect_replay(void)
     media_script(&f, "effects[7]=null;", "effects: discard a recently played wrapper");
     media_turn(&f, "effects: release the discarded sound");
     check(media_closed == before_drop + 1, "effects: a discarded recent effect gives its decoder back");
+    media_script(&f, "hear(effects[0]);heard();effects[0].currentTime=0;"
+                     "assert(effects[0].seeking&&effects[0].paused&&!effects[0].ended);",
+                 "effects: rewind an evicted idle voice");
+    media_turn(&f, "effects: parked rewind lands");
+    media_script(&f, "assert(!effects[0].seeking&&effects[0].currentTime===0);"
+                     "assert(heard()==='seeking:4 timeupdate:4 seeked:4');",
+                 "effects: a parked rewind delivers the seek events");
+    check(media_opened == 9, "effects: parking at zero never reopens the resource");
+    media_script(&f, "effects[0].currentTime=0;effects[0].play();",
+                 "effects: play before a parked rewind lands");
+    check(media_opened == 10 && media_sessions[9].playing, "effects: playing the cold voice opens one session");
     fixture_free(&f);
-    check(media_closed == 9, "effects: teardown releases every session");
+    check(media_closed == 10, "effects: teardown releases every session");
+}
+
+static void dom_media_overlapping_effects(void)
+{
+    DomFixture f;
+    media_fixture(&f);
+    if (!fixture_ready(&f)) return;
+    media_activated = true;
+    media_script(&f, "globalThis.shots=Array.from({length:12},(_,i)=>{let a=new Audio('shot.mp3');"
+                     "a.volume=(i+1)/16;return a});", "shots: load overlapping voices");
+    media_turn(&f, "shots: open the pool");
+    MediaSession *voices[12] = {0};
+    for (size_t i = 0; i < media_opened; i++) {
+        MediaSession *s = &media_sessions[i];
+        unsigned label = (unsigned)(s->gain * 16);
+        if (label >= 1 && label <= 12) voices[label - 1] = s;
+        media_ready(s, 0.161);
+        s->facts.loaded = true;
+    }
+    media_turn(&f, "shots: ready");
+    media_script(&f, "shots.forEach(a=>a.play())", "shots: start the pool");
+    for (unsigned shot = 0; shot < 120; shot++) {
+        unsigned i = shot % 12;
+        MediaSession *s = voices[i];
+        if (s == NULL || !s->open) {
+            check(false, "shots: a playing voice lost its session");
+            break;
+        }
+        s->facts.ended = true;
+        media_turn(&f, "shots: one ends while eleven play");
+        char script[128];
+        snprintf(script, sizeof(script), "shots[%u].currentTime=0;shots[%u].pause()", i, i);
+        media_script(&f, script, "shots: rewind the pooled voice");
+        s->facts.ended = false;
+        s->facts.seeked = s->seek_generation;
+        media_turn(&f, "shots: rewind lands");
+        snprintf(script, sizeof(script), "shots[%u].play()", i);
+        media_script(&f, script, "shots: reuse the voice");
+        media_turn(&f, "shots: playback starts");
+    }
+    check(media_opened == 12 && media_closed == 0, "shots: 120 replays need no additional sessions");
+    fixture_free(&f);
+    check(media_closed == media_opened, "shots: teardown releases the pool");
 }
 
 static void dom_media_play_cases(void)
@@ -1089,6 +1143,7 @@ static void dom_media_cases(void)
     dom_media_interface_cases();
     dom_media_play_cases();
     dom_media_effect_replay();
+    dom_media_overlapping_effects();
     dom_media_abort_cases();
     dom_media_document_cases();
     dom_media_loop_cases();
