@@ -74,8 +74,11 @@ typedef struct s_thread
 	uint64_t threadID;
 	uint64_t pinnedCPU;   // the CPU number it may run on, or THREAD_NO_AFFINITY
 	// The syscall this thread is inside, set by the dispatcher around the
-	// handler, -1 between calls and from birth; a refused user copy records
-	// it (/sys/memory/usercopy), and wait_if.h reads it as "in a syscall".
+	// handler; -1 from birth, between calls, and from the moment a handler
+	// that never returns through the dispatcher abandons its continuation
+	// (sigreturn's resume of an interrupted spin). A refused user copy
+	// records it (/sys/memory/usercopy), and wait_if.h reads it as "in a
+	// syscall".
 	int64_t syscallNow;
 	// When this thread's current stretch began (wait_if.h): the return from
 	// its last wait inside a syscall, micros_now(); 0 when none is open.

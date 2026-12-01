@@ -1321,7 +1321,10 @@ void scheduler_trigger(core_local_storage_t *cls)
 	if (mp_inScheduler[cls->cpu])
     {
         printd(DEBUG_SCHEDULER,"scheduler_trigger: ERROR: Called but already in scheduler, exiting!\n");
-        wait_if_leave(entry_flags);
+        // Nothing waited: interrupts exactly as the caller had them, WAITSTI
+        // or not (inside a pass they stay off), and no stretch begins.
+        if (entry_flags & 0x200)
+            __asm__ volatile("sti" ::: "memory");
         return;
     }
 //    printd(DEBUG_SCHEDULER,"scheduler_trigger: triggering scheduler\n");

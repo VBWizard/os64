@@ -660,7 +660,12 @@ uint64_t _syscall_dispatch(
 	// (wait_if.h), whose last one ends here, as the handler returns.
 	thread_t *caller = current_thread();
 	if (caller != NULL)
+	{
 		caller->syscallNow = (int64_t)syscall_number;
+		// No stretch is inherited from outside the call, whatever path
+		// left one open.
+		caller->waitStretchUs = 0;
+	}
 	result = entry->func(
 		prepared_args[0], prepared_args[1], prepared_args[2],
 		prepared_args[3], prepared_args[4], prepared_args[5]);
@@ -6174,6 +6179,12 @@ static uint64_t syscall_sigreturn(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		// the stub's caller — the interrupted spin. The loop is sleep's own
 		// shape; it never logically exits, because the continuation standing
 		// here is never resumed.
+		//
+		// This call never comes back through the dispatcher, so it leaves the
+		// syscall here: from the park on, the thread runs in ring 3, and a
+		// wait it takes there (a fault's shared-object spin) must not time a
+		// stretch as though it were inside sigreturn (wait_if.h).
+		thread->syscallNow = -1;
 		for (;;)
 			signal_raise(SIGSLEEP, kTicksSinceStart, thread);
 		__builtin_unreachable();
