@@ -3,7 +3,9 @@
 prints without end is stopped at the file ceiling, one that allocates without
 end at the memory ceiling, one that leaves a process behind has it ended
 with its harness call (while a process of the same name outside the run is
-left alone), and a mutant beside them is judged as usual.
+left alone), and a mutant beside them is judged as usual. And a run stopped
+by a signal to the runner ends the harness call it is in the middle of,
+writes that mutant down as interrupted and exits 130.
 
     python3 tools/test_mutants_parallel_caps.py
 
@@ -22,6 +24,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 RUNNER = pathlib.Path(__file__).resolve().parent / 'mutants_parallel.py'
 FILE_MIB = 2
@@ -46,6 +49,10 @@ mutants = [
     # Leaves a spinner behind it, its pid where the test says, and fails.
     ('leaves-a-child', "(exec -a caps-leftover bash -c 'while :; do :; done') &\n"
      'echo $! > "$CAPS_LEFTOVER"; exit 1'),
+    # Spins until something ends it, its pid where the test says: the run is
+    # stopped in the middle of it.
+    ('spins-until-stopped', "(exec -a caps-leftover bash -c 'while :; do :; done') &\n"
+     'echo $! > "$CAPS_LEFTOVER"; wait'),
     ('passes', 'true'),
 ]
 for name, command in mutants:
@@ -84,7 +91,7 @@ def main():
     # process of the run's: the run must not end it.
     beside = subprocess.Popen(['caps-leftover', '-c', 'while :; do :; done'], executable='/bin/bash')
     pidfile = base / 'leftover.pid'
-    left = None
+    left = spun = runner = None
     try:
         tree, out = base / 'tree', base / 'out'
         for d in ('userland', 'tools', 'abi', 'shared'):
@@ -122,13 +129,51 @@ def main():
             print('skip the memory ceiling: the runner says it has none here')
         biggest = max((f.stat().st_size for f in out.rglob('*') if f.is_file()), default=0)
         check(biggest <= FILE_MIB << 20, 'nothing the run left is larger than the ceiling')
+
+        # A run stopped by a signal to the runner, in the middle of a mutant
+        # whose harness call would otherwise spin for as long as its case
+        # timeout. Each wait has its own bound, so a broken run fails the
+        # case and cannot hang the test.
+        stopfile, stopped = base / 'stopped.pid', base / 'stopped.out'
+        with stopped.open('w') as said_to:
+            runner = subprocess.Popen([sys.executable, str(RUNNER), 'fake_mutants.py:1', '--src', str(tree),
+                                       '--out', str(base / 'out-stopped'), '--file-mib', str(FILE_MIB),
+                                       '--memory-gib', str(MEMORY_GIB), '--only', 'spins-until-stopped'],
+                                      stdout=said_to, stderr=subprocess.STDOUT,
+                                      env=dict(os.environ, CAPS_LEFTOVER=str(stopfile)))
+        until = time.monotonic() + 120
+        while not (stopfile.is_file() and stopfile.read_text().strip()) and time.monotonic() < until \
+                and runner.poll() is None:
+            time.sleep(0.1)
+        spun = int(stopfile.read_text()) if stopfile.is_file() and stopfile.read_text().strip() else None
+        check(spun is not None and leftover(spun), 'a stopped run: its mutant was spinning when the signal came')
+        runner.send_signal(signal.SIGTERM)
+        sent = time.monotonic()
+        try:
+            code = runner.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            code = None
+        gone = spun is not None and not leftover(spun)
+        check(gone, 'and its spinner is gone when the runner is stopped')
+        check(code == 130, f'and the runner exited 130 within ten seconds (exit {code}, '
+                           f'{time.monotonic() - sent:.1f} s)')
+        told = stopped.read_text(errors='replace')
+        check('STOPPED by a signal' in told and 'spins-until-stopped: interrupted' in told
+              and 'spins-until-stopped: caught' not in told,
+              'and the runner said it was stopped, with the mutant interrupted and not caught')
+        check(beside.poll() is None, 'while a process of the same name outside the run is untouched')
     finally:
-        # Each spinner stopped by its own pid: the one beside the run, and
-        # the mutant's should the run have left it.
+        # Each process stopped by its own pid: a runner a broken stop left
+        # running, the spinner beside the runs, and either mutant's should a
+        # run have left it.
+        if runner is not None and runner.poll() is None:
+            runner.kill()
+            runner.wait()
         beside.kill()
         beside.wait()
-        if left is not None and leftover(left):
-            os.kill(left, signal.SIGKILL)
+        for pid in (left, spun):
+            if pid is not None and leftover(pid):
+                os.kill(pid, signal.SIGKILL)
         shutil.rmtree(base)
     print(f'mutants_parallel caps: {"all cases held" if not failed else f"{failed} cases FAILED"}')
     return 1 if failed else 0

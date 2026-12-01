@@ -62,11 +62,21 @@ one that allocates without end, or a harness reading back a log, is ended at
 the second; either reads as a failed case or as "no verdict", and the run
 goes on. The first line of a run says which ceilings it has. Nor does
 anything it starts outlive it, short of leaving its process group: each
-baseline suite and each mutant's harness call runs in a group of its own,
-and whatever is left in the group when the call ends is killed (bounded()). So a harness kills nothing by
-name, which would reach every worker's processes and any other session's,
-and turn a timeout in one worker into a catch in another.
-tools/test_mutants_parallel_caps.py runs a mutant of each kind.
+baseline suite and each mutant's harness call runs in a session and group
+of its own, and whatever is left in the group when the call ends is killed
+(bounded()). So a harness kills nothing by name, which would reach every
+worker's processes and any other session's, and turn a timeout in one
+worker into a catch in another.
+
+STOPPING THE RUN STOPS ITS CALLS. A call in a session of its own is out of
+reach of Ctrl-C, of a stop of the runner's process group and of a closed
+terminal, so the runner answers SIGINT, SIGTERM and SIGHUP itself: it kills
+every call's group, starts none, keeps each stopped worker's copy and logs
+(the call that was cut short is the one to look at) and says where, writes
+the summary of what finished, with each mutant cut short or never started
+as "interrupted", never as caught, and exits 130. Ctrl-Z stops the runner
+and not its calls. tools/test_mutants_parallel_caps.py runs a mutant of
+each kind, and stops a run in the middle of one.
 
 Each mutant's harness call is timed, and summary.txt gives the seconds
 beside its verdict. A mutant that took more than SLOW_TIMES its harness's
@@ -84,6 +94,7 @@ import select
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import sys
 import tempfile
@@ -223,30 +234,63 @@ def capped(command):
     return (MEMORY_CAP if MEMORY_CAPPED else []) + FILE_CAP + command
 
 
+# The leaders of the calls running now, each an unreaped process of ours, so
+# its number names its own group and no other; `stopping` is set by a signal
+# to the runner (stop()). `live` is changed and read under `live_lock` only.
+# The handler runs on the main thread and takes the lock, so bounded(), which
+# takes it too, is never called on the main thread: a signal arriving while
+# the main thread held it would wait on itself.
+live = set()
+live_lock = threading.Lock()
+stopping = threading.Event()
+
+
+def kill_group(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def bounded(command, cwd, env, log, seconds=None):
     """Run `command` (an argument list) under the ceilings, in a session and
     process group of its own, and kill what is left of the group when it
     ends: by itself, or past `seconds` (None: no deadline), when the group
-    is killed leader and all. Its exit code, or 'timeout'.
+    is killed leader and all, or at a stop of the run (stop()). Its exit
+    code, 'timeout', or 'interrupted' when the run is stopping and nothing
+    is started.
 
     A harness that times out one of its cases kills the process it started
     and leaves that process's children running, still in this group; they
-    end here, with the call, and nothing outside the group is touched. The group's number is
-    its leader's, which cannot be given to another process until the leader
-    is reaped, so the leader is waited for without reaping it (its pidfd
-    reads ready at its exit), the group killed, and only then reaped."""
-    p = subprocess.Popen(capped(command), cwd=cwd, env=env, stdout=log, stderr=log, start_new_session=True)
+    end here, with the call, and nothing outside the group is touched. The
+    group's number is its leader's, which cannot be given to another process
+    until the leader is reaped, so the leader is waited for without reaping
+    it (its pidfd reads ready at its exit), the group killed and the leader
+    struck from `live`, and only then reaped."""
+    with live_lock:
+        if stopping.is_set():
+            return 'interrupted'
+        p = subprocess.Popen(capped(command), cwd=cwd, env=env, stdout=log, stderr=log, start_new_session=True)
+        live.add(p.pid)
     ready = os.pidfd_open(p.pid)
     try:
         ended = bool(select.select([ready], [], [], None if seconds is None else max(seconds, 0))[0])
     finally:
         os.close(ready)
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    with live_lock:
+        kill_group(p.pid)
+        live.discard(p.pid)
     code = p.wait()
     return code if ended else 'timeout'
+
+
+def stop(signum, frame):
+    """A signal to the runner: no call starts from now on, and every running
+    call's group is killed, which ends the wait in its bounded()."""
+    stopping.set()
+    with live_lock:
+        for pid in live:
+            kill_group(pid)
 
 
 # The mark a worker writes in the copy it makes: this run's own words, so
@@ -267,13 +311,24 @@ def discard(root):
 
 
 def work(job):
+    """One worker's share: its harness, number, mutant names, the harness's
+    output (None when its baseline failed), each finished mutant's seconds,
+    and the names a stop of the run cut short or never started. A stopped
+    worker keeps its copy and its logs where they are."""
     harness, k, names, suites, limit = job
+    if stopping.is_set():
+        return harness, k, names, '', {}, set(names)
     root = out / f'{harness[:-3]}-{k}'
     root.mkdir()
     (root / MARK).write_text(RUN)
     for d in dirs:
         shutil.copytree(src / d, root / d, symlinks=True)
-    subprocess.run(['git', 'init', '-q', '.'], cwd=root, check=True)
+    # It runs in the runner's own group, where a Ctrl-C at the terminal
+    # reaches it too: a failure during a stop is the stop's.
+    if subprocess.run(['git', 'init', '-q', '.'], cwd=root).returncode != 0:
+        if stopping.is_set():
+            return harness, k, names, '', {}, set(names)
+        raise RuntimeError(f'mutants_parallel: git init failed in {root}')
     tmp = root / 'tmp'
     tmp.mkdir()
     env = dict(os.environ, HOST_BUILD_JOBS=str(args.jobs), TMPDIR=str(tmp))
@@ -286,15 +341,20 @@ def work(job):
                 b.write(f'$ {suite}\n')
                 b.flush()
                 code = bounded(['bash', '-c', suite], root, env, b, deadline - time.monotonic())
+                if stopping.is_set():
+                    return harness, k, names, '', {}, set(names)
                 if code != 0:
                     o.write(f'BASELINE FAILED ({code}): {suite} (see {logs / "baseline.log"}; '
                             f'the copy is kept)\n')
-                    return harness, k, names, None, {}
+                    return harness, k, names, None, {}, set()
         seconds = {}
-        for name in names:
+        for i, name in enumerate(names):
             o.flush()
             began = time.monotonic()
             bounded([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)], root, env, o)
+            if stopping.is_set():
+                o.flush()
+                return harness, k, names, (root / 'out.txt').read_text(), seconds, set(names[i:])
             seconds[name] = time.monotonic() - began
     text = (root / 'out.txt').read_text()
     kept = out / 'logs' / root.name
@@ -302,7 +362,7 @@ def work(job):
     shutil.move(str(logs), str(kept))
     shutil.move(str(root / 'out.txt'), str(kept / 'out.txt'))
     discard(root)
-    return harness, k, names, text, seconds
+    return harness, k, names, text, seconds, set()
 
 
 jobs = [job for spec in args.harnesses for job in plan(spec)]
@@ -317,8 +377,10 @@ print(f'mutants_parallel: no file past {args.file_mib} MiB; '
       + (f'no worker past {args.memory_gib} GiB of memory' if MEMORY_CAPPED else
          'NO MEMORY CEILING (systemd-run --user --scope does not work here)'), flush=True)
 verdicts, broken, took = {}, [], {}
+for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(signum, stop)
 with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-    for harness, k, names, text, seconds in pool.map(work, jobs):
+    for harness, k, names, text, seconds, cut in pool.map(work, jobs):
         for name, t in seconds.items():
             took[harness, name] = t
         if text is None:
@@ -326,12 +388,19 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             for name in names:
                 verdicts[harness, name] = 'baseline failed'
             continue
-        mine = set(names)
+        # A mutant cut short is "interrupted" whatever its harness printed
+        # before it was killed.
+        for name in cut:
+            verdicts[harness, name] = 'interrupted'
+        mine = set(names) - cut
         for name, verdict in VERDICT.findall(text):
             if name in mine:
                 verdicts[harness, name] = verdict
         for name in names:
             verdicts.setdefault((harness, name), 'no verdict')
+if stopping.is_set():
+    print(f'mutants_parallel: STOPPED by a signal; the stopped workers\' copies and every log are in {out}',
+          flush=True)
 
 def line(key):
     h, n = key
@@ -354,4 +423,4 @@ for harness in sorted({h for h, _ in took}):
             print(f'SLOW: {h[:-3]} {n}: {t:.0f} s, {t / median:.0f}x the harness median of {median:.0f} s')
 for b in broken:
     print(f'BASELINE FAILED, not run: {b}')
-sys.exit(0 if caught == len(verdicts) else 1)
+sys.exit(130 if stopping.is_set() else 0 if caught == len(verdicts) else 1)
