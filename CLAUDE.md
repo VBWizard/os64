@@ -409,6 +409,9 @@ make -C kernel test-elf
   `mount_prefix` is now a kmalloc'd canonical-path copy owned by the handle
   (it used to point into the table — mounts unmount now), and nested mount
   points list in their parent via the same synthetic readdir "/" always used.
+  **`/dev/alerts`** captures the boot's storage alerts at open. A reader
+  acknowledges an observed event or expired summary by writing its ID and
+  selector to **`/dev/alertack`** (`os64_alert_ack_t`).
   **`/sys/mounts`** (df's data: fstype, device, GUID, mode, totals from the
   `space` fop, open counts) and **`/sys/block`** (lsblk's data: devices by
   their SYSTEM names — `nvme0`/`sata0`/`ram0`, `block_assign_dev_names`,
@@ -630,7 +633,8 @@ own (ackprobe.c says why) and its verdict is the counters'.
   **`/dev/audio`** and a SINK empties the ring by PULLING (`audio_pull`),
   from its own thread at its own pace. The seam never calls into a sink
   with a fact: a pause and a flush are what the sink's next pull tells it
-  (`paused`, a new `generation`). With no sink attached the NULL SINK is the
+  (`paused`, a new `generation`). During a pause, a pending notification can
+  supply output while the media position holds. With no sink attached the NULL SINK is the
   sink: **`kaudio`**, a daemon in `knet`'s shape, takes frames at the rate
   a real output would and discards them, so `play` on a machine with no
   headphones runs for the length of the song. The tick rings `kaudio` only
@@ -642,7 +646,8 @@ own (ackprobe.c says why) and its verdict is the counters'.
   handle kinds (`HANDLE_AUDIO`, three faces; devfs.h § THE ALIAS): the
   write and the tap's read wait, and the position is asked for often enough
   that it must cost a syscall and no more. **`/dev/audioctl`** (`pause`,
-  `resume`, `flush`, `format`) and **`/dev/volume`** (0 to 100, applied at
+  `resume`, `flush`, `format`, `chime`) and **`/dev/volume`** (0 to 100,
+  `mute`, or `unmute` to restore the last audible setting, applied at
   the pull, unless the sink OWNS the volume: then the number is carried
   out at the sink's end, headphones with absolute volume, and the pull
   applies no gain) are plain devfs text, and anyone may write them. A sink

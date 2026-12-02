@@ -25,6 +25,13 @@ int os64_ui_theme_save_snapshot(const char *name, const os64_ui_theme_t *theme,
                                 const char *bytes, size_t length, bool replace)
 { (void)bytes; (void)length; return os64_ui_theme_save(name,theme,replace); }
 
+int os64_ui_theme_save_alert(const char *name, const os64_ui_theme_t *theme,
+                            const char *bytes, size_t length, bool replace, const uint32_t *alert)
+{
+    assert(alert);
+    return os64_ui_theme_save_snapshot(name,theme,bytes,length,replace);
+}
+
 static void contained(const os64_ui_widget_t *w)
 {
     if (w->hidden) return;

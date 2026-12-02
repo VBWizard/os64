@@ -179,6 +179,15 @@ int main(int argc, char **argv)
     assert(!os64_ui_theme_save("Copied", &electric, true));
     assert(!os64_ui_theme_load_snapshot("Copied", &loaded, carried, sizeof(carried), &carried_len));
     assert(strstr(carried,extra)); unchanged(&loaded,&electric);
+    uint32_t alert = 0xffab2435;
+    size_t alert_length = 0;
+    assert(os64_ui_theme_save_alert("Alert", &electric, NULL, 0, false, &alert) == 0);
+    assert(os64_ui_theme_load_snapshot("Alert", &loaded, carried, sizeof(carried), &alert_length) == 0);
+    assert(os64_ui_alert_color_decode(carried, alert_length) == alert);
+    assert(os64_ui_theme_save("Alert", &paper, true) == 0);
+    assert(os64_ui_theme_load_snapshot("Alert", &loaded, carried, sizeof(carried), &alert_length) == 0);
+    assert(os64_ui_alert_color_decode(carried, alert_length) == alert);
+    assert(os64_ui_alert_color_decode("", 0) == OS64_UI_ALERT_DEFAULT);
     puts("appearance saved: round trips, full schema, names, I/O failures, atomic publication, concurrent create, startup merge passed");
     return 0;
 }

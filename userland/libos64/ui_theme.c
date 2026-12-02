@@ -130,7 +130,7 @@ static const theme_key_t kThemeKeys[] = {
 // Parse a 6-digit RGB hex span ("2a62b8") into opaque XRGB. Returns false on
 // anything else — a color the user wrote wrong should be refused loudly, not
 // half-parsed into a surprise.
-static bool parse_color(const char *s, size_t len, uint32_t *out)
+bool ui_theme_rgb(const char *s, size_t len, uint32_t *out)
 {
 	if (len != 6)
 		return false;
@@ -228,7 +228,7 @@ static bool theme_setting(const char *name, const char *value, void *user)
         if (p->session && !session_key(key)) { p->bad = true; return false; }
         void *field = (char *)&p->candidate + key->offset;
         bool ok = key->kind == THEME_COLOR ?
-            parse_color(value, os64_strlen(value), field) :
+            ui_theme_rgb(value, os64_strlen(value), field) :
             parse_metric(value, os64_strlen(value), field);
         if (!ok) { p->bad = true; return false; }
         p->seen |= (uint64_t)1 << i;
@@ -360,6 +360,27 @@ int64_t os64_ui_theme_encode(const os64_ui_theme_t *t, char *text, size_t cap)
     return theme_encode(t, text, cap, false, UINT64_MAX);
 }
 
+static bool alert_setting(const char *key, const char *value, void *ctx)
+{
+    if (key && os64_streq_nocase(key,"alert.critical"))
+        ui_theme_rgb(value,os64_strlen(value),ctx);
+    return true;
+}
+
+uint32_t os64_ui_alert_color_decode(const char *text, size_t length)
+{
+    uint32_t color = OS64_UI_ALERT_DEFAULT;
+    if (length) os64_conf_parse(text,length,alert_setting,&color);
+    return color;
+}
+
+uint32_t os64_ui_alert_color_startup(void)
+{
+    uint32_t color = OS64_UI_ALERT_DEFAULT;
+    os64_conf_find_read("theme.conf",alert_setting,&color,NULL,0);
+    return color;
+}
+
 int64_t os64_ui_theme_snapshot_startup(char *text, size_t cap)
 {
     char *original = NULL;
@@ -376,7 +397,7 @@ int64_t os64_ui_theme_snapshot_startup(char *text, size_t cap)
     os64_memcpy(text, STARTUP_OVERLAY, prefix);
     int64_t n = 0;
     if (usable) n = ui_envelope_select(original, length,
-        OS64_UI_COMPONENT_PALETTE | OS64_UI_COMPONENT_TREATMENT | UI_ENVELOPE_FONTS,
+        OS64_UI_COMPONENT_PALETTE | OS64_UI_COMPONENT_TREATMENT | UI_ENVELOPE_FONTS | UI_ENVELOPE_ALERT,
         true, text + prefix, cap - prefix);
     else text[prefix] = 0;
     os64_free(original);
@@ -401,10 +422,13 @@ static bool startup_text_valid(const char *text, size_t length, void *user)
 }
 
 int64_t os64_ui_theme_set_startup(const os64_ui_theme_t *t)
+{ return os64_ui_theme_startup_alert(t, NULL); }
+
+int64_t os64_ui_theme_startup_alert(const os64_ui_theme_t *t, const uint32_t *alert)
 {
     if (!os64_ui_theme_valid(t)) return OS64_CONF_BAD_SETTING;
-    _Static_assert(THEME_KEY_COUNT <= OS64_CONF_WRITE_MAX, "theme must fit one save");
-    os64_conf_pair_t pairs[THEME_KEY_COUNT];
+    _Static_assert(THEME_KEY_COUNT + 1 <= OS64_CONF_WRITE_MAX, "theme must fit one save");
+    os64_conf_pair_t pairs[THEME_KEY_COUNT + 1];
     char values[THEME_KEY_COUNT][16];
     for (size_t i = 0; i < THEME_KEY_COUNT; ++i) {
         const theme_key_t *key = &kThemeKeys[i];
@@ -416,7 +440,13 @@ int64_t os64_ui_theme_set_startup(const os64_ui_theme_t *t)
         pairs[i] = (os64_conf_pair_t){key->key, values[i]};
     }
     if (os64_ui_theme_preserve_session() != 0) return OS64_CONF_IO_ERROR;
-    return os64_conf_write_checked("theme.conf", pairs, THEME_KEY_COUNT, startup_text_valid, NULL);
+    char rgb[8];
+    size_t count = THEME_KEY_COUNT;
+    if (alert) {
+        os64_snprintf(rgb,sizeof(rgb),"%06x",*alert & 0xffffffu);
+        pairs[count++] = (os64_conf_pair_t){"alert.critical",rgb};
+    }
+    return os64_conf_write_checked("theme.conf", pairs, count, startup_text_valid, NULL);
 }
 
 void os64_ui_theme_merge(os64_ui_theme_t *dst, const os64_ui_theme_t *src,

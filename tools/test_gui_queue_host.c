@@ -101,17 +101,24 @@ int main(void)
         assert(gui_event_queue_push(&q,&fs)==1);
         fs.tick=9;
         assert(gui_event_queue_push(&q,&fs)==1);
+        input_event_t activate={.type=INPUT_EVENT_ACTIVATE};
+        assert(gui_event_queue_push(&q,&activate)==1);
+        assert(gui_event_queue_push(&q,&activate)==1);
         assert(gui_event_queue_push(&q,&fr2)==1);
         assert(!q.lost_pending);
         assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_FRAME);
         assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_WINDOW_FULL_SCREEN && out.tick==9);
+        assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_ACTIVATE);
         assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_MOUSE_MOVE);
         q=(gui_event_queue_t){.head=offset,.tail=offset};
+        assert(gui_event_queue_push(&q,&activate)==1 && gui_event_queue_pending(&q));
+        assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_ACTIVATE);
+        assert(!gui_event_queue_pending(&q));
         assert(gui_event_queue_push(&q,&fs)==1 && gui_event_queue_pending(&q));
         assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_WINDOW_FULL_SCREEN);
         assert(!gui_event_queue_pending(&q) && !gui_event_queue_pop(&q,&out));
     }
     puts("gui queue: 64 wrap positions; drop/eviction reset, control order, overflow fairness, frame answers and "
-         "full-screen changes passed");
+         "full-screen changes and activation passed");
     return 0;
 }

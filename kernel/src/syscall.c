@@ -205,6 +205,12 @@ static uint64_t syscall_gui_window_get_surface(uint64_t arg0, uint64_t arg1, uin
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
 static uint64_t syscall_gui_window_get_state(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
+static uint64_t syscall_gui_corner_place(uint64_t h,uint64_t options,uint64_t right,
+    uint64_t top,uint64_t unused4,uint64_t unused5)
+{
+    (void)unused4; (void)unused5;
+    return gui_corner_place((int64_t)h,options,right,top);
+}
 static uint64_t syscall_gui_window_set_pinned(uint64_t a0,uint64_t a1,uint64_t a2,
     uint64_t a3,uint64_t a4,uint64_t a5)
 {
@@ -354,6 +360,7 @@ syscall_entry_t syscall_table[MAX_SYSCALLS] = {
 	SYSCALL_DEFINE(SYSCALL_GUI_SCREEN_INFO,        "gui_screen_info",        syscall_gui_screen_info,        false, 0x00),  // arg0/arg1 = uint32_t outs, EITHER may be NULL (handler validates)
 	SYSCALL_DEFINE(SYSCALL_GUI_EVENT_WAIT,         "gui_event_wait",         syscall_gui_event_wait,         false, 0x00),  // arg1 = input_event_t out OR NULL (nullable: NULL = wait, don't take — handler validates); BLOCKS (like read)
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_SET_CONTENT_SIZE,"gui_window_set_content_size",syscall_gui_window_set_content_size,false,0),
+    SYSCALL_DEFINE(SYSCALL_GUI_CORNER_PLACE,"gui_corner_place",syscall_gui_corner_place,false,0),
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_SET_PINNED,"gui_window_set_pinned",syscall_gui_window_set_pinned,false,0),
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_SET_FULL_SCREEN,"gui_window_set_full_screen",syscall_gui_window_set_full_screen,false,0),
     SYSCALL_DEFINE(SYSCALL_GUI_WINDOW_FOCUS,"gui_window_focus",syscall_gui_window_focus,false,0),
