@@ -1,10 +1,6 @@
 # libsound: speexdsp's resampler, ported
 
-`libsound.so` changes the sample rate of 16-bit PCM. `/dev/audio` takes one
-rate (48 kHz, `os64/audio.h`); a great deal of sound is at another (a CD's
-44.1 kHz, and much of what a web page sends), so a player resamples first.
-The interface is `os64/resample.h`, four functions. `play` is its first
-user; yonder's media element will be the second.
+`libsound.so` resamples interleaved signed 16-bit PCM for device playback and planar Float32 PCM for buffered audio. The planar interface keeps the original channel order and sample precision through rate conversion. Both interfaces are declared in `os64/resample.h`.
 
 The work is speexdsp's resampler, **unmodified**. Signal-processing code in
 this arc is ported and proven, not written here (BLUETOOTH_AUDIO.md

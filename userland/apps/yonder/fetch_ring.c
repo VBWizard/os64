@@ -68,8 +68,12 @@ size_t yonder_fetch_ring_grow_size(const yonder_fetch_ring_t *g, int64_t length,
     // One byte past the body: the writer lends room for the read that finds
     // its end, and a ring the body filled exactly would grow again for it.
     uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r + 1 : 0;
+    // With no length to aim at, four times: each grow copies the full ring,
+    // so a ring that quadruples reaches the size a lagging body needs in
+    // half the grows of one that doubles, and copies about a third of that
+    // size where doubling copies about all of it.
     if (want <= g->cap)
-        want = g->cap > window / 2 ? window : (uint64_t)g->cap * 2;
+        want = (uint64_t)g->cap * 4;
     else if (want > window)
         want = window;
     else

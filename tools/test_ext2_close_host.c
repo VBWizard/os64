@@ -8,6 +8,7 @@
 #include "ext2_internal.h"
 #include "ext2_vfs.h"
 #include "CONFIG.h"
+#include "storage_alerts.h"
 
 static FILE *disk;
 static vfs_filesystem_t fs;
@@ -16,6 +17,7 @@ static bool remove_on_lock;
 static unsigned fail_write;
 static char alarm_line[1024];
 bool kTestingExpectedNoise;
+volatile uint64_t kTicksSinceStart;
 volatile uint64_t kSystemCurrentTime = 1700000000;
 
 uint64_t spinlock_acquire_irqsave(spinlock_t *lock)
@@ -87,8 +89,16 @@ static void check_unlink_failure(bool interior, uint32_t blocks, uint32_t inodes
     }
     uint32_t head = e->sb.s_last_orphan;
     alarm_line[0] = 0;
+    os64_alert_snapshot_t before, after;
+    storage_alert_snapshot(&before);
     fail_write = 5;
     assert(fs.fops->close(victim) == 0);
+    storage_alert_snapshot(&after);
+    assert(after.count == before.count + 1 && storage_alert_pending());
+    assert(!strcmp(after.entries[0].mount, "/"));
+    assert(strstr(after.entries[0].detail, "could not unlink released orphan"));
+    assert(storage_alert_ack((os64_alert_ack_t){.id = after.entries[0].id}));
+    assert(!storage_alert_pending());
     assert(!fail_write && fs.read_only && e->sb.s_last_orphan == head);
     assert(strstr(alarm_line, "ext2 /: could not unlink released orphan"));
     assert(strstr(alarm_line, interior ? "predecessor update failed" : "superblock head update failed"));
@@ -140,6 +150,21 @@ int main(int argc, char **argv)
     check_unlink_failure(true, blocks, inodes);
     assert(fs.fops->uninitialize(&fs) == 0);
     assert(fclose(disk) == 0);
+    os64_alert_snapshot_t snapshot;
+    for (int i = 0; i <= OS64_ALERT_CAPACITY; ++i)
+        storage_alert_publish("/test", "test transition");
+    storage_alert_snapshot(&snapshot);
+    uint64_t through = snapshot.expired_through;
+    assert(snapshot.count == OS64_ALERT_CAPACITY && snapshot.expired_pending == 1);
+    storage_alert_publish("/test", "later transition");
+    assert(!storage_alert_ack((os64_alert_ack_t){through, 1}));
+    storage_alert_snapshot(&snapshot);
+    assert(snapshot.expired_pending == 2);
+    for (size_t i = 0; i < snapshot.count; ++i)
+        assert(storage_alert_ack((os64_alert_ack_t){snapshot.entries[i].id, 0}));
+    assert(storage_alert_pending());
+    assert(storage_alert_ack((os64_alert_ack_t){snapshot.expired_through, 1}));
+    assert(!storage_alert_pending());
     puts("ext2 concurrent last close and rm passed");
     return 0;
 }

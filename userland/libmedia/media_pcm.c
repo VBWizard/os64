@@ -42,6 +42,13 @@ static double sample(const media_pcm_in_t *in, uint32_t channel, uint32_t frame)
     return 0;
 }
 
+void media_pcm_read_channel(const media_pcm_in_t *in, uint32_t channel, uint32_t first,
+                            uint32_t frames, float *out)
+{
+    for (uint32_t i = 0; i < frames; ++i)
+        out[i] = (float)sample(in, channel, first + i);
+}
+
 // A full-scale value (-1.0 to 1.0 nominal) as the nearest 16-bit sample,
 // clamped. A NaN is silence.
 static int16_t to_s16(double v)

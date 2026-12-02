@@ -967,7 +967,7 @@ static char *log_string(char **at, const char *s)
 /* MERGING. An attribute set again, or a text replaced again, says nothing a
  * reader of invalidations needs the first entry for: the entry already in
  * the log for the same target (and, for an attribute, the same name) is
- * taken out, and the new one goes to the tail with the new version. It is
+ * superseded by an entry at the tail with the new version. It is
  * sound because an entry carries no value (the log keeps no old value or
  * text), so no reader of the log can see an intermediate one: the newest
  * entry says everything the earlier one did. What must hear every change
@@ -1095,6 +1095,15 @@ static void log_change(HDoc *d, const os64_html_change_t *c)
         return;
     }
     log_prune(d);
+    /* Parser text often arrives one character at a time. A text entry holds
+     * its target, without a value, so a matching tail is already in order
+     * and owns the right reference. Readers advance by version. */
+    HChange *tail = d->log_tail;
+    if (c->kind == OS64_HTML_CHANGE_TEXT && tail && tail->entry.kind == c->kind &&
+        tail->entry.target == c->target) {
+        tail->entry.version = d->version;
+        return;
+    }
     log_merge(d, c);
     size_t cap = log_limit(d), bytes = sizeof(HChange);
     if (c->nadded > (SIZE_MAX - bytes) / sizeof(HNode *)) { log_lost(d); return; }

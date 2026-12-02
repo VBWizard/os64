@@ -5151,6 +5151,29 @@ static bool s_planes_off_asked;
 // asks; `--mse=off` keeps them off whatever the file says, to compare the
 // fed path against a plain file on one page.
 static bool s_mse;
+static bool s_web_audio;
+
+/* Buffer allocation and finalization run on the window thread. The charge
+ * belongs to the program even if a channel outlives its creating page. */
+static size_t s_audio_sample_bytes;
+static bool reserve_audio_samples(void *opaque, size_t bytes)
+{
+    (void)opaque;
+    if (bytes > ((size_t)256 << 20) - s_audio_sample_bytes)
+        return false;
+    s_audio_sample_bytes += bytes;
+    return true;
+}
+
+static void release_audio_samples(void *opaque, size_t bytes)
+{
+    (void)opaque;
+    s_audio_sample_bytes -= bytes;
+}
+
+static const os64_dom_web_audio_provider_t s_audio_provider = {
+    .reserve_samples = reserve_audio_samples, .release_samples = release_audio_samples
+};
 static int s_mse_asked;             // 1 on, -1 off, 0 as the file says
 // `--mse-quota=<picture>[,<sound>]` (each a count with K or M after it,
 // os64_media_fed_quota_parse): small quotas for every fed media's buffers,
@@ -17608,6 +17631,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
+        .web_audio = s_web_audio ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
@@ -27555,6 +27579,7 @@ int main(int argc, char **argv)
     s_reduce_motion = yonder_settings_saved_reduce_motion();
     s_shadow_dom = yonder_settings_saved_shadow_dom();
     s_ranges = yonder_settings_saved_ranges();
+    s_web_audio = yonder_settings_saved_web_audio();
     s_planes = !s_planes_off_asked && yonder_settings_saved_planes();
     s_mse = s_mse_asked != 0 ? s_mse_asked > 0 : yonder_settings_saved_mse();
     s_ledger = yonder_settings_saved_ledger();

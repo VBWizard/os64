@@ -255,6 +255,9 @@ typedef struct window
     uint16_t  client_handle;  // assigned before birth focus notifications
     bool      retiring;      // task sweep excludes doomed focus successors
 
+    char primary_app[128];   // executable name for duplicate-launch activation, empty on secondary windows
+    bool skip_switcher;      // opt out of keyboard cycling while remaining focusable
+    bool attention;          // raised alert without taking keyboard focus
     char      title[GUI_WINDOW_TITLE_MAX];
 
     // Effective content floors; popup defaults are capped by birth capacity.
@@ -370,6 +373,8 @@ void wm_set_title(window_t *w, const char *title, bool utf8);
 
 // Pin (or unpin) a window — see GUI_WINDOW_PINNED. Re-places it at the top
 // of its new band and damages its frame. A no-op if already in that state.
+void wm_corner_return_focus(window_t *w);
+void wm_corner_policy(window_t *w, bool skip, bool attention);
 void wm_set_pinned(window_t *w, bool pinned);
 
 // The capacity rule, in ONE place because two allocators must agree on it:

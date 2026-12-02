@@ -1,10 +1,15 @@
 id,task,depends_on,status,done_in,notes
-WA.1,Buffered Web Audio playback,,design-review,,Direct API and hardware gates plus default-on approval in WEB_AUDIO.md
-WA.1.6,Development switch and provider seam,,todo,,ADDED 2026-12-01 after review to test bindings against a fake before exposing the backend
-WA.1.1,Channel-preserving decode and AudioBuffer bindings,WA.1.6,todo,,Exercise acquisition across script edits with the fake provider and account for decoded storage
+WA.1,Buffered Web Audio playback,,code,,Direct API and hardware gates plus default-on approval in WEB_AUDIO.md
+WA.1.6,Development switch and provider seam,,doing,,ADDED 2026-12-01 after review to test bindings against a fake before exposing the backend
+WA.1.1,Channel-preserving decode and AudioBuffer bindings,WA.1.6,doing,,Exercise acquisition across script edits with the fake provider and account for decoded storage
+WA.1.9,Standalone AudioBuffer and sample accounting,,done,#811,ADDED 2026-12-01 to validate mutable channels and transferred backing storage independently of decode and playback
 WA.1.7,AudioParam timeline and rate interpolation,WA.1.6,todo,,ADDED 2026-12-01 after review to give automation and fractional-rate PCM their own proofs
 WA.1.2,Source scheduling and gain graph,WA.1.1 WA.1.7,todo,,Match PCM for independent voices and channel mixing and retire completed inputs
 WA.1.3,Bounded rendering and output integration,WA.1.2,todo,,Measure warm and cold first takes and release the device through silence
 WA.1.4,Window bindings and context lifecycle,WA.1.3,todo,,Activation and headphone routing and safe completion across realm retirement
 WA.1.5,Independent fixtures and hardware acceptance,WA.1.4,todo,,Verify latency and A/V coexistence and counts for workers and source lifetimes
 WA.1.8,Compatibility decision and default-on release,WA.1.5,todo,,ADDED 2026-12-01 after review to gate default-on on actual page outcomes and approval
+WA.1.10,Float32 planar rate conversion for buffered decode,,done,#812,ADDED 2026-12-01 because decoded channels need independent filter history and sub-S16 precision at the context rate
+WA.1.11,Decode complete media sources into bounded Float32 blocks,WA.1.10,done,#813,ADDED 2026-12-01 to validate native WAV and MP3 decode and expansion limits before scheduling asynchronous JS jobs
+WA.1.12,Render independent one-shot sources from acquired PCM,WA.1.11,done,#814,ADDED 2026-12-01 to isolate paired effect starts and rate changes from the HTML media event queue and compare rendered samples and completion frames
+WA.1.13,Acquire immutable AudioBuffer channels for independent starts,WA.1.9,done,#816,ADDED 2026-12-01 to preserve in-flight samples across subsequent script edits while sharing consecutive acquisitions

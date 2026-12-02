@@ -50,6 +50,9 @@ mutants = [
     ('ring-grow-leaves-no-room-for-the-end', R,
      '    uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r + 1 : 0;',
      '    uint64_t want = length >= 0 && (uint64_t)length >= g->r ? (uint64_t)length - g->r : 0;'),
+    ('ring-grow-no-length-doubles', R, '        want = (uint64_t)g->cap * 4;', '        want = (uint64_t)g->cap * 2;'),
+    ('ring-grow-no-length-stays', R, '        want = (uint64_t)g->cap * 4;', '        want = (uint64_t)g->cap + 4096;'),
+    ('ring-grow-passes-the-window', R, '    return want > window ? window : (size_t)want;', '    return (size_t)want;'),
 ]
 
 caught, missed, unbuilt = [], [], []

@@ -7,12 +7,18 @@
   fed three times over with a rising timestampOffset (30 s of stream), each
   fragment appended once the position is within 4 s of it (a live stream
   arrives at its own pace), a window of 8 s kept by removing what falls
-  behind it, and setLiveSeekableRange moved with the window. Needs
-  yonder's `mse = on`.
+  behind it, and setLiveSeekableRange moved with the window. A picture
+  alone: no sound on this page. Needs yonder's `mse = on`.
 
   What to look for: the strip shows the position alone and a seek bar over
-  the window (as Chromium's controls do for a live stream), the thumb moving
-  along it as the window slides.
+  the window (as Chromium's controls do for a live stream). The page moves
+  the window 2 s at a time; the bar's ends follow at the pace of play, so
+  the thumb holds still where play stands in the window rather than
+  creeping along and snapping back at each step, and the buffered (darker)
+  bar stays at the bar's end. About four seconds in the thumb jumps to the
+  start and then to the end once: the page's own checks seek there. Near
+  the end the page clears the live range and ends the stream, so the bar
+  becomes an ordinary one over 0 to 30 s.
 
   Checked, in order, each logged:
   - duration is Infinity, and seekable is one range: the live range joined
@@ -46,10 +52,15 @@
     if (!ok) throw new Error(what);
     held.push(what);
   }
+  // A seek, resolved at its `seeked` with the position read at once after
+  // the assignment (the seek's new position): read at `seeked`, a playing
+  // element has already moved on from it.
   function seekTo(t) {
     return new Promise(resolve => {
-      v.addEventListener('seeked', () => resolve(v.currentTime), {once: true});
+      let landed;
+      v.addEventListener('seeked', () => resolve(landed), {once: true});
       v.currentTime = t;
+      landed = v.currentTime;
     });
   }
   // Until the position is past `t`.

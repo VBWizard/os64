@@ -77,6 +77,7 @@
 
 #include "../avtest/sine_m4a.h"
 #include "../avtest/sine_mp3.h"
+#include "buffer_source_checks.h"
 
 #define PASS 0x3ED10000
 #define FAIL(step) ((int)(PASS | (step)))
@@ -881,9 +882,69 @@ static int step_accept(void)
     return 0;
 }
 
+typedef struct {
+    uint32_t channels, frames;
+    double squares;
+    bool bad_channel, refuse;
+    float *prefix;
+} PlanarTally;
+
+static bool read_planes(void *opaque, const float *const *planes, uint32_t channels, uint32_t frames)
+{
+    PlanarTally *t = opaque;
+    if (t->refuse) return false;
+    t->bad_channel |= t->channels != channels;
+    for (uint32_t i = 0; i < frames; ++i) {
+        if (channels == 6)
+            for (uint32_t c = 0; c < channels; ++c)
+                t->bad_channel |= planes[c][i] != kSurround[c] / 32768.0f;
+        if (t->prefix && t->frames + i < SOURCE_CLIP) t->prefix[t->frames + i] = planes[0][i];
+        t->squares += (double)planes[0][i] * planes[0][i];
+    }
+    t->frames += frames;
+    return true;
+}
+
+static int step_buffer_decode(void)
+{
+    static uint8_t wav[44 + 1536 * 12];
+    size_t size = make_wav(wav, 6, 48000, 1536, surround);
+    size_t budget = 1536 * 6 * sizeof(float);
+    Memory mem;
+    os64_media_source_t src = source_of(&mem, wav, size, true);
+    PlanarTally t = {.channels = 6};
+    int r = os64_media_decode_buffer(&src, 48000, budget, read_planes, &t);
+    if (r || t.frames != 1536 || t.bad_channel) return FAIL(25);
+    src = source_of(&mem, wav, size, true);
+    t = (PlanarTally){.channels = 6};
+    r = os64_media_decode_buffer(&src, 48000, budget - 1, read_planes, &t);
+    if (r != OS64_MEDIA_NO_MEMORY || t.frames >= 1536) return FAIL(26);
+    src = source_of(&mem, wav, size, true);
+    t = (PlanarTally){.refuse = true};
+    if (os64_media_decode_buffer(&src, 48000, budget, read_planes, &t) != OS64_MEDIA_NO_MEMORY)
+        return FAIL(27);
+    src = source_of(&mem, kSineMp3, sizeof(kSineMp3), true);
+    static float clip[SOURCE_CLIP];
+    t = (PlanarTally){.channels = 1, .prefix = clip};
+    r = os64_media_decode_buffer(&src, 48000, 48000 * sizeof(float), read_planes, &t);
+    double ppm = t.frames ? __builtin_sqrt(t.squares / t.frames) * 1e6 : 0;
+    if (r || t.frames != 48000 || t.bad_channel ||
+        !(ppm >= SINE_MP3_RMS_PPM * .99 && ppm <= SINE_MP3_RMS_PPM * 1.01)) {
+        say("planar MP3 (frames, RMS per million)", t.frames, (long)ppm);
+        return FAIL(28);
+    }
+    int voices = source_pairs(clip);
+    if (voices) { say("paired MP3 playback check", voices, 0); return FAIL(29); }
+    os64_printf("mediatest: 360 overlapping starts from one MP3 decode, samples and completions verified\n");
+    os64_printf("mediatest: six independent WAV channels, output quota and sink refusal, "
+                "mono MP3 at 48000 frames verified\n");
+    return 0;
+}
+
 int main(void)
 {
     int failed = step_threads();      // first: see step 10 above
+    if (!failed) failed = step_buffer_decode();
     if (!failed) failed = steps_mp3();
     if (!failed) failed = steps_wav();
     if (!failed) failed = step_resampled_seek();
