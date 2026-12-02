@@ -14,7 +14,9 @@ runner's copies do not carry without it. The DOM host runs its report
 probe alone (`--report`, where libdom's half of a script's failure is
 checked), since its whole suite outlasts a case's time; and before its
 first mutant a worker runs all three suites inside one case's time. The
-per-mutant logs are in --logs.
+per-mutant logs are in --logs. A case past its time loses its shell, and
+what the shell started is ended with the call, in the namespace the runner
+gives each one; run directly, the harness leaves it running.
 """
 import argparse
 import pathlib
@@ -312,7 +314,6 @@ for name, rel, old, new, harness in mutants:
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 'timeout'
-                subprocess.run(['pkill', '-f', 'yonder-script[s]'])
     finally:
         path.write_bytes(original)
         if path.read_bytes() != original:

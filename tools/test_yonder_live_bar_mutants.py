@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to the controls' seek bar over a span
-(VIDEO.md and MSE_DOM.md; MS.5.1): the bar's value over [from, to], the
-arrows held to the span's ends, the span read from the view, and a sliding
-live window painted again -- against the scripted host's player cases. A
+(VIDEO.md and MSE_DOM.md; MS.5.1): the bar's value over [from, to], a seek
+held to the real span, the span read from the view, the live bar drawn
+against its shown span (live_span.h) and that span kept or forgotten, and a
+sliding live window painted again -- against the scripted host's player
+cases (live_span.c's own rules are test_live_span_mutants.py's). A
 mutant is CAUGHT when they fail, MISSED when they pass, which means a test is
 missing and gets written. A build failure is neither.
 
@@ -36,18 +38,45 @@ mutants = [
     ('the-value-ignores-the-start', PLAYER,
      '    return from + f * (to - from);',
      '    return f * (to - from);'),
-    ('left-stops-at-zero', PLAYER,
-     '                seek_to(ui, p, now - SEEK_STEP > lo ? now - SEEK_STEP : lo);',
-     '                seek_to(ui, p, now - SEEK_STEP > 0 ? now - SEEK_STEP : 0);'),
-    ('right-runs-past-the-end', PLAYER,
-     '                seek_to(ui, p, now + SEEK_STEP < hi ? now + SEEK_STEP : hi);',
-     '                seek_to(ui, p, now + SEEK_STEP);'),
+    ('a-seek-is-not-held-to-the-real-span', PLAYER,
+     '    return t < lo ? lo : t > hi ? hi : t;',
+     '    return t;'),
+    ('left-is-held-to-zero', PLAYER,
+     "                seek_to(ui, p, seek_held(p, now - SEEK_STEP));",
+     "                seek_to(ui, p, now - SEEK_STEP > 0 ? now - SEEK_STEP : 0);"),
     ('a-live-span-is-none', PLAYER,
      '    return v->bar_to > v->bar_from && isfinite(v->bar_from) && isfinite(v->bar_to);',
      '    return v->bar_to > v->bar_from && v->bar_from == 0 && isfinite(v->bar_to);'),
+    ('the-bar-draws-the-real-span', PLAYER,
+     '        bool span = bar_span(p, &lo, &hi);\n        double have_from, have;',
+     '        bool span = seek_span(v, &lo, &hi);\n        double have_from, have;'),
+    ('a-live-bar-is-not-followed', PLAYER,
+     '    if (seek_span(view, &lo, &hi) && isinf(view->duration) && view->duration > 0) {',
+     '    if (false) {'),
+    ('a-finite-bar-keeps-the-live-state', PLAYER,
+     '    } else {\n        yonder_live_span_reset(&p->live);',
+     '    } else {'),
+    ('a-seek-asked-walks-the-span', PLAYER,
+     '    yonder_live_span_jumped(&p->live, t - p->view.position);\n',
+     ''),
+    ('a-drag-does-not-hold-the-span', PLAYER,
+     '        if (p->drag == YONDER_PLAYER_DRAG_SEEK && bar_span(p, &held_from, &held_to)) {',
+     '        if (false && bar_span(p, &held_from, &held_to)) {'),
+    ('the-buffered-range-is-not-mapped', PLAYER,
+     '        yonder_live_span_map(real_lo, real_hi, lo, hi, from, to);',
+     '        (void)lo, (void)hi;'),
+    ('a-drag-maps-the-buffered-range', PLAYER,
+     '    if (isinf(v->duration) && v->duration > 0 && p->drag != YONDER_PLAYER_DRAG_SEEK &&',
+     '    if (((void)p, isinf(v->duration)) && v->duration > 0 &&'),
+    ('the-paint-draws-the-real-buffered-range', PLAYER,
+     '            bar_paint(s, parts.seek, lo, hi, have_from, have, at, v->seekable, t);',
+     '            bar_paint(s, parts.seek, lo, hi, v->arrived_from, v->arrived, at, v->seekable, t);'),
+    ('same-drawing-compares-the-real-buffered-range', PLAYER,
+     '           (int32_t)((a_to - lo) / length * w) == (int32_t)((b_to - b_lo) / b_length * w) &&',
+     '           (int32_t)((a->arrived - lo) / length * w) == (int32_t)((b->arrived - b_lo) / b_length * w) &&'),
     ('a-sliding-window-is-not-repainted', PLAYER,
-     '    if (span != b_span || (span && (lo != b_lo || hi != b_hi)))',
-     '    if (span != b_span)'),
+     '    return (int32_t)((a->position - lo) / length * w) == (int32_t)((b->position - b_lo) / b_length * w) &&',
+     '    return (int32_t)((a->position - lo) / length * w) == (int32_t)((b->position - lo) / length * w) &&'),
 ]
 
 

@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "dom/media.h"
+#include "live_span.h"
 #include "os64/ui.h"
 
 // The box's size, CSS pixels: Chrome's player's, which pages are laid out
@@ -45,6 +46,15 @@ struct yonder_player {
     // shows it at once, so a second press before the element's next view
     // asks from there; the next view says what the element did.
     os64_dom_media_view_t view;
+    // The span the seek bar is drawn against, for `view` (yonder_player_show
+    // makes it): the view's bar_from and bar_to for a finite duration; for a
+    // duration without end, the live span that moves at the pace of play
+    // between the page's steps (live_span.h), `live` its state, held still
+    // while a seek drag is under way. NaN, NaN with no span. A seek asked
+    // from the bar is held to the view's real span, and is no play to the
+    // live span.
+    double shown_from, shown_to;
+    yonder_live_span_t live;
     yonder_player_act_t act;
     void *user;
     // A wheel it has no use for (anywhere but the volume), handed on: the
@@ -109,9 +119,9 @@ void yonder_player_parts(os64_gui_rect_t bounds, bool full, yonder_player_parts_
 // The parts as this player draws them: its bounds, its button if it has one.
 void yonder_player_layout(const yonder_player_t *p, yonder_player_parts_t *out);
 size_t yonder_player_time(double position, double duration, char *out, size_t cap);
-// The value under `x` on a bar spanning `from` to `to` (the seek bar's span,
-// os64_dom_media_view_t's bar_from and bar_to; 0 to 1 for the volume),
-// held to the span; `from` when the span is empty or unknown.
+// The value under `x` on a bar spanning `from` to `to` (the seek bar's
+// shown span, yonder_player_t's shown_from and shown_to; 0 to 1 for the
+// volume), held to the span; `from` when the span is empty or unknown.
 double yonder_player_value_at(os64_gui_rect_t bar, int32_t x, double from, double to);
 
 #endif
