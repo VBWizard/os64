@@ -149,6 +149,11 @@ static int data_view_learn(os64_dom_t *dom, JSContext *ctx)
     return 0;
 }
 
+bool d_is_array_buffer(JSValueConst value)
+{
+    return JS_IsObject(value) && JS_GetClassID(value) == array_buffer_class;
+}
+
 int d_view_kind(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
     if (buffer_classes(ctx) < 0) return -2;

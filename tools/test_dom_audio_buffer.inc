@@ -114,6 +114,67 @@ static void probe_source_release(void *ctx, void *handle)
     live_probe.active = false;
     live_probe.releases++;
 }
+static unsigned decode_release_count;
+static int decode_status;
+static void *probe_decode_submit(uint64_t *owner, const uint8_t *bytes, size_t length, uint32_t rate)
+{
+    if (!*owner) *owner = 1;
+    check(rate == 48000 && length == 1 && *bytes == 7, "decoder receives encoded input and context rate");
+    return &decode_status;
+}
+static int probe_decode_poll(void *job, uint32_t *channels, uint32_t *frames)
+{
+    *channels = 2;
+    *frames = 4;
+    return *(int *)job;
+}
+static void probe_decode_copy(void *job, float *const *planes)
+{
+    (void)job;
+    planes[0][0] = .5f;
+    planes[1][0] = -.25f;
+}
+static void probe_decode_release(void *job) { (void)job; ++decode_release_count; }
+static const os64_dom_audio_decode_t probe_decode = {
+    probe_decode_submit, probe_decode_poll, probe_decode_copy, probe_decode_release
+};
+
+static void decode_cases(DomFixture *f)
+{
+    os64_js_outcome_t out;
+    os64_dom_set_audio_decode(f->binding, &probe_decode);
+    decode_release_count = 0;
+    decode_status = 0;
+    media_script(f, "globalThis.input=()=>new Uint8Array([7]).buffer;let data=input();"
+        "globalThis.seen=[];ac.decodeAudioData(data,b=>seen.push(b)).then(b=>seen.push(b));"
+        "assert(data.byteLength===0 && seen.length===0,'detached synchronously');"
+        "ac.decodeAudioData(data).catch(e=>seen.push(e.name));"
+        "ac.decodeAudioData(new Uint8Array(4)).catch(e=>seen.push(e.name));",
+        "decode detaches the ArrayBuffer and rejects detached and view inputs");
+    (void)os64_dom_media_turn(f->binding);
+    check(!os64_dom_media_due(f->binding), "in-flight decoding does not spin the Window");
+    decode_status = 1;
+    check(os64_dom_media_turn(f->binding) && os64_dom_media_fire(f->binding, &out), "completed decode runs a media task");
+    media_script(f, "assert(seen[0]==='DataCloneError' && seen[1]==='TypeError','input errors');"
+        "let b=seen[2];assert(b===seen[3] && b instanceof AudioBuffer && b.length===4 && b.sampleRate===48000 && "
+        "b.numberOfChannels===2 && b.getChannelData(0)[0]===.5 && b.getChannelData(1)[0]===-.25,'channel transfer');"
+        "seen=[];ac.decodeAudioData(input(),null,e=>seen.push(e)).catch(e=>seen.push(e));", "decode callback and promise share the buffer");
+    decode_status = -1;
+    check(os64_dom_media_turn(f->binding) && os64_dom_media_fire(f->binding, &out), "failed decode runs a media task");
+    media_script(f, "assert(seen.length===2 && seen[0]===seen[1] && seen[0].name==='EncodingError','failure');"
+        "seen=[];for(let i=0;i<9;i++)ac.decodeAudioData(input()).catch(e=>seen.push(e.name));",
+        "failure shares its error; a burst exceeds realm admission");
+    media_script(f, "assert(seen.join()==='EncodingError','ninth request rejected');", "realm decode limit");
+    check(decode_release_count == 2, "finished jobs retired before callbacks");
+    media_script(f, "ac.close();", "closing the context cancels pending decodes");
+    check(decode_release_count == 10, "closing releases every reserved job");
+    for (unsigned i = 0; i < 8; ++i)
+        check(os64_dom_media_fire(f->binding, &out), "cancelled decode settles on the Window");
+    media_script(f, "assert(seen.filter(e=>e==='InvalidStateError').length===8,'close rejections');"
+        "globalThis.ac2=new AudioContext();ac2.decodeAudioData(input());", "new context can submit after close");
+
+}
+
 static void audio_live_cases(void)
 {
     size_t used = 0;
@@ -158,7 +219,13 @@ static void audio_live_cases(void)
     media_script(&f, "const next=ac.createBufferSource();next.buffer=clip;next.start(0,0,undefined);",
                  "an explicitly undefined duration uses the unbounded start");
     check(live_probe.starts == 2 && live_probe.releases == 1, "bounded and unbounded starts admitted");
+    media_script(&f, "let s=ac.createBufferSource();s.buffer=undefined;assert(s.buffer===null,'nullable');"
+        "s.buffer=clip;s.buffer=undefined;assert(s.buffer===null,'clear');"
+        "let name;try{s.buffer=clip}catch(e){name=e.name}assert(name==='InvalidStateError','still one shot');",
+        "nullable buffer assignments preserve the one-shot rule");
+    decode_cases(&f);
     fixture_free(&f);
+    check(decode_release_count == 11, "navigation cancels the remaining decode");
     check(used == 0 && !live_probe.open && live_probe.releases == 2, "navigation retires playing source and samples");
 }
 

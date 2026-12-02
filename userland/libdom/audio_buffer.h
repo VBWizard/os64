@@ -1,6 +1,7 @@
 #ifndef DOM_AUDIO_BUFFER_H
 #define DOM_AUDIO_BUFFER_H
 
+#include "dom/dom.h"
 #include "quickjs.h"
 #include <stdint.h>
 
@@ -14,6 +15,8 @@ typedef struct {
     uint32_t channels, length;
     float rate;
 } DAudioSamples;
+
+JSValue d_audio_decoded_buffer(os64_dom_t *, JSContext *, uint32_t channels, uint32_t frames, float rate, void *job);
 
 /* Pass a zero-initialized or released handle. An externally detached channel
  * gives an empty acquisition. On a JS exception return -1, leaving the

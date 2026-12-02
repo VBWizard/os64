@@ -16,3 +16,4 @@ WA.1.13,Acquire immutable AudioBuffer channels for independent starts,WA.1.9,don
 WA.1.14,Mix Float32 graph channels and apply rendered gain values,WA.1.12,done,#821,ADDED 2026-12-02 to connect independently rendered sources to differently sized inputs and the stereo destination before device integration
 WA.1.15,Live direct buffer sources on a shared renderer,WA.1.13 WA.1.14,done,#823,ADDED 2026-12-02 to play a generated score through a real opt-in AudioContext and verify device output and teardown
 WA.1.16,Play a bounded region from an AudioBuffer,WA.1.15,done,#824,ADDED 2026-12-02 to support the optional start duration and verify cutoff across playback rate changes and explicit stops
+WA.1.17,Decode downloaded audio from the live Window API,WA.1.11 WA.1.15,doing,,ADDED 2026-12-02 after a downloaded MP3 reached the missing decodeAudioData method; cover async decode and nullable buffer assignment

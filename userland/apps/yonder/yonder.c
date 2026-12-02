@@ -224,6 +224,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_STREAM (1u << 5)     // an arriving page has more to parse than one slice
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
 #define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
+#define BELL_AUDIO_DECODE (1u << 10)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 
@@ -17596,6 +17597,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
         .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
+        .audio_decode = s_live_audio ? &yonder_audio_decode_ops : NULL,
         .audio_source_duration = s_live_audio ? yonder_audio_source_duration : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
@@ -27684,6 +27686,7 @@ int main(int argc, char **argv)
     interface_font_finish();
     downloads_follow();
 
+    yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     // The media elements' sessions make their requests as every other
     // request is made (media.h); their threads start with the first.
@@ -27945,6 +27948,7 @@ int main(int argc, char **argv)
     // Then every player closed, so their planes go, and the window with
     // them: nothing below draws or publishes.
     yonder_media_close_players();
+    yonder_audio_decode_shutdown();
     bool window_gone = window_leave();
     leave_mark(LEAVE_WINDOW);
     // The sessions' threads use the jar, the cache and the preflight

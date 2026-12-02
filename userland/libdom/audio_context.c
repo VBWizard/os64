@@ -23,6 +23,15 @@ typedef struct DLiveContext {
     uint32_t id;
 } DLiveContext;
 
+typedef struct DAudioDecode {
+    struct DAudioDecode *next;
+    void *handle;
+    JSValue complete;
+    size_t bytes;
+    uint32_t context, channels, frames;
+    int status;
+} DAudioDecode;
+
 static void release_source(os64_dom_t *dom, DLiveContext *c, DLiveSource **link)
 {
     DLiveSource *s = *link;
@@ -36,6 +45,14 @@ static void close_context(os64_dom_t *dom, DLiveContext **link)
 {
     DLiveContext *c = *link;
     *link = c->next;
+    for (DAudioDecode *job = dom->audio_jobs; job; job = job->next) {
+        if (job->context == c->id && job->handle) {
+            dom->audio_decode->release(job->handle);
+            job->handle = NULL;
+            job->bytes = 0;
+            job->status = -2;
+        }
+    }
     while (c->sources) release_source(dom, c, &c->sources);
     dom->audio_live->close(c->handle);
     d_free(dom, c);
@@ -53,8 +70,129 @@ void d_audio_contexts_reap(os64_dom_t *dom)
     }
 }
 
+void os64_dom_set_audio_decode(os64_dom_t *dom, const os64_dom_audio_decode_t *provider)
+{
+    if (dom && !dom->audio_jobs) dom->audio_decode = provider;
+}
+
+static void drop_decode(os64_dom_t *dom, DAudioDecode *job)
+{
+    if (job->handle) dom->audio_decode->release(job->handle);
+    JS_FreeValueRT(dom->engine, job->complete);
+    d_free(dom, job);
+}
+
+static JSValue decode(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int op, JSValue *data)
+{
+    (void)self; (void)op;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (!dom) return JS_EXCEPTION;
+    uint32_t context;
+    if (argc != 3 || !d_is_array_buffer(argv[0]) || !JS_IsFunction(ctx, argv[1]) || JS_ToUint32(ctx, &context, argv[2]))
+        return JS_ThrowTypeError(ctx, "Expected an ArrayBuffer");
+    int resizable = d_resizable_buffer_source(dom, ctx, argv[0]);
+    if (resizable < 0) return JS_EXCEPTION;
+    if (resizable) return JS_ThrowTypeError(ctx, "Expected a fixed ArrayBuffer");
+    size_t bytes;
+    uint8_t *input = JS_GetArrayBuffer(ctx, &bytes, argv[0]);
+    if (!input && JS_HasException(ctx)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return d_error(ctx, "DataCloneError", "Audio input is detached");
+    }
+    unsigned count = 0;
+    size_t queued = 0;
+    DAudioDecode **tail = &dom->audio_jobs;
+    while (*tail) {
+        ++count;
+        queued += (*tail)->bytes;
+        tail = &(*tail)->next;
+    }
+    DAudioDecode *job = NULL;
+    if (dom->audio_decode && bytes && count < 8 && bytes <= ((size_t)64 << 20) - queued) {
+        job = d_alloc(dom, sizeof(*job));
+        if (job) job->handle = dom->audio_decode->submit(&dom->audio_decode_owner, input, bytes, 48000);
+    }
+    JS_DetachArrayBuffer(ctx, argv[0]);
+    if (!job || !job->handle) {
+        if (job) d_free(dom, job);
+        return d_error(ctx, "EncodingError", "Audio decode unavailable or over budget");
+    }
+    job->context = context;
+    job->bytes = bytes;
+    job->complete = JS_DupValue(ctx, argv[1]);
+    *tail = job;
+    return JS_UNDEFINED;
+}
+
+bool d_audio_decode_poll(os64_dom_t *dom)
+{
+    bool ready = false;
+    for (DAudioDecode *job = dom->audio_jobs; job; job = job->next) {
+        if (!job->status) job->status = dom->audio_decode->poll(job->handle, &job->channels, &job->frames);
+        if (job->status) ready = true;
+    }
+    return ready;
+}
+
+bool d_audio_decode_due(const os64_dom_t *dom)
+{
+    for (DAudioDecode *job = dom->audio_jobs; job; job = job->next)
+        if (job->status) return true;
+    return false;
+}
+
+bool d_audio_decode_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    DAudioDecode **link = &dom->audio_jobs;
+    while (*link && !(*link)->status) link = &(*link)->next;
+    DAudioDecode *job = *link;
+    if (!job) return false;
+    const char *name = "[Web Audio decode]";
+    if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) != OS64_JS_OK) return false;
+    *link = job->next;
+    os64_js_outcome_t access;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    if (ctx) {
+        JSValue value = job->status > 0 ? d_audio_decoded_buffer(dom, ctx, job->channels, job->frames, 48000, job->handle)
+                                        : JS_NULL;
+        bool closed = job->status == -2;
+        JSValue complete = JS_DupValue(ctx, job->complete);
+        drop_decode(dom, job);
+        if (JS_IsException(value) && d_exception_catchable(ctx)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            value = JS_NULL;
+        }
+        if (!JS_IsException(value)) {
+            JSValue error = JS_NULL;
+            if (closed) error = d_dom_exception_new(dom, ctx, "InvalidStateError", "AudioContext closed during decode");
+            else if (JS_IsNull(value)) error = d_dom_exception_new(dom, ctx, "EncodingError", "Audio decode failed");
+            if (!JS_IsException(error)) {
+                JSValueConst args[] = {value, error};
+                os64_js_outcome_t call;
+                os64_js_realm_call(dom->realm, OS64_JS_ABI_ID, complete, JS_UNDEFINED, 2, args, NULL, &call);
+                d_outcome_fold(outcome, &call);
+                if (call.status == OS64_JS_EXCEPTION) d_errors_fire(dom, outcome);
+            }
+            JS_FreeValue(ctx, error);
+        }
+        JS_FreeValue(ctx, complete);
+        JS_FreeValue(ctx, value);
+    } else {
+        drop_decode(dom, job);
+        d_outcome_fold(outcome, &access);
+    }
+    d_task_finish(dom, outcome);
+    d_task_close(dom, name, outcome);
+    return true;
+}
+
 void d_audio_contexts_close(os64_dom_t *dom)
 {
+    while (dom->audio_jobs) {
+        DAudioDecode *job = dom->audio_jobs;
+        dom->audio_jobs = job->next;
+        drop_decode(dom, job);
+    }
     while (dom->audio_contexts) close_context(dom, &dom->audio_contexts);
 }
 
@@ -156,6 +294,7 @@ int d_audio_context_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
     int rc = -1;
     for (int op = OPEN; op <= FINISHED; ++op)
         if (d_method(dom, ctx, helpers, names[op], command, 0, op) < 0) goto done;
+    if (d_method(dom, ctx, helpers, "decode", decode, 3, 0) < 0) goto done;
     JSValue install = JS_Eval(ctx, d_audio_js, d_audio_js_end - d_audio_js, "[Web Audio]", JS_EVAL_TYPE_GLOBAL);
     if (!JS_IsException(install)) {
         JSValueConst args[] = {global, helpers};
