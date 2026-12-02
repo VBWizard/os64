@@ -363,7 +363,7 @@ void kernel_init()
 	// task PML4 clones them at birth. Quietly a no-op when no NIC is
 	// attached — a netless boot is a configuration, not an error.
 	// STACK BEFORE DRIVER, deliberately: init_net_stack claims the seam's
-	// RX handler (and parses IP=/GW=/MASK=) before any NIC exists, so
+	// RX handler before any NIC exists, so
 	// there is no boot window where a frame can arrive unclaimed — the
 	// rx_dropped_no_handler counter should only ever move in a build
 	// where someone unhooked the stack on purpose.
@@ -374,38 +374,22 @@ void kernel_init()
 
 	if (kEnableNet)
 	{
+		if (ax210_wants_uplink())
+			net_select_uplink(NULL);
 		init_net_stack();
 		// Loopback exists whenever networking does, card or no card: it is
 		// how two programs on this machine talk, and it is what a service
 		// announced for this machine alone listens on (REMOTE.md § 1).
 		init_loopback();
 		init_virtio_net();
-		// The e1000 AFTER virtio, deliberately: registration order is
-		// device order, and kNetDevices[0] is the NIC the stack dials
-		// through. A machine offered both keeps the driver that has flown
-		// the most miles; a machine offered only an e1000 (VirtualBox's
-		// default adapter, `-device e1000` on QEMU) gets it as device 0
-		// and never notices the difference. That last clause is the whole
-		// point of the seam.
+		// Legacy boots prefer the first wired NIC in registration order.
 		init_e1000();
-		// And the RTL8125, last for the same reason the e1000 came second:
-		// registration order is device order and the stack dials through
-		// kNetDevices[0]. On the P5 — the only machine in this house that
-		// HAS one — it will be the sole NIC and therefore device 0 anyway.
-		// Everywhere else this call finds nothing and returns, which is what
-		// keeps every existing QEMU boot byte-for-byte as green as before it
-		// existed. (It registers nothing with the seam until it can actually
-		// transmit — see the closing comment in r8125_init_device.)
 		init_r8125();
+		if (kNetDeviceCount) ipv4_configure_wired(kNetDevices[0]);
 		ax210_probe();
-		// DHCP by default when a NIC exists and nobody typed IP= — the
-		// lease overwrites the static convention defaults when it lands
-		// (and if no server answers, those defaults keep working; the
-		// whole policy is argued in dhcp.h). The opening DISCOVER goes
-		// out right here; replies and retries ride the processSignals
-		// poll once the scheduler is up.
-		if (kNetDeviceCount > 0 && kNetIPString[0] == '\0')
-			dhcp_start(kNetDevices[0]);
+		net_device_t *uplink = net_uplink();
+		if (!net_uplink_explicit() && uplink != NULL && kNetIPString[0] == '\0')
+			dhcp_start(uplink);
 	}
     printf("SMP: Initializing ... ");
     kLimineSMPInfo = smp_request.response;
@@ -697,6 +681,22 @@ void kernel_init()
 			// it here than to leave a silent 30 seconds.
 			printf("  /bin/logd launch failed (not on the image?) — serial logging resumes shortly\n");
 		}
+	}
+
+	if (ax210_station_wants_service())
+	{
+		task_t *station = kRootFilesystem != NULL ?
+			task_create("/bin/wifid", 0, NULL, kKernelTask, false, THREAD_NO_AFFINITY) : NULL;
+		ax210_station_bind(station);
+		if (station != NULL)
+		{
+			station->autoReap = true;
+			tty_seat_shell(&kTTY[6], station);
+			printf("ax210: switch to VT7 (Alt+F7) for the local WPA2 passphrase prompt\n");
+			scheduler_submit_new_task(station);
+		}
+		else
+			printf("ax210: unable to launch /bin/wifid for the handshake\n");
 	}
 
 	// THE CONSOLE'S CONFIGURED FACE (CONSOLE_FONTS.md § Persistence), as

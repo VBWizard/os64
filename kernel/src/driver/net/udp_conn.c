@@ -40,7 +40,7 @@
 #include "driver/net/net_wire.h"
 #include "driver/net/udp.h"
 #include "driver/net/udp_conn.h"
-#include "time.h"            // wait() — the ARP-retry nap in udp_conn_write
+#include "time.h"
 
 // One second, same value and same meaning as PIPE_BACKSTOP_TICKS: a
 // liveness backstop against a missed wake, NOT a poll interval — the
@@ -65,13 +65,12 @@ static uint16_t s_next_ephemeral = 49152;
 static void udp_conn_rx(net_device_t* dev, uint32_t src_ip, uint16_t src_port,
                         const void* data, uint16_t length, void* ctx)
 {
-	(void)dev;
 	udp_conn_t* c = (udp_conn_t*)ctx;
 
 	// The connected-UDP filter (ruling #4): this handle hears its dialed
 	// peer and nobody else. Anything else on our ephemeral port is either
 	// a scanner or an accident — counted, dropped, never delivered.
-	if (src_ip != c->peer_ip || src_port != c->peer_port)
+	if (dev != c->dev || src_ip != c->peer_ip || src_port != c->peer_port)
 	{
 		c->rx_dropped_stranger++;
 		return;
@@ -284,17 +283,9 @@ long udp_conn_write(udp_conn_t* c, const void* buf, size_t len)
 	if (len == 0 || len > UDP_CONN_MAX_DGRAM)
 		return -1;   // a datagram is atomic: oversize is an ERROR, never a loop
 
-	// udp_send's -2 means "next hop unresolved, ARP query just went out" —
-	// the documented first-packet behavior. Task context may sleep, so
-	// HERE (unlike the RX-context responders) we can simply wait out the
-	// resolution: retry for up to ~500ms, which is geological time for an
-	// ARP round trip on any link this OS has met.
-	//
-	// EVERY attempt re-asks whether a sibling has hung up meanwhile, and
-	// counts itself in `sending` while the datagram is on its way out: the
-	// close waits for that count before it unbinds the port, so a datagram
-	// can never leave from a port a later dial already owns (Codex #101
-	// rd7).
+	// ARP resolution and a full NIC queue are temporary. Retry this
+	// datagram from task context, rechecking close before each send. The
+	// sending count keeps close from releasing the endpoint during a send.
 	for (int tries = 0; tries < 50; tries++)
 	{
 		uint64_t irqflags = spinlock_acquire_irqsave(&c->lock);
@@ -315,13 +306,10 @@ long udp_conn_write(udp_conn_t* c, const void* buf, size_t len)
 
 		if (rc == 0)
 			return (long)len;
-		if (rc != -2)
+		if (rc != -2 && rc != NET_TX_BUSY)
 			return -1;
-		wait(10);
+		nap(10);
 	}
-	// Neighbor never answered ARP — the peer's problem is now the caller's,
-	// delivered as TIMEOUT (not a generic -1) so silence is tellable from
-	// a bad argument at every layer up to ring 3.
 	return UDP_CONN_ERR_TIMEOUT;
 }
 

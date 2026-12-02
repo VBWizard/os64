@@ -76,7 +76,7 @@ void udp_unbind(uint16_t local_port);
 void udp_input(net_device_t* dev, uint32_t src_ip, uint32_t dst_ip,
                const void* pkt, uint16_t length);
 
-// Send one datagram. udp_send speaks from kNetIPv4Address like everyone;
+// Send one datagram. udp_send uses the bound interface address;
 // udp_send_from exists for DHCP's from-0.0.0.0 requirement (same story as
 // ipv4_send_from — one honest customer). Returns ipv4_send's verdict,
 // including -2 "ARP resolving, retry shortly".

@@ -1,4 +1,5 @@
 #include "task.h"
+#include "driver/net/ax210.h"
 #include "env.h"
 #include "CONFIG.h"
 #include "kmalloc.h"
@@ -1397,6 +1398,7 @@ static void __attribute__((noinline)) task_exit_teardown(void)
 	}
 
 	if (task) {
+		ax210_station_departed(task);
 		// SIBLINGS FIRST, before the handles go. "Exit means exit" (Chris's
 		// ruling, 2026-08-02): when a task dies its threads die with it, and
 		// they are TOLD before their handles are closed so that a worker

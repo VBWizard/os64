@@ -1,4 +1,6 @@
 #include "syscall.h"
+#include "driver/net/ax210.h"
+#include "crypto/wipe.h"
 #include "syscall_numbers.h"
 
 #include <stddef.h>
@@ -48,6 +50,7 @@
 #include "os64/net.h"      // os64_netdest_t — net_dial's in-struct (abi)
 #include "os64/file.h"     // OS64_CLOSE_NOT_COMMITTED — close's third answer (abi)
 #include "os64/mount.h"    // OS64_MOUNT_BAD_ARGS — namespace verbs preserve this ABI verdict
+#include "driver/net/ipv4.h"
 #include "driver/net/net_device.h"   // kNetDevices — dial needs a NIC to dial on
 #include "driver/net/net_wire.h"     // NET_IPV4_OCTETS — address logging
 #include "driver/net/loopback.h"     // kNetLoopback — where a dial to 127/8 goes
@@ -169,6 +172,8 @@ static uint64_t syscall_time(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 static uint64_t syscall_set_time(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
 static uint64_t syscall_setenv(uint64_t arg0, uint64_t arg1, uint64_t arg2,
+    uint64_t arg3, uint64_t arg4, uint64_t arg5);
+static uint64_t syscall_wifi_station(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
 static uint64_t syscall_klog_read(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
@@ -306,6 +311,7 @@ syscall_entry_t syscall_table[MAX_SYSCALLS] = {
 	SYSCALL_DEFINE(SYSCALL_TIME,      "time",      syscall_time,      false, 0x01),  // arg0 = os64_time_t out ptr
 	SYSCALL_DEFINE(SYSCALL_SETENV,    "setenv",    syscall_setenv,    false, 0x01),  // arg0 = key; arg1 = value OR NULL, which means unset (the handler's guarded copy vets it, so the mask leaves it out)
 	SYSCALL_DEFINE(SYSCALL_KLOG_READ, "klog_read", syscall_klog_read, false, 0x01),  // arg0 = os64_logent_t[] out, arg1 = max entries
+	SYSCALL_DEFINE(SYSCALL_WIFI_STATION, "wifi_station", syscall_wifi_station, false, 0x00),
 	SYSCALL_DEFINE(SYSCALL_SYNC,      "sync",      syscall_sync,      false, 0x00),  // arg0 = handle (an int, not a pointer)
 	// arg0/arg2 are CODE addresses in the caller's own text, not buffers —
 	// they are not in the pointer mask because user_range_accessible checks
@@ -1203,6 +1209,45 @@ static bool copy_to_user_buffer(void *user_dst, const void *kernel_src, size_t l
         return copied;
 }
 
+static uint64_t syscall_wifi_station(uint64_t arg0, uint64_t arg1, uint64_t arg2,
+    uint64_t arg3, uint64_t arg4, uint64_t arg5)
+{
+	(void)arg2; (void)arg3; (void)arg4; (void)arg5;
+	task_t *task = get_core_local_storage()->task;
+	if (!ax210_station_owns(task))
+		return SYSCALL_RESULT_INVALID;
+
+	switch (arg0) {
+	case OS64_WIFI_START:
+		return ax210_station_start(task);
+	case OS64_WIFI_READ: {
+		os64_wifi_event_t event;
+		if (!user_range_accessible((void *)arg1, sizeof(event), true))
+			return SYSCALL_RESULT_INVALID;
+		int result = ax210_station_read(task, &event);
+		if (result == 1 && !copy_to_user_buffer((void *)arg1, &event, sizeof(event)))
+			return SYSCALL_RESULT_INVALID;
+		return result;
+	}
+	case OS64_WIFI_SEND: {
+		os64_wifi_reply_t reply;
+		if (!copy_user_buffer((const void *)arg1, &reply, sizeof(reply)))
+			return SYSCALL_RESULT_INVALID;
+		return ax210_station_send(task, &reply, NULL);
+	}
+	case OS64_WIFI_COMMIT_KEYS: {
+		os64_wifi_commit_t commit;
+		int result = -1;
+		if (copy_user_buffer((const void *)arg1, &commit, sizeof(commit)))
+			result = ax210_station_send(task, &commit.reply, &commit.keys);
+		crypto_wipe(&commit, sizeof(commit));
+		return result;
+	}
+	default:
+		return SYSCALL_RESULT_INVALID;
+	}
+}
+
 static uint64_t syscall_yield(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5)
 {
@@ -1987,8 +2032,7 @@ static uint64_t syscall_write_pinned(task_t *task, const handle_t *h,
 			}
 			long n = icmp_conn_write((icmp_conn_t *)h->object, kbuf, length);
 			kfree(kbuf);
-			// Unreachable neighbor = TIMEOUT (nobody answered ARP in 500ms)
-			// — distinct from a malformed write, same word read() uses.
+			// The send timed out waiting for a neighbor or TX queue space.
 			if (n == ICMP_CONN_ERR_TIMEOUT)
 				return (uint64_t)(int64_t)OS64_NET_ERR_TIMEOUT;
 			return (n < 0) ? SYSCALL_RESULT_INVALID : (uint64_t)n;
@@ -2014,8 +2058,7 @@ static uint64_t syscall_write_pinned(task_t *task, const handle_t *h,
 
 			long n = udp_conn_write((udp_conn_t *)h->object, kbuf, length);
 			kfree(kbuf);
-			// Same mapping as the ICMP case: an unreachable neighbor is
-			// TIMEOUT, not a generic refusal.
+			// UDP reports the same send timeout as ICMP.
 			if (n == UDP_CONN_ERR_TIMEOUT)
 				return (uint64_t)(int64_t)OS64_NET_ERR_TIMEOUT;
 			return (n < 0) ? SYSCALL_RESULT_INVALID : (uint64_t)n;
@@ -3090,7 +3133,8 @@ static uint64_t syscall_net_dial(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	bool loop = net_ip_is_loopback(dest.ip);
 	if (loop && dest.protocol != OS64_NET_TCP)
 		return (uint64_t)(int64_t)OS64_NET_ERR_BAD_DEST;
-	if (loop ? kNetLoopback == NULL : kNetDeviceCount == 0)
+	net_device_t *dev = loop ? kNetLoopback : ipv4_route(dest.ip);
+	if (dev == NULL)
 		return (uint64_t)(int64_t)OS64_NET_ERR_NO_NIC;
 
 	// One syscall, two protocols, two object types behind two handle tags —
@@ -3107,19 +3151,19 @@ static uint64_t syscall_net_dial(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	{
 		// BLOCKS through the three-way handshake (or a refusal, or the
 		// connect timeout) — a dial that returns has a live stream.
-		conn = tcp_conn_dial(loop ? kNetLoopback : kNetDevices[0], dest.ip, dest.port, &why);
+		conn = tcp_conn_dial(dev, dest.ip, dest.port, &why);
 		tag = HANDLE_NET_TCP;
 	}
 	else if (dest.protocol == OS64_NET_ICMP)
 	{
 		// Nothing to negotiate: echo has no handshake, so the dial only
 		// allocates the identifier that makes replies findable.
-		conn = icmp_conn_dial(kNetDevices[0], dest.ip);
+		conn = icmp_conn_dial(dev, dest.ip);
 		tag = HANDLE_NET_ICMP;
 	}
 	else
 	{
-		conn = udp_conn_dial(kNetDevices[0], dest.ip, dest.port);
+		conn = udp_conn_dial(dev, dest.ip, dest.port);
 		tag = HANDLE_NET_UDP;
 	}
 	if (conn == NULL)
@@ -3163,8 +3207,8 @@ static uint64_t syscall_net_announce(uint64_t arg0, uint64_t arg1, uint64_t arg2
 	// ip is 0 — "every address this machine has", loopback included — or a
 	// 127/8 address, for a service this machine alone may reach (vncd, whose
 	// safety rests on it: REMOTE.md). The machine's LAN address is not
-	// accepted by name: with one card, 0 already means it, and a per-card
-	// announce waits for a second card (DEBTS). TCP only, for want of a UDP
+	// accepted by name: external listeners use the wildcard on all configured
+	// interfaces. TCP only, for want of a UDP
 	// consumer. A port of 0 names no door.
 	if ((local.ip != 0 && !net_ip_is_loopback(local.ip)) ||
 	    local.protocol != OS64_NET_TCP || local.port == 0)

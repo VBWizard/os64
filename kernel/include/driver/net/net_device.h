@@ -38,6 +38,9 @@
 // WiFi part); bump it the day a real machine presents more.
 #define NET_MAX_DEVICES 4
 
+// The frame was not accepted. A task may retry after the TX queue drains.
+#define NET_TX_BUSY (-64)
+
 struct net_device;   // forward — ops receive the device they belong to
 
 // The driver side of the seam: what a NIC must be able to DO.
@@ -177,6 +180,12 @@ extern uint32_t kNetDeviceCount;
 // the comment at the call site in net_device.c says so too).
 // Returns 0 on success, negative if the table is full or dev is malformed.
 int32_t net_device_register(net_device_t* dev);
+
+// Select the default route. NULL reserves it while the requested adapter starts.
+void net_select_uplink(net_device_t *dev);
+bool net_uplink_explicit(void);
+net_device_t *net_uplink(void);
+net_device_t *net_ready_uplink(void);
 
 // The stack (or a test fixture) claims/releases inbound delivery.
 void net_set_rx_handler(net_rx_handler_t handler);

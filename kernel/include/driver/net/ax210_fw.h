@@ -28,7 +28,8 @@ typedef struct {
 typedef struct {
     uint32_t api, build, revision;
     bool fragmented_pnvm;
-    ax210_fw_span_t loader;
+    bool reduced_scan_config, mcc_11ax, ultra_high_band, concurrent_dual_band;
+    ax210_fw_span_t loader, command_versions;
     ax210_fw_sections_t groups[AX210_FW_GROUP_COUNT];
 } ax210_fw_image_t;
 
@@ -48,6 +49,8 @@ typedef enum {
 
 // The views borrow immutable firmware bytes. Output is usable on AX210_FW_OK.
 ax210_fw_result_t ax210_fw_parse(const void *data, size_t length, ax210_fw_image_t *image);
+bool ax210_fw_command_version(const ax210_fw_image_t *image, uint8_t group, uint8_t opcode,
+                               uint8_t version, uint8_t reply_version);
 ax210_fw_result_t ax210_pnvm_select(const void *data, size_t length, const uint32_t sku[3],
                                    uint16_t mac_type, uint16_t rf_type, ax210_pnvm_t *pnvm);
 

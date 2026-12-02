@@ -6,7 +6,7 @@
 #include "../userland/libos64/monitor_io.c"
 
 static char nic[2][2048], tcp[2048], cache[2048];
-static const char *names[] = {"eth0", "eth1"};
+static const char *names[] = {"eth0", "eth1", "wifi", "ip", "knet", "tcp", "dhcp"};
 static const char *cursor[8];
 static bool handles[8], reverse_order, missing_nic, missing_tcp, missing_cache;
 static bool bad_dir, bad_read, bad_close, duplicate_entry, unsafe_entry;
@@ -92,7 +92,7 @@ static void lifecycle(void)
 }
 static void rates(void)
 {
-    entries = 2; clock_us = 1000000; fixtures(100);
+    entries = COUNT(names); clock_us = 1000000; fixtures(100);
     os64_monitor_io_t *a = os64_monitor_io_create(3, 2), *b = os64_monitor_io_create(3, 2);
     assert(a && b); const os64_monitor_io_snapshot_t *s = sample(a);
     assert(!s->partial && s->interface_count == 2 && !s->interfaces[0].status.delta_valid);

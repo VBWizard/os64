@@ -6,8 +6,10 @@
 #define FW_MAGIC                 0x0a4c5749u
 #define FW_HEADER_SIZE           88u
 #define FW_TLV_SEC_RT            19u
+#define FW_TLV_API_FLAGS         29u
 #define FW_TLV_CAPABILITIES      30u
 #define FW_TLV_VERSION           36u
+#define FW_TLV_CMD_VERSIONS      48u
 #define FW_TLV_IML               52u
 #define FW_TLV_HW_TYPE           58u
 #define FW_TLV_PNVM_VERSION      62u
@@ -85,8 +87,20 @@ ax210_fw_result_t ax210_fw_parse(const void *data, size_t length, ax210_fw_image
         case FW_TLV_CAPABILITIES:
             if (value_length != 8)
                 return AX210_FW_BAD_LAYOUT;
-            if (read_le32(value) == 1)
+            if (read_le32(value) == 1) {
                 image->fragmented_pnvm = (read_le32(value + 4) & 1u) != 0;
+                image->concurrent_dual_band = (read_le32(value + 4) & (1u << (40 - 32))) != 0;
+                image->ultra_high_band = (read_le32(value + 4) & (1u << (48 - 32))) != 0;
+            }
+            if (read_le32(value) == 2)
+                image->mcc_11ax = (read_le32(value + 4) & (1u << (89 - 64))) != 0;
+            break;
+        case FW_TLV_API_FLAGS:
+            if (value_length == 8 && read_le32(value) == 1)
+                image->reduced_scan_config = (read_le32(value + 4) & (1u << (56 - 32))) != 0;
+            break;
+        case FW_TLV_CMD_VERSIONS:
+            image->command_versions = tlv.value;
             break;
         case FW_TLV_SEC_RT: {
             if (value_length <= 4)
@@ -120,6 +134,18 @@ ax210_fw_result_t ax210_fw_parse(const void *data, size_t length, ax210_fw_image
         image->groups[AX210_FW_PAGING].count == 0)
         return AX210_FW_BAD_LAYOUT;
     return AX210_FW_OK;
+}
+
+bool ax210_fw_command_version(const ax210_fw_image_t *image, uint8_t group, uint8_t opcode,
+                               uint8_t version, uint8_t reply_version)
+{
+    ax210_fw_span_t entries = image->command_versions;
+    for (size_t i = 0; i + 4 <= entries.length; i += 4) {
+        const uint8_t *entry = entries.data + i;
+        if (entry[0] == opcode && entry[1] == group)
+            return entry[2] == version && entry[3] == reply_version;
+    }
+    return false;
 }
 
 ax210_fw_result_t ax210_pnvm_select(const void *data, size_t length, const uint32_t sku[3],

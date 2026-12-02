@@ -8,6 +8,7 @@
 // the same commit).
 
 #include "driver/net/net_device.h"
+#include "driver/net/ipv4.h"
 #include "serial_logging.h"
 #include "CONFIG.h"
 #include "memory/kmalloc.h"
@@ -15,6 +16,34 @@
 
 net_device_t* kNetDevices[NET_MAX_DEVICES];
 uint32_t kNetDeviceCount = 0;
+
+static bool s_explicit_uplink;
+static net_device_t *s_uplink;
+
+void net_select_uplink(net_device_t *dev)
+{
+    __atomic_store_n(&s_explicit_uplink, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_uplink, dev, __ATOMIC_RELEASE);
+}
+
+bool net_uplink_explicit(void)
+{
+    return __atomic_load_n(&s_explicit_uplink, __ATOMIC_ACQUIRE);
+}
+
+net_device_t *net_uplink(void)
+{
+    return net_uplink_explicit() ? __atomic_load_n(&s_uplink, __ATOMIC_ACQUIRE) : kNetDeviceCount ? kNetDevices[0] : NULL;
+}
+
+net_device_t *net_ready_uplink(void)
+{
+    net_device_t *dev = net_uplink();
+    if (net_uplink_explicit() && (dev == NULL || !__atomic_load_n(&dev->link_up, __ATOMIC_ACQUIRE) ||
+                              __atomic_load_n(&kNetIPv4Address, __ATOMIC_ACQUIRE) == 0))
+        return NULL;
+    return dev;
+}
 
 // One handler for the whole machine, not one per device: inbound demux
 // (which protocol? which connection?) is the STACK's job — the ethertype

@@ -528,6 +528,7 @@ APP_EXTRA_OBJS_$(1) := $(if $(filter $(1),$(PAGER_APPS)),$(PAGER_OBJ)) \
                        $(if $(filter $(1),$(TAR_FORMAT_PROGRAMS)),$(TAR_FORMAT_OBJ)) \
                        $(if $(filter $(1),$(TELNET_ENGINE_PROGRAMS)),$(TELNET_ENGINE_OBJ)) \
                        $(if $(filter $(1),bearssltest),$(BEARSSL_TEST_OBJ)) \
+                       $(if $(filter $(1),wifid),$(OBJ)/common/wpa2.c.o) \
                        $(if $(filter $(1),sshtest),$(addprefix $(OBJ)/apps/sshd/,ssh_codec.c.o ssh_keys.c.o ssh_transport.c.o ssh_connection.c.o)) \
                        $(if $(filter $(1),pulsedialtest),$(addprefix $(OBJ)/apps/pulse/,pulse_instruments.c.o pulse_data.c.o)) \
                        $(if $(filter $(1),pulsebench),$(addprefix $(OBJ)/apps/pulse/,pulse_instruments.c.o pulse_data.c.o pulse_placement.c.o pulse_overlay.c.o pulse_details.c.o)) \
@@ -555,7 +556,7 @@ APP_EXTRA_LIBS_$(1) := $(if $(filter $(1),yonder),$(LIBSVG_SO) $(LIBDRAW2D_SO)) 
                        $(if $(filter $(1),$(LIBPNG_PROGRAMS)),$(LIBPNG_SO)) \
                        $(if $(filter $(1),$(LIBFETCH_PROGRAMS)),$(LIBFETCH_SO)) \
                        $(if $(filter $(1),$(LIBTLS_PROGRAMS)),$(LIBTLS_SO)) \
-                       $(if $(filter $(1),bearssltest tlstrusttest tlsinputtest sshd sshtest porter),$(BEARSSL_ARCHIVE))
+                       $(if $(filter $(1),bearssltest tlstrusttest tlsinputtest sshd sshtest porter wifid),$(BEARSSL_ARCHIVE))
 APP_BASE_STAMP_$(1) := $(OBJ)/$(2)/$(1)/.base-$(APP_BASE_$(1))
 $$(APP_BASE_STAMP_$(1)):
 	@mkdir -p "$$(dir $$@)"
@@ -625,7 +626,7 @@ $(BIN)/app_bases.gdb: $(LIBDRAW2D_SO) $(LIBCANVAS_SO) $(LIBSVG_SO) $(LIBXML_SO) 
 # comment block memorializes, sneaking back through a side door.
 HEADER_DEPS := $(LAUNCH_OBJS:.o=.d) $(LIBOS64_OBJS:.o=.d) $(LIBGZIP_OBJS:.o=.d) $(LIBPNG_OBJS:.o=.d) $(LIBFETCH_OBJS:.o=.d) \
                $(patsubst %.c,$(OBJ)/%.c.d,$(wildcard apps/*/*.c tests/*/*.c)) \
-               $(PAGER_OBJ:.o=.d) $(HEX_BUFFER_OBJ:.o=.d)
+               $(PAGER_OBJ:.o=.d) $(HEX_BUFFER_OBJ:.o=.d) $(OBJ)/common/wpa2.c.d
 -include $(HEADER_DEPS)
 
 # The PIC rules come FIRST: make picks the pattern rule with the shortest
@@ -665,6 +666,9 @@ OPTIMIZED_APPS   := fpu_demo vncd yonder coreprobe gmandel
 OPTIMIZED_CFLAGS := -O2
 $(foreach a,$(OPTIMIZED_APPS),\
   $(eval $(OBJ)/$(if $(filter $(a),$(TESTS)),tests,apps)/$(a)/%.c.o: CFLAGS += $(OPTIMIZED_CFLAGS)))
+
+# The station service links the WPA2 engine and BearSSL primitives privately.
+$(OBJ)/common/wpa2.c.o: CFLAGS += -O2 -I$(CURDIR)/libtls/port/include -I$(CURDIR)/libtls/upstream/inc
 
 # SSH uses private BearSSL primitives without widening libtls.so ABI.
 SSH_CFLAGS := -O2 -I$(CURDIR)/libtls/port/include

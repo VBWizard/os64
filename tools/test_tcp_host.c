@@ -25,16 +25,21 @@ static void cleanup(tcp_conn_t* c)
 	free(c->snd_buf); free(c->rcv_buf); free(c); kTcpConnList = NULL;
 }
 
-static void incoming(tcp_conn_t* c, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags)
+static void incoming_on(net_device_t *nic, uint32_t dst, tcp_conn_t* c, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags)
 {
 	uint8_t b[20] = {0}, pseudo[12] = {0};
 	net_write16(b, c->peer_port); net_write16(b + 2, c->local_port);
 	net_write32(b + 4, seq); net_write32(b + 8, ack);
 	b[12] = 0x50; b[13] = flags; net_write16(b + 14, win);
-	net_write32(pseudo, c->peer_ip); net_write32(pseudo + 4, kNetIPv4Address);
+	net_write32(pseudo, c->peer_ip); net_write32(pseudo + 4, dst);
 	pseudo[9] = 6; net_write16(pseudo + 10, 20);
 	net_write16(b + 16, net_checksum_fold(net_checksum_add(net_checksum_add(0, pseudo, 12), b, 20)));
-	tcp_input(&dev, c->peer_ip, kNetIPv4Address, b, 20);
+	tcp_input(nic, c->peer_ip, dst, b, 20);
+}
+
+static void incoming(tcp_conn_t* c, uint32_t seq, uint32_t ack, uint16_t win, uint8_t flags)
+{
+	incoming_on(&dev, kNetIPv4Address, c, seq, ack, win, flags);
 }
 
 static void ack(tcp_conn_t* c, uint32_t n, uint16_t win)
@@ -973,6 +978,28 @@ static void test_passive_storage_across_listeners(void)
 	puts("TCP passive storage: half-open connections share a global bound across ports PASS");
 }
 
+static void test_wired_connection_across_wifi_loss(void)
+{
+	cleanup(init());
+	int64_t why = 0;
+	tcp_listener_t *l = tcp_listener_announce(0, 22, &why);
+	assert(l);
+	tcp_conn_t peer = {.peer_ip = 0xc0000201, .peer_port = 50000, .local_port = 22};
+	incoming_on(&wired, wired_ip, &peer, 5000, 0, 65535, TCP_SYN);
+	tcp_conn_t *c = kTcpConnList;
+	assert(c && c->dev == &wired && c->local_ip == wired_ip);
+	assert(npackets == 1 && packets[0].dev == &wired && packets[0].src == wired_ip);
+	tcp_disconnect_device(&dev);
+	incoming_on(&wired, wired_ip, &peer, 5001, c->snd_nxt, 65535, TCP_ACK);
+	assert(c->state == TCP_ESTABLISHED);
+	tcp_listener_close(l);
+	tcp_poll();
+	kTicksSinceStart += TCP_MORGUE_TICKS;
+	tcp_poll();
+	assert(!kTcpConnList && !kTcpListenerList && !s_closed_listeners);
+	puts("Wired SSH-port handshake survived Wi-Fi teardown with the correct source and interface");
+}
+
 int main(void)
 {
 	test_ack_delay_bulk(); test_ack_delay_exchange(); test_ack_delay_loss(); test_ack_delay_edges();
@@ -980,6 +1007,7 @@ int main(void)
 	test_persist(); test_wrap_fin_window(); test_stream(); test_arp_hold(); test_writer_wake(); test_write_deadline();
 	test_passive_storage();
 	test_passive_storage_across_listeners();
+	test_wired_connection_across_wifi_loss();
 	puts("TCP host: submission, lifetime, RTO, congestion, persist, ring/sequence/FIN, ARP-hold, writer-wake tests PASS");
 	return 0;
 }

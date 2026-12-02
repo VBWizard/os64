@@ -7,6 +7,14 @@
 #define AX210_BOOT_PAGE 4096u
 #define AX210_RX_COUNT 512u
 #define AX210_COMMAND_COUNT 256u
+#define AX210_CHANNEL_2G_COUNT 14u
+// Scan bit slots 0..13 are channels 1..14; the upper nine slots are
+// 36..48 and 149..165 in 20 MHz steps. Firmware profile indices are sparse.
+#define AX210_CHANNEL_COUNT 23u
+#define AX210_LOW_BAND_MASK ((1u << AX210_CHANNEL_2G_COUNT) - 1)
+uint8_t ax210_channel_number(unsigned slot);
+uint32_t ax210_channel_bit(uint8_t channel);
+#define AX210_CHANNEL_PROFILE_MAX 110u
 
 typedef struct __attribute__((packed)) {
     uint16_t version, size;
@@ -51,14 +59,18 @@ typedef struct {
 typedef struct __attribute__((packed)) {
     uint16_t count, length;
     uint64_t address;
-    uint8_t reserved[244];
+    uint16_t length2;
+    uint64_t address2;
+    uint16_t length3;
+    uint64_t address3;
+    uint8_t reserved[224];
 } ax210_command_tfd_t;
 
 typedef struct {
     uint8_t opcode, group, index, queue;
     uint16_t length;
     uint8_t reserved, version;
-    uint8_t payload[56];
+    uint8_t payload[248];
 } ax210_command_packet_t;
 
 typedef struct {
@@ -83,12 +95,15 @@ _Static_assert(sizeof(ax210_rx_transfer_t) == 16, "Gen3 RX transfer descriptor")
 _Static_assert(sizeof(ax210_rx_completion_t) == 32, "Gen3 RX completion descriptor");
 _Static_assert(sizeof(ax210_command_tfd_t) == 256, "Gen3 command TFD");
 _Static_assert(offsetof(ax210_command_tfd_t, address) == 4, "Gen3 command TB address");
-_Static_assert(sizeof(ax210_command_packet_t) == 64, "Gen3 command buffer stride");
+_Static_assert(offsetof(ax210_command_tfd_t, address2) == 14, "Gen3 second command TB address");
+_Static_assert(offsetof(ax210_command_tfd_t, address3) == 24, "Gen3 third command TB address");
+_Static_assert(sizeof(ax210_command_packet_t) == 256, "Gen3 command buffer stride");
 _Static_assert(offsetof(ax210_command_packet_t, payload) == 8, "Gen3 wide command header");
 
 typedef struct {
     uint16_t status, flags;
     uint32_t lmac_major, lmac_minor, umac_major, umac_minor, sku[3];
+    uint32_t lmac_error_table, umac_error_table;
 } ax210_alive_t;
 
 typedef struct {
@@ -102,7 +117,15 @@ typedef struct {
     uint16_t version;
     uint8_t hw_addresses;
     uint16_t channels, valid_channels;
+    uint16_t channels_2g, active_2g, tx_20_2g;
+    uint32_t scan_5g, active_20_5g, width_20_5g, indoor_5g;
 } ax210_nvm_info_t;
+
+typedef struct {
+    uint32_t status;
+    uint16_t mcc, channels, channels_2g, active_2g, tx_20_2g;
+    uint32_t scan_5g, active_20_5g, width_20_5g, indoor_5g;
+} ax210_mcc_info_t;
 
 typedef enum {
     AX210_RX_EMPTY,
@@ -113,10 +136,12 @@ typedef enum {
 void ax210_gen3_set_rings(ax210_boot_dma_t *dma, uint64_t control_phys, uint64_t rx_phys,
                          uint16_t mac_revision);
 bool ax210_gen3_command(ax210_boot_dma_t *dma, uint64_t control_phys, uint8_t index,
-                        uint8_t group, uint8_t opcode, const void *payload, size_t length);
+                        uint8_t group, uint8_t opcode, uint8_t version,
+                        const void *payload, size_t length);
 ax210_rx_result_t ax210_decode_rx(const uint8_t *buffer, size_t capacity, ax210_notification_t *packet);
 bool ax210_decode_alive(const ax210_notification_t *packet, ax210_alive_t *alive);
 bool ax210_decode_pnvm_status(const ax210_notification_t *packet, uint32_t *status);
 bool ax210_decode_nvm_info(const ax210_notification_t *packet, ax210_nvm_info_t *info);
+bool ax210_decode_mcc(const ax210_notification_t *packet, ax210_mcc_info_t *info);
 
 #endif

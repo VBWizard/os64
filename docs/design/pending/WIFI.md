@@ -5,7 +5,7 @@
 The first usable target is a P5 that boots cold, joins one WPA2-Personal
 network at 2.4 GHz, gets a DHCP lease and loads a page in Yonder with the
 Ethernet cable disconnected. Keep the P5's existing static Ethernet boot
-available. Os64 still has one active IPv4 uplink per boot.
+available. Os64 still has one default IPv4 uplink and can keep a static Ethernet address for management.
 
 ## 1. Hardware and code we can build on
 
@@ -55,21 +55,18 @@ automatic scan, association or Wi-Fi IP traffic. `WIFI=probe-msix` selects
 the single-vector interrupt path for W.1 hardware verification. Later slices may run
 explicit test operations through the boot-started station service in that
 mode. With `WIFI=dhcp`, a missing adapter, missing profile, rejected join
-or failed lease leaves
-external IPv4 offline with a visible reason. Recovery to the static wired
-configuration is a boot choice. This keeps the established Ethernet entry
+or failed lease leaves the default route offline. An explicit Ethernet
+address remains reachable before Wi-Fi starts and across lease changes. This keeps the established Ethernet entry
 usable on the P5 and makes Wi-Fi acceptance independent of the cable.
 Edit the P5 boot entries by hand with the case-sensitive tokens above.
 The normal update leaves the machine's boot menu in place.
 [Boot-menu convention](../../../CLAUDE.md)
 
-The supplicant reads one explicitly selected profile under `/home`.
+A stored profile under `/home` is a future provisioning option. The boot-started supplicant currently prompts for one selected SSID’s passphrase on VT7.
 Programs with local filesystem access can read the credential under
 Os64's present file model. Local credential confidentiality therefore
 depends on running trusted software. Keep secrets out of the boot command
-line, process arguments, diagnostics, `/sys` and test logs. Simultaneous
-Wi-Fi and wired addresses, automatic failover and runtime uplink
-switching can get their own design when there is a use for them.
+line, process arguments, diagnostics, `/sys` and test logs. Automatic failover and runtime uplink switching can get their own design when there is a use for them.
 [Bluetooth bond storage precedent](BLUETOOTH_BONDING.md)
 
 ## 3. Implementation slices
@@ -119,8 +116,8 @@ A timeout alone cannot authorize freeing DMA storage or a warm handoff.
 Send the pinned firmware's Bluetooth coexistence command (`BT_CONFIG`)
 during initialization, before scan or association. Record the mode, command
 result and any later channel update the reference requires. OpenBSD and
-Linux send different coexistence settings. Use the configuration for the
-chosen API and verify behavior on the P5.
+Linux send different coexistence settings. For shared radio operation use
+network arbitration (mode 1) and high-band retention. Mode 3 forces Wi-Fi.
 [OpenBSD coexistence configuration](https://github.com/openbsd/src/blob/master/sys/dev/pci/if_iwx.c#L9344) · [Linux coexistence configuration](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/coex.c#L129)
 
 Accept a power-removed P5 boot into Os64 with `ALIVE`, PNVM and required
@@ -133,6 +130,160 @@ and show that wired networking and Bluetooth still work in the diagnostic
 boot.
 
 ### W.2 Scan and associate on 2.4 GHz
+
+The first firmware checkpoint uses `WIFI=scan-prepare` on the wired
+boot entry. After the MSI-X probe's initialization, query the
+firmware's current regulatory profile through `MCC_UPDATE` and intersect
+its valid 2.4 GHz channels with the NVM channel map. Bit zero represents
+channel 1. Verify reduced `SCAN_CFG` with the NVM antenna masks, then
+stop DMA through the probe's normal shutdown path. The P5 proof is
+`phase: scan-configured`, `replies=6`, `scan_config: ack=1`, and a
+nonzero `eligible_2g` mask in `/sys/net/wifi`. The following checkpoint
+adds the bounded passive scan and beacon receive path.
+[Channel profile query](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L9300) · [Reduced scan configuration](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L7269)
+
+The P5 reached `scan-configured` with all six replies and nine RX
+interrupts. The firmware replied with the world profile `00` and the
+same-profile status. Both 2.4 GHz channel maps were `0x1fff`, covering
+channels 1 through 13. DMA stopped and all 38 post-boot tests passed.
+
+`WIFI=scan-passive` adds a single forced-passive UMAC scan with an empty
+probe template. The firmware watches the eligible 2.4 GHz channels
+once with a 220 TU dwell per channel. Os64 checks the hardware radio
+switch and the scan deadline.
+The worker checks the reported MPDU length, CRC and overrun status,
+and beacon information element bounds. It holds up to 24 distinct
+BSSIDs and escapes SSIDs when rendering the report. The one-shot RX
+window owns at most 504 pages until the stop is verified. The P5 proof
+is `phase: scan-complete`, a matching scan completion notification,
+and a `bss:` entry for the test AP in `/sys/net/wifi`. The report counts
+RX MPDU notifications and decoded beacons before deduplication.
+[Scan request and completion formats](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/scan.h#L1033-L1106)
+
+The P5 received the test AP's beacon on channel 1 at `-50 dBm`
+with RSN advertised. The scan finished successfully with one BSS
+reported, zero result drops, seven firmware replies and thirteen
+RX interrupts. The probe disabled PCI bus mastering after the
+scan, and all 38 post-boot tests passed.
+
+The passive report decodes the AP's legacy and mandatory rates, CCMP
+and PSK selectors in the RSN element, and its protected management frame
+policy. `assoc_check=compatible` means the beacon matches the planned
+20 MHz WPA2-PSK/CCMP station profile. The separate `firmware_active_2g`
+mask intersects valid channels marked active by both NVM and the current
+firmware channel profile. The scan remains passive on every channel.
+
+With the 220 TU dwell, the P5 decoded all four reported scan MPDUs as
+beacons and retained two BSSIDs on channel 1. The test AP matched the
+planned station profile. The other BSSID advertised an empty SSID. The
+firmware active mask included channel 1.
+
+`WIFI=assoc-prepare` runs the passive scan and requires one
+firmware-active channel with a compatible AP. It checks the pinned
+firmware's extended channel format, then adds an unbound 20 MHz
+`PHY_CONTEXT` and sets its receive antenna chains with `RLC_CONFIG`.
+The probe stops DMA after both replies. The P5 proof is
+`phase: station-phy-ready` with `phy=1 rlc=1` on the expected channel.
+[PHY command format and programming](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L5673-L5729) · [Receive chain configuration](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L8358-L8378)
+
+The P5 reached `station-phy-ready` on channel 1 with both acknowledgments,
+nine firmware command replies, and PCI bus mastering disabled on exit.
+
+`WIFI=assoc-bind WIFISSID=<ssid>` selects the strongest compatible beacon
+that matches the configured SSID on a firmware-active channel. After PHY
+setup it adds an unassociated `MAC_CONTEXT` containing the station address,
+AP BSSID, response rates, and beacon timing, then binds the MAC to the
+PHY with `BINDING_CONTEXT`. The diagnostic stops DMA after the binding
+status reply. The P5 proof is `phase: station-bound` with `mac=1 binding=1`.
+This mode creates no transmit queue or Wi-Fi netdev.
+[Station MAC configuration](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L7606-L7761) · [Binding status](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L5594-L5637)
+
+The P5 reached `station-bound` on channel 1 with `mac=1 binding=1`,
+eleven firmware command replies, and PCI bus mastering disabled on exit.
+
+`WIFI=assoc-queue WIFISSID=<ssid>` adds the selected AP as peer zero in
+the bound station context, then asks firmware to create a management TID
+queue with an empty Gen3 descriptor ring and byte-count table. It checks
+the ADD_STA status, scheduler queue ID, and initial write pointer. The
+`station_queue_reply` line records the raw reply fields even when validation
+fails. The diagnostic publishes no TX descriptors and stops DMA before
+releasing the allocation that holds the ring and table. The P5 proof is
+`phase: station-queue-ready` with `peer=1` and a nonzero queue ID.
+[AP peer setup](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L6709-L6827) · [Firmware queue allocation](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L2816-L2899)
+
+The P5 accepted the AP peer and returned queue 1, write pointer 0, and
+reply flags `0x0001`. Os64 follows iwlwifi and iwx by recording the reply
+flags and basing acceptance on the command error bit, size, queue ID, and
+write pointer.
+[Linux queue response handling](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/pcie/tx-gen2.c#L903-L948)
+
+The P5 reached `station-queue-ready` on channel 1 with peer zero present,
+queue 1 allocated, thirteen firmware replies, and bus mastering disabled
+on exit. The successful reply retained flags `0x0001` and write pointer 0.
+
+`WIFI=assoc-auth WIFISSID=<ssid> WIFICOUNTRY=<country>` adds one
+open-system authentication exchange. The first transmit profile supports
+channels 1 through 11 for a P5 configured for its actual country, `US`
+or `CA`. The driver queries the firmware's current profile and requires
+the configured country or the firmware's world profile. It intersects
+that profile's active 20 MHz channel map with NVM and the host channel
+limit before selecting the AP. The radio switch and firmware
+country-change notifications can stop the attempt.
+[Current firmware profile query](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/mac80211.c#L185-L192)
+
+If firmware reports a matching country during station setup, Os64
+refreshes the profile using the firmware's country and source before
+starting the authentication session. A world-profile notice requests the
+current profile again. The selected channel must still be eligible. A
+conflicting notice or a new notice after session preparation begins
+stops the diagnostic. Equal notices are coalesced within the attempt.
+[Firmware country notifications](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/nvm.c#L564-L613)
+
+The P5 accepted the current profile and showed an eligible transmit mask
+of `0x07ff`. The scan heard a beacon with an empty SSID and missed the
+configured AP. Station modes with an explicit SSID make up to three
+passive passes when that SSID is absent. They retain the bounded result
+set and the original RX window across passes. Each retry uses a fresh
+scan UID and waits for the matching command reply and completion.
+
+After the firmware acknowledges and starts the association session,
+the driver posts one authentication request at the AP's lowest basic
+rate. It checks completion for that descriptor and an open-system
+response from the selected BSSID to the station MAC on the selected
+channel. Both must succeed for `station-authenticated`. The diagnostic
+stops DMA and the Wi-Fi data port remains closed.
+[Firmware session start](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/time-event.c#L1316-L1405) · [Gen3 transmit completion](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/tx.c#L1550-L1618)
+
+The P5 reached `station-authenticated` on channel 1. Firmware applied
+the notified country profile and retained the `0x07ff` transmit mask.
+The authentication request completed with TX status `0x01`, the AP
+replied with status `0`, and PCI bus mastering was disabled on exit.
+
+`WIFI=assoc-join` uses the same SSID and country arguments and runs
+authentication and association in one firmware session. If a request
+transmits successfully and the reply times out, the join probe can send
+up to two more authentication requests to the same BSSID. Each uses a
+fresh descriptor and sequence number. The `station_auth_rx` line counts
+attempts, authentication MPDUs, and frames that failed reply validation.
+The association
+request advertises the selected AP's supported legacy rates and the
+station's WPA2-PSK/CCMP profile. The driver checks the TX completion and
+the selected AP's response, including its status and association ID.
+After the peer update it takes timing from a fresh beacon and applies the
+associated MAC context with the assigned AID. The console shows the
+authentication result, association request, AP result, and firmware
+updates. `/sys/net/wifi` retains TX and peer status codes, AID, and the
+beacon, peer, and MAC checkpoints in `station_assoc`. The final
+`station-associated` phase records acceptance by the AP and firmware
+before DMA shutdown. The diagnostic keeps the data port closed.
+[Association request and response fields](https://github.com/torvalds/linux/blob/v6.12/include/linux/ieee80211.h#L1236-L1266) · [Station context updates](https://github.com/openbsd/src/blob/f133b38f0e87720f82ec740eb05264298ecab82a/sys/dev/pci/if_iwx.c#L8628-L8644)
+
+The P5 reached `station-associated` on channel 1 with AID 24. It found
+the AP on the first scan and authenticated on the first attempt. Both
+transmissions completed with status `0x01`, both AP replies returned
+status `0`, and the beacon, peer update, and MAC update were confirmed.
+PCI bus mastering was disabled on exit. The Bluetooth controller reported
+ready, with no active input or audio links in the captured status.
 
 Provide firmware scan requests, bounded scan results and the station
 management needed to authenticate and associate with a selected BSSID.
@@ -157,6 +308,22 @@ check in § 4.
 
 ### W.3 Authorize a WPA2-Personal link
 
+`WIFI=wpa2-probe` takes the same SSID and country settings as `assoc-join`.
+It runs that association and keeps the receive window open for six seconds
+after the MAC update. It can recognize EAPOL-Key frames arriving between
+the association request and the end of the window. CRC and length checks,
+the selected BSSID and channel, the station address, and the EAPOL and key
+data lengths gate that receive path. The report counts valid EAPOL-Key
+frames and frames matching the message 1 shape. `station-eapol-ready`
+records receipt of message 1 and DMA shutdown. This diagnostic takes no
+credentials, sends no EAPOL response, and keeps the data port closed.
+[EAPOL-Key format](https://w1.fi/wpa_supplicant/devel/wpa__common_8h_source.html)
+
+The P5 reached `station-eapol-ready` on channel 1 with AID 19. It decoded
+four message 1 frames and shut down DMA. The Bluetooth keyboard and mouse
+connected on the same boot after the Wi-Fi receive window closed. The
+audio device was disconnected, so concurrent Bluetooth use remains open.
+
 Support one WPA2-PSK network using CCMP. Run the four-way handshake in a
 userland supplicant started by the kernel when the enabled Wi-Fi mode
 needs station operations. The kernel gives that task exclusive station
@@ -167,14 +334,122 @@ handoff and revocation on task exit. Use a station service with the same
 ownership for W.2 test operations.
 [Kernel-launched services](../../../kernel/src/kernel.c)
 
-Choose between a small Os64 supplicant built on existing vetted
-primitives and adapting the reusable `wpa_supplicant` protocol code.
-Compare the porting work and the evidence for state-machine correctness.
-Define a bounded kernel interface for connection events, EAPOL traffic,
+Build the narrow WPA2-PSK supplicant on the BearSSL HMAC and AES
+primitives already shipped by Os64. Use hostap as the protocol reference
+and cross-check packet bytes and known-answer fixtures against it. Os64
+already tests PBKDF2-HMAC-SHA1 and AES key wrap through WebCrypto. The
+supplicant can reuse the crypto primitives without linking the browser.
+Porting the broader hostap event loop, driver interface and network
+configuration is outside the initial single-station scope.
+
+The reusable engine in `userland/common/wpa2.c` takes the selected
+association's addresses, AP RSNE, SSID, credentials and fresh nonce. It
+returns an EAPOL reply and, after a valid message 3, a one-time pairwise
+and group key action. The matching message 2 and association RSNE bytes
+come from `abi/include/os64/wifi_rsn.h`. The engine checks the MIC,
+replay counter, AP nonce, wrapped key data and the AP's RSNE. A repeated
+message 3 can produce message 4 again without exporting keys. The
+service sends message 4 with the data port closed and authorizes after
+the reply and both key installs succeed.
+[Hostap pairwise key derivation](https://github.com/freebsd/freebsd-src/blob/main/contrib/wpa/src/common/wpa_common.c#L454-L548) · [AES key wrap](https://www.rfc-editor.org/rfc/rfc3394)
+
+The bounded `WIFI=wpa2-handshake` mode seats `/bin/wifid` on VT7
+and isolates the controller while the task collects a passphrase and
+reads a fresh nonce from `/dev/random`. Submitting an empty or
+out-of-range passphrase repeats the hidden prompt. Once the task starts the
+exchange, the AX210 runs the existing scan and association sequence.
+The station mailbox publishes the selected beacon's RSNE and buffers
+peer-validated EAPOL that arrived before the MAC update. The service
+sends messages 2 and 4 through the non-QoS TX queue and verifies
+message 3 through the shared engine. The diagnostic reports
+`station-wpa2-exchanged` after message 4 TX completes and DMA stops.
+The task wipes the returned key action in this mode.
+
+The P5 observed one message 1 and transmitted one message 2 and one
+message 4 after joining the selected WPA2 BSS on channel 1 with AID 10.
+It reported `station-wpa2-exchanged` and stopped DMA.
+
+The `WIFI=wpa2-keys` diagnostic submits message 4 and the authenticated
+pairwise and group key action together. Knet sends message 4 first, then
+installs CCMP for AP station zero through the firmware's
+`DATA_PATH_GROUP/SEC_KEY_CMD` v1. It sends the pairwise key at index zero
+and the multicast key at its negotiated index with the message 3 group
+receive sequence counter. The driver checks both replies before opening
+the software controlled port. The diagnostic keeps the port authorized
+for up to three seconds or until the bounded receive window fills. It
+then closes the port and stops DMA. The terminal phase
+`station-keys-verified` records both acknowledgments and the completed
+port transition. This checkpoint exercises key installation and
+authorization. Protected frame delivery and replay handling require
+the sustained link data path.
+[Linux iwlwifi SEC_KEY_CMD and station binding](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/net/wireless/intel/iwlwifi/mvm/mld-key.c)
+
+The P5 associated on channel 1 with AID 15 and completed the
+authorization diagnostic with 20 firmware command replies. The terminal
+report recorded `pairwise_ack=1 group_ack=1 port_opened=1 data_port=closed`
+and confirmed PCI bus mastering had stopped.
+
+The `WIFI=wpa2-rx` diagnostic continues after key installation and
+replenishes the 512-entry receive ring for a 25-second observation.
+The worker recycles a DMA page after handling its notification and
+publishes buffers in aligned groups of eight. It rejects completion
+IDs that name host-owned pages and drops multi-buffer fragments. The
+AX210 verifies the CCMP MIC and reports decryption status. The driver
+validates the transmitter and receiver, checks the key ID, and tracks
+the receive packet number separately by traffic identifier and by
+pairwise or group key. The group counters start at the RSC in EAPOL
+message 3. `station-rx-observed` reports ring wraps and accepted unicast,
+group and replay-drop counts. The observation consumes frames inside the
+driver. Protected transmit and delivery to the Ethernet seam follow.
+[Linux iwlwifi receive-ring ownership and restocking](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/net/wireless/intel/iwlwifi/pcie/rx.c)
+
+On the P5 the receive worker processed 819 completions, republished
+816 buffers and crossed one ring wrap. The controlled port closed
+and DMA stopped at the end of the observation. The accepted protected
+unicast and group counts both stayed at zero, so traffic delivery
+remains open.
+
+The `WIFI=wpa2-traffic` diagnostic uses the same authorized circular
+receive path and sends a protected DHCPDISCOVER through the selected
+AP. The NIC supplies CCMP encryption and the transmit packet number.
+The receive path checks the CCMP packet number, validates the DHCP
+reply and correlates it with the station MAC and transaction ID. The
+diagnostic asks for unicast delivery and also accepts a matching
+broadcast Offer. It stops after a transmit completion and a matching
+Offer. Both outcomes appear in `station_probe`, and a complete exchange
+ends in `station-traffic-verified`. Address configuration and general
+IPv4 delivery remain part of W.4.
+[DHCP reply delivery and transaction IDs](https://www.rfc-editor.org/rfc/rfc2131) ·
+[OpenBSD iwx transmit offload](https://raw.githubusercontent.com/openbsd/src/master/sys/dev/pci/if_iwx.c)
+
+On the P5, the test AP on channel 1 carried one protected Discover and a
+matching protected unicast Offer. The AX210 completed TX with status
+`0x01`. The receive path accepted the Offer as one pairwise CCMP frame.
+The terminal report recorded `station-traffic-verified` and DMA shutdown.
+
+The station service is the connection owner. Its connection requests
+select a profile and enter the same scan, authentication, association,
+and WPA2 sequence. Boot options select diagnostic entry points. A
+future local client can submit connect and disconnect requests to the
+service and observe its status through that boundary. Each request gets
+a new association generation and a new supplicant session. The service
+retains the PMK for the selected SSID in memory across associations. It
+wipes the passphrase after derivation and obtains a fresh nonce for each
+new association. A future widget can read status and request hotspot
+selection, disconnect and reconnect through the station service. A
+profile change must retire the previous profile’s PMK.
+
+The service needs a bounded private interface for connection events, EAPOL traffic,
 and key install and removal. Use the established Os64 entropy interface.
-Scope events and key requests to the current association and keep ordinary
-traffic gated until the supplicant has completed the exchange and the
-required pairwise and group keys are ready. Assign CCMP TX/RX, packet-number
+Give the kernel-launched task access before it becomes runnable. Bind access
+to its task identity and the active association generation, including
+when the network worker consumes a queued operation. A local, no-echo
+credential prompt is the first provisioning path. Keep credentials out of
+boot arguments, environment, logs, diagnostic files, and delivery bundles.
+On owner exit, close the controlled port, invalidate queued work and
+retire the association before another service takes ownership. Ordinary
+traffic stays gated until the four-way exchange completes and both keys are
+ready. Assign CCMP TX/RX, packet-number
 and replay ownership explicitly for both unicast and group traffic. Use
 hardware offload where confirmed for the pinned firmware and a vetted
 implementation for any required host-side crypto.
@@ -194,10 +469,11 @@ Add the station data path in both directions at the `net_device` seam
 under the controlled port. Boot explicitly selects the active external
 device independently of enumeration order. Use that selection consistently
 for dial, ingress and address ownership in `/sys/net`. Loopback remains
-independent. In a Wi-Fi boot with cable attached, the wired device can be
-visible as hardware without owning the active address or sending ordinary
-network traffic. Report unavailable external connectivity at dial while
-Wi-Fi is disconnected or waiting for a lease.
+independent. With an explicit IP=, the first Ethernet NIC owns the static IP=/MASK=/GW=
+profile. Local dials use the longest matching connected network; Wi-Fi wins
+ties and owns the default route. Replies use the receiving interface and
+its gateway. ARP entries and pending frames belong to their link. With no
+IP=, Ethernet has no address on a Wi-Fi boot.
 
 Start and reset the Wi-Fi DHCP transaction in the same serialized network
 context that handles replies and timers. Bind it to the selected device
@@ -211,6 +487,87 @@ when DHCP options are missing and how a configured `net.conf` resolver
 override interacts with the DHCP-provided name server.
 The legacy wired DHCP fallback stays on the legacy path.
 [Os64 resolver](../../../userland/libos64/resolve.c) · [DHCP lease rules](https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.5)
+
+The first leased implementation uses `WIFI=dhcp` to select
+`ax2100` as the external uplink. The station service keeps the
+association owned after the key exchange. The driver copies plaintext
+Ethernet frames into a bounded transmit queue and gives the AX210
+protected 802.11 frames. The live path buffers 64 frames and can post 16
+to firmware, each in its own DMA page until the completion cursor passes it.
+A pending key update drains the posted frames first. The live TX counters in
+`/sys/net/wifi` distinguish a full software queue from a failed radio status.
+The first frame in an empty TX mailbox requests a wake unless knet is
+draining live RX and will check TX before parking. Further enqueues share
+that wake or the completion that makes a DMA slot available. The
+`wake_requests` and `coalesced` counters count those two enqueue decisions.
+A receive pass can collect arrivals during delivery up to its 16-notification
+budget. If more work is ready it leaves the worker doorbell set, then gives
+outgoing frames and the protocol timers their turn.
+UDP and echo writers can sleep and retry when that queue fills.
+The driver delivers replay-checked ARP and IPv4 from
+the authorized station to the Ethernet seam. DHCP starts in knet
+after the keys are ready and initially asks for broadcast replies.
+Retries allow a unicast Offer or ACK. The Wi-Fi client validates the
+reply device, transaction, station address and selected server. It
+uses a /24 mask when the server omits a mask and leaves the gateway
+or DNS unset when those options are absent. A matching ACK must
+supply a lease lifetime. `/sys/net/ip`, `/sys/net/ax2100` and
+`/sys/net/dhcp` expose address ownership and the lease.
+If three transmitted authentication requests in the initial join go
+unanswered, the driver can start two more firmware authentication
+sessions for the selected BSSID. It waits 16 seconds before each new
+session and services the RX ring during that wait. The station service
+keeps the credentials in memory until association or terminal failure.
+VT1 reports the round and `/sys/net/wifi` exposes `station-auth-retry-wait`,
+`station-auth-retrying`, `station-dhcp-bound` and `failed` phases.
+The first leased mode retires the association on DHCP failure, lease
+expiry, an AP departure, device failure or owner exit. Once a live
+association has opened its controlled port, recoverable failures start a
+fresh scan and key exchange on the same NIC after DMA drain and reset.
+The retry delay doubles from two seconds to a maximum of 32 seconds and
+resets on a lease. Shutdown, owner exit and an unsafe DMA stop terminate
+recovery. The sysfs snapshot includes the generation and selected BSS.
+
+The driver programs the device and MAC power tables after association,
+with firmware idle keepalives at a minimum of 25 seconds and three DTIM
+intervals. During a lease, protected group-key requests reach the
+supplicant. It checks the replay counter, MIC and wrapped key before
+committing a new GTK. Knet acknowledges the exchange over the pairwise
+key after the firmware accepts the GTK. Repeated requests can resend a
+reply while preserving the packet-number floor. A protected pairwise
+restart request initiates a fresh association. A departing AP, missed
+beacons, silence after receiving beacons, or sustained failed transmissions
+can initiate recovery.
+
+The first P5 leased boot carried a ping after Ethernet was unplugged,
+then dropped the Wi-Fi interface before Yonder could complete a dial.
+The cumulative MSI-X report contained the firmware error bit
+(`csr=0x02000003 fh=0x00000001`). For a live firmware fault the
+driver now closes the port, records the interrupt and outstanding
+transmit state, and gives MAC access a bounded window to read the
+LMAC and UMAC assertion records before the DMA stop and reset.
+[AX210 MSI-X causes](https://raw.githubusercontent.com/openbsd/src/master/sys/dev/pci/if_iwxreg.h) ·
+[OpenBSD iwx firmware error capture](https://raw.githubusercontent.com/openbsd/src/master/sys/dev/pci/if_iwx.c)
+
+After about two minutes of steady ping replies, opening Yonder reproduced
+the fault at `tx_next=256`, with LMAC `0x00004216` and UMAC `0x20000070`.
+Gen3 uses a 16-bit hardware transmit cursor. The host indexes the 256
+DMA slots with its low eight bits and uses the full cursor for the
+doorbell and TX completion matching. The host fixture checks both
+through the first descriptor wrap.
+
+Two warm attempts and a cold attempt on the P5 received transmit
+status `0x01` without an authentication MPDU. The Wi-Fi DHCP path
+asks firmware to forward management and control frames while
+unassociated, then restores the normal filter in the associated MAC
+update. The host still validates authentication replies against the
+station and selected BSSID. `auth_radio` counts RX notifications,
+selected-AP beacons and departure frames during authentication.
+`link_departure_reason` preserves the reason code if the active link
+subsequently disassociates. The P5 still timed out with management
+forwarding enabled. It received 16 RX notifications, including eight
+beacons from the selected AP, and counted no departure frames.
+[Intel firmware MAC receive filter definitions](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/net/wireless/intel/iwlwifi/fw/api/mac.h)
 
 Accept the existing P5 static Ethernet boot, a QEMU legacy DHCP boot and a
 P5 Wi-Fi boot with the old static tokens still present. With Ethernet
@@ -246,6 +603,45 @@ interoperability test once 2.4 GHz works. HT, VHT and HE rates, aggregation,
 block-ack and reorder buffers belong to the throughput follow-on. DFS,
 wide channels, 6 GHz, WPA3 and roaming can be planned separately.
 [Linux wireless channel flags](https://docs.kernel.org/driver-api/80211/cfg80211.html#enum-ieee80211-channel-flags) · [DFS background](https://wireless.docs.kernel.org/en/latest/en/developers/dfs.html)
+
+For a saved network name advertised on both bands, prefer an eligible
+5 GHz BSS. Keep candidates distinct by BSSID and band. On initial join
+and after a lost 5 GHz link, give the preferred band a bounded chance to
+recover. A single missed beacon, scan pass or authentication reply should
+not spend that budget. If repeated complete scans find only an eligible
+2.4 GHz BSS, join it without waiting on authentication timers for an
+absent radio. If a 5 GHz BSS was found, allow retries for transient join
+failures before falling back. Keep retry counts bounded across fresh scans
+and association generations. Report the selected band, channel, BSSID and
+fallback reason. Keep a working fallback connection through the session;
+on the next reconnect, prefer 5 GHz again.
+
+The DHCP station scans channels 36–48 and 149–165 in four-channel-number
+steps when both firmware profiles permit them. With a firmware country that
+matches the installation, the station may address a compatible infrastructure
+AP heard during the passive scan on a valid, non-radar channel with 20 MHz
+permission in the country profile. The firmware ACTIVE bit governs active
+scanning. While the firmware reports the world profile, the station retains
+the active 20 MHz intersection and can wait up to three scan passes for a
+country notification. A bare `WIFIINDOOR` boot option declares an indoor
+installation for channels marked indoor-only by either profile. The 5 GHz MAC
+uses short slots and legacy OFDM rates. The `profile_5g` line in
+`/sys/net/wifi` records the indoor setting and the input channel masks.
+[Intel channel flag definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L130-L146) · [Intel location-aware regulatory channel initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L439-L452)
+[Linux UHB channel map](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-nvm-parse.c#L87-L99) · [Linux station slot timing](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L3119-L3122)
+
+With eligible channels on both bands, up to three complete passive scans give
+5 GHz time to appear. An unanswered authentication gets up to three rounds of
+three requests with 16 seconds between rounds. Other AP join failures get up
+to two 5 GHz station generations. A successful lease resets the preference
+for the next reconnect. `/sys/net/wifi` exposes `band`, `band_selection`,
+and the BSSID marked `selected=1`.
+
+Host station fixtures exercise same-name APs with a stronger 2.4 GHz signal,
+a successful second authentication round on channel 149, three scans for a
+2.4 GHz-only AP, fallback after nine unanswered requests, and a return to
+5 GHz after the fallback lease ends. They also cover indoor restrictions,
+country-profile refresh and an associated AP announcing a move to DFS.
 
 Accept scan, protected join, DHCP and a Yonder fetch on a controlled 5 GHz
 AP, with the actual channel recorded and 2.4 GHz rechecked. Include a
