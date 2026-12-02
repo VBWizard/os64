@@ -1350,6 +1350,7 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 		synth_text_addf(t, "report_at\t%p\n", (void *)task->heapReportVirt);
 		synth_text_addf(t, "magic\t%p\n", (void *)r.magic);
 		synth_text_addf(t, "version\t%u\n", r.version);
+		kfree(rows);   // the reread can find what the first read did not
 		return;
 	}
 
@@ -1458,10 +1459,9 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 			proc_heap_caller_line(t, c, others ? "others" : c->caller == OS64_HEAP_CALLER_POOLS ? "pools" : NULL);
 		}
 	}
-	else
-		return;
 	kfree(rows);
-	proc_heap_libraries(t, task);
+	if (r.extensions & (OS64_HEAP_REPORT_ROWS | OS64_HEAP_REPORT_CALLERS))
+		proc_heap_libraries(t, task);
 }
 
 static void proc_gen_thread_status(synth_text_t *t, task_t *task, thread_t *th)
