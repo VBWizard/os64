@@ -41,6 +41,8 @@
 #include "os64/ui_dispatcher.h"
 #include "os64/ui_menu.h"
 #include "os64/ui_file_dialog.h"
+#include "os64/conf.h"
+#include "favorites_file.h"
 #include "os64/ui_window.h"
 #include "os64/ui_icon.h"
 #include "os64/work.h"
@@ -1297,7 +1299,7 @@ static void preloads_free(Page *p);
 // something (the design state's C.7), with `notify` false when the page's
 // scripts are gone and hear nothing; a page that goes; and the provider a
 // page's scripts are given.
-#define FS_ROWS 14                  // the widgets the full-screen layout hides (kFsRows)
+#define FS_ROWS 15                  // the widgets the full-screen layout hides (kFsRows)
 static struct {
     uint64_t serial;                // the page that asked
     bool enter_owed, leave_owed;
@@ -26497,6 +26499,8 @@ static int32_t button_width(const char *caption)
     return tw + 4 * g.ui.theme.pad;
 }
 
+#include "favorites_ui.inc"
+
 // ── The head row's pictures ─────────────────────────────────────────────
 //
 // Back, Forward, Reload, Stop and Downloads wear the icon set's pictures
@@ -26514,6 +26518,7 @@ typedef struct {
 static HeadFace s_head_faces[] = {
     {&g.back, "go-back", {0}},       {&g.forward, "go-forward", {0}}, {&g.reload, "view-refresh", {0}},
     {&g.stop, "window-close", {0}},  {&g.downloads, "download", {0}},
+    {NULL, "folder", {0}}, {NULL, "file", {0}},
 };
 static os64_icon_theme_t *s_icons;
 static uint32_t s_face_size;            // the size the pictures were taken at; 0 before
@@ -26527,6 +26532,11 @@ static uint32_t head_icon_size(int32_t bh)
 
 static HeadFace *head_face(const os64_ui_widget_t *w)
 {
+    if (w->on_click == favorite_click && w->user) {
+        const yonder_favorite_t *entry = w->user;
+        size_t count = sizeof(s_head_faces) / sizeof(s_head_faces[0]);
+        return &s_head_faces[count - (entry->url ? 1 : 2)];
+    }
     for (size_t i = 0; i < sizeof(s_head_faces) / sizeof(s_head_faces[0]); i++)
         if (s_head_faces[i].w == w)
             return &s_head_faces[i];
@@ -26547,7 +26557,8 @@ static void head_faces_take(int32_t bh)
             continue;
         os64_ui_icon_release(provider, &s_head_faces[i].icon);
         s_head_faces[i].icon = lease;
-        os64_ui_mark_dirty(&g.ui, s_head_faces[i].w);
+        if (s_head_faces[i].w)
+            os64_ui_mark_dirty(&g.ui, s_head_faces[i].w);
     }
     s_face_size = size;
 }
@@ -26807,7 +26818,7 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll)
 // The rows the full-screen layout hides.
 static os64_ui_widget_t *const kFsRows[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.downloads, &g.field.w,
                                             &g.vbar.w, &g.hbar.w, &g.qpanel, &g.qno, &g.qyes, &g.qlabel, &g.badge,
-                                            &g.status};
+                                            &g.status, &favorites.menu};
 _Static_assert(sizeof(kFsRows) / sizeof(kFsRows[0]) == FS_ROWS, "FS_ROWS counts kFsRows");
 
 // The full-screen layout: the view is the window, and every row is hidden.
@@ -26843,6 +26854,45 @@ static void fs_rows_keys(bool out)
     }
 }
 
+/* The remaining siblings begin the overflow menu, including those beyond
+ * the reusable widgets. A hidden row leaves the page its full height. */
+static int32_t favorites_layout(int32_t width, int32_t x, int32_t top, int32_t bh, bool staged)
+{
+    int32_t gap = g.ui.theme.gap, pad = g.ui.theme.pad;
+    int32_t more_w = button_width(">>");
+    bool row = favorites.show && !s_fs.active;
+    yonder_favorite_t *rest = NULL;
+    for (size_t i = 0; i < FAVORITES_SLOTS; i++) {
+        os64_ui_widget_t *w = &favorites.buttons[i];
+        yonder_favorite_t *e = w->user;
+        bool visible = false;
+        os64_gui_rect_t r = {0};
+        if (row && e && !rest) {
+            int32_t bw = head_width(w, bh);
+            if (x + bw + pad + (e->next ? gap + more_w : 0) <= width) {
+                r = (os64_gui_rect_t){x, top, bw, bh};
+                visible = true;
+                x += bw + gap;
+                if (i + 1 == FAVORITES_SLOTS)
+                    rest = e->next;
+            } else {
+                rest = e;
+            }
+        }
+        layout_place(w, r, staged);
+        if (!staged && w->hidden == visible)
+            os64_ui_set_hidden(&g.ui, w, !visible);
+    }
+    os64_gui_rect_t r = rest ? (os64_gui_rect_t){x, top, more_w, bh} : kNoRect;
+    layout_place(&favorites.more, r, staged);
+    if (!staged) {
+        favorites.overflow = rest;
+        if (favorites.more.hidden == (rest != NULL))
+            os64_ui_set_hidden(&g.ui, &favorites.more, !rest);
+    }
+    return row ? bh + gap : 0;
+}
+
 static os64_font_status_t layout_window(bool staged)
 {
     const os64_ui_theme_t *t = &g.ui.theme;
@@ -26850,6 +26900,7 @@ static os64_font_status_t layout_window(bool staged)
     if (!staged)
         fs_rows_keys(s_fs.active);
     if (s_fs.active && !staged) {
+        favorites_layout(area.w, 0, 0, 0, false);
         layout_full_screen(area);
         return OS64_FONT_OK;
     }
@@ -26863,16 +26914,26 @@ static os64_font_status_t layout_window(bool staged)
         layout_place(tools[i], (os64_gui_rect_t){x, pad, bw, bh}, staged);
         x += bw + gap;
     }
-    // The downloads button takes the row's right end; the field has the rest.
+    // When the favorites row is hidden its menu shares the address row.
     int32_t dw = head_width(&g.downloads, bh);
     layout_place(&g.downloads, (os64_gui_rect_t){area.w - pad - dw, pad, dw, bh}, staged);
-    layout_place(&g.field.w, (os64_gui_rect_t){x, pad, area.w - pad - dw - gap - x, bh}, staged);
+    int32_t fw = button_width("Favorites");
+    int32_t field_end = area.w - pad - dw - gap;
     int32_t top = pad + bh + pad;
+    os64_gui_rect_t menu = {pad, top, fw, bh};
+    if (!favorites.show) {
+        menu.x = field_end - fw;
+        menu.y = pad;
+        field_end = menu.x - gap;
+    }
+    layout_place(&favorites.menu, menu, staged);
+    layout_place(&g.field.w, (os64_gui_rect_t){x, pad, field_end - x, bh}, staged);
+    top += favorites_layout(area.w, pad + fw + gap, top, bh, staged);
     int32_t bottom = area.h - pad - bh;
     int32_t bar_h = g.bar.up ? bh + gap : 0;
     int32_t vh = bottom - pad - sw - top - bar_h, vw = area.w - 2 * pad - sw;
     // A font that leaves no usable address field or page area cannot fit.
-    if (staged && (area.w - pad - dw - gap - x < bh || vh < 1 || vw < 1))
+    if (staged && (field_end - x < bh || vh < 1 || vw < 1))
         return OS64_FONT_LIMIT;
     if (vh < 1)
         vh = 1;
@@ -27644,6 +27705,17 @@ int main(int argc, char **argv)
     s_step_class.cancel = step_cancel;
     g.back.cls = g.forward.cls = &s_step_class;
     g.back.on_context = g.forward.on_context = step_context;
+    os64_ui_button(&favorites.menu, "Favorites", favorite_click, NULL);
+    os64_ui_button(&favorites.more, ">>", favorite_click, NULL);
+    for (size_t i = 0; i < FAVORITES_SLOTS; i++) {
+        os64_ui_button(&favorites.buttons[i], favorites.titles[i], favorite_click, NULL);
+        favorites.buttons[i].cls = &s_head_class;
+    }
+    os64_strcopy(favorites.profile, sizeof(favorites.profile), profile);
+    char bar_setting[8];
+    favorites.show = os64_conf_get("yonder.conf", "favorites_bar", bar_setting, sizeof(bar_setting)) != 0 ||
+                     !os64_streq_nocase(bar_setting, "off");
+    const char *favorites_error = yonder_favorites_load(profile, &favorites.tree);
     (void)os64_icon_theme_create(&s_icons);     // NULL: the buttons are captions alone
     os64_ui_textfield(&g.field, g.field_buf, sizeof(g.field_buf), field_submit, field_cancel, NULL);
     os64_ui_label(&g.status, g.status_text);
@@ -27658,11 +27730,20 @@ int main(int argc, char **argv)
     os64_ui_label(&g.qlabel, g.qtext);
     os64_ui_button(&g.qyes, "Yes", NULL, NULL);
     os64_ui_button(&g.qno, "No", NULL, NULL);
-    os64_ui_widget_t *kids[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.field.w, &g.downloads, &g.view,
-                                &g.vbar.w, &g.hbar.w, &g.qpanel, &g.qlabel, &g.qyes, &g.qno,
-                                &g.badge, &g.status};
-    for (size_t i = 0; i < sizeof(kids) / sizeof(kids[0]); i++)
+    // The status widget ends the permanent controls. page_widgets_chain
+    // replaces its following siblings when the page changes.
+    os64_ui_widget_t *kids[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.field.w, &g.downloads,
+                                &favorites.menu, &g.view, &g.vbar.w, &g.hbar.w, &g.qpanel,
+                                &g.qlabel, &g.qyes, &g.qno, &g.badge, &g.status};
+    for (size_t i = 0; i < sizeof(kids) / sizeof(kids[0]); i++) {
         os64_ui_add_child(&g.root, kids[i]);
+        if (kids[i] == &favorites.menu) {
+            for (size_t j = 0; j < FAVORITES_SLOTS; j++)
+                os64_ui_add_child(&g.root, &favorites.buttons[j]);
+            os64_ui_add_child(&g.root, &favorites.more);
+        }
+    }
+    favorites_bind();
     layout();
     os64_ui_set_root(&g.ui, &g.root);
     (void)os64_ui_font_planner(&g.ui, interface_font_plan, interface_font_commit,
@@ -27703,7 +27784,7 @@ int main(int argc, char **argv)
     // could not be read: said last, so it is still there to read when the
     // window first shows, and in one line, so no refusal hides another.
     {
-        const char *refused[] = {diag_refused, modern_refused, profile_refused, cookies_refused,
+        const char *refused[] = {diag_refused, modern_refused, profile_refused, favorites_error, cookies_refused,
                                  yonder_cookies_problem(s_cookies)};
         char said[512] = "";
         for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
@@ -27849,6 +27930,7 @@ int main(int argc, char **argv)
         children_turn();
         tr_call(YONDER_TR_DOWNLOADS);
         downloads_turn();
+        favorites_turn();
         tr_call(YONDER_TR_HOLD);
         step_hold_turn();
         tr_call(YONDER_TR_PICTURES);
@@ -27905,6 +27987,10 @@ int main(int argc, char **argv)
     // this should. The menus' verbs go only once the controller has, which
     // borrows them; one it would not let go keeps them too.
     yonder_settings_close();
+    if (favorites.picker.window > 0)
+        (void)os64_ui_file_dialog_close(&favorites.picker);
+    if (g.menus)
+        os64_ui_menu_list_detach(g.menus, &favorites);
     if (g.menus != NULL && os64_ui_menu_session_dispose(g.menus) == OS64_UI_OK)
         g.menus = NULL;
     if (g.menus == NULL)
@@ -27982,5 +28068,6 @@ int main(int argc, char **argv)
         os64_gui_window_destroy(g.win);
     leave_mark(LEAVE_DONE);
     leave_times_said(window_gone);
+    yonder_favorites_free(favorites.tree);
     return 0;
 }

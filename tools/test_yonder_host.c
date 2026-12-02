@@ -25,6 +25,7 @@
 #include "fetch/http.h"
 #include "bar.h"
 #include "download.h"
+#include "favorites.h"
 #include "mail.h"
 #include "paint.h"
 #include "filter.h"
@@ -3675,6 +3676,74 @@ static void styled_button_paint_cases(void)
     free(got);
 }
 
+static void favorites_cases(void)
+{
+    size_t length = 0;
+    char *html = slurp("tools/fixtures/chrome-favorites.html", &length);
+    yonder_favorites_t *tree = yonder_favorites_read(html, length);
+    free(html);
+    yonder_favorite_t *bar = tree ? tree->bar : NULL;
+    yonder_favorite_t *dev = bar ? bar->children : NULL;
+    yonder_favorite_t *pulls = dev ? dev->children : NULL;
+    yonder_favorite_t *videos = pulls ? pulls->next : NULL;
+    yonder_favorite_t *demo = videos ? videos->children : NULL;
+    yonder_favorite_t *again = videos ? videos->next : NULL;
+    expect("favorites: toolbar by marker, independent of language",
+           bar && bar == tree->first && !strcmp(bar->title, "Barre de favoris") &&
+           bar->next && !strcmp(bar->next->title, "Bookmarks bar") && !bar->next->next &&
+           bar->next->children && !strcmp(bar->next->children->url, "https://example.net/"), NULL);
+    expect("favorites: folder directly on bar with empty folder beside it",
+           dev && !dev->url && !strcmp(dev->title, "Os64 dev") && dev->next &&
+           !strcmp(dev->next->title, "Empty") && !dev->next->children && !dev->next->next, NULL);
+    expect("favorites: decoded title and URL, embedded icon retained",
+           pulls && pulls->url && !strcmp(pulls->url, "https://example.org/pulls?a=1&b=2") &&
+           !strcmp(pulls->title, "Pulls & reviews") && pulls->icon &&
+           !strncmp(pulls->icon, "data:image/png;base64,", 22), NULL);
+    expect("favorites: same URL in two folders retains titles and order",
+           demo && again && !strcmp(videos->title, "Vidéos") && !strcmp(demo->title, "Demo") &&
+           !strcmp(again->title, "Same URL, second title") && !again->next && demo->next && !strcmp(demo->next->url, "/tests/pages/example.html") &&
+           demo->url && again->url && !strcmp(again->url, demo->url) && !again->icon, NULL);
+    const char extra[] = "<!doctype NETSCAPE-Bookmark-file-1><dl><dt><h3 personal_toolbar_folder=true>"
+                         "Other language</h3><dl><dt><a href='https://example.test/?a=&quot;x&quot;'>"
+                         "&lt;Team&gt;</a></dl><dt><h3>New root</h3><dl></dl></dl>";
+    yonder_favorites_t *incoming = yonder_favorites_read(extra, sizeof(extra) - 1);
+    if (tree && incoming)
+        yonder_favorites_merge(tree, incoming);
+    expect("favorites: merge moves ownership", incoming && !incoming->first && !incoming->bar, NULL);
+    yonder_favorites_free(incoming);
+    char *serialized = tree ? yonder_favorites_write(tree, &length) : NULL;
+    yonder_favorites_t *round = serialized ? yonder_favorites_read(serialized, length) : NULL;
+    os64_free(serialized);
+    yonder_favorite_t *third = round && round->bar && round->bar->children &&
+        round->bar->children->next ? round->bar->children->next->next : NULL;
+    expect("favorites: merge joins toolbars and escapes text and attributes on disk", third &&
+           !strcmp(third->title, "<Team>") && !strcmp(third->url, "https://example.test/?a=\"x\"") &&
+           !third->next && !strcmp(round->bar->title, "Barre de favoris") && round->bar->next &&
+           round->bar->next->next && !strcmp(round->bar->next->next->title, "New root"), NULL);
+    expect("favorites: icon and nested folder survive publication", pulls && pulls->icon && third &&
+           round->bar->children->children && round->bar->children->children->icon &&
+           !strcmp(round->bar->children->children->icon, pulls->icon) &&
+           round->bar->children->children->next && !strcmp(round->bar->children->children->next->title, "Vidéos"), NULL);
+    yonder_favorites_free(round);
+    yonder_favorites_free(tree);
+
+    const char closed[] = "<!doctype NETSCAPE-Bookmark-file-1><dl><dt><h3>Group</h3></dt>"
+                          "<dl><dt><a href='https://example.org'>A <b>B</b></a></dt></dl></dl>";
+    tree = yonder_favorites_read(closed, sizeof(closed) - 1);
+    expect("favorites: explicit DT end tag and inline title",
+           tree && !tree->bar && tree->first && tree->first->children &&
+           !strcmp(tree->first->children->title, "A B"), NULL);
+    yonder_favorites_free(tree);
+    const char empty[] = "<!doctype NETSCAPE-Bookmark-file-1><dl><p></dl>";
+    tree = yonder_favorites_read(empty, sizeof(empty) - 1);
+    expect("favorites: empty export", tree && !tree->first && !tree->bar, NULL);
+    yonder_favorites_free(tree);
+    const char ordinary[] = "<!doctype html><dl><dt><a href='x'>X</a></dl>";
+    tree = yonder_favorites_read(ordinary, sizeof(ordinary) - 1);
+    expect("favorites: ordinary page refused", !tree, NULL);
+    yonder_favorites_free(tree);
+}
+
 int main(int argc, char **argv)
 {
     os64_text_options_t o = {
@@ -3702,6 +3771,7 @@ int main(int argc, char **argv)
         s_suite_cache = yonder_paint_cache_new(YONDER_PAINT_CACHE_FLOOR);
         s_small_cache = yonder_paint_cache_new(SMALL_CACHE_BUDGET);
         s_suite_scratch = yonder_scratch_new();
+        favorites_cases();
         scratch_cases();
         scratch_paint_cases();
         paint_cases();

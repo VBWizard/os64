@@ -37,10 +37,10 @@ can find, and the path is configurable. So:
   (1997, Communicator 4, when one machine began to hold more than one
   person's bookmarks), and it is what every browser since has called this
   folder.
-- Inside it: `favorites`, `history`, `cookies`, and from the arc's slice 1a,
+- Inside it: `favorites.html`, `history`, `cookies`, and from the arc's slice 1a,
   `storage/<origin>` for the page storage APIs (a file per origin, built:
-  MODERN_WEB.md § Slice 1a, as built). Each is named by its
-  purpose, with no extension, as `/home/husk.rc` and the conf files are.
+  MODERN_WEB.md § Slice 1a, as built). The favorites file can be opened
+  in a browser or imported as bookmark HTML.
 - **`downloads = <dir>`** is a second setting, default **`/home/yogi/downloads`**
   (the profile's sibling, not its child): a download is something the person
   asked for and will look for, and a dot-folder is where a program keeps its
@@ -49,11 +49,8 @@ can find, and the path is configurable. So:
   own and disposable, by the persistence doctrine, and nothing in it is the
   person's.
 - Every window of yonder reads and writes the same files, which is what
-  lets "open in new window" share your logins and your history. Two windows
-  writing one file is the temp-and-rename rule's job; the LAST writer's
-  whole file wins, which is right for favorites and history (each window
-  appends to its own read copy and writes the merge) and is settled
-  per-file in the rows below.
+  lets "open in new window" share your logins and your history. The rows
+  below describe how writers reconcile changes before publishing.
 
 ## The list, in order
 
@@ -108,12 +105,56 @@ the design), with three menus to start: **Favorites**, **History**,
 nothing). Keyboard: the bar opens on Alt as the explorer's does; the menus
 are what the person sees, the files are the truth.
 
-**Favorites** is `<profile>/favorites`: one entry per line, the address
-first and the name after it, separated by a tab, so scribe can edit it and
-a line with no name shows its address. The menu lists it in file order
-(the person's order, not ours), with "Add this page" at the top, which
-appends. Netscape's 1994 `bookmarks.html` is the interchange format the
-world still imports; an export to it is a later verb, not this slice.
+**Favorites** ships independently of History. The Favorites menu exposes one
+ordered collection of links and nested folders. Its **Favorites Bar** folder
+supplies an optional single row below the address controls. Links open in the
+current window. A folder **on the bar** opens a menu containing its links and
+subfolders in saved order. An overflow menu holds the entries that do not fit.
+Hiding the row leaves the whole collection accessible through Favorites.
+
+The address-bar star and Ctrl+D open the same save panel. It starts with the
+page title and last-used folder and offers **New Folder** before saving. A
+filled star opens the existing favorite for renaming, moving or removal.
+The page context menu offers **Add page to Favorites**. Right-clicking a
+link also offers **Add link to Favorites**, which uses the link text and
+destination in the same editor and leaves the current page open.
+
+Store the collection in `<profile>/favorites.html` using Netscape Bookmark
+HTML. Import a Chrome bookmark export into the collection, preserving titles,
+URLs, folder nesting and sibling order. Recognize the toolbar folder by
+`PERSONAL_TOOLBAR_FOLDER` so its contents reach the bar even when its display
+name is localized. Import adds to existing favorites. Saving from two windows
+must preserve independent edits and publish the complete file by rename.
+
+| Favorites task | Status |
+| --- | --- |
+| Read Chrome bookmark HTML and identify the toolbar folder | Implemented, host tested ([#828](https://github.com/VBWizard/os64/pull/828)) |
+| Merge imports and publish to the profile across windows | QEMU tested for stale views, contention and an abandoned writer claim ([#828](https://github.com/VBWizard/os64/pull/828)) |
+| Open links and folders from Favorites and the optional bar | Implemented, QEMU tested ([#828](https://github.com/VBWizard/os64/pull/828)) |
+| Save and edit the current page from the star or Ctrl+D | Open |
+| Save a page or a link from its context menu using the same editor | Open. ADDED 2026-12-02 following the import hardware test |
+| Verify import, navigation and persistence on hardware | Real Chrome collection imported on the P5 on the first attempt. Navigation and restart checks remain open on hardware |
+
+In the import build, the Favorites menu shares the row with the toolbar
+folder’s entries. Hiding the row moves Favorites beside Downloads and saves
+`favorites_bar = off` in `yonder.conf`. Each folder opens a scrollable
+list, with a Back row inside a subfolder. The overflow button opens the
+remaining siblings. Bar entries use the themed folder and file icons.
+
+**Site icons, proposed for discussion.** Use the themed Os64 folder icon on the bar
+and in its menus. For links, prefer a saved site icon. Chrome can include one
+as a PNG data URL in a bookmark's `ICON` attribute, which allows Yonder to
+show it immediately on import. Use the themed file icon when a usable image
+is missing. For a page saved in Yonder, look for its declared icon on a visit
+and keep a small local copy. Opening the bar or a folder should use local
+images, including offline. [Chromium bookmark writer](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/bookmarks/bookmark_html_writer.cc)
+and [HTML icon link type](https://html.spec.whatwg.org/multipage/links.html#rel-icon).
+
+**Hardware acceptance.** Import a real Windows Chrome bookmarks export on the
+P5. Open a folder directly from the Favorites Bar, descend into a subfolder,
+and open a known link. Verify the titles and order against Chrome. Save another
+page with Ctrl+D, restart Yonder, and check that the original folder and new
+favorite are present. Hide the bar and open the same folder from Favorites.
 
 **History** is `<profile>/history`: the visited list, NOT the back button
 (libway already keeps back-and-forward per window). One line per visit,
