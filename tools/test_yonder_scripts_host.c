@@ -3152,7 +3152,7 @@ static void player_cases(void) {
         check(lp.shown_to > lp.view.bar_to, "player: a live bar's shown end walks past the real one between steps");
         {
             /* Within one second of play and one step, the drawing holds:
-             * the thumb, and the buffered window carried with the span. */
+             * the thumb, and the buffered window mapped onto the span. */
             yonder_player_t sp;
             yonder_player(&sp, player_asks_note, player_pass_note, NULL);
             sp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};

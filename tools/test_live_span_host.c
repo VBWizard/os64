@@ -169,8 +169,8 @@ static void never_empty(void)
     check(from == 11, "rule 5: and is put back at the real start");
 }
 
-/* Rule 6: what is buffered, drawn in the shown span's frame. */
-static void carried(void)
+/* Rule 6: what is buffered, the real span mapped onto the shown one. */
+static void mapped(void)
 {
     /* The P5's steps, everything in the window buffered: the buffered range
      * is drawn over the whole bar, between steps as at them. */
@@ -183,7 +183,7 @@ static void carried(void)
         double from, to;
         yonder_live_span_follow(&l, real_from, real_to, t + 6.03, &from, &to);
         double af = real_from, at = real_to;
-        yonder_live_span_carry(real_from, real_to, from, to, &af, &at);
+        yonder_live_span_map(real_from, real_to, from, to, &af, &at);
         double end_gap = (to - at) / (to - from), start_gap = (af - from) / (to - from);
         if (end_gap > worst_end)
             worst_end = end_gap;
@@ -192,11 +192,19 @@ static void carried(void)
     }
     check(worst_end * TRACK < 1, "rule 6: a buffered range reaching the real end is drawn reaching the bar's end, always");
     check(worst_start * TRACK < 1, "rule 6: and one reaching the real start is drawn from the bar's start");
-    /* A buffered end short of the real end keeps its distance from the
-     * bar's end; each end of the range carries its own end's lead. */
+    /* Leads that differ: the real span is mapped linearly onto the shown
+     * one, its ends onto the bar's ends. */
     double af = 4, at = 9;
-    yonder_live_span_carry(2, 12, 2.5, 13.25, &af, &at);
-    check(af == 4.5 && at == 10.25, "rule 6: each end of the range carries its own end's lead");
+    yonder_live_span_map(2, 12, 2.5, 13.25, &af, &at);
+    check(fabs(af - 4.65) < 1e-9 && fabs(at - 10.025) < 1e-9, "rule 6: leads that differ map the real span linearly");
+    af = 2;
+    at = 12;
+    yonder_live_span_map(2, 12, 2.5, 13.25, &af, &at);
+    check(af == 2.5 && at == 13.25, "rule 6: the real ends land on the bar's ends");
+    af = 4;
+    at = 9;
+    yonder_live_span_map(2, 12, 3, 13, &af, &at);
+    check(af == 5 && at == 10, "rule 6: with the two leads equal the map is a carry of that lead");
     /* A page that moves one end only: the start's lead is none. */
     yonder_live_span_reset(&l);
     double from, to;
@@ -205,24 +213,29 @@ static void carried(void)
     yonder_live_span_follow(&l, 0, 12, 5, &from, &to);
     af = 0;
     at = 12;
-    yonder_live_span_carry(0, 12, from, to, &af, &at);
+    yonder_live_span_map(0, 12, from, to, &af, &at);
     check(from == 0 && to == 13 && af == 0 && at == 13,
           "rule 6: one end moving, the buffered start stays where it is and its end follows the bar's");
     /* Held inside the shown span. */
     af = -5;
     at = 40;
-    yonder_live_span_carry(2, 12, 3, 13, &af, &at);
+    yonder_live_span_map(2, 12, 3, 13, &af, &at);
     check(af == 3 && at == 13, "rule 6: a range past the span is held inside it");
     af = 1;
     at = 1.5;
-    yonder_live_span_carry(2, 12, 3, 13, &af, &at);
+    yonder_live_span_map(2, 12, 3, 13, &af, &at);
     check(af == 3 && at == 3, "rule 6: a range wholly before the span is drawn as none");
     /* The start leading by more than the end: a short range near the end
-     * comes out with its start past its end, drawn as none (rule 6 says so). */
+     * stays drawn, in order, inside the bar. */
     af = 11;
     at = 11.8;
-    yonder_live_span_carry(4, 12, 5.5, 12.5, &af, &at);
-    check(af == 12.5 && at == 12.3, "rule 6: a range shorter than the leads' difference is drawn as none");
+    yonder_live_span_map(4, 12, 5.5, 12.5, &af, &at);
+    check(af < at && af >= 5.5 && at <= 12.5 && fabs(af - 11.625) < 1e-9 && fabs(at - 12.325) < 1e-9,
+          "rule 6: a short range near the edge stays drawn, in order, inside the bar, whatever each end's lead");
+    af = 4;
+    at = 9;
+    yonder_live_span_map(4, 4, 5, 13, &af, &at);
+    check(af == 4 && at == 9, "rule 6: an empty real span leaves the range as it is");
 }
 
 int main(void)
@@ -234,7 +247,7 @@ int main(void)
     huge_step();
     first_sight_and_reset();
     never_empty();
-    carried();
+    mapped();
     printf("live span: %u checks, %u failed\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -136,10 +136,10 @@ static bool bar_span(const yonder_player_t *p, double *from, double *to)
     return p->shown_to > p->shown_from && isfinite(p->shown_from) && isfinite(p->shown_to);
 }
 
-// What is buffered as the bar draws it against the span [lo, hi]: in that
-// span's frame for a live bar (live_span.h, rule 6), at its real times
-// otherwise, and under a seek drag, which holds the span while the real
-// one may step past it.
+// What is buffered as the bar draws it against the span [lo, hi]: the real
+// span mapped onto it for a live bar (live_span.h, rule 6), at its real
+// times otherwise, and under a seek drag, which holds the span while the
+// real one may step past it.
 static void drawn_arrived(const yonder_player_t *p, const os64_dom_media_view_t *v, double lo, double hi,
                           double *from, double *to)
 {
@@ -148,7 +148,7 @@ static void drawn_arrived(const yonder_player_t *p, const os64_dom_media_view_t 
     double real_lo, real_hi;
     if (isinf(v->duration) && v->duration > 0 && p->drag != YONDER_PLAYER_DRAG_SEEK &&
         seek_span(v, &real_lo, &real_hi))
-        yonder_live_span_carry(real_lo, real_hi, lo, hi, from, to);
+        yonder_live_span_map(real_lo, real_hi, lo, hi, from, to);
 }
 
 // A seek from the bar, held to the real span: a live bar's shown end may
