@@ -69,7 +69,7 @@ static void audio_acquisition_cases(DomFixture *f, size_t *used)
 typedef struct {
     bool running, open, reject, connected, active, done;
     unsigned starts, releases;
-    double now, when, offset, rate, stop;
+    double now, when, offset, rate, stop, duration;
     const float *const *planes;
 } LiveProbe;
 static LiveProbe live_probe;
@@ -83,6 +83,11 @@ static void probe_context_close(void *ctx)
 static void probe_context_run(void *ctx, bool running) { ((LiveProbe *)ctx)->running = running; }
 static double probe_context_time(void *ctx) { return ((LiveProbe *)ctx)->now; }
 static void *probe_source_reserve(void *ctx) { return live_probe.reject ? NULL : ctx; }
+static void probe_source_duration(void *handle, double input_frames)
+{
+    check(handle == &live_probe && !live_probe.active, "duration supplied before start");
+    live_probe.duration = input_frames;
+}
 static void probe_source_start(void *ctx, void *handle, const float *const *planes, uint32_t channels,
     uint32_t length, float sample_rate, double when, double offset, double rate, bool connected)
 {
@@ -129,22 +134,32 @@ static void audio_live_cases(void)
         "view[0]=.375;globalThis.tone=ac.createBufferSource();tone.buffer=clip;"
         "tone.connect(ac.destination);tone.playbackRate.value=.75;", "inactive context and editable buffer");
     media_activated = true;
+    media_script(&f, "for(let [value,wanted] of [[-.5,'RangeError'],[Infinity,'TypeError'],[NaN,'TypeError'],[1n,'TypeError'],[0,'NotSupportedError']]){"
+        "let name;try{tone.start(0,0,value)}catch(e){name=e.name}"
+        "assert(name===wanted && view.length===8,'unconsumed start '+name)}", "invalid durations and legacy provider");
+    os64_dom_set_audio_source_duration(f.binding, probe_source_duration);
     live_probe.reject = true;
-    media_script(&f, "let threw=false;try{tone.start(.25)}catch(e){threw=true}"
+    media_script(&f, "let threw=false;try{tone.start(.25,0,.5)}catch(e){threw=true}"
         "assert(threw && view.length===8,'admission before acquisition');", "source admission failure rolls back");
     live_probe.reject = false;
-    media_script(&f, "tone.start(.25,.000125);assert(ac.state==='running' && view.length===0,'started');"
-        "clip.getChannelData(0)[0]=1;let name;try{tone.start()}catch(e){name=e.name}"
+    media_script(&f, "tone.start(.25,.000125,.00025);assert(ac.state==='running' && view.length===0,'started');"
+        "clip.getChannelData(0)[0]=1;let name;try{tone.start(0,0,-1)}catch(e){name=e.name}"
         "assert(name==='InvalidStateError','one shot');", "activated start acquires the original channels");
     check(live_probe.running && live_probe.starts == 1 && live_probe.connected &&
-        live_probe.rate == .75 && live_probe.when == .25 && live_probe.offset == .000125 &&
+        live_probe.rate == .75 && live_probe.duration == 4 && live_probe.when == .25 && live_probe.offset == .000125 &&
         live_probe.planes[0][0] == .375f, "scheduled time, rate, routing and immutable samples reach the renderer");
     media_script(&f, "tone.playbackRate.value=.5;tone.disconnect();tone.stop(2);tone.stop(1);", "update and replace stop");
     check(!live_probe.connected && live_probe.rate == .5 && live_probe.stop == 1, "update reaches renderer");
     media_script(&f, "ac.suspend();assert(ac.state==='suspended','suspended');ac.resume();"
         "assert(ac.state==='running','resumed');", "suspend and resume");
+    live_probe.done = true;
+    (void)os64_dom_media_turn(f.binding);
+    os64_dom_set_audio_source_duration(f.binding, NULL);
+    media_script(&f, "const next=ac.createBufferSource();next.buffer=clip;next.start(0,0,undefined);",
+                 "an explicitly undefined duration uses the unbounded start");
+    check(live_probe.starts == 2 && live_probe.releases == 1, "bounded and unbounded starts admitted");
     fixture_free(&f);
-    check(used == 0 && !live_probe.open && live_probe.releases == 1, "navigation retires playing source and samples");
+    check(used == 0 && !live_probe.open && live_probe.releases == 2, "navigation retires playing source and samples");
 }
 
 static void dom_audio_buffer_cases(void)

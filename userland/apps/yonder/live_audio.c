@@ -16,6 +16,7 @@ enum { QUANTUM = 128, LEAD = 1536, CONTEXTS = 16 };
 typedef struct Source {
     struct Source *next;
     os64_media_buffer_source_t voice;
+    os64_media_buffer_region_t region;
     double rate;
     bool started, empty, connected;
 } Source;
@@ -72,10 +73,11 @@ static void render_source(Source *s, uint64_t first, float *stereo[2])
         return;
     }
     os64_media_buffer_source_t *v = &s->voice;
+    const os64_media_buffer_region_t *region = s->region.duration >= 0 ? &s->region : NULL;
     while (!v->ended && v->next_frame != v->start_frame && v->next_frame < first) {
         uint64_t gap = first - v->next_frame;
-        os64_media_buffer_source_render(v, v->next_frame, gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap,
-                                        s->rate, 0, NULL);
+        os64_media_buffer_source_render_region(v, v->next_frame, gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap,
+                                             s->rate, 0, region, NULL);
     }
     if (v->ended) return;
     float *out[32];
@@ -86,7 +88,7 @@ static void render_source(Source *s, uint64_t first, float *stereo[2])
             os64_memset(out[i], 0, QUANTUM * sizeof(float));
         }
     }
-    os64_media_buffer_source_render(v, first, QUANTUM, s->rate, 0, s->connected ? out : NULL);
+    os64_media_buffer_source_render_region(v, first, QUANTUM, s->rate, 0, region, s->connected ? out : NULL);
     if (s->connected)
         os64_media_channels_add(input, v->channels, stereo, 2, QUANTUM, OS64_MEDIA_CHANNELS_SPEAKERS);
 }
@@ -255,6 +257,7 @@ static void *source_reserve(void *handle)
     Context *c = handle;
     Source *s = os64_calloc(1, sizeof(*s));
     if (s) {
+        s->region.duration = -1;
         os64_lock_acquire(&c->lock);
         s->next = c->sources;
         c->sources = s;
@@ -262,6 +265,12 @@ static void *source_reserve(void *handle)
     }
     return s;
 }
+void yonder_audio_source_duration(void *source, double input_frames)
+{
+    Source *s = source;
+    s->region.duration = input_frames;
+}
+
 static void source_start(void *handle, void *source, const float *const *planes,
                          uint32_t channels, uint32_t length, float sample_rate,
                          double when, double offset, double rate, bool connected)
@@ -272,11 +281,12 @@ static void source_start(void *handle, void *source, const float *const *planes,
     uint64_t start = frame_at(when);
     uint64_t now = frame_at(context_time(c));
     if (start < now) start = now;
-    s->empty = !length;
-    if (length)
+    s->empty = !length || s->region.duration == 0;
+    if (!s->empty) {
         os64_media_buffer_source_init(&s->voice, planes, channels, length, sample_rate, OS64_AUDIO_RATE,
                                       start, offset < length / (double)sample_rate ? offset * sample_rate : length);
-    else { s->voice.start_frame = start; s->voice.stop_frame = UINT64_MAX; }
+        s->region.offset = s->voice.position;
+    } else { s->voice.start_frame = start; s->voice.stop_frame = UINT64_MAX; }
     s->rate = rate;
     s->connected = connected;
     s->started = true;

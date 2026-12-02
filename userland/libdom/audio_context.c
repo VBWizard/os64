@@ -58,6 +58,11 @@ void d_audio_contexts_close(os64_dom_t *dom)
     while (dom->audio_contexts) close_context(dom, &dom->audio_contexts);
 }
 
+void os64_dom_set_audio_source_duration(os64_dom_t *dom, os64_dom_audio_source_duration_fn set_duration)
+{
+    if (dom) dom->audio_source_duration = set_duration;
+}
+
 enum { OPEN, RUN, CLOCK, CLOSE, START, UPDATE, FINISHED };
 static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int op, JSValue *data)
 {
@@ -97,10 +102,17 @@ static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     }
     if (op == START) {
         double when, offset, rate;
-        if (argc != 6 || !JS_IsNumber(argv[2]) || !JS_IsNumber(argv[3]) || !JS_IsNumber(argv[4]) ||
+        if (argc != 7 || !JS_IsNumber(argv[2]) || !JS_IsNumber(argv[3]) || !JS_IsNumber(argv[4]) ||
             JS_ToFloat64(ctx, &when, argv[2]) || JS_ToFloat64(ctx, &offset, argv[3]) || JS_ToFloat64(ctx, &rate, argv[4]) ||
             !isfinite(when) || when < 0 || !isfinite(offset) || offset < 0 || !isfinite((float)rate))
             return JS_ThrowTypeError(ctx, "Invalid source schedule");
+        double duration = 0;
+        bool bounded = !JS_IsUndefined(argv[6]);
+        if (bounded) {
+            if (!JS_IsNumber(argv[6]) || JS_ToFloat64(ctx, &duration, argv[6]) || !isfinite(duration) || duration < 0)
+                return JS_ThrowTypeError(ctx, "Invalid source duration");
+            if (!dom->audio_source_duration) return d_error(ctx, "NotSupportedError", "Source duration unavailable");
+        }
         if (dom->audio_handle_id == UINT32_MAX) return JS_ThrowRangeError(ctx, "Audio source limit reached");
         DLiveSource *s = d_alloc(dom, sizeof(*s));
         if (!s) return JS_ThrowOutOfMemory(ctx);
@@ -114,6 +126,7 @@ static JSValue command(JSContext *ctx, JSValueConst self, int argc, JSValueConst
         s->id = ++dom->audio_handle_id;
         s->next = c->sources;
         c->sources = s;
+        if (bounded) dom->audio_source_duration(s->handle, duration * s->samples.rate);
         live->start(c->handle, s->handle, s->samples.planes, s->samples.channels, s->samples.length,
                     s->samples.rate, when, offset, rate, JS_ToBool(ctx, argv[5]));
         return JS_NewUint32(ctx, s->id);

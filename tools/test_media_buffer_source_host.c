@@ -81,8 +81,53 @@ static void channel_checks(void)
     CHECK(os64_media_channels_gain(outputs, 1, 1, &gain, 1) && result[0][0] == -2);
 }
 
+static void duration_checks(void)
+{
+    const float data[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const float *input[] = {data};
+    float samples[16] = {0};
+    float *out[] = {samples};
+    os64_media_buffer_source_t v;
+    os64_media_buffer_region_t region = {.offset = 1.5, .duration = 2.25};
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 24000, 48000, 3, region.offset));
+    CHECK(os64_media_buffer_source_render_region(&v, 0, 5, 1, 0, &region, out) == 0);
+    CHECK(samples[2] == 0 && samples[3] == 2.5f && samples[4] == 3);
+    // Two input half-frames elapsed. Hold the cursor, then double playback speed.
+    float *hold[] = {samples + 5};
+    CHECK(os64_media_buffer_source_render_region(&v, 5, 1, 0, 0, &region, hold) == 0);
+    CHECK(samples[5] == 3.5f);
+    float *tail[] = {samples + 6};
+    CHECK(os64_media_buffer_source_render_region(&v, 6, 4, 2, 0, &region, tail) == 1);
+    CHECK(samples[6] == 3.5f && samples[7] == 4.5f && samples[8] == 0 && v.ended_frame == 8);
+    CHECK(os64_media_buffer_source_render_region(&v, 10, 1, 1, 0, &region, NULL) == 0);
+
+    region.offset = 3;
+    region.duration = 2;
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 48000, 48000, 10, 3));
+    CHECK(os64_media_buffer_source_render_region(&v, 10, 2, -1, 0, &region, NULL) == 0);
+    CHECK(os64_media_buffer_source_render_region(&v, 12, 8, 1, 0, &region, NULL) == 1);
+    CHECK(v.ended_frame == 16);
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 48000, 48000, 10, 3));
+    CHECK(os64_media_buffer_source_render_region(&v, 100, 1, 1, 0, &region, NULL) == 1);
+    CHECK(v.ended_frame == 12);
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 48000, 48000, 10, 3));
+    os64_media_buffer_source_stop(&v, 11);
+    CHECK(os64_media_buffer_source_render_region(&v, 0, 24, 1, 0, &region, NULL) == 1 && v.ended_frame == 11);
+
+    region.duration = 0;
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 48000, 48000, 10, 3));
+    CHECK(os64_media_buffer_source_render_region(&v, 0, 10, -1, 0, &region, NULL) == 1 && v.ended_frame == 10);
+    region.duration = 1e-30;
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 48000, 48000, 10, 3));
+    CHECK(os64_media_buffer_source_render_region(&v, 10, 8, 1, 0, &region, NULL) == 1 && v.ended_frame == 11);
+    region.duration = 1e100;
+    CHECK(os64_media_buffer_source_init(&v, input, 1, 8, 48000, 48000, 10, 3));
+    CHECK(os64_media_buffer_source_render_region(&v, 10, 8, 1, 0, &region, NULL) == 1 && v.ended_frame == 15);
+}
+
 int main(void)
 {
+    duration_checks();
     channel_checks();
     float left[] = {2, 4, 6, 8}, right[] = {1, 3, 5, 7};
     const float *pcm[] = {left, right};

@@ -30,4 +30,7 @@ typedef struct {
     void (*release)(void *context, void *source);
 } os64_dom_audio_live_t;
 
+// Configure the reserved source before start publishes it to the renderer.
+typedef void (*os64_dom_audio_source_duration_fn)(void *source, double input_frames);
+
 #endif

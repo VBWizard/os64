@@ -36,9 +36,10 @@ static double position_at(const os64_media_buffer_source_t *s, uint64_t frame)
     return s->position + (double)(frame - s->segment_frame) * s->step;
 }
 
-static bool outside(const os64_media_buffer_source_t *s, uint64_t frame)
+static bool outside(const os64_media_buffer_source_t *s, uint64_t frame, const os64_media_buffer_region_t *region)
 {
     double position = position_at(s, frame);
+    if (region && position - region->offset >= region->duration) return true;
     // A reverse start at exactly duration begins with a silent sample at
     // the exclusive upper edge and proceeds into the buffer.
     return position < 0 || (s->step < 0 ? position > s->length : position >= s->length);
@@ -54,20 +55,24 @@ static int end(os64_media_buffer_source_t *s, uint64_t frame)
 
 // Find the natural end even for an onset delivered late or a skipped block.
 // A constant signed rate makes the in-bounds interval contiguous.
-static uint64_t end_between(const os64_media_buffer_source_t *s, uint64_t lo, uint64_t hi)
+static uint64_t end_between(const os64_media_buffer_source_t *s, uint64_t lo, uint64_t hi,
+                            const os64_media_buffer_region_t *region)
 {
     while (lo < hi) {
         uint64_t mid = lo + (hi - lo) / 2;
-        if (outside(s, mid)) hi = mid;
+        if (outside(s, mid, region)) hi = mid;
         else lo = mid + 1;
     }
     return lo;
 }
 
-int os64_media_buffer_source_render(os64_media_buffer_source_t *s,
-        uint64_t first, uint32_t count, double rate, double detune, float *const *output)
+int os64_media_buffer_source_render_region(os64_media_buffer_source_t *s,
+        uint64_t first, uint32_t count, double rate, double detune,
+        const os64_media_buffer_region_t *region, float *const *output)
 {
     if (!s || !isfinite(rate) || !isfinite(detune) || count > UINT64_MAX - first) return -1;
+    if (region && (!isfinite(region->offset) || region->offset < 0 || region->offset > s->length ||
+                   !(region->duration >= 0))) return -1;
     if (s->ended) return 0;
     if (!s->planes) return -1;
     if (!count) return 0;
@@ -81,6 +86,7 @@ int os64_media_buffer_source_render(os64_media_buffer_source_t *s,
     uint64_t until = first + count;
     if (s->stop_frame <= s->start_frame && s->stop_frame <= until)
         return end(s, s->stop_frame);
+    if (region && region->duration == 0 && until >= s->start_frame) return end(s, s->start_frame);
     if (until <= s->start_frame) return 0;
 
     uint64_t begin = s->next_frame;
@@ -91,8 +97,8 @@ int os64_media_buffer_source_render(os64_media_buffer_source_t *s,
     }
     uint64_t limit = until < s->stop_frame ? until : s->stop_frame;
     if (limit < begin) return end(s, begin);
-    bool natural = outside(s, limit);
-    if (natural) limit = end_between(s, begin, limit);
+    bool natural = outside(s, limit, region);
+    if (natural) limit = end_between(s, begin, limit, region);
     if (output) {
         for (uint64_t frame = begin > first ? begin : first; frame < limit; ++frame) {
             double position = position_at(s, frame);
@@ -114,4 +120,10 @@ int os64_media_buffer_source_render(os64_media_buffer_source_t *s,
     s->next_frame = until;
     if (natural || limit == s->stop_frame) return end(s, limit);
     return 0;
+}
+
+int os64_media_buffer_source_render(os64_media_buffer_source_t *s,
+        uint64_t first, uint32_t count, double rate, double detune, float *const *output)
+{
+    return os64_media_buffer_source_render_region(s, first, count, rate, detune, NULL, output);
 }
