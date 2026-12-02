@@ -899,7 +899,7 @@ bool os64_ui_theme_session(os64_ui_theme_t *theme, uint64_t *installed, uint64_t
     (void)theme; (void)installed; (void)hint; return false;
 }
 static char saved_scripts[8], saved_zoom[8], saved_seconds[8], saved_diagnostics[256], saved_appearance[8],
-    saved_animations[8], saved_motion[16], saved_keep_pages[16], saved_modern[16], saved_profile[300], saved_cookies[16],
+    saved_web_audio[16], saved_animations[8], saved_motion[16], saved_keep_pages[16], saved_modern[16], saved_profile[300], saved_cookies[16],
     saved_page_memory[16], saved_script_memory[16], settings_report[256];
 /* yonder.conf's saved agent, "" for none. */
 static char saved_agent[300];
@@ -908,7 +908,7 @@ static int64_t profile_conf_failure;
 int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) {
     check(os64_streq(file,"yonder.conf"),"settings read Yonder configuration");
     const char *value=os64_streq(key,"scripts") ? saved_scripts :
-        os64_streq(key,"zoom") ? saved_zoom : os64_streq(key,"script_seconds") ? saved_seconds :
+        os64_streq(key,"web_audio") ? saved_web_audio : os64_streq(key,"zoom") ? saved_zoom : os64_streq(key,"script_seconds") ? saved_seconds :
         os64_streq(key,"diagnostics") ? saved_diagnostics : os64_streq(key,"appearance") ? saved_appearance :
         os64_streq(key,"animations") ? saved_animations : os64_streq(key,"motion") ? saved_motion :
         os64_streq(key,"keep_pages") ? saved_keep_pages : os64_streq(key,"modern") ? saved_modern :
@@ -939,12 +939,13 @@ void os64_heap_report_copy(os64_heap_report_t *out) {
     out->bytes_mapped=(uint64_t)64<<20;
     out->bytes_live=(uint64_t)48<<20;
 }
-size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size) {
-    os64_heap_report_t whole;
-    os64_heap_report_copy(&whole);
-    if(size>sizeof(whole)) size=sizeof(whole);
-    memcpy(out,&whole,size);
-    return size;
+size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t bytes) {
+    if (!out) return 0;
+    os64_heap_report_t report;
+    os64_heap_report_copy(&report);
+    if (bytes > sizeof(report)) bytes = sizeof(report);
+    memcpy(out, &report, bytes);
+    return bytes;
 }
 int64_t os64_conf_set(const char *file, const char *key, const char *value) {
     check(os64_streq(file,"yonder.conf"),"settings save Yonder configuration");
@@ -1654,6 +1655,12 @@ static void switch_cases(void) {
      * obeyed, anything else is on and said; Apply hands it over, Save
      * writes it. */
     const char *refused="unset";
+    check(!yonder_settings_saved_web_audio(), "Web Audio defaults off");
+    strcpy(saved_web_audio,"ON");
+    check(yonder_settings_saved_web_audio(), "Web Audio accepts an explicit on");
+    strcpy(saved_web_audio,"unknown");
+    check(!yonder_settings_saved_web_audio(), "Web Audio refuses an unknown value");
+    saved_web_audio[0]=0;
     saved_modern[0]=0;
     check(yonder_settings_saved_modern(&refused) && refused==NULL,"modern: absent is on, and nothing is said");
     strcpy(saved_modern,"Off");
@@ -8008,6 +8015,24 @@ static char *classic_source(const char *directory, const char *name)
     size_t read=fread(source,1,(size_t)length,file);fclose(file);source[read]='\0';
     check(read==(size_t)length,"consumer source reads");
     return source;
+}
+static void web_audio_page_cases(void)
+{
+    char *html = classic_source("tools/pages", "web-audio-buffer.html");
+    if (!html) return;
+    for (unsigned enabled = 0; enabled <= 1; ++enabled) {
+        s_web_audio = enabled;
+        probe_page(html, true);
+        script_turn();
+        check(probe_text_is("result", enabled ? "PASS — both channels copied correctly" : "AudioBuffer is off"),
+              "Web Audio buffer page follows the Window switch");
+        check(s_audio_sample_bytes == (enabled ? 64u : 0u),
+              "live page holds its two channels in the program budget");
+        probe_drop();
+        check(s_audio_sample_bytes == 0, "leaving the page releases its audio samples");
+    }
+    s_web_audio = false;
+    free(html);
 }
 static void classic_downloaded_cases(void)
 {
@@ -14576,6 +14601,13 @@ int main(void)
         .backend=flow_test_backend(),.memory_cap=8*1024*1024};
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"text context");
     check(os64_text_font_bitmap(probe_text,&probe_font)==OS64_FONT_OK,"bitmap face");
+    if (getenv("YONDER_WEB_AUDIO_ONLY")) {
+        web_audio_page_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"Web Audio: released text context");
+        fprintf(stderr,"Yonder Web Audio: %u checks, %u failed\n",checks,failures);
+        return failures != 0;
+    }
     if (getenv("YONDER_BROWSER_JOBS_ONLY")) {
         browser_jobs_window_cases();
         window_microtask_case(); window_rejection_case();
@@ -14731,6 +14763,7 @@ int main(void)
     schedule_cost_cases();
     node_census_cases();
     fairness_cases();
+    web_audio_page_cases();
     mse_switch_cases();
     media_failure_cases();
     layout_profile_cases();
