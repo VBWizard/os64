@@ -930,18 +930,19 @@ int64_t os64_conf_find_read(const char *name, os64_conf_fn fn, void *user, char 
         if(!fn("census",saved_census[i],user)) break;
     return n;
 }
-/* The process heap as a census reads it: a report, its figures made up. */
+/* The process heap as a census reads it: a report, its figures made up,
+   and no table of who took regions (the reading's callers lines are
+   empty). */
 void os64_heap_report_copy(os64_heap_report_t *out) {
     memset(out,0,sizeof(*out));
     out->magic=OS64_HEAP_REPORT_MAGIC;
     out->bytes_mapped=(uint64_t)64<<20;
     out->bytes_live=(uint64_t)48<<20;
 }
-/* The same report, as much of it as the caller's size holds. */
 size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size) {
     os64_heap_report_t whole;
     os64_heap_report_copy(&whole);
-    if (size > sizeof(whole)) size = sizeof(whole);
+    if(size>sizeof(whole)) size=sizeof(whole);
     memcpy(out,&whole,size);
     return size;
 }
