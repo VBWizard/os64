@@ -179,6 +179,7 @@ _Static_assert(sizeof(heap_dedicated_t) == HEAP_DEDICATED_ALIGN &&
 // ── State (per PROCESS: libos64 links into each program privately) ──────────
 
 static heap_region_t *gRegions;      // the ledger, newest first
+static heap_region_t *gLastRegion;   // successful containment lookup, under the heap lock
 static heap_free_t   *gFreeList;     // one list, first-fit (Chris's ruling)
 // An exact maximum and an upper bound on the other free blocks. Removing
 // the maximum leaves it unresolved until a replacement meets that bound
@@ -500,6 +501,8 @@ static void region_link(heap_region_t *r)
 static void region_unlink(heap_region_t *r)
 {
 	heap_region_t **pp = &gRegions;
+	if (gLastRegion == r)
+		gLastRegion = NULL;
 
 	while (*pp != NULL && *pp != r)
 		pp = &(*pp)->next;
@@ -510,26 +513,34 @@ static void region_unlink(heap_region_t *r)
 	gReport.bytes_mapped -= r->bytes;
 }
 
-// Which region owns this address? Walked before ANY header is dereferenced on
-// a caller-supplied pointer — so free(garbage) is diagnosed by reading only
-// our own structures, and dies with a badge instead of taking a page fault at
-// a wild address. Regions are few (a program with a dozen is unusual), so the
-// walk is cheap; the day one has hundreds, this is the line to make a tree.
+static bool region_contains(const heap_region_t *r, uintptr_t address)
+{
+	uintptr_t base = (uintptr_t)r;
+	return address > base && address - base < r->bytes;
+}
+
+// Free-list reuse and the subsequent free often look up the same pool.
+// The hint names a mapped ledger entry until region_unlink clears it.
+// Establish containment before accessing any caller-supplied block header.
 static heap_region_t *region_of(const void *p)
 {
-	uintptr_t a = (uintptr_t)p;
+	uintptr_t address = (uintptr_t)p;
+	if (gLastRegion != NULL && gLastRegion->magic == HEAP_REGION_MAGIC &&
+	    region_contains(gLastRegion, address))
+		return gLastRegion;
 
 	for (heap_region_t *r = gRegions; r != NULL; r = r->next)
 	{
-		uintptr_t base = (uintptr_t)r;
-
 		if (r->magic != HEAP_REGION_MAGIC)
 		{
 			heap_complain("region ledger corrupted", r, r->magic);
 			return NULL;
 		}
-		if (a > base && a < base + r->bytes)
+		if (region_contains(r, address))
+		{
+			gLastRegion = r;
 			return r;
+		}
 	}
 	return NULL;
 }
