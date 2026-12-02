@@ -742,13 +742,13 @@ os64_dom_t *os64_dom_create(os64_js_runtime_t *runtime, os64_html_document_t *do
 
 static os64_dom_t *create_binding(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
-    os64_js_outcome_t *, os64_dom_cluster_t *, bool *, bool, const way_origin_t *, const os64_dom_web_audio_provider_t *);
+    os64_js_outcome_t *, os64_dom_cluster_t *, bool *, bool, const way_origin_t *, const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *);
 
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *runtime, os64_js_realm_t *realm,
     os64_html_document_t *document, os64_page_state_t *state,
     const os64_dom_options_t *options, os64_js_outcome_t *outcome)
 {
-    return create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, false, NULL, NULL);
+    return create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, false, NULL, NULL, NULL);
 }
 
 os64_dom_t *os64_dom_create_with_browser_jobs(os64_js_runtime_t *runtime,
@@ -762,14 +762,23 @@ os64_dom_t *os64_dom_create_with_web_audio(os64_js_runtime_t *runtime, os64_html
     os64_page_state_t *state, const os64_dom_options_t *options, bool browser_jobs,
     const os64_dom_web_audio_provider_t *provider, os64_js_outcome_t *outcome)
 {
+    return os64_dom_create_with_audio_renderer(runtime, document, state, options, browser_jobs, provider, NULL, outcome);
+}
+
+os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *runtime, os64_html_document_t *document,
+    os64_page_state_t *state, const os64_dom_options_t *options, bool browser_jobs,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live, os64_js_outcome_t *outcome)
+{
     if (!outcome) return NULL;
-    if (provider && (!provider->reserve_samples || !provider->release_samples)) {
+    if ((provider && (!provider->reserve_samples || !provider->release_samples)) ||
+        (live && (!provider || !live->open || !live->close || !live->time || !live->run || !live->reserve ||
+                  !live->start || !live->update || !live->ended || !live->release))) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return NULL;
     }
     if (browser_jobs && os64_js_enable_browser_jobs(runtime, OS64_JS_ABI_ID, outcome) != OS64_JS_OK) return NULL;
     os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, outcome);
-    return realm ? create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, browser_jobs, NULL, provider) : NULL;
+    return realm ? create_binding(runtime, realm, document, state, options, outcome, NULL, NULL, browser_jobs, NULL, provider, live) : NULL;
 }
 
 os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *cluster, os64_js_realm_t *realm,
@@ -780,7 +789,7 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *cluster, os64_
     if (!outcome) return admission;
     if (!cluster) { outcome->status = OS64_JS_BAD_ARGUMENT; return admission; }
     admission.binding = create_binding(cluster->runtime, realm, document, state,
-        options, outcome, cluster, &admission.consumed, false, NULL, NULL);
+        options, outcome, cluster, &admission.consumed, false, NULL, NULL, NULL);
     return admission;
 }
 
@@ -827,7 +836,7 @@ os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
         return admission;
     }
     admission.binding = create_binding(cluster->runtime, realm, document, state,
-        options, outcome, cluster, &admission.consumed, false, origin, NULL);
+        options, outcome, cluster, &admission.consumed, false, origin, NULL, NULL);
     return admission;
 }
 
@@ -1174,7 +1183,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
                               os64_html_document_t *document, os64_page_state_t *state,
                               const os64_dom_options_t *options, os64_js_outcome_t *outcome,
                               os64_dom_cluster_t *cluster, bool *consumed, bool browser_jobs, const way_origin_t *origin,
-                              const os64_dom_web_audio_provider_t *web_audio)
+                              const os64_dom_web_audio_provider_t *web_audio, const os64_dom_audio_live_t *live)
 {
     if (outcome == NULL) return NULL;
     JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, outcome);
@@ -1215,6 +1224,7 @@ static os64_dom_t *create_binding(os64_js_runtime_t *runtime, os64_js_realm_t *r
     if (!dom) return NULL;
     dom->browser_jobs = browser_jobs;
     if (web_audio) dom->web_audio = *web_audio;
+    dom->audio_live = live;
     if (origin) {
         dom->binding_origin = d_alloc(dom, sizeof(*origin));
         if (!dom->binding_origin) {
@@ -1508,6 +1518,7 @@ static void departure_activity_cancel(os64_dom_t *dom)
     d_observers_cancel(dom);
     d_intersections_cancel(dom);
     d_performance_cancel(dom);
+    d_audio_contexts_close(dom);
     d_media_elements_cancel(dom);
     d_media_session_drain(dom);
     if (dom->subtle_queue) {
@@ -1583,6 +1594,7 @@ static void binding_drain(os64_dom_t *dom)
     d_ranges_drain(dom);
     d_performance_drain(dom);
     /* The media sessions are closed with the host, as the requests below. */
+    d_audio_contexts_close(dom);
     d_media_elements_drain(dom);
     d_fullscreen_drain(dom);
     d_media_session_drain(dom);

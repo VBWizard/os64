@@ -936,6 +936,7 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     if (!d_delivery_active(dom) || !dom->options.modern || dom->media_elements == NULL) return false;
     struct DMediaElements *s = dom->media_elements;
     if (!d_provider_enter(dom)) return false;
+    d_audio_contexts_reap(dom);
     uint64_t version = os64_html_version(dom->document);
     if (!s->walked || version != s->version) {
         walk(dom);

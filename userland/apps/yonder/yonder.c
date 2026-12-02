@@ -5126,6 +5126,7 @@ static bool s_planes_off_asked;
 // fed path against a plain file on one page.
 static bool s_mse;
 static bool s_web_audio;
+static bool s_live_audio;
 
 /* Buffer allocation and finalization run on the window thread. The charge
  * belongs to the program even if a channel outlives its creating page. */
@@ -17594,7 +17595,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .css_animations = {css_animations_count, css_animations_at, css_animations_drive, css_animations_version, doc},
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
-        .web_audio = s_web_audio ? &s_audio_provider : NULL,
+        .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
+        .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
                 fed_type_supported, fed_can_retype, fed_retype},
@@ -27489,6 +27491,8 @@ int main(int argc, char **argv)
             s_covers = false;
         else if (os64_streq(argv[arg], "--plane=off"))
             s_planes_off_asked = true;
+        else if (os64_streq(argv[arg], "--web-audio=live"))
+            s_live_audio = true;
         else if (os64_streq(argv[arg], "--mse=on"))
             s_mse_asked = 1;
         else if (os64_streq(argv[arg], "--mse=off"))

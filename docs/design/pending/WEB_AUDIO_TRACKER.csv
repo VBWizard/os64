@@ -14,3 +14,4 @@ WA.1.11,Decode complete media sources into bounded Float32 blocks,WA.1.10,done,#
 WA.1.12,Render independent one-shot sources from acquired PCM,WA.1.11,done,#814,ADDED 2026-12-01 to isolate paired effect starts and rate changes from the HTML media event queue and compare rendered samples and completion frames
 WA.1.13,Acquire immutable AudioBuffer channels for independent starts,WA.1.9,done,#816,ADDED 2026-12-01 to preserve in-flight samples across subsequent script edits while sharing consecutive acquisitions
 WA.1.14,Mix Float32 graph channels and apply rendered gain values,WA.1.12,done,#821,ADDED 2026-12-02 to connect independently rendered sources to differently sized inputs and the stereo destination before device integration
+WA.1.15,Live direct buffer sources on a shared renderer,WA.1.13 WA.1.14,doing,,ADDED 2026-12-02 to play a generated score through a real opt-in AudioContext and verify device output and teardown

@@ -66,8 +66,90 @@ static void audio_acquisition_cases(DomFixture *f, size_t *used)
     JS_FreeValue(ctx, global);
 }
 
+typedef struct {
+    bool running, open, reject, connected, active, done;
+    unsigned starts, releases;
+    double now, when, offset, rate, stop;
+    const float *const *planes;
+} LiveProbe;
+static LiveProbe live_probe;
+
+static void *probe_context_open(void) { live_probe.open = true; return &live_probe; }
+static void probe_context_close(void *ctx)
+{
+    check(ctx == &live_probe && !live_probe.active, "release renderer borrows before close");
+    live_probe.open = false;
+}
+static void probe_context_run(void *ctx, bool running) { ((LiveProbe *)ctx)->running = running; }
+static double probe_context_time(void *ctx) { return ((LiveProbe *)ctx)->now; }
+static void *probe_source_reserve(void *ctx) { return live_probe.reject ? NULL : ctx; }
+static void probe_source_start(void *ctx, void *handle, const float *const *planes, uint32_t channels,
+    uint32_t length, float sample_rate, double when, double offset, double rate, bool connected)
+{
+    check(ctx == handle && channels == 1 && length == 8 && sample_rate == 16000, "source format reaches renderer");
+    live_probe.starts++;
+    live_probe.active = true;
+    live_probe.planes = planes;
+    live_probe.when = when;
+    live_probe.offset = offset;
+    live_probe.rate = rate;
+    live_probe.connected = connected;
+}
+static void probe_source_update(void *ctx, void *handle, double rate, bool connected, double stop)
+{
+    check(ctx == handle, "update addresses the open voice");
+    live_probe.rate = rate;
+    live_probe.connected = connected;
+    live_probe.stop = stop;
+}
+static bool probe_source_ended(void *ctx, void *handle) { (void)ctx; (void)handle; return live_probe.done; }
+static void probe_source_release(void *ctx, void *handle)
+{
+    check(ctx == handle && live_probe.active, "source released once");
+    live_probe.active = false;
+    live_probe.releases++;
+}
+static void audio_live_cases(void)
+{
+    size_t used = 0;
+    os64_dom_web_audio_provider_t samples = {&used, audio_probe_reserve, audio_probe_release};
+    const os64_dom_audio_live_t live = {probe_context_open, probe_context_close, probe_context_run,
+        probe_context_time, probe_source_reserve, probe_source_start, probe_source_update,
+        probe_source_ended, probe_source_release};
+    os64_dom_options_t opts = p2b_options(P2B_URL);
+    DomFixture f = fixture_base(0, 0, 0);
+    os64_js_outcome_t outcome;
+    f.binding = os64_dom_create_with_audio_renderer(f.runtime, f.document, f.state, &opts, false, &samples, &live, &outcome);
+    if (!fixture_ready(&f)) return;
+    os64_dom_set_media(f.binding, &media_provider);
+    media_activated = false;
+    live_probe = (LiveProbe){0};
+    media_script(&f, "globalThis.ac=new AudioContext();assert(ac.state==='suspended','activation');"
+        "globalThis.clip=ac.createBuffer(1,8,16000);globalThis.view=clip.getChannelData(0);"
+        "view[0]=.375;globalThis.tone=ac.createBufferSource();tone.buffer=clip;"
+        "tone.connect(ac.destination);tone.playbackRate.value=.75;", "inactive context and editable buffer");
+    media_activated = true;
+    live_probe.reject = true;
+    media_script(&f, "let threw=false;try{tone.start(.25)}catch(e){threw=true}"
+        "assert(threw && view.length===8,'admission before acquisition');", "source admission failure rolls back");
+    live_probe.reject = false;
+    media_script(&f, "tone.start(.25,.000125);assert(ac.state==='running' && view.length===0,'started');"
+        "clip.getChannelData(0)[0]=1;let name;try{tone.start()}catch(e){name=e.name}"
+        "assert(name==='InvalidStateError','one shot');", "activated start acquires the original channels");
+    check(live_probe.running && live_probe.starts == 1 && live_probe.connected &&
+        live_probe.rate == .75 && live_probe.when == .25 && live_probe.offset == .000125 &&
+        live_probe.planes[0][0] == .375f, "scheduled time, rate, routing and immutable samples reach the renderer");
+    media_script(&f, "tone.playbackRate.value=.5;tone.disconnect();tone.stop(2);tone.stop(1);", "update and replace stop");
+    check(!live_probe.connected && live_probe.rate == .5 && live_probe.stop == 1, "update reaches renderer");
+    media_script(&f, "ac.suspend();assert(ac.state==='suspended','suspended');ac.resume();"
+        "assert(ac.state==='running','resumed');", "suspend and resume");
+    fixture_free(&f);
+    check(used == 0 && !live_probe.open && live_probe.releases == 1, "navigation retires playing source and samples");
+}
+
 static void dom_audio_buffer_cases(void)
 {
+    audio_live_cases();
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return;

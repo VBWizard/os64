@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Both Sets of Rows</title>
+<style>
+  body { background: #142739; color: #fbf3e5; font: 18px sans-serif; margin: 3em 2em; }
+  main { max-width: 34em; margin: auto; }
+  h1 { font: normal 2.8em Georgia, serif; margin-bottom: .2em; }
+  p { line-height: 1.5; }
+  button { font: inherit; color: #142739; background: #b7dcd5; padding: .55em 1.25em; }
+  #status { color: #c6d6df; }
+</style>
+<main>
+  <h1>Both Sets of Rows</h1>
+  <p>A stereo pluck and a bass, played live in Web Audio.</p>
+  <button id="play" type="button">Play</button>
+  <p id="status" aria-live="polite"></p>
+</main>
+<script>
+"use strict";
+const melody = [64,67,71,74,71,67,64,62,60,64,67,71,69,67,64,62,
+                62,66,69,73,74,73,69,66,59,62,67,71,69,67,62,67];
+const bass = [48,55,45,52,50,57,43,50];
+const button = document.getElementById("play");
+const status = document.getElementById("status");
+let current = null;
+
+function instrument(ctx, low) {
+    const length = low ? 14400 : 22400;
+    const b = ctx.createBuffer(low ? 1 : 2, length, 16000);
+    for (let c = 0; c < b.numberOfChannels; ++c) {
+        const samples = b.getChannelData(c);
+        const detune = c ? 1.003 : .997;
+        for (let f = 0; f < length; ++f) {
+            const t = f / 16000, phase = 2 * Math.PI * 220 * t;
+            const tone = low ? .52 * Math.sin(phase) + .12 * Math.sin(2 * phase)
+                : .32 * Math.sin(phase * detune) + .15 * Math.sin(2 * phase / detune)
+                  + .1 * Math.sin(3 * phase * detune) * Math.exp(-4 * t);
+            samples[f] = tone * Math.min(1, t / .008, (length - f) / 150)
+                       * Math.exp(-(low ? 5 : 3) * t) * (low ? .58 : .72);
+        }
+    }
+    return b;
+}
+async function finish(ctx, message) {
+    if (current !== ctx) return;
+    current = null;
+    button.disabled = true;
+    try { await ctx.close(); }
+    finally { button.disabled = false; button.textContent = "Play again"; status.textContent = message; }
+}
+async function play() {
+    if (current) { await finish(current, "Stopped."); return; }
+    let ctx;
+    try {
+        ctx = new AudioContext({sampleRate: 48000});
+        current = ctx;
+        button.textContent = "Stop";
+        await ctx.resume();
+        if (current !== ctx) return;
+        const pluck = instrument(ctx, false), bottom = instrument(ctx, true);
+        const first = ctx.currentTime + .25;
+        let ended = 0;
+        function note(buffer, pitch, beat) {
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.playbackRate.value = Math.pow(2, (pitch - 57) / 12);
+            source.connect(ctx.destination);
+            source.onended = () => {
+                if (++ended === melody.length + bass.length && current === ctx)
+                    setTimeout(() => finish(ctx, "Played all 40 notes."), 500);
+            };
+            source.start(first + beat * .22);
+        }
+        melody.forEach((pitch, i) => note(pluck, pitch, i));
+        bass.forEach((pitch, i) => note(bottom, pitch, 4 * i));
+        status.textContent = "Playing live.";
+    } catch (error) {
+        if (ctx && current === ctx) await finish(ctx, String(error));
+        else status.textContent = String(error);
+    }
+}
+button.onclick = play;
+if (typeof AudioContext !== "function") {
+    button.disabled = true;
+    status.textContent = "This page needs a browser with live Web Audio enabled.";
+}
+</script>
+</html>

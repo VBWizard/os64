@@ -37,6 +37,7 @@ extern os64_image_status_t fixture_gif_sequence_next(os64_image_sequence_t *);
  * /dev/audio are the OS's). A session never opens, which the element sees
  * as its network error, so the rest is never reached; libdom's own suite
  * (tools/test_dom_media.inc) plays the element against a fake host. */
+const os64_dom_audio_live_t yonder_audio_live_ops = {0};
 void yonder_media_start(const yonder_media_env_t *env) { (void)env; }
 void yonder_media_stop(void) {}
 /* Unless `fake_media_on`: then a session opens and plays, a long clip
