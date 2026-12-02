@@ -169,6 +169,56 @@ static void never_empty(void)
     check(from == 11, "rule 5: and is put back at the real start");
 }
 
+/* Rule 6: what is buffered, drawn in the shown span's frame. */
+static void carried(void)
+{
+    /* The P5's steps, everything in the window buffered: the buffered range
+     * is drawn over the whole bar, between steps as at them. */
+    yonder_live_span_t l;
+    yonder_live_span_reset(&l);
+    double worst_end = 0, worst_start = 0;
+    for (int i = 0; i <= 300; i++) {
+        double t = i * 0.1;
+        double real_to = 10.03 + 2 * floor(t / 2 + 1e-9), real_from = real_to - 8;
+        double from, to;
+        yonder_live_span_follow(&l, real_from, real_to, t + 6.03, &from, &to);
+        double af = real_from, at = real_to;
+        yonder_live_span_carry(real_from, real_to, from, to, &af, &at);
+        double end_gap = (to - at) / (to - from), start_gap = (af - from) / (to - from);
+        if (end_gap > worst_end)
+            worst_end = end_gap;
+        if (start_gap > worst_start)
+            worst_start = start_gap;
+    }
+    check(worst_end * TRACK < 1, "rule 6: a buffered range reaching the real end is drawn reaching the bar's end, always");
+    check(worst_start * TRACK < 1, "rule 6: and one reaching the real start is drawn from the bar's start");
+    /* A buffered end short of the real end keeps its distance from the
+     * bar's end; each end of the range carries its own end's lead. */
+    double af = 4, at = 9;
+    yonder_live_span_carry(2, 12, 2.5, 13.25, &af, &at);
+    check(af == 4.5 && at == 10.25, "rule 6: each end of the range carries its own end's lead");
+    /* A page that moves one end only: the start's lead is none. */
+    yonder_live_span_reset(&l);
+    double from, to;
+    yonder_live_span_follow(&l, 0, 10, 4, &from, &to);
+    yonder_live_span_follow(&l, 0, 12, 4, &from, &to);
+    yonder_live_span_follow(&l, 0, 12, 5, &from, &to);
+    af = 0;
+    at = 12;
+    yonder_live_span_carry(0, 12, from, to, &af, &at);
+    check(from == 0 && to == 13 && af == 0 && at == 13,
+          "rule 6: one end moving, the buffered start stays where it is and its end follows the bar's");
+    /* Held inside the shown span. */
+    af = -5;
+    at = 40;
+    yonder_live_span_carry(2, 12, 3, 13, &af, &at);
+    check(af == 3 && at == 13, "rule 6: a range past the span is held inside it");
+    af = 1;
+    at = 1.5;
+    yonder_live_span_carry(2, 12, 3, 13, &af, &at);
+    check(af == 3 && at == 3, "rule 6: a range wholly before the span is drawn as none");
+}
+
 int main(void)
 {
     p5_sequence();
@@ -178,6 +228,7 @@ int main(void)
     huge_step();
     first_sight_and_reset();
     never_empty();
+    carried();
     printf("live span: %u checks, %u failed\n", checks, failures);
     return failures ? 1 : 0;
 }

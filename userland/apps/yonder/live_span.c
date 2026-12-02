@@ -43,6 +43,14 @@ static double end_follow(yonder_live_end_t *e, double real, double position)
     return shown;
 }
 
+void yonder_live_span_carry(double real_from, double real_to, double shown_from, double shown_to, double *from,
+                            double *to)
+{
+    double f = *from + (shown_from - real_from), t = *to + (shown_to - real_to);
+    *from = f < shown_from ? shown_from : f > shown_to ? shown_to : f;
+    *to = t < shown_from ? shown_from : t > shown_to ? shown_to : t;
+}
+
 void yonder_live_span_follow(yonder_live_span_t *l, double real_from, double real_to, double position, double *from,
                              double *to)
 {

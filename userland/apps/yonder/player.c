@@ -136,6 +136,17 @@ static bool bar_span(const yonder_player_t *p, double *from, double *to)
     return p->shown_to > p->shown_from && isfinite(p->shown_from) && isfinite(p->shown_to);
 }
 
+// What is buffered as the bar draws it against the span [lo, hi]: in that
+// span's frame for a live bar (live_span.h, rule 6), as it is otherwise.
+static void drawn_arrived(const os64_dom_media_view_t *v, double lo, double hi, double *from, double *to)
+{
+    *from = v->arrived_from;
+    *to = v->arrived;
+    double real_lo, real_hi;
+    if (isinf(v->duration) && v->duration > 0 && seek_span(v, &real_lo, &real_hi))
+        yonder_live_span_carry(real_lo, real_hi, lo, hi, from, to);
+}
+
 // A seek from the bar, held to the real span: a live bar's shown end may
 // stand a step past what can be sought.
 static double seek_held(const yonder_player_t *p, double t)
@@ -332,8 +343,10 @@ static void player_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_u
         text_paint(w, &p->time_run, s, parts.time, clock, ink, paper);
         double lo, hi;
         bool span = bar_span(p, &lo, &hi);
+        double have_from, have;
+        drawn_arrived(v, lo, hi, &have_from, &have);
         if (!p->over_picture || span)
-            bar_paint(s, parts.seek, lo, hi, v->arrived_from, v->arrived, at, v->seekable, t);
+            bar_paint(s, parts.seek, lo, hi, have_from, have, at, v->seekable, t);
     }
     if (parts.volume.w > 0) {
         double volume = p->drag == YONDER_PLAYER_DRAG_VOLUME ? p->drag_value : v->muted ? 0 : v->volume;
@@ -611,8 +624,8 @@ void yonder_player_release(yonder_player_t *p)
 // What the drawing reads of a view and its bar's span, compared with what
 // is drawn (the player's view and shown span): a moving position matters
 // only by the second the clock shows, and the position, what has arrived
-// and the span only by the pixels the bar moves, so a live span that slides
-// with the position holds the drawing still.
+// (as drawn, drawn_arrived) and the span only by the pixels the bar moves,
+// so a live span that slides with the position holds the drawing still.
 static bool same_drawing(const yonder_player_t *p, const os64_dom_media_view_t *b, double b_lo, double b_hi)
 {
     const os64_dom_media_view_t *a = &p->view;
@@ -635,9 +648,12 @@ static bool same_drawing(const yonder_player_t *p, const os64_dom_media_view_t *
     yonder_player_layout(p, &parts);
     int32_t w = track_of(parts.seek).w;
     double length = hi - lo, b_length = b_hi - b_lo;
+    double a_from, a_to, b_from, b_to;
+    drawn_arrived(a, lo, hi, &a_from, &a_to);
+    drawn_arrived(b, b_lo, b_hi, &b_from, &b_to);
     return (int32_t)((a->position - lo) / length * w) == (int32_t)((b->position - b_lo) / b_length * w) &&
-           (int32_t)((a->arrived - lo) / length * w) == (int32_t)((b->arrived - b_lo) / b_length * w) &&
-           (int32_t)((a->arrived_from - lo) / length * w) == (int32_t)((b->arrived_from - b_lo) / b_length * w);
+           (int32_t)((a_to - lo) / length * w) == (int32_t)((b_to - b_lo) / b_length * w) &&
+           (int32_t)((a_from - lo) / length * w) == (int32_t)((b_from - b_lo) / b_length * w);
 }
 
 bool yonder_player_show(os64_ui_t *ui, yonder_player_t *p, const os64_dom_media_view_t *view)

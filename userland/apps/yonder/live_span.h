@@ -26,6 +26,13 @@
 //      its next forward move. So is a first sight: shown = real.
 //   5. The shown span is never empty or inverted: a start that reaches the
 //      end is put back at the real start.
+//   6. What is buffered is drawn in the shown span's frame: its start
+//      carries the shown start's lead over the real start, its end the
+//      shown end's over the real end, each held inside the shown span. So a
+//      buffered range reaching the real end is drawn reaching the bar's
+//      end between the page's steps as at them. The position is drawn at
+//      its true time (that is what holds the thumb still), and a seek is
+//      held to the real span.
 
 #include <stdbool.h>
 
@@ -49,6 +56,11 @@ void yonder_live_span_reset(yonder_live_span_t *l);
 // The play position moved by `by` seconds without play (a seek the
 // controls asked): each end's walk keeps the play it had.
 void yonder_live_span_jumped(yonder_live_span_t *l, double by);
+
+// Rule 6: the range [*from, *to] (what is buffered, in seconds) moved from
+// the real span's frame into the shown span's, in place.
+void yonder_live_span_carry(double real_from, double real_to, double shown_from, double shown_to, double *from,
+                            double *to);
 
 // The real span [real_from, real_to] (non-empty, finite) at play position
 // `position` (seconds; not finite counts as no play) folded into the shown

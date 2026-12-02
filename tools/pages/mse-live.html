@@ -14,7 +14,11 @@
   the window (as Chromium's controls do for a live stream). The page moves
   the window 2 s at a time; the bar's ends follow at the pace of play, so
   the thumb holds still where play stands in the window rather than
-  creeping along and snapping back at each step.
+  creeping along and snapping back at each step, and the buffered (darker)
+  bar stays at the bar's end. About four seconds in the thumb jumps to the
+  start and then to the end once: the page's own checks seek there. Near
+  the end the page clears the live range and ends the stream, so the bar
+  becomes an ordinary one over 0 to 30 s.
 
   Checked, in order, each logged:
   - duration is Infinity, and seekable is one range: the live range joined

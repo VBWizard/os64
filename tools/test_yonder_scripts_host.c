@@ -3136,6 +3136,8 @@ static void player_cases(void) {
             double t = i * 0.1;
             lv.bar_to = 10.03 + 2 * floor(t / 2 + 1e-9);
             lv.bar_from = lv.bar_to - 8;
+            lv.arrived_from = lv.bar_from;      /* the page keeps its whole window buffered */
+            lv.arrived = lv.bar_to;
             lv.position = t + 6.03;
             (void)yonder_player_show(&g.ui, &lp, &lv);
             if (t < 2)
@@ -3148,6 +3150,28 @@ static void player_cases(void) {
         }
         check(worst * track < 1, "player: the P5's live steps hold the thumb still to a pixel");
         check(lp.shown_to > lp.view.bar_to, "player: a live bar's shown end walks past the real one between steps");
+        {
+            /* Within one second of play and one step, the drawing holds:
+             * the thumb, and the buffered window carried with the span. */
+            yonder_player_t sp;
+            yonder_player(&sp, player_asks_note, player_pass_note, NULL);
+            sp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+            os64_dom_media_view_t a = lv;
+            a.bar_from = a.arrived_from = 2;
+            a.bar_to = a.arrived = 10;
+            a.position = 6;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.bar_from = a.arrived_from = 4;
+            a.bar_to = a.arrived = 12;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.position = 6.05;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.position = 6.95;
+            g.ui.any_dirty = false;
+            check(!yonder_player_show(&g.ui, &sp, &a) && !g.ui.any_dirty,
+                  "player: a live bar between steps paints nothing new, the buffered window included");
+            yonder_player_release(&sp);
+        }
         {
             /* Painted: play stands half way along the shown span (about 61%
              * along the real one), so the thumb's middle is the bar's. */
@@ -3168,6 +3192,13 @@ static void player_cases(void) {
             int32_t mid = parts.seek.x + parts.seek.w / 2;
             check(lo_x >= 0 && abs((lo_x + hi_x) / 2 - mid) <= 2,
                   "player: a live bar's thumb is painted against the shown span, not the real one");
+            /* Rule 6: the whole window buffered reaches the track's end,
+             * though the shown end leads the real one. */
+            int32_t track_x = parts.seek.x + knob / 2, track_w = parts.seek.w - knob;
+            int32_t th_px = parts.seek.h * 4 / 54 < 2 ? 2 : parts.seek.h * 4 / 54;
+            int32_t track_y = parts.seek.y + (parts.seek.h - th_px) / 2 + th_px / 2;
+            check(px[track_y * 300 + track_x + track_w - 1] != th.scroll_track,
+                  "player: a live bar's buffered window is painted to the bar's end between steps");
         }
         os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
         down.mouse.button = OS64_GUI_MOUSE_LEFT;
