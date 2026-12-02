@@ -90,6 +90,11 @@
 //   /sys/cpu/                    the processors: "count", then one directory
 //                                per CPU, named by CPU number
 //   /sys/cpu/count               how many CPUs the scheduler runs, bare
+//   /sys/cpu/waits               what a wait giving back the caller's
+//                                interrupt state costs, and the tripwire
+//                                for a kernel thread it would leave off
+//                                (wait_if.h); its since-read maximum starts
+//                                again at each read, as /sys/usb's does
 //   /sys/cpu/<n>/time            the CPU's time ledger (was /proc/cores
 //                                until 2026-08-12 — a machine fact wearing a
 //                                process-tree address; top(1) followed it here)
@@ -232,6 +237,8 @@
 #include "allocator.h"      // /sys/memory — the frame table and the ledger
 #include "thread_reap.h"    // /sys/memory/reap
 #include "accounting.h"
+#include "syscall.h"        // syscall_table — /sys/cpu/waits names a stretch's syscall
+#include "wait_if.h"        // /sys/cpu/waits
 
 extern volatile uint64_t kTicksSinceStart;   // /sys/log stamps the sink heartbeat against it
 extern uint64_t  kCPUCyclesPerSecond;  // boot-calibrated: the cycles→µs exchange rate
@@ -402,6 +409,7 @@ typedef enum
 	SYS_NODE_PCIFILE,    // /bus/pci/<bus:dev.fn>
 	SYS_NODE_CPUDIR,     // /cpu
 	SYS_NODE_CPUCOUNT,   // /cpu/count
+	SYS_NODE_CPUWAITS,   // /cpu/waits
 	SYS_NODE_CPUCORE,    // /cpu/<n>
 	SYS_NODE_CPUFILE,    // /cpu/<n>/{time,state,probe}
 	SYS_NODE_CACHEFILE,  // /cache — the block cache's own numbers (2026-08-16)
@@ -489,6 +497,13 @@ static void sys_parse_path(const char *path, sys_path_t *out)
 			if (synth_next_component(path, &pos, comp, sizeof(comp)))
 				return;
 			out->type = SYS_NODE_CPUCOUNT;
+			return;
+		}
+		if (strcmp(comp, "waits") == 0)
+		{
+			if (synth_next_component(path, &pos, comp, sizeof(comp)))
+				return;
+			out->type = SYS_NODE_CPUWAITS;
 			return;
 		}
 		// A core directory is a strict decimal core number, and only for a
@@ -887,6 +902,31 @@ static void sys_gen_cpu_count(synth_text_t *t)
 	// a script wants the value, not a parse (Linux's cpu*/online files set
 	// the precedent).
 	synth_text_addf(t, "%u\n", (unsigned)kCPUCount);
+}
+
+// /sys/cpu/waits — a syscall's stretches between its waits and its end, and
+// kernel threads that entered a wait with interrupts off (wait_if.h). Under
+// B a stretch runs with interrupts off; under WAITSTI the same stretch is
+// timed with them on, and the first line says which.
+static const char *sys_syscall_name(int64_t n)
+{
+	if (n < 0 || n >= MAX_SYSCALLS || syscall_table[n].name == NULL)
+		return "none";
+	return syscall_table[n].name;
+}
+
+static void sys_gen_cpu_waits(synth_text_t *t)
+{
+	wait_if_counts_t c;
+	wait_if_read(&c);
+	synth_text_addf(t, "waits return with interrupts %s\n",
+	                c.waitsti ? "ON (WAITSTI): stretches below ran with them on"
+	                          : "as entered: a syscall's stretches below ran with them off");
+	synth_text_addf(t, "stretches after a wait: %lu, %lu of 1 ms or more; longest since boot %lu us "
+	                "(syscall %s); since last read %lu us (syscall %s)\n",
+	                c.stretches, c.long_stretches, c.boot.us, sys_syscall_name(c.boot.syscall),
+	                c.since.us, sys_syscall_name(c.since.syscall));
+	synth_text_addf(t, "kernel threads entering a wait with interrupts off: %lu\n", c.kernel_off);
 }
 
 // /sys/cache — the block cache confesses its size and its effectiveness
@@ -2932,7 +2972,7 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		if (!sys_pci_find(sp.pci_key, &v))
 			return -1;
 	}
-	else if (sp.type != SYS_NODE_CPUCOUNT && sp.type != SYS_NODE_CPUFILE
+	else if (sp.type != SYS_NODE_CPUCOUNT && sp.type != SYS_NODE_CPUWAITS && sp.type != SYS_NODE_CPUFILE
 	         && sp.type != SYS_NODE_CACHEFILE && sp.type != SYS_NODE_LOGFILE
 	         && sp.type != SYS_NODE_GUIFILE && sp.type != SYS_NODE_NETIP
 	         && sp.type != SYS_NODE_NETDHCP && sp.type != SYS_NODE_NETTCP
@@ -3002,6 +3042,8 @@ static int sys_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 		sys_gen_net_card(&text, sp.net);
 	else if (sp.type == SYS_NODE_CPUCOUNT)
 		sys_gen_cpu_count(&text);
+	else if (sp.type == SYS_NODE_CPUWAITS)
+		sys_gen_cpu_waits(&text);
 	else if (strcmp(sp.name, "time") == 0)
 		sys_gen_cpu_time(&text, sp.cpu);
 	else if (strcmp(sp.name, "state") == 0)
@@ -3315,14 +3357,21 @@ static int sys_read_dir(vfs_directory_t *vfs_dir, os64_dirent_t *entry)
 		case SYS_NODE_CPUDIR:
 		{
 			// "count" first (the file a script reads before iterating), then
-			// one directory per core. index 0 = count, 1..N = core index+1.
+			// "waits", then one directory per core. index 0 = count,
+			// 1 = waits, 2..N+1 = core index+2.
 			if (h->index == 0)
 			{
 				h->index = 1;
 				strncpy(entry->name, "count", OS64_DIRENT_NAME_MAX);
 				return 1;
 			}
-			int core = h->index - 1;
+			if (h->index == 1)
+			{
+				h->index = 2;
+				strncpy(entry->name, "waits", OS64_DIRENT_NAME_MAX);
+				return 1;
+			}
+			int core = h->index - 2;
 			if (core < (int)kCPUCount)
 			{
 				h->index++;
@@ -3581,6 +3630,10 @@ static int sys_stat(const char *path, os64_dirent_t *entry, vfs_filesystem_t *vf
 
 		case SYS_NODE_CPUCOUNT:
 			strncpy(entry->name, "count", OS64_DIRENT_NAME_MAX);
+			return 0;
+
+		case SYS_NODE_CPUWAITS:
+			strncpy(entry->name, "waits", OS64_DIRENT_NAME_MAX);
 			return 0;
 
 		case SYS_NODE_CPUCORE:

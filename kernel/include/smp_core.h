@@ -195,10 +195,11 @@ static inline core_local_storage_t* get_core_local_storage(void)
 // storage (get_core_local_storage) is not: code the scheduler can move to
 // another CPU between reading the pointer and reading through it reads the
 // CPU it left, whose thread and task are somebody else's. That is any code
-// running with interrupts on, and a syscall runs with them on after its
-// first park (scheduler_trigger resumes with `sti`). Read the running thread,
-// its task (thread->ownerTask, which never changes) and the CPU number
-// through these wherever that can happen.
+// running with interrupts on: kernel threads always, and a syscall after a
+// park on a WAITSTI boot (on others a syscall's waits give back the IF=0 it
+// entered with, wait_if.h, so it moves only at a wait). Read the running
+// thread, its task (thread->ownerTask, which never changes) and the CPU
+// number through these wherever that can happen.
 static inline thread_t *current_thread(void)
 {
     thread_t *thread;
