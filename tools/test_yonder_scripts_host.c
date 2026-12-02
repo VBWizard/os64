@@ -936,8 +936,21 @@ int64_t os64_conf_find_read(const char *name, os64_conf_fn fn, void *user, char 
     return n;
 }
 /* The process heap as a census reads it: a report, its figures made up,
-   and no table of who took regions (the reading's callers lines are
+   and no rows of who took regions (the reading's callers lines are
    empty). */
+static bool s_heap_rows;   /* heap_reading_rows: the rows below instead of none */
+uint64_t os64_heap_rows_copy(os64_heap_caller_t *out, uint64_t cap, uint64_t *unrowed) {
+    static const os64_heap_caller_t rows[]={
+        {OS64_HEAP_CALLER_POOLS,3,1,3*262144,262144},
+        {OS64_HEAP_CALLER_OTHERS,9,9,9*65536,9*65536},
+        {0xabc,2,0,131072,0},
+        {0xdef,0,0,0,0},
+    };
+    uint64_t n=s_heap_rows ? sizeof(rows)/sizeof(rows[0]) : 0;
+    if(out!=NULL) memcpy(out,rows,(size_t)(n<cap?n:cap)*sizeof(*out));
+    if(unrowed!=NULL) *unrowed=s_heap_rows ? OS64_HEAP_UNROWED_MAX : 0;
+    return n;
+}
 void os64_heap_report_copy(os64_heap_report_t *out) {
     memset(out,0,sizeof(*out));
     out->magic=OS64_HEAP_REPORT_MAGIC;
@@ -2766,6 +2779,26 @@ static void sheet_parse_census(void) {
     check(e!=NULL && e->aside==NULL && live_parses()==before+2,"a parse let go is off the list");
     probe_drop();
     check(live_parses()==before,"a page let go takes its parses off the list");
+}
+// A reading's heap callers line is the rows libos64 copies: pools and
+// OTHERS by name, a caller by its address, a row that took nothing left out,
+// and a full table's unrowed count said as that many or more.
+static void heap_reading_rows(void) {
+    probe_page("<p>x</p>",false);
+    g.page.diag=diag_new_claimed("http://t.test/",1);
+    s_heap_rows=true;
+    heap_callers_lines(&g.page);
+    s_heap_rows=false;
+    const char *line=yonder_diag_fact_value(g.page.diag,"heap callers");
+    const char *want="pools taken 3 given 1, 786432 bytes taken; others taken 9 given 9, 589824 bytes taken; "
+        "0xabc taken 2 given 0, 131072 bytes taken; unrowed 256 or more";
+    check(line!=NULL && strcmp(line,want)==0,"a reading's heap callers are the rows libos64 copies");
+    if(line!=NULL && strcmp(line,want)!=0) printf("  heap callers: %s\n",line);
+    heap_callers_lines(&g.page);
+    line=yonder_diag_fact_value(g.page.diag,"heap callers");
+    check(line!=NULL && strcmp(line,"none")==0,"no rows, no callers");
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_drop();
 }
 
 static void stylesheet_reuse(void) {
@@ -14877,6 +14910,7 @@ int main(void)
     bounded_resources();
     stylesheet_reuse();
     sheet_parse_census();
+    heap_reading_rows();
     checkbox_indeterminate();
     input_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) stream_cases();
