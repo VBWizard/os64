@@ -21,7 +21,10 @@
 //   9. a file that opens but is not media (a page) is refused with
 //      exit 2: the player fails its probe and stays gplay's until closed;
 //  10. the file with both again with --no-plane: the window paints every
-//      picture, as with a plane refused;
+//      picture, as with a plane refused. A covered window is answered no
+//      frames and so shows nothing, so where a window is covered (a text
+//      terminal holding the screen) the step is skipped and said, and the
+//      run, every other step passed, is a skip;
 //  11. the file with no sound covered with --no-plane: the end comes on the
 //      clock alone with no thread of gplay's picking.
 //
@@ -39,12 +42,15 @@
 // and are dropped, skipped and resynced, which is the late policy working.
 //
 // Exit codes: 0x6F1A0000 success, 0x6F1A00NN the step that failed;
-// 0x6F1A00FE skipped, because something can be heard (sound_guard.h) or
-// the boot has no desktop (the line printed says which).
+// 0x6F1A00FE skipped, because something can be heard (sound_guard.h), the
+// boot has no desktop, or step 10's window would be covered (the line
+// printed says which).
 
 #include "../audiotest/sound_guard.h"
 #include "os64/os64.h"
 #include "os64/thread.h"
+#include "os64/gui.h"
+#include "os64/draw.h"
 
 #define OK 0x6F1A0000
 #define STEP(n) (0x6F1A0000 | (n))
@@ -105,6 +111,32 @@ static int expect(int step, char *const argv[], int want)
     return (int)STEP(step);
 }
 
+// Whether a window made now is shown: one is covered while a text terminal
+// holds the screen, and a covered window is answered no frames, which is
+// all step 10's window has to show its pictures with. (The plane steps
+// show theirs all the same.) A window of its own, filled once, judged by
+// the cover sweep, then gone.
+static bool window_shown(void)
+{
+    int64_t win = os64_gui_window_create("gplaytest", 40, 40, 160, 90, 0);
+    if (win <= 0)
+        return false;
+    os64_draw_ctx_t ctx;
+    if (os64_draw_ctx_init(&ctx, win) == 0) {
+        os64_draw_fill_rect(&ctx.surf, (os64_gui_rect_t){0, 0, (int32_t)ctx.surf.width, (int32_t)ctx.surf.height},
+                            0xFF204060U);
+        os64_draw_publish(&ctx, NULL);
+    }
+    os64_sleep(100);   // the cover sweep's verdict on the new window
+    os64_gui_window_state_t st;
+    bool shown = os64_gui_window_get_state(win, &st) == 0 && !(st.flags & OS64_GUI_WINDOW_COVERED);
+    os64_gui_window_destroy(win);
+    return shown;
+}
+
+// Set when step 10 could not be judged: the run is then a skip, not a pass.
+static bool s_step10_skipped;
+
 static int steps(void)
 {
     int r;
@@ -143,8 +175,13 @@ static int steps(void)
         return r;
     if ((r = expect(9, (char *[]){"/bin/gplay", "--check", "/tests/pages/audio.html", 0}, 2)) != 0)
         return r;
-    if ((r = expect(10, (char *[]){"/bin/gplay", "--check", "--no-plane", AV, 0}, 0)) != 0)
+    if (!window_shown()) {
+        os64_printf("gplaytest: SKIP step 10: a window is covered here (a text terminal holds the screen), "
+                    "and without a plane a covered window shows nothing\n");
+        s_step10_skipped = true;
+    } else if ((r = expect(10, (char *[]){"/bin/gplay", "--check", "--no-plane", AV, 0}, 0)) != 0) {
         return r;
+    }
     return expect(11, (char *[]){"/bin/gplay", "--check", "--cover", "--no-plane", PICTURE_ONLY, 0}, 0);
 }
 
@@ -164,6 +201,10 @@ int main(void)
     int r = steps();
     if (volume >= 0)
         sound_guard_volume_set(volume);   // as found, whatever a step did to it
+    if (r == 0 && s_step10_skipped) {
+        os64_printf("gplaytest: SKIP: every other step passed; step 10 needs the desktop on the screen\n");
+        return (int)0x6F1A00FE;
+    }
     if (r == 0)
         os64_printf("gplaytest: PASS\n");
     return r == 0 ? OK : r;
