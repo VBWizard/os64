@@ -137,13 +137,17 @@ static bool bar_span(const yonder_player_t *p, double *from, double *to)
 }
 
 // What is buffered as the bar draws it against the span [lo, hi]: in that
-// span's frame for a live bar (live_span.h, rule 6), as it is otherwise.
-static void drawn_arrived(const os64_dom_media_view_t *v, double lo, double hi, double *from, double *to)
+// span's frame for a live bar (live_span.h, rule 6), at its real times
+// otherwise, and under a seek drag, which holds the span while the real
+// one may step past it.
+static void drawn_arrived(const yonder_player_t *p, const os64_dom_media_view_t *v, double lo, double hi,
+                          double *from, double *to)
 {
     *from = v->arrived_from;
     *to = v->arrived;
     double real_lo, real_hi;
-    if (isinf(v->duration) && v->duration > 0 && seek_span(v, &real_lo, &real_hi))
+    if (isinf(v->duration) && v->duration > 0 && p->drag != YONDER_PLAYER_DRAG_SEEK &&
+        seek_span(v, &real_lo, &real_hi))
         yonder_live_span_carry(real_lo, real_hi, lo, hi, from, to);
 }
 
@@ -344,7 +348,7 @@ static void player_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_u
         double lo, hi;
         bool span = bar_span(p, &lo, &hi);
         double have_from, have;
-        drawn_arrived(v, lo, hi, &have_from, &have);
+        drawn_arrived(p, v, lo, hi, &have_from, &have);
         if (!p->over_picture || span)
             bar_paint(s, parts.seek, lo, hi, have_from, have, at, v->seekable, t);
     }
@@ -649,8 +653,8 @@ static bool same_drawing(const yonder_player_t *p, const os64_dom_media_view_t *
     int32_t w = track_of(parts.seek).w;
     double length = hi - lo, b_length = b_hi - b_lo;
     double a_from, a_to, b_from, b_to;
-    drawn_arrived(a, lo, hi, &a_from, &a_to);
-    drawn_arrived(b, b_lo, b_hi, &b_from, &b_to);
+    drawn_arrived(p, a, lo, hi, &a_from, &a_to);
+    drawn_arrived(p, b, b_lo, b_hi, &b_from, &b_to);
     return (int32_t)((a->position - lo) / length * w) == (int32_t)((b->position - b_lo) / b_length * w) &&
            (int32_t)((a_to - lo) / length * w) == (int32_t)((b_to - b_lo) / b_length * w) &&
            (int32_t)((a_from - lo) / length * w) == (int32_t)((b_from - b_lo) / b_length * w);

@@ -217,6 +217,12 @@ static void carried(void)
     at = 1.5;
     yonder_live_span_carry(2, 12, 3, 13, &af, &at);
     check(af == 3 && at == 3, "rule 6: a range wholly before the span is drawn as none");
+    /* The start leading by more than the end: a short range near the end
+     * comes out with its start past its end, drawn as none (rule 6 says so). */
+    af = 11;
+    at = 11.8;
+    yonder_live_span_carry(4, 12, 5.5, 12.5, &af, &at);
+    check(af == 12.5 && at == 12.3, "rule 6: a range shorter than the leads' difference is drawn as none");
 }
 
 int main(void)

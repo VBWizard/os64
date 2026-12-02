@@ -32,7 +32,13 @@
 //      buffered range reaching the real end is drawn reaching the bar's
 //      end between the page's steps as at them. The position is drawn at
 //      its true time (that is what holds the thumb still), and a seek is
-//      held to the real span.
+//      held to the real span. Each end carries its own lead, so while the
+//      start leads by more than the end (a page that removes at the start
+//      of its window before it appends at the end), a buffered range
+//      shorter than the difference is drawn as none until the next step.
+//      The player does not carry while a seek drag holds the span still
+//      (the real span may step past it): then what is buffered is drawn at
+//      its real times.
 
 #include <stdbool.h>
 

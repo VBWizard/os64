@@ -3170,6 +3170,24 @@ static void player_cases(void) {
             g.ui.any_dirty = false;
             check(!yonder_player_show(&g.ui, &sp, &a) && !g.ui.any_dirty,
                   "player: a live bar between steps paints nothing new, the buffered window included");
+            /* Under a seek drag the span holds still and the page steps
+             * past it: what is buffered is drawn at its real times, so the
+             * step is a new drawing. */
+            yonder_player_layout(&sp, &parts);
+            os64_gui_event_t press = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+            press.mouse.button = OS64_GUI_MOUSE_LEFT;
+            press.mouse.x = parts.seek.x + parts.seek.w / 2; press.mouse.y = parts.seek.y + parts.seek.h / 2;
+            (void)yonder_player_class.event(&sp.w, &g.ui, &press);
+            a.position = sp.view.position;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.bar_from = a.arrived_from = 6;
+            a.bar_to = a.arrived = 14;
+            g.ui.any_dirty = false;
+            check(yonder_player_show(&g.ui, &sp, &a) && g.ui.any_dirty,
+                  "player: under a seek drag a page's step redraws what is buffered at its real times");
+            os64_gui_event_t release = press;
+            release.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+            (void)yonder_player_class.event(&sp.w, &g.ui, &release);
             yonder_player_release(&sp);
         }
         {
