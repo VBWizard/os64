@@ -195,7 +195,7 @@ for path in sorted((USERLAND / 'bin').rglob('*')):
 check(callers == {'libmedia.so', 'tests/avtest', 'tests/avbench'},
       f'libav.so is loaded by {sorted(callers)}, not only libmedia.so and the fixtures')
 MEDIA = USERLAND / 'bin/libmedia.so'
-check(needed(MEDIA) == {'libav.so', 'libsound.so', 'libos64.so'}, f'libmedia.so needs {sorted(needed(MEDIA))}')
+check(needed(MEDIA) == {'libav.so', 'libsound.so', 'libmath.so', 'libos64.so'}, f'libmedia.so needs {sorted(needed(MEDIA))}')
 media_exports = {l.split()[-1] for l in run('x86_64-elf-nm', '-D', '--defined-only', MEDIA).splitlines()}
 check(media_exports and all(e.startswith('os64_media_') for e in media_exports),
       f'libmedia.so exports {sorted(e for e in media_exports if not e.startswith("os64_media_"))}')
