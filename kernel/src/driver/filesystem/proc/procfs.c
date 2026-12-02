@@ -1205,14 +1205,14 @@ static bool proc_heap_rows_plan(const os64_heap_report_t *r, uint64_t *n, const 
 	return true;
 }
 
-// The task's report, its first `want` bytes, and with `rows` (a buffer of
-// PROC_HEAP_ROWS_PRINT) the rows' array it names: false when the report
-// could not be read at all, `*stable` whether two copies bracketed one even
-// generation, and `*rows_state` (with `*rows_n` and `*why`) what came of the
-// rows.
+// The task's report, its first `want` bytes, and with `plan` the rows'
+// array it names, as many of them as `room` (the rows `rows` holds) takes:
+// false when the report could not be read at all, `*stable` whether two
+// copies bracketed one even generation, and `*rows_state` (with `*rows_n`
+// and `*why`) what came of the rows.
 static bool proc_heap_read(task_t *task, os64_heap_report_t *r, os64_heap_report_t *check, size_t want,
-                           os64_heap_caller_t *rows, uint64_t *rows_n, proc_rows_state_t *rows_state,
-                           const char **why, bool *stable)
+                           bool plan, os64_heap_caller_t *rows, uint64_t room, uint64_t *rows_n,
+                           proc_rows_state_t *rows_state, const char **why, bool *stable)
 {
 	// SEQLOCK READ (PR #26, Codex's catch): the copy is byte-sequential and
 	// `generation` sits at offset 16, long before the counters — so a single
@@ -1232,13 +1232,17 @@ static bool proc_heap_read(task_t *task, os64_heap_report_t *r, os64_heap_report
 	{
 		if (!proc_copy_task_bytes(task, task->heapReportVirt, r, want))
 			return false;
-		if (rows != NULL)
+		if (plan)
 		{
 			*rows_n = 0;
-			if (!proc_heap_rows_plan(r, rows_n, why))
+			bool planned = proc_heap_rows_plan(r, rows_n, why);
+			if (*rows_n > room)
+				*rows_n = room;
+			if (!planned)
 				*rows_state = PROC_ROWS_REFUSED;
-			else if (*rows_n != 0 &&
-			         !proc_copy_task_bytes(task, (uintptr_t)r->rows_at, rows, *rows_n * sizeof(*rows)))
+			else if (*rows_n == 0)
+				*rows_state = PROC_ROWS_OK;
+			else if (!proc_copy_task_bytes(task, (uintptr_t)r->rows_at, rows, *rows_n * sizeof(*rows)))
 				*rows_state = PROC_ROWS_UNREADABLE;
 			else
 				*rows_state = PROC_ROWS_OK;
@@ -1309,25 +1313,39 @@ static void proc_gen_heap(synth_text_t *t, task_t *task)
 	proc_rows_state_t rows_state = PROC_ROWS_NONE;
 	const char *why = NULL;
 	os64_heap_caller_t *rows = NULL;
-	bool read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_V1_BYTES, NULL, &rows_n, &rows_state, &why,
-	                           &stable);
+	bool read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_V1_BYTES, false, NULL, 0, &rows_n, &rows_state,
+	                           &why, &stable);
 	if (read && r.magic == OS64_HEAP_REPORT_MAGIC && r.version == OS64_HEAP_REPORT_VERSION)
 	{
 		uint32_t bits = r.extensions;
 		if (bits & OS64_HEAP_REPORT_ROWS)
 		{
-			rows = kmalloc(PROC_HEAP_ROWS_PRINT * sizeof(*rows));
-			read = proc_heap_read(task, &r, &check, sizeof(r), rows, &rows_n, &rows_state, &why, &stable);
-			if (rows == NULL)
+			// The copy is sized to the rows this read takes, planned from a
+			// first read with no room: every process listing opens this file
+			// for every task, and a copy the print cap's size is a frame run
+			// whose free unmaps it and shoots the mapping down on every CPU,
+			// where a small program's few rows are a ledger object. An
+			// attempt that finds more rows than were planned takes what the
+			// copy holds, and `callers_cut` says the rest.
+			read = proc_heap_read(task, &r, &check, sizeof(r), true, NULL, 0, &rows_n, &rows_state, &why, &stable);
+			uint64_t room = 0;
+			if (read && rows_state == PROC_ROWS_OK && proc_heap_rows_plan(&r, &room, &why) && room != 0)
 			{
-				rows_state = PROC_ROWS_REFUSED;
-				why = "no memory for the copy";
+				rows = kmalloc(room * sizeof(*rows));
+				if (rows == NULL)
+				{
+					rows_state = PROC_ROWS_REFUSED;
+					why = "no memory for the copy";
+				}
+				else
+					read = proc_heap_read(task, &r, &check, sizeof(r), true, rows, room, &rows_n, &rows_state, &why,
+					                      &stable);
 			}
 		}
 		else if (bits & OS64_HEAP_REPORT_CALLERS)
 		{
-			read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_CALLERS_BYTES, NULL, &rows_n, &rows_state,
-			                      &why, &stable);
+			read = proc_heap_read(task, &r, &check, OS64_HEAP_REPORT_CALLERS_BYTES, false, NULL, 0, &rows_n,
+			                      &rows_state, &why, &stable);
 		}
 		// The bits that chose how far to read choose what is printed, whatever
 		// a later copy of the word says.
