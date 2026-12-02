@@ -128,9 +128,9 @@ must preserve independent edits and publish the complete file by rename.
 
 | Favorites task | Status |
 | --- | --- |
-| Read Chrome bookmark HTML and identify the toolbar folder | Implemented, host tested |
-| Merge imports and publish to the profile across windows | QEMU tested for stale views, contention and an abandoned writer claim |
-| Open links and folders from Favorites and the optional bar | Implemented, QEMU tested |
+| Read Chrome bookmark HTML and identify the toolbar folder | Implemented, host tested ([#828](https://github.com/VBWizard/os64/pull/828)) |
+| Merge imports and publish to the profile across windows | QEMU tested for stale views, contention and an abandoned writer claim ([#828](https://github.com/VBWizard/os64/pull/828)) |
+| Open links and folders from Favorites and the optional bar | Implemented, QEMU tested ([#828](https://github.com/VBWizard/os64/pull/828)) |
 | Save and edit the current page from the star or Ctrl+D | Open |
 | Save a page or a link from its context menu using the same editor | Open. ADDED 2026-12-02 following the import hardware test |
 | Verify import, navigation and persistence on hardware | Real Chrome collection imported on the P5 on the first attempt. Navigation and restart checks remain open on hardware |
