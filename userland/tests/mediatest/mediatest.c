@@ -935,7 +935,7 @@ static int step_buffer_decode(void)
     }
     int voices = source_pairs(clip);
     if (voices) { say("paired MP3 playback check", voices, 0); return FAIL(29); }
-    os64_printf("mediatest: 360 overlapping starts from one MP3 decode, samples and completions verified\n");
+    os64_printf("mediatest: 360 overlapping starts from one MP3 decode, stereo gain mix and completions verified\n");
     os64_printf("mediatest: six independent WAV channels, output quota and sink refusal, "
                 "mono MP3 at 48000 frames verified\n");
     return 0;

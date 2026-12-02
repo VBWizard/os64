@@ -4,8 +4,86 @@
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "failed at line %d: %s\n", __LINE__, #expr); exit(1); } } while (0)
 
+// Frame i is an impulse on input i. Read one output at that frame to measure
+// the coefficient of that input without assuming the renderer's row layout.
+static double expected_coefficient(unsigned inputs, unsigned outputs, unsigned src, unsigned dst)
+{
+    const double surround = sqrt(.5);
+    if (inputs == 1) {
+        if (outputs == 2 || outputs == 4) return dst < 2;
+        if (outputs == 6) return dst == 2;
+    }
+    if (inputs == 2 && outputs == 1) return .5;
+    if (inputs == 4) {
+        if (outputs == 1) return .25;
+        if (outputs == 2) return src % 2 == dst ? .5 : 0;
+        if (outputs == 6) return dst == (src < 2 ? src : src + 2);
+    }
+    if (inputs == 6 && (outputs == 1 || outputs == 2 || outputs == 4)) {
+        if (src == 3) return 0;
+        if (outputs == 1) {
+            if (src < 2) return surround;
+            return src == 2 ? 1 : .5;
+        }
+        if (src < 2) return dst == src;
+        if (src == 2) return dst < 2 ? surround : 0;
+        if (outputs == 2) return dst == src - 4 ? surround : 0;
+        return dst == src - 2;
+    }
+    return src == dst;
+}
+
+static void channel_checks(void)
+{
+    float impulses[32][32] = {{0}}, result[32][32];
+    const float *inputs[32];
+    float *outputs[32];
+    for (unsigned c = 0; c < 32; ++c) {
+        inputs[c] = impulses[c];
+        outputs[c] = result[c];
+        impulses[c][c] = 1;
+    }
+    for (unsigned ic = 1; ic <= 32; ++ic) {
+        for (unsigned oc = 1; oc <= 32; ++oc) {
+            for (unsigned speakers = 0; speakers <= 1; ++speakers) {
+                for (unsigned c = 0; c < oc; ++c)
+                    for (unsigned f = 0; f < ic; ++f) result[c][f] = .25f;
+                CHECK(os64_media_channels_add(inputs, ic, outputs, oc, ic,
+                      speakers ? OS64_MEDIA_CHANNELS_SPEAKERS : OS64_MEDIA_CHANNELS_DISCRETE));
+                for (unsigned c = 0; c < oc; ++c) {
+                    for (unsigned f = 0; f < ic; ++f) {
+                        double k = speakers ? expected_coefficient(ic, oc, f, c) : f == c;
+                        CHECK(fabs(result[c][f] - (.25 + k)) < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+
+    impulses[3][0] = NAN;
+    result[0][0] = result[1][0] = 0;
+    CHECK(os64_media_channels_add(inputs, 6, outputs, 2, 1, OS64_MEDIA_CHANNELS_SPEAKERS));
+    CHECK(result[0][0] == 1 && result[1][0] == 0);
+    const float envelope[] = {-1, 0, 2};
+    for (unsigned c = 0; c < 2; ++c)
+        for (unsigned f = 0; f < 3; ++f) result[c][f] = (float)(c + 1);
+    CHECK(os64_media_channels_gain(outputs, 2, 3, envelope, 3));
+    for (unsigned c = 0; c < 2; ++c)
+        for (unsigned f = 0; f < 3; ++f) CHECK(result[c][f] == envelope[f] * (c + 1));
+    result[0][0] = 1;
+    float gain = -2;
+    outputs[1] = NULL;
+    CHECK(!os64_media_channels_gain(outputs, 2, 1, &gain, 1));
+    CHECK(!os64_media_channels_add(inputs, 1, outputs, 2, 1, OS64_MEDIA_CHANNELS_SPEAKERS));
+    CHECK(!os64_media_channels_gain(outputs, 1, 4, &gain, 2));
+    CHECK(!os64_media_channels_add(inputs, 33, outputs, 1, 1, OS64_MEDIA_CHANNELS_DISCRETE));
+    CHECK(result[0][0] == 1);
+    CHECK(os64_media_channels_gain(outputs, 1, 1, &gain, 1) && result[0][0] == -2);
+}
+
 int main(void)
 {
+    channel_checks();
     float left[] = {2, 4, 6, 8}, right[] = {1, 3, 5, 7};
     const float *pcm[] = {left, right};
     float a[12] = {0}, b[12] = {0};
@@ -51,6 +129,6 @@ int main(void)
     static float clip[SOURCE_CLIP];
     for (unsigned i = 0; i < SOURCE_CLIP; ++i) clip[i] = (float)((int)(i % 93) - 46) / 64;
     CHECK(source_pairs(clip) == 0);
-    puts("PASS: source boundaries, rate changes, 360 paired starts and all mixed samples");
+    puts("PASS: source boundaries, rate changes, 360 paired starts and speaker/discrete mixes for 1-32 channels");
     return 0;
 }
