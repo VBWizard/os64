@@ -13,11 +13,12 @@
 // reader has fallen behind, up to YONDER_FETCH_PIPE_WINDOW, where the
 // writer waits for the reader instead. With a length it grows at once to
 // the room for the rest of the body (yonder_fetch_ring_grow_size), so a
-// lagging body is copied once, its first 64 KiB, where doubling copied up
-// to the ring's final size; without one, or past a length the body
-// outran, it doubles. A grow allocates and copies outside the lock (only
-// the writer writes the buffer; the reader only reads it, so both may
-// read it at once) and swaps the new buffer in under the lock. A buffer swapped out
+// lagging body is copied once, its first 64 KiB; without one, or past a
+// length the body outran, it grows to four times its size, so the copies
+// come to about a third of the ring's final size. A grow allocates and
+// copies outside the lock (only the writer writes the buffer; the reader
+// only reads it, so both may read it at once) and swaps the new buffer in
+// under the lock. A buffer swapped out
 // while the reader has a span borrowed in it is RETIRED, kept until the
 // reader gives the span back, and the reader frees it; a second grow waits
 // while one is retired. The ring never shrinks: it is freed with the pipe.

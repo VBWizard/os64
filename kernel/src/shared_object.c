@@ -13,6 +13,7 @@
 #include "strings/strcpy.h"
 #include "strings/strlen.h"
 #include "vfs.h"
+#include "wait_if.h"   // the loser's spin gives the fault handler back its interrupt state
 
 dlist_t *kLoadedSharedObjects = NULL;
 
@@ -218,15 +219,19 @@ uintptr_t shared_object_resolve_page(shared_object_t *so, size_t page_idx, bool 
         // return, it would never publish, and both cores would deadlock. Enabling
         // interrupts keeps the timekeeper alive so the resolver can make progress.
         //
-        // This is deliberately the ONE spot in the fault path that re-enables
-        // interrupts: CR2 is already captured into a parameter by the asm stub, we
-        // hold no locks here, and the loop is otherwise state-free — the safest
-        // possible place to become preemptible. The real fix is to USLEEP on the
-        // I/O completion signal rather than busy-waiting for the page at all.
-        __asm__ volatile("sti");
+        // This is deliberately the ONE spot in the fault path that turns
+        // interrupts on: CR2 is already captured into a parameter by the asm
+        // stub, we hold no locks here, and the loop is otherwise state-free —
+        // the safest possible place to become preemptible. They go back off
+        // when the page is in (wait_if.h), so the rest of the fault handler
+        // runs as it began, on one CPU. The real fix is to USLEEP on the I/O
+        // completion signal rather than busy-waiting for the page at all.
+        uint64_t flags = wait_if_enter(__builtin_return_address(0));
+        __asm__ volatile("sti" ::: "memory");
         while ((phys = *slot) == SHARED_OBJECT_PAGE_RESOLVING) {
             __builtin_ia32_pause();
         }
+        wait_if_leave(flags);
         return phys;
     }
 

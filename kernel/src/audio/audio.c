@@ -238,7 +238,10 @@ long audio_write(audio_open_t *o, const uint8_t *bytes, size_t length,
 	if (o->face != AUDIO_FACE_STREAM)
 		return AUDIO_ERR_CLOSED;
 
-	thread_t *self = get_core_local_storage()->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 	size_t placed = 0;
 	uint64_t parked_at = 0;
 
@@ -347,7 +350,10 @@ long audio_tap_read(audio_open_t *o, uint8_t *out, size_t capacity, uint64_t dea
 	if (capacity > AUDIO_TAP_READ_MAX)
 		capacity = AUDIO_TAP_READ_MAX;
 
-	thread_t *self = get_core_local_storage()->currentThread;
+	// One GS-relative load: the thread executing this wherever it is
+	// resumed. Taken again per call, a two-step read (the CPU's storage,
+	// then its currentThread) split by a move would name the old CPU's.
+	thread_t *self = current_thread();
 	for (;;)
 	{
 		uint64_t flags = spinlock_acquire_irqsave(&s_lock);

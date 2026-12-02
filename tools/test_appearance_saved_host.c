@@ -18,6 +18,7 @@ static bool bad_read, bad_write, bad_sync, no_atomic, fail_alloc;
 static DIR *dirs[8];
 void *os64_malloc(size_t n) { return fail_alloc ? NULL : malloc(n); }
 void os64_free(void *p) { free(p); }
+void *os64_realloc(void *p, size_t n) { return fail_alloc ? NULL : realloc(p, n); }
 uint64_t os64_taskid(void) { return (uint64_t)getpid(); }
 int os64_ui_theme_preserve_session(void) { return 0; }
 uint64_t os64_syscall6(uint64_t nr, uint64_t name, uint64_t out, uint64_t cap,
@@ -36,6 +37,7 @@ int64_t os64_read(int32_t fd, void *p, size_t n)
 { return bad_read ? -1 : read(fd, p, n > 17 ? 17 : n); }
 int64_t os64_write(int32_t fd, const void *p, size_t n)
 { return bad_write ? -1 : write(fd, p, n > 23 ? 23 : n); }
+int64_t os64_seek(int32_t fd, int64_t offset, int32_t whence) { return lseek(fd, offset, whence); }
 int64_t os64_sync(int32_t fd) { return bad_sync ? -1 : fsync(fd); }
 int64_t os64_close(int32_t fd)
 {

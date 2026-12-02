@@ -5,6 +5,7 @@
 #include "video.h"
 #include "memmap.h"
 #include "kmalloc.h"
+#include "fb_modes.h"
 #include "sprintf.h"
 #include "io.h"
 #include "serial_logging.h"
@@ -1328,6 +1329,7 @@ void kernel_main()
 	// The CPU roster first: there is one ring per numbered CPU.
 	cpu_roster_init();
 	logging_queueing_init();
+	fb_modes_report();
 
 	// kmalloc works now — give the console its RAM shadow so scrolling stops
 	// READING VRAM (fine in QEMU's RAM framebuffer, ~2 lines/second on the

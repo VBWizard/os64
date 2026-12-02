@@ -311,9 +311,11 @@ build departs from §§ 4–7, or says what they left open:
   the bound, as rule 3 says.
 - **A byte is copied once on its way through** (2026-11-29). The pipe is
   a ring the job reads off the wire into and the window copies out of,
-  straight into the page's chunk; it is born at the body's length when a
-  Content-Length says it is small, else at 64 KiB, and doubles to the
-  window while the page reads more slowly than the network. A piece is
+  straight into the page's chunk; it is born just past the body's length
+  when a Content-Length says it is small, else at 64 KiB. While the page
+  reads more slowly than the network it grows toward the window: with a
+  length, at once to the room for the rest of the body; without one, to
+  four times its size at each grow. A piece is
   at most 64 KiB (`YONDER_FETCH_PIPE_CHUNK_MAX`), under the heap's mapping
   threshold, so a page's chunk is never a map and an unmap under the
   heap's lock. Before the ring each piece was copied twice inside the
