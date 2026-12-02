@@ -145,9 +145,9 @@ typedef struct heap_region
 #define HEAP_REGION_POOL       0x1u   // carved into blocks
 #define HEAP_REGION_DEDICATED  0x2u   // one big allocation, alone
 #define HEAP_REGION_KEEP       0x4u   // the primordial pool: never given back
-// A region's row in the report's callers table (os64/heap.h, WHO MAPS) is
-// kept in its flags above the bits named here, so its give-back is booked to
-// the row its taking was without a search.
+// A region's row (os64/heap.h, WHO MAPS) is kept in its flags above the
+// bits named here, 32 bits of it, so its give-back is booked to the row its
+// taking was without a search.
 #define HEAP_REGION_ROW_SHIFT  32
 
 // A pool region's runtime state lives right behind its ledger entry. Kept in
@@ -194,6 +194,26 @@ static os64_lock_t gLock = OS64_LOCK_INIT;
 // program, and (being written before any thread exists) safe to publish once.
 static os64_heap_report_t gReport;
 static void free_list_rescan_largest(void);
+
+// WHO MAPS (os64/heap.h, OS64_HEAP_REPORT_ROWS): the rows the report names
+// by address. 512 is room for a page's load and a video's decoders together,
+// which 64 was not; a row costs 40 bytes, and only the pages holding rows
+// made are ever touched. The index finds a caller's row without a walk: a
+// slot holds row + 1 (0 empty), probed linearly from the caller's hash, and
+// has twice the rows' slots, so a probe always ends. Rows never go, so
+// neither do slots. The unrowed set holds the distinct callers booked to
+// OTHERS, as many as the report's `unrowed` counts (0 empty: no caller is
+// 0, which is the pools' sentinel and has a row). All three under the heap
+// lock, inside a report transaction.
+#define HEAP_ROWS        512u
+#define HEAP_ROW_SLOTS   1024u
+static os64_heap_caller_t gRows[HEAP_ROWS];
+static uint16_t           gRowIndex[HEAP_ROW_SLOTS];
+static uint64_t           gUnrowedSet[OS64_HEAP_UNROWED_MAX];
+_Static_assert(HEAP_ROWS < 0xFFFFu && HEAP_ROW_SLOTS >= 2 * HEAP_ROWS &&
+               (HEAP_ROW_SLOTS & (HEAP_ROW_SLOTS - 1)) == 0,
+               "the index's slots hold row + 1, outnumber the rows twice, and are a power of two");
+_Static_assert((OS64_HEAP_UNROWED_MAX & (OS64_HEAP_UNROWED_MAX - 1)) == 0, "the unrowed set's size is a power of two");
 
 // ── The lock ────────────────────────────────────────────────────────────────
 //
@@ -534,24 +554,73 @@ static heap_region_t *region_of(const void *p)
 	return NULL;
 }
 
-// The callers row for `caller`, made at its first region (os64/heap.h, WHO
-// MAPS): a walk of the rows made so far, which costs nothing beside the map
-// it books. Once all but the last are made, every new caller is OTHERS.
-// Inside a report transaction.
+// Where a caller's probe starts in a table of `slots` (a power of two):
+// the high bits of a multiplicative hash, which spread addresses that
+// differ only in their low bits.
+static inline uint64_t caller_hash(uint64_t caller, uint64_t slots)
+{
+	return ((caller * 0x9E3779B97F4A7C15ULL) >> 32) & (slots - 1);
+}
+
+// `caller`'s row by the index: its row, or `rows_used` (no row yet), with
+// `*slot` the empty slot its row would take.
+static uint64_t row_find(uint64_t caller, uint64_t *slot)
+{
+	for (uint64_t s = caller_hash(caller, HEAP_ROW_SLOTS);; s = (s + 1) & (HEAP_ROW_SLOTS - 1))
+	{
+		uint16_t held = gRowIndex[s];
+		if (held == 0)
+		{
+			*slot = s;
+			return gReport.rows_used;
+		}
+		if (gRows[held - 1].caller == caller)
+			return held - 1u;
+	}
+}
+
+// A row for `caller`, made in `slot` of the index; the rows are not full.
+static uint64_t row_make(uint64_t caller, uint64_t slot)
+{
+	uint64_t row = gReport.rows_used;
+	gRows[row].caller = caller;
+	gRowIndex[slot] = (uint16_t)(row + 1);
+	gReport.rows_used = row + 1;
+	return row;
+}
+
+// A caller booked to OTHERS, counted once among the unrowed until the set
+// is full, when `unrowed` stays at OS64_HEAP_UNROWED_MAX: that many or more.
+static void unrowed_note(uint64_t caller)
+{
+	if (gReport.unrowed >= OS64_HEAP_UNROWED_MAX)
+		return;
+	for (uint64_t s = caller_hash(caller, OS64_HEAP_UNROWED_MAX);; s = (s + 1) & (OS64_HEAP_UNROWED_MAX - 1))
+	{
+		if (gUnrowedSet[s] == caller)
+			return;
+		if (gUnrowedSet[s] == 0)
+		{
+			gUnrowedSet[s] = caller;
+			gReport.unrowed++;
+			return;
+		}
+	}
+}
+
+// The row for `caller`, made at its first region (os64/heap.h, WHO MAPS).
+// Once the rows are all made, every new caller is OTHERS. Inside a report
+// transaction.
 static uint64_t caller_row(uint64_t caller)
 {
-	uint64_t used = gReport.callers_used;
-	for (uint64_t i = 0; i < used; i++)
-		if (gReport.callers[i].caller == caller)
-			return i;
-	if (used < OS64_HEAP_CALLERS - 1)
-	{
-		gReport.callers[used].caller = caller;
-		gReport.callers_used = used + 1;
-		return used;
-	}
-	gReport.callers[OS64_HEAP_CALLERS - 1].caller = OS64_HEAP_CALLER_OTHERS;
-	return OS64_HEAP_CALLERS - 1;
+	uint64_t slot = 0;
+	uint64_t row = row_find(caller, &slot);
+	if (row < gReport.rows_used)
+		return row;
+	if (gReport.rows_used < HEAP_ROWS)
+		return row_make(caller, slot);
+	unrowed_note(caller);
+	return OS64_HEAP_ROW_OTHERS;
 }
 
 // Take a fresh region from the kernel, booked to `caller`'s row. `bytes` is
@@ -569,8 +638,8 @@ static heap_region_t *region_map(uint64_t bytes, uint64_t flags, uint64_t caller
 		return NULL;
 
 	uint64_t row = caller_row(caller);
-	gReport.callers[row].taken++;
-	gReport.callers[row].bytes_taken += bytes;
+	gRows[row].taken++;
+	gRows[row].bytes_taken += bytes;
 
 	heap_region_t *r = (heap_region_t *)base;
 	r->magic = HEAP_REGION_MAGIC;
@@ -586,7 +655,7 @@ static heap_region_t *region_map(uint64_t bytes, uint64_t flags, uint64_t caller
 static void region_give_back(heap_region_t *r)
 {
 	uint64_t flags = r->flags;
-	os64_heap_caller_t *row = &gReport.callers[(flags >> HEAP_REGION_ROW_SHIFT) % OS64_HEAP_CALLERS];
+	os64_heap_caller_t *row = &gRows[(flags >> HEAP_REGION_ROW_SHIFT) % HEAP_ROWS];
 	row->given++;
 	row->bytes_given += r->bytes;
 
@@ -768,7 +837,18 @@ void os64_heap_init(void)
 	os64_memset(&gReport, 0, sizeof(gReport));
 	gReport.magic   = OS64_HEAP_REPORT_MAGIC;
 	gReport.version = OS64_HEAP_REPORT_VERSION;
-	gReport.extensions = OS64_HEAP_REPORT_CALLERS;
+	// The rows' array, named before the report is published and never
+	// again: the pools' row and OTHERS first, so a reader that cuts the list
+	// keeps both. OTHERS is in no slot of the index; no caller finds it.
+	gReport.extensions = OS64_HEAP_REPORT_ROWS;
+	gReport.rows_at = (uint64_t)(uintptr_t)gRows;
+	gReport.rows_cap = HEAP_ROWS;
+	uint64_t slot = 0;
+	(void)row_find(OS64_HEAP_CALLER_POOLS, &slot);
+	(void)row_make(OS64_HEAP_CALLER_POOLS, slot);
+	gRows[OS64_HEAP_ROW_OTHERS].caller = OS64_HEAP_CALLER_OTHERS;
+	gReport.rows_used = 2;
+	_Static_assert(OS64_HEAP_ROW_POOLS == 0 && OS64_HEAP_ROW_OTHERS == 1, "the pools' row is made first, OTHERS second");
 
 	// HEAPCHECK=1: verify every canary in every region on every malloc and
 	// free. Slow on purpose — MALLOC_CHECK done honestly, as a bug-hunt gear
@@ -968,12 +1048,27 @@ size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size)
 	heap_lock();
 	os64_memcpy(out, &gReport, size);
 	heap_unlock();
-	// A copy short of the rows says it carries none, when it reaches the word
-	// that says so; a copy that does not is written nowhere past its size.
+	// A copy short of the extensions' fields says it carries none, when it
+	// reaches the word that says so; a copy that does not is written nowhere
+	// past its size.
 	if (size < sizeof(gReport) &&
 	    size >= offsetof(os64_heap_report_t, extensions) + sizeof(out->extensions))
 		out->extensions = 0;
 	return size;
+}
+
+uint64_t os64_heap_rows_copy(os64_heap_caller_t *out, uint64_t cap, uint64_t *unrowed)
+{
+	if (!gInited)
+		os64_heap_init();
+	heap_lock();
+	uint64_t used = gReport.rows_used;
+	if (out != NULL)
+		os64_memcpy(out, gRows, (size_t)(used < cap ? used : cap) * sizeof(*out));
+	if (unrowed != NULL)
+		*unrowed = gReport.unrowed;
+	heap_unlock();
+	return used;
 }
 
 // ── malloc ──────────────────────────────────────────────────────────────────
