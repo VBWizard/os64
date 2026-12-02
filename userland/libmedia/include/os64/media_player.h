@@ -259,6 +259,12 @@ typedef struct {
     // pictures of one under two thirds as large (frame_fit's rule).
     uint32_t frames_held;
     uint64_t frames_bytes;
+    // The decoded pictures it holds, in its queues or as a converted
+    // picture's source, and their decoder buffers' bytes
+    // (os64_media_picture_t.bytes). FFmpeg's pools and the reference
+    // pictures the decoder keeps for itself are not among them.
+    uint32_t pictures_held;
+    uint64_t pictures_bytes;
     os64_media_player_conversion_t convert;
     uint32_t sound_queued;          // frames
     uint32_t delay_us;              // the sink's

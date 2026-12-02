@@ -870,6 +870,12 @@ timed:
     p->pub.width = (uint32_t)p->frame->width;
     p->pub.height = (uint32_t)p->frame->height;
     p->pub.keyframe = (p->frame->flags & AV_FRAME_FLAG_KEY) != 0;
+    // Its buffers' sizes, read here on the decoding thread from the
+    // frame's own fields, so a count of them calls nothing of libav's.
+    for (int i = 0; i < AV_NUM_DATA_POINTERS; i++)
+        if (p->frame->buf[i] != NULL) p->pub.bytes += p->frame->buf[i]->size;
+    for (int i = 0; i < p->frame->nb_extended_buf; i++)
+        p->pub.bytes += p->frame->extended_buf[i]->size;
     // The colours it is converted from (os64/media.h, THE COLOURS), written
     // into its frame here, on the decoding thread, so a scaler only reads it.
     AVFrame *f = p->frame;

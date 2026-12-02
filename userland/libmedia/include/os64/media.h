@@ -240,6 +240,10 @@ typedef struct os64_media_picture {
                               // period at the stated rate, else 0 (not known)
     uint32_t width, height;   // its pixels (the info's coded size, unless the stream changed)
     bool keyframe;
+    // The bytes of the decoder's buffers it holds, as the decoder sized
+    // them, for a count of memory. A buffer the decoder also keeps as a
+    // reference is counted here too; the decoder's other buffers are not.
+    uint64_t bytes;
 } os64_media_picture_t;
 
 #define OS64_MEDIA_GOT_END      0   // nothing more of any kind accepted

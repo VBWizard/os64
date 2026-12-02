@@ -655,12 +655,18 @@ static void play(const play_case_t *pc)
     // whole of every hold, however it was made of short ones.
     int64_t first_position = -1, behind = 0, behind_at = -1;
     bool unmuted = false, heard_after = false, muted_again = false, unmuted_again = false;
+    // The decoded pictures the player held at most, and whether each count
+    // of them came with at least a 720p picture's luma per picture.
+    uint32_t most_held = 0;
+    bool held_sized = true;
     os64_media_player_facts_t f;
     while (os64_micros() - began < 30000000) {
         os64_media_player_frame_t fr;
         int64_t now = os64_micros();
         (void)os64_media_player_frame(player, now + period, period, &fr);
         os64_media_player_facts(player, &f);
+        if (f.pictures_held > most_held) most_held = f.pictures_held;
+        held_sized &= f.pictures_bytes >= (uint64_t)f.pictures_held * 1280 * 720;
         if (f.state == OS64_MEDIA_PLAYER_FAILED) break;
         if (f.state == OS64_MEDIA_PLAYER_ENDED) { ended_at = now; break; }
         if (f.state == OS64_MEDIA_PLAYER_PLAYING && playing_at < 0) {
@@ -740,6 +746,12 @@ static void play(const play_case_t *pc)
     double ceiling = !pc->device && !pc->muted ? 10.0 + OS64_MEDIA_OUTPUT_RETRY_MS / 1000.0 + 0.1 : 10.4;
     CHECK(took > 9.7 && took < ceiling, "%s: played %.3f s of wall for ten seconds", pc->name, took);
     CHECK(f.buffers == 0, "%s: buffered %lu times", pc->name, (unsigned long)f.buffers);
+    // Ten seconds at 60 pictures a second go through the player: what it
+    // holds at once is its queues and what is shown, each counted with its
+    // decoder buffers, never the run's pictures piling up.
+    CHECK(most_held > 0 && most_held <= f.decoded_depth + f.ready_depth + 4 && held_sized,
+          "%s: decoded pictures held at most %u (queues %u and %u), sized %d", pc->name, most_held, f.decoded_depth,
+          f.ready_depth, held_sized);
     if (pc->unmute_us > 0 || pc->free_us > 0) {
         // The sound joined the ear, at a rejoin (never the start's hold),
         // and what it let go to do so was counted and bounded.

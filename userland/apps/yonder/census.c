@@ -12,13 +12,29 @@ void yonder_census_owner(yonder_census_sheet_t *sheet, const char *name, uint64_
                          const char *unit)
 {
     if (sheet == NULL || name == NULL || sheet->nowners >= YONDER_CENSUS_OWNERS) return;
-    sheet->owners[sheet->nowners++] = (yonder_census_entry_t){name, bytes, count, unit};
+    sheet->owners[sheet->nowners++] =
+        (yonder_census_entry_t){.name = name, .bytes = bytes, .count = count, .unit = unit};
+}
+
+void yonder_census_aside(yonder_census_sheet_t *sheet, const char *owner, const char *aside, uint64_t bytes,
+                         uint64_t count, const char *unit)
+{
+    if (sheet == NULL || owner == NULL || aside == NULL) return;
+    for (int32_t i = 0; i < sheet->nowners; i++) {
+        yonder_census_entry_t *e = &sheet->owners[i];
+        if (!os64_streq(e->name, owner)) continue;
+        e->aside = aside;
+        e->aside_bytes = bytes;
+        e->aside_count = count;
+        e->aside_unit = unit;
+        return;
+    }
 }
 
 void yonder_census_dom_kind(yonder_census_sheet_t *sheet, const char *name, uint64_t bytes, uint64_t blocks)
 {
     if (sheet == NULL || name == NULL || sheet->ndom >= YONDER_CENSUS_PARTS) return;
-    sheet->dom[sheet->ndom++] = (yonder_census_entry_t){name, bytes, blocks, NULL};
+    sheet->dom[sheet->ndom++] = (yonder_census_entry_t){.name = name, .bytes = bytes, .count = blocks};
 }
 
 size_t yonder_census_size(uint64_t bytes, char *out, size_t cap)
@@ -57,25 +73,44 @@ static bool put(char *out, size_t cap, size_t *at, const char *text)
 }
 
 // `name value[ count unit]`.
-static void entry_text(const yonder_census_entry_t *e, bool counts, char *out, size_t cap)
+static void name_value(const char *name, uint64_t bytes, uint64_t count, const char *unit, bool counts,
+                       char *out, size_t cap)
 {
     char size[16];
-    yonder_census_size(e->bytes, size, sizeof(size));
-    if (counts && e->unit != NULL && e->count != 0)
-        os64_snprintf(out, cap, "%s %s %lu %s", e->name, size, (unsigned long)e->count, e->unit);
-    else if (counts && e->unit == NULL && e->count != 0)
-        os64_snprintf(out, cap, "%s %s %lu", e->name, size, (unsigned long)e->count);
+    yonder_census_size(bytes, size, sizeof(size));
+    if (counts && unit != NULL && count != 0)
+        os64_snprintf(out, cap, "%s %s %lu %s", name, size, (unsigned long)count, unit);
+    else if (counts && unit == NULL && count != 0)
+        os64_snprintf(out, cap, "%s %s %lu", name, size, (unsigned long)count);
     else
-        os64_snprintf(out, cap, "%s %s", e->name, size);
+        os64_snprintf(out, cap, "%s %s", name, size);
 }
 
-// Indices of `n` entries, biggest first; ties keep their order.
+// An entry's `name value[ count unit]`, then its aside's in parentheses.
+static void entry_text(const yonder_census_entry_t *e, bool counts, char *out, size_t cap)
+{
+    name_value(e->name, e->bytes, e->count, e->unit, counts, out, cap);
+    if (e->aside == NULL) return;
+    char aside[80];
+    name_value(e->aside, e->aside_bytes, e->aside_count, e->aside_unit, counts, aside, sizeof(aside));
+    size_t at = os64_strlen(out);
+    if (at < cap) os64_snprintf(out + at, cap - at, " (%s)", aside);
+}
+
+// What an entry holds, its aside with it.
+static uint64_t held(const yonder_census_entry_t *e)
+{
+    return e->bytes + e->aside_bytes;
+}
+
+// Indices of `n` entries, biggest first by what each holds; ties keep their
+// order.
 static void by_size(const yonder_census_entry_t *entries, int32_t n, int32_t *order)
 {
     for (int32_t i = 0; i < n; i++) order[i] = i;
     for (int32_t i = 1; i < n; i++) {
         int32_t k = order[i], j = i;
-        while (j > 0 && entries[order[j - 1]].bytes < entries[k].bytes) {
+        while (j > 0 && held(&entries[order[j - 1]]) < held(&entries[k])) {
             order[j] = order[j - 1];
             j--;
         }
@@ -91,10 +126,10 @@ size_t yonder_census_summary(const yonder_census_sheet_t *sheet, char *out, size
     if (sheet == NULL || cap < 5) return 0;
     if (cap > YONDER_CENSUS_SUMMARY_MAX) cap = YONDER_CENSUS_SUMMARY_MAX;
     size_t at = 0;
-    char part[96], a[16], b[16];
+    char part[192], a[16], b[16];
     if (sheet->heap_known) {
         uint64_t counted = 0;
-        for (int32_t i = 0; i < sheet->nowners; i++) counted += sheet->owners[i].bytes;
+        for (int32_t i = 0; i < sheet->nowners; i++) counted += held(&sheet->owners[i]);
         yonder_census_size(sheet->heap_mapped, a, sizeof(a));
         yonder_census_size(sheet->heap_live > counted ? sheet->heap_live - counted : 0, b, sizeof(b));
         os64_snprintf(part, sizeof(part), "heap %s (uncounted %s)", a, b);
@@ -151,7 +186,7 @@ void yonder_census_part(yonder_census_sheet_t *sheet, yonder_census_of_t of, con
     if (sheet == NULL || name == NULL || of < 0 || of >= YONDER_CENSUS_OF_N ||
         sheet->nparts[of] >= YONDER_CENSUS_FEW)
         return;
-    sheet->parts[of][sheet->nparts[of]++] = (yonder_census_entry_t){name, bytes, 0, NULL};
+    sheet->parts[of][sheet->nparts[of]++] = (yonder_census_entry_t){.name = name, .bytes = bytes};
 }
 
 size_t yonder_census_parts_line(const yonder_census_sheet_t *sheet, yonder_census_of_t of, char *out, size_t cap)
