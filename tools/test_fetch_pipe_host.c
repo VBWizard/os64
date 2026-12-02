@@ -18,9 +18,9 @@
 //     grows the ring; one that lags, with a length, grows it once, to the
 //     rest of the body, copying no more than the 64 KiB birth, and the
 //     lend for the read that finds the end needs no grow, even when the
-//     rest was a multiple of 4 KiB; with a length the body outruns,
-//     doubling takes over past it; with none, it doubles as it always
-//     has. The counts say which bodies had a length.
+//     rest was a multiple of 4 KiB; with a length the body outruns, it
+//     grows four times past it; with none, four times at each grow. The
+//     counts say which bodies had a length.
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
@@ -225,8 +225,9 @@ typedef struct {
 static void *fill_twice(void *arg)
 {
     filler_t *f = arg;
-    // 4 KiB then 4 more (the first grow, under the borrow), then 8 more,
-    // which needs a second grow while the first's buffer is retired.
+    // Beside the 4 KiB the ring was born full of: 12 KiB fill the first
+    // grow's 16 KiB (four times, made under the borrow), and the last 4 KiB
+    // need a second grow while the first's buffer is retired.
     bool ok = put(f->p, 0, 16384);
     __atomic_store_n(&f->done, ok ? 1 : -1, __ATOMIC_RELEASE);
     return NULL;
@@ -249,6 +250,9 @@ static void second_grow_waits(void)
     CHECK(__atomic_load_n(&f.done, __ATOMIC_ACQUIRE) == 0,
           "a second grow while the first's buffer is retired and borrowed: the writer waits");
     yonder_fetch_pipe_give_back(p, n);
+    // Nothing read for a while: the writer, its wait over, finds the ring
+    // full and grows it, rather than finding room the reader made.
+    usleep(100 * 1000);
     // Read on so the writer can finish.
     for (int i = 0; i < 2000 && __atomic_load_n(&f.done, __ATOMIC_ACQUIRE) == 0; i++) {
         const uint8_t *b = yonder_fetch_pipe_borrow(p, 4096, &n);
@@ -370,12 +374,12 @@ static void first_grow(void)
           "lags with a length a multiple of 4 KiB: still one grow, the read at the end needing none (%u grows, %llu "
           "copied)", c.grows, (unsigned long long)c.copied);
     c = lagging(100 * 1024, 300 * 1024);
-    CHECK(c.grows == 3 && c.copied == 65536 + 106496 + 212992,
-          "lags past a length the body outran: the jump to it, then doubling (%u grows, %llu copied)", c.grows,
+    CHECK(c.grows == 2 && c.copied == 65536 + 106496,
+          "lags past a length the body outran: the jump to it, then four times (%u grows, %llu copied)", c.grows,
           (unsigned long long)c.copied);
     c = lagging(-1, 300 * 1024);
-    CHECK(c.grows == 3 && c.copied == 65536 + 131072 + 262144 && !c.length,
-          "lags with no length: doubling as before (%u grows, %llu copied)", c.grows, (unsigned long long)c.copied);
+    CHECK(c.grows == 2 && c.copied == 65536 + 262144 && !c.length,
+          "lags with no length: four times at a grow (%u grows, %llu copied)", c.grows, (unsigned long long)c.copied);
 }
 
 int main(void)

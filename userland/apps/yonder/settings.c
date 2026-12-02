@@ -37,6 +37,7 @@
 #define CONF_RANGES "ranges"
 #define CONF_PLANES "planes"
 #define CONF_MSE "mse"
+#define CONF_WEB_AUDIO "web_audio"
 #define CONF_LEDGER "ledger"
 #define CONF_PROFILE "profile"
 #define CONF_DOWNLOADS "downloads"
@@ -202,6 +203,13 @@ bool yonder_settings_saved_mse(void)
 {
     char value[8];
     return os64_conf_get(CONF_NAME, CONF_MSE, value, sizeof(value)) == 0 && os64_streq_nocase(value, "on");
+}
+
+bool yonder_settings_saved_web_audio(void)
+{
+    char value[8];
+    return os64_conf_get(CONF_NAME, CONF_WEB_AUDIO, value, sizeof(value)) == 0 &&
+           os64_streq_nocase(value, "on");
 }
 
 bool yonder_settings_saved_scripts(void)

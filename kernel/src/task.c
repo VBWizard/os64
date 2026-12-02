@@ -1319,10 +1319,15 @@ int task_reap_eligible_zombies(size_t max_to_reap)
 /// minus the finale.)
 static void __attribute__((noinline)) task_exit_teardown(void)
 {
-	core_local_storage_t *cls = get_core_local_storage();
-
-	thread_t *thread = cls ? cls->currentThread : NULL;
-	task_t *task = cls ? cls->task : NULL;
+	// Who is dying, in ONE GS-relative load: the thread executing this,
+	// wherever it is resumed, and the task it belongs to (which never
+	// changes). It is reached after parks, and two loads (the CPU's storage,
+	// then its fields) split by a move would name whatever the old CPU runs
+	// now, and tear THAT task down.
+	thread_t *thread = current_thread();
+	if (thread == NO_THREAD)
+		thread = NULL;
+	task_t *task = thread ? (task_t *)thread->ownerTask : NULL;
 
 	// Any exit code was offered before this call (task_offer_exit_code); a
 	// road that offers none leaves the task's zero.  We just propagate

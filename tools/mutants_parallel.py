@@ -61,7 +61,25 @@ broken loop prints without end is ended when its log reaches the first, and
 one that allocates without end, or a harness reading back a log, is ended at
 the second; either reads as a failed case or as "no verdict", and the run
 goes on. The first line of a run says which ceilings it has.
-tools/test_mutants_parallel_caps.py runs a mutant of each kind.
+
+NOTHING A CALL STARTS OUTLIVES IT. Each baseline suite and each mutant's
+harness call runs in a process-ID namespace of its own (CONTAIN), as the
+child of a shell that is the namespace's first process; when the call ends
+the shell exits, and the kernel kills everything left in the namespace,
+whatever group or session it put itself in. So a harness kills nothing by
+name, which would reach every worker's processes and any other session's,
+and turn a timeout in one worker into a catch in another.
+
+STOPPING THE RUN STOPS ITS CALLS, with no handler of the runner's. A call
+stays in the runner's session and process group, so Ctrl-C, Ctrl-backslash
+and Ctrl-Z at the terminal reach it as they reach the runner; and each call's
+namespace is killed when the runner dies of anything (a parent-death
+signal), so a SIGTERM or SIGHUP to the runner alone ends its calls with
+it. A Ctrl-C says where the copies and logs are and exits 130; no stop
+writes a summary. A Ctrl-Z stops a call with
+the runner, but a baseline's deadline is the clock's: one stopped past it
+times out when it is resumed. tools/test_mutants_parallel_caps.py runs a
+mutant of each kind, and stops a run in the middle of one each way.
 
 Each mutant's harness call is timed, and summary.txt gives the seconds
 beside its verdict. A mutant that took more than SLOW_TIMES its harness's
@@ -76,7 +94,6 @@ import os
 import pathlib
 import re
 import shutil
-import signal
 import subprocess
 import time
 import sys
@@ -213,18 +230,51 @@ def memory_cap_works():
     return said.returncode == 0 and said.stdout.strip() == str(args.memory_gib << 30)
 
 
-def capped(command):
-    return (MEMORY_CAP if MEMORY_CAPPED else []) + FILE_CAP + command
+# Put after the ceilings, this runs a command as the child of a shell that
+# is the first process of a process-ID namespace of its own (and of the user
+# namespace that lets an unprivileged runner make one, mapping its own user
+# to itself, so what a call writes is owned as before). The shell runs the
+# command and exits with its code, and at that exit the kernel kills
+# whatever else is in the namespace. The command is not the first process
+# itself because the first process of a namespace ignores, from outside,
+# every signal it has no handler for, Ctrl-C and Ctrl-Z among them. unshare
+# kills the shell if it dies itself (--kill-child), and setpriv has unshare
+# killed when the runner's thread that started it ends (--pdeathsig, kept
+# across the execs before it and after), which the runner's death ends: a
+# kill of the runner, or of one call past its deadline, is the end of
+# everything that call started. The ceilings go outside it:
+# systemd-run cannot reach the user's manager from inside the namespace.
+CONTAIN = ['setpriv', '--pdeathsig', 'KILL',
+           'unshare', '--user', '--map-current-user', '--pid', '--fork', '--kill-child', '--mount-proc',
+           'sh', '-c', '"$@"; exit $?', 'sh']
 
 
-def bounded(cmd, cwd, env, log, seconds):
-    """Run cmd in its own process group; past `seconds`, kill all of it."""
-    p = subprocess.Popen(capped(['bash', '-c', cmd]), cwd=cwd, env=env, stdout=log, stderr=log,
-                         start_new_session=True)
+def contain_works():
+    """Whether CONTAIN runs a command here; the run stops if it does not."""
     try:
-        return p.wait(timeout=max(seconds, 0))
+        return subprocess.run(CONTAIN + ['true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def capped(command):
+    return (MEMORY_CAP if MEMORY_CAPPED else []) + FILE_CAP + CONTAIN + command
+
+
+def bounded(command, cwd, env, log, seconds=None):
+    """Run `command` (an argument list) under the ceilings and CONTAIN; past
+    `seconds` (None: no deadline), kill it, and its namespace with it. Its
+    exit code, or 'timeout'.
+
+    A harness that times out one of its cases kills the process it started
+    and leaves that process's children running; they end with the call, and
+    nothing outside its namespace is touched."""
+    p = subprocess.Popen(capped(command), cwd=cwd, env=env, stdout=log, stderr=log)
+    try:
+        return p.wait(timeout=None if seconds is None else max(seconds, 0))
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        p.kill()
         p.wait()
         return 'timeout'
 
@@ -265,7 +315,7 @@ def work(job):
             with (logs / 'baseline.log').open('a') as b:
                 b.write(f'$ {suite}\n')
                 b.flush()
-                code = bounded(suite, root, env, b, deadline - time.monotonic())
+                code = bounded(['bash', '-c', suite], root, env, b, deadline - time.monotonic())
                 if code != 0:
                     o.write(f'BASELINE FAILED ({code}): {suite} (see {logs / "baseline.log"}; '
                             f'the copy is kept)\n')
@@ -274,8 +324,7 @@ def work(job):
         for name in names:
             o.flush()
             began = time.monotonic()
-            subprocess.run(capped([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)]),
-                           cwd=root, env=env, stdout=o, stderr=subprocess.STDOUT)
+            bounded([sys.executable, f'tools/{harness}', '--only', name, '--logs', str(logs)], root, env, o)
             seconds[name] = time.monotonic() - began
     text = (root / 'out.txt').read_text()
     kept = out / 'logs' / root.name
@@ -291,6 +340,9 @@ if only is not None:
     unknown = only - {n for job in jobs for n in job[2]}
     if unknown:
         sys.exit(f'mutants_parallel: no harness named has {", ".join(sorted(unknown))}')
+if not contain_works():
+    sys.exit('mutants_parallel: cannot run a call in a namespace of its own here (setpriv --pdeathsig and '
+             'unshare --user --pid): without one, what a call leaves behind would outlive it')
 MEMORY_CAPPED = memory_cap_works()
 print(f'mutants_parallel: {sum(len(j[2]) for j in jobs)} mutants, {len(jobs)} workers, in {out}',
       flush=True)
@@ -298,7 +350,11 @@ print(f'mutants_parallel: no file past {args.file_mib} MiB; '
       + (f'no worker past {args.memory_gib} GiB of memory' if MEMORY_CAPPED else
          'NO MEMORY CEILING (systemd-run --user --scope does not work here)'), flush=True)
 verdicts, broken, took = {}, [], {}
-with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+# Not a `with`: leaving one waits for every worker, and a worker whose call a
+# Ctrl-C ended would start its next one. os._exit ends the workers instead,
+# and with them (CONTAIN's parent-death signal) any call one had started.
+pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs))
+try:
     for harness, k, names, text, seconds in pool.map(work, jobs):
         for name, t in seconds.items():
             took[harness, name] = t
@@ -313,6 +369,11 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
                 verdicts[harness, name] = verdict
         for name in names:
             verdicts.setdefault((harness, name), 'no verdict')
+except KeyboardInterrupt:
+    print(f'\nmutants_parallel: STOPPED by Ctrl-C, with no summary; the copies of the workers it stopped and '
+          f'every log are in {out}', flush=True)
+    os._exit(130)
+pool.shutdown()
 
 def line(key):
     h, n = key
