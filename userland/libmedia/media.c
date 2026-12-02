@@ -9,6 +9,9 @@
 //                                 \--packets--> picture decoder --frames-->
 //                                   a picture handle --> the caller
 //
+// Buffered decode takes the first audio track through planar Float32
+// conversion and, when needed, a rate converter before delivering blocks.
+//
 // One demuxer serves both decoders, because an MP4 interleaves them: each
 // packet read goes onto the list of its stream's kind, and each decoder
 // takes its input from its own list (THE PACKET LISTS), so a caller taking
@@ -1656,13 +1659,24 @@ static int probe_error(int averror)
     return OS64_MEDIA_NOT_MEDIA;
 }
 
-// The sound stream: the best this build can decode, or, when it decodes
+// Buffered decode selects the first audio track. A player selects the best
+// stream this build can decode, or, when it decodes
 // none, the best there is (so the info can name it, and the zero is found
 // from the same streams whatever was wanted). -1 when the file has none;
 // *decoder NULL when it cannot be decoded.
-static int sound_stream(AVFormatContext *f, const AVCodec **decoder)
+static int sound_stream(AVFormatContext *f, const AVCodec **decoder, bool first_track)
 {
     *decoder = NULL;
+    if (first_track) {
+        for (unsigned i = 0; i < f->nb_streams; ++i) {
+            const AVCodecParameters *parameters = f->streams[i]->codecpar;
+            if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
+                *decoder = avcodec_find_decoder(parameters->codec_id);
+                return (int)i;
+            }
+        }
+        return -1;
+    }
     int s = av_find_best_stream(f, AVMEDIA_TYPE_AUDIO, -1, -1, decoder, 0);
     if (s == AVERROR_DECODER_NOT_FOUND) {
         *decoder = NULL;
@@ -1698,7 +1712,7 @@ static int picture_stream(AVFormatContext *f, const AVCodec **decoder)
 
 // A decoder for stream `s`, opened (under s_lock, § THREADS). 0, or a
 // result.
-static int open_decoder(os64_media_t *m, int s, const AVCodec *decoder, AVCodecContext **out)
+static int open_decoder(os64_media_t *m, int s, const AVCodec *decoder, AVCodecContext **out, bool buffered)
 {
     AVStream *stream = m->format->streams[s];
     AVCodecContext *c = avcodec_alloc_context3(decoder);
@@ -1713,6 +1727,10 @@ static int open_decoder(os64_media_t *m, int s, const AVCodec *decoder, AVCodecC
     // seek near the start would drop too little.
     c->pkt_timebase = stream->time_base;
     c->thread_count = 1;
+    // FFmpeg checks the channel × frame product before allocating decoded
+    // samples. At eight bytes per sample this permits 8 MiB of sample data
+    // for one buffered decode frame, in addition to codec-specific scratch.
+    if (buffered) c->max_samples = 1 << 20;
     int r = avcodec_open2(c, decoder, NULL);
     if (r < 0) {
         avcodec_free_context(&c);
@@ -1738,7 +1756,7 @@ static int open_decoder(os64_media_t *m, int s, const AVCodec *decoder, AVCodecC
 // tenth of a second, which reads what an undiscarded probe did and decodes
 // none of the picture (an MP4's sound is described by its header and its
 // decoder's open).
-static int streams_and_decoders_locked(os64_media_t *m, os64_media_info_t *info)
+static int streams_and_decoders_locked(os64_media_t *m, os64_media_info_t *info, bool buffered)
 {
     bool want_sound = m->want & OS64_MEDIA_WANT_SOUND, want_picture = m->want & OS64_MEDIA_WANT_PICTURE;
     bool picture_discarded = false;
@@ -1754,7 +1772,7 @@ static int streams_and_decoders_locked(os64_media_t *m, os64_media_info_t *info)
     if (r < 0) return probe_error(r);
 
     const AVCodec *sound_decoder = NULL, *picture_decoder = NULL;
-    int sound = sound_stream(m->format, &sound_decoder);
+    int sound = sound_stream(m->format, &sound_decoder, buffered);
     int picture = picture_stream(m->format, &picture_decoder);
     find_zero(m, sound, picture);
     m->found[0] = sound;
@@ -1771,7 +1789,7 @@ static int streams_and_decoders_locked(os64_media_t *m, os64_media_info_t *info)
         os64_strcopy(info->codec, sizeof(info->codec), sound_decoder ? sound_decoder->name : d ? d->name : "");
         info->sound = OS64_MEDIA_UNPLAYABLE;
         if (sound_decoder != NULL) {
-            sound_refusal = open_decoder(m, sound, sound_decoder, &m->codec);
+            sound_refusal = open_decoder(m, sound, sound_decoder, &m->codec, buffered);
             int channels = m->codec ? m->codec->ch_layout.nb_channels : 0;
             if (sound_refusal == 0 && (m->codec->sample_rate <= 0 || channels < 1 || channels > MEDIA_PCM_MAX_CHANNELS)) {
                 avcodec_free_context(&m->codec);
@@ -1806,7 +1824,7 @@ static int streams_and_decoders_locked(os64_media_t *m, os64_media_info_t *info)
         if (picture_decoder == NULL || pixels == AV_PIX_FMT_NONE || !sws_test_format(pixels, 0))
             picture_refusal = OS64_MEDIA_UNSUPPORTED;
         else
-            picture_refusal = open_decoder(m, picture, picture_decoder, &m->pcodec);
+            picture_refusal = open_decoder(m, picture, picture_decoder, &m->pcodec, false);
         if (m->pcodec != NULL) {
             info->picture = OS64_MEDIA_PLAYABLE;
             m->pstream = picture;
@@ -1848,7 +1866,7 @@ static int streams_and_decoders_locked(os64_media_t *m, os64_media_info_t *info)
     return want_picture ? OS64_MEDIA_NO_PICTURE : OS64_MEDIA_NO_SOUND;
 }
 
-int os64_media_open_for(const os64_media_source_t *src, uint32_t want, os64_media_t **out, os64_media_info_t *info)
+static int open_source(const os64_media_source_t *src, uint32_t want, os64_media_t **out, os64_media_info_t *info, bool buffered)
 {
     if (src == NULL || src->read == NULL || out == NULL || want == 0 ||
         (want & ~(OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE)) != 0)
@@ -1894,9 +1912,9 @@ int os64_media_open_for(const os64_media_source_t *src, uint32_t want, os64_medi
         result = probe_error(r);   // and avformat_open_input freed the context
         goto fail;
     }
-    result = streams_and_decoders_locked(m, info);
+    result = streams_and_decoders_locked(m, info, buffered);
     if (result < 0) goto fail;
-    if (m->codec != NULL && (result = resampler_start(m)) < 0) goto fail;
+    if (!buffered && m->codec != NULL && (result = resampler_start(m)) < 0) goto fail;
     m->silence = m->sound_lead;
 
     // A reader of several kinds names them all ("mov,mp4,m4a,..."): its
@@ -1931,9 +1949,157 @@ fail:
     return result;
 }
 
+int os64_media_open_for(const os64_media_source_t *src, uint32_t want, os64_media_t **out, os64_media_info_t *info)
+{
+    return open_source(src, want, out, info, false);
+}
+
 int os64_media_open(const os64_media_source_t *src, os64_media_t **out, os64_media_info_t *info)
 {
     return os64_media_open_for(src, OS64_MEDIA_WANT_SOUND, out, info);
+}
+
+// The buffered decoder emits at most one block at a time. Actual decoded
+// length sets the charge, including output held in the rate converter.
+enum { PLANAR_BLOCK = 512, PLANAR_CHANNELS = 32 };
+typedef struct {
+    os64_media_planar_sink_t sink;
+    void *opaque;
+    size_t remaining;
+    uint32_t channels, input_rate, output_rate;
+    bool emitted;
+    AVChannelLayout layout;
+    os64_resampler_t *filter;
+    float *input[PLANAR_CHANNELS], *output[PLANAR_CHANNELS];
+    float samples[];
+} BufferDecode;
+
+static int deliver_block(BufferDecode *b, const float *const *planes, uint32_t frames)
+{
+    if (!frames) return 0;
+    size_t bytes = (size_t)frames * b->channels * sizeof(float);
+    if (bytes > b->remaining || !b->sink(b->opaque, planes, b->channels, frames))
+        return OS64_MEDIA_NO_MEMORY;
+    b->remaining -= bytes;
+    b->emitted = true;
+    return 0;
+}
+
+static int convert_block(BufferDecode *b, bool silence, uint32_t frames)
+{
+    const float *planes[PLANAR_CHANNELS];
+    uint32_t first = 0;
+    while (first < frames) {
+        for (uint32_t c = 0; c < b->channels; ++c)
+            planes[c] = silence ? NULL : b->input[c] + first;
+        if (!b->filter) return deliver_block(b, planes, frames);
+        uint32_t consumed = frames - first, made = PLANAR_BLOCK;
+        if (os64_resampler_run_planar(b->filter, silence ? NULL : planes, &consumed, b->output, &made) ||
+            (!consumed && !made)) return OS64_MEDIA_DECODE;
+        for (uint32_t c = 0; c < b->channels; ++c) planes[c] = b->output[c];
+        int result = deliver_block(b, planes, made);
+        if (result < 0) return result;
+        first += consumed;
+    }
+    return 0;
+}
+
+static int finish_rate(BufferDecode *b)
+{
+    if (!b->filter) return 0;
+    int result = convert_block(b, true, os64_resampler_latency(b->filter));
+    os64_resampler_destroy(b->filter);
+    b->filter = NULL;
+    return result;
+}
+
+static int convert_frame(BufferDecode *b, const AVFrame *frame)
+{
+    if (frame->ch_layout.nb_channels != (int)b->channels || frame->nb_samples < 0 ||
+        frame->sample_rate <= 0) return OS64_MEDIA_UNSUPPORTED;
+    if (!b->layout.nb_channels) {
+        if (av_channel_layout_copy(&b->layout, &frame->ch_layout) < 0) return OS64_MEDIA_NO_MEMORY;
+    } else if (av_channel_layout_compare(&b->layout, &frame->ch_layout)) {
+        return OS64_MEDIA_UNSUPPORTED;
+    }
+    uint32_t rate = (uint32_t)frame->sample_rate;
+    if (rate != b->input_rate) {
+        int result = finish_rate(b);
+        if (result < 0) return result;
+        b->input_rate = rate;
+        if (rate != b->output_rate) {
+            b->filter = os64_resampler_create_planar(b->channels, rate, b->output_rate);
+            if (!b->filter) return OS64_MEDIA_NO_MEMORY;
+        }
+    }
+    media_pcm_in_t in = {.planes = (const uint8_t *const *)frame->extended_data,
+                         .channels = b->channels, .frames = (uint32_t)frame->nb_samples};
+    if (!sample_of(frame->format, &in.format, &in.planar)) return OS64_MEDIA_UNSUPPORTED;
+    for (uint32_t first = 0; first < in.frames;) {
+        uint32_t n = in.frames - first;
+        if (n > PLANAR_BLOCK) n = PLANAR_BLOCK;
+        for (uint32_t c = 0; c < b->channels; ++c) media_pcm_read_channel(&in, c, first, n, b->input[c]);
+        int result = convert_block(b, false, n);
+        if (result < 0) return result;
+        first += n;
+    }
+    return 0;
+}
+
+static int buffered_frames(os64_media_t *m, BufferDecode *b)
+{
+    for (;;) {
+        int r = avcodec_receive_frame(m->codec, m->frame);
+        if (!r) {
+            r = convert_frame(b, m->frame);
+            av_frame_unref(m->frame);
+        } else if (r == AVERROR_EOF || (r == AVERROR(EAGAIN) && input_ended(m, KIND_SOUND))) {
+            r = finish_rate(b);
+            if (r < 0) return r;
+            return b->emitted ? 0 : OS64_MEDIA_DECODE;
+        } else if (r == AVERROR(EAGAIN)) {
+            r = feed(m, KIND_SOUND);
+            if (r == NEED_INPUT) r = read_packet(m);
+        } else {
+            return OS64_MEDIA_DECODE;
+        }
+        if (r < 0) return r;
+    }
+}
+
+int os64_media_decode_buffer(const os64_media_source_t *src, uint32_t rate, size_t max_sample_bytes,
+                             os64_media_planar_sink_t sink, void *opaque)
+{
+    if (!sink || rate < 8000 || rate > 96000) return OS64_MEDIA_BAD_ARGS;
+    os64_media_t *m;
+    os64_media_info_t info;
+    int result = open_source(src, OS64_MEDIA_WANT_SOUND, &m, &info, true);
+    if (result < 0) return result;
+    BufferDecode *b = NULL;
+    if (!info.channels || info.channels > PLANAR_CHANNELS)
+        result = OS64_MEDIA_UNSUPPORTED;
+    else {
+        size_t scratch = (size_t)2 * info.channels * PLANAR_BLOCK * sizeof(float);
+        b = os64_calloc(1, sizeof(*b) + scratch);
+        if (!b) result = OS64_MEDIA_NO_MEMORY;
+        else {
+            b->sink = sink;
+            b->opaque = opaque;
+            b->remaining = max_sample_bytes;
+            b->output_rate = rate;
+            b->channels = info.channels;
+            for (uint32_t c = 0; c < b->channels; ++c) {
+                b->input[c] = b->samples + c * PLANAR_BLOCK;
+                b->output[c] = b->samples + (b->channels + c) * PLANAR_BLOCK;
+            }
+            result = buffered_frames(m, b);
+            os64_resampler_destroy(b->filter);
+            av_channel_layout_uninit(&b->layout);
+            os64_free(b);
+        }
+    }
+    os64_media_close(m);
+    return result;
 }
 
 static uint64_t gcd(uint64_t a, uint64_t b)
