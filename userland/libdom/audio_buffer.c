@@ -1,32 +1,34 @@
 #include "internal.h"
+#include "audio_buffer.h"
 #include <math.h>
 
-#define AUDIO_MAX_CHANNELS 32u
 #define AUDIO_REALM_BYTES ((size_t)128 << 20)
 
 typedef struct {
     os64_dom_t *owner;
-    size_t bytes;
+    size_t bytes, refs;
     float samples[];
 } AudioPlane;
+
+/* A channel holds either a native plane or a JS view whose backing store
+ * owns the plane. Script can independently transfer the latter. */
+typedef struct {
+    AudioPlane *plane;
+    JSValue view;
+} AudioChannel;
 
 typedef struct {
     uint32_t length, channels;
     float rate;
-    JSValue views[];
+    AudioChannel data[];
 } AudioBuffer;
 
 static JSClassID buffer_class;
 enum { LENGTH, DURATION, RATE, CHANNELS, GET_CHANNEL, COPY_FROM, COPY_TO };
 
-/* A page can retain or transfer the ArrayBuffer independently of the Web
- * Audio wrapper. Its finalizer follows the backing store through a transfer.
- * QuickJS also invokes it with a null pointer on a detached buffer. */
-static void release_plane(JSRuntime *rt, void *opaque, void *data)
+static void drop_plane(AudioPlane *plane)
 {
-    (void)rt;
-    if (!data) return;
-    AudioPlane *plane = opaque;
+    if (!plane || --plane->refs) return;
     os64_dom_t *dom = plane->owner;
     dom->audio_sample_bytes -= plane->bytes;
     const os64_dom_web_audio_provider_t *provider = &dom->web_audio;
@@ -34,37 +36,141 @@ static void release_plane(JSRuntime *rt, void *opaque, void *data)
     d_free(dom, plane);
 }
 
-static JSValue new_view(os64_dom_t *dom, JSContext *ctx, uint32_t length)
+// QuickJS carries this hook through a transfer and can call it again with
+// null data when finalizing the detached buffer.
+static void release_backing(JSRuntime *rt, void *opaque, void *data)
 {
-    size_t bytes = (size_t)length * sizeof(float);
+    (void)rt;
+    if (data) drop_plane(opaque);
+}
+
+static AudioPlane *new_plane(os64_dom_t *dom, size_t bytes)
+{
     const os64_dom_web_audio_provider_t *provider = &dom->web_audio;
-    if (!provider->reserve_samples(provider->opaque, bytes))
-        return JS_ThrowRangeError(ctx, "AudioBuffer sample budget exceeded");
+    if (bytes > AUDIO_REALM_BYTES - dom->audio_sample_bytes ||
+        !provider->reserve_samples(provider->opaque, bytes)) return NULL;
     AudioPlane *plane = d_alloc_kind(dom, sizeof(*plane) + bytes, OS64_DOM_MEM_AUDIO_SAMPLES);
     if (!plane) {
         provider->release_samples(provider->opaque, bytes);
-        return JS_ThrowRangeError(ctx, "AudioBuffer sample storage unavailable");
+        return NULL;
     }
     plane->owner = dom;
     plane->bytes = bytes;
+    plane->refs = 1;
     dom->audio_sample_bytes += bytes;
-    JSValue backing = JS_NewArrayBuffer(ctx, (uint8_t *)plane->samples, bytes, release_plane, plane, false);
+    return plane;
+}
+
+// Return an owned writable reference. The caller commits the replacement
+// after its remaining fallible work succeeds.
+static AudioPlane *writable_plane(JSContext *ctx, AudioPlane *plane)
+{
+    if (plane->refs == 1) {
+        ++plane->refs;
+        return plane;
+    }
+    AudioPlane *copy = new_plane(plane->owner, plane->bytes);
+    if (!copy) {
+        d_error(ctx, "UnknownError", "AudioBuffer channel copy unavailable");
+        return NULL;
+    }
+    os64_memcpy(copy->samples, plane->samples, plane->bytes);
+    return copy;
+}
+
+static JSValue channel_view(JSContext *ctx, AudioChannel *channel)
+{
+    if (!channel->plane) return JS_DupValue(ctx, channel->view);
+    AudioPlane *plane = writable_plane(ctx, channel->plane);
+    if (!plane) return JS_EXCEPTION;
+    JSValue backing = JS_NewArrayBuffer(ctx, (uint8_t *)plane->samples, plane->bytes, release_backing, plane, false);
     if (JS_IsException(backing)) {
-        release_plane(NULL, plane, plane->samples);
+        drop_plane(plane);
         return JS_EXCEPTION;
     }
-    JSValueConst args[] = {backing, JS_NewInt32(ctx, 0), JS_NewUint32(ctx, length)};
+    JSValueConst args[] = {backing, JS_NewInt32(ctx, 0), JS_NewUint32(ctx, plane->bytes / sizeof(float))};
     JSValue view = JS_NewTypedArray(ctx, 3, args, JS_TYPED_ARRAY_FLOAT32);
     JS_FreeValue(ctx, backing);
-    return view;
+    if (JS_IsException(view)) return JS_EXCEPTION;
+    channel->view = view;
+    drop_plane(channel->plane);
+    channel->plane = NULL;
+    return JS_DupValue(ctx, view);
+}
+
+static AudioPlane *plane_from_samples(const float *data)
+{
+    return (AudioPlane *)((const uint8_t *)data - offsetof(AudioPlane, samples));
+}
+
+void d_audio_samples_release(DAudioSamples *samples)
+{
+    for (uint32_t i = 0; i < samples->channels; ++i)
+        drop_plane(plane_from_samples(samples->planes[i]));
+    *samples = (DAudioSamples){0};
+}
+
+int d_audio_buffer_acquire(JSContext *ctx, JSValueConst value, DAudioSamples *out)
+{
+    AudioBuffer *buffer = JS_GetOpaque2(ctx, value, os64_js_class_id(&buffer_class));
+    if (!buffer) return -1;
+
+    // Validate the entire buffer before detaching any view. The view is a
+    // fixed native Float32Array; its engine slot lookup fails if detached.
+    JSValue backing[D_AUDIO_CHANNELS];
+    AudioPlane *planes[D_AUDIO_CHANNELS];
+    uint32_t i = 0;
+    for (; i < buffer->channels; ++i) {
+        AudioChannel *ch = &buffer->data[i];
+        backing[i] = JS_UNDEFINED;
+        planes[i] = ch->plane;
+        if (ch->plane) continue;
+        backing[i] = JS_GetTypedArrayBuffer(ctx, ch->view, NULL, NULL, NULL);
+        if (JS_IsException(backing[i])) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            break;
+        }
+        size_t bytes;
+        uint8_t *data = JS_GetArrayBuffer(ctx, &bytes, backing[i]);
+        if (!data) {
+            for (uint32_t j = 0; j <= i; ++j) JS_FreeValue(ctx, backing[j]);
+            if (!JS_HasException(ctx)) JS_ThrowInternalError(ctx, "Missing AudioBuffer channel samples");
+            return -1;
+        }
+        planes[i] = plane_from_samples((const float *)data);
+    }
+    if (i < buffer->channels) {
+        while (i) JS_FreeValue(ctx, backing[--i]);
+        return 0;
+    }
+    for (i = 0; i < buffer->channels; ++i) {
+        AudioChannel *ch = &buffer->data[i];
+        AudioPlane *plane = planes[i];
+        if (!ch->plane) {
+            ++plane->refs;
+            ch->plane = plane;
+            JS_DetachArrayBuffer(ctx, backing[i]);
+            JS_FreeValue(ctx, backing[i]);
+            JS_FreeValue(ctx, ch->view);
+            ch->view = JS_UNDEFINED;
+        }
+        ++plane->refs;
+        out->planes[i] = plane->samples;
+    }
+    out->length = buffer->length;
+    out->rate = buffer->rate;
+    out->channels = buffer->channels;
+    return 0;
 }
 
 static void finalize(JSRuntime *rt, JSValue value)
 {
     AudioBuffer *buffer = JS_GetOpaque(value, os64_js_class_id(&buffer_class));
     if (!buffer) return;
-    for (uint32_t i = 0; i < buffer->channels; i++)
-        JS_FreeValueRT(rt, buffer->views[i]);
+    for (uint32_t i = 0; i < buffer->channels; i++) {
+        drop_plane(buffer->data[i].plane);
+        JS_FreeValueRT(rt, buffer->data[i].view);
+    }
     js_free_rt(rt, buffer);
 }
 
@@ -73,7 +179,7 @@ static void mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *visit)
     AudioBuffer *buffer = JS_GetOpaque(value, os64_js_class_id(&buffer_class));
     if (buffer)
         for (uint32_t i = 0; i < buffer->channels; i++)
-            JS_MarkValue(rt, buffer->views[i], visit);
+            JS_MarkValue(rt, buffer->data[i].view, visit);
 }
 
 static int uint_option(JSContext *ctx, JSValueConst options, const char *name, bool required, uint32_t *out)
@@ -106,7 +212,7 @@ static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueC
     if (rc < 0) return JS_EXCEPTION;
     float rate = (float)number;
     if (!isfinite(rate)) return JS_ThrowTypeError(ctx, "AudioBuffer needs a finite sampleRate");
-    if (!length || !channels || channels > AUDIO_MAX_CHANNELS || rate < 8000 || rate > 96000)
+    if (!length || !channels || channels > D_AUDIO_CHANNELS || rate < 8000 || rate > 96000)
         return d_error(ctx, "NotSupportedError", "Unsupported AudioBuffer dimensions or rate");
     JSValue prototype = JS_GetPropertyStr(ctx, target, "prototype");
     if (JS_IsException(prototype)) return JS_EXCEPTION;
@@ -118,7 +224,7 @@ static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueC
         JS_FreeValue(ctx, object);
         return JS_ThrowRangeError(ctx, "AudioBuffer realm sample budget exceeded");
     }
-    AudioBuffer *buffer = js_mallocz(ctx, sizeof(*buffer) + channels * sizeof(JSValue));
+    AudioBuffer *buffer = js_mallocz(ctx, sizeof(*buffer) + channels * sizeof(AudioChannel));
     if (!buffer) {
         JS_FreeValue(ctx, object);
         return JS_EXCEPTION;
@@ -127,12 +233,12 @@ static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueC
     buffer->rate = rate;
     JS_SetOpaque(object, buffer);
     for (uint32_t i = 0; i < channels; i++) {
-        JSValue view = new_view(dom, ctx, length);
-        if (JS_IsException(view)) {
+        AudioPlane *plane = new_plane(dom, (size_t)length * sizeof(float));
+        if (!plane) {
             JS_FreeValue(ctx, object);
-            return JS_EXCEPTION;
+            return JS_ThrowRangeError(ctx, "AudioBuffer sample storage unavailable");
         }
-        buffer->views[buffer->channels++] = view;
+        buffer->data[buffer->channels++] = (AudioChannel){plane, JS_UNDEFINED};
     }
     return object;
 }
@@ -182,13 +288,23 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
     if (JS_ToUint32(ctx, &channel, argv[copy ? 1 : 0]) < 0 ||
         (copy && argc > 2 && JS_ToUint32(ctx, &offset, argv[2]) < 0)) return JS_EXCEPTION;
     if (channel >= buffer->channels) return d_error(ctx, "IndexSizeError", "AudioBuffer channel out of range");
-    JSValueConst view = buffer->views[channel];
-    if (!copy) return JS_DupValue(ctx, view);
+    AudioChannel *ch = &buffer->data[channel];
+    if (!copy) return channel_view(ctx, ch);
     uint8_t *external, *samples;
     size_t external_bytes, sample_bytes;
-    if (span(ctx, argv[0], &external, &external_bytes) < 0 ||
-        span(ctx, view, &samples, &sample_bytes) < 0) return JS_EXCEPTION;
+    if (span(ctx, argv[0], &external, &external_bytes) < 0) return JS_EXCEPTION;
     size_t start = (size_t)offset * sizeof(float);
+    if (ch->plane) {
+        sample_bytes = ch->plane->bytes;
+        if (start >= sample_bytes || !external_bytes) return JS_UNDEFINED;
+        if (magic == COPY_TO && ch->plane->refs > 1) {
+            AudioPlane *copy = writable_plane(ctx, ch->plane);
+            if (!copy) return JS_EXCEPTION;
+            drop_plane(ch->plane);
+            ch->plane = copy;
+        }
+        samples = (uint8_t *)ch->plane->samples;
+    } else if (span(ctx, ch->view, &samples, &sample_bytes) < 0) return JS_EXCEPTION;
     if (start < sample_bytes && external_bytes) {
         size_t count = sample_bytes - start;
         if (count > external_bytes) count = external_bytes;
