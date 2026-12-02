@@ -533,6 +533,75 @@ static uint32_t test_proc_callers(void)
     return 0;
 }
 
+// ── a row across a page (os64/heap.h, OS64_HEAP_REPORT_ROWS) ────────────────
+//
+// The rows' array is demand paged and the kernel copies made rows without
+// faulting a page in, so a row made with a field on a page nothing has
+// written yet would make the whole table unreadable. The row to make is the
+// one whose last field, bytes_given, is all that lies on the next page:
+// taking a region writes the fields before it, and only giving it back
+// writes that one, so each region here is held until the file is read.
+
+#define STRADDLE_HELD 520
+
+static uint32_t test_proc_row_straddle(void)
+{
+    static void *held[STRADDLE_HELD];
+    os64_heap_report_t report;
+    if (os64_heap_report_copy_sized(&report, sizeof(report)) != sizeof(report) ||
+        !(report.extensions & OS64_HEAP_REPORT_ROWS))
+        return FAIL_CALLERS;
+    uint64_t used = os64_heap_rows_copy(NULL, 0, NULL), target = report.rows_cap;
+    for (uint64_t k = used; k < report.rows_cap && target == report.rows_cap; k++)
+        if ((report.rows_at + k * sizeof(os64_heap_caller_t) + offsetof(os64_heap_caller_t, bytes_given)) % 4096 == 0)
+            target = k;
+    if (target == report.rows_cap) {
+        os64_printf("malloctest: no row left to make across a page (rows %lu of %lu at 0x%lx)\n",
+                    (unsigned long)used, (unsigned long)report.rows_cap, (unsigned long)report.rows_at);
+        return 0;
+    }
+    uint32_t n = 0, r = 0;
+    while (os64_heap_rows_copy(NULL, 0, NULL) <= target && n < STRADDLE_HELD) {
+        held[n] = os64_malloc_from(130 * 1024, (const void *)(uintptr_t)(0x5000000 + n * 16));
+        if (held[n++] == NULL) {
+            r = FAIL_NULL;
+            break;
+        }
+    }
+    uint64_t last = 0x5000000 + (uint64_t)(n - 1) * 16;
+    if (r == 0) {
+        char path[64], want[48];
+        os64_snprintf(path, sizeof(path), "/proc/%lu/heap", os64_taskid());
+        os64_snprintf(want, sizeof(want), "caller\t0x%lx taken 1 given 0", (unsigned long)last);
+        int32_t h = (int32_t)os64_open(path, "r");
+        static char text[65536];
+        size_t at = 0;
+        if (h >= 0) {
+            for (int64_t got; (got = os64_read(h, text + at, sizeof(text) - 1 - at)) > 0;)
+                at += (size_t)got;
+            os64_close(h);
+        }
+        text[at] = '\0';
+        bool unreadable = false, found = false;
+        for (const char *p = text; *p != '\0'; p++)
+            if (p == text || p[-1] == '\n') {
+                unreadable = unreadable || os64_memcmp(p, "callers\tunreadable", 18) == 0;
+                found = found || os64_memcmp(p, want, os64_strlen(want)) == 0;
+            }
+        if (os64_heap_rows_copy(NULL, 0, NULL) != target + 1 || unreadable || !found) {
+            os64_printf("malloctest: a row made across a page (row %lu, %lu rows): %s; the file:\n%s",
+                        (unsigned long)target, (unsigned long)os64_heap_rows_copy(NULL, 0, NULL),
+                        unreadable ? "the table was unreadable" : "its row was not printed", text);
+            r = FAIL_CALLERS;
+        }
+    }
+    for (uint32_t i = 0; i < n; i++)
+        os64_free(held[i]);
+    if (r == 0)
+        os64_printf("malloctest: a row made across a page of the rows reads (row %lu)\n", (unsigned long)target);
+    return r;
+}
+
 // ── a forged report (os64/heap.h): what the kernel takes of a program's word ─
 //
 // Each case publishes a report of its own making in place of libos64's
@@ -1078,6 +1147,7 @@ int main(int argc, char **argv)
 
     if ((r = test_proc_heap()) != 0)            return (int)r;
     if ((r = test_proc_callers()) != 0)         return (int)r;
+    if ((r = test_proc_row_straddle()) != 0)    return (int)r;
     // LAST: from here on /proc/<pid>/heap describes forgeries.
     if ((r = test_proc_forged()) != 0)          return (int)r;
 

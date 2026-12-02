@@ -580,10 +580,15 @@ static uint64_t row_find(uint64_t caller, uint64_t *slot)
 }
 
 // A row for `caller`, made in `slot` of the index; the rows are not full.
+// Every byte of it is written before the count admits it: a row can
+// straddle a page of the array, a page untouched is not there yet (the
+// array is demand paged), and the kernel copies made rows and never faults
+// a page in, so one field left unwritten on a fresh page would make the
+// whole table unreadable.
 static uint64_t row_make(uint64_t caller, uint64_t slot)
 {
 	uint64_t row = gReport.rows_used;
-	gRows[row].caller = caller;
+	gRows[row] = (os64_heap_caller_t){.caller = caller};
 	gRowIndex[slot] = (uint16_t)(row + 1);
 	gReport.rows_used = row + 1;
 	return row;
@@ -846,7 +851,7 @@ void os64_heap_init(void)
 	uint64_t slot = 0;
 	(void)row_find(OS64_HEAP_CALLER_POOLS, &slot);
 	(void)row_make(OS64_HEAP_CALLER_POOLS, slot);
-	gRows[OS64_HEAP_ROW_OTHERS].caller = OS64_HEAP_CALLER_OTHERS;
+	gRows[OS64_HEAP_ROW_OTHERS] = (os64_heap_caller_t){.caller = OS64_HEAP_CALLER_OTHERS};   // whole, as row_make
 	gReport.rows_used = 2;
 	_Static_assert(OS64_HEAP_ROW_POOLS == 0 && OS64_HEAP_ROW_OTHERS == 1, "the pools' row is made first, OTHERS second");
 
