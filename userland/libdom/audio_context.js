@@ -103,6 +103,7 @@
         get buffer() { return nodes.get(this).buffer; }
         set buffer(v) {
             const s = nodes.get(this);
+            if (v === undefined) v = null;
             if (v !== null && !(v instanceof AudioBuffer)) throw new TypeError("Expected AudioBuffer");
             if (v !== null && s.assigned) throw invalid("Buffer already assigned");
             if (v !== null) s.assigned = true;
@@ -152,6 +153,27 @@
         get state() { return contexts.get(this).state; }
         get destination() { return contexts.get(this).destination; }
         createBuffer(channels, length, sampleRate) { return new AudioBuffer({numberOfChannels:channels,length,sampleRate}); }
+        decodeAudioData(data, success = null, failure = null) {
+            return new Promise((resolve, reject) => {
+                if (!contexts.has(this) || (success !== null && typeof success !== "function") ||
+                    (failure !== null && typeof failure !== "function"))
+                    throw new TypeError("Invalid decodeAudioData receiver or callback");
+                function finish(buffer, error) {
+                    if (error) {
+                        reject(error);
+                        if (failure) failure(error);
+                    } else {
+                        resolve(buffer);
+                        if (success) success(buffer);
+                    }
+                }
+                try { host.decode(data, finish, contexts.get(this).id); }
+                catch (error) {
+                    reject(error);
+                    if (failure && error.name !== "TypeError") timer(() => failure(error), 0);
+                }
+            });
+        }
         createBufferSource() { return new AudioBufferSourceNode(this); }
         async resume() {
             const c = contexts.get(this);

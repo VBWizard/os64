@@ -23,6 +23,9 @@
 #include "dom/media.h"
 #include "dom/web_audio.h"
 
+extern const os64_dom_audio_decode_t yonder_audio_decode_ops;
+void yonder_audio_decode_init(int64_t window, uint32_t bit);
+void yonder_audio_decode_shutdown(void);
 extern const os64_dom_audio_live_t yonder_audio_live_ops;
 void yonder_audio_source_duration(void *source, double input_frames);
 struct os64_media_output *yonder_media_shared_output(void);

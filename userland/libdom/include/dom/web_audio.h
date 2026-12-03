@@ -33,4 +33,16 @@ typedef struct {
 // Configure the reserved source before start publishes it to the renderer.
 typedef void (*os64_dom_audio_source_duration_fn)(void *source, double input_frames);
 
+// Window-thread decode operations. submit copies the encoded bytes before
+// returning. poll returns 0 while pending, 1 for a complete planar result,
+// and -1 on failure. release fences ownership on completion or cancellation.
+typedef struct {
+    // Assign a program-unique id on first use of a zero owner. The job may
+    // outlive its Window while cancellation unwinds on a worker.
+    void *(*submit)(uint64_t *owner, const uint8_t *bytes, size_t length, uint32_t rate);
+    int (*poll)(void *job, uint32_t *channels, uint32_t *frames);
+    void (*copy)(void *job, float *const *planes);
+    void (*release)(void *job);
+} os64_dom_audio_decode_t;
+
 #endif

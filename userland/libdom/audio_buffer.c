@@ -195,6 +195,49 @@ static int uint_option(JSContext *ctx, JSValueConst options, const char *name, b
     return rc;
 }
 
+static JSValue allocate_channels(os64_dom_t *dom, JSContext *ctx, JSValue object,
+                                 uint32_t channels, uint32_t length, float rate)
+{
+    if (JS_IsException(object)) return object;
+    if ((uint64_t)channels * length * sizeof(float) > AUDIO_REALM_BYTES - dom->audio_sample_bytes) {
+        JS_FreeValue(ctx, object);
+        return JS_ThrowRangeError(ctx, "AudioBuffer realm sample budget exceeded");
+    }
+    AudioBuffer *buffer = js_mallocz(ctx, sizeof(*buffer) + channels * sizeof(AudioChannel));
+    if (!buffer) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
+    buffer->length = length;
+    buffer->rate = rate;
+    JS_SetOpaque(object, buffer);
+    for (uint32_t i = 0; i < channels; i++) {
+        AudioPlane *plane = new_plane(dom, (size_t)length * sizeof(float));
+        if (!plane) {
+            JS_FreeValue(ctx, object);
+            return JS_ThrowRangeError(ctx, "AudioBuffer sample storage unavailable");
+        }
+        buffer->data[buffer->channels++] = (AudioChannel){plane, JS_UNDEFINED};
+    }
+    return object;
+}
+
+JSValue d_audio_decoded_buffer(os64_dom_t *dom, JSContext *ctx, uint32_t channels, uint32_t length, float rate,
+                               void *job)
+{
+    if (!channels || channels > D_AUDIO_CHANNELS || !length)
+        return d_error(ctx, "EncodingError", "Empty decoded audio");
+    JSClassID id = os64_js_class_id(&buffer_class);
+    JSValue value = allocate_channels(dom, ctx, JS_NewObjectClass(ctx, id), channels, length, rate);
+    if (!JS_IsException(value)) {
+        AudioBuffer *buffer = JS_GetOpaque(value, id);
+        float *planes[D_AUDIO_CHANNELS];
+        for (uint32_t i = 0; i < channels; ++i) planes[i] = buffer->data[i].plane->samples;
+        dom->audio_decode->copy(job, planes);
+    }
+    return value;
+}
+
 static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueConst *argv)
 {
     os64_dom_t *dom = d_binding(ctx);
@@ -219,28 +262,7 @@ static JSValue construct(JSContext *ctx, JSValueConst target, int argc, JSValueC
     JSClassID id = os64_js_class_id(&buffer_class);
     JSValue object = JS_IsObject(prototype) ? JS_NewObjectProtoClass(ctx, prototype, id) : JS_NewObjectClass(ctx, id);
     JS_FreeValue(ctx, prototype);
-    if (JS_IsException(object)) return object;
-    if ((uint64_t)channels * length * sizeof(float) > AUDIO_REALM_BYTES - dom->audio_sample_bytes) {
-        JS_FreeValue(ctx, object);
-        return JS_ThrowRangeError(ctx, "AudioBuffer realm sample budget exceeded");
-    }
-    AudioBuffer *buffer = js_mallocz(ctx, sizeof(*buffer) + channels * sizeof(AudioChannel));
-    if (!buffer) {
-        JS_FreeValue(ctx, object);
-        return JS_EXCEPTION;
-    }
-    buffer->length = length;
-    buffer->rate = rate;
-    JS_SetOpaque(object, buffer);
-    for (uint32_t i = 0; i < channels; i++) {
-        AudioPlane *plane = new_plane(dom, (size_t)length * sizeof(float));
-        if (!plane) {
-            JS_FreeValue(ctx, object);
-            return JS_ThrowRangeError(ctx, "AudioBuffer sample storage unavailable");
-        }
-        buffer->data[buffer->channels++] = (AudioChannel){plane, JS_UNDEFINED};
-    }
-    return object;
+    return allocate_channels(dom, ctx, object, channels, length, rate);
 }
 
 /* Read both views after coercing the channel and offset: either conversion
