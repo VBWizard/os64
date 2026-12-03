@@ -515,6 +515,7 @@ struct os64_dom {
     size_t audio_sample_bytes;
     os64_dom_web_audio_provider_t web_audio;
     const os64_dom_audio_live_t *audio_live;
+    os64_dom_audio_source_duration_fn audio_source_duration;
     struct DLiveContext *audio_contexts;
     uint32_t audio_handle_id;
     os64_dom_image_provider_t image_provider;

@@ -17598,6 +17598,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .diag = diag, .encrypted = encrypted, .modern = modern, .shadow_trees = s_shadow_dom, .ranges = s_ranges,
         .media_source = s_mse,
         .audio_live = s_live_audio ? &yonder_audio_live_ops : NULL,
+        .audio_source_duration = s_live_audio ? yonder_audio_source_duration : NULL,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,

@@ -40,5 +40,17 @@ int os64_media_buffer_source_render(os64_media_buffer_source_t *source,
         uint64_t first_frame, uint32_t count, double playback_rate, double detune,
         float *const *output);
 
+// A duration is measured in input frames from the clamped starting offset.
+// The signed playhead can change speed or direction between calls.
+typedef struct {
+    double offset, duration;
+} os64_media_buffer_region_t;
+
+// As render, with an optional duration supplied at start. Keep the same
+// region through completion. A null region plays to the natural end.
+int os64_media_buffer_source_render_region(os64_media_buffer_source_t *source,
+        uint64_t first_frame, uint32_t count, double playback_rate, double detune,
+        const os64_media_buffer_region_t *region, float *const *output);
+
 #pragma GCC visibility pop
 #endif

@@ -5,7 +5,7 @@
     const timer = global.setTimeout.bind(global), cancel = global.clearTimeout.bind(global);
     const invalid = message => new DOMException(message, "InvalidStateError");
     function number(value) {
-        value = Number(value);
+        value = +value;
         if (!Number.isFinite(value)) throw new TypeError("Expected a finite audio value");
         return value;
     }
@@ -116,12 +116,13 @@
             s.onended = typeof fn === "function" ? fn : null;
             if (s.onended) this.addEventListener("ended", s.onended);
         }
-        start(when = 0, offset = 0) {
-            when = seconds(when); offset = seconds(offset);
+        start(when = 0, offset = 0, duration) {
+            when = number(when); offset = number(offset);
+            if (duration !== undefined) duration = number(duration);
             const s = nodes.get(this), c = s.owner;
             if (s.started || !c.id) throw invalid("Source cannot start");
-            if (arguments[2] !== undefined) throw new DOMException("Duration is unavailable", "NotSupportedError");
-            s.voice = host.start(c.id, s.buffer, when, offset, s.rate, s.connected);
+            if (when < 0 || offset < 0 || duration < 0) throw new RangeError("Expected a nonnegative time");
+            s.voice = host.start(c.id, s.buffer, when, offset, s.rate, s.connected, duration);
             s.started = true;
             c.active.add(this);
             if (!c.userSuspended) run(c);

@@ -24,6 +24,7 @@
 #include "dom/web_audio.h"
 
 extern const os64_dom_audio_live_t yonder_audio_live_ops;
+void yonder_audio_source_duration(void *source, double input_frames);
 struct os64_media_output *yonder_media_shared_output(void);
 #include "os64/media_player.h"
 #include "way/cache.h"
