@@ -125,7 +125,7 @@ struct os64_media_player {
     uint32_t shown_serial, told_serial;
 
     int state;
-    bool want_play;                       // asked while opening
+    bool want_play;                       // last play/pause request, including while opening or ended
     bool owed;                            // show the first ready picture at the next frame call
     bool quit;
     uint32_t seek_serial;
@@ -1830,9 +1830,7 @@ static uint32_t seek_locked(os64_media_player_t *p, int64_t target, collect_t *c
         target = 0;
     if (p->length >= 0 && target > p->length - 1)
         target = p->length > 0 ? p->length - 1 : 0;
-    bool play = p->state == OS64_MEDIA_PLAYER_PLAYING || p->state == OS64_MEDIA_PLAYER_BUFFERING ||
-                p->state == OS64_MEDIA_PLAYER_ENDED;
-    return seek_to(p, target, c, now, play);
+    return seek_to(p, target, c, now, p->want_play);
 }
 
 uint32_t os64_media_player_seek(os64_media_player_t *p, int64_t frame)

@@ -288,7 +288,18 @@ static int step_whole(void)
         return die(1, "it did not end", facts(&r).state);
     listen_for(300);
     os64_media_player_facts_t f = facts(&r);
+    os64_media_player_pause(r.player);
+    uint32_t rewind = os64_media_player_seek(r.player, 0);
+    os64_media_player_facts_t parked = facts(&r);
+    uint64_t until = (uint64_t)os64_micros() + 2000000;
+    while (parked.seeked != rewind && (uint64_t)os64_micros() < until) {
+        os64_sleep(10);
+        parked = facts(&r);
+    }
     rig_close(&r);
+    if (parked.seeked != rewind || parked.state != OS64_MEDIA_PLAYER_PAUSED || parked.position != 0 ||
+        parked.sound_written != f.sound_written)
+        return die(1, "rewinding a paused, finished clip must land silently at its start", parked.state);
     os64_printf("playertest: %d threads while it played; heard %u frames\n", threads, s_heard_n);
     if (threads != 3)
         return die(1, "a sound alone ran with other than three threads", threads);
