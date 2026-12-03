@@ -150,8 +150,12 @@ bool yonder_media_report(uint32_t i, char *out, size_t cap);
 bool yonder_media_holdings(uint32_t i, char *out, size_t cap);
 // What the open sessions hold that is counted (the converted pictures'
 // storage, and a fed media's slabs, spare slabs and blocks), and how many
-// sessions there are: the census's "media". Window.
-uint64_t yonder_media_bytes(uint32_t *sessions);
+// sessions there are: the census's "media". Beside it, in `decoded` and
+// `pictures` (either may be NULL), the decoded pictures their players hold
+// and those pictures' decoder buffers (os64_media_player_facts_t's
+// pictures_bytes), which are FFmpeg's storage and not in the first number.
+// Window.
+uint64_t yonder_media_bytes(uint32_t *sessions, uint64_t *decoded, uint32_t *pictures);
 // The open fed sessions' buffers summed, for the record's MSE block: how
 // many, the coded frames they keep against their quotas, and the evictions
 // made before appends and the frames' bytes those took. A closed session's

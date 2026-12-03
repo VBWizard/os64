@@ -753,12 +753,43 @@ typedef struct {
 #define SHEET_IMPORTS_MAX 16    // the @imports one sheet may make
 #define SHEETS_WAIT_MS 3000     // how long a page waits for its sheets before it is shown
 
-typedef struct {
+// A parse is made by sheet_parse_new and let go by sheet_parse_release,
+// and lives on the window's list of live parses in between, so the census
+// can count the ones no table of the page it describes names (census_fill).
+typedef struct SheetParse {
     uint32_t refs;
     garb_parsed_t parsed;
     char *inline_text;
     size_t inline_len;
+    struct SheetParse *live_prev, *live_next;
 } SheetParse;
+
+static SheetParse *s_live_parses;
+
+// A parse with one reference, on the live list; NULL without memory.
+static SheetParse *sheet_parse_new(void)
+{
+    SheetParse *source = os64_calloc(1, sizeof(*source));
+    if (source == NULL) return NULL;
+    source->refs = 1;
+    source->live_next = s_live_parses;
+    if (s_live_parses != NULL) s_live_parses->live_prev = source;
+    s_live_parses = source;
+    return source;
+}
+
+// Drops one reference; the last takes the parse off the live list and
+// frees it.
+static void sheet_parse_release(SheetParse *source)
+{
+    if (source == NULL || --source->refs != 0) return;
+    if (source->live_prev != NULL) source->live_prev->live_next = source->live_next;
+    else s_live_parses = source->live_next;
+    if (source->live_next != NULL) source->live_next->live_prev = source->live_prev;
+    garb_free(&source->parsed);
+    os64_free(source->inline_text);
+    os64_free(source);
+}
 
 typedef struct {
     way_mode_t mode;
@@ -1139,12 +1170,7 @@ static void sheet_table_free(const os64_html_document_t *doc, Sheet *sheets, int
     for (int32_t i = 0; i < n; i++) {
         if (sheets[i].node != NULL)
             os64_html_release(doc, sheets[i].node);
-        SheetParse *source = sheets[i].source;
-        if (source && --source->refs == 0) {
-            garb_free(&source->parsed);
-            os64_free(source->inline_text);
-            os64_free(source);
-        }
+        sheet_parse_release(sheets[i].source);
         os64_free(sheets[i].url);
         os64_free(sheets[i].asked);
         os64_free(sheets[i].request.integrity);
@@ -5537,6 +5563,17 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
         if (!seen) sheets += os64_arena_stats(source->parsed.arena).reserved_bytes;
     }
     yonder_census_owner(sheet, "sheets", sheets, (uint64_t)p->nsheets, "sheets");
+    // Every other live parse, once: a measuring or staged table's, or one a
+    // previous page keeps for reuse, which no table of this page names.
+    uint64_t others = 0, nothers = 0;
+    for (const SheetParse *source = s_live_parses; source != NULL; source = source->live_next) {
+        bool named = false;
+        for (int32_t i = 0; i < p->nsheets && !named; i++) named = p->sheets[i].source == source;
+        if (named) continue;
+        others += os64_arena_stats(source->parsed.arena).reserved_bytes;
+        nothers++;
+    }
+    if (nothers != 0) yonder_census_aside(sheet, "sheets", "others", others, nothers, "parses");
     if (p->preloads != NULL) {
         size_t bytes = sizeof(*p->preloads) + p->preloads->bytes;
         for (int32_t i = 0; i < p->preloads->count; i++) {
@@ -5572,12 +5609,15 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
         catalog+=((p->pics[i].encoded!=NULL)+(p->pics[i].full!=NULL)+(p->pics[i].address!=NULL))*sizeof(yonder_picture_backing_t);
     yonder_census_owner(sheet,"picture catalog",catalog,(uint64_t)p->npics,"entries");
     yonder_census_owner(sheet, "image sources", image_sources_cost(p), p->image_source_count, "elements");
-    // Every open media session's counted storage (yonder_media_bytes). The
-    // sessions are the window's, not this page's; the pictures FFmpeg holds
-    // for them are in no count (no call of its reaches them).
-    uint32_t sessions = 0;
-    uint64_t media = yonder_media_bytes(&sessions);
+    // Every open media session's counted storage (yonder_media_bytes), and
+    // beside it the decoded pictures their players hold, which are FFmpeg's.
+    // The sessions are the window's, not this page's; FFmpeg's pools and
+    // the pictures its decoders keep for reference are in no count.
+    uint32_t sessions = 0, pictures = 0;
+    uint64_t decoded = 0;
+    uint64_t media = yonder_media_bytes(&sessions, &decoded, &pictures);
     yonder_census_owner(sheet, "media", media, sessions, "sessions");
+    if (pictures != 0) yonder_census_aside(sheet, "media", "decoded", decoded, pictures, "pictures");
     yonder_scripts_census(p->scripts, sheet, detail);
 }
 
@@ -8135,12 +8175,11 @@ static void sheet_inline(Page *p, Sheet *sh)
     }
     // A sheet left out (no memory, or text that will not parse) is a
     // failure its element is told of.
-    SheetParse *source = os64_calloc(1, sizeof(*source));
+    SheetParse *source = sheet_parse_new();
     if (!source) {
         sheet_owe(p, sh, true);
         return;
     }
-    source->refs = 1;
     sh->source = source;
     size_t len = 0;
     for (const os64_html_node_t *x = sh->node->first_child; x; x = x->next)
@@ -8253,15 +8292,14 @@ static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
         sheet_ready(p, e);
         return true;
     }
-    SheetParse *source = os64_calloc(1, sizeof(*source));
+    SheetParse *source = sheet_parse_new();
     char *text = source != NULL ? os64_malloc(one->length + 1) : NULL;
     if (text == NULL) {
-        os64_free(source);
+        sheet_parse_release(source);
         return true;
     }
     os64_memcpy(text, one->text, one->length);
     text[one->length] = '\0';
-    source->refs = 1;
     source->inline_text = text;
     source->inline_len = one->length;
     sh->source = source;
@@ -8373,12 +8411,11 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (got == NULL || !got->ok) {
         sheet_owe(p, sh, true);
     } else {
-        sh->source = os64_calloc(1, sizeof(*sh->source));
+        sh->source = sheet_parse_new();
         if (!sh->source) {
             sheet_owe(p, sh, true);
             return;
         }
-        sh->source->refs = 1;
         sh->source->parsed = got->parsed;
         os64_memset(&got->parsed, 0, sizeof(got->parsed));
         char *url = copy_text(got->url);        // after its redirects

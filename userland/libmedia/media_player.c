@@ -117,6 +117,11 @@ struct os64_media_player {
     os64_media_pace_t pace;
     frame_t frame[FRAMES];
     uint64_t frames_bytes;                // the converted frames' pixels held (frame_fit), read atomically by facts
+    // The decoded pictures held, from os64_media_next to collect_release,
+    // and their buffers' bytes (os64_media_picture_t.bytes); read
+    // atomically by facts.
+    uint64_t pictures_bytes;
+    uint32_t pictures_held;
     uint32_t frames_held;                 // frames holding pixels
     os64_media_player_conversion_t convert; // under the lock: what converting has cost (facts)
     frame_t *free_frames;
@@ -215,8 +220,11 @@ static void collect_add(collect_t *c, os64_media_picture_t *pic)
 
 static void collect_release(os64_media_player_t *p, collect_t *c)
 {
-    for (uint32_t i = 0; i < c->n; i++)
+    for (uint32_t i = 0; i < c->n; i++) {
+        __atomic_sub_fetch(&p->pictures_bytes, c->picture[i]->bytes, __ATOMIC_RELAXED);
+        __atomic_sub_fetch(&p->pictures_held, 1, __ATOMIC_RELAXED);
         os64_media_picture_release(p->media, c->picture[i]);
+    }
     c->n = 0;
 }
 
@@ -1545,6 +1553,10 @@ static int64_t decoding_thread(void *arg)
         unlock(p);
         os64_media_got_t got = {0};
         r = os64_media_next(p->media, accept, pcm, CHUNK_FRAMES, &got);
+        if (got.kind == OS64_MEDIA_GOT_PICTURE && got.picture != NULL) {
+            __atomic_add_fetch(&p->pictures_bytes, got.picture->bytes, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&p->pictures_held, 1, __ATOMIC_RELAXED);
+        }
         os64_media_counts_t counts;
         os64_media_counts(p->media, &counts);
         fed_refresh(p);
@@ -1991,6 +2003,8 @@ void os64_media_player_facts(os64_media_player_t *p, os64_media_player_facts_t *
     f.convert = p->convert;
     f.frames_held = __atomic_load_n(&p->frames_held, __ATOMIC_RELAXED);
     f.frames_bytes = __atomic_load_n(&p->frames_bytes, __ATOMIC_RELAXED);
+    f.pictures_held = __atomic_load_n(&p->pictures_held, __ATOMIC_RELAXED);
+    f.pictures_bytes = __atomic_load_n(&p->pictures_bytes, __ATOMIC_RELAXED);
     f.sound_queued = os64_media_queue_count(&p->pcm);
     f.delay_us = p->voice.delay_us;
     f.sync = p->sync;

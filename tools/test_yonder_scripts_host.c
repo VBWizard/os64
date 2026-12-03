@@ -143,7 +143,12 @@ int64_t yonder_media_plane_gap_take(yonder_media_t *m) { (void)m; int64_t g = fa
 /* The record's media holdings and the census's media bytes: no sessions
    here hold anything counted. */
 bool yonder_media_holdings(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
-uint64_t yonder_media_bytes(uint32_t *sessions) { if (sessions) *sessions = 0; return 0; }
+uint64_t yonder_media_bytes(uint32_t *sessions, uint64_t *decoded, uint32_t *pictures) {
+    if (sessions) *sessions = 0;
+    if (decoded) *decoded = 0;
+    if (pictures) *pictures = 0;
+    return 0;
+}
 bool yonder_media_shown(yonder_media_t *m, os64_media_player_view_t *out)
 {
     (void)m;
@@ -2729,7 +2734,47 @@ static void snapshot_actions(void) {
     check(link_at(x,y)==-1,"detached old box does not activate another current link");
     probe_drop();
 }
+static uint32_t live_parses(void) {
+    uint32_t n=0;
+    for(const SheetParse *s=s_live_parses; s; s=s->live_next) n++;
+    return n;
+}
+static const yonder_census_entry_t *census_owner_named(const yonder_census_sheet_t *sheet, const char *name) {
+    for(int32_t i=0; i<sheet->nowners; i++)
+        if(os64_streq(sheet->owners[i].name,name)) return &sheet->owners[i];
+    return NULL;
+}
+// The census's sheets: the page's own parses, and beside them every other
+// live parse, once, which no table of the page names.
+static void sheet_parse_census(void) {
+    uint32_t before=live_parses();
+    probe_page("<style>h1{color:red}</style><style>p{color:blue}</style><h1>x</h1>",false);
+    check(g.page.nsheets==2 && live_parses()==before+2,"each style element's parse is live");
+    yonder_census_sheet_t sheet;
+    census_fill(&g.page,&sheet,false);
+    const yonder_census_entry_t *e=census_owner_named(&sheet,"sheets");
+    uint64_t own=e!=NULL ? e->bytes : 0;
+    check(e!=NULL && own>0 && e->aside==NULL,"the page's parses are its own, with nothing beside them");
+    SheetParse *other=sheet_parse_new();
+    const char css[]="div{margin:1px}";
+    check(other!=NULL && garb_parse_sheet_text(css,strlen(css),&other->parsed)==GARB_OK,"a parse no table names");
+    ++g.page.sheets[0].source->refs;          // held by another table too: still the page's
+    census_fill(&g.page,&sheet,false);
+    e=census_owner_named(&sheet,"sheets");
+    check(e!=NULL && e->bytes==own && e->aside!=NULL && e->aside_count==1 &&
+        e->aside_bytes==os64_arena_stats(other->parsed.arena).reserved_bytes && e->aside_bytes>0,
+        "a parse no table of the page names is beside its own, and a shared one is its own");
+    sheet_parse_release(g.page.sheets[0].source);
+    sheet_parse_release(other);
+    census_fill(&g.page,&sheet,false);
+    e=census_owner_named(&sheet,"sheets");
+    check(e!=NULL && e->aside==NULL && live_parses()==before+2,"a parse let go is off the list");
+    probe_drop();
+    check(live_parses()==before,"a page let go takes its parses off the list");
+}
+
 static void stylesheet_reuse(void) {
+    uint32_t live=live_parses();
     unsigned refused=0;
     for (size_t cut=0; cut<=64; cut++) {
         probe_page("<link rel=stylesheet href='/site.css'><link rel=stylesheet href='/site.css'>"
@@ -2739,8 +2784,7 @@ static void stylesheet_reuse(void) {
             Sheet *sheet=&g.page.sheets[i];
             bool child=strstr(sheet->url,"child.css")!=NULL;
             const char *text=child?"h1{font-weight:bold}":css;
-            sheet->source=os64_calloc(1,sizeof(*sheet->source));
-            sheet->source->refs=1;
+            sheet->source=sheet_parse_new();
             check(garb_parse_sheet_text(text,strlen(text),&sheet->source->parsed)==GARB_OK,"linked sheet fixture parses");
             sheet_ready(&g.page,i);
         }
@@ -2780,6 +2824,7 @@ static void stylesheet_reuse(void) {
         probe_drop();
     }
     check(refused>0,"linked stylesheet sweep reaches rollback");
+    check(live_parses()==live,"every parse the sweep made is let go");
 }
 
 static void bounded_resources(void) {
@@ -14836,6 +14881,7 @@ int main(void)
     snapshot_actions();
     bounded_resources();
     stylesheet_reuse();
+    sheet_parse_census();
     checkbox_indeterminate();
     input_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) stream_cases();
