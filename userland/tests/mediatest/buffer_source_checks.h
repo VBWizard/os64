@@ -4,6 +4,7 @@
 #define MEDIATEST_BUFFER_SOURCE_CHECKS_H
 
 #include <os64/media_buffer_source.h>
+#include <os64/media_channels.h>
 #include <math.h>
 #include <stddef.h>
 
@@ -67,6 +68,18 @@ static int source_pairs(const float *clip)
                 ++ended;
             }
         }
+        float bus[SOURCE_QUANTUM], gain[SOURCE_QUANTUM], left[SOURCE_QUANTUM], right[SOURCE_QUANTUM];
+        for (unsigned i = 0; i < SOURCE_QUANTUM; ++i) {
+            bus[i] = mixed[i];
+            gain[i] = (float)((int)i - SOURCE_QUANTUM / 2) / 32;
+            left[i] = .25f;
+            right[i] = -.5f;
+        }
+        float *gain_input[] = {bus};
+        const float *mono[] = {bus};
+        float *stereo[] = {left, right};
+        if (!os64_media_channels_gain(gain_input, 1, SOURCE_QUANTUM, gain, SOURCE_QUANTUM) ||
+            !os64_media_channels_add(mono, 1, stereo, 2, SOURCE_QUANTUM, OS64_MEDIA_CHANNELS_SPEAKERS)) return 8;
         for (unsigned i = 0; i < SOURCE_QUANTUM; ++i) {
             uint32_t frame = block + i;
             double expected = 0;
@@ -81,6 +94,9 @@ static int source_pairs(const float *clip)
                 }
             }
             if (!(fabs(mixed[i] - expected) < 2e-5)) return 6;
+            expected *= gain[i];
+            if (!(fabs(left[i] - (.25 + expected)) < 4e-5 &&
+                  fabs(right[i] - (-.5 + expected)) < 4e-5)) return 6;
         }
     }
     return started == 2 * SOURCE_PAIRS && ended == started ? 0 : 7;
