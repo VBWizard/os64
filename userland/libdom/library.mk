@@ -32,7 +32,7 @@ LIBDOM_BEARSSL := $(patsubst %,$(OBJ)/pic/libtls/upstream/src/%.c.o,hash/sha1 ha
 LIBDOM_SRCS += libdom/frames.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
-LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c
+LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c
 # AUDIO_YONDER.md § Y.6: navigator.mediaSession, the media keys' door.
 LIBDOM_SRCS += libdom/media_session.c
 # VIDEO.md § 9: the Fullscreen API.
@@ -153,3 +153,5 @@ $(OBJ)/dom/recovery-parent: $(OBJ)/dom/recovery-parent.o $(LAUNCH_OBJS) $(LIBOS6
 	$(LD) --defsym APP_BASE=$(APP_BASE_testrun) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) \
 	    $(LDFLAGS) -o $@ $^
 -include $(OBJ)/dom/recovery-parent.d
+
+$(OBJ)/pic/libdom/audio_context.c.o: libdom/audio_context.js

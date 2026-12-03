@@ -209,14 +209,7 @@ static bool pointer_route(const os64_gui_event_t *ev)
     os64_ui_menu_model_t *menu = NULL;
     if (down && ev->mouse.button == OS64_GUI_MOUSE_RIGHT && inside && g.menus &&
         g.context_menus[CONTEXT_MENUS - 1]) {
-        const os64_html_node_t *link = NULL, *boxed = NULL;
-        (void)element_hit(x, y, &link, &boxed);
-        bool has_link = context_link_address(link, g.context_link, sizeof(g.context_link));
-        bool has_picture = context_picture_address(boxed, g.context_picture, sizeof(g.context_picture));
-        if (!has_link) g.context_link[0] = '\0';
-        if (!has_picture) g.context_picture[0] = '\0';
-        if (has_link || has_picture) menu = g.context_menus[has_link && has_picture ? CONTEXT_BOTH :
-                                                          has_link ? CONTEXT_LINK : CONTEXT_PICTURE];
+        menu = context_model_at(x, y);
     }
     PointerDefault action = {.native = *ev, .serial = serial};
     pointer_packet(&sample, boundary_only ? NULL : &action);

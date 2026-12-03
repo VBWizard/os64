@@ -213,7 +213,8 @@ standard's media sniffing allows. A response that is plainly not media
 when the first element starts playing and closes it when none has played
 for a few seconds (the close lets the queued tail play out, AUDIO_SEAM.md
 § Close never waits). It writes with blocking writes, which is the clock
-AUDIO_SEAM.md built: the write parks while the ring is full.
+AUDIO_SEAM.md built. For a shared mix, the output also waits once two
+blocks are queued ahead of the sink, so a new effect can join promptly.
 
 **Several elements in one window play at once**, as in every other
 browser (a game's sound effects over its music; two players on one page
@@ -279,8 +280,8 @@ press from one window to another, the window that paused kept the next
 one waiting "busy" for no gain.)
 
 With others still sounding (Y.3), pausing one stops the mixer taking
-from its queue, and its last fifth of a second plays out under the
-others: the same tail other browsers have.
+from its queue. Frames already written to the device play out under the
+others.
 
 **Loop, end.** `loop` makes the decoder thread seek to zero at the end
 and keep going; without it the element's queue runs dry, the mixer sees
@@ -740,11 +741,10 @@ above:
 
 ## As built (Y.3, the mixer)
 
-- **Every element that plays sounds**, up to sixteen at once
-  (`MIX_VOICES`; one past it waits, told busy, as when another program
-  has the stream). There is no owner any more: each session that plays
-  is a VOICE, and each block the audio thread writes is what every voice
-  had for it, times its gain, summed and held to 16 bits
+- **Every element that plays sounds**, up to 32 at once
+  (`OS64_MEDIA_OUTPUT_VOICES`). A further start waits for room. Each session
+  contributes a voice to the mix. Each block contains their samples scaled
+  by their gains, summed and clamped to 16 bits
   (`os64/media_mix.h`, libmedia, pure: `tools/test_media_mix_host.sh`).
   A voice takes again across its queue's runs (a loop's wrap) until the
   block is full, so a loop is seamless under another voice; one that has

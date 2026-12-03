@@ -6,6 +6,7 @@
 #include "../userland/libtls/test/trust_vectors.h"
 #include "os64/conf.h"
 #include "os64/slurp.h"
+#include "os64/syscall_numbers.h"
 
 static size_t allocated, freed, calls, fail_allocation;
 void *os64_malloc(size_t n)
@@ -14,6 +15,12 @@ void *os64_malloc(size_t n)
     void *p = malloc(n); assert(p); allocated++; return p;
 }
 void os64_free(void *p) { if (p) { freed++; free(p); } }
+void *os64_realloc(void *p, size_t n)
+{
+    if (++calls == fail_allocation) return NULL;
+    if (!p) allocated++;
+    void *q = realloc(p, n); assert(q); return q;
+}
 
 typedef struct {
     const char *path, *bytes;
@@ -51,6 +58,15 @@ int64_t os64_read(int32_t handle, void *buffer, size_t capacity)
     if (n > f->fragment) n = f->fragment;
     if (n > f->fail_at - f->at) n = f->fail_at - f->at;
     memcpy(buffer, f->bytes + f->at, n); f->at += n; return (int64_t)n;
+}
+// os64_slurp asks a file its size from the end and goes back to the start.
+int64_t os64_seek(int32_t handle, int64_t offset, int32_t whence)
+{
+    assert(handle >= 3 && handle <= 5 && offset == 0);
+    fake_file *f = &files[handle - 3]; assert(f->live);
+    f->at = whence == OS64_SEEK_END ? f->length : 0;
+    assert(whence == OS64_SEEK_END || whence == OS64_SEEK_SET);
+    return (int64_t)f->at;
 }
 int64_t os64_close(int32_t handle)
 {

@@ -138,6 +138,16 @@ int os64_media_open(const os64_media_source_t *src, os64_media_t **out, os64_med
 // media is pulled with os64_media_next, which can answer that it waits).
 int64_t os64_media_decode(os64_media_t *m, int16_t *out, uint32_t frames);
 
+// Decode the first audio track of a complete byte source at the requested
+// integral rate (8000–96000 Hz). The sink borrows one plane per channel for
+// this call, in decoder channel order. A false return refuses further output.
+// Negative results invalidate prior blocks. The owner discards them on error.
+// max_sample_bytes limits actual output, including samples emitted at drain.
+typedef bool (*os64_media_planar_sink_t)(void *opaque, const float *const *planes,
+                                         uint32_t channels, uint32_t frames);
+int os64_media_decode_buffer(const os64_media_source_t *src, uint32_t rate, size_t max_sample_bytes,
+                             os64_media_planar_sink_t sink, void *opaque);
+
 // The next sound os64_media_decode or os64_media_next gives starts at
 // output frame `frame`; for a media opened for its picture, the next
 // picture out is the one showing at `frame` (the last whose time is at or
@@ -240,6 +250,10 @@ typedef struct os64_media_picture {
                               // period at the stated rate, else 0 (not known)
     uint32_t width, height;   // its pixels (the info's coded size, unless the stream changed)
     bool keyframe;
+    // The bytes of the decoder's buffers it holds, as the decoder sized
+    // them, for a count of memory. A buffer the decoder also keeps as a
+    // reference is counted here too; the decoder's other buffers are not.
+    uint64_t bytes;
 } os64_media_picture_t;
 
 #define OS64_MEDIA_GOT_END      0   // nothing more of any kind accepted

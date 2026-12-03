@@ -14,6 +14,7 @@ static bool read_failure,write_failure,save_failure,sync_failure,rename_failure,
 static char path[256];
 void *os64_malloc(size_t n) { return malloc(n); }
 void os64_free(void *p) { free(p); }
+void *os64_realloc(void *p, size_t n) { return realloc(p, n); }
 uint64_t os64_taskid(void) { return (uint64_t)getpid(); }
 uint64_t os64_syscall6(uint64_t nr,uint64_t name,uint64_t out,uint64_t cap,
     uint64_t from,uint64_t any,uint64_t unused)
@@ -28,6 +29,8 @@ int64_t os64_open(const char *name,const char *mode)
     if(!strcmp(name,OS64_MOUSE_PATH)) { read_at=0; return *mode=='r'?10000:10001; }
     return open(name,*mode=='r'?O_RDONLY:O_WRONLY|O_CREAT|O_TRUNC,0600);
 }
+// The fake mouse file has no size to ask, as a device need not.
+int64_t os64_seek(int32_t fd,int64_t offset,int32_t whence) { return fd>=10000?-1:lseek(fd,offset,whence); }
 int64_t os64_close(int32_t fd) { return fd>=10000?0:close(fd); }
 int64_t os64_read(int32_t fd,void *out,size_t n)
 {

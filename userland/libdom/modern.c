@@ -253,6 +253,9 @@ int d_modern_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             return -1;
         if (kModern[i].install(dom, ctx, global) < 0 || JS_HasException(ctx)) return -1;
     }
+    if (dom->web_audio.reserve_samples &&
+        (d_audio_buffer_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
+    if (dom->audio_live && (d_audio_context_install(dom, ctx, global) < 0 || JS_HasException(ctx))) return -1;
     return 0;
 }
 

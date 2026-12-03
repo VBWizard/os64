@@ -8,6 +8,7 @@
 #include <os64/url.h>
 #include <way/origin.h>
 #include <dom/text_style.h>
+#include <dom/web_audio.h>
 
 typedef struct os64_dom os64_dom_t;
 
@@ -552,6 +553,18 @@ os64_dom_cluster_t *os64_dom_cluster_create_with_finalization_tasks(os64_js_runt
  * Hosts select deferred cleanup between tasks. Neither enables frame exposure. */
 os64_dom_t *os64_dom_create_with_browser_jobs(os64_js_runtime_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
+/* Standalone Window creation with an optional Web Audio provider. Its table
+ * is copied. Its opaque state must outlive the engine, since a transferred
+ * channel buffer can release its storage during teardown. */
+os64_dom_t *os64_dom_create_with_web_audio(os64_js_runtime_t *, os64_html_document_t *,
+    os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
+    const os64_dom_web_audio_provider_t *, os64_js_outcome_t *);
+/* The optional live renderer table must outlive the binding. */
+os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *, os64_html_document_t *,
+    os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
+    const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
+void os64_dom_set_audio_decode(os64_dom_t *, const os64_dom_audio_decode_t *);
+void os64_dom_set_audio_source_duration(os64_dom_t *, os64_dom_audio_source_duration_fn);
 /* Host task selection: one cleanup, DOM reports and microtasks share its
  * budget. False for absent work, inactive binding or reentrant BUSY. A cluster
  * driver settles member reports; this call does not choose a registry owner. */
@@ -1064,6 +1077,7 @@ typedef enum {
     OS64_DOM_MEM_TIMER,       /* timers */
     OS64_DOM_MEM_URL,         /* URL and URLSearchParams state */
     OS64_DOM_MEM_TEXT,        /* text the binding copies out: content, encodings */
+    OS64_DOM_MEM_AUDIO_SAMPLES,
     OS64_DOM_MEM_KINDS
 } os64_dom_mem_kind_t;
 typedef struct {

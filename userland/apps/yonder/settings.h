@@ -134,6 +134,7 @@ bool yonder_settings_saved_planes(void);
 // with `mse = on` (as `--mse=on` asks); anything else, or no key, leaves
 // them off, and a page sees no MediaSource. Read at start.
 bool yonder_settings_saved_mse(void);
+bool yonder_settings_saved_web_audio(void);
 // yonder.conf's `ledger` developer key: where each page's script time goes,
 // written to its record beside the paint counts (`on`), and with a sampling
 // profile of the script itself (`profile`); anything else, or no key, is

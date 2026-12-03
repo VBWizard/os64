@@ -92,7 +92,7 @@ struct DMediaElement {
     bool deferred;                  /* preload=none: selected, waiting for play() or load() */
     bool show_poster;               /* HTML's show poster flag: set at each load, cleared by a play or a seek */
     bool wanted;                    /* play() or load() asked: preload=none no longer defers */
-    bool dormant;                   /* gave its session back; play() or a seek wakes it (session_wake) */
+    bool dormant;                   /* gave its session back; session_wake reopens it when needed */
     bool from_children;             /* the resource is a <source>'s */
     bool awaiting_source;           /* every <source> so far failed: a new one resumes at `candidate` */
     uint32_t candidate;             /* which <source> is being tried */
@@ -393,7 +393,10 @@ static void session_wake(os64_dom_t *dom, DMediaElement *m);
  * to its nearest end. */
 static void seek(os64_dom_t *dom, DMediaElement *m, double t)
 {
-    session_wake(dom, m);
+    /* A discarded short audio session would be opened at zero on its next
+     * play. A pool rewinding it to that position needs no decoder. */
+    if (!(m->dormant && m->paused && m->short_replay && m->error == 0 && t <= 0))
+        session_wake(dom, m);
     if (!JS_IsUndefined(m->fed)) {
         os64_dom_fed_range_t range;
         if (d_mse_seekable(dom, m->fed, &range) == 0) return;
@@ -490,6 +493,7 @@ static void media_load(os64_dom_t *dom, JSContext *ctx, DMediaElement *m)
     m->current_src = NULL;
     m->loadeddata = false;
     m->ended = false;
+    m->short_replay = false;
     m->video_width = m->video_height = 0;   /* HTML: 0 until HAVE_METADATA */
     m->error_seen = false;
     m->settings_applied = false;
@@ -545,9 +549,8 @@ static os64_dom_media_cors_t cors_of(const DMediaElement *m)
         : OS64_DOM_MEDIA_CORS_ANONYMOUS;
 }
 
-/* A dormant element released its session in step(). play() or
- * a seek wakes it: a new session for the resource it had, the whole of it
- * wanted. One that will not open is the element's network error. */
+/* Reopen a dormant resource for playback or a seek that needs its bytes.
+ * A failed open becomes the element's network error. */
 static void session_wake(os64_dom_t *dom, DMediaElement *m)
 {
     if (!m->dormant)
@@ -745,8 +748,21 @@ static void metadata_reached(os64_dom_t *dom, DMediaElement *m, const os64_dom_m
     if (m->default_start > 0) seek(dom, m, m->default_start);
 }
 
+static void seek_landed(os64_dom_t *dom, DMediaElement *m, double position, uint64_t now)
+{
+    m->seeking = false;
+    m->position = position;
+    queue(dom, m, "timeupdate", SETTLE_NONE);
+    queue(dom, m, "seeked", SETTLE_NONE);
+    m->last_timeupdate_ms = now;
+}
+
 static void fold_facts(os64_dom_t *dom, DMediaElement *m)
 {
+    if (m->dormant && m->seeking) {
+        seek_landed(dom, m, 0, d_host_now_ms(dom));
+        return;
+    }
     if (m->session == NULL || dom->media_provider.facts == NULL) return;
     os64_dom_media_facts_t f = {0};
     dom->media_provider.facts(dom->media_provider.opaque, m->session, &f);
@@ -809,11 +825,7 @@ static void fold_facts(os64_dom_t *dom, DMediaElement *m)
     if (m->seeking && f.seeked == m->seek_generation) {
         /* Where the host landed, which is where it was when it could not
          * move. */
-        m->seeking = false;
-        m->position = f.position;
-        queue(dom, m, "timeupdate", SETTLE_NONE);
-        queue(dom, m, "seeked", SETTLE_NONE);
-        m->last_timeupdate_ms = now;
+        seek_landed(dom, m, f.position, now);
     }
     if (m->ready >= R_METADATA) {
         uint8_t want = f.enough ? R_ENOUGH : f.future ? R_FUTURE : f.current ? R_CURRENT : R_METADATA;
@@ -913,22 +925,40 @@ static void step(os64_dom_t *dom, DMediaElement *m)
     if (m->select_pending) select_resource(dom, m);
     if (m->session != NULL && (loops(m) != m->loop_seen || wants_all(m) != m->all_seen)) tell_settings(dom, m);
     fold_facts(dom, m);
-    /* An effect pool holds detached Audio wrappers and replays them by
-     * seeking. Keep a seekable short sound from the last eight play starts
-     * while its wrapper is held. Older and discarded effects give their
-     * decoders back. A fed session lives until its MediaSource detaches. */
-    if (m->session != NULL && JS_IsUndefined(m->fed) && m->paused && !m->connected && !m->seeking &&
-        (m->ended || m->error != 0)) {
-        if (m->error == 0 && m->short_replay && m->played_seq != 0 &&
-            dom->media_elements->play_seq - m->played_seq < 8) {
-            DValue *wrapper = d_find(dom, m->node);
-            if (wrapper != NULL && JS_IsObject(wrapper->value) &&
-                __js_rc(JS_VALUE_GET_PTR(wrapper->value))->ref_count > 1)
-                return;
+}
+
+#define IDLE_EFFECT_LIMIT 8u
+
+/* Count idle decoders, since an effect can still be playing when eight
+ * others have started. A pool may rewind its finished clip before parking
+ * it. At zero a fresh session can resume from its natural start. */
+static void park_effect(os64_dom_t *dom, DMediaElement *m, DMediaElement **kept)
+{
+    if (m->session == NULL || !JS_IsUndefined(m->fed) || !m->paused || m->connected || m->seeking)
+        return;
+    if (!m->ended && m->error == 0 && !(m->short_replay && m->position == 0))
+        return;
+    if (m->error == 0 && m->short_replay && m->played_seq != 0) {
+        DValue *wrapper = d_find(dom, m->node);
+        if (wrapper != NULL && JS_IsObject(wrapper->value) &&
+            __js_rc(JS_VALUE_GET_PTR(wrapper->value))->ref_count > 1) {
+            unsigned oldest = 0;
+            for (unsigned i = 0; i < IDLE_EFFECT_LIMIT; i++) {
+                if (kept[i] == NULL) {
+                    kept[i] = m;
+                    return;
+                }
+                if (kept[i]->played_seq < kept[oldest]->played_seq) oldest = i;
+            }
+            if (m->played_seq > kept[oldest]->played_seq) {
+                DMediaElement *evicted = kept[oldest];
+                kept[oldest] = m;
+                m = evicted;
+            }
         }
-        session_close(dom, m);
-        m->dormant = true;
     }
+    session_close(dom, m);
+    m->dormant = true;
 }
 
 bool os64_dom_media_turn(os64_dom_t *dom)
@@ -936,21 +966,27 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     if (!d_delivery_active(dom) || !dom->options.modern || dom->media_elements == NULL) return false;
     struct DMediaElements *s = dom->media_elements;
     if (!d_provider_enter(dom)) return false;
+    d_audio_contexts_reap(dom);
+    bool decoded = d_audio_decode_poll(dom);
     uint64_t version = os64_html_version(dom->document);
     if (!s->walked || version != s->version) {
         walk(dom);
         s->version = version;
         s->walked = true;
     }
-    for (DMediaElement *m = s->records; m != NULL; m = m->next) step(dom, m);
+    DMediaElement *idle[IDLE_EFFECT_LIMIT] = {0};
+    for (DMediaElement *m = s->records; m != NULL; m = m->next) {
+        step(dom, m);
+        park_effect(dom, m, idle);
+    }
     d_mse_turn(dom);
     d_provider_leave(dom);
-    return s->head != NULL;
+    return s->head != NULL || decoded;
 }
 
 bool os64_dom_media_due(const os64_dom_t *dom)
 {
-    return d_delivery_active(dom) && dom->media_elements != NULL && dom->media_elements->head != NULL;
+    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_decode_due(dom));
 }
 
 /* ── The tasks ──────────────────────────────────────────────────────── */
@@ -998,7 +1034,9 @@ bool os64_dom_media_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
 {
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
     struct DMediaElements *s = d_delivery_active(dom) ? dom->media_elements : NULL;
-    if (outcome == NULL || s == NULL || s->head == NULL) return false;
+    if (outcome == NULL || s == NULL) return false;
+    if (d_audio_decode_due(dom)) return d_audio_decode_fire(dom, outcome);
+    if (s->head == NULL) return false;
     DMediaTask *t = s->head;
     s->head = t->next;
     if (s->head == NULL) s->tail = NULL;
@@ -1320,7 +1358,9 @@ static JSValue play(os64_dom_t *dom, JSContext *ctx, DMediaElement *m)
     m->pending_count++;
     /* HTML's internal play steps. */
     m->wanted = true;
+    bool parked_rewind = m->dormant && m->seeking;
     session_wake(dom, m);
+    if (parked_rewind) seek_landed(dom, m, 0, d_host_now_ms(dom));
     if (m->network == N_EMPTY) m->select_pending = true;
     if (m->deferred) {
         m->deferred = false;

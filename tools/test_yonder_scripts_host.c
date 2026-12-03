@@ -37,6 +37,11 @@ extern os64_image_status_t fixture_gif_sequence_next(os64_image_sequence_t *);
  * /dev/audio are the OS's). A session never opens, which the element sees
  * as its network error, so the rest is never reached; libdom's own suite
  * (tools/test_dom_media.inc) plays the element against a fake host. */
+const os64_dom_audio_decode_t yonder_audio_decode_ops = {0};
+void yonder_audio_decode_init(int64_t window, uint32_t bit) { (void)window; (void)bit; }
+void yonder_audio_decode_shutdown(void) {}
+const os64_dom_audio_live_t yonder_audio_live_ops = {0};
+void yonder_audio_source_duration(void *source, double input_frames) { (void)source; (void)input_frames; }
 void yonder_media_start(const yonder_media_env_t *env) { (void)env; }
 void yonder_media_stop(void) {}
 /* Unless `fake_media_on`: then a session opens and plays, a long clip
@@ -138,7 +143,12 @@ int64_t yonder_media_plane_gap_take(yonder_media_t *m) { (void)m; int64_t g = fa
 /* The record's media holdings and the census's media bytes: no sessions
    here hold anything counted. */
 bool yonder_media_holdings(uint32_t i, char *out, size_t cap) { (void)i; (void)out; (void)cap; return false; }
-uint64_t yonder_media_bytes(uint32_t *sessions) { if (sessions) *sessions = 0; return 0; }
+uint64_t yonder_media_bytes(uint32_t *sessions, uint64_t *decoded, uint32_t *pictures) {
+    if (sessions) *sessions = 0;
+    if (decoded) *decoded = 0;
+    if (pictures) *pictures = 0;
+    return 0;
+}
 bool yonder_media_shown(yonder_media_t *m, os64_media_player_view_t *out)
 {
     (void)m;
@@ -899,7 +909,7 @@ bool os64_ui_theme_session(os64_ui_theme_t *theme, uint64_t *installed, uint64_t
     (void)theme; (void)installed; (void)hint; return false;
 }
 static char saved_scripts[8], saved_zoom[8], saved_seconds[8], saved_diagnostics[256], saved_appearance[8],
-    saved_animations[8], saved_motion[16], saved_keep_pages[16], saved_modern[16], saved_profile[300], saved_cookies[16],
+    saved_web_audio[16], saved_animations[8], saved_motion[16], saved_keep_pages[16], saved_modern[16], saved_profile[300], saved_cookies[16],
     saved_page_memory[16], saved_script_memory[16], settings_report[256];
 /* yonder.conf's saved agent, "" for none. */
 static char saved_agent[300];
@@ -908,7 +918,7 @@ static int64_t profile_conf_failure;
 int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) {
     check(os64_streq(file,"yonder.conf"),"settings read Yonder configuration");
     const char *value=os64_streq(key,"scripts") ? saved_scripts :
-        os64_streq(key,"zoom") ? saved_zoom : os64_streq(key,"script_seconds") ? saved_seconds :
+        os64_streq(key,"web_audio") ? saved_web_audio : os64_streq(key,"zoom") ? saved_zoom : os64_streq(key,"script_seconds") ? saved_seconds :
         os64_streq(key,"diagnostics") ? saved_diagnostics : os64_streq(key,"appearance") ? saved_appearance :
         os64_streq(key,"animations") ? saved_animations : os64_streq(key,"motion") ? saved_motion :
         os64_streq(key,"keep_pages") ? saved_keep_pages : os64_streq(key,"modern") ? saved_modern :
@@ -952,12 +962,13 @@ void os64_heap_report_copy(os64_heap_report_t *out) {
     out->bytes_mapped=(uint64_t)64<<20;
     out->bytes_live=(uint64_t)48<<20;
 }
-size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size) {
-    os64_heap_report_t whole;
-    os64_heap_report_copy(&whole);
-    if(size>sizeof(whole)) size=sizeof(whole);
-    memcpy(out,&whole,size);
-    return size;
+size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t bytes) {
+    if (!out) return 0;
+    os64_heap_report_t report;
+    os64_heap_report_copy(&report);
+    if (bytes > sizeof(report)) bytes = sizeof(report);
+    memcpy(out, &report, bytes);
+    return bytes;
 }
 int64_t os64_conf_set(const char *file, const char *key, const char *value) {
     check(os64_streq(file,"yonder.conf"),"settings save Yonder configuration");
@@ -1667,6 +1678,12 @@ static void switch_cases(void) {
      * obeyed, anything else is on and said; Apply hands it over, Save
      * writes it. */
     const char *refused="unset";
+    check(!yonder_settings_saved_web_audio(), "Web Audio defaults off");
+    strcpy(saved_web_audio,"ON");
+    check(yonder_settings_saved_web_audio(), "Web Audio accepts an explicit on");
+    strcpy(saved_web_audio,"unknown");
+    check(!yonder_settings_saved_web_audio(), "Web Audio refuses an unknown value");
+    saved_web_audio[0]=0;
     saved_modern[0]=0;
     check(yonder_settings_saved_modern(&refused) && refused==NULL,"modern: absent is on, and nothing is said");
     strcpy(saved_modern,"Off");
@@ -2750,8 +2767,47 @@ static void heap_reading_rows(void) {
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
 }
+static uint32_t live_parses(void) {
+    uint32_t n=0;
+    for(const SheetParse *s=s_live_parses; s; s=s->live_next) n++;
+    return n;
+}
+static const yonder_census_entry_t *census_owner_named(const yonder_census_sheet_t *sheet, const char *name) {
+    for(int32_t i=0; i<sheet->nowners; i++)
+        if(os64_streq(sheet->owners[i].name,name)) return &sheet->owners[i];
+    return NULL;
+}
+// The census's sheets: the page's own parses, and beside them every other
+// live parse, once, which no table of the page names.
+static void sheet_parse_census(void) {
+    uint32_t before=live_parses();
+    probe_page("<style>h1{color:red}</style><style>p{color:blue}</style><h1>x</h1>",false);
+    check(g.page.nsheets==2 && live_parses()==before+2,"each style element's parse is live");
+    yonder_census_sheet_t sheet;
+    census_fill(&g.page,&sheet,false);
+    const yonder_census_entry_t *e=census_owner_named(&sheet,"sheets");
+    uint64_t own=e!=NULL ? e->bytes : 0;
+    check(e!=NULL && own>0 && e->aside==NULL,"the page's parses are its own, with nothing beside them");
+    SheetParse *other=sheet_parse_new();
+    const char css[]="div{margin:1px}";
+    check(other!=NULL && garb_parse_sheet_text(css,strlen(css),&other->parsed)==GARB_OK,"a parse no table names");
+    ++g.page.sheets[0].source->refs;          // held by another table too: still the page's
+    census_fill(&g.page,&sheet,false);
+    e=census_owner_named(&sheet,"sheets");
+    check(e!=NULL && e->bytes==own && e->aside!=NULL && e->aside_count==1 &&
+        e->aside_bytes==os64_arena_stats(other->parsed.arena).reserved_bytes && e->aside_bytes>0,
+        "a parse no table of the page names is beside its own, and a shared one is its own");
+    sheet_parse_release(g.page.sheets[0].source);
+    sheet_parse_release(other);
+    census_fill(&g.page,&sheet,false);
+    e=census_owner_named(&sheet,"sheets");
+    check(e!=NULL && e->aside==NULL && live_parses()==before+2,"a parse let go is off the list");
+    probe_drop();
+    check(live_parses()==before,"a page let go takes its parses off the list");
+}
 
 static void stylesheet_reuse(void) {
+    uint32_t live=live_parses();
     unsigned refused=0;
     for (size_t cut=0; cut<=64; cut++) {
         probe_page("<link rel=stylesheet href='/site.css'><link rel=stylesheet href='/site.css'>"
@@ -2761,8 +2817,7 @@ static void stylesheet_reuse(void) {
             Sheet *sheet=&g.page.sheets[i];
             bool child=strstr(sheet->url,"child.css")!=NULL;
             const char *text=child?"h1{font-weight:bold}":css;
-            sheet->source=os64_calloc(1,sizeof(*sheet->source));
-            sheet->source->refs=1;
+            sheet->source=sheet_parse_new();
             check(garb_parse_sheet_text(text,strlen(text),&sheet->source->parsed)==GARB_OK,"linked sheet fixture parses");
             sheet_ready(&g.page,i);
         }
@@ -2802,6 +2857,7 @@ static void stylesheet_reuse(void) {
         probe_drop();
     }
     check(refused>0,"linked stylesheet sweep reaches rollback");
+    check(live_parses()==live,"every parse the sweep made is let go");
 }
 
 static void bounded_resources(void) {
@@ -3105,11 +3161,13 @@ static void player_cases(void) {
         yonder_player_t lp;
         yonder_player(&lp, player_asks_note, player_pass_note, NULL);
         lp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
-        lp.view.duration = INFINITY;
-        lp.view.bar_from = 100;
-        lp.view.bar_to = 160;
-        lp.view.seekable = true;
-        lp.view.position = 130;
+        os64_dom_media_view_t lv = lp.view;
+        lv.duration = INFINITY;
+        lv.bar_from = 100;
+        lv.bar_to = 160;
+        lv.seekable = true;
+        lv.position = 130;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
         yonder_player_layout(&lp, &parts);
         os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
         down.mouse.button = OS64_GUI_MOUSE_LEFT;
@@ -3138,15 +3196,176 @@ static void player_cases(void) {
         /* The window sliding with the position still is a new drawing. */
         os64_dom_media_view_t was = lp.view, slid;
         was.bar_from = 100; was.bar_to = 160; was.seekable = true; was.position = 130;
+        was.arrived_from = 100; was.arrived = 160;
         (void)yonder_player_show(&g.ui, &lp, &was);
         slid = was;
         slid.bar_from = 110; slid.bar_to = 170;
+        slid.arrived_from = 110; slid.arrived = 170;    /* what has arrived rides the window: only the thumb moves */
         g.ui.any_dirty = false;
         check(yonder_player_show(&g.ui, &lp, &slid) && g.ui.any_dirty,
               "player: a live window that slides is painted again, the position unchanged");
         char clock[48];
         yonder_player_time(130, INFINITY, clock, sizeof(clock));
         check(os64_streq(clock, "2:10"), "player: a stream without end shows its position alone");
+        yonder_player_release(&lp);
+    }
+    {
+        /* A live bar's shown span (live_span.h) through the player: the
+         * P5's page moved an 8 s window 2 s every 2 s of play, and the
+         * thumb holds still against it; a press past the real end seeks no
+         * further than it; the stream's end gives [0, duration] at once. */
+        yonder_player_t lp;
+        yonder_player(&lp, player_asks_note, player_pass_note, NULL);
+        lp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+        yonder_player_layout(&lp, &parts);
+        double track = parts.seek.w;
+        os64_dom_media_view_t lv = lp.view;
+        lv.duration = INFINITY;
+        lv.seekable = true;
+        double first = NAN, worst = 0;
+        for (int i = 0; i <= 209; i++) {     /* to 0.9 s past a step: the shown end walked past the real */
+            double t = i * 0.1;
+            lv.bar_to = 10.03 + 2 * floor(t / 2 + 1e-9);
+            lv.bar_from = lv.bar_to - 8;
+            lv.arrived_from = lv.bar_from;      /* the page keeps its whole window buffered */
+            lv.arrived = lv.bar_to;
+            lv.position = t + 6.03;
+            (void)yonder_player_show(&g.ui, &lp, &lv);
+            if (t < 2)
+                continue;
+            double f = (lv.position - lp.shown_from) / (lp.shown_to - lp.shown_from);
+            if (isnan(first))
+                first = f;
+            if (fabs(f - first) > worst)
+                worst = fabs(f - first);
+        }
+        check(worst * track < 1, "player: the P5's live steps hold the thumb still to a pixel");
+        check(lp.shown_to > lp.view.bar_to, "player: a live bar's shown end walks past the real one between steps");
+        {
+            /* Within one second of play and one step, the drawing holds:
+             * the thumb, and the buffered window mapped onto the span. */
+            yonder_player_t sp;
+            yonder_player(&sp, player_asks_note, player_pass_note, NULL);
+            sp.w.bounds = (os64_gui_rect_t){0, 0, 300, 54};
+            os64_dom_media_view_t a = lv;
+            a.bar_from = a.arrived_from = 2;
+            a.bar_to = a.arrived = 10;
+            a.position = 6;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.bar_from = a.arrived_from = 4;
+            a.bar_to = a.arrived = 12;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.position = 6.05;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.position = 6.95;
+            g.ui.any_dirty = false;
+            check(!yonder_player_show(&g.ui, &sp, &a) && !g.ui.any_dirty,
+                  "player: a live bar between steps paints nothing new, the buffered window included");
+            /* Under a seek drag the span holds still and the page steps
+             * past it: what is buffered is drawn at its real times, so the
+             * step is a new drawing. */
+            yonder_player_layout(&sp, &parts);
+            os64_gui_event_t press = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+            press.mouse.button = OS64_GUI_MOUSE_LEFT;
+            press.mouse.x = parts.seek.x + parts.seek.w / 2; press.mouse.y = parts.seek.y + parts.seek.h / 2;
+            (void)yonder_player_class.event(&sp.w, &g.ui, &press);
+            a.position = sp.view.position;
+            (void)yonder_player_show(&g.ui, &sp, &a);
+            a.bar_from = a.arrived_from = 6;
+            a.bar_to = a.arrived = 14;
+            g.ui.any_dirty = false;
+            check(yonder_player_show(&g.ui, &sp, &a) && g.ui.any_dirty,
+                  "player: under a seek drag a page's step redraws what is buffered at its real times");
+            os64_gui_event_t release = press;
+            release.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+            (void)yonder_player_class.event(&sp.w, &g.ui, &release);
+            yonder_player_release(&sp);
+        }
+        {
+            /* Painted: play stands half way along the shown span (about 61%
+             * along the real one), so the thumb's middle is the bar's. */
+            static uint32_t px[300 * 54];
+            os64_draw_ctx_t ctx = {.surf = {.pixels = px, .width = 300, .height = 54, .pitch_px = 300}};
+            os64_ui_theme_t th;
+            os64_ui_theme_defaults(&th);
+            yonder_player_class.paint(&lp.w, &ctx, &th);
+            int32_t knob = parts.seek.h * 12 / 54 < 4 ? 4 : parts.seek.h * 12 / 54;
+            int32_t row = parts.seek.y + (parts.seek.h - knob) / 2 + 1;
+            int32_t lo_x = -1, hi_x = -1;
+            for (int32_t x = parts.seek.x; x < parts.seek.x + parts.seek.w; x++)
+                if (px[row * 300 + x] == th.focus_ring) {
+                    if (lo_x < 0)
+                        lo_x = x;
+                    hi_x = x;
+                }
+            int32_t mid = parts.seek.x + parts.seek.w / 2;
+            check(lo_x >= 0 && abs((lo_x + hi_x) / 2 - mid) <= 2,
+                  "player: a live bar's thumb is painted against the shown span, not the real one");
+            /* Rule 6: the whole window buffered reaches the track's end,
+             * though the shown end leads the real one. */
+            int32_t track_x = parts.seek.x + knob / 2, track_w = parts.seek.w - knob;
+            int32_t th_px = parts.seek.h * 4 / 54 < 2 ? 2 : parts.seek.h * 4 / 54;
+            int32_t track_y = parts.seek.y + (parts.seek.h - th_px) / 2 + th_px / 2;
+            check(px[track_y * 300 + track_x + track_w - 1] != th.scroll_track,
+                  "player: a live bar's buffered window is painted to the bar's end between steps");
+        }
+        os64_gui_event_t down = {.type = OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        down.mouse.button = OS64_GUI_MOUSE_LEFT;
+        down.mouse.x = parts.seek.x + parts.seek.w - 1; down.mouse.y = parts.seek.y + parts.seek.h / 2;
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        check(s_player_asked == 1 && s_player_ask[0] == OS64_DOM_MEDIA_SEEK && s_player_value[0] == lp.view.bar_to,
+              "player: a press past a live bar's real end seeks to the real end, no further");
+        os64_gui_event_t up = down;
+        up.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        lv.duration = 30;
+        lv.bar_from = 0;
+        lv.bar_to = 30;
+        lv.position = 26;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        check(lp.shown_from == 0 && lp.shown_to == 30, "player: the stream's end gives the bar [0, duration] at once");
+        lv.duration = INFINITY;
+        lv.bar_from = 22.5;
+        lv.bar_to = 30.5;
+        lv.position = 27;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        check(lp.shown_from == 22.5 && lp.shown_to == 30.5,
+              "player: a live bar after a finite one starts from the real span, not where the old walk stood");
+        /* Codex #810: a press and its release at one pixel of a paused live
+         * bar seek to one time, the element's view landing between them. */
+        lv.bar_from = 2; lv.bar_to = 10; lv.position = 6; lv.paused = true;
+        yonder_live_span_reset(&lp.live);
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        lv.bar_from = 4; lv.bar_to = 12;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        down.mouse.x = parts.seek.x + parts.seek.w / 2;
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        double chose = s_player_value[0];
+        lv.position = chose;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        up = down;
+        up.type = OS64_GUI_EVENT_MOUSE_BUTTON_UP;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        check(s_player_asked >= 1 && s_player_value[s_player_asked - 1] == chose,
+              "player: a press and release at one pixel of a live bar seek to the one time");
+        lv.position = chose;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        check(lp.shown_from == 4 && lp.shown_to == 12, "player: the seek it asked walked neither end");
+        /* Held while playing: the span under the pointer holds still until
+         * the release, so the pixel keeps its time while play walks on. */
+        lv.paused = false;
+        lv.bar_from = 6; lv.bar_to = 14;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        s_player_asked = 0;
+        (void)yonder_player_class.event(&lp.w, &g.ui, &down);
+        chose = s_player_value[0];
+        lv.position = chose + 1;
+        (void)yonder_player_show(&g.ui, &lp, &lv);
+        (void)yonder_player_class.event(&lp.w, &g.ui, &up);
+        check(s_player_asked >= 1 && s_player_value[s_player_asked - 1] == chose,
+              "player: under a seek drag a live bar's span holds still, the release seeking where the press did");
         yonder_player_release(&lp);
     }
 
@@ -7879,6 +8098,24 @@ static char *classic_source(const char *directory, const char *name)
     size_t read=fread(source,1,(size_t)length,file);fclose(file);source[read]='\0';
     check(read==(size_t)length,"consumer source reads");
     return source;
+}
+static void web_audio_page_cases(void)
+{
+    char *html = classic_source("tools/pages", "web-audio-buffer.html");
+    if (!html) return;
+    for (unsigned enabled = 0; enabled <= 1; ++enabled) {
+        s_web_audio = enabled;
+        probe_page(html, true);
+        script_turn();
+        check(probe_text_is("result", enabled ? "PASS — both channels copied correctly" : "AudioBuffer is off"),
+              "Web Audio buffer page follows the Window switch");
+        check(s_audio_sample_bytes == (enabled ? 64u : 0u),
+              "live page holds its two channels in the program budget");
+        probe_drop();
+        check(s_audio_sample_bytes == 0, "leaving the page releases its audio samples");
+    }
+    s_web_audio = false;
+    free(html);
 }
 static void classic_downloaded_cases(void)
 {
@@ -14447,6 +14684,13 @@ int main(void)
         .backend=flow_test_backend(),.memory_cap=8*1024*1024};
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"text context");
     check(os64_text_font_bitmap(probe_text,&probe_font)==OS64_FONT_OK,"bitmap face");
+    if (getenv("YONDER_WEB_AUDIO_ONLY")) {
+        web_audio_page_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"Web Audio: released text context");
+        fprintf(stderr,"Yonder Web Audio: %u checks, %u failed\n",checks,failures);
+        return failures != 0;
+    }
     if (getenv("YONDER_BROWSER_JOBS_ONLY")) {
         browser_jobs_window_cases();
         window_microtask_case(); window_rejection_case();
@@ -14602,6 +14846,7 @@ int main(void)
     schedule_cost_cases();
     node_census_cases();
     fairness_cases();
+    web_audio_page_cases();
     mse_switch_cases();
     media_failure_cases();
     layout_profile_cases();
@@ -14670,6 +14915,7 @@ int main(void)
     bounded_resources();
     stylesheet_reuse();
     heap_reading_rows();
+    sheet_parse_census();
     checkbox_indeterminate();
     input_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) stream_cases();

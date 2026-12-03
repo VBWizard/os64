@@ -196,6 +196,10 @@ typedef struct {
     // Media Source Extensions (os64_dom_options_t.media_source), with
     // `modern`, and the fed source's host installed with them.
     bool media_source;
+    const os64_dom_web_audio_provider_t *web_audio;
+    const os64_dom_audio_live_t *audio_live;
+    os64_dom_audio_source_duration_fn audio_source_duration;
+    const os64_dom_audio_decode_t *audio_decode;
     os64_dom_fed_provider_t fed;
     // Where the page's localStorage and sessionStorage are kept (storage.h),
     // borrowed for the host's life; NULL keeps them for the page's life.

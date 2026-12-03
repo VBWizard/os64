@@ -3,6 +3,6 @@
 {
   global:
     os64_resampler_create; os64_resampler_run; os64_resampler_latency;
-    os64_resampler_destroy;
+    os64_resampler_destroy; os64_resampler_create_planar; os64_resampler_run_planar;
   local: *;
 };

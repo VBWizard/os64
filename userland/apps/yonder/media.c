@@ -1210,6 +1210,11 @@ static bool threads_done_locked(const yonder_media_t *m)
            (m->player == NULL || m->player_finished);
 }
 
+struct os64_media_output *yonder_media_shared_output(void)
+{
+    return audio_running() ? s_audio.output : NULL;
+}
+
 // Frees a session no thread is using any more (threads_done_locked).
 static void session_free(yonder_media_t *m)
 {
@@ -1509,10 +1514,10 @@ static void holdings_put(char *out, size_t cap, size_t *at, const char *fmt, ...
         *at += (size_t)n < cap - *at ? (size_t)n : cap - *at - 1;
 }
 
-uint64_t yonder_media_bytes(uint32_t *sessions)
+uint64_t yonder_media_bytes(uint32_t *sessions, uint64_t *decoded, uint32_t *pictures)
 {
-    uint64_t bytes = 0;
-    uint32_t n = 0;
+    uint64_t bytes = 0, decoded_bytes = 0;
+    uint32_t n = 0, held = 0;
     os64_lock_acquire(&s_audio.lock);
     yonder_media_t *list = s_audio.sessions;
     os64_lock_release(&s_audio.lock);
@@ -1529,6 +1534,8 @@ uint64_t yonder_media_bytes(uint32_t *sessions)
             os64_media_player_facts_t f;
             os64_media_player_facts(p, &f);
             bytes += f.frames_bytes;
+            decoded_bytes += f.pictures_bytes;
+            held += f.pictures_held;
         }
         if (m->fed != NULL) {
             os64_media_fed_counts_t c;
@@ -1538,6 +1545,10 @@ uint64_t yonder_media_bytes(uint32_t *sessions)
     }
     if (sessions != NULL)
         *sessions = n;
+    if (decoded != NULL)
+        *decoded = decoded_bytes;
+    if (pictures != NULL)
+        *pictures = held;
     return bytes;
 }
 

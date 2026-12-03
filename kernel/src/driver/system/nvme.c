@@ -504,11 +504,20 @@ static uint64_t nvme_io_lock(nvme_controller_t* controller)
 	// needed disk I/O. That must never happen (the DMA bounce buffers and
 	// queues are HHDM/kmalloc-mapped); panic loudly instead of spinning
 	// silently forever with interrupts off.
-	int64_t me = kCLSInitialized ? (int64_t)get_core_local_storage()->cpu : 0;
+	//
+	// Interrupts go off BEFORE the CPU is read, so the number checked and
+	// written is the CPU this runs on until the release. Read with them on
+	// (a kernel thread, ktask's direct ELF reads), a move between the read
+	// and the lock would name a CPU it is not on, whose next I/O would then
+	// panic here as nested. Returns the caller's flags, which
+	// nvme_io_unlock's release puts back.
+	uint64_t flags;
+	__asm__ volatile("pushfq\n\tpop %0\n\tcli" : "=r"(flags) :: "memory");
+	int64_t me = kCLSInitialized ? (int64_t)current_cpu() : 0;
 	if (controller->ioLockOwner == me)
 		panic("NVMe: nested I/O on CPU %ld — disk read from a fault taken inside nvme_do_io?\n", me);
 
-	uint64_t flags = spinlock_acquire_irqsave(&controller->ioLock);
+	spinlock_acquire(&controller->ioLock);
 	controller->ioLockOwner = me;
 	return flags;
 }

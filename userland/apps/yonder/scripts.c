@@ -648,8 +648,10 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     options.focus = s->options.focus != NULL ? focus : NULL;
     options.host_opaque = s;
     options.blobs = s->blobs;
-    s->dom = (s->options.browser_jobs ? os64_dom_create_with_browser_jobs : os64_dom_create)
-        (s->runtime, s->doc, s->state, &options, out);
+    s->dom = os64_dom_create_with_audio_renderer(s->runtime, s->doc, s->state, &options,
+        s->options.browser_jobs, s->options.web_audio, s->options.audio_live, out);
+    os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
+    os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
     os64_dom_set_geometry(s->dom, s->options.geometry, s->options.opaque);
     os64_dom_set_svg_hit(s->dom, s->options.svg_hit, s->options.opaque);
     os64_dom_set_hit(s->dom, s->options.hit, s->options.opaque);
