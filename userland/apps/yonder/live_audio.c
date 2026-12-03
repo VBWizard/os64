@@ -98,20 +98,31 @@ static uint64_t service(Context *c, bool *ring)
     uint64_t now = (uint64_t)time_us(c) * (OS64_AUDIO_RATE / 1000) / 1000;
     uint64_t first = c->cursor > now ? c->cursor : now;
     uint64_t next = UINT64_MAX;
+    bool connected = false;
     for (Source *s = c->sources; s; s = s->next) {
         if (!s->started || s->voice.ended) continue;
         uint64_t due = s->voice.start_frame < s->voice.stop_frame ? s->voice.start_frame : s->voice.stop_frame;
         if (due < next) next = due;
+        // Prefill toward an audible onset with timestamped silence. Opening
+        // the mixer early must not move the first note ahead of its frame.
+        if (s->connected && !s->empty && s->voice.start_frame <= now + LEAD &&
+            s->voice.stop_frame > s->voice.start_frame) connected = true;
+    }
+    // Disconnected sources still consume graph time while the mixer drains
+    // the last connected block. They need neither a device nor queue room.
+    if (!connected && c->voice.wants) {
+        if (!os64_media_queue_ended(&c->queue)) {
+            os64_media_queue_end(&c->queue);
+            *ring = true;
+        }
+        if (c->voice.heard_all || c->voice.busy || c->voice.refused_device) {
+            c->voice.wants = false;
+            os64_media_queue_flush(&c->queue);
+            *ring = true;
+        }
     }
     if (next == UINT64_MAX || next > now + LEAD) {
-        if (c->voice.wants) {
-            os64_media_queue_end(&c->queue);
-            if (c->voice.heard_all || c->voice.busy || c->voice.refused_device) {
-                c->voice.wants = false;
-                os64_media_queue_flush(&c->queue);
-                *ring = true;
-            } else return 5;
-        }
+        if (c->voice.wants) return 5;
         return next == UINT64_MAX ? OS64_WAIT_FOREVER : (next - now - LEAD) / 48 + 1;
     }
     if (first >= now + LEAD) return 2;
@@ -121,16 +132,11 @@ static uint64_t service(Context *c, bool *ring)
         if (os64_media_queue_count(&c->queue) && c->cursor <= now)
             os64_media_queue_flush(&c->queue);
     }
-    if (os64_media_queue_room(&c->queue) < QUANTUM) return 3;
+    if (connected && os64_media_queue_room(&c->queue) < QUANTUM) return 3;
     float left[QUANTUM] = {0}, right[QUANTUM] = {0};
     float *stereo[] = {left, right};
-    bool connected = false;
     for (Source *s = c->sources; s; s = s->next) {
         if (!s->started || s->voice.ended) continue;
-        // Prefill toward an audible onset with timestamped silence. Opening
-        // the mixer early must not move the first note ahead of its frame.
-        if (s->connected && !s->empty && s->voice.start_frame <= now + LEAD &&
-            s->voice.stop_frame > s->voice.start_frame) connected = true;
         if (s->voice.start_frame >= first + QUANTUM && s->voice.stop_frame > first + QUANTUM) continue;
         render_source(s, first, stereo);
     }
