@@ -767,8 +767,9 @@ out:
     goto destroy;
 }
 
-// An MP3 with no header naming its length, from a source that does not
-// know its size: the probe cannot say how long it is, and the end does.
+// avtest's MP3 from a source that does not know its size: FFmpeg then sets
+// the Info header's frame count aside, so the probe cannot say how long it
+// is, and the end does.
 typedef struct {
     size_t at;
 } mp3_t;
@@ -794,8 +795,23 @@ static int64_t mp3_read(void *ctx, uint8_t *out, size_t cap)
     return (int64_t)n;
 }
 
+// The probe's verdict is taken from libmedia's own open, never from the
+// player's facts: a paused player decodes ahead, and a second of sound
+// reaches its end, and sets the length, while it is still paused (on a
+// fast machine before any poll sees it open).
 static int step_length_at_end(void)
 {
+    mp3_t probe_src = {0};
+    os64_media_source_t src = {&probe_src, mp3_read, NULL, -1, false, NULL};
+    os64_media_t *probe = NULL;
+    os64_media_info_t info;
+    int opened = os64_media_open(&src, &probe, &info);
+    if (opened != 0)
+        return die(6, "libmedia would not open the MP3", opened);
+    os64_media_close(probe);
+    if (info.frames >= 0)
+        return die(6, "the probe knew the length, so this proves nothing (the length)", info.frames);
+
     mp3_t mp3 = {0};
     rig_t r;
     os64_memset(&r, 0, sizeof(r));
@@ -815,16 +831,14 @@ static int step_length_at_end(void)
         return die(6, "the player would not start", 0);
     if (!wait_state(&r, OS64_MEDIA_PLAYER_PAUSED, 3000))
         return die(6, "the player did not open the MP3", facts(&r).state);
-    int64_t probed = facts(&r).length;
     os64_media_player_play(r.player);
     bool ended = wait_state(&r, OS64_MEDIA_PLAYER_ENDED, 5000);
     os64_media_player_facts_t f = facts(&r);
     rig_close(&r);
-    os64_printf("playertest: an MP3 of no stated length: %ld at the probe, %ld at the end\n", probed, f.length);
+    os64_printf("playertest: an MP3 of no stated length: %ld at the probe, %ld at the end\n", (long)info.frames,
+                f.length);
     if (!ended)
         return die(6, "it did not end", f.state);
-    if (probed >= 0)
-        return die(6, "the probe knew the length, so this proves nothing (the length)", probed);
     if (f.length < 48000 - 1200 || f.length > 48000 + 1200 || f.position != f.length)
         return die(6, "the end did not say the length (frames)", f.length);
     return 0;
