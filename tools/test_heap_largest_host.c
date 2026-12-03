@@ -76,6 +76,25 @@ static void check_verifier(void *live)
     gDiagnostic[0] = '\0';
 }
 
+static void check_region_lookup(void)
+{
+    void *small = os64_malloc(64);
+    void *big = os64_malloc(2 * HEAP_BIG_BYTES);
+    CHECK(small && big, "region lookup fixture");
+    if (!small || !big) return;
+    CHECK(os64_malloc_size(small) >= 64, "find the older pool");
+    heap_region_t *pool = gLastRegion;
+    CHECK(pool && pool != gRegions && region_contains(pool, (uintptr_t)small),
+          "remember the pool behind the dedicated region");
+    CHECK(os64_malloc_size(small) >= 64 && gLastRegion == pool, "repeat the lookup");
+    CHECK(os64_malloc_size(big) >= 2 * HEAP_BIG_BYTES && gLastRegion == gRegions,
+          "a miss finds and remembers the dedicated region");
+    os64_free(big);
+    CHECK(!gLastRegion, "returning the cached region retires the hint before unmapping");
+    CHECK(os64_malloc_size(small) >= 64 && gLastRegion == pool, "find the surviving pool");
+    os64_free(small);
+}
+
 int main(void)
 {
     os64_heap_init();
@@ -121,6 +140,7 @@ int main(void)
     }
     for (unsigned i = 0; i < 128; i++) { os64_free(slots[i]); check_largest(); }
     CHECK(os64_heap_verify() == 0, "heap verification failed");
+    check_region_lookup();
     CHECK(gReport.blocks_live == 0, "allocations remain");
     CHECK(gDiagnosticLength == 0, "HEAPCHECK reported a valid heap: %s", gDiagnostic);
     /* Release the retained primordial pool for the host leak check. */
