@@ -393,12 +393,17 @@ APP_ALIASES := [
 # were one list: moving a program between apps/ and tests/ does not move it in
 # memory.
 APP_BASE_PAIRS := $(shell $(CURDIR)/tools/app_bases.py $(APPS) $(TESTS) jsembedtest)
-# The slot size comes from the same script that assigns the bases, and is
-# handed to ld so app.ld can ASSERT the app actually fits in its slot. One
-# definition of the number; see app.ld's slot-check comment.
-APP_SLOT_SIZE  := $(shell $(CURDIR)/tools/app_bases.py --slot-size)
+# Each program's ROOM comes from the same script that assigns the bases: one
+# slot, or a span of slots for a program app_bases.py names as wide (one whose
+# image is legitimately larger than a slot). APP_ROOM_<name> is handed to ld
+# as APP_SLOT_SIZE so app.ld can ASSERT that THIS program fits in ITS room,
+# and no tighter or looser. One definition of the numbers; see app.ld's
+# slot-check comment.
+APP_ROOM_PAIRS := $(shell $(CURDIR)/tools/app_bases.py --slot-size $(APPS) $(TESTS) jsembedtest)
 $(foreach p,$(APP_BASE_PAIRS),\
   $(eval APP_BASE_$(word 1,$(subst =, ,$(p))) := $(word 2,$(subst =, ,$(p)))))
+$(foreach p,$(APP_ROOM_PAIRS),\
+  $(eval APP_ROOM_$(word 1,$(subst =, ,$(p))) := $(word 2,$(subst =, ,$(p)))))
 
 .DEFAULT_GOAL := all
 include libtls/foundation.mk
@@ -556,13 +561,13 @@ APP_EXTRA_LIBS_$(1) := $(if $(filter $(1),yonder),$(LIBSVG_SO) $(LIBDRAW2D_SO)) 
                        $(if $(filter $(1),$(LIBFETCH_PROGRAMS)),$(LIBFETCH_SO)) \
                        $(if $(filter $(1),$(LIBTLS_PROGRAMS)),$(LIBTLS_SO)) \
                        $(if $(filter $(1),bearssltest tlstrusttest tlsinputtest sshd sshtest porter),$(BEARSSL_ARCHIVE))
-APP_BASE_STAMP_$(1) := $(OBJ)/$(2)/$(1)/.base-$(APP_BASE_$(1))
+APP_BASE_STAMP_$(1) := $(OBJ)/$(2)/$(1)/.base-$(APP_BASE_$(1))-$(APP_ROOM_$(1))
 $$(APP_BASE_STAMP_$(1)):
 	@mkdir -p "$$(dir $$@)"
 	@touch "$$@"
 $(3)/$(1): $$(APP_OBJS_$(1)) $$(APP_EXTRA_OBJS_$(1)) $(LAUNCH_OBJS) $$(APP_EXTRA_LIBS_$(1)) $(LIBOS64_SO) $$(APP_BASE_STAMP_$(1))
 	@mkdir -p "$(3)"
-	$(LD) --defsym APP_BASE=$(APP_BASE_$(1)) --defsym APP_SLOT_SIZE=$(APP_SLOT_SIZE) $(LDFLAGS) $(if $(filter $(1),$(BIG_STACK_PROGRAMS)),$(BIG_STACK_LDFLAGS)) -o $$@ $$(APP_OBJS_$(1)) $$(APP_EXTRA_OBJS_$(1)) $(LAUNCH_OBJS) $$(APP_EXTRA_LIBS_$(1)) $(LIBOS64_SO)
+	$(LD) --defsym APP_BASE=$(APP_BASE_$(1)) --defsym APP_SLOT_SIZE=$(APP_ROOM_$(1)) $(LDFLAGS) $(if $(filter $(1),$(BIG_STACK_PROGRAMS)),$(BIG_STACK_LDFLAGS)) -o $$@ $$(APP_OBJS_$(1)) $$(APP_EXTRA_OBJS_$(1)) $(LAUNCH_OBJS) $$(APP_EXTRA_LIBS_$(1)) $(LIBOS64_SO)
 	@printf '  %-10s base %s\n' "$(1)" "$(APP_BASE_$(1))"
 endef
 $(foreach app,$(APPS),$(eval $(call APP_RULE,$(app),apps,$(BIN))))
