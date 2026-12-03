@@ -18,6 +18,7 @@
 //   in double precision.
 
 #include "media_pcm.h"
+#include <os64/media_channels.h>
 
 #define HALF_SQRT2 0.70710678118654752440
 
@@ -139,4 +140,13 @@ bool media_pcm_to_stereo(const media_pcm_in_t *in, int16_t *out)
         out[2 * f + 1] = to_s16(r / sum_r);
     }
     return true;
+}
+
+
+void os64_media_channels_stereo_s16(const float *left, const float *right, uint32_t frames, int16_t *out)
+{
+    for (uint32_t i = 0; i < frames; ++i) {
+        *out++ = to_s16(left[i]);
+        *out++ = to_s16(right[i]);
+    }
 }

@@ -1210,6 +1210,11 @@ static bool threads_done_locked(const yonder_media_t *m)
            (m->player == NULL || m->player_finished);
 }
 
+struct os64_media_output *yonder_media_shared_output(void)
+{
+    return audio_running() ? s_audio.output : NULL;
+}
+
 // Frees a session no thread is using any more (threads_done_locked).
 static void session_free(yonder_media_t *m)
 {

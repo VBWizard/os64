@@ -25,5 +25,8 @@ bool os64_media_channels_add(const float *const *input, uint32_t input_channels,
 bool os64_media_channels_gain(float *const *planes, uint32_t channels, uint32_t frames,
         const float *gain, uint32_t gain_values);
 
+// Interleave and quantize a stereo destination at the device boundary.
+void os64_media_channels_stereo_s16(const float *left, const float *right, uint32_t frames, int16_t *out);
+
 #pragma GCC visibility pop
 #endif

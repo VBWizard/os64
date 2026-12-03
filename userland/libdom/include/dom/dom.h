@@ -559,6 +559,10 @@ os64_dom_t *os64_dom_create_with_browser_jobs(os64_js_runtime_t *,
 os64_dom_t *os64_dom_create_with_web_audio(os64_js_runtime_t *, os64_html_document_t *,
     os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
     const os64_dom_web_audio_provider_t *, os64_js_outcome_t *);
+/* The optional live renderer table must outlive the binding. */
+os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *, os64_html_document_t *,
+    os64_page_state_t *, const os64_dom_options_t *, bool browser_jobs,
+    const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
 /* Host task selection: one cleanup, DOM reports and microtasks share its
  * budget. False for absent work, inactive binding or reentrant BUSY. A cluster
  * driver settles member reports; this call does not choose a registry owner. */
