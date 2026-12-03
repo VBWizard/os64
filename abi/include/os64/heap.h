@@ -39,8 +39,10 @@
 // a block appended after the version-1 fields is announced by a bit in
 // `extensions` instead: an older kernel reads the version-1 bytes
 // (OS64_HEAP_REPORT_V1_BYTES) and never looks at the word; a newer one reads
-// those first and the rest only when the bit is there, since a program
-// older than the bit ends at them.
+// those first and then only as far as the bits say, since a program older
+// than a bit ends before its fields: through the callers block for
+// OS64_HEAP_REPORT_CALLERS alone (OS64_HEAP_REPORT_CALLERS_BYTES), through
+// the rows' fields for OS64_HEAP_REPORT_ROWS (the whole struct).
 
 #define OS64_HEAP_REPORT_MAGIC    0x4845415052505421ULL   // "HEAPRPT!"
 #define OS64_HEAP_REPORT_VERSION  1
@@ -57,21 +59,46 @@
 #define OS64_HEAP_CLASSES         16
 #define OS64_HEAP_CLASS_MIN_SHIFT 4    // bucket 0 starts at 16 bytes
 
-// OS64_HEAP_REPORT_CALLERS: WHO MAPS. Every region the heap takes from the
-// kernel (a map) and gives back (an unmap) is booked to the code that asked:
-// the return address past the allocator's door, or past a wrapper that hands
-// its own caller's address through a `_from` door (os64/mem.h). A row is
-// made the first time an address takes a region and never moves or goes, so
-// two readings subtract row by row; a table that replaced its least used row
-// would make that subtraction meaningless. The last row is OTHERS (`caller`
-// OS64_HEAP_CALLER_OTHERS), every caller that came once the rest were made;
-// the heap's own pools are booked to OS64_HEAP_CALLER_POOLS. The addresses
-// are raw: /proc/<pid>/heap prints the task's libraries and their bases
-// beside them, and a record is mapped to names offline.
+// WHO MAPS. Every region the heap takes from the kernel (a map) and gives
+// back (an unmap) is booked to the code that asked: the return address past
+// the allocator's door, or past a wrapper that hands its own caller's
+// address through a `_from` door (os64/mem.h). A row is made the first time
+// an address takes a region and never moves or goes, so two readings
+// subtract row by row; a table that replaced its least used row would make
+// that subtraction meaningless. OTHERS (`caller` OS64_HEAP_CALLER_OTHERS)
+// holds every caller that came once the rows were all made; the heap's own
+// pools are booked to OS64_HEAP_CALLER_POOLS. The addresses are raw:
+// /proc/<pid>/heap prints the task's libraries and their bases beside them,
+// and a record is mapped to names offline.
+//
+// Two layouts carry the rows, each behind its bit:
+//
+//   OS64_HEAP_REPORT_CALLERS: OS64_HEAP_CALLERS rows inside this struct,
+//   OTHERS the last of them. What a program built before the rows' array
+//   publishes; libos64 no longer sets it, so in a newer program the block
+//   is 2.5 KiB of zeros.
+//
+//   OS64_HEAP_REPORT_ROWS: the rows in an array of libos64's own, which
+//   the struct names by address (`rows_at`), size (`rows_cap`) and how many
+//   are made (`rows_used`): row OS64_HEAP_ROW_POOLS is the pools', row
+//   OS64_HEAP_ROW_OTHERS is OTHERS, named rows follow. Made once, never
+//   moved, written under the same generation as everything else here.
+//   `unrowed` counts the distinct callers booked to OTHERS, up to
+//   OS64_HEAP_UNROWED_MAX, which means that many or more: a full table is
+//   visible the day it happens. A kernel older than its userland prints no
+//   caller table for a program that sets this bit alone.
+//
+// The address, size and count are the program's word: a reader bounds
+// them, copies the rows out of the program's memory before it believes any,
+// and never follows them past the copy.
 #define OS64_HEAP_REPORT_CALLERS  0x1u
+#define OS64_HEAP_REPORT_ROWS     0x2u
 #define OS64_HEAP_CALLERS         64
 #define OS64_HEAP_CALLER_POOLS    0u
 #define OS64_HEAP_CALLER_OTHERS   1u
+#define OS64_HEAP_ROW_POOLS       0u
+#define OS64_HEAP_ROW_OTHERS      1u
+#define OS64_HEAP_UNROWED_MAX     256u
 
 typedef struct
 {
@@ -129,10 +156,19 @@ typedef struct
 	// OS64_HEAP_REPORT_CALLERS
 	uint64_t callers_used;
 	os64_heap_caller_t callers[OS64_HEAP_CALLERS];
+
+	// OS64_HEAP_REPORT_ROWS
+	uint64_t rows_at;            // the rows' address in the program
+	uint64_t rows_cap;           // rows the array has
+	uint64_t rows_used;          // rows made, the pools' and OTHERS among them
+	uint64_t unrowed;            // distinct callers that found no row, at most OS64_HEAP_UNROWED_MAX
 } os64_heap_report_t;
 
 // The version-1 fields, all a kernel or a program older than any extension
 // knows.
 #define OS64_HEAP_REPORT_V1_BYTES offsetof(os64_heap_report_t, callers_used)
+// Through the callers block: a program that sets OS64_HEAP_REPORT_CALLERS
+// and not OS64_HEAP_REPORT_ROWS ends here.
+#define OS64_HEAP_REPORT_CALLERS_BYTES offsetof(os64_heap_report_t, rows_at)
 
 #endif // OS64_ABI_HEAP_H

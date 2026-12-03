@@ -3,12 +3,14 @@
 // host by tools/test_heap_host.c, in milliseconds; what this fixture proves is
 // everything the host cannot fake: that map/unmap really back it, that the
 // guard pages and demand paging behave, that /proc/<pid>/heap renders what
-// malloc published, and that a heap crime really does kill a task.
+// malloc published and reads a forged report only as far as its word holds,
+// and that a heap crime really does kill a task.
 //
 // Three personalities, chosen by argv so the roster can run all of them:
 //
 //   malloctest              the battery, /proc/<pid>/heap's callers and
-//                           libraries among it -> 0x0A110C00 ("ALLOC 00")
+//                           libraries and the forged reports among it
+//                           -> 0x0A110C00 ("ALLOC 00")
 //   malloctest doublefree   frees one block twice -> must die 0xF12EEBAD
 //   malloctest stomp        overruns a block -> must die 0xCA9A12ED
 //   malloctest threads [n]  n threads (default 4) hammering ONE shared heap,
@@ -41,6 +43,7 @@
 #define FAIL_POISON            0x0A110C0CUL   // a freed body was not poisoned
 #define FAIL_ALIGNED           0x0A110C0DUL   // os64_malloc_aligned broke a promise
 #define FAIL_CALLERS           0x0A110C0EUL   // /proc/<pid>/heap's callers or libraries wrong
+#define FAIL_FORGED            0x0A110C0FUL   // the kernel believed a forged report's word
 
 // ── the battery ─────────────────────────────────────────────────────────────
 
@@ -530,6 +533,250 @@ static uint32_t test_proc_callers(void)
     return 0;
 }
 
+// ── a row across a page (os64/heap.h, OS64_HEAP_REPORT_ROWS) ────────────────
+//
+// The rows' array is demand paged and the kernel copies made rows without
+// faulting a page in, so a row made with a field on a page nothing has
+// written yet would make the whole table unreadable. The row to make is the
+// one whose last field, bytes_given, is all that lies on the next page:
+// taking a region writes the fields before it, and only giving it back
+// writes that one, so each region here is held until the file is read.
+
+#define STRADDLE_HELD 520
+
+static uint32_t test_proc_row_straddle(void)
+{
+    static void *held[STRADDLE_HELD];
+    os64_heap_report_t report;
+    if (os64_heap_report_copy_sized(&report, sizeof(report)) != sizeof(report) ||
+        !(report.extensions & OS64_HEAP_REPORT_ROWS))
+        return FAIL_CALLERS;
+    uint64_t used = os64_heap_rows_copy(NULL, 0, NULL), target = report.rows_cap;
+    for (uint64_t k = used; k < report.rows_cap && target == report.rows_cap; k++)
+        if ((report.rows_at + k * sizeof(os64_heap_caller_t) + offsetof(os64_heap_caller_t, bytes_given)) % 4096 == 0)
+            target = k;
+    if (target == report.rows_cap) {
+        os64_printf("malloctest: no row left to make across a page (rows %lu of %lu at 0x%lx)\n",
+                    (unsigned long)used, (unsigned long)report.rows_cap, (unsigned long)report.rows_at);
+        return 0;
+    }
+    uint32_t n = 0, r = 0;
+    while (os64_heap_rows_copy(NULL, 0, NULL) <= target && n < STRADDLE_HELD) {
+        held[n] = os64_malloc_from(130 * 1024, (const void *)(uintptr_t)(0x5000000 + n * 16));
+        if (held[n++] == NULL) {
+            r = FAIL_NULL;
+            break;
+        }
+    }
+    uint64_t last = 0x5000000 + (uint64_t)(n - 1) * 16;
+    if (r == 0) {
+        char path[64], want[48];
+        os64_snprintf(path, sizeof(path), "/proc/%lu/heap", os64_taskid());
+        os64_snprintf(want, sizeof(want), "caller\t0x%lx taken 1 given 0", (unsigned long)last);
+        int32_t h = (int32_t)os64_open(path, "r");
+        static char text[65536];
+        size_t at = 0;
+        if (h >= 0) {
+            for (int64_t got; (got = os64_read(h, text + at, sizeof(text) - 1 - at)) > 0;)
+                at += (size_t)got;
+            os64_close(h);
+        }
+        text[at] = '\0';
+        bool unreadable = false, found = false;
+        for (const char *p = text; *p != '\0'; p++)
+            if (p == text || p[-1] == '\n') {
+                unreadable = unreadable || os64_memcmp(p, "callers\tunreadable", 18) == 0;
+                found = found || os64_memcmp(p, want, os64_strlen(want)) == 0;
+            }
+        if (os64_heap_rows_copy(NULL, 0, NULL) != target + 1 || unreadable || !found) {
+            os64_printf("malloctest: a row made across a page (row %lu, %lu rows): %s; the file:\n%s",
+                        (unsigned long)target, (unsigned long)os64_heap_rows_copy(NULL, 0, NULL),
+                        unreadable ? "the table was unreadable" : "its row was not printed", text);
+            r = FAIL_CALLERS;
+        }
+    }
+    for (uint32_t i = 0; i < n; i++)
+        os64_free(held[i]);
+    if (r == 0)
+        os64_printf("malloctest: a row made across a page of the rows reads (row %lu)\n", (unsigned long)target);
+    return r;
+}
+
+// ── a forged report (os64/heap.h): what the kernel takes of a program's word ─
+//
+// Each case publishes a report of its own making in place of libos64's
+// (os64_heap_publish is library plumbing; this fixture borrows it) and
+// reads what the kernel renders from it. It runs last: from the first case
+// on, /proc/<pid>/heap describes the forgeries, not this heap.
+
+static char s_forged_text[256 * 1024];
+
+static const char *forged_read(void)
+{
+    char path[64];
+    os64_snprintf(path, sizeof(path), "/proc/%lu/heap", os64_taskid());
+    int32_t h = (int32_t)os64_open(path, "r");
+    size_t at = 0;
+    if (h >= 0) {
+        for (;;) {
+            int64_t n = os64_read(h, s_forged_text + at, sizeof(s_forged_text) - 1 - at);
+            if (n <= 0)
+                break;
+            at += (size_t)n;
+        }
+        os64_close(h);
+    }
+    s_forged_text[at] = '\0';
+    return s_forged_text;
+}
+
+// Whether a line of `text` begins with `start`.
+static bool line_starts(const char *text, const char *start)
+{
+    size_t n = os64_strlen(start);
+    for (const char *p = text; *p != '\0'; p++)
+        if ((p == text || p[-1] == '\n') && os64_memcmp(p, start, n) == 0)
+            return true;
+    return false;
+}
+
+static uint64_t lines_starting(const char *text, const char *start)
+{
+    size_t n = os64_strlen(start);
+    uint64_t count = 0;
+    for (const char *p = text; *p != '\0'; p++)
+        if ((p == text || p[-1] == '\n') && os64_memcmp(p, start, n) == 0)
+            count++;
+    return count;
+}
+
+static void forged_begin(os64_heap_report_t *r, uint32_t bits)
+{
+    os64_memset(r, 0, sizeof(*r));
+    r->magic = OS64_HEAP_REPORT_MAGIC;
+    r->version = OS64_HEAP_REPORT_VERSION;
+    r->extensions = bits;
+}
+
+static uint32_t forged_fail(const char *what, const char *text)
+{
+    os64_printf("malloctest: forged report: %s; the file:\n%s", what, text);
+    return FAIL_FORGED;
+}
+
+static uint32_t test_proc_forged(void)
+{
+    // A program from before the rows' array: its report ends at its callers
+    // block, which ends at the end of its region, a guard page after it. A
+    // kernel that read as far as the rows' fields would fault on the guard
+    // and lose the whole report.
+    uint8_t *page = os64_map(4096);
+    if (page == NULL)
+        return FAIL_NULL;
+    os64_heap_report_t *old = (os64_heap_report_t *)(page + 4096 - OS64_HEAP_REPORT_CALLERS_BYTES);
+    os64_memset(old, 0, OS64_HEAP_REPORT_CALLERS_BYTES);
+    old->magic = OS64_HEAP_REPORT_MAGIC;
+    old->version = OS64_HEAP_REPORT_VERSION;
+    old->extensions = OS64_HEAP_REPORT_CALLERS;
+    old->callers_used = 2;
+    old->callers[0] = (os64_heap_caller_t){OS64_HEAP_CALLER_POOLS, 1, 0, 65536, 0};
+    old->callers[1] = (os64_heap_caller_t){0x1234, 2, 1, 8192, 4096};
+    old->callers[OS64_HEAP_CALLERS - 1] = (os64_heap_caller_t){OS64_HEAP_CALLER_OTHERS, 4, 4, 16384, 16384};
+    os64_heap_publish(old);
+    const char *text = forged_read();
+    if (!line_starts(text, "torn\tno") || !line_starts(text, "caller\tpools taken 1 given 0") ||
+        !line_starts(text, "caller\t0x1234 taken 2 given 1 bytes_taken 8192 bytes_given 4096") ||
+        !line_starts(text, "caller\tothers taken 4 given 4") || line_starts(text, "callers_unrowed"))
+        return forged_fail("a program's callers block at the end of its region was not read as it is", text);
+
+    // The rows' array, by address: the pools', OTHERS, named rows, one that
+    // took nothing; past the kernel's print cap, cut and said; a full
+    // table's unrowed count as that many or more. The old block, set too,
+    // is not read.
+    static os64_heap_report_t forged;
+    const uint64_t many = 1100;
+    os64_heap_caller_t *rows = os64_map(many * sizeof(*rows));
+    if (rows == NULL)
+        return FAIL_NULL;
+    rows[0] = (os64_heap_caller_t){OS64_HEAP_CALLER_POOLS, 3, 1, 3 * 65536, 65536};
+    rows[1] = (os64_heap_caller_t){OS64_HEAP_CALLER_OTHERS, 9, 8, 9 * 4096, 8 * 4096};
+    for (uint64_t i = 2; i < many; i++)
+        rows[i] = (os64_heap_caller_t){0x400000 + i * 16, 1, 0, 4096, 0};
+    rows[5].taken = 0;
+    forged_begin(&forged, OS64_HEAP_REPORT_ROWS | OS64_HEAP_REPORT_CALLERS);
+    forged.callers_used = 1;
+    forged.callers[0] = (os64_heap_caller_t){0xdead, 7, 7, 7, 7};
+    forged.rows_at = (uint64_t)(uintptr_t)rows;
+    forged.rows_cap = many;
+    forged.rows_used = many;
+    forged.unrowed = OS64_HEAP_UNROWED_MAX;
+    os64_heap_publish(&forged);
+    text = forged_read();
+    char want[64];
+    os64_snprintf(want, sizeof(want), "callers_cut\t%lu", (unsigned long)(many - 1024));
+    if (!line_starts(text, "caller\tpools taken 3 given 1") || !line_starts(text, "caller\tothers taken 9 given 8") ||
+        !line_starts(text, "caller\t0x400020 taken 1") || line_starts(text, "caller\t0x400050 ") ||
+        line_starts(text, "caller\t0xdead") || lines_starting(text, "caller\t") != 1023 ||
+        !line_starts(text, want) || !line_starts(text, "callers_unrowed\t256 or more") ||
+        !line_starts(text, "lib\t0x"))
+        return forged_fail("the rows' array was not read as it is, cut at the print cap", text);
+
+    // Rows the table holds whole, and an unrowed count short of the most.
+    forged.rows_used = 40;
+    forged.unrowed = 7;
+    os64_heap_publish(&forged);
+    text = forged_read();
+    if (lines_starting(text, "caller\t") != 39 || line_starts(text, "callers_cut") ||
+        !line_starts(text, "callers_unrowed\t7\n"))
+        return forged_fail("a table under the cap was cut, or its unrowed count misread", text);
+
+    // The program's word broken: each refused by name, nothing read through it.
+    static const struct { uint64_t at_offset, cap, used; const char *why; } kBad[] = {
+        {4, 40, 40, "callers\trefused (rows_at is not an aligned address"},
+        {0, 70000, 40, "callers\trefused (rows_cap past the most a reader takes"},
+        {0, 40, 41, "callers\trefused (rows_used past rows_cap"},
+    };
+    for (unsigned i = 0; i < sizeof(kBad) / sizeof(kBad[0]); i++) {
+        forged.rows_at = (uint64_t)(uintptr_t)rows + kBad[i].at_offset;
+        forged.rows_cap = kBad[i].cap;
+        forged.rows_used = kBad[i].used;
+        os64_heap_publish(&forged);
+        text = forged_read();
+        if (!line_starts(text, kBad[i].why) || line_starts(text, "caller\t") || !line_starts(text, "audit\tok"))
+            return forged_fail(kBad[i].why, text);
+    }
+    forged.rows_at = 0x0000800000000000ULL - 64;   // the lower half's end, less 64
+    forged.rows_cap = forged.rows_used = 40;
+    os64_heap_publish(&forged);
+    text = forged_read();
+    if (!line_starts(text, "callers\trefused (the rows reach past the task's half"))
+        return forged_fail("rows reaching past the task's half were not refused", text);
+
+    // Rows in memory the task no longer holds: unreadable, the report kept.
+    os64_heap_caller_t *gone = os64_map(4096);
+    if (gone == NULL)
+        return FAIL_NULL;
+    os64_unmap(gone);
+    forged.rows_at = (uint64_t)(uintptr_t)gone;
+    forged.rows_cap = forged.rows_used = 40;
+    os64_heap_publish(&forged);
+    text = forged_read();
+    if (!line_starts(text, "callers\tunreadable") || !line_starts(text, "audit\tok") ||
+        line_starts(text, "caller\t"))
+        return forged_fail("rows in memory the task no longer holds were believed", text);
+
+    // A report caught mid-change at every attempt is torn, and says so.
+    forged.rows_at = (uint64_t)(uintptr_t)rows;
+    forged.generation = 1;
+    os64_heap_publish(&forged);
+    text = forged_read();
+    if (!line_starts(text, "torn\tyes"))
+        return forged_fail("an odd generation was not torn", text);
+
+    os64_printf("malloctest: the kernel reads a forged report only as far as its word holds\n");
+    return 0;
+}
+
 // ── the crimes ──────────────────────────────────────────────────────────────
 
 static void crime_double_free(void)
@@ -900,6 +1147,9 @@ int main(int argc, char **argv)
 
     if ((r = test_proc_heap()) != 0)            return (int)r;
     if ((r = test_proc_callers()) != 0)         return (int)r;
+    if ((r = test_proc_row_straddle()) != 0)    return (int)r;
+    // LAST: from here on /proc/<pid>/heap describes forgeries.
+    if ((r = test_proc_forged()) != 0)          return (int)r;
 
     if (os64_heap_verify() != 0)
         return (int)FAIL_VERIFY;

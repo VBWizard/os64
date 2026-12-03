@@ -182,6 +182,13 @@ void os64_heap_report_copy(os64_heap_report_t *out);
 // past it, and reads an extension only when the copy's `extensions` has its
 // bit, which an older library never sets. Nothing is written past `size`.
 size_t os64_heap_report_copy_sized(os64_heap_report_t *out, size_t size);
+// This program's rows of who took regions (os64/heap.h, WHO MAPS), which
+// the report names by address and does not carry: the first `cap` of them
+// into `out` (none with a NULL `out`), and the count of distinct callers that
+// found no row into `*unrowed` (unless NULL; OS64_HEAP_UNROWED_MAX means that
+// many or more). Returns how many rows are made, which may be more than
+// `cap`. Taken under the heap's lock, so the rows and the count coexisted.
+uint64_t os64_heap_rows_copy(os64_heap_caller_t *out, uint64_t cap, uint64_t *unrowed);
 
 // Tell the kernel where this program's heap report lives, so procfs can
 // render /proc/<pid>/heap. LIBRARY PLUMBING — os64_heap_init calls it once

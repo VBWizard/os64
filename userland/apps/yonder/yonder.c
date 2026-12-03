@@ -11090,36 +11090,48 @@ static bool effects_lines(DiagText *e)
 }
 
 // WHO MAPS (os64/heap.h): every row of the heap's table of who took
-// regions, since the program began, as raw addresses, and the libraries to
-// read them against (their bases and file identities, which only the kernel
-// knows: /proc/self/heap's `lib` lines). Two lines, written again at each
-// reading; the addresses are mapped to names offline.
+// regions, since the program began, as raw addresses (os64_heap_rows_copy),
+// with how many callers found no row, and the libraries to read them against
+// (their bases and file identities, which only the kernel knows:
+// /proc/self/heap's `lib` lines). Two lines, written again at each reading;
+// the addresses are mapped to names offline.
 static void heap_callers_lines(Page *p)
 {
-    os64_heap_report_t heap;
-    if (os64_heap_report_copy_sized(&heap, sizeof(heap)) != sizeof(heap) ||
-        !(heap.extensions & OS64_HEAP_REPORT_CALLERS))
-        heap.callers_used = 0;
+    // The rows, copied once at their count as it was a moment ago: a row
+    // made between the two calls is left for the next reading.
+    uint64_t unrowed = 0;
+    uint64_t rows = os64_heap_rows_copy(NULL, 0, NULL);
+    os64_heap_caller_t *row = rows != 0 ? os64_malloc((size_t)rows * sizeof(*row)) : NULL;
+    if (row != NULL) {
+        uint64_t made = os64_heap_rows_copy(row, rows, &unrowed);
+        if (made < rows) rows = made;
+    } else {
+        rows = 0;
+    }
     DiagText t = {0}, l = {0};
-    uint64_t used = heap.callers_used < OS64_HEAP_CALLERS ? heap.callers_used : OS64_HEAP_CALLERS;
-    for (uint64_t i = 0; i < OS64_HEAP_CALLERS; i++) {
-        const os64_heap_caller_t *c = &heap.callers[i];
-        bool others = i == OS64_HEAP_CALLERS - 1 && c->caller == OS64_HEAP_CALLER_OTHERS;
-        if ((i >= used && !others) || c->taken == 0)
+    for (uint64_t i = 0; i < rows; i++) {
+        const os64_heap_caller_t *c = &row[i];
+        if (c->taken == 0)
             continue;
         char who[24];
-        if (others)
+        if (i == OS64_HEAP_ROW_OTHERS && c->caller == OS64_HEAP_CALLER_OTHERS)
             os64_snprintf(who, sizeof(who), "others");
-        else if (c->caller == OS64_HEAP_CALLER_POOLS)
+        else if (i == OS64_HEAP_ROW_POOLS && c->caller == OS64_HEAP_CALLER_POOLS)
             os64_snprintf(who, sizeof(who), "pools");
         else
             os64_snprintf(who, sizeof(who), "0x%lx", (unsigned long)c->caller);
         dt_put(&t, "%s%s taken %lu given %lu, %lu bytes taken", t.s != NULL ? "; " : "", who,
                (unsigned long)c->taken, (unsigned long)c->given, (unsigned long)c->bytes_taken);
     }
+    os64_free(row);
+    if (unrowed != 0)
+        dt_put(&t, "%sunrowed %lu%s", t.s != NULL ? "; " : "", (unsigned long)unrowed,
+               unrowed >= OS64_HEAP_UNROWED_MAX ? " or more" : "");
+    // The file's caller lines come before its libraries: a table of rows
+    // the size of libos64's runs to tens of KiB.
     uint8_t *file = NULL;
     size_t length = 0;
-    if (os64_slurp("/proc/self/heap", 64 * 1024, &file, &length) == OS64_SLURP_OK) {
+    if (os64_slurp("/proc/self/heap", 256 * 1024, &file, &length) == OS64_SLURP_OK) {
         for (size_t at = 0; at < length;) {
             size_t end = at;
             while (end < length && file[end] != '\n')
