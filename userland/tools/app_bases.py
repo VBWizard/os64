@@ -30,8 +30,9 @@ whole map) is deterministic for a given set of apps.
 
 WIDE APPS (SPANS)
   A slot is sized for an ordinary program, and one program can be
-  legitimately larger: yonder carries libway's session struct as static
-  storage, so its image passes 4MB on bss alone. WIDE names such a program
+  legitimately larger: most of yonder's image is static storage (bss),
+  libway's session struct about 2.2 MB of it, and with its code and data
+  the image is larger than one slot. WIDE names such a program
   and how many consecutive slots it takes. Wide apps are placed FIRST, each
   in `span` consecutive free slots found by the same hash-and-probe (a run
   never wraps past the window's end), then every other name as before, so
@@ -129,7 +130,7 @@ NSLOTS         = 443
 # The wide apps and how many consecutive slots each takes (see WIDE APPS in
 # the header). Every name not listed takes one.
 WIDE = {
-    "yonder": 2,    # its image is over 4MB, most of it bss (libway's session)
+    "yonder": 2,    # its image is over 4MB, most of it bss (libway's session ~2.2 MB of that)
 }
 
 # The PRELINK region, carved off the FRONT of the kernel's shared-library
