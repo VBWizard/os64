@@ -93,28 +93,22 @@ static bool claim_take(const char *profile, Claim *c)
     return true;
 }
 
-const char *yonder_favorites_import(const char *profile, const char *source, yonder_favorites_t **view)
+static const char *update(const char *profile, const char *path, yonder_favorites_t *incoming,
+                          const yonder_favorite_edit_t *edit, yonder_favorites_t **view)
 {
-    char path[OS64_PATH_MAX], temp[OS64_PATH_MAX];
+    char temp[OS64_PATH_MAX];
     static uint32_t temps;
-    if (!path_make(path, profile, "favorites.html"))
-        return "Favorites needs a valid profile folder.";
-    if (os64_streq(source, path))
-        return "This file is already the Favorites collection.";
     bool missing;
-    yonder_favorites_t *incoming = NULL, *merged = NULL;
-    const char *error = read_tree(source, false, &missing, &incoming);
-    if (error)
-        return error;
+    yonder_favorites_t *merged = NULL;
     Claim claim;
-    if (!claim_take(profile, &claim)) {
-        yonder_favorites_free(incoming);
-        return "Could not claim the Favorites file for writing. Try importing again.";
-    }
-
-    error = read_tree(path, true, &missing, &merged);
-    if (!error) {
+    if (!claim_take(profile, &claim))
+        return "Could not claim the Favorites file for writing. Try again.";
+    const char *error = read_tree(path, true, &missing, &merged);
+    if (!error && edit)
+        error = yonder_favorites_apply(merged, edit);
+    if (!error && incoming)
         yonder_favorites_merge(merged, incoming);
+    if (!error) {
         size_t length = 0;
         char *bytes = yonder_favorites_write(merged, &length);
         /* The combined collection may exceed the parser's arena or work
@@ -135,7 +129,6 @@ const char *yonder_favorites_import(const char *profile, const char *source, yon
     os64_close(claim.handle);
     remove_dir(claim.held);
     remove_dir(claim.claim);
-    yonder_favorites_free(incoming);
     if (error) {
         yonder_favorites_free(merged);
     } else {
@@ -143,4 +136,29 @@ const char *yonder_favorites_import(const char *profile, const char *source, yon
         *view = merged;
     }
     return error;
+}
+
+const char *yonder_favorites_import(const char *profile, const char *source, yonder_favorites_t **view)
+{
+    char path[OS64_PATH_MAX];
+    if (!path_make(path, profile, "favorites.html"))
+        return "Favorites needs a valid profile folder.";
+    if (os64_streq(source, path))
+        return "This file is already the Favorites collection.";
+    yonder_favorites_t *incoming = NULL;
+    bool missing;
+    const char *error = read_tree(source, false, &missing, &incoming);
+    if (!error)
+        error = update(profile, path, incoming, NULL, view);
+    yonder_favorites_free(incoming);
+    return error;
+}
+
+const char *yonder_favorites_save(const char *profile, const yonder_favorite_edit_t *edit,
+                                  yonder_favorites_t **view)
+{
+    char path[OS64_PATH_MAX];
+    if (!path_make(path, profile, "favorites.html"))
+        return "Favorites needs a valid profile folder.";
+    return update(profile, path, NULL, edit, view);
 }

@@ -114,7 +114,9 @@ Hiding the row leaves the whole collection accessible through Favorites.
 
 The address-bar star and Ctrl+D open the same save panel. It starts with the
 page title and last-used folder and offers **New Folder** before saving. A
-filled star opens the existing favorite for renaming, moving or removal.
+filled star opens the first matching favorite in collection order. Choose
+**Edit a favorite...** from Favorites to rename, move, or remove a specific
+entry, including one of several copies of the same URL.
 The page context menu offers **Add page to Favorites**. Right-clicking a
 link also offers **Add link to Favorites**, which uses the link text and
 destination in the same editor and leaves the current page open.
@@ -131,8 +133,8 @@ must preserve independent edits and publish the complete file by rename.
 | Read Chrome bookmark HTML and identify the toolbar folder | Implemented, host tested ([#828](https://github.com/VBWizard/os64/pull/828)) |
 | Merge imports and publish to the profile across windows | QEMU tested for stale views, contention and an abandoned writer claim ([#828](https://github.com/VBWizard/os64/pull/828)) |
 | Open links and folders from Favorites and the optional bar | Implemented, QEMU tested ([#828](https://github.com/VBWizard/os64/pull/828)) |
-| Save and edit the current page from the star or Ctrl+D | Open |
-| Save a page or a link from its context menu using the same editor | Open. ADDED 2026-12-02 following the import hardware test |
+| Save and edit the current page from the star or Ctrl+D | Implemented. QEMU tested renaming, moving, creating a folder, removing one duplicate, and reopening the collection. P5 verified the star, editing, and removal |
+| Save a page or a link from its context menu using the same editor | Implemented. QEMU tested both menus, including saving a link without navigation. P5 verified Add Page and Add Link. ADDED 2026-12-02 following the import hardware test |
 | Verify import, navigation and persistence on hardware | Real Chrome collection imported on the P5 on the first attempt. Navigation and restart checks remain open on hardware |
 
 In the import build, the Favorites menu shares the row with the toolbar

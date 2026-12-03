@@ -43,6 +43,7 @@
 #include "os64/ui_file_dialog.h"
 #include "os64/conf.h"
 #include "favorites_file.h"
+#include "favorite_dialog.h"
 #include "os64/ui_window.h"
 #include "os64/ui_icon.h"
 #include "os64/work.h"
@@ -1299,7 +1300,7 @@ static void preloads_free(Page *p);
 // something (the design state's C.7), with `notify` false when the page's
 // scripts are gone and hear nothing; a page that goes; and the provider a
 // page's scripts are given.
-#define FS_ROWS 15                  // the widgets the full-screen layout hides (kFsRows)
+#define FS_ROWS 16                  // the widgets the full-screen layout hides (kFsRows)
 static struct {
     uint64_t serial;                // the page that asked
     bool enter_owed, leave_owed;
@@ -3067,9 +3068,9 @@ static bool s_tab_back;
 // download's row offers its own (§ Downloads).
 enum {
     ACT_OPEN_LINK = 1, ACT_SAVE_LINK, ACT_COPY_LINK, ACT_OPEN_PICTURE, ACT_SAVE_PICTURE, ACT_COPY_PICTURE,
-    ACT_DOWNLOAD_CANCEL, ACT_DOWNLOAD_SHOW,
+    ACT_DOWNLOAD_CANCEL, ACT_DOWNLOAD_SHOW, ACT_FAVORITE_PAGE, ACT_FAVORITE_LINK,
 };
-enum { CONTEXT_LINK, CONTEXT_PICTURE, CONTEXT_BOTH, CONTEXT_DOWNLOAD, CONTEXT_MENUS };
+enum { CONTEXT_LINK, CONTEXT_PICTURE, CONTEXT_BOTH, CONTEXT_PAGE, CONTEXT_DOWNLOAD, CONTEXT_MENUS };
 
 static struct {
     int64_t win;
@@ -3090,6 +3091,7 @@ static struct {
     os64_ui_action_view_t *action_view;
     os64_ui_menu_model_t *context_menus[CONTEXT_MENUS];
     char context_link[OS64_FETCH_URL_MAX], context_picture[OS64_FETCH_URL_MAX];
+    char *context_page, context_page_title[512], context_link_title[512];
     // Programs this window spawned and has not collected (children_turn).
     uint32_t children;
     os64_ui_widget_t root, status, view, back, forward, reload, stop;
@@ -25959,6 +25961,65 @@ static bool context_openable(const char *address)
     return false;
 }
 
+static void favorite_request(const char *url, const char *title, yonder_favorite_t *original);
+
+static os64_ui_menu_model_t *context_model_at(int32_t x, int32_t y)
+{
+    const os64_html_node_t *link = NULL, *boxed = NULL;
+    (void)element_hit(x, y, &link, &boxed);
+    bool has_link = context_link_address(link, g.context_link, sizeof(g.context_link));
+    bool picture = context_picture_address(boxed, g.context_picture, sizeof(g.context_picture));
+    if (!has_link)
+        g.context_link[0] = 0;
+    if (!picture)
+        g.context_picture[0] = 0;
+    os64_free(g.context_page);
+    g.context_page = copy_text(g.page.way.url);
+    title_of(page_doc(&g.page), g.context_page_title, sizeof(g.context_page_title));
+    g.context_link_title[0] = 0;
+    if (has_link) {
+        size_t at = 0;
+        bool space = false;
+        for (const os64_html_node_t *n = link; n && at + 1 < sizeof(g.context_link_title); n = next_within(n, link)) {
+            const os64_html_attr_t *alt = n->tag == OS64_HTML_TAG_IMG || n->tag == OS64_HTML_TAG_AREA
+                ? os64_html_attr(n, "alt") : NULL;
+            const char *text = n->kind == OS64_HTML_TEXT ? n->text : alt ? alt->value : NULL;
+            if (!text)
+                continue;
+            size_t len = os64_strlen(text);
+            for (size_t i = 0; i < len;) {
+                char c = text[i];
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    space = at != 0;
+                    i++;
+                    continue;
+                }
+                uint32_t cp;
+                size_t bytes = os64_utf8_decode(text + i, len - i, &cp);
+                if (at + bytes + space >= sizeof(g.context_link_title))
+                    goto named;
+                if (space)
+                    g.context_link_title[at++] = ' ';
+                os64_memcpy(g.context_link_title + at, text + i, bytes);
+                at += bytes;
+                i += bytes;
+                space = false;
+            }
+        }
+named:
+        g.context_link_title[at] = 0;
+        if (!at) {
+            const os64_html_attr_t *label = os64_html_attr(link, "aria-label");
+            if (!label)
+                label = os64_html_attr(link, "title");
+            if (label && os64_strlen(label->value) < sizeof(g.context_link_title))
+                os64_strcopy(g.context_link_title, sizeof(g.context_link_title), label->value);
+        }
+    }
+    return g.context_menus[has_link ? (picture ? CONTEXT_BOTH : CONTEXT_LINK) :
+                           picture ? CONTEXT_PICTURE : CONTEXT_PAGE];
+}
+
 static void context_query(void *app, const os64_ui_action_context_t *ctx, uint32_t id,
                           os64_ui_action_state_t *out)
 {
@@ -25967,6 +26028,8 @@ static void context_query(void *app, const os64_ui_action_context_t *ctx, uint32
     out->checked = false;
     const Download *d = download_chosen();
     switch (id) {
+    case ACT_FAVORITE_PAGE: out->enabled = g.context_page && g.context_page[0]; break;
+    case ACT_FAVORITE_LINK: out->enabled = context_openable(g.context_link); break;
     case ACT_OPEN_LINK: out->enabled = context_openable(g.context_link); break;
     case ACT_SAVE_LINK: out->enabled = page_downloadable(g.context_link); break;
     case ACT_COPY_LINK: out->enabled = g.context_link[0] != '\0'; break;
@@ -26018,6 +26081,8 @@ static os64_ui_action_result_t context_invoke(void *app, const os64_ui_action_co
     if (!state.enabled)
         return (os64_ui_action_result_t){OS64_UI_REFUSED, 0};
     switch (id) {
+    case ACT_FAVORITE_PAGE: favorite_request(g.context_page, g.context_page_title, NULL); break;
+    case ACT_FAVORITE_LINK: favorite_request(g.context_link, g.context_link_title, NULL); break;
     case ACT_OPEN_LINK: context_open(g.context_link); break;
     case ACT_SAVE_LINK: download_ask_page(g.context_link, NULL); break;
     case ACT_COPY_LINK: context_copy(g.context_link, "Link address copied."); break;
@@ -26041,6 +26106,10 @@ static bool context_valid(void *cookie, uint64_t generation) { (void)cookie; ret
 static bool context_menus_make(void)
 {
     static const os64_ui_action_spec_t specs[] = {
+        {ACT_FAVORITE_PAGE, OS64_UI_ACTION_COMMAND, 0, "Add Page to Favorites...",
+         "Save or edit this page", NULL, 'f', {0, 0}},
+        {ACT_FAVORITE_LINK, OS64_UI_ACTION_COMMAND, 0, "Add Link to Favorites...",
+         "Save or edit the link without opening it", NULL, 'b', {0, 0}},
         {ACT_OPEN_LINK, OS64_UI_ACTION_COMMAND, 0, "Open Link in New Window",
          "Open the link in a window of its own", NULL, 'w', {0, 0}},
         {ACT_SAVE_LINK, OS64_UI_ACTION_COMMAND, 0, "Save Link As...",
@@ -26064,18 +26133,20 @@ static bool context_menus_make(void)
     os64_ui_action_context_t ctx = {NULL, 1, context_retain, context_release, context_valid};
     if (os64_ui_action_view_create(g.actions, &ctx, &g.action_view) != OS64_UI_OK)
         return false;
+    const os64_ui_menu_entry_t page[] = {{.action = ACT_FAVORITE_PAGE}};
     const os64_ui_menu_entry_t link[] = {{.action = ACT_OPEN_LINK}, {.action = ACT_SAVE_LINK},
-                                         {.action = ACT_COPY_LINK}};
+                                         {.action = ACT_COPY_LINK}, {.action = ACT_FAVORITE_LINK}, {.action = ACT_FAVORITE_PAGE}};
     const os64_ui_menu_entry_t picture[] = {{.action = ACT_OPEN_PICTURE}, {.action = ACT_SAVE_PICTURE},
-                                            {.action = ACT_COPY_PICTURE}};
+                                            {.action = ACT_COPY_PICTURE}, {.action = ACT_FAVORITE_PAGE}};
     const os64_ui_menu_entry_t both[] = {{.action = ACT_OPEN_LINK}, {.action = ACT_SAVE_LINK},
-                                         {.action = ACT_COPY_LINK}, {.kind = OS64_UI_MENU_SEPARATOR},
+                                         {.action = ACT_COPY_LINK}, {.action = ACT_FAVORITE_LINK}, {.kind = OS64_UI_MENU_SEPARATOR},
                                          {.action = ACT_OPEN_PICTURE}, {.action = ACT_SAVE_PICTURE},
-                                         {.action = ACT_COPY_PICTURE}};
+                                         {.action = ACT_COPY_PICTURE}, {.action = ACT_FAVORITE_PAGE}};
     const os64_ui_menu_entry_t download[] = {{.action = ACT_DOWNLOAD_CANCEL}, {.action = ACT_DOWNLOAD_SHOW}};
-    return os64_ui_menu_model_create(g.actions, link, 3, &g.context_menus[CONTEXT_LINK]) == OS64_UI_OK &&
-           os64_ui_menu_model_create(g.actions, picture, 3, &g.context_menus[CONTEXT_PICTURE]) == OS64_UI_OK &&
-           os64_ui_menu_model_create(g.actions, both, 7, &g.context_menus[CONTEXT_BOTH]) == OS64_UI_OK &&
+    return os64_ui_menu_model_create(g.actions, page, 1, &g.context_menus[CONTEXT_PAGE]) == OS64_UI_OK &&
+           os64_ui_menu_model_create(g.actions, link, sizeof(link)/sizeof(*link), &g.context_menus[CONTEXT_LINK]) == OS64_UI_OK &&
+           os64_ui_menu_model_create(g.actions, picture, sizeof(picture)/sizeof(*picture), &g.context_menus[CONTEXT_PICTURE]) == OS64_UI_OK &&
+           os64_ui_menu_model_create(g.actions, both, sizeof(both)/sizeof(*both), &g.context_menus[CONTEXT_BOTH]) == OS64_UI_OK &&
            os64_ui_menu_model_create(g.actions, download, 2, &g.context_menus[CONTEXT_DOWNLOAD]) == OS64_UI_OK;
 }
 
@@ -26104,19 +26175,7 @@ static bool view_context(os64_ui_widget_t *w, const os64_gui_event_t *ev, void *
     int32_t x = keyboard ? g.pointer_x : ev->mouse.x, y = keyboard ? g.pointer_y : ev->mouse.y;
     // The picture is the hit box's element, not the answer: over an image
     // map the answer is the region, and the picture under it is still one.
-    const os64_html_node_t *link = NULL, *boxed = NULL;
-    (void)element_hit(x, y, &link, &boxed);
-    bool has_link = context_link_address(link, g.context_link, sizeof(g.context_link));
-    bool has_picture = context_picture_address(boxed, g.context_picture, sizeof(g.context_picture));
-    if (!has_link)
-        g.context_link[0] = '\0';
-    if (!has_picture)
-        g.context_picture[0] = '\0';
-    if (!has_link && !has_picture)
-        return false;
-    os64_ui_menu_model_t *model = g.context_menus[has_link && has_picture ? CONTEXT_BOTH
-                                                  : has_link              ? CONTEXT_LINK
-                                                                          : CONTEXT_PICTURE];
+    os64_ui_menu_model_t *model = context_model_at(x, y);
     if (g.modern && scripts_live()) {
         s_pointer_menu = model; s_pointer_menu_anchor = (os64_gui_rect_t){x,y,0,0};
         s_pointer_menu_serial = g.page_serial;
@@ -26818,7 +26877,7 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll)
 // The rows the full-screen layout hides.
 static os64_ui_widget_t *const kFsRows[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.downloads, &g.field.w,
                                             &g.vbar.w, &g.hbar.w, &g.qpanel, &g.qno, &g.qyes, &g.qlabel, &g.badge,
-                                            &g.status, &favorites.menu};
+                                            &g.status, &favorites.menu, &favorites.star};
 _Static_assert(sizeof(kFsRows) / sizeof(kFsRows[0]) == FS_ROWS, "FS_ROWS counts kFsRows");
 
 // The full-screen layout: the view is the window, and every row is hidden.
@@ -26927,6 +26986,8 @@ static os64_font_status_t layout_window(bool staged)
         field_end = menu.x - gap;
     }
     layout_place(&favorites.menu, menu, staged);
+    layout_place(&favorites.star, (os64_gui_rect_t){field_end - bh, pad, bh, bh}, staged);
+    field_end -= bh;
     layout_place(&g.field.w, (os64_gui_rect_t){x, pad, field_end - x, bh}, staged);
     top += favorites_layout(area.w, pad + fw + gap, top, bh, staged);
     int32_t bottom = area.h - pad - bh;
@@ -27418,18 +27479,21 @@ static void window_event_handle(const os64_gui_event_t *event)
         frame_answered(&ev);
         return;
     }
-    // The Save dialog is modal (§ Downloads): a press, a key, the wheel or
+    // The download and favorite dialogs are modal. A press, a key, the wheel or
     // Settings brings it forward instead. Cancel a page gesture before the
     // dialog takes over; its later release drains without activating it.
-    if (s_save.window > 0 &&
+    int64_t modal = s_save.window > 0 ? s_save.window : yonder_favorite_dialog_window();
+    if (modal > 0 &&
         (ev.type == OS64_GUI_EVENT_MOUSE_BUTTON_DOWN || ev.type == OS64_GUI_EVENT_KEY_DOWN ||
          ev.type == OS64_GUI_EVENT_MOUSE_WHEEL || ev.type == OS64_GUI_EVENT_SETTINGS)) {
         yonder_scripts_pointer_cancel(g.page.scripts);
         s_pointer_cancel_owed = true;
         pointer_cancel_run();
-        (void)os64_gui_window_focus(s_save.window);
+        (void)os64_gui_window_focus(modal);
         return;
     }
+    if (favorite_key(&ev))
+        return;
     // The reading chord (s_reading_keys), written on the record as it
     // comes, so any write carries the count: yonder's alone, taken here
     // before any page or control sees a key.
@@ -27705,6 +27769,7 @@ int main(int argc, char **argv)
     s_step_class.cancel = step_cancel;
     g.back.cls = g.forward.cls = &s_step_class;
     g.back.on_context = g.forward.on_context = step_context;
+    favorite_star_init();
     os64_ui_button(&favorites.menu, "Favorites", favorite_click, NULL);
     os64_ui_button(&favorites.more, ">>", favorite_click, NULL);
     for (size_t i = 0; i < FAVORITES_SLOTS; i++) {
@@ -27732,7 +27797,7 @@ int main(int argc, char **argv)
     os64_ui_button(&g.qno, "No", NULL, NULL);
     // The status widget ends the permanent controls. page_widgets_chain
     // replaces its following siblings when the page changes.
-    os64_ui_widget_t *kids[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.field.w, &g.downloads,
+    os64_ui_widget_t *kids[] = {&g.back, &g.forward, &g.reload, &g.stop, &g.field.w, &favorites.star, &g.downloads,
                                 &favorites.menu, &g.view, &g.vbar.w, &g.hbar.w, &g.qpanel,
                                 &g.qlabel, &g.qyes, &g.qno, &g.badge, &g.status};
     for (size_t i = 0; i < sizeof(kids) / sizeof(kids[0]); i++) {
@@ -27987,6 +28052,10 @@ int main(int argc, char **argv)
     // this should. The menus' verbs go only once the controller has, which
     // borrows them; one it would not let go keeps them too.
     yonder_settings_close();
+    yonder_favorite_dialog_close();
+    os64_free(g.context_page);
+    os64_free(favorites.shown_url);
+    os64_free(favorites.request_url);
     if (favorites.picker.window > 0)
         (void)os64_ui_file_dialog_close(&favorites.picker);
     if (g.menus)

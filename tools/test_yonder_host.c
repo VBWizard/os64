@@ -3744,6 +3744,69 @@ static void favorites_cases(void)
     yonder_favorites_free(tree);
 }
 
+static void favorites_editor_cases(void)
+{
+    size_t len = 0;
+    char *html = slurp("tools/fixtures/chrome-favorites.html", &len);
+    yonder_favorites_t *view = yonder_favorites_read(html, len);
+    yonder_favorites_t *disk = yonder_favorites_read(html, len);
+    free(html);
+    expect("editor: independent window snapshots", view && disk && view->bar && disk->bar, NULL);
+    if (!view || !disk || !view->bar || !disk->bar)
+        goto done;
+    yonder_favorite_t *dev = view->bar->children, *pull = dev->children;
+    yonder_favorite_t *video = pull->next, *later = video->next;
+    expect("editor: local address finds the imported absolute path",
+           yonder_favorite_by_url(view->first, "file:///tests/pages/example.html") == video->children->next, NULL);
+    yonder_favorite_edit_t edit = {.snapshot = view, .original = pull, .folder = dev,
+                                    .title = "Reviews", .url = pull->url};
+    const char *why = yonder_favorites_apply(disk, &edit);
+    yonder_favorite_t *first = disk->bar->children->children;
+    expect("editor: rename preserves order and embedded icon",
+           !why && !strcmp(first->title, "Reviews") && first->icon && first->next && !first->next->url, why);
+    expect("editor: stale second rename refused", yonder_favorites_apply(disk, &edit) != NULL, NULL);
+    edit = (yonder_favorite_edit_t){.snapshot = view, .original = later, .folder = video,
+        .title = "Second copy", .url = later->url, .new_folder = "Watch later"};
+    why = yonder_favorites_apply(disk, &edit);
+    yonder_favorite_t *made = disk->last_folder;
+    expect("editor: move the requested duplicate, preserve the other and the unrelated rename",
+           !why && made && made->children && !strcmp(made->children->title, "Second copy") &&
+           made->parent == first->next && made->children->parent == made &&
+           !strcmp(made->parent->children->title, "Demo") && !first->next->next &&
+           !strcmp(first->title, "Reviews"), why);
+    char *bytes = yonder_favorites_write(disk, &len);
+    yonder_favorites_t *round = bytes ? yonder_favorites_read(bytes, len) : NULL;
+    expect("editor: selected nested folder survives restart",
+           round && round->last_folder && !strcmp(round->last_folder->title, "Watch later"), NULL);
+    yonder_favorites_free(round);
+    os64_free(bytes);
+    edit = (yonder_favorite_edit_t){.snapshot = view, .title = "One", .url = "https://new.test/"};
+    why = yonder_favorites_apply(disk, &edit);
+    expect("editor: add at root", !why && disk->last_at_root && !disk->last_folder &&
+           yonder_favorite_by_url(disk->first, edit.url), why);
+    expect("editor: concurrent add of the same URL refused", yonder_favorites_apply(disk, &edit) != NULL, NULL);
+    bytes = yonder_favorites_write(disk, &len);
+    round = bytes ? yonder_favorites_read(bytes, len) : NULL;
+    expect("editor: root preference survives restart", round && round->last_at_root, NULL);
+    os64_free(bytes);
+    if (round) {
+        edit = (yonder_favorite_edit_t){.snapshot = round, .remove = true,
+            .original = yonder_favorite_by_url(round->first, "https://new.test/")};
+        why = yonder_favorites_apply(disk, &edit);
+        expect("editor: remove exactly one saved favorite", !why &&
+               !yonder_favorite_by_url(disk->first, "https://new.test/") && disk->bar->children == first->parent, why);
+    }
+    yonder_favorites_free(round);
+    yonder_favorites_t *blank = os64_calloc(1, sizeof(*blank));
+    expect("editor: first save in an empty profile can target the toolbar",
+           blank && yonder_favorites_ensure_bar(blank) && blank->bar && blank->first == blank->bar &&
+           !strcmp(blank->bar->title, "Favorites Bar"), NULL);
+    yonder_favorites_free(blank);
+done:
+    yonder_favorites_free(disk);
+    yonder_favorites_free(view);
+}
+
 int main(int argc, char **argv)
 {
     os64_text_options_t o = {
@@ -3772,6 +3835,7 @@ int main(int argc, char **argv)
         s_small_cache = yonder_paint_cache_new(SMALL_CACHE_BUDGET);
         s_suite_scratch = yonder_scratch_new();
         favorites_cases();
+        favorites_editor_cases();
         scratch_cases();
         scratch_paint_cases();
         paint_cases();
