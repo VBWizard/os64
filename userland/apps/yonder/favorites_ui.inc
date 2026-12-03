@@ -4,9 +4,12 @@
 static struct {
     yonder_favorites_t *tree;
     char profile[OS64_PATH_MAX];
-    bool show, importing, picker_failed;
+    bool show, importing, picker_failed, filled, choosing_edit, editing, request;
+    char *shown_url, *request_url;
+    char request_title[512];
+    yonder_favorite_t *original;
     os64_ui_file_dialog_t picker;
-    os64_ui_widget_t menu, buttons[FAVORITES_SLOTS], more;
+    os64_ui_widget_t menu, buttons[FAVORITES_SLOTS], more, star;
     char titles[FAVORITES_SLOTS][40];
     yonder_favorite_t *overflow;
     struct {
@@ -45,7 +48,9 @@ static void favorite_label(char *out, size_t cap, const yonder_favorite_t *e, bo
 
 static void favorite_open(yonder_favorite_t *e)
 {
-    if (e->url) {
+    if (e->url && favorites.choosing_edit) {
+        favorite_request(e->url, e->title, e);
+    } else if (e->url) {
         g.chain = 0;
         open_address(e->url, NAV_GO, NULL, NULL);
         os64_ui_set_focus(&g.ui, &g.view);
@@ -77,10 +82,19 @@ static void favorite_pick(void *user, size_t row)
             on_resize(&g.ui);
             return;
         }
-        row -= 2;
+        if (row == 2) {
+            favorites.choosing_edit = true;
+            favorites.levels[favorites.depth].first = favorites.tree ? favorites.tree->first : NULL;
+            favorites.levels[favorites.depth++].root = false;
+            favorites_list();
+            return;
+        }
+        row -= 3;
     } else if (level) {
         if (row == 0) {
             favorites.depth--;
+            if (favorites.levels[favorites.depth-1].root)
+                favorites.choosing_edit = false;
             favorites_list();
             return;
         }
@@ -102,7 +116,7 @@ static void favorites_list(void)
     size_t level = favorites.depth - 1;
     yonder_favorite_t *first = favorites.levels[level].first;
     bool root = favorites.levels[level].root;
-    size_t count = root ? 2 : (level ? 1 : 0);
+    size_t count = root ? 3 : (level ? 1 : 0);
     for (yonder_favorite_t *e = first; e; e = e->next)
         count++;
     if (!first)
@@ -118,6 +132,7 @@ static void favorites_list(void)
         if (root) {
             labels[i++] = "Import bookmarks...";
             labels[i++] = favorites.show ? "Hide Favorites Bar" : "Show Favorites Bar";
+            labels[i++] = "Edit a favorite...";
         } else if (level) {
             labels[i++] = "< Back";
         }
@@ -130,6 +145,8 @@ static void favorites_list(void)
             labels[i++] = root ? "No favorites yet" : "Empty folder";
         for (i = 0; i < count; i++)
             enabled[i] = first || i + 1 < count;
+        if (root)
+            enabled[2] = first != NULL;
         os64_ui_menu_list_t list = {
             .labels = labels, .enabled = enabled, .count = count, .selected = count,
             .widget = favorites.anchor, .pick = favorite_pick, .user = &favorites,
@@ -145,6 +162,9 @@ static void favorites_list(void)
 
 static void favorite_click(os64_ui_widget_t *w, void *user)
 {
+    if (favorites.request || favorites.editing)
+        return;
+    favorites.choosing_edit = false;
     favorites.anchor = w;
     favorites.depth = 0;
     if (w == &favorites.menu || w == &favorites.more) {
@@ -156,6 +176,89 @@ static void favorite_click(os64_ui_widget_t *w, void *user)
     } else if (user) {
         favorite_open(user);
     }
+}
+
+static void favorite_star_sync(bool changed)
+{
+    const char *url = g.page.way.url;
+    if (!changed && favorites.shown_url && os64_streq(url, favorites.shown_url))
+        return;
+    os64_free(favorites.shown_url);
+    favorites.shown_url = copy_text(url);
+    favorites.filled = url[0] && favorites.tree && yonder_favorite_by_url(favorites.tree->first, url);
+    os64_ui_set_enabled(&g.ui, &favorites.star, url[0] != 0);
+    os64_ui_mark_dirty(&g.ui, &favorites.star);
+}
+
+static void favorite_request(const char *url, const char *title, yonder_favorite_t *original)
+{
+    if (yonder_favorite_dialog_window() > 0) {
+        (void)os64_gui_window_focus(yonder_favorite_dialog_window());
+        return;
+    }
+    if (favorites.importing || favorites.request || favorites.editing || !url || !url[0])
+        return;
+    favorites.original = original;
+    if (!original) {
+        favorites.request_url = copy_text(url);
+        if (!favorites.request_url) {
+            status_rest("Out of memory opening the Favorites editor.");
+            return;
+        }
+        os64_strcopy(favorites.request_title, sizeof(favorites.request_title), title);
+    }
+    favorites.request = true;
+}
+
+static void favorite_page(os64_ui_widget_t *w, void *user)
+{
+    (void)w;
+    (void)user;
+    char title[512];
+    title_of(page_doc(&g.page), title, sizeof(title));
+    favorite_request(g.page.way.url, title, NULL);
+}
+
+static bool favorite_key(const os64_gui_event_t *ev)
+{
+    unsigned mods = ev->key.modifiers & (OS64_GUI_MOD_CTRL | OS64_GUI_MOD_SHIFT | OS64_GUI_MOD_ALT);
+    char a = ev->key.ascii;
+    if (ev->type != OS64_GUI_EVENT_KEY_DOWN || mods != OS64_GUI_MOD_CTRL ||
+        (a != ('D' & 0x1f) && a != 'd' && a != 'D'))
+        return false;
+    fs_leave(true);
+    favorite_page(NULL, NULL);
+    return true;
+}
+
+/* The stock bitmap face has no outlined/filled star pair. Draw both from
+ * one silhouette, in the button's theme color, at the address row's size. */
+static void favorite_star_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_theme_t *theme)
+{
+    static const uint16_t rows[] = {0x0080,0x0080,0x01c0,0x01c0,0x03e0,0x7fff,0x3ffe,
+                                    0x1ffc,0x0ff8,0x07f0,0x07f0,0x0ff8,0x0e38,0x181c,0x1004};
+    os64_ui_button_face(w, ctx, theme);
+    int32_t size = w->bounds.h >= 40 && w->bounds.w >= 40 ? 2 : 1;
+    int32_t x = w->bounds.x + (w->bounds.w - 15 * size)/2;
+    int32_t y = w->bounds.y + (w->bounds.h - 15 * size)/2;
+    for (int i = 0; i < 15; i++) {
+        uint16_t bits = rows[i];
+        if (!favorites.filled && i && i < 14)
+            bits &= ~(rows[i-1] & rows[i+1] & (rows[i]<<1) & (rows[i]>>1));
+        for (int j = 0; j < 15; j++)
+            if (bits & (1u << j))
+                os64_draw_fill_rect(&ctx->surf, (os64_gui_rect_t){x+j*size,y+i*size,size,size},
+                                    w->disabled ? theme->disabled_fg : theme->button_fg);
+    }
+}
+
+static void favorite_star_init(void)
+{
+    static os64_ui_class_t cls;
+    os64_ui_button(&favorites.star, "Favorite", favorite_page, NULL);
+    cls = *favorites.star.cls;
+    cls.paint = favorite_star_paint;
+    favorites.star.cls = &cls;
 }
 
 static void favorites_bind(void)
@@ -173,10 +276,58 @@ static void favorites_bind(void)
     }
     favorites.depth = 0;
     favorites.overflow = NULL;
+    favorite_star_sync(true);
 }
 
 static void favorites_turn(void)
 {
+    favorite_star_sync(false);
+    if (favorites.editing && yonder_favorite_dialog_window() <= 0) {
+        favorites.editing = false;
+        yonder_favorites_t *result = yonder_favorite_dialog_result();
+        if (result) {
+            os64_ui_menu_list_detach(g.menus, &favorites);
+            yonder_favorites_free(favorites.tree);
+            favorites.tree = result;
+            favorites_bind();
+            on_resize(&g.ui);
+            status_rest("Favorites updated.");
+        } else {
+            const char *why = yonder_favorites_load(favorites.profile, &favorites.tree);
+            if (why)
+                status_rest(why);
+            favorites_bind();
+            on_resize(&g.ui);
+        }
+        (void)os64_gui_window_focus(g.win);
+    }
+    if (favorites.request && os64_ui_dispatcher_can_create(&g.dispatcher) && !os64_ui_menu_active(g.menus)) {
+        favorites.request = false;
+        const char *why = NULL;
+        yonder_favorite_t *original = favorites.original;
+        if (!original) {
+            why = yonder_favorites_load(favorites.profile, &favorites.tree);
+            if (!why) {
+                favorites_bind();
+                on_resize(&g.ui);
+                original = yonder_favorite_by_url(favorites.tree->first, favorites.request_url);
+            }
+        }
+        if (!why && !yonder_favorites_ensure_bar(favorites.tree))
+            why = "Out of memory preparing Favorites.";
+        if (!why) {
+            favorites.editing = yonder_favorite_dialog_open(g.win, &g.dispatcher, favorites.profile,
+                favorites.tree, original, favorites.request_title[0] ? favorites.request_title : favorites.request_url,
+                favorites.request_url);
+            if (!favorites.editing)
+                why = "Could not open the Favorites editor.";
+        }
+        favorites.original = NULL;
+        os64_free(favorites.request_url);
+        favorites.request_url = NULL;
+        if (why)
+            status_rest(why);
+    }
     if (!favorites.importing)
         return;
     os64_ui_file_dialog_t *d = &favorites.picker;

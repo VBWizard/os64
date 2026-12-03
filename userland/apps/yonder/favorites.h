@@ -2,6 +2,7 @@
 #define YONDER_FAVORITES_H
 
 #include <stddef.h>
+#include <stdbool.h>
 
 #define YONDER_FAVORITES_MAX (8u * 1024u * 1024u)
 
@@ -9,11 +10,12 @@ typedef struct yonder_favorite {
     char *title;
     char *url;  /* NULL for a folder. */
     char *icon; /* Imported ICON attribute, if present. */
-    struct yonder_favorite *children, *next;
+    struct yonder_favorite *children, *next, *parent;
 } yonder_favorite_t;
 
 typedef struct {
-    yonder_favorite_t *first, *bar;
+    yonder_favorite_t *first, *bar, *last_folder;
+    bool last_at_root;
 } yonder_favorites_t;
 
 /* Read a complete Netscape bookmark HTML export into an independent tree.
@@ -27,4 +29,17 @@ void yonder_favorites_free(yonder_favorites_t *favorites);
 void yonder_favorites_merge(yonder_favorites_t *saved, yonder_favorites_t *incoming);
 char *yonder_favorites_write(const yonder_favorites_t *tree, size_t *length);
 
+/* A draft borrows its original entry and selected folder from its snapshot.
+ * Root is NULL. new_folder, when nonempty, is created under that selection
+ * as part of Save. Changes are applied to a freshly read, disposable tree. */
+typedef struct {
+    const yonder_favorites_t *snapshot;
+    const yonder_favorite_t *original, *folder;
+    const char *title, *url, *new_folder;
+    bool remove;
+} yonder_favorite_edit_t;
+
+bool yonder_favorites_ensure_bar(yonder_favorites_t *tree);
+yonder_favorite_t *yonder_favorite_by_url(yonder_favorite_t *first, const char *url);
+const char *yonder_favorites_apply(yonder_favorites_t *tree, const yonder_favorite_edit_t *edit);
 #endif

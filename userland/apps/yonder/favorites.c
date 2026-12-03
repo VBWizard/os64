@@ -61,7 +61,7 @@ void yonder_favorites_free(yonder_favorites_t *favorites)
 }
 
 static bool read_list(const Node *list, yonder_favorites_t *tree, yonder_favorite_t **tail,
-                      bool top_level)
+                      yonder_favorite_t *parent)
 {
     /* Chrome leaves DT open around a folder's DL. Writers that close the DT
      * put the DL beside it instead. A pending folder belongs to this list. */
@@ -70,7 +70,7 @@ static bool read_list(const Node *list, yonder_favorites_t *tree, yonder_favorit
         if (n->kind != OS64_HTML_ELEMENT || n->ns != OS64_HTML_NS_HTML)
             continue;
         if (n->tag == OS64_HTML_TAG_DL && pending) {
-            if (!read_list(n, tree, &pending->children, false))
+            if (!read_list(n, tree, &pending->children, pending))
                 return false;
             pending = NULL;
         }
@@ -90,6 +90,7 @@ static bool read_list(const Node *list, yonder_favorites_t *tree, yonder_favorit
         yonder_favorite_t *entry = os64_calloc(1, sizeof(*entry));
         if (!entry)
             return false;
+        entry->parent = parent;
         *tail = entry;
         tail = &entry->next;
         size_t length = title_text(label, NULL);
@@ -100,11 +101,13 @@ static bool read_list(const Node *list, yonder_favorites_t *tree, yonder_favorit
         entry->title[length] = 0;
         if (folder) {
             const os64_html_attr_t *marker = os64_html_attr(label, "personal_toolbar_folder");
-            if (top_level && !tree->bar && marker && os64_streq_nocase(marker->value, "true"))
+            if (!parent && !tree->bar && marker && os64_streq_nocase(marker->value, "true"))
                 tree->bar = entry;
+            if (os64_html_attr(label, "data-yonder-last-folder"))
+                tree->last_folder = entry;
             const Node *nested = child(n, OS64_HTML_TAG_DL);
             if (nested) {
-                if (!read_list(nested, tree, &entry->children, false))
+                if (!read_list(nested, tree, &entry->children, entry))
                     return false;
             } else {
                 pending = entry;
@@ -142,7 +145,9 @@ yonder_favorites_t *yonder_favorites_read(const void *bytes, size_t length)
         const Node *list = child(doc->body, OS64_HTML_TAG_DL);
         if (list) {
             tree = os64_calloc(1, sizeof(*tree));
-            if (tree && !read_list(list, tree, &tree->first, true)) {
+            if (tree)
+                tree->last_at_root = os64_html_attr(list, "data-yonder-last-folder") != NULL;
+            if (tree && !read_list(list, tree, &tree->first, NULL)) {
                 yonder_favorites_free(tree);
                 tree = NULL;
             }
@@ -164,6 +169,8 @@ void yonder_favorites_merge(yonder_favorites_t *saved, yonder_favorites_t *incom
             yonder_favorite_t **end = &saved->bar->children;
             while (*end)
                 end = &(*end)->next;
+            for (yonder_favorite_t *c = entry->children; c; c = c->next)
+                c->parent = saved->bar;
             *end = entry->children;
             entry->children = NULL;
             incoming->bar = NULL;
@@ -175,7 +182,7 @@ void yonder_favorites_merge(yonder_favorites_t *saved, yonder_favorites_t *incom
             tail = &entry->next;
         }
     }
-    incoming->first = incoming->bar = NULL;
+    incoming->first = incoming->bar = incoming->last_folder = NULL;
 }
 
 typedef struct {
@@ -213,16 +220,18 @@ static bool escaped(Writer *w, const char *s)
     }
 }
 
-static bool write_list(Writer *w, const yonder_favorite_t *entry, const yonder_favorite_t *bar)
+static bool write_list(Writer *w, const yonder_favorite_t *entry, const yonder_favorites_t *tree, bool root)
 {
-    if (!LITERAL(w, "<DL><p>\n"))
+    if (!LITERAL(w, "<DL") || (root && tree->last_at_root && !LITERAL(w, " DATA-YONDER-LAST-FOLDER")) ||
+        !LITERAL(w, "><p>\n"))
         return false;
     for (; entry; entry = entry->next) {
         if (!entry->url) {
             if (!LITERAL(w, "<DT><H3") ||
-                (entry == bar && !LITERAL(w, " PERSONAL_TOOLBAR_FOLDER=\"true\"")) ||
+                (entry == tree->last_folder && !LITERAL(w, " DATA-YONDER-LAST-FOLDER")) ||
+                (entry == tree->bar && !LITERAL(w, " PERSONAL_TOOLBAR_FOLDER=\"true\"")) ||
                 !LITERAL(w, ">") || !escaped(w, entry->title) || !LITERAL(w, "</H3>\n") ||
-                !write_list(w, entry->children, bar))
+                !write_list(w, entry->children, tree, false))
                 return false;
         } else if (!LITERAL(w, "<DT><A HREF=\"") || !escaped(w, entry->url) ||
                    (entry->icon && (!LITERAL(w, "\" ICON=\"") || !escaped(w, entry->icon))) ||
@@ -237,7 +246,7 @@ static bool write_tree(Writer *w, const yonder_favorites_t *tree)
 {
     return LITERAL(w, "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META CHARSET=\"UTF-8\">\n"
                       "<TITLE>Favorites</TITLE>\n<H1>Favorites</H1>\n") &&
-           write_list(w, tree->first, tree->bar);
+           write_list(w, tree->first, tree, true);
 }
 
 char *yonder_favorites_write(const yonder_favorites_t *tree, size_t *length)
@@ -253,4 +262,163 @@ char *yonder_favorites_write(const yonder_favorites_t *tree, size_t *length)
     w.bytes[w.used] = 0;
     *length = w.used;
     return w.bytes;
+}
+
+static yonder_favorite_t **siblings(yonder_favorites_t *tree, yonder_favorite_t *parent)
+{
+    return parent ? &parent->children : &tree->first;
+}
+
+static void append(yonder_favorites_t *tree, yonder_favorite_t *parent, yonder_favorite_t *entry)
+{
+    yonder_favorite_t **tail = siblings(tree, parent);
+    while (*tail)
+        tail = &(*tail)->next;
+    *tail = entry;
+    entry->parent = parent;
+}
+
+static yonder_favorite_t *make_entry(const char *title, const char *url)
+{
+    yonder_favorite_t *entry = os64_calloc(1, sizeof(*entry));
+    if (entry) {
+        entry->title = copy(title);
+        entry->url = url ? copy(url) : NULL;
+        if (!entry->title || (url && !entry->url)) {
+            free_entries(entry);
+            return NULL;
+        }
+    }
+    return entry;
+}
+
+bool yonder_favorites_ensure_bar(yonder_favorites_t *tree)
+{
+    if (!tree->bar) {
+        tree->bar = make_entry("Favorites Bar", NULL);
+        if (!tree->bar)
+            return false;
+        append(tree, NULL, tree->bar);
+    }
+    return true;
+}
+
+/* An Os64 absolute file path and its displayed file URL open the same page. */
+static const char *address_key(const char *url)
+{
+    return os64_strlen(url) >= 8 && !os64_memcmp(url, "file:///", 8) ? url + 7 : url;
+}
+
+yonder_favorite_t *yonder_favorite_by_url(yonder_favorite_t *first, const char *url)
+{
+    for (yonder_favorite_t *e = first; e; e = e->next) {
+        if (e->url && os64_streq(address_key(e->url), address_key(url)))
+            return e;
+        if (e->children) {
+            yonder_favorite_t *found = yonder_favorite_by_url(e->children, url);
+            if (found)
+                return found;
+        }
+    }
+    return NULL;
+}
+
+static bool same_entry(const yonder_favorite_t *a, const yonder_favorite_t *b)
+{
+    return os64_streq(a->title, b->title) &&
+           (a->url && b->url ? os64_streq(a->url, b->url) : a->url == b->url);
+}
+
+/* A folder is identified within its parent. For identical siblings keep the
+ * selected occurrence and check the multiplicity before changing a copy.
+ * An unrelated insertion or removal therefore does not retarget the edit. */
+static yonder_favorite_t *resolve(yonder_favorites_t *disk, const yonder_favorites_t *snapshot,
+                                  const yonder_favorite_t *item)
+{
+    if (item == snapshot->bar)
+        return disk->bar;
+    yonder_favorite_t *parent = item->parent ? resolve(disk, snapshot, item->parent) : NULL;
+    if (item->parent && !parent)
+        return NULL;
+    size_t count = 0, index = 0;
+    for (const yonder_favorite_t *s = item->parent ? item->parent->children : snapshot->first; s; s = s->next) {
+        if (s == item)
+            index = count;
+        if (same_entry(s, item))
+            count++;
+    }
+    size_t seen = 0;
+    yonder_favorite_t *match = NULL;
+    for (yonder_favorite_t *s = *siblings(disk, parent); s; s = s->next)
+        if (same_entry(s, item) && seen++ == index)
+            match = s;
+    return seen == count ? match : NULL;
+}
+
+static void unlink_entry(yonder_favorites_t *tree, yonder_favorite_t *e)
+{
+    yonder_favorite_t **p = siblings(tree, e->parent);
+    while (*p != e)
+        p = &(*p)->next;
+    *p = e->next;
+    e->next = NULL;
+}
+
+const char *yonder_favorites_apply(yonder_favorites_t *tree, const yonder_favorite_edit_t *edit)
+{
+    const char *memory = "Out of memory editing Favorites.";
+    if (!yonder_favorites_ensure_bar(tree))
+        return memory;
+    yonder_favorite_t *old = edit->original ? resolve(tree, edit->snapshot, edit->original) : NULL;
+    if (edit->original && !old)
+        return "This favorite changed in another window. Reopen it to edit the current version.";
+    if (edit->remove) {
+        if (!old || !old->url)
+            return "Select a saved link to remove.";
+        unlink_entry(tree, old);
+        free_entries(old);
+        return NULL;
+    }
+    if (!edit->url || !edit->url[0])
+        return "Enter an address for this favorite.";
+    if (!old && yonder_favorite_by_url(tree->first, edit->url) &&
+        !yonder_favorite_by_url(edit->snapshot->first, edit->url))
+        return "This address was saved in another window. Reopen it to edit that favorite.";
+    yonder_favorite_t *parent = edit->folder ? resolve(tree, edit->snapshot, edit->folder) : NULL;
+    if (edit->folder && !parent)
+        return "The selected folder changed. Reopen the editor to choose a folder.";
+    if (edit->new_folder && edit->new_folder[0]) {
+        yonder_favorite_t *folder = make_entry(edit->new_folder, NULL);
+        if (!folder)
+            return memory;
+        append(tree, parent, folder);
+        parent = folder;
+    }
+    yonder_favorite_t *entry = make_entry(edit->title, edit->url);
+    if (!entry)
+        return memory;
+    if (old) {
+        if (os64_streq(old->url, entry->url)) {
+            entry->icon = old->icon;
+            old->icon = NULL;
+        }
+        if (old->parent == parent) {
+            yonder_favorite_t **p = siblings(tree, parent);
+            while (*p != old)
+                p = &(*p)->next;
+            *p = entry;
+            entry->parent = parent;
+            entry->next = old->next;
+            old->next = NULL;
+        } else {
+            unlink_entry(tree, old);
+            append(tree, parent, entry);
+        }
+        free_entries(old);
+    } else {
+        append(tree, parent, entry);
+    }
+    tree->last_folder = parent;
+    tree->last_at_root = parent == NULL;
+    return NULL;
 }
