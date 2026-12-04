@@ -907,6 +907,18 @@ typedef enum {
 // text/plain page has no tree of its own, so it is given one.
 typedef struct Page {
     way_page_t way;
+    // THE PAGE TREE (IFRAME.md § The Page tree): a frame's content is a
+    // Page held by the Page whose document has the frame's element.
+    // `parent` is that Page, NULL at a root; `frame` is the element, a node
+    // of the parent's document, borrowed and not held (a child is freed
+    // before its parent's document on every path); `first_child` and
+    // `next_sibling` are its frames, in the order they were made. A root
+    // is by value in `g`, a child on the heap and its parent's. A move of
+    // a Page moves its frames with it (page_move, page_children_move); any
+    // other struct copy borrows them, and only page_clear frees them.
+    struct Page *parent;
+    const os64_html_node_t *frame;
+    struct Page *first_child, *next_sibling;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -971,6 +983,12 @@ typedef struct Page {
     // in a winner is resolved against (flow_layer_t.sheet).
     int32_t cascade_entry[SHEETS_MAX];
     uint64_t serial;
+    // What names the page to its pictures' and web fonts' jobs, for its
+    // whole life (page_of_identity): its first serial, a root's being its
+    // navigation's, which its scripts' host carries too. `serial` cannot
+    // be it: it names the sheet table, and moves at every rebuild, while a
+    // picture asked for before the rebuild is still the page's.
+    uint64_t identity;
     // The pictures, one per address, and for each of libpage's pictures
     // (os64_page_image) and backgrounds (os64_page_background) which of
     // these it is, -1 for one that will not be fetched.
@@ -1359,9 +1377,12 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll);
 // Whether an element other than the root is full screen: what is shown,
 // hit and scrolled is that element alone.
 static bool fs_layer(void);
+static void page_children_free(Page *p);
 
 static void page_clear(Page *p)
 {
+    // Its frames first, each with its own, while its document still is.
+    page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
     fs_page_going(p);
@@ -3219,8 +3240,9 @@ static struct {
     // mailbox. Its mailbox is held here while it is current; a bell from
     // any other is not read. `kind`, `crumb` and `fragment` are what
     // arriving needs; `sent` is the window's own copy of a form being sent,
-    // kept for the page that comes back (Reload sends it again).
-    struct {
+    // kept for the page that comes back (Reload sends it again). The type
+    // is Stream (named below `g`), and this the window's one.
+    struct Stream {
         bool active;
         yonder_mail_t *mail;
         NavKind kind;
@@ -3435,6 +3457,145 @@ static struct {
     uint8_t key_seq;
     uint8_t cancelled_arrow_bursts;
 } g;   // zeroed: the session's histories are large, and .data would carry them in the file
+
+// A page arriving: its parse, its scripts until it has arrived, its record.
+typedef struct Stream Stream;
+
+// ── The page tree (IFRAME.md § The Page tree) ──────────────────────────
+//
+// Every Page the window holds, visited once each: the roots in their roles
+// — the page on screen, the one stream_finish holds for its
+// DOMContentLoaded (its own local, so a root of its own), the one waiting
+// for its sheets, the one arriving — and under each its frames, depth
+// first by the links. A root is skipped should it be another's slot. The
+// walk allocates nothing, and with no frames costs a test or two a role.
+typedef struct {
+    Page *roots[4];
+    int32_t nroots, next;
+    Page *at;
+} PageWalk;
+
+static Page *page_walk_next(PageWalk *w)
+{
+    Page *p = w->at;
+    if (p != NULL && p->first_child != NULL)
+        return w->at = p->first_child;
+    // Up to the nearest next sibling, never past the root.
+    for (; p != NULL && p->parent != NULL; p = p->parent)
+        if (p->next_sibling != NULL)
+            return w->at = p->next_sibling;
+    return w->at = w->next < w->nroots ? w->roots[w->next++] : NULL;
+}
+
+static Page *page_walk_first(PageWalk *w)
+{
+    w->nroots = w->next = 0;
+    w->at = NULL;
+    w->roots[w->nroots++] = &g.page;
+    Page *held = g.finishing.page;
+    if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page)
+        w->roots[w->nroots++] = held;
+    if (g.coming.active)
+        w->roots[w->nroots++] = &g.coming.page;
+    if (g.stream.active)
+        w->roots[w->nroots++] = &g.stream.page;
+    return page_walk_next(w);
+}
+
+// The Page whose sheet table `serial` names (Page.serial; the stream's own
+// while its page arrives), NULL for none: a sheet's job's owner.
+static Page *page_of_serial(uint64_t serial)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if ((p == &g.stream.page ? g.stream.serial : p->serial) == serial)
+            return p;
+    return NULL;
+}
+
+// The Page `identity` names (Page.identity; the stream's serial while its
+// page arrives), NULL for none or 0: a picture's or a web font's job's owner.
+static Page *page_of_identity(uint64_t identity)
+{
+    if (identity == 0)
+        return NULL;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if ((p == &g.stream.page ? g.stream.serial : p->identity) == identity)
+            return p;
+    return NULL;
+}
+
+// `to` takes `from`'s frames, which name it as their parent from now on;
+// `from` holds none.
+static void page_children_move(Page *to, Page *from)
+{
+    to->first_child = from->first_child;
+    from->first_child = NULL;
+    for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
+        c->parent = to;
+}
+
+// A Page moved whole into another slot, its frames with it; `from` is left
+// empty.
+static void page_move(Page *to, Page *from)
+{
+    *to = *from;
+    page_children_move(to, from);
+    os64_memset(from, 0, sizeof(*from));
+}
+
+// A new frame of `parent`'s, last among its frames, filling `frame`: an
+// empty Page with numbers of its own, its document and its scripts' host
+// (made with its serial) the caller's to give it. NULL with no memory.
+// `unused`: its caller in the browser is frames' birth, IFRAME_TRACKER.csv's
+// F.7; the host's page tree case calls it.
+__attribute__((unused)) static Page *page_child_new(Page *parent, const os64_html_node_t *frame)
+{
+    Page *child = os64_calloc(1, sizeof(*child));
+    if (child == NULL)
+        return NULL;
+    child->serial = child->identity = ++g.pages_made;
+    child->parent = parent;
+    child->frame = frame;
+    Page **last = &parent->first_child;
+    while (*last != NULL)
+        last = &(*last)->next_sibling;
+    *last = child;
+    return child;
+}
+
+static void sheets_leave(Page *p);
+static void pictures_leave(Page *p);
+
+// A frame taken out of its parent's list and freed, its own frames first
+// (page_clear's): what it has out is cancelled, then it goes.
+static void page_child_free(Page *child)
+{
+    Page **at = &child->parent->first_child;
+    while (*at != child)
+        at = &(*at)->next_sibling;
+    *at = child->next_sibling;
+    sheets_leave(child);
+    pictures_leave(child);
+    page_clear(child);
+    os64_free(child);
+}
+
+static void page_children_free(Page *p)
+{
+    while (p->first_child != NULL)
+        page_child_free(p->first_child);
+}
+
+// The page's frames unloaded, each one's own first (page_departs).
+static void page_children_depart(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        page_children_depart(c);
+        yonder_scripts_depart(c->scripts);
+    }
+}
 
 // What marked the whole view for a paint (mark_whole), counted by the
 // paint (s_cost.whole_by). A paint of the whole view that none of yonder's
@@ -6703,8 +6864,9 @@ static void refresh_if_declared(void)
 // THE PAGE ON SCREEN DEPARTS: a navigation away from it has become a page,
 // whose parse begins now (stream_parser), or the window is closing. This is
 // where a browser unloads the document, and so does yonder: its scripts'
-// runtime is retired (yonder_scripts_depart), so no task of its runs again,
-// and what it changed in its storage is committed now, so the next page's
+// runtime is retired (yonder_scripts_depart), its frames' first, so no
+// task of theirs runs again, and what they changed in storage is
+// committed now, so the next page's
 // scripts read it: localStorage in the file, sessionStorage in the
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
@@ -6716,6 +6878,7 @@ static void page_departs(void)
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
     census_depart(&g.page);
+    page_children_depart(&g.page);
     yonder_scripts_depart(g.page.scripts);
 }
 
@@ -6835,8 +6998,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     page_clear(&g.page);
     // After the departure write (page_clear), which names the page's fonts.
     webfonts_leave();
-    g.page = *fresh;
-    os64_memset(fresh, 0, sizeof(*fresh));
+    page_move(&g.page, fresh);
     // The entries its scripts made before it was shown join the session:
     // those behind it each a new way, as a pushState is, and those ahead
     // of it (a Back before it was shown made them) where Forward goes. A
@@ -6962,7 +7124,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
     // A streamed page has its serial from the start of its navigation: its
     // scripts' fetches already carry it.
     if (fresh->serial == 0)
-        fresh->serial = ++g.pages_made;
+        fresh->serial = fresh->identity = ++g.pages_made;
     // DOMContentLoaded's listeners may have changed the tree since the
     // model was built; the sheet table is read from the model.
     if (!page_model_refresh(fresh)) {
@@ -6982,8 +7144,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         return;
     }
     g.coming.active = true;
-    g.coming.page = *fresh;
-    os64_memset(fresh, 0, sizeof(*fresh));
+    page_move(&g.coming.page, fresh);
     g.coming.kind = kind;
     if (crumb != NULL)
         g.coming.crumb = *crumb;
@@ -7208,6 +7369,9 @@ static void stream_drop(void)
     if (g.asker == ASK_WORKER)
         bar_forget();
     os64_html_document_t *doc = g.stream.parser != NULL ? os64_html_parser_abandon(g.stream.parser) : NULL;
+    // Its frames go first, as page_clear's do: the stream's page is never
+    // given to page_clear.
+    page_children_free(&g.stream.page);
     // The sheets it sent for are not wanted; their holds are on the
     // document, which goes last.
     sheets_leave(&g.stream.page);
@@ -8352,7 +8516,8 @@ static void coming_show(void)
 {
     if (!g.coming.active)
         return;
-    Page page = g.coming.page;
+    Page page;
+    page_move(&page, &g.coming.page);
     NavKind kind = g.coming.kind;
     way_position_t crumb = g.coming.crumb;
     char fragment[sizeof(g.coming.fragment)];
@@ -21458,7 +21623,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         yonder_scripts_activate(g.stream.scripts);
     fresh.scripts = g.stream.scripts;
     fresh.state = g.stream.state;
-    fresh.serial = g.stream.serial;
+    fresh.serial = fresh.identity = g.stream.serial;
     // The record is the page's from here: stream_drop below must not end it.
     fresh.diag = g.stream.diag;
     g.stream.diag = NULL;
@@ -21525,7 +21690,8 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
-    // owes, a scroll it asked for.
+    // owes, a scroll it asked for. So do its frames.
+    page_children_move(&fresh, found);
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
