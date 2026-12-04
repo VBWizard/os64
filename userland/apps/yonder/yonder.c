@@ -17276,25 +17276,22 @@ static bool fetchable(const char *url)
            (os64_strlen(url) > 7 && os64_memcmp(url, "file://", 7) == 0);
 }
 
-// The host a serial names, in whichever role its page is: arriving, held
+// The host a serial names, in whichever role its page is — arriving, held
 // by stream_finish for its DOMContentLoaded, waiting for its sheets, or on
-// screen. NULL: its page is gone. A script's request is its own page's
-// wherever that page is: what the window gives it of a page — its origin,
-// a `src` script's Referer, the record it is written in — comes from this
-// host, and a serial that finds none is refused, which the page sees as a
-// network error, never taken as the page on screen's.
+// screen — or a frame of any of them. NULL: its page is gone. A script's
+// request is its own page's wherever that page is: what the window gives
+// it of a page — its origin, a `src` script's Referer, the record it is
+// written in — comes from this host, and a serial that finds none is
+// refused, which the page sees as a network error, never taken as the page
+// on screen's.
 static yonder_scripts_t *scripts_for(uint64_t serial)
 {
-    if (g.stream.scripts != NULL && yonder_scripts_serial(g.stream.scripts) == serial)
-        return g.stream.scripts;
-    if (g.finishing.page != NULL && g.finishing.page->scripts != NULL &&
-        yonder_scripts_serial(g.finishing.page->scripts) == serial)
-        return g.finishing.page->scripts;
-    if (g.coming.active && g.coming.page.scripts != NULL &&
-        yonder_scripts_serial(g.coming.page.scripts) == serial)
-        return g.coming.page.scripts;
-    if (g.page.scripts != NULL && yonder_scripts_serial(g.page.scripts) == serial)
-        return g.page.scripts;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        yonder_scripts_t *host = page_scripts(p);
+        if (host != NULL && yonder_scripts_serial(host) == serial)
+            return host;
+    }
     return NULL;
 }
 
@@ -18522,14 +18519,15 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
 // The document a host's page is, for the asks its task made.
 static const os64_html_document_t *scripts_doc(const yonder_scripts_t *host)
 {
-    if (host == g.page.scripts)
-        return page_doc(&g.page);
-    if (g.coming.active && host == g.coming.page.scripts)
-        return page_doc(&g.coming.page);
-    if (g.finishing.page != NULL && host == g.finishing.page->scripts)
-        return page_doc(g.finishing.page);
-    if (host == g.stream.scripts && g.stream.parser != NULL)
-        return os64_html_parser_document(g.stream.parser);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p != &g.stream.page) {
+            if (host == p->scripts)
+                return page_doc(p);
+        } else if (host == g.stream.scripts && g.stream.parser != NULL) {
+            return os64_html_parser_document(g.stream.parser);
+        }
+    }
     return NULL;
 }
 
@@ -19610,19 +19608,21 @@ static uint64_t resizes_next(void)
 // and moves the session when it arrives (session_go, g.traversing).
 
 // The page whose document `doc` is: on screen, held by stream_finish,
-// waiting for its sheets, or arriving. NULL for none.
+// waiting for its sheets, or arriving, or a frame of any of them. NULL for
+// none.
 static Page *page_of_doc(const os64_html_document_t *doc)
 {
     if (doc == NULL)
         return NULL;
-    if (page_doc(&g.page) == doc)
-        return &g.page;
-    if (g.finishing.page != NULL && page_doc(g.finishing.page) == doc)
-        return g.finishing.page;
-    if (g.coming.active && page_doc(&g.coming.page) == doc)
-        return &g.coming.page;
-    if (g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc)
-        return stream_page();
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p != &g.stream.page) {
+            if (page_doc(p) == doc)
+                return p;
+        } else if (g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc) {
+            return stream_page();
+        }
+    }
     return NULL;
 }
 
@@ -19637,14 +19637,10 @@ static Page *page_of_host(const yonder_scripts_t *host)
 {
     if (host == NULL)
         return NULL;
-    if (host == g.page.scripts)
-        return &g.page;
-    if (g.finishing.page != NULL && host == g.finishing.scripts)
-        return g.finishing.page;
-    if (g.coming.active && host == g.coming.page.scripts)
-        return &g.coming.page;
-    if (g.stream.active && host == g.stream.scripts)
-        return stream_page();
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (host == page_scripts(p))
+            return p == &g.stream.page ? stream_page() : p;
     return NULL;
 }
 
