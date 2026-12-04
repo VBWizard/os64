@@ -1265,7 +1265,9 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     }
     /* Leaving, in yonder's own order as it closes: the pool first, which
      * lets go of what it still holds, then the pages, which write their
-     * records. */
+     * records, the session history the page's own entries are in, and
+     * after the departure write, which reads their counts, the canvases'
+     * kept draws. */
     clock_step=0;
     rp_release_all();
     pool_submit_hook=NULL; pool_cancel_hook=NULL; pool_open=false; g.pool=NULL; rp_order=NULL;
@@ -1274,6 +1276,12 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     forms_drop();
     page_clear(&g.page); page_clear(&g.coming.page);
+    way_history_clear(&g.way);
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    /* The list of canvases a paint acknowledges unseen is the process's,
+     * kept between paints, and yonder's process ending is what lets it go;
+     * a replay ends a window and not its process, so it lets it go here. */
+    os64_free(s_unseen_canvases); s_unseen_canvases=NULL; s_nunseen_canvases=s_unseen_cap=0;
     os64_ui_font_release(&g.ui);
     os64_text_font_release(probe_font); probe_font=NULL;
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"replay: the page's text is all let go");
@@ -2205,7 +2213,8 @@ static way_head_t rp_head(int status, const char *reason, const char *type, cons
  * and neither side holds a line an input made. Let be, by their keys: a
  * `paint stages` line, whose times are the processor's counter
  * (YONDER_DIAGNOSTICS.md § What paints cost), which no clock of the
- * harness moves, and a `script heap` line, whose peak is the engine's
+ * harness moves, the same counter's values on the `paint` line, by their
+ * shape (rp_paint_shape), and a `script heap` line, whose peak is the engine's
  * allocations in whatever order the run made them, and the memory census's
  * lines (`memory`, `memory dom`, `memory script`, `memory timeline`,
  * `census`; MEMORY_CENSUS.md), whose figures are the run's own; and
@@ -2224,6 +2233,94 @@ static bool rp_let_be(const char *line, size_t len, bool replay) {
                        (len>=15 && !strncmp(line,"REPLAY budget: ",15)) ||
                        (len>=23 && !strncmp(line,"REPLAY not reproduced: ",23))));
 }
+/* Whether `s` (`n` bytes) is the decimal and tenth `D.D` with `tail` after
+ * it, the way the paint line writes a time. */
+static bool rp_tenths_then(const char *s, size_t n, const char *tail) {
+    size_t i=0, t=strlen(tail);
+    while(i<n && isdigit((unsigned char)s[i])) i++;
+    if(i==0 || i+2>n || s[i]!='.' || !isdigit((unsigned char)s[i+1])) return false;
+    return n-(i+2)==t && !memcmp(s+i+2,tail,t);
+}
+/* Whether `s` (`n` bytes) is digits and then `tail`. */
+static bool rp_digits_then(const char *s, size_t n, const char *tail) {
+    size_t i=0, t=strlen(tail);
+    while(i<n && isdigit((unsigned char)s[i])) i++;
+    return i>0 && n-i==t && !memcmp(s+i,tail,t);
+}
+/* A `paint` line, its clauses ("; " between them) copied into `out` with
+ * the values the processor's counter decides put as `#`: how busy the
+ * loop was and the longest wait, both counted in its ticks; and the
+ * longest task, which task it was, how long it took and the layouts it
+ * forced, since the counter is what chose it among the tasks; with its
+ * forced layouts by phase, two clauses, when it forced any. Each clause
+ * is put so only in the shape yonder writes it (paint_lines, yonder.c),
+ * so a clause gone, come, or written otherwise still differs. The rest of
+ * the line is the harness's clocks and the page's counts, and is compared
+ * as it is. `out` holds `len`+1 bytes; the length written. */
+static size_t rp_paint_shape(const char *line, size_t len, char *out) {
+    static const char kBusy[]="the main loop busy ", kWait[]="the longest wait ", kTask[]="the longest task ",
+        kPhases[]="the longest task's forced layouts by phase: ";
+    size_t at=0, n=0;
+    bool phases=false;
+    while(at<=len) {
+        const char *c=line+at, *end=rp_find(c,len-at,"; ",2);
+        size_t cl=end!=NULL ? (size_t)(end-c) : len-at;
+        const char *put=NULL;
+        if(phases) {
+            /* The phases' last clause: `N boxes, M of them copied`. */
+            const char *comma=rp_find(c,cl,", ",2);
+            if(comma!=NULL && rp_digits_then(c,(size_t)(comma-c)," boxes") &&
+               rp_digits_then(comma+2,cl-(size_t)(comma+2-c)," of them copied"))
+                put="# boxes, # of them copied";
+            phases=false;
+        } else if(cl>sizeof(kBusy)-1 && !memcmp(c,kBusy,sizeof(kBusy)-1) &&
+                  rp_digits_then(c+sizeof(kBusy)-1,cl-(sizeof(kBusy)-1),"%")) {
+            put="the main loop busy #%";
+        } else if(cl>sizeof(kWait)-1 && !memcmp(c,kWait,sizeof(kWait)-1) &&
+                  rp_digits_then(c+sizeof(kWait)-1,cl-(sizeof(kWait)-1)," ms")) {
+            put="the longest wait # ms";
+        } else if(cl>sizeof(kPhases)-1 && !memcmp(c,kPhases,sizeof(kPhases)-1)) {
+            put="the longest task's forced layouts by phase: #";
+            phases=true;
+        } else if(cl>sizeof(kTask)-1 && !memcmp(c,kTask,sizeof(kTask)-1)) {
+            /* `<what>, D.D ms, forcing N layouts in D.D ms`: found from its
+             * end, since what the task was may hold anything. */
+            const char *forcing=NULL;
+            for(const char *f=c;(f=rp_find(f,cl-(size_t)(f-c),", forcing ",10))!=NULL;f++) forcing=f;
+            const char *took=NULL;
+            if(forcing!=NULL)
+                for(const char *f=c+sizeof(kTask)-1;f<forcing;f++)
+                    if(f[0]==',' && f[1]==' ') took=f;
+            const char *in=forcing!=NULL ? rp_find(forcing,cl-(size_t)(forcing-c)," layouts in ",12) : NULL;
+            if(took!=NULL && in!=NULL && took>c+sizeof(kTask)-1 &&
+               rp_tenths_then(took+2,(size_t)(forcing-took-2)," ms") &&
+               rp_digits_then(forcing+10,(size_t)(in-forcing-10),"") &&
+               rp_tenths_then(in+12,cl-(size_t)(in+12-c)," ms"))
+                put="the longest task #, # ms, forcing # layouts in # ms";
+        }
+        if(n>0) { memcpy(out+n,"; ",2); n+=2; }
+        size_t pl=put!=NULL ? strlen(put) : cl;
+        /* A placeholder is never longer than the clause it stands for. */
+        if(put!=NULL && pl>cl) { put=NULL; pl=cl; }
+        memcpy(out+n,put!=NULL ? put : c,pl); n+=pl;
+        if(end==NULL) break;
+        at+=cl+2;
+    }
+    out[n]='\0';
+    return n;
+}
+/* Whether two `paint` lines differ in anything but what rp_paint_shape
+ * puts as `#`. */
+static bool rp_paint_same(const char *x, size_t xl, const char *y, size_t yl) {
+    char *a=malloc(xl+1), *b=malloc(yl+1);
+    bool same=a!=NULL && b!=NULL;
+    if(same) {
+        size_t al=rp_paint_shape(x,xl,a), bl=rp_paint_shape(y,yl,b);
+        same=al==bl && !memcmp(a,b,al);
+    }
+    free(a); free(b);
+    return same;
+}
 static bool rp_same(const char *name, const char *a, const char *b) {
     bool same=true;
     const char *x=a, *y=b;
@@ -2236,7 +2333,8 @@ static bool rp_same(const char *name, const char *a, const char *b) {
         bool heap=xl>13 && yl>13 && !strncmp(x,"script heap: ",13) && !strncmp(y,"script heap: ",13);
         bool census=(xl>6 && yl>6 && !strncmp(x,"memory",6) && !strncmp(y,"memory",6)) ||
                     (xl>8 && yl>8 && !strncmp(x,"census: ",8) && !strncmp(y,"census: ",8));
-        if(!stages && !heap && !census && (xl!=yl || memcmp(x,y,xl))) {
+        bool paint=xl>7 && yl>7 && !strncmp(x,"paint: ",7) && !strncmp(y,"paint: ",7) && rp_paint_same(x,xl,y,yl);
+        if(!stages && !heap && !census && !paint && (xl!=yl || memcmp(x,y,xl))) {
             if(same) printf("  %s: the replay's record differs from the page's own\n",name);
             printf("    kept:   %.*s\n    replay: %.*s\n",(int)xl,x,(int)yl,y);
             same=false;
@@ -3281,6 +3379,48 @@ static unsigned rp_elapsed_cases(void) {
     return bad;
 }
 
+/* THE PAINT LINE'S COUNTER (rp_paint_same): two lines alike but for what
+ * the processor's counter decided are the same, and a line that differs
+ * from them in a count, in a clause gone or come, or in a clause written
+ * in another shape is not. The problems found. */
+static unsigned rp_paint_cases(void) {
+    static const char kHead[]="paint: nothing painted in 0.6 s; 0 ticks, 3 schedules; ",
+        kTail[]="; 2 layouts, 0 of them for animations; 3 script tasks: 0 scripts, 2 timers, 1 events";
+    static const struct { const char *a, *b; bool same; } kLines[]={
+        {"the main loop busy 100%; the longest wait 0 ms; the longest task load, 22.0 ms, forcing 0 layouts in 0.0 ms",
+         "the main loop busy 97%; the longest wait 12 ms; the longest task timer http://a.test/p.html#timer-1, "
+         "3.1 ms, forcing 2 layouts in 1.5 ms",true},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 1 layouts in 0.0 ms; the longest task's "
+         "forced layouts by phase: 1 in 0.1 ms, model 0.0 ms (0); 4 boxes, 0 of them copied",
+         "the main loop busy 100%; the longest task load, 9.0 ms, forcing 3 layouts in 2.0 ms; the longest task's "
+         "forced layouts by phase: 3 in 2.0 ms, model 1.0 ms (1); 12 boxes, 3 of them copied",true},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 0 layouts in 0.0 ms",
+         "the main loop busy 100%",false},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 0 layouts in 0.0 ms",
+         "the main loop busy 100%; the longest task load, 2.0 s, forcing 0 layouts in 0.0 ms",false},
+        {"the main loop busy 100%; the longest wait 0 ms","too short a span to time; the longest wait 0 ms",false},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 1 layouts in 0.0 ms",
+         "the main loop busy 100%; the longest task load, 2.0 ms, forcing 1 layouts in 0.0 ms; the longest task's "
+         "forced layouts by phase: 1 in 0.1 ms, model 0.0 ms (0); 4 boxes, 0 of them copied",false},
+    };
+    unsigned bad=0;
+    for(size_t i=0;i<sizeof(kLines)/sizeof(kLines[0]);i++)
+        for(int count=0;count<2;count++) {
+            /* Each pair as it is, then with a count of the page's own
+             * moved on one side, which no counter decides. */
+            char *a=rp_cat(kHead,kLines[i].a,kTail), *b=rp_cat(kHead,kLines[i].b,kTail);
+            if(count) { char *two=strstr(b,"; 2 layouts"); two[2]='3'; }
+            bool same=rp_paint_same(a,strlen(a),b,strlen(b));
+            if(same!=(kLines[i].same && !count)) {
+                printf("  paint line %zu%s: read as %s\n    %s\n    %s\n",i,count ? " with a count moved" : "",
+                       same ? "the same" : "different",a,b);
+                bad++;
+            }
+            free(a); free(b);
+        }
+    return bad;
+}
+
 static int rp_self_test(const char *work) {
     char kept[4096], out[4096];
     snprintf(kept,sizeof(kept),"%s/kept",work); snprintf(out,sizeof(out),"%s/out",work);
@@ -3359,16 +3499,17 @@ static int rp_self_test(const char *work) {
          "<!doctype html><p>percent</p><script src=s.js></script>",
          rp_head(200,"OK","text/html","","http://fixture.test/M%49SSING/MISSING/p.html",false,WAY_BODY_HTML),
          NULL,"M%2549SSING/M%49SSING/s.js: ran",0,false,false,false},
-        /* Canvases, one a script makes, are one FAILED line, and a frame a
-         * script inserts with its src property is no failure: a replay
-         * writes the same lines. */
+        /* Read with the modern switch off, where a scripted canvas is a
+         * stand-in: canvases, one a script makes, are one FAILED line, and
+         * a frame a script inserts with its src property is no failure: a
+         * replay writes the same lines. */
         {"canvases and an inserted frame","http://fixture.test/loud",
          "<!doctype html><canvas></canvas><canvas width=10 height=10></canvas><script>"
          "var f=document.createElement('iframe');f.src='/poll';document.body.appendChild(f);"
          "document.body.appendChild(document.createElement('canvas'))</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/loud",false,WAY_BODY_HTML),
          "\nFAILED unsupported: iframe\nFAILED unsupported: frame",
-         "\nFAILED unsupported: canvas (1)\nMISSING element canvas (3)",0,false,false,false},
+         "\nFAILED unsupported: canvas (1)\nMISSING element canvas (3)",0,false,true,false},
         /* Read with every input unlike the harness's, its script writing
          * each into its record as the name of a global it looks for, so a
          * replay that takes the harness's value for any of them writes
@@ -3521,6 +3662,7 @@ static int rp_self_test(const char *work) {
     bad+=rp_grammar_vectors();
     bad+=rp_window_cases();
     bad+=rp_elapsed_cases();
+    bad+=rp_paint_cases();
     bad+=rp_faults;
     printf("replay self-test: %u pages kept and replayed, %u problems\n",pages,bad);
     return bad!=0;
