@@ -11,8 +11,9 @@ corpus counts are dated observations, not a new census.*
 *HTTP/2 coordination was checked against Fable's design at `425e6c99`;
 H2.0's bell and H2.2's connection cap are dependencies only where named
 below, not capabilities claimed for this source baseline. The next arc
-is frames, then Workers. Delivery uses short-lived, stackable PRs while
-the `userland` checkpoint comparison is held stable (§ The cut).*
+is frames, then Workers. Delivery is one PR a slice into the
+`frames-integration` branch, which Chris reviews whole before `userland`
+(§ The cut; ruled 2026-12-04).*
 
 ## What this settles
 
@@ -641,7 +642,12 @@ proxy), `contentDocument` (the document when same-origin, else `null`),
 `getSVGDocument()` (`null`). It stays the modern.c row `d_frames_install` installs, with the kill
 switch taking the whole of frames away: with `modern` off an `iframe` is the box it is today, which is
 what rule 4 asks (a frame that exists and misbehaves is worse than the
-grey box every page already copes with).
+grey box every page already copes with). Yonder has a switch of its own
+beside it, `frames = on|off` in `yonder.conf`: off, a page's binding is
+the standalone one it has always been, with no cluster, no proxy and no
+child, so the same build can be compared both ways; on, every page's
+window is its context's proxy whether or not it holds a frame, because
+the proxy must be the global `this` before the first script runs.
 
 **`postMessage(message, targetOrigin, transfer)`** on a proxy: the
 message is cloned with the structured-clone writer in the caller's realm
@@ -833,9 +839,10 @@ an old corpus record with no frame resources.
 ## The cut
 
 The mergeable slice map and status live in [IFRAME_TRACKER.csv](IFRAME_TRACKER.csv).
-[IFRAME_TRACKER.md](IFRAME_TRACKER.md) defines its upkeep and the proposed
-14-slice breakdown of the stages below. Detailed tasks and proofs belong
-in each slice's implementation brief.
+[IFRAME_TRACKER.md](IFRAME_TRACKER.md) defines its upkeep, the slices
+the stages below break into, the order they are built in and the rules
+that hold a slice to its size (its § The 2026-12-04 recut). Detailed
+tasks belong in each slice's implementation brief.
 
 | Cut | Builds | Oracle | Owner |
 |---|---|---|---|
@@ -858,15 +865,13 @@ visible frame layout. Suggested reviewable cuts are:
    run a frame while silently ignoring its sandbox or framing policy.
 5. F3's srcdoc, sandbox and coherent storage/event behavior.
 
-Each cut is a short-lived PR intended for `userland`; a preparatory cut
-can land without exposing incomplete frames. While the checkpoint's
-comparison is frozen, leave `userland` and the comparison refs unchanged:
-stack a dependent branch/PR on its predecessor. After the checkpoint,
-land in dependency order and retarget the remaining PRs to `userland`,
-checking their diffs and inherited claims after each merge forward.
-No long-lived iframe integration branch is required. The builder writes
-the concrete ownership/budget decisions and test set before its cut;
-this refresh does not claim those outstanding proofs are completed.
+Each cut is a PR into the `frames-integration` branch, merged there by
+Fable after Codex's clean round; `userland` is merged into that branch as
+it moves, and the branch reaches `userland` through Chris's review of
+the whole of it. A long-lived branch is the price of merging without him
+slice by slice: it is where he tests the arc as it grows. The slice's
+brief states the concrete ownership and budget decisions and the test
+set before its code.
 
 Each PR states its applicable WPT counts before and after, the tally's
 `iframe` count against the records, the corpus count, and for F2 the P5
@@ -892,8 +897,9 @@ the row reopens and this section says why.
    GUI window per `open`, which is the honey-do's "new window before
    tabs" and a design about windows, not frames.
 
-The 2026-11-09 workflow ruling is short-lived, independently mergeable
-cuts, stacked while the checkpoint comparison is frozen. Ownership and
+The 2026-12-04 workflow ruling (IFRAME_TRACKER.csv Q1) replaces the
+2026-11-09 one of short-lived cuts landing on `userland`: the cuts gather
+on `frames-integration`, Fable merging, Chris reviewing the whole. Ownership and
 aggregate-budget details called out above require implementation briefs
 and proof; they are not silently settled by this document's older claims.
 

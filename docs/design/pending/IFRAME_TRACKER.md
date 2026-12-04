@@ -2,16 +2,67 @@
 
 [IFRAME_TRACKER.csv](IFRAME_TRACKER.csv) records the implementation of
 [IFRAME.md](IFRAME.md), initially as **14 proposed mergeable slices**.
-F1/F2/F3 remain dependency stages; `F.1` through `F.14` identify individual
-implementation slices. Child tasks use `F.n.m` (for example `F.4.1`) and
+F1/F2/F3 remain dependency stages; `F.1` through `F.14` and `F.17`
+identify individual implementation slices, and `F.15` and `F.16` two
+follow-ups. Child tasks use `F.n.m` (for example `F.4.1`) and
 appear beneath their parent. The design refresh merged as PR #528; design
 approval does not complete implementation.
 
 | Stage | Slices | Scope |
 |---|---|---|
-| F1 | F.1–F.5 | Realms and service routing; ownership/adoption; retirement; proxy security; messaging |
-| F2 | F.6–F.11 | Page/context routing; navigation; scheduling/budgets; rendering; input; replay and integrated enablement |
+| F1 | F.1–F.5, F.17 | Realms and service routing; ownership/adoption; retirement; proxy security; publication; messaging |
+| F2 | F.6–F.11 | The Page tree; a frame's birth and load; fairness and budgets; rendering; input; the record, acceptance and enabling |
 | F3 | F.12–F.14 | Memory-fed documents; sandbox enforcement; coherent storage/events |
+
+## The 2026-12-04 recut
+
+The arc stopped on 2026-11-19 with F.1 to F.3 and F.16 done, F.4 and F.15
+deep in child tasks, and no frame on screen. It resumes on the road
+below, ruled by Chris (Q1): Fable runs it, Opus builds, Codex reviews,
+and the work gathers on the `frames-integration` branch.
+
+**The road to a frame a person can use**, two builders at a time at
+most:
+
+| Step | Slices | What exists at its end |
+|---|---|---|
+| 1 | F.17 beside F.6 | A host can publish a child's window; yonder holds a tree of one Page. Nothing a person sees changes |
+| 2 | F.7 beside F.5 | A frame has a document and runs its script, still drawn as the grey box; windows post to each other |
+| 3 | F.9 | The frame is drawn in its box |
+| 4 | F.10 beside F.8 | The frame takes the pointer, the wheel and the keys; a busy frame starves nobody |
+| 5 | F.11 | Recorded, replayed, measured, accepted on the P5 |
+
+F.12 to F.14 follow. F.15 is parked (Q2).
+
+**The rules that keep a slice its size:**
+
+- **A slice ends at something done in the browser or a host**, written in
+  its row as "Ends when". A proof is evidence for that end, never the end.
+- **A slice's child rows are set by its brief and number eight at most.**
+  What a builder or a reviewer finds that the slice's end does not need
+  becomes a DEBTS.md row or a line in F.11's list, in the same PR. It
+  does not become another child of the slice in hand. Fable rules which
+  it is.
+- **One brief a slice, from Fable, before code**: the design sections it
+  builds, its lifecycle table, its oracle by name, and what is out of it.
+  A slice writes no validation or record document of its own; its
+  evidence is its PR, and IFRAME.md gains one as-built paragraph.
+- **Review**: the builder's own pass, one cold reader, Fable's read of
+  the design and the lifetimes, then Codex until one clean round. By
+  Codex's second round the fix is weighed against the problem, and a
+  finding that needs a hand-made input or an unlikely chain is a
+  DEBTS.md row.
+- **Mutants run once, at the end of a slice** that has a pure core, never
+  per task.
+
+**The branch.** A slice's PR targets `frames-integration`. Fable merges
+it after Codex's clean round, the slice's oracle, and a QEMU page load
+(from F.7 on, one with `frames = on` and one with it off). `userland` is
+merged into the
+branch before each step is offered to Chris, so what he tests is what
+would land. Nothing here reaches `userland` except through his review of
+the whole branch. The tracker on this branch is the arc's state while
+the branch lives.
 
 This is a working cut, not a claim that the ownership or budget decisions
 are settled. A slice's brief defines those decisions and its required tests
@@ -47,8 +98,10 @@ must not expose an intermediate path that ignores restrictions.
   retrospective baseline, not a claim that those tasks were all known when
   the slices began. New discoveries after that baseline use the ADDED marker.
 - Keep completed tasks visible. Append newly discovered tasks without
-  renumbering existing IDs. Split a broad remaining task when concrete work
-  emerges, preserving its acceptance obligations and dependency references.
+  renumbering existing IDs. In a slice begun before the recut, split a
+  broad remaining task when concrete work emerges, preserving its
+  acceptance obligations and dependency references; a slice begun after
+  it keeps to its brief's child rows (§ The 2026-12-04 recut).
   Tasks may span multiple coherent PRs; this breakdown does not prescribe
   smaller PRs. Task counts measure listed results, not effort percentages,
   fixed PR counts or estimates of remaining time.
@@ -65,9 +118,10 @@ must not expose an intermediate path that ignores restrictions.
   its final commit after its required checks and acceptance. The parent
   retains its lifecycle status until the full slice contract is satisfied;
   completed foundations do not close remaining acceptance tasks.
-  On `userland`, `done` therefore means merged. A board rendered from a
-  worktree describes that branch, including its prepared completion flips;
-  use the merged tree for the accepted project status.
+  On `frames-integration`, `done` therefore means merged there. A board
+  rendered from a slice's worktree describes that branch, including its
+  prepared completion flips; use `frames-integration` for the arc's
+  status, and `userland` for what Chris has accepted.
 - Keep the short acceptance boundary in notes when adding results or links.
   Test details may live in the PR or brief. Security/lifetime review and
   leak-enabled host checks follow IFRAME.md; P5 evidence belongs to slices
