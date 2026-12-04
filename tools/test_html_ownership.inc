@@ -94,6 +94,83 @@ static void t_ownership_groups(void)
     check(live == 0, "lifetime group frees all physical ledgers");
 }
 
+/* A document still being parsed may join a group as its first member only;
+ * the parser goes on allocating under the group's charge, and the group
+ * refuses to be freed while it does. */
+static bool group_charge_exact(os64_html_group_t *g, os64_html_document_t *doc)
+{
+    return os64_html_group_bytes(g) == sizeof(*g) + doc->arena_bytes;
+}
+static void feed_paragraphs(os64_html_parser_t *p, size_t from, size_t count)
+{
+    char chunk[64];
+    for (size_t i = from; i < from + count; i++) {
+        int n = snprintf(chunk, sizeof chunk, "<p id=p%zu>paragraph %zu</p>", i, i);
+        os64_html_parser_feed(p, chunk, (size_t)n);
+    }
+}
+static void t_ownership_group_parsing(void)
+{
+    os64_html_options_t opt = os64_html_options_default();
+    opt.charset = "utf-8";
+    for (int abandon = 0; abandon < 2; abandon++) {
+        os64_html_parser_t *p = os64_html_parser_new(&opt);
+        os64_html_group_t *g = os64_html_group_create(64u * 1024u * 1024u);
+        check(p && g, "parsing-member fixtures");
+        if (!p || !g) return;
+        feed_paragraphs(p, 0, 10);
+        os64_html_document_t *doc = os64_html_parser_document(p);
+        check(!os64_html_group_add(g, doc, 5) && group_charge_exact(g, doc),
+              "a parsing document joins as the first member, charged exactly");
+
+        os64_html_parser_t *q = os64_html_parser_new(&opt);
+        check(q != NULL, "second parser");
+        feed_paragraphs(q, 0, 3);
+        os64_html_document_t *later = os64_html_parser_document(q);
+        size_t charged = os64_html_group_bytes(g);
+        check(os64_html_group_add(g, later, 6) == OS64_HTML_BAD_ARGUMENT &&
+              os64_html_group_bytes(g) == charged && !((HDoc *)later)->group,
+              "a second parsing document is refused and keeps its ownership");
+        os64_html_document_free(os64_html_parser_finish(q));
+
+        size_t before = doc->arena_bytes;
+        feed_paragraphs(p, 10, 2000);
+        check(doc->arena_bytes > before && group_charge_exact(g, doc),
+              "the parse goes on under the group's exact charge");
+        check(id_in(doc, "p2009") && os64_html_node_creation_realm(id_in(doc, "p2009")) == 5,
+              "nodes parsed after the join carry the group's realm");
+
+        death_code = 0; death_said[0] = 0; expecting_death = true;
+        if (!setjmp(death_landing)) {
+            os64_html_group_free(g);
+            check(false, "group_free with a member still parsing returned");
+        } else check(death_code == OS64_HTML_FATAL_EXIT && strstr(death_said, "libhtml"),
+                     "group_free refuses a member still parsing");
+        expecting_death = false;
+
+        os64_html_document_t *done = abandon ? os64_html_parser_abandon(p) : os64_html_parser_finish(p);
+        check(done == doc && !((HDoc *)doc)->parser && group_charge_exact(g, doc),
+              abandon ? "abandon leaves the group's charge exact" : "finish leaves the group's charge exact");
+        if (!abandon)
+            check(id_in(doc, "p0") && id_in(doc, "p2009") && doc->body, "the finished tree is whole");
+        os64_html_group_free(g);
+        check(live == 0, abandon ? "abandoned parsing member freed with its group"
+                                 : "finished parsing member freed with its group");
+    }
+
+    os64_html_document_t *first = parse("<body>");
+    os64_html_group_t *g = os64_html_group_create(4u * 1024u * 1024u);
+    os64_html_parser_t *p = os64_html_parser_new(&opt);
+    check(first && g && p && !os64_html_group_add(g, first, 1), "finished first member");
+    feed_paragraphs(p, 0, 3);
+    size_t charged = os64_html_group_bytes(g);
+    check(os64_html_group_add(g, os64_html_parser_document(p), 2) == OS64_HTML_BAD_ARGUMENT &&
+          os64_html_group_bytes(g) == charged, "a parsing document is refused as a later member");
+    os64_html_document_free(os64_html_parser_finish(p));
+    os64_html_group_free(g);
+    check(live == 0, "later-member refusal teardown");
+}
+
 static void t_ownership_adoption(void)
 {
     os64_html_document_t *a = parse("<body><section><p>alpha</p></section>"),

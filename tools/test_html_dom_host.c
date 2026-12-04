@@ -3155,6 +3155,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--ownership")) {
         t_ownership_groups();
+        t_ownership_group_parsing();
         t_ownership_adoption();
         t_ownership_templates();
         printf("html ownership: %zu checks, %zu failed\n", checks_run, checks_failed);
@@ -3204,6 +3205,7 @@ int main(int argc, char **argv)
     }
     if (!(argc == 2 && !strcmp(argv[1], "--random"))) {
         t_ownership_groups();
+        t_ownership_group_parsing();
         t_ownership_adoption();
         t_ownership_templates();
         t_validity();
