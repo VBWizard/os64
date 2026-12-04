@@ -913,7 +913,9 @@ typedef struct Page {
     // of the parent's document, borrowed and not held (a child is freed
     // before its parent's document on every path); `first_child` and
     // `next_sibling` are its frames, in the order they were made. A root
-    // is by value in `g`, a child on the heap and its parent's. A move of
+    // is held by value: in a role's slot of `g`, or in a local of the code
+    // moving it between slots while that code holds it. A child is on the
+    // heap, its parent's. A move of
     // a Page moves its frames with it (page_move, page_children_move); any
     // other struct copy borrows them, and only page_clear frees them.
     struct Page *parent;
@@ -10350,7 +10352,7 @@ static void webfonts_unhold(void)
 static void webfont_arrived(const yonder_webfont_job_t *job, yonder_webfont_t *product)
 {
     if (page_of_identity(job->generation) != &g.page || job->index < 0 || job->index >= s_web.nfiles)
-        return;                     // a page no longer on screen
+        return;                     // not the page on screen's
     diag_cookies_short(g.page.diag, &job->hooks.cookies_short);
     WebFontFile *w = &s_web.files[job->index];
     if (w->state != WF_WAITING)

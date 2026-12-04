@@ -270,8 +270,10 @@ appends, so a Page's frames are in the order they were made), and
 `identity`, the number its pictures' and web fonts' jobs name it by for
 its whole life: its first serial, a root's being its navigation's.
 `serial` could not be that number, since it names the sheet table and
-moves at every rebuild. A root lives by value in a role slot of `g`, a
-child on the heap, owned by its parent. A Page changes slots through
+moves at every rebuild. A root is held by value, in a role slot of `g`
+or, while the code moving it between slots holds it, in that code's
+local (`stream_finish`'s `fresh`, `coming_show`'s `page`); a child is on
+the heap, owned by its parent. A Page changes slots through
 `page_move` (the whole struct, its frames re-parented to the new slot,
 the old slot left empty) or `page_children_move` (the frames alone,
 which `stream_finish` uses as it hands the arriving page's fields to its
