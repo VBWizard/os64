@@ -32,9 +32,11 @@
  *   - A target whose document is no longer active is posted nothing: the
  *     call returns undefined, before the message is written or after, and
  *     detaches nothing. Unlike HTML a message to one is not serialized, so
- *     it throws no DataCloneError. A poster whose own document is no longer
- *     active refuses with InvalidStateError, as a retired activity's calls
- *     do.
+ *     it throws no DataCloneError. A poster or a current realm whose own
+ *     document is no longer active refuses with InvalidStateError, as a
+ *     retired activity's calls do, and so does a poster with origin
+ *     settings and no browsing context: it has no WindowProxy to be the
+ *     source, and its raw global is no other window's to hold.
  *   - The task: when the target's document is not of the targetOrigin's
  *     origin as it runs (binding origins compared as tuples, an opaque one
  *     by its token, so two opaque origins never match though both serialize
@@ -73,7 +75,8 @@
  * nowhere, and what reached the closed port is dropped. A MessagePort in a
  * transfer list is refused (DEBTS.md).
  *
- * The queue's nodes are the binding's memory; a message's clone is the
+ * The queue's nodes are the receiving binding's memory, whichever window
+ * posted them, and nothing bounds them (DEBTS.md); a message's clone is the
  * engine's, charged as the page's own values are; the poster's window each
  * holds is one of the registry's values (messages_held). A port's message
  * holds its port instead, an engine value no registry counts, freed with
@@ -208,14 +211,25 @@ static int target_origin(os64_dom_t *dom, os64_dom_t *target, const os64_dom_t *
     return 0;
 }
 
-/* The checks a post makes after it has begun. A poster whose own document
- * left during the call refuses, as any retired activity's call does; a
- * target whose document left answers nothing: 1 to go on, 0 to return
+/* The checks a post makes after it has begun. The poster and the writer
+ * (`current`) are held to one rule: one whose document left during the
+ * call refuses, as any retired activity's call does. So does a poster with
+ * origin settings and no context of its own, which has no WindowProxy to
+ * be the message's source: its raw global is no other window's to hold. A
+ * target whose document left answers nothing. 1 to go on, 0 to return
  * quietly, -1 with the exception pending. */
-static int post_live(os64_dom_t *poster, os64_dom_t *target, JSContext *ctx)
+static int post_live(os64_dom_t *poster, os64_dom_t *current, os64_dom_t *target, JSContext *ctx)
 {
     if (poster == NULL || !d_delivery_active(poster)) {
         d_error(ctx, "InvalidStateError", "The posting document is inactive");
+        return -1;
+    }
+    if (poster->binding_origin != NULL && poster->browsing_context == NULL) {
+        d_error(ctx, "InvalidStateError", "The posting document has no browsing context");
+        return -1;
+    }
+    if (!d_delivery_active(current)) {
+        d_error(ctx, "InvalidStateError", "The postMessage method's document is inactive");
         return -1;
     }
     return d_delivery_active(target) ? 1 : 0;
@@ -261,12 +275,11 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
         }
     }
     /* Read once the arguments are converted, as the steps read it; the
-     * conversions run the page's code and may retire either document. */
+     * conversions run the page's code and may retire any of the three. */
     os64_dom_t *poster = converted < 0 ? NULL
                        : target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;
-    if (converted == 0) converted = post_live(poster, target, ctx);
+    if (converted == 0) converted = post_live(poster, current, target, ctx);
     uint64_t posted = converted > 0 ? now_ms(target) : 0;
-    if (converted > 0) converted = post_live(poster, target, ctx);
     DMessage *message = converted > 0 ? d_alloc(target, sizeof(*message)) : NULL;
     if (message != NULL) {
         *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .posted = posted};
@@ -285,7 +298,10 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
     d_string_free(current, &origin_text);
     /* The source is the poster's WindowProxy, the object its context's
      * `parent`, `top` and `frames[i]` answer, taken before the clone so that
-     * making it, the first time, can refuse without anything detached. */
+     * making it, the first time, can refuse without anything detached. A
+     * poster without a context is a binding without origin settings posting
+     * to itself (post_live refused any other), whose own window is the
+     * source. */
     if (converted > 0) {
         message->source = poster->browsing_context != NULL ? d_window_proxy(ctx, poster->browsing_context)
                                                            : d_window_identity(poster, ctx);
@@ -300,8 +316,8 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
         message->clone = d_clone_write(current, ctx, argv[0], transfer, count);
         if (message->clone == NULL) converted = -1;
     }
-    /* Serialization can run getters that retire either document. */
-    if (converted > 0) converted = post_live(poster, target, ctx);
+    /* Serialization can run getters that retire any of the three. */
+    if (converted > 0) converted = post_live(poster, current, target, ctx);
     /* Posted: the transfer list is the message's now. */
     if (converted > 0) d_clone_detach(ctx, transfer, count);
     d_sequence_free(ctx, transfer, count);
