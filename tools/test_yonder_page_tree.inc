@@ -162,6 +162,10 @@ static void page_tree_arriving(void) {
     free(html);
     for(int i=0;i<50 && stream_turn();i++) {}
     check(g.stream.active && g.stream.parser!=NULL,"page tree: a page is arriving");
+    /* What a job for the arriving page carries (picture_submit stamps its
+     * Page's identity) names it to the finder. */
+    check(stream_page()->identity==g.stream.serial && page_of_identity(stream_page()->identity)==&g.stream.page,
+        "page tree: the arriving page's identity is its navigation's, and finds it");
     if(!g.stream.active || g.stream.parser==NULL) { loop_drop(); return; }
     const os64_html_node_t *frame=probe_id_in(os64_html_parser_document(g.stream.parser),"f");
     Page *child=tree_frame(&g.stream.page,frame,

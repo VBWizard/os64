@@ -3514,13 +3514,13 @@ static Page *page_of_serial(uint64_t serial)
     return NULL;
 }
 
-// The Page `identity` names (Page.identity; the stream's serial while its
-// page arrives), NULL for none: a picture's or a web font's job's owner.
+// The Page `identity` names (Page.identity), NULL for none: a picture's or
+// a web font's job's owner.
 static Page *page_of_identity(uint64_t identity)
 {
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
-        if ((p == &g.stream.page ? g.stream.serial : p->identity) == identity)
+        if (p->identity == identity)
             return p;
     return NULL;
 }
@@ -7251,7 +7251,7 @@ static void open_local(const char *path, NavKind kind, const way_position_t *cru
         g.stream.crumb = *crumb;
     g.stream.scripting = g.scripts_on;
     stream_modern_capture();
-    g.stream.serial = ++g.pages_made;
+    g.stream.page.identity = g.stream.serial = ++g.pages_made;
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     g.stream.has_head = true;
@@ -7643,7 +7643,7 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     }
     g.nav.id = id;
     g.stream.active = true;
-    g.stream.serial = ++g.pages_made;
+    g.stream.page.identity = g.stream.serial = ++g.pages_made;
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     // What its entries keep for a later Reload or Back to replay: the
