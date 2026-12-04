@@ -681,15 +681,19 @@ proxy as `source`; it names no binding and no context, so the poster may
 depart before the task runs. A post to a window whose document is no
 longer active returns undefined, before its arguments are read or after
 serialization, queuing and detaching nothing: unlike HTML no
-DataCloneError is thrown for one. A poster that retires mid-call refuses
-with InvalidStateError. A message queued for a document that is replaced
+DataCloneError is thrown for one. A poster or a method's window that
+retires mid-call refuses with InvalidStateError, as does a poster with
+origin settings and no context of its own, which has no proxy to be the
+source. The writer knows an object by its engine class, so another
+realm's Map or Blob is written as what it is. A message queued for a document that is replaced
 or discarded never runs and is freed at its departure. `messageerror`
 stays unreachable: yonder gives every binding one Modern Web switch, so
 every interface a record names exists where it is read. A host running a
 cluster fires each binding it hosts (`os64_dom_message_fire`).
 `tools/test_dom_frame_message.inc` (`--frame-message`) is the proof. The
 writer refusing only its own binding's Location, History, Navigator,
-PluginArray and MimeTypeArray is a DEBTS row.
+PluginArray and MimeTypeArray is a DEBTS row, and so is the queue's
+charge to the receiver, which nothing bounds.
 
 **The `storage` event** is queued for other eligible documents sharing
 the storage area; it is not a synchronous callback in the writing task.

@@ -1863,10 +1863,13 @@ StructuredDeserializeWithTransfer, the binding's one copy of them:
 `structuredClone`, `postMessage` and a performance mark's `detail` all go
 through `d_clone_write` and `d_clone_read`. The record is no realm's: what
 it holds (primitives, property keys as atoms, bytes) is the runtime's,
-which every realm of a page shares, so the writer reads in the caller's
-realm and the reader builds in the target's, each through the intrinsics
-its own binding took before any page ran (`d_clone_setup`), as IFRAME.md's
-postMessage across realms needs. Cloned: the primitives (a lone surrogate
+which every realm of a page shares, so the writer reads through the
+serializing realm's binding (a window's postMessage gives it the method's,
+the current realm, and throws in the caller's context) and the reader
+builds in the target's, each through the intrinsics its own binding took
+before any page ran (`d_clone_setup`), as IFRAME.md's postMessage across
+realms needs. The writer knows an object by its engine class, which every
+realm shares, so another realm's Map or Blob is written as what it is. Cloned: the primitives (a lone surrogate
 kept), the Boolean, Number, BigInt and String objects, Date, RegExp (source
 and flags; `lastIndex` 0 again), ArrayBuffer (a resizable one keeps its
 maximum), every typed array and DataView (sharing their buffer as they
@@ -1903,8 +1906,10 @@ origin) or a URL whose origin it is (anything else a SyntaxError, before
 the message is read); then the message is cloned by the current realm's
 binding and queued at the target window, one task each, oldest first. A
 target whose document is no longer active is posted nothing and the call
-returns quietly; a poster whose own document is no longer active refuses
-with InvalidStateError. The host runs
+returns quietly; a poster or a current realm whose own document is no
+longer active refuses with InvalidStateError, as does a poster with origin
+settings and no browsing context, which has no WindowProxy to be the
+source. The host runs
 them (`os64_dom_message_next` says when the oldest was posted, so a host
 can order them among its timers by time; `os64_dom_message_fire` runs
 one). A message whose targetOrigin the document's origin does not match
@@ -2186,5 +2191,9 @@ The private [WindowProxy property boundary](../../docs/design/pending/IFRAME_F4_
 adds stable native proxy identity, current-Window forwarding, restricted child
 lookup and cross-origin descriptor caching. It remains an internal host seam:
 global-this, document/event exposure and browser publication are separate gates.
-Its postMessage, same-origin or cross-origin, posts to the current Window
-(`d_window_post_message`, message.c).
+Its postMessage takes the window post message steps (`d_window_post_message`,
+message.c). Called through a same-origin proxy it posts to the current Window,
+the forwarded receiver. A cross-origin proxy hands out a function made for the
+Window it held then, as HTML's CrossOriginGetOwnPropertyHelper makes it, so a
+retained one posts to that Window, and once a navigation has replaced it the
+call answers nothing.
