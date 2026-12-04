@@ -13213,16 +13213,17 @@ static void head_faces_cases(void) {
     s_head_class=*g.back.cls; s_head_class.paint=head_paint;
     g.back.cls=&s_head_class;
     int32_t plain=button_width(g.back.text);
+    const int faces=(int)(sizeof(s_head_faces)/sizeof(s_head_faces[0]));  /* each takes one lease */
     head_faces_take(32);
-    check(yonder_host_icons.out==5 && s_face_size==24 && s_head_faces[4].icon.width==24 &&
+    check(yonder_host_icons.out==faces && s_face_size==24 && s_head_faces[4].icon.width==24 &&
           head_width(&g.back,32)==plain+24+g.ui.theme.gap,
           "head: a row 32 high takes 24-pixel pictures, each beside its caption");
     head_faces_take(28);
-    check(yonder_host_icons.out==5 && s_face_size==16 && s_head_faces[0].icon.width==16,
+    check(yonder_host_icons.out==faces && s_face_size==16 && s_head_faces[0].icon.width==16,
           "head: a shorter row trades them for 16-pixel ones, none kept twice");
     yonder_host_icons.refuse=true;
     head_faces_take(32);
-    check(yonder_host_icons.out==5 && s_head_faces[0].icon.width==16,
+    check(yonder_host_icons.out==faces && s_head_faces[0].icon.width==16,
           "head: a picture the set will not give keeps the one it has");
     yonder_host_icons.refuse=false;
     os64_draw_ctx_t screen={0};
