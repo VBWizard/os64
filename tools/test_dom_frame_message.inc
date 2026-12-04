@@ -212,8 +212,9 @@ static void fm_lifecycle_cases(int policy)
             fm_script(ce_realms[0],
                 "let ran=0;const buf=new ArrayBuffer(2);"
                 "assert(PC.postMessage({get v(){ran++;return 1}},'*',[buf])===undefined&&ran===0&&buf.byteLength===2);"
+                "assert(PC.postMessage(1,{get targetOrigin(){ran++;return '*'}})===undefined&&ran===0,'nor reads its options');"
                 "assert(PB.postMessage('live','*')===undefined);",
-                "frame lifecycle: a post to a departed window returns quietly, serializing and detaching nothing");
+                "frame lifecycle: a post to a departed window returns quietly, reading, serializing and detaching nothing");
             check(fm_empty(b[2]) && b[1]->messages_held == 1, "frame lifecycle: and queues nothing");
         } else if (scene == 2) {
             fm_script(ce_realms[1], "PA.postMessage('from-b','*')", "frame lifecycle: the poster posts");

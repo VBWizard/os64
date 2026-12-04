@@ -439,9 +439,9 @@ mutants = [
     ('message-poster-target', 'messages', 'message', ': target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;', ': target;'),
     ('message-source-target', 'messages', 'message', '                                                           : d_window_identity(poster, ctx);', '                                                           : d_window_identity(poster, ctx);\n        if (poster->browsing_context != NULL && target->browsing_context != NULL) { JS_FreeValue(ctx, message->source); message->source = d_window_proxy(ctx, target->browsing_context); }'),
     ('message-inactive-target-written', 'messages', 'message', '    if (!d_delivery_active(target)) return JS_UNDEFINED;\n    if (argc < 1)', '    if (argc < 1)'),
-    ('message-target-retired-queued', 'messages', 'message', '    return d_delivery_active(target) ? 1 : 0;', '    return 1;'),
+    ('message-target-retired-queued', 'messages', 'message', '    return d_delivery_active(target) ? 1 : 0;', '    return target != NULL ? 1 : 0;'),
     ('message-poster-retired-posts', 'messages', 'message', '    if (poster == NULL || !d_delivery_active(poster)) {', '    if (poster == NULL) {'),
-    ('message-departed-target-fires', 'messages', 'message', '    if (outcome == NULL || !d_delivery_active(dom)) return false;', '    if (outcome == NULL) return false;'),
+    ('message-departed-target-fires', 'messages', 'message', '    if (outcome == NULL || !d_delivery_active(dom)) return false;\n    for (bool dropped = false; d_delivery_active(dom) && dom->messages != NULL; dropped = true) {', '    if (outcome == NULL) return false;\n    for (bool dropped = false; dom->messages != NULL; dropped = true) {'),
     ('message-departure-keeps-queue', 'messages', 'message', '    while (dom->messages != NULL) {\n        DMessage *message = dom->messages;\n        dom->messages = message->next;\n        message_free(dom, message);\n    }\n    dom->messages_last = NULL;\n    for (DPort', '    for (DPort'),
 ]
 
