@@ -123,17 +123,19 @@ is frames, then Workers. Delivery is one PR a slice into the
 
 ## What the tree is today
 
-The facts this design moves, checked at `91ad9413`. Paths below are under
-`userland/` unless otherwise stated; function names are search anchors.
+The facts this design moves, checked at `91ad9413`, the first and third
+bullets as F.6 left them. Paths below are under `userland/` unless
+otherwise stated; function names are search anchors.
 
-- **One Page per role.** `g.page` is on screen; `g.coming.page` waits for
-  its sheets; `g.stream.page` is arriving; `g.finishing.page` points at
-  one of them (yonder.c, `struct Page` and the anonymous `g`).
-  `page_of_doc` and `scripts_for` find a page by comparing against
-  exactly these slots, and the loop's deadline scans walk the fixed
-  array `{g.page.scripts, g.stream.scripts, g.coming.page.scripts}`
-  in the deadline/task paths. `g.finishing.page` can alias a Page already
-  in a role: tree visitation must not schedule or free it twice.
+- **A tree of Pages under each role.** `g.page` is on screen;
+  `g.coming.page` waits for its sheets; `g.stream.page` is arriving;
+  `g.finishing.page` points at `stream_finish`'s own local while its
+  DOMContentLoaded runs, a root of its own (yonder.c, `struct Page`).
+  Each holds its frames by links (§ The Page tree, As built (F.6)), and
+  nothing makes a frame before F.7. `page_of_doc`, `page_of_host`,
+  `scripts_for` and the arrivals find a page by walking every tree
+  (`PageWalk`), and the loop's timer and storage scans walk the same
+  way.
 - **One runtime per Page, one context per runtime, one binding per
   runtime.** `ensure_runtime` (scripts.c) makes the runtime at the first
   script; `struct os64_js_runtime` holds one `JSContext`
@@ -151,8 +153,9 @@ The facts this design moves, checked at `91ad9413`. Paths below are under
   computed from it on every ask (`d_origin`, url.c; `request_origin`
   in yonder.c, which gives an opaque origin the page's serial). Every
   script request carries its page's origin and serial (`request_job`);
-  pictures and web fonts match their arrival against `g.page_serial`,
-  and web fonts and navigations read their referrer from `g.page`'s way.
+  pictures and web fonts name their page by `Page.identity`, and a web
+  font naming any Page but the one on screen is let go; web fonts and
+  navigations read their referrer from `g.page`'s way.
   **Since 10/23:** WIRE.md's `Sec-Fetch-Dest`, `-Site`, `-Mode` and `-User`
   are sent (agent.c's header orders per request kind), computed from the
   requesting page; a frame's navigation needs `Sec-Fetch-Dest: iframe`
@@ -259,6 +262,40 @@ rule for every builder from now on, in this slice and before it: **the
 Page in hand, never `g.page`**. `g.page` means "the root the window
 shows", and code that means "the page this node belongs to" asks
 `page_of_doc`, which walks the trees.
+
+**As built (F.6).** `Page` has `parent`, `frame` (borrowed: a node of the
+parent's document, not held, since a child is freed before its parent's
+document on every path), `first_child` and `next_sibling` (attach
+appends, so a Page's frames are in the order they were made), and
+`identity`, the number its pictures' and web fonts' jobs name it by for
+its whole life: its first serial, a root's being its navigation's.
+`serial` could not be that number, since it names the sheet table and
+moves at every rebuild. A root lives by value in a role slot of `g`, a
+child on the heap, owned by its parent. A Page changes slots through
+`page_move` (the whole struct, its frames re-parented to the new slot,
+the old slot left empty) or `page_children_move` (the frames alone,
+which `stream_finish` uses as it hands the arriving page's fields to its
+own local); every other struct copy (`measured_layout`,
+`sheets_restage`, `script_rebuild`) borrows the links, and only
+`page_clear` frees them, frames first, as `stream_drop` does for the
+arriving page. `page_departs` retires the frames' scripts before the
+root's. The visit is `PageWalk`: the roots in their roles (on screen,
+`stream_finish`'s local during its DOMContentLoaded, waiting for its
+sheets, arriving), each depth first by the links, with no allocation and
+no stack. `page_of_doc`, `page_of_host`, `scripts_for`, `scripts_doc`,
+`page_of_serial` (sheets), `page_of_identity` (pictures and fonts) and
+the preload lookup walk it, and so do the timer and storage scans
+(`pictures_schedule`, `storage_turn`, `storage_clear`). `g.stream` is a
+`Stream`, the window's one; a frame's own is F.7's. What still addresses
+`g.page` by design: the web-font table `s_web`, one table for the shown
+root (a font naming any other Page is let go; F.9), a picture's effects
+on the window (marks, a layout or a judging owed, and resamples, which
+`pictures_judge` asks for the shown page alone), the intersection and
+idle deadlines, the title and the pointer menu (`g.page_serial`, the
+count of pages shown), and the painting and input paths (F.9, F.10).
+`page_child_new` is the birth door: the browser calls it from F.7, and
+the host's page tree case (`tools/test_yonder_page_tree.inc`) calls it
+now.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
