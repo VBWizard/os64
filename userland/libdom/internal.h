@@ -1006,6 +1006,14 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi);
 os64_dom_t *d_member_callback(JSContext *, JSValueConst, int *, JSValueConst *, const char *);
 bool d_member_access(os64_dom_t *, JSContext *, bool);
 bool d_location_access(os64_dom_t *, JSContext *, bool);
+/* The origin-bearing, delivery-active member of `any`'s cluster whose realm
+ * holds the settings role asked (the engine's entry, incumbent or current
+ * realm), or NULL: outside a checked settings scope, for a realm no such
+ * member owns, and for a binding in no cluster. */
+os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
+/* window.postMessage's steps with the target already chosen (message.c), for
+ * the cross-origin proxy's postMessage as for the Window's own member. */
+JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);
 int d_location_exotic_install(os64_dom_t *, JSContext *, JSValueConst);
 void d_location_exotic_drain(os64_dom_t *);
 void d_exposure_counts(const os64_dom_t *, DExposureCounts *);

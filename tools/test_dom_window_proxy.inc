@@ -57,8 +57,10 @@ static void dom_window_proxy_cases(void)
             "assert(Reflect.ownKeys(PA).slice(0,4).join(',')==='0,1,2,3');"
             "assert(Reflect.get(PC,'window',PA)===PA);typeError(()=>Reflect.get(PC,'window',{}));"
             "PA.self=23;assert(A.self===23&&PA.window===PA);delete PA.self;"
-            "let unsupported;try{PA.postMessage(1,'*')}catch(e){unsupported=e}assert(unsupported&&unsupported.name==='NotSupportedError');",
+            "assert(PA.postMessage(1,'*')===undefined);",
             "WindowProxy: same-origin internal methods, storage, prototype, indices and native receiver routing");
+        check(os64_dom_message_next(f.bindings[0])!=UINT64_MAX,"WindowProxy: a same-origin post reaches the target's queue");
+        d_message_cancel(f.bindings[0]);
         realm_script(ce_realms[0],"globalThis.sideEffects=0;Object.defineProperty(A,'secret',{get(){sideEffects++;return 9}})",
             "WindowProxy: target getter sentinel");
         realm_script(ce_realms[1],
@@ -84,9 +86,11 @@ static void dom_window_proxy_cases(void)
             "assert(Reflect.apply(d.get,PB,[])===A.loc);"
             "globalThis.cachedGet=d.get;globalThis.cachedSet=d.set;globalThis.cachedClose=w.close;"
             "assert(typeof w.close==='function'&&w.close===cachedClose&&w.close.length===0);w.close();w.focus();w.blur();"
-            "let unsupported;try{w.postMessage(1,'*')}catch(e){unsupported=e}assert(unsupported&&unsupported.name==='NotSupportedError');"
+            "assert(w.postMessage(1,'*')===undefined);"
             "assert(A.Reflect.ownKeys(w).includes('secret'));",
             "WindowProxy: cross-origin matrix, current-versus-entry builtin realm and stable descriptor identity");
+        check(os64_dom_message_next(f.bindings[0])!=UINT64_MAX,"WindowProxy: a cross-origin post reaches the target's queue");
+        d_message_cancel(f.bindings[0]);
         NavigationFixture nav={.fixture=&f,.permit=true,.loaded=true,
             .retire_snapshot=-1,.retire_allow=-1,.retire_dispatch=-1};
         DNavigationPolicy navigation={&nav,navigation_snapshot,navigation_allow};
