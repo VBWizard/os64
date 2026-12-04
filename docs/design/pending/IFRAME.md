@@ -343,8 +343,8 @@ HTML's processing rules, including reassigning `src`, removing it and
 `srcdoc` taking precedence; a changed-string test is not that algorithm.
 The load is a navigation through the pool as the
 window's is (`start_trip`'s judgement, `way_judge`, the mixed-content
-rule against the frame's own document and the top-level page both: an
-`http:` frame in an `https:` page is blocked, as browsers do), with these
+rule against the embedding document and every ancestor: an `http:` frame
+in an `https:` page is blocked, as browsers do), with these
 frame-only steps once the head arrives:
 
 - **May it be framed?** `X-Frame-Options: DENY` refuses; `SAMEORIGIN`
@@ -387,6 +387,29 @@ frame-only steps once the head arrives:
   are stated in named constants. Count initial blank and loading frames,
   not just completed ones. Retained departed documents remain charged
   even after their active frame slots are released.
+
+**As built (F.7.3).** The three judgements are libway's, pure, in
+`way/frame_policy.h`, and a frame's load is their caller (tracker row
+F.7.7 says whether it is wired). `way_frame_bounds` takes the
+frame's chain length and the frames with a Page in the tree, and answers
+`too-deep` past `WAY_FRAME_DEPTH_MAX` (8) before `too-many` at
+`WAY_FRAME_TREE_MAX` (64). `way_frame_mixed` runs before each hop, the
+first request and every redirect target, against the chain.
+`way_frame_framing` reads the final head: every enforced
+`Content-Security-Policy` policy with `frame-ancestors` must match every
+document of the chain, and only when none has it does `X-Frame-Options`
+decide, by HTML § 7.7's set of values. The header says where it departs
+from the specifications and why: each policy parsed alone, as Chromium
+parses; a path in a source matching only when empty or "/"; an
+IP-addressed ancestor matched by a host source naming that address or by
+`*` as the whole host, as Chromium matches; mixed content prohibited
+under https documents only, as for sub-resources; and a framing line too
+long to read, or a block that cannot be walked to its end, refusing as
+`policy-unreadable` unless a refusal already read stands (DEBTS). The
+chain is nearest first and
+holds committed origins, opaque ones included, which match no source.
+`tools/test_frame_policy_host.sh` runs its decision table and
+`tools/test_frame_policy_mutants.py` breaks each rule.
 
 **The load event waits for the frames.** A document's `load` fires only
 when its own sub-resources and every child frame's `load` have fired or
