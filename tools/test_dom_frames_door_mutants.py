@@ -101,7 +101,7 @@ mutants = [
     ('a-frame-element-outside-the-parents-tree', CONTEXTS,
      '    if (os64_html_node_document(element) != document || os64_html_shadow_including_root(element) != document)\n'
      '        return false;\n',
-     ''),
+     '    if (!document) return false;\n'),
     ('an-identity-failure-keeps-its-record', CONTEXTS,
      '    context_change_commit(context, NULL, true);\n    return result;\n',
      '    return result;\n'),
