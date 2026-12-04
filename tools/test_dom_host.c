@@ -343,6 +343,7 @@ static char *native_serialized(const os64_html_node_t *node)
  * it gets this probe's check and asks whether every allocation came back. */
 static bool dom_settled(void) { return live == 0 && dom_live == 0 && !dom_allocations; }
 #include "test_dom_frames_refusals.inc"
+#include "test_dom_frame_message.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -753,6 +754,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--window-identity")){dom_window_identity_cases();printf("DOM Window identity: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-names")){dom_window_names_cases();printf("DOM Window names: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-name")){dom_window_name_cases();printf("DOM Window.name: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frame-message")){dom_frame_message_cases();printf("DOM frame messages: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();printf("DOM WindowProxy: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-exotic")){dom_location_exotic_cases();printf("DOM Location exotic: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-context")){dom_location_context_cases();printf("DOM Location context: %u checks, %u failed\n",checks,failures);return failures?1:0;}

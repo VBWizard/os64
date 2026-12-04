@@ -189,15 +189,14 @@ otherwise stated; function names are search anchors.
   `os64_dom_readiness_after` moves readiness for the document in hand;
   a frame's "delay the load event" is one more clause in the same
   `loaded` condition, as § The Page tree says.
-- **Messaging exists for one window.** message.c is P2b's
-  `window.postMessage` to the window itself: `post_message` sets
-  `poster = target`. The clone (clone.c) is written in the poster's realm and
-  read in the target's, the origin check runs at delivery, and the task
-  is one per message, oldest first. clone.c's header says the record is
-  no realm's. `MessageChannel` and `MessagePort` landed 11/07: a port's
-  messages ride the same queue, a port in a transfer list is refused
-  (its DEBTS row). F1 extends attribution, delivery and lifetime across
-  realms using that machinery. `contentWindow`, `contentDocument`,
+- **Messaging crosses windows in a cluster** (F.5; the as-built
+  paragraph under § postMessage). message.c's `d_window_post_message`
+  takes the incumbent's window as the poster, writes the clone (clone.c)
+  in the current realm and reads it in the target's, judges the origin at
+  delivery, and runs one task per message, oldest first. clone.c's header
+  says the record is no realm's. `MessageChannel` and `MessagePort` landed
+  11/07: a port's messages ride the same queue, a port in a transfer list
+  is refused (its DEBTS row). `contentWindow`, `contentDocument`,
   `frameElement` (null), `opener` (null) and `window.open` (absent:
   DEBTS.md's frames row) are where 10/23 left them.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
@@ -707,6 +706,36 @@ right origin, source proxy and receiving document across navigation.
 Opaque-origin equality uses the opaque-origin token, not two serialized
 `"null"` strings. Test navigation and departure between posting and
 delivery; the source does not acquire the target's privileges.
+
+**As built (F.5).** `d_window_post_message` (message.c) takes the steps
+for the Window's own `postMessage` and the cross-origin proxy's. The
+poster is the incumbent settings object's binding (`d_settings_binding`,
+core.c, which the navigation authority asks too). The clone is written
+by the current realm's binding, the method's (the engine's current
+settings; a DataCloneError is thrown in the caller's context, as every
+libdom member's exception is), and read in the target's. The message
+keeps the poster's origin serialized, its target origin as a
+`way_origin_t` judged at delivery against the target's binding origin
+(`way_origin_same`: opaque origins by token), and the poster's context
+proxy as `source`; it names no binding and no context, so the poster may
+depart before the task runs. A post to a window whose document is no
+longer active returns undefined, before its arguments are read or after
+serialization, queuing and detaching nothing: unlike HTML no
+DataCloneError is thrown for one; that check comes first. A poster or a
+method's window that has retired, before the call or during it, refuses
+with InvalidStateError (so a retired window's kept method refuses on a
+live target and is quiet on its own window), as does a poster with
+origin settings and no context of its own, which has no proxy to be the
+source. The writer knows an object by its engine class, so another
+realm's Map or Blob is written as what it is. A message queued for a document that is replaced
+or discarded never runs and is freed at its departure. `messageerror`
+stays unreachable: yonder gives every binding one Modern Web switch, so
+every interface a record names exists where it is read. A host running a
+cluster fires each binding it hosts (`os64_dom_message_fire`).
+`tools/test_dom_frame_message.inc` (`--frame-message`) is the proof. The
+writer refusing only its own binding's Location, History, Navigator,
+PluginArray and MimeTypeArray is a DEBTS row, and so is the queue's
+charge to the receiver, which nothing bounds.
 
 **The `storage` event** is queued for other eligible documents sharing
 the storage area; it is not a synchronous callback in the writing task.

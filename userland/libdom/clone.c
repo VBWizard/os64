@@ -7,12 +7,17 @@
  * page asks for goes through, so no two of them can disagree about what a
  * value's copy is.
  *
- * THE RECORD IS NO REALM'S. d_clone_write reads a value in the realm of
- * the context it is given and d_clone_read builds the copy in the realm of
- * the context IT is given, each through the intrinsics its own binding took
- * before any page ran (d_clone_setup), so the frame slice can hand the
- * record from one realm to another (IFRAME.md § The cluster and the window
- * proxy, postMessage) with nothing here reshaped. What the record holds is
+ * THE RECORD IS NO REALM'S. d_clone_write reads a value through the
+ * intrinsics of the binding it is given, which took them before any page
+ * ran (d_clone_setup), throwing in the context it is given, which may be
+ * another realm's (a window's postMessage passes its method's binding and
+ * the caller's context). It knows an object by its engine class, which
+ * every realm of a runtime shares, so a value of any realm is written as
+ * what it is; the objects it refuses by identity (location and the others
+ * below) are its own binding's only (DEBTS.md). d_clone_read builds the copy in the realm of the context IT
+ * is given, through that binding's intrinsics, so one window's record is
+ * read in another's (IFRAME.md § The cluster and the window proxy,
+ * postMessage) with nothing here reshaped. What the record holds is
  * the runtime's, which every realm of a page shares: primitives (strings
  * and BigInts are the runtime's, not a realm's), property keys as atoms,
  * and bytes, all in engine memory, so a page's clone is charged to the

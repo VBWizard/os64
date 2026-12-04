@@ -328,6 +328,18 @@ static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin,
     return true;
 }
 
+os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role)
+{
+    if (!any->cluster) return NULL;
+    os64_js_outcome_t out;
+    os64_js_realm_t *realm = os64_js_settings_realm(any->runtime, OS64_JS_ABI_ID, role, &out);
+    for (size_t i = 0; realm && i < any->cluster->count; ++i) {
+        os64_dom_t *binding = any->cluster->members[i];
+        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;
+    }
+    return NULL;
+}
+
 bool d_member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin)
 {
     return member_access(target, ctx, cross_origin, cross_origin &&

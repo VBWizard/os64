@@ -1017,6 +1017,14 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi);
 os64_dom_t *d_member_callback(JSContext *, JSValueConst, int *, JSValueConst *, const char *);
 bool d_member_access(os64_dom_t *, JSContext *, bool);
 bool d_location_access(os64_dom_t *, JSContext *, bool);
+/* The origin-bearing, delivery-active member of `any`'s cluster whose realm
+ * holds the settings role asked (the engine's entry, incumbent or current
+ * realm), or NULL: outside a checked settings scope, for a realm no such
+ * member owns, and for a binding in no cluster. */
+os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
+/* window.postMessage's steps with the target already chosen (message.c), for
+ * the cross-origin proxy's postMessage as for the Window's own member. */
+JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);
 int d_location_exotic_install(os64_dom_t *, JSContext *, JSValueConst);
 void d_location_exotic_drain(os64_dom_t *);
 void d_exposure_counts(const os64_dom_t *, DExposureCounts *);
@@ -2387,9 +2395,16 @@ bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char
                        os64_js_outcome_t *outcome);
 /* ── P2b: clone, message, idle (clone.c, message.c, idle.c, and
  * MessageEvent in event.c). LIBDOM.md § P2b's rows is the record. ── */
-/* HTML's StructuredSerializeWithTransfer, in the realm of `ctx` whose
- * binding is `dom`: the record, or NULL with the exception pending (a
- * DataCloneError, or what a getter or a conversion threw). `transfer` is
+/* HTML's StructuredSerializeWithTransfer, written by `dom`, the binding of
+ * the realm serializing (a window's postMessage passes its method's, the
+ * current realm's), through the intrinsics it took at setup, while `ctx` is
+ * the context the call runs in, which may be another realm's: what throws
+ * is thrown there and the writer's scratch is ctx's. An object is known by
+ * its engine class, which every realm of a runtime shares, so a value of
+ * another realm is written as what it is; the platform objects refused by
+ * identity are `dom`'s own (DEBTS.md). The record, or NULL with the
+ * exception pending (a DataCloneError, or what a getter or a conversion
+ * threw). `transfer` is
  * the transfer list, each an object (d_clone_objects), whose bytes the
  * record copies; the caller detaches them with d_clone_detach once the
  * clone has succeeded whole (structuredClone: once the copy is made;

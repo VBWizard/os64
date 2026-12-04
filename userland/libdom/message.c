@@ -1,40 +1,65 @@
 #include "internal.h"
 #include "os64/fmt.h"
 
-/* POSTED MESSAGES (HTML § 9.3.3, "Posting messages"): window.postMessage
- * to the window itself, onmessage and onmessageerror, P2b's row
- * (WINDOW_DOCUMENT.md § P2b). It is IFRAME.md's postMessage (§ The cluster
- * and the window proxy) with the target the caller: no frame and no other
- * window exists for a page here to name, so every message a window posts
- * is to itself. Each step below still takes the window it posts to and the
- * window that posted as two things, which here are one binding, so frames
- * add the second realm and change no step's shape.
+/* POSTED MESSAGES (HTML § 9.3.3, "Posting messages"): window.postMessage,
+ * onmessage and onmessageerror (WINDOW_DOCUMENT.md § P2b; IFRAME.md § The
+ * cluster and the window proxy, postMessage). A window posts to itself or,
+ * in a cluster, to another window through the WindowProxy its context's
+ * `parent`, `top` and `frames[i]` answer; the proxy's own postMessage,
+ * the one member a cross-origin window offers to call, takes the same steps
+ * (d_window_post_message).
  *
+ *   - Three windows take part, and each step names the one it uses. The
+ *     TARGET is the window whose postMessage it is. The POSTER is the
+ *     incumbent settings object's window (d_settings_binding): the script
+ *     that called, or the one that prepared the callback calling, which is
+ *     neither the method's window nor necessarily the current realm. The
+ *     CURRENT realm, the method's own (the engine's current settings, not
+ *     the caller's ctx), writes the clone and owns the call's scratch, as
+ *     StructuredSerialize has it; its DataCloneError is thrown in ctx, as
+ *     every member's exception is. A binding without origin settings can
+ *     name no other window (d_member_callback confines its postMessage to
+ *     itself), so it is target and poster both.
  *   - postMessage(message, targetOrigin, transfer) and postMessage(message,
  *     {transfer, targetOrigin}): targetOrigin "*" is any document, "/" the
  *     poster's own origin (the default), and anything else must parse as
  *     an absolute URL, whose origin it is, or the call is a SyntaxError
  *     before the message is serialized. Then the message is written (the
- *     clone, clone.c) in the poster's realm, its transfer list's buffers
- *     detached, and queued at the target window: one task per message,
- *     oldest first, run by the host (os64_dom_message_fire).
+ *     clone, clone.c), its transfer list's buffers detached, and queued at
+ *     the target window: one task per message, oldest first, run by the
+ *     host (os64_dom_message_fire). The message keeps the poster's origin,
+ *     serialized, and its WindowProxy as the source.
+ *   - A target whose document is no longer active is posted nothing: the
+ *     call returns undefined, before the message is written or after, and
+ *     detaches nothing. Unlike HTML a message to one is not serialized, so
+ *     it throws no DataCloneError. A poster or a current realm whose own
+ *     document is no longer active, at the call or during it, refuses with
+ *     InvalidStateError, as a retired activity's calls do; the target is
+ *     asked first, so a retired window's kept method called on that window
+ *     returns quietly. A poster with origin settings and no browsing
+ *     context refuses too: it has no WindowProxy to be the source, and its
+ *     raw global is no other window's to hold.
  *   - The task: when the target's document is not of the targetOrigin's
- *     origin as it runs, the message is dropped without a word, as HTML
- *     drops it; when nothing could hear a message or a messageerror
+ *     origin as it runs (binding origins compared as tuples, an opaque one
+ *     by its token, so two opaque origins never match though both serialize
+ *     "null"), the message is dropped without a word, as HTML drops it;
+ *     when nothing could hear a message or a messageerror
  *     (os64_dom_listens), it is dropped without entering the engine, which
  *     no page can tell. Otherwise the clone is read in the target's realm
  *     and a MessageEvent `message` is fired at the window, its data the
- *     copy, its origin the poster's document's origin serialized, its
- *     source the poster's window, its lastEventId "" and its ports empty;
- *     a copy the reader refuses with an exception a script could catch
- *     fires `messageerror` instead, with the same origin and source and no
- *     data. No page can reach that today: everything the reader can meet
- *     in a realm that wrote the record is the allocator's refusal or the
- *     deadline, both of which end the task (d_exception_catchable) rather
- *     than fire an event. The step is kept for the second realm frames
- *     bring, as HTML has it.
+ *     copy, its origin and source the poster's, its lastEventId "" and its
+ *     ports empty; a copy the reader refuses with an exception a script
+ *     could catch fires `messageerror` instead, with the same origin and
+ *     source and no data. No page can reach that today: yonder gives every
+ *     binding one Modern Web switch, so every interface a record names
+ *     exists in the realm reading it, and what else the reader can
+ *     meet is the allocator's refusal or the deadline, both of which end
+ *     the task (d_exception_catchable) rather than fire an event. The step
+ *     is kept as HTML has it.
  *   - A message posted during a message's task is a task of its own, after
- *     the task that posted it: the setImmediate trick's whole premise.
+ *     the task that posted it: the setImmediate trick's whole premise. The
+ *     host runs each window's tasks; one running a cluster fires each
+ *     binding it hosts.
  *
  * MESSAGE CHANNELS (HTML § 9.4): `new MessageChannel()` makes two
  * entangled MessagePorts; what one posts goes to the other, a MessageEvent
@@ -52,7 +77,8 @@
  * nowhere, and what reached the closed port is dropped. A MessagePort in a
  * transfer list is refused (DEBTS.md).
  *
- * The queue's nodes are the binding's memory; a message's clone is the
+ * The queue's nodes are the receiving binding's memory, whichever window
+ * posted them, and nothing bounds them (DEBTS.md); a message's clone is the
  * engine's, charged as the page's own values are; the poster's window each
  * holds is one of the registry's values (messages_held). A port's message
  * holds its port instead, an engine value no registry counts, freed with
@@ -64,11 +90,17 @@
  * whoever listens. */
 
 /* What a message's targetOrigin asked for. An opaque origin is the same
- * as itself only: "/" from a document with one is the poster's own, which
- * the window it is posted to has, being the poster's. A URL with an
- * opaque origin is no document's. */
+ * as itself only, by its token (way_origin_same): "/" from an
+ * origin-bearing document with one is T_ORIGIN like any other, and only a
+ * binding without origin settings, whose opaque origin has no token and
+ * whose every message is to itself, asks T_POSTER. A URL with an opaque
+ * origin is no document's. */
 enum { T_ANY, T_POSTER, T_ORIGIN, T_NONE };
 
+/* A message names no binding and no context: what the task needs of its
+ * poster (the origin's text, the target origin and the source) is taken
+ * when it is posted, so the poster's document may depart, or its context be
+ * discarded, before the task runs without anything here going stale. */
 struct DMessage {
     DMessage *next;
     DClone *clone;
@@ -78,7 +110,7 @@ struct DMessage {
      * and for one waiting on its port's list for the port to start. */
     JSValue port;
     char *origin;              /* the poster's document's origin, serialized */
-    char *target;              /* T_ORIGIN: the origin the target's document must have */
+    way_origin_t *target;      /* T_ORIGIN: the origin the target's document must have */
     uint8_t target_kind;
     uint64_t posted;           /* the host's now_ms when it was posted */
     /* The binding's own task (d_message_task): run with what it holds, in
@@ -107,6 +139,15 @@ static char *text_copy(os64_dom_t *dom, const char *text)
     return copy;
 }
 
+/* The origin a binding's messages carry and are judged by: its origin
+ * settings, which are its authority whatever its address says, or, for a
+ * binding without them, its address's origin (opaque without a token). */
+static void message_origin(const os64_dom_t *dom, way_origin_t *out)
+{
+    if (dom->binding_origin != NULL) *out = *dom->binding_origin;
+    else way_origin_of(page_address(dom), 0, out);
+}
+
 /* A message's engine half released (the registry's value, the clone, the
  * port or the object a binding task holds), and its node freed. */
 static void message_free(os64_dom_t *dom, DMessage *message)
@@ -123,15 +164,26 @@ static void message_free(os64_dom_t *dom, DMessage *message)
     d_free(dom, message);
 }
 
-/* postMessage's targetOrigin, parsed as HTML's window post message steps
- * parse it, into the message. -1 with an exception pending. */
-static int target_origin(os64_dom_t *dom, JSContext *ctx, DString *text, DMessage *message)
+static void message_enqueue(os64_dom_t *dom, DMessage *message)
 {
+    message->next = NULL;
+    if (dom->messages_last != NULL) dom->messages_last->next = message;
+    else dom->messages = message;
+    dom->messages_last = message;
+}
+
+/* postMessage's targetOrigin, parsed as HTML's window post message steps
+ * parse it, into the message: "/" is the poster's origin, its token kept.
+ * The text and the URL are scratch of `dom`'s (the current realm's
+ * binding); the target origin is the message's, the target's memory. -1 with
+ * an exception pending. */
+static int target_origin(os64_dom_t *dom, os64_dom_t *target, const os64_dom_t *poster, JSContext *ctx,
+                         DString *text, DMessage *message)
+{
+    way_origin_t origin;
     if (text->data == NULL || (text->length == 1 && text->data[0] == '/')) {
-        char origin[WAY_ORIGIN_TEXT_MAX];
-        bool tuple = d_origin(page_address(dom), origin, sizeof(origin)) && !os64_streq(origin, "null");
-        message->target_kind = tuple ? T_ORIGIN : T_POSTER;
-        message->target = tuple ? text_copy(dom, origin) : NULL;
+        message_origin(poster, &origin);
+        message->target_kind = origin.opaque && origin.id == 0 ? T_POSTER : T_ORIGIN;
     } else if (text->length == 1 && text->data[0] == '*') {
         message->target_kind = T_ANY;
         return 0;
@@ -147,32 +199,68 @@ static int target_origin(os64_dom_t *dom, JSContext *ctx, DString *text, DMessag
             if (result == 0) d_error(ctx, "SyntaxError", "postMessage's targetOrigin is not a URL");
             return -1;
         }
-        char origin[WAY_ORIGIN_TEXT_MAX];
-        bool tuple = d_origin(parsed, origin, sizeof(origin)) && !os64_streq(origin, "null");
+        way_origin_of(parsed, 0, &origin);
         d_free(dom, parsed);
-        message->target_kind = tuple ? T_ORIGIN : T_NONE;
-        message->target = tuple ? text_copy(dom, origin) : NULL;
+        message->target_kind = origin.opaque ? T_NONE : T_ORIGIN;
     }
-    if (message->target_kind == T_ORIGIN && message->target == NULL) {
+    if (message->target_kind != T_ORIGIN) return 0;
+    message->target = d_alloc(target, sizeof(*message->target));
+    if (message->target == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM message quota exceeded");
         return -1;
     }
+    *message->target = origin;
     return 0;
 }
 
-/* window.postMessage: the window it is a member of is the target, and the
- * window whose script called it the poster; WebIDL's overloads told apart
- * as it tells them (a third argument, or a second that is a string, a
- * number or a boolean, is the targetOrigin form). */
-static JSValue post_message(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
-                            JSValue *data)
+/* The checks a post makes after it has begun. The poster and the writer
+ * (`current`) are held to one rule: one whose document left during the
+ * call refuses, as any retired activity's call does. So does a poster with
+ * origin settings and no context of its own, which has no WindowProxy to
+ * be the message's source: its raw global is no other window's to hold. A
+ * target whose document left answers nothing. 1 to go on, 0 to return
+ * quietly, -1 with the exception pending. */
+static int post_live(os64_dom_t *poster, os64_dom_t *current, os64_dom_t *target, JSContext *ctx)
 {
-    (void)self; (void)magic;
-    os64_dom_t *target = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
-    if (target == NULL) return JS_EXCEPTION;
-    if (target->browsing_context && target->browsing_context->proxy)
-        return d_error(ctx, "NotSupportedError", "Frame messaging requires the cross-realm message adapter");
-    os64_dom_t *poster = target;
+    if (poster == NULL || !d_delivery_active(poster)) {
+        d_error(ctx, "InvalidStateError", "The posting document is inactive");
+        return -1;
+    }
+    if (poster->binding_origin != NULL && poster->browsing_context == NULL) {
+        d_error(ctx, "InvalidStateError", "The posting document has no browsing context");
+        return -1;
+    }
+    if (!d_delivery_active(current)) {
+        d_error(ctx, "InvalidStateError", "The postMessage method's document is inactive");
+        return -1;
+    }
+    return d_delivery_active(target) ? 1 : 0;
+}
+
+/* HTML's window post message steps given the target window (the header
+ * says which window each step uses, and what an inactive target or poster
+ * answers), the WebIDL overloads told apart as WebIDL tells them (a third
+ * argument, or a second that is a string, a number or a boolean, is the
+ * targetOrigin form). The poster is the incumbent's window only for a
+ * target with origin settings: one without them posts to itself. */
+JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv)
+{
+    /* A target whose document left answers nothing, first: a kept method
+     * of a retired window called on that window returns quietly. Then the
+     * writer. The engine's current realm is the method's (its settings),
+     * while ctx is the caller's; for a target with origin settings a
+     * current realm no live member owns (a retired window's method, kept
+     * and called on a live target) refuses before anything is converted,
+     * as the writer that retires during the call does. A target without
+     * origin settings is its caller's own window, whose binding writes. */
+    if (!d_delivery_active(target)) return JS_UNDEFINED;
+    os64_dom_t *current = target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_CURRENT)
+                                                         : d_binding(ctx);
+    if (current == NULL && target->binding_origin != NULL) {
+        d_error(ctx, "InvalidStateError", "The postMessage method's document is inactive");
+        return JS_EXCEPTION;
+    }
+    if (current == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "postMessage needs a message");
     bool string_form = argc >= 3 ||
         (argc == 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]) && !JS_IsObject(argv[1]));
@@ -181,60 +269,84 @@ static JSValue post_message(JSContext *ctx, JSValueConst self, int argc, JSValue
     size_t count = 0;
     int converted = 0;
     if (string_form) {
-        converted = d_string_text(poster, ctx, argv[1], &origin_text, true) ? 0 : -1;
+        converted = d_string_text(current, ctx, argv[1], &origin_text, true) ? 0 : -1;
         if (converted == 0 && argc >= 3 && !JS_IsUndefined(argv[2])) {
-            converted = d_sequence(poster, ctx, argv[2], D_SEQUENCE_MAX, &transfer, &count);
+            converted = d_sequence(current, ctx, argv[2], D_SEQUENCE_MAX, &transfer, &count);
             if (converted == 0) converted = d_clone_objects(ctx, transfer, count);
         }
     } else {
         /* WindowPostMessageOptions: the inherited member, transfer, read
          * before its own, targetOrigin. */
-        converted = d_clone_transfer(poster, ctx, argc, argv, 1, &transfer, &count);
+        converted = d_clone_transfer(current, ctx, argc, argv, 1, &transfer, &count);
         if (converted == 0 && argc > 1 && JS_IsObject(argv[1])) {
             JSValue value = JS_GetPropertyStr(ctx, argv[1], "targetOrigin");
             converted = JS_IsException(value) ? -1
-                      : JS_IsUndefined(value) ? 0 : d_string_text(poster, ctx, value, &origin_text, true) ? 0 : -1;
+                      : JS_IsUndefined(value) ? 0 : d_string_text(current, ctx, value, &origin_text, true) ? 0 : -1;
             JS_FreeValue(ctx, value);
         }
     }
-    if (converted == 0 && !d_require_active(target, ctx)) converted = -1;
-    uint64_t posted = converted == 0 ? now_ms(target) : 0;
-    if (converted == 0 && !d_require_active(target, ctx)) converted = -1;
-    DMessage *message = converted == 0 ? d_alloc(target, sizeof(*message)) : NULL;
+    /* Read once the arguments are converted, as the steps read it; the
+     * conversions run the page's code and may retire any of the three. */
+    os64_dom_t *poster = converted < 0 ? NULL
+                       : target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;
+    if (converted == 0) converted = post_live(poster, current, target, ctx);
+    uint64_t posted = converted > 0 ? now_ms(target) : 0;
+    DMessage *message = converted > 0 ? d_alloc(target, sizeof(*message)) : NULL;
     if (message != NULL) {
         *message = (DMessage){.source = JS_UNDEFINED, .port = JS_UNDEFINED, .posted = posted};
-        char origin[WAY_ORIGIN_TEXT_MAX];
-        message->origin = text_copy(target, d_origin(page_address(poster), origin, sizeof(origin)) ? origin : "null");
+        way_origin_t origin;
+        char text[WAY_ORIGIN_TEXT_MAX];
+        message_origin(poster, &origin);
+        message->origin = text_copy(target, way_origin_serialize(&origin, text, sizeof(text)) ? text : "null");
         if (message->origin == NULL) {
             d_error(ctx, "QuotaExceededError", "DOM message quota exceeded");
             converted = -1;
-        } else converted = target_origin(poster, ctx, &origin_text, message);
-    } else if (converted == 0) {
+        } else if (target_origin(current, target, poster, ctx, &origin_text, message) < 0) converted = -1;
+    } else if (converted > 0) {
         d_error(ctx, "QuotaExceededError", "DOM message quota exceeded");
         converted = -1;
     }
-    d_string_free(poster, &origin_text);
-    /* Written in the poster's realm, after every argument and the
-     * targetOrigin, so a refusal of either detaches nothing. */
-    if (converted == 0) {
-        message->clone = d_clone_write(poster, ctx, argv[0], transfer, count);
-        converted = message->clone != NULL ? 0 : -1;
+    d_string_free(current, &origin_text);
+    /* The source is the poster's WindowProxy, the object its context's
+     * `parent`, `top` and `frames[i]` answer, taken before the clone so that
+     * making it, the first time, can refuse without anything detached. A
+     * poster without a context is a binding without origin settings posting
+     * to itself (post_live refused any other), whose own window is the
+     * source. */
+    if (converted > 0) {
+        message->source = poster->browsing_context != NULL ? d_window_proxy(ctx, poster->browsing_context)
+                                                           : d_window_identity(poster, ctx);
+        if (JS_IsException(message->source)) {
+            message->source = JS_UNDEFINED;
+            converted = -1;
+        } else target->messages_held++;
     }
-    /* Serialization can run getters that retire the posting activity. */
-    if (converted == 0 && !d_require_active(target, ctx)) converted = -1;
+    /* Written after every argument and the targetOrigin, so a refusal of
+     * either detaches nothing. */
+    if (converted > 0) {
+        message->clone = d_clone_write(current, ctx, argv[0], transfer, count);
+        if (message->clone == NULL) converted = -1;
+    }
+    /* Serialization can run getters that retire any of the three. */
+    if (converted > 0) converted = post_live(poster, current, target, ctx);
     /* Posted: the transfer list is the message's now. */
-    if (converted == 0) d_clone_detach(ctx, transfer, count);
+    if (converted > 0) d_clone_detach(ctx, transfer, count);
     d_sequence_free(ctx, transfer, count);
-    if (converted < 0) {
+    if (converted <= 0) {
         if (message != NULL) message_free(target, message);
-        return JS_EXCEPTION;
+        return converted < 0 ? JS_EXCEPTION : JS_UNDEFINED;
     }
-    message->source = JS_GetGlobalObject(ctx);
-    target->messages_held++;
-    if (target->messages_last != NULL) target->messages_last->next = message;
-    else target->messages = message;
-    target->messages_last = message;
+    message_enqueue(target, message);
     return JS_UNDEFINED;
+}
+
+/* window.postMessage: the window it is a member of, the receiver a WindowProxy
+ * forwarded or the defining one (d_member_callback), is the target. */
+static JSValue post_message(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                            JSValue *data)
+{
+    os64_dom_t *target = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
+    return target != NULL ? d_window_post_message(target, ctx, argc, argv) : JS_EXCEPTION;
 }
 
 /* Whether the target's document is of the origin the message asked for,
@@ -243,8 +355,9 @@ static bool target_matches(const os64_dom_t *dom, const DMessage *message)
 {
     if (message->target_kind == T_ANY || message->target_kind == T_POSTER) return true;
     if (message->target_kind == T_NONE) return false;
-    char origin[WAY_ORIGIN_TEXT_MAX];
-    return d_origin(page_address(dom), origin, sizeof(origin)) && os64_streq(origin, message->target);
+    way_origin_t origin;
+    message_origin(dom, &origin);
+    return way_origin_same(&origin, message->target);
 }
 
 /* The event a message's task fires, made in the task: its data the clone
@@ -276,8 +389,6 @@ const char *os64_dom_message_kind(const os64_dom_t *dom)
 {
     return dom != NULL ? dom->message_ran : NULL;
 }
-
-static void message_enqueue(os64_dom_t *dom, DMessage *message);
 
 int d_message_task(os64_dom_t *dom, JSContext *ctx, const char *kind, DMessageTask run, JSValueConst held,
                    uint32_t token)
@@ -358,14 +469,6 @@ static DValue *port_target(JSValueConst port)
 {
     DPort *p = port_of(port);
     return p != NULL && !p->closed ? &p->target : NULL;
-}
-
-static void message_enqueue(os64_dom_t *dom, DMessage *message)
-{
-    message->next = NULL;
-    if (dom->messages_last != NULL) dom->messages_last->next = message;
-    else dom->messages = message;
-    dom->messages_last = message;
 }
 
 /* What waited for the port goes on the window's queue, each now holding

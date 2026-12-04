@@ -175,7 +175,7 @@ static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
     case 9: return context ? d_window_proxy(ctx, d_browsing_context_top(context)) : JS_NULL;
     case 10: return JS_NULL; /* No script-created windows/opener relation. */
     case 11: return context ? d_window_proxy(ctx, context->parent ? context->parent : context) : JS_NULL;
-    case 12: return d_error(ctx, "NotSupportedError", "Cross-realm messaging requires the frame message adapter");
+    case 12: return d_window_post_message(dom, ctx, argc, argv);
     default: return JS_ThrowInternalError(ctx, "Unknown Window descriptor");
     }
 }

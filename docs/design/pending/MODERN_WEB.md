@@ -3221,7 +3221,7 @@ same-window `postMessage` is that design with the target the caller:
 |---|---|
 | `os64_dom_message_next` / `_fire` (libdom `dom.h`) | when the oldest posted message was posted (`options.now_ms`), and the oldest run as one task, a `message` or `messageerror` at window; one its targetOrigin or nobody hears is dropped without a task |
 | `os64_dom_idle_next` / `_run` | when an idle callback may run (0 now, later only for ones an idle callback asked for, UINT64_MAX none), and the host's "my loop is idle": at most one idle callback as one task, refused while a timer is due or a message queued |
-| `d_clone_write` / `d_clone_read` / `d_clone_free` (internal.h) | the structured clone's pair, each given its realm's binding and context; the record no realm's, read once |
+| `d_clone_write` / `d_clone_read` / `d_clone_free` (internal.h) | the structured clone's pair: the writer given the serializing realm's binding and the call's context, the reader its realm's binding and context; the record no realm's, read once |
 | `d_clone_setup` | the intrinsics the pair calls, taken from a binding's global before any page ran, by each row that clones |
 | `D_EVENT_MESSAGE`, `_MESSAGEERROR` | event kinds window has handlers for, which the body reflects and a message's task fires |
 | `yonder_scripts_message_next` / `_fire`, `_idle_next` / `_run` (yonder `scripts.h`) | the binding's four, judged as a task's outcome |
