@@ -441,6 +441,9 @@ mutants = [
     ('message-inactive-target-written', 'messages', 'message', '    if (!d_delivery_active(target)) return JS_UNDEFINED;\n    if (argc < 1)', '    if (argc < 1)'),
     ('message-target-retired-queued', 'messages', 'message', '    return d_delivery_active(target) ? 1 : 0;', '    return target != NULL ? 1 : 0;'),
     ('message-poster-retired-posts', 'messages', 'message', '    if (poster == NULL || !d_delivery_active(poster)) {', '    if (poster == NULL) {'),
+    ('message-contextless-poster-posts', 'messages', 'message', '    if (poster->binding_origin != NULL && poster->browsing_context == NULL) {', '    if (false) {'),
+    ('message-writer-retired-writes', 'messages', 'message', '    if (!d_delivery_active(current)) {', '    if (current == NULL) {'),
+    ('message-slash-by-current', 'messages', 'message', '        message_origin(poster, &origin);\n        message->target_kind', '        (void)poster;\n        message_origin(dom, &origin);\n        message->target_kind'),
     ('message-departed-target-fires', 'messages', 'message', '    if (outcome == NULL || !d_delivery_active(dom)) return false;\n    for (bool dropped = false; d_delivery_active(dom) && dom->messages != NULL; dropped = true) {', '    if (outcome == NULL) return false;\n    for (bool dropped = false; dom->messages != NULL; dropped = true) {'),
     ('message-departure-keeps-queue', 'messages', 'message', '    while (dom->messages != NULL) {\n        DMessage *message = dom->messages;\n        dom->messages = message->next;\n        message_free(dom, message);\n    }\n    dom->messages_last = NULL;\n    for (DPort', '    for (DPort'),
 ]

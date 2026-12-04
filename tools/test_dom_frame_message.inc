@@ -121,6 +121,18 @@ static void fm_routing_cases(CeFixture *f)
     fm_script(ce_realms[0],
         "const m=heard.pop();assert(m.data==='borrowed'&&m.origin==='https://authority-a.test'&&m.source===PC);",
         "frame messages: the incumbent is the poster, not the method's window");
+    /* '/' is the poster's origin, not the current realm's: C borrows B's
+     * method (current authority-b, poster authority-a) and B borrows C's
+     * (current authority-a, poster authority-b), each posting to A. */
+    fm_script(ce_realms[2], "Reflect.apply(B.postMessage,A,['slash-from-c','/']);",
+        "frame messages: '/' through a method of another origin than the poster's");
+    fm_script(ce_realms[1], "Reflect.apply(C.postMessage,A,['slash-from-b','/']);",
+        "frame messages: '/' from a poster of another origin than the method's");
+    check(b[0]->messages_held == 2 && fm_drain(b[0]) == 1 && fm_empty(b[0]),
+          "frame messages: '/' is judged by the poster's origin");
+    fm_script(ce_realms[0],
+        "const m=heard.splice(0);assert(m.length===1&&m[0].data==='slash-from-c'&&m[0].source===PC,m.map(x=>x.data).join());",
+        "frame messages: only the poster of the target's origin was heard");
 }
 
 /* targetOrigin judged at delivery, by token for opaque origins. */
@@ -176,6 +188,30 @@ static void fm_clone_cases(CeFixture *f)
     fm_script(ce_realms[1],
         "const m=heard.pop();assert(m.data.buf instanceof ArrayBuffer&&m.data.buf.byteLength===8&&new Uint8Array(m.data.buf)[3]===7);",
         "frame messages: the buffer arrives whole in the other realm");
+    /* A's own values written by another realm's method: same-origin C's own
+     * postMessage (current C) and cross-origin B's proxy. The writer knows
+     * each by its engine class, so each arrives as what it was. */
+    fm_script(ce_realms[0],
+        "const v=()=>({map:new Map([[1,'one']]),set:new Set(['s']),re:/x+/gi,date:new Date(5),"
+        "buf:new ArrayBuffer(4),u16:new Uint16Array([1,2]),view:new DataView(new ArrayBuffer(3)),"
+        "blob:new Blob(['hi'],{type:'text/plain'}),err:new RangeError('r'),num:new Number(3)});"
+        "C.postMessage(v(),'*');PB.postMessage(v(),'*');",
+        "frame messages: the parent's own values through another realm's method");
+    check(fm_fire(b[2]) && fm_empty(b[2]) && fm_fire(b[1]) && fm_empty(b[1]), "frame messages: both tasks run");
+    for (unsigned k = 1; k <= 2; k++)
+        fm_script(ce_realms[k],
+            "const d=heard.pop().data;"
+            "assert(d.map instanceof Map&&d.map.get(1)==='one','map');assert(d.set instanceof Set&&d.set.has('s'),'set');"
+            "assert(d.re instanceof RegExp&&d.re.source==='x+'&&d.re.flags==='gi','regexp');"
+            "assert(d.date instanceof Date&&+d.date===5,'date');"
+            "assert(d.buf instanceof ArrayBuffer&&d.buf.byteLength===4,'buffer');"
+            "assert(d.u16 instanceof Uint16Array&&d.u16[1]===2,'typed array');"
+            "assert(d.view instanceof DataView&&d.view.byteLength===3,'data view');"
+            "assert(d.blob instanceof Blob&&d.blob.size===2&&d.blob.type==='text/plain','blob');"
+            "assert(d.err instanceof RangeError&&d.err.message==='r','error');"
+            "assert(d.num instanceof Number&&+d.num===3,'number');",
+            k == 1 ? "frame messages: through the cross-origin proxy each value arrives as what it was"
+                   : "frame messages: through the same-origin window's own method each value arrives as what it was");
 }
 
 static void fm_lifecycle_cases(int policy)
@@ -183,7 +219,7 @@ static void fm_lifecycle_cases(int policy)
     os64_js_outcome_t out;
     /* The target's document is replaced before the task: nobody hears it,
      * and the target's departure releases it. */
-    for (unsigned scene = 0; scene < 6; scene++) {
+    for (unsigned scene = 0; scene < 7; scene++) {
         CeFixture f;
         DBrowsingContext *c[5];
         if (!fm_open(&f, policy, 0, c)) { check(false, "frame messages: lifecycle fixture"); ce_close(&f); continue; }
@@ -245,6 +281,16 @@ static void fm_lifecycle_cases(int policy)
             fm_drain(b[1]);
             check(fm_empty(b[1]), "frame lifecycle: an unheard message is released");
             fm_script(ce_realms[1], "assert(heard.length===0)", "frame lifecycle: and nobody heard it");
+        } else if (scene == 6) {
+            /* The method's own window retires while its targetOrigin is
+             * read: the writer is held to the poster's rule and refuses,
+             * though poster and target live. */
+            fm_script(ce_realms[2],
+                "let e,kept=new ArrayBuffer(2);"
+                "try{Reflect.apply(B.postMessage,A,['x',{transfer:[kept],get targetOrigin(){retireB();return '*'}}])}catch(x){e=x}"
+                "assert(e&&e.name==='InvalidStateError'&&kept.byteLength===2);",
+                "frame lifecycle: the method's window retires while the post is converted");
+            check(fm_empty(b[0]), "frame lifecycle: and nothing was queued");
         } else {
             /* A target that retires while the message is written: the post
              * returns quietly and detaches nothing. A poster that retires so
@@ -259,6 +305,33 @@ static void fm_lifecycle_cases(int policy)
         }
         ce_close(&f);
     }
+}
+
+/* A poster with origin settings and no browsing context has no WindowProxy
+ * to be a source: posting to another window, or to itself, refuses before
+ * anything is read, written or detached, and its raw global reaches nobody. */
+static void fm_contextless_cases(int policy)
+{
+    CeFixture f;
+    os64_js_outcome_t out;
+    if (!authority_open(&f, policy, 0)) { check(false, "frame contextless: fixture"); ce_close(&f); return; }
+    DBrowsingContext *parent = d_browsing_context_create(f.cluster, NULL, f.bindings[0], "parent", &out);
+    check(parent != NULL, "frame contextless: only the parent has a context");
+    if (parent != NULL) {
+        JSValue global = JS_GetGlobalObject(ce_contexts[4]);
+        check(JS_SetPropertyStr(ce_contexts[4], global, "PA", d_window_proxy(ce_contexts[4], parent)) >= 0,
+              "frame contextless: the parent's proxy handed over");
+        JS_FreeValue(ce_contexts[4], global);
+        fm_script(ce_realms[4],
+            "let ran=0,e,kept=new ArrayBuffer(2);"
+            "try{PA.postMessage({get v(){ran++;return 1}},'*',[kept])}catch(x){e=x}"
+            "assert(e&&e.name==='InvalidStateError'&&ran===0&&kept.byteLength===2,'to another window');"
+            "e=null;try{postMessage({get v(){ran++;return 1}},'*',[kept])}catch(x){e=x}"
+            "assert(e&&e.name==='InvalidStateError'&&ran===0&&kept.byteLength===2,'to itself');",
+            "frame contextless: a poster without a context refuses");
+        check(fm_empty(f.bindings[0]) && fm_empty(f.bindings[4]), "frame contextless: nothing was queued");
+    }
+    ce_close(&f);
 }
 
 static void dom_frame_message_cases(void)
@@ -278,5 +351,6 @@ static void dom_frame_message_cases(void)
     }
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
         fm_lifecycle_cases(policy);
+        fm_contextless_cases(policy);
     }
 }
