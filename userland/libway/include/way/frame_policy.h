@@ -20,8 +20,9 @@
 // container document's, and so on; the top-level page's is last. A frame
 // directly in a page has a chain of one. Each is the document's committed
 // origin (IFRAME.md § Origin is document state), opaque ones included. A
-// chain of length 0 is no frame at all: every judgement answers ALLOWED,
-// as HTML's and CSP's checks do for a navigable that is not a child.
+// chain of length 0 is no frame at all: way_frame_mixed and
+// way_frame_framing, the judgements that take a chain, answer ALLOWED for
+// it, as HTML's and CSP's checks do for a navigable that is not a child.
 //
 // tools/test_frame_policy_host.sh drives every rule from a table of cases
 // beside the specifications' sections.
@@ -46,7 +47,7 @@ typedef enum {
     WAY_FRAME_XFO_SAMEORIGIN,   // SAMEORIGIN, and a document of the chain is of another origin
     WAY_FRAME_XFO_CONFLICT,     // values that differ, one of them DENY, SAMEORIGIN or ALLOWALL
     WAY_FRAME_ANCESTORS,        // an enforced policy's frame-ancestors matched not every document of the chain
-    WAY_FRAME_UNREADABLE,       // a framing header line too long to read (way_response_t.omitted)
+    WAY_FRAME_UNREADABLE,       // a framing line too long to read, or a block not walkable to its end
 } way_frame_verdict_t;
 
 // The verdict's name, lowercase words joined by '-' ("too-many",
@@ -118,16 +119,25 @@ way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancesto
 //
 // A source with a path matches only when the path is empty or "/": the
 // URL CSP § 6.4.2.1 matches is made from the ancestor's origin, so its
-// path is "/". An opaque ancestor matches nothing, `*` included: its
-// serialization, "null", is no URL. A host source that is an IP address
-// matches an ancestor whose host is that address, under the scheme and
-// port rules of any host source, as Chromium matches (§ 6.7.2.10 matches
-// only a domain); a wildcard never matches inside an address.
+// path is "/". An opaque ancestor matches nothing, `*` and 'self'
+// included: its serialization, "null", is no URL. An ancestor whose host
+// is an IP address is matched as Chromium matches it (§ 6.7.2.10 matches
+// only a domain): by a host source naming that address, or by `*` as the
+// whole host, under the scheme and port rules of any host source; `*.x`
+// never matches an address.
 //
-// A framing line too long to read (Content-Security-Policy or
-// X-Frame-Options named in `resp->omitted`) refuses with UNREADABLE,
-// unless the lines that were read refuse already: what it says is unknown,
-// and it may forbid the framing. An unread report-only line is ignored.
+// What the block does not let it read refuses with UNREADABLE, since the
+// unread text may forbid the framing, and it is said per header:
+//   - an unread Content-Security-Policy line (named in `resp->omitted`),
+//     or a block whose lines cannot be walked to `headers_len` (a line
+//     not `Name: value` and CRLF stops the walk, and what follows is
+//     unread): UNREADABLE unless a frame-ancestors already read refuses.
+//     An unread policy may hold frame-ancestors, which would leave
+//     X-Frame-Options unread too, so a readable X-Frame-Options refusal
+//     does not stand against it.
+//   - an unread X-Frame-Options line, when X-Frame-Options is read at all:
+//     UNREADABLE unless the X-Frame-Options lines that were read refuse.
+// An unread report-only line is ignored.
 //
 // A policy delivered in a <meta> element is never an input here: the block
 // is the response's, and CSP § 6.4.2 ignores frame-ancestors in a meta

@@ -4,12 +4,14 @@
 // THE TABLE is the decision table of the slice's design: one row per rule of
 // HTML § 7.7 (X-Frame-Options, rows X), CSP Level 3's parsing (C) and
 // frame-ancestors matching (S), Mixed Content (M), the bounds (B) and the
-// unreadable lines (U), each row's id naming the rule it holds. Origins are
-// written as URLs, "opq" for an opaque one; a chain is nearest first. Then
-// the verdict names, the out-of-memory case of the mixed-content hop, and a
-// fuzz loop over cut and garbled header blocks, each in a buffer of exactly
-// its own length so a read one byte past it is ASan's report, each judged
-// twice to the same answer.
+// unreadable lines and blocks (U), each row's id naming the rule it holds.
+// Origins are written as URLs, "opq" for an opaque one of its own and
+// "opq-same" for one opaque origin wherever it is written; a chain is
+// nearest first. Then the verdict names, the out-of-memory case of the
+// mixed-content hop, and a fuzz loop over cut and garbled header blocks,
+// each in a buffer of exactly its own length so a read one byte past it is
+// ASan's report, each judged twice to the same answer, and a block cut
+// inside a line never allowed where the whole block refused.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -77,6 +79,8 @@ static void origin(const char *url, way_origin_t *out)
 {
     if (strcmp(url, "opq") == 0)
         way_origin_of("about:blank", next_opaque++, out);
+    else if (strcmp(url, "opq-same") == 0)
+        way_origin_of("about:blank", 7, out);
     else
         way_origin_of(url, 0, out);
 }
@@ -232,6 +236,7 @@ static const row_t kRows[] = {
     {"S7 'self' ports neither same nor both default", FRAMING, FA("'self'"), NULL, "http://a.test:8080/", {A}, .want = ANC},
     {"S7 'self' a written port is not the default", FRAMING, FA("'self'"), NULL, "http://a.test:443/", {A}, .want = ANC},
     {"S8 'self' and an opaque ancestor", FRAMING, FA("'self'"), NULL, NULL, {"opq"}, .want = ANC},
+    {"S8 'self', the frame and its ancestor one opaque origin", FRAMING, FA("'self'"), NULL, "opq-same", {"opq-same"}, .want = ANC},
     {"S8 'SELF' without case", FRAMING, FA("'SELF'"), NULL, NULL, {A}, .want = OK},
     {"S9 https:", FRAMING, FA("https:"), NULL, NULL, {B}, .want = OK},
     {"S9 HTTPS: without case", FRAMING, FA("HTTPS:"), NULL, NULL, {B}, .want = OK},
@@ -275,8 +280,12 @@ static const row_t kRows[] = {
     {"S24 an IP host source keeps the port rule", FRAMING, FA("127.0.0.1"), NULL, NULL, {"https://127.0.0.1:8443/"}, .want = ANC},
     {"S24 an IP host source keeps the scheme rule", FRAMING, FA("127.0.0.1:8000"), NULL, NULL, {"http://127.0.0.1:8000/"}, .want = ANC},
     {"S24 another address", FRAMING, FA("127.0.0.2:8443"), NULL, NULL, {"https://127.0.0.1:8443/"}, .want = ANC},
-    {"S24 no wildcard host matches an address", FRAMING, FA("https://*:*"), NULL, NULL, {"https://127.0.0.1:8443/"}, .want = ANC},
+    {"S24 * as the whole host matches an address", FRAMING, FA("https://*:*"), NULL, NULL, {"https://127.0.0.1:8443/"}, .want = OK},
+    {"S24 https://* matches an address on its default port", FRAMING, FA("https://*"), NULL, NULL, {"https://10.0.2.2/"}, .want = OK},
+    {"S24 http://*:8080 matches an address on that port", FRAMING, FA("http://*:8080"), NULL, "http://a.test/", {"http://10.0.2.2:8080/"}, .want = OK},
+    {"S24 * as the whole host keeps the port rule", FRAMING, FA("https://*"), NULL, NULL, {"https://127.0.0.1:8443/"}, .want = ANC},
     {"S24 no wildcard inside an address", FRAMING, FA("*.0.0.1:8443"), NULL, NULL, {"https://127.0.0.1:8443/"}, .want = ANC},
+    {"S24 no wildcard suffix of an address", FRAMING, FA("https://*.1"), NULL, NULL, {"https://127.0.0.1/"}, .want = ANC},
     {"S24 a name is not an address", FRAMING, FA("b.test"), NULL, NULL, {"https://127.0.0.1/"}, .want = ANC},
     {"S25 the path /", FRAMING, FA("https://b.test/"), NULL, NULL, {B}, .want = OK},
     {"S25 the path / after a port", FRAMING, FA("b.test:443/"), NULL, NULL, {B}, .want = OK},
@@ -336,6 +345,7 @@ static const row_t kRows[] = {
     {"B4 far past it", BOUNDS, .depth = 1, .frames = 1000, .want = WAY_FRAME_TOO_MANY},
     {"B5 depth before count", BOUNDS, .depth = 9, .frames = 64, .want = WAY_FRAME_TOO_DEEP},
     {"B6 no frame", BOUNDS, .depth = 0, .frames = 0, .want = OK},
+    {"B6 depth 0 is still counted against the tree", BOUNDS, .depth = 0, .frames = 64, .want = WAY_FRAME_TOO_MANY},
 
     // U: lines too long to read (way_response_t.omitted).
     {"U1 an unread policy", FRAMING, "", "Content-Security-Policy\r\n", NULL, {A}, .want = UNREAD},
@@ -349,6 +359,15 @@ static const row_t kRows[] = {
     {"U6 an unread report-only line", FRAMING, "", "Content-Security-Policy-Report-Only\r\n", NULL, {A}, .want = OK},
     {"U6 another unread name", FRAMING, XFO("SAMEORIGIN"), "Link\r\nSet-Cookie\r\n", NULL, {A}, .want = OK},
     {"U6 several names, one of them a policy", FRAMING, "", "Link\r\nContent-Security-Policy\r\n", NULL, {A}, .want = UNREAD},
+    {"U7 an unread policy beside a readable DENY", FRAMING, XFO("DENY"), "Content-Security-Policy\r\n", NULL, {A}, .want = UNREAD},
+    // A block the walk cannot finish: what follows the line it stops at is
+    // unread, as an omitted policy line is.
+    {"U8 no space after a colon, before DENY", FRAMING, "Foo:bar\r\n" XFO("DENY"), NULL, NULL, {A}, .want = UNREAD},
+    {"U8 no space after a colon, before frame-ancestors", FRAMING, "Foo:bar\r\n" FA("'none'"), NULL, NULL, {A}, .want = UNREAD},
+    {"U8 a last line without its CRLF", FRAMING, "Content-Security-Policy: frame-ancestors 'none'", NULL, NULL, {A}, .want = UNREAD},
+    {"U8 a frame-ancestors refusal read before the bad line stands", FRAMING, FA("'none'") "Foo:bar\r\n", NULL, NULL, {A}, .want = ANC},
+    {"U8 an allowance read before the bad line does not", FRAMING, FA("*") "Foo:bar\r\n", NULL, NULL, {B}, .want = UNREAD},
+    {"U8 a well-formed block that allows", FRAMING, FA("*") "Foo: bar\r\n", NULL, NULL, {B}, .want = OK},
 };
 
 static way_frame_verdict_t judge(const row_t *row)
@@ -482,6 +501,8 @@ static size_t random_block(char *out, size_t cap)
     return len;
 }
 
+static size_t cut_checks;           // cuts inside a line of a block that refused
+
 static void fuzz(uint32_t rounds)
 {
     char block[4096];
@@ -510,6 +531,25 @@ static void fuzz(uint32_t rounds)
             break;
         }
 
+        // The direction of a cut: a block cut inside a line holds text
+        // nobody read, so it never allows what the whole block refused. A
+        // cut at a line's end is a whole, shorter block, judged on its own.
+        char *whole = malloc(len != 0 ? len : 1);
+        memcpy(whole, block, len);
+        way_response_t all = {200, whole, len, resp.omitted, resp.omitted_len};
+        way_frame_verdict_t entire = way_frame_framing(&all, &frame, ancestors, n);
+        bool inside = cut != 0 && !(cut >= 2 && block[cut - 2] == '\r' && block[cut - 1] == '\n');
+        if (inside && entire != WAY_FRAME_ALLOWED) {
+            cut_checks++;
+            if (first == WAY_FRAME_ALLOWED) {
+                expect("fuzz: a block cut inside a line allows what the whole refused", false,
+                       way_frame_verdict_name(entire));
+                free(whole);
+                break;
+            }
+        }
+        free(whole);
+
         // The same bytes as an address for the mixed-content hop, in a
         // buffer of exactly its length and its terminator.
         size_t ulen = cut < 200 ? cut : 200;
@@ -526,7 +566,7 @@ static void fuzz(uint32_t rounds)
         free(exact);
         free(omitted);
     }
-    expect("fuzz: rounds ran", true, NULL);
+    expect("fuzz: some cut inside a line of a refused block was judged", rounds < 100 || cut_checks > 0, NULL);
 }
 
 int main(int argc, char **argv)
@@ -540,7 +580,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "frame policy: %d of %d checks FAILED\n", failures, checks);
         return 1;
     }
-    printf("frame policy: all %d checks passed (%zu table rows, %u fuzz rounds)\n", checks,
-           sizeof(kRows) / sizeof(kRows[0]), rounds);
+    printf("frame policy: all %d checks passed (%zu table rows, %u fuzz rounds, %zu cuts inside a line)\n",
+           checks, sizeof(kRows) / sizeof(kRows[0]), rounds, cut_checks);
     return 0;
 }

@@ -220,7 +220,7 @@ static uint32_t url_port(const way_origin_t *o)
 static bool host_part_match(const char *pattern, size_t plen, const way_origin_t *url)
 {
     if (way_host_is_ip(url->host))
-        return pattern[0] != '*' && span_is(pattern, plen, url->host);
+        return (plen == 1 && pattern[0] == '*') || (pattern[0] != '*' && span_is(pattern, plen, url->host));
     if (plen == 1 && pattern[0] == '*')
         return true;
     if (plen >= 2 && pattern[0] == '*' && pattern[1] == '.') {
@@ -602,7 +602,11 @@ way_frame_verdict_t way_frame_framing(const way_response_t *resp, const way_orig
                 return WAY_FRAME_ANCESTORS;     // known whatever an unread line says
         }
     }
-    if (omitted_names(resp, "content-security-policy"))
+    // An unread Content-Security-Policy line may hold frame-ancestors, which
+    // would also leave X-Frame-Options unread, so no verdict can be named
+    // past it. A block the walk stopped in before its end holds lines
+    // nobody read, which is that case exactly.
+    if (line_at < resp->headers_len || omitted_names(resp, "content-security-policy"))
         return WAY_FRAME_UNREADABLE;
     if (has_frame_ancestors)
         return WAY_FRAME_ALLOWED;               // HTML's step 2: X-Frame-Options is not read

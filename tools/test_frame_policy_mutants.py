@@ -2,7 +2,7 @@
 """One deliberate break at a time to libway's framing policy
 (userland/libway/frame_policy.c: the bounds, mixed content, X-Frame-Options'
 split and set, CSP's parse, every source-matching rule, and the unreadable
-lines), against tools/test_frame_policy_host.sh: a mutant is CAUGHT when the
+lines and blocks), against tools/test_frame_policy_host.sh: a mutant is CAUGHT when the
 suite fails, MISSED when it passes, which means a test is missing and gets
 written. A build failure is neither. A mutant that loops forever is caught
 by the timeout.
@@ -42,10 +42,9 @@ mutants = [
     # Text.
     ('whitespace-without-form-feed', "c == '\\t' || c == '\\n' || c == '\\f' || c == '\\r' || c == ' '", "c == '\\t' || c == '\\n' || c == '\\r' || c == ' '"),
     ('case-is-significant', '        if (lower(s[i]) != word[i])', '        if (s[i] != word[i])'),
-    # (Source lists, CSP § 6.7.2.7: dropping source_list_matches' opaque test
-    # changes nothing, since an opaque origin's empty scheme and host match no
-    # expression; the test says the rule out loud. 'none' and the empty list
-    # have no code to break: frame_policy.c says why.)
+    # Source lists (CSP § 6.7.2.7). 'none' and the empty list have no code to
+    # break: frame_policy.c says why.
+    ('an-opaque-ancestor-matches', '    if (url->opaque)\n        return false;\n    const char *tok;', '    const char *tok;'),
     # Expressions (§ 6.7.2.8).
     ('star-matches-any-scheme', "    if (len == 1 && tok[0] == '*')\n        return os64_streq(url->scheme, \"http\")", "    if (len == 1 && tok[0] == '*')\n        return true || os64_streq(url->scheme, \"http\")"),
     ('star-ignores-self-scheme', '               (!self->opaque && os64_streq(self->scheme, url->scheme));', '               false;'),
@@ -80,8 +79,11 @@ mutants = [
     ('wildcard-loses-its-dot', '        size_t rlen = plen - 1, hlen = os64_strlen(url->host);\n        return hlen >= rlen && span_is(pattern + 1, rlen,',
      '        size_t rlen = plen - 2, hlen = os64_strlen(url->host);\n        return hlen >= rlen && span_is(pattern + 2, rlen,'),
     ('star-host-not-read', "    if (plen == 1 && pattern[0] == '*')\n        return true;\n    if (plen >= 2", "    if (plen >= 2"),
-    ('ip-takes-wildcards', "        return pattern[0] != '*' && span_is(pattern, plen, url->host);", "        return (plen == 1 && pattern[0] == '*') || span_is(pattern, plen, url->host);"),
-    ('ip-matches-nothing', "        return pattern[0] != '*' && span_is(pattern, plen, url->host);", "        return false;"),
+    ('ip-refuses-the-whole-host-wildcard', "        return (plen == 1 && pattern[0] == '*') || (pattern[0] != '*' && span_is(pattern, plen, url->host));",
+     "        return pattern[0] != '*' && span_is(pattern, plen, url->host);"),
+    ('ip-takes-suffix-wildcards', "        return (plen == 1 && pattern[0] == '*') || (pattern[0] != '*' && span_is(pattern, plen, url->host));",
+     "        return pattern[0] == '*' || span_is(pattern, plen, url->host);"),
+    ('ip-matches-nothing', "        return (plen == 1 && pattern[0] == '*') || (pattern[0] != '*' && span_is(pattern, plen, url->host));", "        return false;"),
     # Port-part (§ 6.7.2.11).
     ('no-port-matches-any', '    if (port == NULL)\n        return url_port(url) == 0;', '    if (port == NULL)\n        return true;'),
     ('port-star-not-read', "    if (len == 1 && port[0] == '*')\n        return true;\n    uint32_t value", "    uint32_t value"),
@@ -137,7 +139,8 @@ mutants = [
     ('sameorigin-allows', '        for (size_t i = 0; i < n; i++)\n            if (!way_origin_same(&ancestors[i], frame))', '        for (size_t i = 0; i < n && false; i++)\n            if (!way_origin_same(&ancestors[i], frame))'),
     ('lone-invalid-refuses', '    return WAY_FRAME_ALLOWED;                   // a lone invalid value', '    return kinds == XFO_OTHER ? WAY_FRAME_XFO_DENY : WAY_FRAME_ALLOWED;   // a lone invalid value'),
     # The unreadable lines (way_response_t.omitted).
-    ('unread-policy-ignored', '    if (omitted_names(resp, "content-security-policy"))\n        return WAY_FRAME_UNREADABLE;\n', ''),
+    ('unread-policy-ignored', '    if (line_at < resp->headers_len || omitted_names(resp, "content-security-policy"))', '    if (line_at < resp->headers_len)'),
+    ('an-unwalkable-block-allows', '    if (line_at < resp->headers_len || omitted_names(resp, "content-security-policy"))', '    if (omitted_names(resp, "content-security-policy"))'),
     ('unread-policy-beats-a-refusal', '            if (!ancestors_match(value, vlen, frame, ancestors, n))\n                return WAY_FRAME_ANCESTORS;',
      '            if (!ancestors_match(value, vlen, frame, ancestors, n) && !omitted_names(resp, "content-security-policy"))\n                return WAY_FRAME_ANCESTORS;'),
     ('unread-xfo-ignored', '    if (xfo == WAY_FRAME_ALLOWED && omitted_names(resp, "x-frame-options"))', '    if (false)'),

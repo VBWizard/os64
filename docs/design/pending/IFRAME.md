@@ -400,10 +400,13 @@ first request and every redirect target, against the chain.
 document of the chain, and only when none has it does `X-Frame-Options`
 decide, by HTML § 7.7's set of values. The header says where it departs
 from the specifications and why: each policy parsed alone, as Chromium
-parses; a path in a source matching only when empty or "/"; an IP-literal
-host source matching that address; mixed content prohibited under https
-documents only, as for sub-resources; and a framing line too long to read
-refusing as `policy-unreadable` (DEBTS). The chain is nearest first and
+parses; a path in a source matching only when empty or "/"; an
+IP-addressed ancestor matched by a host source naming that address or by
+`*` as the whole host, as Chromium matches; mixed content prohibited
+under https documents only, as for sub-resources; and a framing line too
+long to read, or a block that cannot be walked to its end, refusing as
+`policy-unreadable` unless a refusal already read stands (DEBTS). The
+chain is nearest first and
 holds committed origins, opaque ones included, which match no source.
 `tools/test_frame_policy_host.sh` runs its decision table and
 `tools/test_frame_policy_mutants.py` breaks each rule.
