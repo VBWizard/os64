@@ -330,7 +330,9 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // Kept as the page received it, as sheet_arrived keeps a sheet, under
     // the preload's place in its table, before the entry takes the bytes:
     // a replay answers the preload's own job from this line. A response
-    // that came but is not CSS is kept as failed, as a sheet's is. The
+    // that came but is not CSS is kept as failed, as a sheet's is: the line
+    // has no field for "fetched, not CSS", so its replay fires the
+    // element's `error` where `load` fired here (REPLAY.md § 8). The
     // stylesheet that consumes the preload is fed these bytes and fetches
     // nothing, so its arrival keeps nothing more (sheet_arrived).
     bool came = got != NULL && got->fetched && got->usable;

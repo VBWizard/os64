@@ -355,6 +355,10 @@ place in its page's table of preloads, kept as a sheet's is: `came` only
 when its response was CSS. The stylesheet that consumes the preload is
 fed those bytes and fetches nothing, so it has no line of its own; one
 whose preload's bytes were not retained fetches, and is kept as any sheet.
+A preload whose fetch succeeded with a response that was not CSS is kept
+`failed`, since the line has no field for "fetched, not CSS", so its
+replay answers it as a fetch that failed and the element's `load` becomes
+`error` (§ 8).
 
 ## 5. What a replay reproduces, and what it judges
 
@@ -466,3 +470,4 @@ Each is a row in DEBTS.md § The replay corpus.
 | pictures and fonts are not fetched on replay | a slice whose work is pictures or fonts wanting the corpus to judge it |
 | modules are kept but not served on replay | a slice whose proof is a module page's replay (a GitHub page drawing, Intl's A2) |
 | a form's reply replays as a GET | a kept page from a form whose scripts read what was posted |
+| a style preload fetched as something other than CSS replays as a failed fetch, its `load` an `error` | a kept page whose preload of a non-CSS response its scripts react to (no fixture preloads one) |

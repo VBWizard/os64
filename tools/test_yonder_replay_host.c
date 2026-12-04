@@ -960,9 +960,10 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
 }
 /* A sheet's product as sheet.c makes it: parsed under its response's label
  * and the document's encoding, carrying its bytes back when the window
- * keeps its pages; for a preload, fetched, usable (a preload's response is
- * kept as come only when it was CSS) and carrying its bytes, unparsed; or a
- * fetch that failed. */
+ * keeps its pages; for a preload, fetched, usable (a preload's line says
+ * `came` only when its response was CSS) and carrying its bytes, unparsed;
+ * or a fetch that failed, which for a preload is also one that came but was
+ * not CSS (REPLAY.md § 8). */
 static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_sheet_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
