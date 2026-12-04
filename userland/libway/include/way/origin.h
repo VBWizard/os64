@@ -62,6 +62,13 @@ bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b);
 // "null" for an opaque origin; "scheme://host" with ":port" only when it is
 // not the scheme's default. False when it does not fit in `cap`.
 bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap);
+// The default port of a special scheme with a host (ftp, http, https, ws,
+// wss); 0 for any other scheme. A tuple origin's port equal to it is the
+// port a URL leaves out.
+uint16_t way_scheme_default_port(const char *scheme);
+// Whether a host as os64's URL parser writes one is an IP address rather
+// than a domain: dotted digits, or a colon (an IPv6 literal, brackets off).
+bool way_host_is_ip(const char *host);
 
 // Whether a page of this origin may not fetch plain http (Mixed Content
 // § 4.3 "prohibits mixed security contexts"): its origin is https.
