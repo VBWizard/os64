@@ -123,6 +123,10 @@ static bool s_animations = true;
 static bool s_shadow_dom;
 // yonder.conf's `ranges` developer key (settings.h), read at start.
 static bool s_ranges;
+// yonder.conf's `frames` developer key (settings.h), read at start: each
+// page's scripts host makes its document's cluster and root context with
+// it (scripts.h's `frames`).
+static bool s_frames_switch;
 // yonder.conf's `ledger` developer key (settings.h), read at start, and the
 // counter and clock at start, which the ledger's sample period is worked
 // out from (ledger_sample_ticks).
@@ -1431,10 +1435,16 @@ static void page_clear(Page *p)
     os64_page_free(p->plain_model);
     os64_html_document_free(p->plain);
     // The models borrow the scripts' control state, so they go first, then
-    // the state, then (in way_page_clear) the document under all of them.
+    // the holds on the document (the reader's opened details), then the
+    // state and the document under all of them, which may be a cluster's
+    // (yonder_scripts_document_free); way_page_clear is left the rest.
     os64_page_free(p->way.model);
     p->way.model = NULL;
-    os64_page_state_free(p->state);
+    for (int32_t i = 0; i < p->way.nflipped; i++)
+        os64_html_release(p->way.doc, p->way.flipped[i]);
+    p->way.nflipped = 0;
+    yonder_scripts_document_free(p->way.doc, p->state);
+    p->way.doc = NULL;
     way_page_clear(&p->way);
     os64_page_request_free(&p->sent);
     os64_free(p->box_scrolls);
@@ -4517,6 +4527,11 @@ static yonder_diag_t *diag_begin(const char *url)
         yonder_diag_head_fact(d, "laid out at", v);
         for (size_t i = 1; i < sizeof(kDiagSettings) / sizeof(kDiagSettings[0]); i++)
             yonder_diag_head_fact(d, kDiagSettings[i], diag_setting(kDiagSettings[i], v, sizeof(v)));
+        // Named only when on, so a record made with the switch off is the
+        // record yonder made before the switch existed. It is read at
+        // start, so no load sees it change.
+        if (s_frames_switch)
+            yonder_diag_head_fact(d, "frames", "on");
     }
     if (d != NULL && s_diag.dir[0] != '\0') {
         int64_t claimed = yonder_diag_claim(d, s_diag.dir, s_diag.keep);
@@ -7363,8 +7378,10 @@ static void bar_answered(bool yes)
 // the parser is ABANDONED, handing over the document as far as it was
 // built, because a runtime, wrappers and the control state may point into
 // it; then the scripts (lists, registries, engine), then the state, then
-// the document. The mailbox this window held is let go, and outlives it for
-// as long as the job still holds its own.
+// the document, or the cluster holding both (yonder_scripts_document_free;
+// a group refuses to free a member still parsing, which is one more reason
+// the parser goes first). The mailbox this window held is let go, and
+// outlives it for as long as the job still holds its own.
 static void stream_drop(void)
 {
     if (g.asker == ASK_WORKER)
@@ -7388,8 +7405,7 @@ static void stream_drop(void)
     diag_write(g.stream.diag);
     yonder_diag_free(g.stream.diag);
     g.stream.diag = NULL;
-    os64_page_state_free(g.stream.state);
-    os64_html_document_free(doc);
+    yonder_scripts_document_free(doc, g.stream.state);
     os64_free(g.stream.local);
     yonder_mail_drop(g.stream.mail);
     if (g.stream.has_sent)
@@ -17837,11 +17853,24 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
         .referrer = referrer, .last_modified = modified, .focus = script_focus,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
-        .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0'};
+        .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
+        .frames = s_frames_switch};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
     yonder_scripts_set_cookies(host, &cookies);
+    // With the switch on the cluster takes the document and its state now,
+    // while only the parser borrows them: a runtime for every HTML page
+    // shown with scripts on, script or no script (IFRAME.md § The Page
+    // tree, as built). One that cannot be made leaves the host retired.
+    os64_js_outcome_t out;
+    if (s_frames_switch && host != NULL && !yonder_scripts_start(host, &out)) {
+        char line[OS64_JS_MESSAGE_CAP + 96];
+        os64_snprintf(line, sizeof(line), "The page's scripts could not be started (%s); it is read without them.",
+                      out.message[0] != '\0' ? out.message : "no reason given");
+        yonder_diag_failed(diag, "scripts", line);
+        status_rest(line);
+    }
     return host;
 }
 
@@ -27905,6 +27934,7 @@ int main(int argc, char **argv)
     s_reduce_motion = yonder_settings_saved_reduce_motion();
     s_shadow_dom = yonder_settings_saved_shadow_dom();
     s_ranges = yonder_settings_saved_ranges();
+    s_frames_switch = yonder_settings_saved_frames();
     s_web_audio = yonder_settings_saved_web_audio();
     s_planes = !s_planes_off_asked && yonder_settings_saved_planes();
     s_mse = s_mse_asked != 0 ? s_mse_asked > 0 : yonder_settings_saved_mse();

@@ -6,7 +6,8 @@
 #include <dom/pointer.h>
 
 // A page's SCRIPT HOST (DOM_D7.md § The script host of a page): its runtime
-// and binding, made at the first script that runs, and the lists HTML's
+// and binding, made at the first script that runs (with the host when
+// `frames` is on, yonder_scripts_start), and the lists HTML's
 // script order needs: the parser-blocking script the parse is stopped at,
 // the `defer` scripts in document order (a parser-inserted module among
 // them), and the scripts READY to run — an `async` one whose source has
@@ -19,6 +20,7 @@
 // retires the runtime, and the page goes on without script.
 
 #include <dom/dom.h>
+#include <dom/frames.h>
 #include <dom/pointer.h>
 
 #include "diag.h"
@@ -106,6 +108,14 @@ typedef struct {
     // Native host opt-in for the composed callback and browser job policy.
     // Normal Yonder configuration leaves this false pending F4 acceptance.
     bool browser_jobs;
+    // The page's document runs in a cluster of its own (yonder.conf's
+    // `frames`; IFRAME.md § The Page tree): the runtime, the cluster, the
+    // binding and its root context are made with the host, the window is
+    // the context's proxy, and the cluster's browser-job policy and
+    // composed callback settings are on whatever `browser_jobs` says. The
+    // document and state are the cluster's once admitted, and go to
+    // yonder_scripts_document_free, never to their own frees.
+    bool frames;
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -263,6 +273,24 @@ size_t yonder_script_stack_limit(size_t stack);
 // No runtime yet. NULL on no memory.
 yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_t *state,
                                      const yonder_scripts_options_t *options);
+// The runtime made now rather than at the first need: with `frames` on, the
+// window calls this once the host's user agent and cookies are set, while
+// nothing yet borrows the document or its state but the parser, so the
+// cluster can take both. False when it could not be made: the host is
+// retired, as a runtime that fails at its first need is, and the page is
+// read without its scripts; `*out` says why. Whether or not it is true, the
+// document and state may now be the cluster's (yonder_scripts_document_free).
+bool yonder_scripts_start(yonder_scripts_t *scripts, os64_js_outcome_t *out);
+// Where a page's document and its control state go when the page does, in
+// place of os64_page_state_free and os64_html_document_free: freed, state
+// first, when no cluster holds them; else handed to the cluster that does,
+// which is freed once the host has gone too and no tree that may read its
+// effects stands. Every model that borrows the state and every hold on the
+// document must be gone first. Either may be NULL.
+void yonder_scripts_document_free(os64_html_document_t *doc, os64_page_state_t *state);
+// The page's root browsing context with `frames` on, NULL otherwise or
+// once the host is retired.
+os64_dom_context_t *yonder_scripts_context(const yonder_scripts_t *scripts);
 // The binding's layout counts; after retirement, the last ones it had.
 os64_dom_geometry_stats_t yonder_scripts_geometry_stats(yonder_scripts_t *scripts, bool reset);
 // Session count of reclaimed teardown leaks, including owners already freed.
@@ -271,7 +299,9 @@ size_t yonder_scripts_teardown_leaks(void);
 // Drops the lists, drains the binding, destroys the runtime (reporting and
 // reclaiming a leak, DOM_D8.md; other engine invariant violations stay
 // fatal), frees the binding's records and releases every hold, in DOM.md's
-// teardown order. Cancels the fetches still out. NULL is a no-op.
+// teardown order. Cancels the fetches still out. NULL is a no-op. A
+// cluster's binding (`frames`) is freed with its cluster, which waits for
+// the page's yonder_scripts_document_free.
 void yonder_scripts_free(yonder_scripts_t *scripts);
 
 // The parser stopped at `script`. What the stream does next: RESUME at
