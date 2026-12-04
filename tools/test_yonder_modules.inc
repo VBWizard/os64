@@ -135,7 +135,11 @@ static int count_in(const char *text, const char *needle);
 /* MODULE_FAILURES.md: a module whose evaluation rejects after a top-level
  * await is reported as a script's failure, once, on the record (and the
  * window's error event hears it once), however it was loaded. A module
- * that throws at once is reported as before, and only once. */
+ * that throws at once is reported as before, and only once. With frames
+ * on, the browser's job policy loses the late ones (DEBTS.md, ES modules:
+ * "With frames on, a promise reaction made after a module's top-level await
+ * throws"), so that run holds the one that throws at once to the rule and
+ * the late ones to nothing. */
 static void module_late_failure_case(void) {
     fake_fetch_reset();
     fake_answer("GET","http://fixture.test/m/late.js",200,MODULE_JS,"await 0; throw Error('late src')");
@@ -148,14 +152,39 @@ static void module_late_failure_case(void) {
     check(loop_settle() && request_land("/m/late.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
           loop_settle(),"modules: a page of late-failing modules arrives");
     const char *out=element_text("out");
+    const char *record=request_record_text();
+    if(s_frames_switch) {
+        check(count_in(out,"Uncaught Error: at once")==1 && count_in(record,": at once")==1,
+              "modules: with frames on, a failure at once is heard once and is one FAILED line");
+        request_drop();
+        return;
+    }
     check(count_in(out,"Uncaught Error: late src")==1 && count_in(out,"Uncaught Error: late inline")==1 &&
           count_in(out,"Uncaught Error: late inserted")==1 && count_in(out,"Uncaught Error: at once")==1,
           "modules: the window's error event hears each failure once, late or at once");
-    const char *record=request_record_text();
     check(count_in(record,"FAILED script http://fixture.test/m/late.js: late src")==1 &&
           count_in(record,": late inline")==1 && count_in(record,": late inserted")==1 &&
           count_in(record,": at once")==1,
           "modules: each is a FAILED line on the record, once, a late one as surely as one at once");
+    request_drop();
+}
+
+/* A reaction an author's code makes after an `await` runs, in an async
+ * function and in a module after a top-level await. With frames on, the
+ * browser's job policy refuses the module's (DEBTS.md, ES modules: "With
+ * frames on, a promise reaction made after a module's top-level await
+ * throws"): that run holds the async function's to the rule and pins the
+ * module's loss, so the day it is paid this case says so. */
+static void module_await_reaction_case(void) {
+    fake_fetch_reset();
+    module_page("<script>async function f(){await 0;Promise.resolve().then(()=>note('classic'))}f()</script>"
+        "<script type=module>await 0;Promise.resolve().then(()=>note('module'))</script>");
+    check(loop_settle() && g.page.tree!=NULL && script_rebuild() && loop_settle() &&
+          probe_text_is("out",s_frames_switch ? "classic" : "classic|module"),
+          s_frames_switch ? "modules: with frames on, a reaction after an await runs in an async function, "
+                            "and one after a module's top-level await is refused"
+                          : "modules: a reaction made after an await runs, in an async function and after a "
+                            "top-level await");
     request_drop();
 }
 
@@ -464,6 +493,7 @@ static void module_cases(void) {
     module_classic_import_case();
     module_failure_case();
     module_late_failure_case();
+    module_await_reaction_case();
     module_preload_case();
     module_takeover_case();
     module_no_content_case();
