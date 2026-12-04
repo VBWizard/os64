@@ -419,7 +419,11 @@ none rather than the old one, and one it cannot remove refuses the run.
   count and the statement it was run with).
 - The runner self-test: one page per rule in § 2-6, each with the cut or
   the damage that ONLY that rule can catch (a case that another rule
-  catches first proves nothing).
+  catches first proves nothing). Every fixture it keeps must replay to
+  its own record and complete, except one that went elsewhere by itself
+  where it was kept: the debt below books its replay as going only as far
+  as going, so it must stop at that navigation, to where the page went,
+  and be incomplete for nothing else, and the self-test counts it apart.
 - **The mutants**: the two harnesses rule 4 names apply one hand mutant
   per rule in § 1-7 between them (`tools/test_yonder_diag_mutants.py`
   yonder's own, among them § 1's placeholder that is not whole;

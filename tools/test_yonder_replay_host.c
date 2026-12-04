@@ -115,7 +115,10 @@
  * yonder kept is written out to WORK-DIR/kept beside the records it wrote,
  * replayed into WORK-DIR/out by the path above, and each replayed record
  * must be the page's own (rp_same: both were read in this harness, which
- * answers no picture or font either way). Then copies of one, and pages
+ * answers no picture or font either way). Each replays complete, except a
+ * page that went elsewhere by itself where it was kept: its replay goes as
+ * far as going, there, and is incomplete for that alone, and those are
+ * counted apart (rp_went_as_kept). Then copies of one, and pages
  * written here, are replayed as corpora that must not pass silently
  * (rp_corpus_cases), each refusal checked by the reason its one rule
  * gives; tools/test_yonder_replay_mutants.py breaks each rule in turn and
@@ -2340,14 +2343,19 @@ static bool rp_paint_same(const char *x, size_t xl, const char *y, size_t yl) {
     free(a); free(b);
     return same;
 }
-static bool rp_same(const char *name, const char *a, const char *b) {
+/* Whether the kept record `a` and its replay's `b` say the same; `going`,
+ * when not NULL, is a whole line of the replay's to let be once: the
+ * navigation a page that went elsewhere by itself stops at. */
+static bool rp_same(const char *name, const char *a, const char *b, const char *going) {
     bool same=true;
     const char *x=a, *y=b;
+    size_t gl=going!=NULL ? strlen(going) : 0;
     while(*x || *y) {
         const char *xe=strchr(x,'\n'), *ye=strchr(y,'\n');
         size_t xl=xe ? (size_t)(xe-x) : strlen(x), yl=ye ? (size_t)(ye-y) : strlen(y);
         if(*x && rp_let_be(x,xl,false)) { x+=xl+(xe?1:0); continue; }
         if(*y && rp_let_be(y,yl,true)) { y+=yl+(ye?1:0); continue; }
+        if(going!=NULL && *y && yl==gl && !memcmp(y,going,gl)) { going=NULL; y+=yl+(ye?1:0); continue; }
         bool stages=xl>14 && yl>14 && !strncmp(x,"paint stages: ",14) && !strncmp(y,"paint stages: ",14);
         bool heap=xl>13 && yl>13 && !strncmp(x,"script heap: ",13) && !strncmp(y,"script heap: ",13);
         bool census=(xl>6 && yl>6 && !strncmp(x,"memory",6) && !strncmp(y,"memory",6)) ||
@@ -2361,6 +2369,91 @@ static bool rp_same(const char *name, const char *a, const char *b) {
         x+=xl+(xe?1:0); y+=yl+(ye?1:0);
     }
     return same;
+}
+
+/* A PAGE THAT GOES ELSEWHERE BY ITSELF replays only as far as going
+ * (REPLAY.md, the debts): its replay is incomplete for that reason and no
+ * other. The replay's record states it, its state line `incomplete
+ * navigation <address>`; the line the replay said it with, written as the
+ * record writes it, or NULL for a record that states no navigation. */
+static char *rp_going(const char *record) {
+    static const char kHead[]="\nREPLAY state: incomplete navigation ";
+    const char *at=record!=NULL ? strstr(record,kHead) : NULL;
+    if(at==NULL) return NULL;
+    at+=strlen("\nREPLAY state: incomplete ");
+    size_t n=strcspn(at,"\n");
+    char *line=malloc(n+19);
+    if(line!=NULL) snprintf(line,n+19,"REPLAY incomplete %.*s",(int)n,at);
+    return line;
+}
+/* Where the fixtures' child saw page `name` go by itself, from the list it
+ * wrote (`name` TAB address, a line each), or NULL. */
+static char *rp_went_to(const char *went, const char *name) {
+    size_t n=strlen(name);
+    for(const char *at=went; at!=NULL && *at; at=strchr(at,'\n'), at=at!=NULL ? at+1 : NULL)
+        if(!strncmp(at,name,n) && at[n]=='\t') return strndup(at+n+1,strcspn(at+n+1,"\n"));
+    return NULL;
+}
+/* Whether page `name`'s replay (record `record`, stopped at `going`, see
+ * rp_going) went where the page went by itself when it was kept (`to`,
+ * see rp_went_to), and went nowhere if the page did not: a replay that
+ * stops at going, as kept, says no other line of being incomplete. With
+ * `say`, a page that is not so is said. */
+static bool rp_went_as_kept(const char *name, const char *record, const char *to, const char *going, bool say) {
+    if(to==NULL && going==NULL) return true;
+    if(to==NULL || going==NULL) {
+        if(say) printf("  %s: %s\n",name,to==NULL ? "its replay went elsewhere and the page, kept, did not" :
+                       "the page went elsewhere by itself where it was kept, and its replay did not");
+        return false;
+    }
+    RpText want={0};
+    rp_add(&want,"REPLAY incomplete navigation ",29); rp_add_escaped(&want,to);
+    unsigned lines=0;
+    for(const char *at=record; at!=NULL && *at; at=strchr(at,'\n'), at=at!=NULL ? at+1 : NULL)
+        lines+=!strncmp(at,"REPLAY incomplete ",18);
+    bool as=!strcmp(want.p,going) && lines==1;
+    if(!as && say)
+        printf("  %s: kept, it went to %s; its replay %s, and says %u lines of being incomplete\n",name,to,going,lines);
+    free(want.p);
+    return as;
+}
+
+/* The rule for a page that goes elsewhere by itself, on records written
+ * here: stopped at going where the page went is that outcome; a replay
+ * incomplete for anything else, or for that and more, or gone elsewhere
+ * than the page went, or where the page did not go, is not. The problems
+ * found. */
+static unsigned rp_went_cases(void) {
+    static const char kGone[]="address: http://fixture.test/g\nREPLAY state: incomplete navigation http://fixture.test/n\n"
+        "verdict: clean\nREPLAY incomplete navigation http://fixture.test/n\nend\n";
+    static const char kMore[]="address: http://fixture.test/g\nREPLAY state: incomplete navigation http://fixture.test/n\n"
+        "verdict: clean\nREPLAY incomplete navigation http://fixture.test/n\n"
+        "REPLAY incomplete sheet http://fixture.test/a.css\nend\n";
+    static const char kSheet[]="address: http://fixture.test/g\nREPLAY state: incomplete sheet http://fixture.test/a.css\n"
+        "verdict: clean\nREPLAY incomplete sheet http://fixture.test/a.css\nend\n";
+    static const char kClean[]="address: http://fixture.test/g\nREPLAY state: verdict\nverdict: clean\nend\n";
+    static const struct { const char *what, *record, *to; bool as; } kCases[]={
+        {"stopped at going where the page went",kGone,"http://fixture.test/n",true},
+        {"neither went anywhere",kClean,NULL,true},
+        {"incomplete for a sheet is not going",kSheet,NULL,true},
+        {"going, and incomplete for a sheet too",kMore,"http://fixture.test/n",false},
+        {"gone elsewhere than the page went",kGone,"http://fixture.test/m",false},
+        {"gone where the page did not go",kGone,NULL,false},
+        {"the page went and its replay did not",kClean,"http://fixture.test/n",false},
+        {"the page went and its replay was incomplete for a sheet",kSheet,"http://fixture.test/n",false},
+    };
+    unsigned bad=0;
+    for(size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
+        char *going=rp_going(kCases[i].record);
+        bool sheet=kCases[i].record==kSheet;
+        if(rp_went_as_kept(kCases[i].what,kCases[i].record,kCases[i].to,going,false)!=kCases[i].as ||
+           (sheet && going!=NULL)) {
+            printf("  going elsewhere: %s: read as %s\n",kCases[i].what,kCases[i].as ? "not that" : "that");
+            bad++;
+        }
+        free(going);
+    }
+    return bad;
 }
 
 /* THE CASES A CORPUS MUST NOT PASS SILENTLY, each a copy of the first
@@ -3559,13 +3652,15 @@ static int rp_self_test(const char *work) {
      * it, and what yonder kept written out, IN A CHILD OF ITS OWN (REPLAY.md
      * § 6): the window and its fakes run there, so every process that
      * replays a page starts from a parent none of that has touched. The
-     * child says how many pages it kept, the first hand-made page's name
-     * and that of the page read with inputs unlike the harness's in
+     * child says how many pages it kept, the first hand-made page's name,
+     * that of the page read with inputs unlike the harness's, and each
+     * page that went elsewhere by itself and where (rp_went_to), in
      * WORK-DIR/fixtures, and exits with its problems. */
     fflush(stdout); fflush(stderr);
     pid_t keeper=fork();
     if(keeper<0) { printf("  no process to keep the fixtures in\n"); free(said); return 2; }
     if(keeper==0) {
+        RpText went={0};
         for(int set=0;set<4;set++) {
             char **files=NULL; size_t nfiles=0;
             RpFault fault;
@@ -3609,6 +3704,12 @@ static int rp_self_test(const char *work) {
                 const char *record=rp_written("/tmp/kept",address,load.seq,name,sizeof(name),&wlen);
                 if(set==3 && i==0 && record!=NULL) snprintf(first_hand,sizeof(first_hand),"%s",name);
                 if(set==3 && hand[i].other && record!=NULL) snprintf(other_hand,sizeof(other_hand),"%s",name);
+                /* A page that went elsewhere by itself where it was kept,
+                 * and where: its replay must go as far as going, there. */
+                if(ran.end==RP_NAVIGATED && record!=NULL && !strncmp(rp_first[RP_INCOMPLETE],"navigation ",11)) {
+                    rp_add(&went,name,strlen(name)); rp_add(&went,"\t",1);
+                    rp_add(&went,rp_first[RP_INCOMPLETE]+11,strlen(rp_first[RP_INCOMPLETE]+11)); rp_add(&went,"\n",1);
+                }
                 if(record==NULL || !rp_copy_kept(kept) || ran.harness_failures!=0 || ran.live_after!=live_before) {
                     printf("  %s (%s): %s\n",address,set<3 ? files[i] : hand[i].what,
                         record==NULL ? "no record" : ran.harness_failures ? "harness checks failed" :
@@ -3637,7 +3738,11 @@ static int rp_self_test(const char *work) {
         }
         char kept_said[600];
         snprintf(kept_said,sizeof(kept_said),"%u\n%s\n%s\n",pages,first_hand,other_hand);
-        if(!rp_put(said,kept_said,strlen(kept_said))) bad++;
+        RpText all={0};
+        rp_add(&all,kept_said,strlen(kept_said));
+        if(went.n) rp_add(&all,went.p,went.n);
+        if(!rp_put(said,all.p,all.n)) bad++;
+        free(all.p); free(went.p);
         bad+=rp_faults;
         fflush(stdout); fflush(stderr);
         _exit(bad>63 ? 63 : (int)bad);
@@ -3650,22 +3755,29 @@ static int rp_self_test(const char *work) {
                WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
         bad++;
     }
+    char *text=rp_file(said,NULL);
+    const char *went="";
     {
-        char *text=rp_file(said,NULL), *nl=text!=NULL ? strchr(text,'\n') : NULL;
+        char *nl=text!=NULL ? strchr(text,'\n') : NULL;
         char *second=nl!=NULL ? strchr(nl+1,'\n') : NULL;
-        if(second==NULL || !rp_decimal(text,(size_t)(nl-text),&pages) || second-nl<3 || strlen(second+1)<2) {
+        char *third=second!=NULL ? strchr(second+1,'\n') : NULL;
+        if(third==NULL || !rp_decimal(text,(size_t)(nl-text),&pages) || second-nl<3 || third-second<3) {
             printf("  the fixtures' child did not say what it kept\n"); bad++;
         } else {
             snprintf(first_hand,sizeof(first_hand),"%.*s",(int)(second-nl-1),nl+1);
-            snprintf(other_hand,sizeof(other_hand),"%.*s",(int)strcspn(second+1,"\n"),second+1);
+            snprintf(other_hand,sizeof(other_hand),"%.*s",(int)(third-second-1),second+1);
+            went=third+1;
         }
-        free(text);
     }
     free(said);
-    /* Every one replayed from what was written out, the way a corpus is. */
+    /* Every one replayed from what was written out, the way a corpus is,
+     * each to the page's own record; a page whose replay says it stopped
+     * because the page went elsewhere by itself (rp_going) went there where
+     * it was kept, and is incomplete for that alone (rp_went_as_kept): those
+     * are counted apart, and every other incomplete page is a problem. */
     RpTally t={0};
     int rc=rp_replay_dir(kept,out,60000,NULL,&t);
-    if(rc!=0 || rp_replayed(&t)!=pages || t.states[RP_INCOMPLETE]!=0 || t.states[RP_UNFINISHED]!=0) bad++;
+    unsigned gone=0;
     char **records=NULL; size_t nrecords=0;
     RpFault fault;
     if(rp_fs_list(kept,".txt",&records,&nrecords,&fault)!=RP_FS_OK || nrecords!=pages) bad++;
@@ -3673,17 +3785,24 @@ static int rp_self_test(const char *work) {
         size_t alen=0, blen=0;
         char *a=rp_cat(kept,"/",records[i]), *b=rp_cat(out,"/",records[i]);
         char *x=rp_file(a,&alen), *y=rp_file(b,&blen);
-        if(x==NULL || y==NULL || !rp_same(records[i],x,y)) bad++;
-        free(x); free(y); free(a); free(b);
+        char *going=rp_going(y), *to=rp_went_to(went,records[i]);
+        if(!rp_went_as_kept(records[i],y,to,going,true)) bad++;
+        else gone+=going!=NULL;
+        if(x==NULL || y==NULL || !rp_same(records[i],x,y,going)) bad++;
+        free(going); free(to); free(x); free(y); free(a); free(b);
     }
     rp_fs_names_free(records,nrecords);
+    free(text);
+    if(rc!=0 || rp_replayed(&t)!=pages || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
     bad+=rp_corpus_cases(work,kept,first_hand,other_hand);
     bad+=rp_grammar_vectors();
     bad+=rp_window_cases();
     bad+=rp_elapsed_cases();
     bad+=rp_paint_cases();
+    bad+=rp_went_cases();
     bad+=rp_faults;
-    printf("replay self-test: %u pages kept and replayed, %u problems\n",pages,bad);
+    printf("replay self-test: %u pages kept and replayed, %u of them going elsewhere by themselves as kept, %u problems\n",
+           pages,gone,bad);
     return bad!=0;
 }
 

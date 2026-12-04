@@ -385,6 +385,23 @@ mutants = [
     ('diff-unjudged-passes', DIFF,
      '    if unjudged:\n        return 2\n',
      '    if False:\n        return 2\n', PROOF),
+    # The self-test's own rule for a fixture that goes elsewhere by itself:
+    # incomplete for that and nothing else, gone where the page went.
+    ('going-any-incomplete', RUNNER,
+     '    static const char kHead[]="\\nREPLAY state: incomplete navigation ";',
+     '    static const char kHead[]="\\nREPLAY state: incomplete ";', PROOF),
+    ('going-with-more-incomplete', RUNNER,
+     '    bool as=!strcmp(want.p,going) && lines==1;',
+     '    bool as=!strcmp(want.p,going) && lines>=1;', PROOF),
+    ('going-anywhere', RUNNER,
+     '    bool as=!strcmp(want.p,going) && lines==1;',
+     '    bool as=lines==1;', PROOF),
+    ('going-where-kept-did-not', RUNNER,
+     '    if(to==NULL && going==NULL) return true;',
+     '    if(to==NULL) return true;', PROOF),
+    ('kept-going-replay-not', RUNNER,
+     '    if(to==NULL && going==NULL) return true;',
+     '    if(going==NULL) return true;', PROOF),
 ]
 
 caught, missed, unbuilt = [], [], []
