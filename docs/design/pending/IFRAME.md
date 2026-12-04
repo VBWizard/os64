@@ -289,7 +289,8 @@ the preload lookup walk it, and so do the timer and storage scans
 `Stream`, the window's one; a frame's own is F.7's. What still addresses
 `g.page` by design: the web-font table `s_web`, one table for the shown
 root (a font naming any other Page is let go; F.9), a picture's effects
-on the window (marks, a layout or a judging owed, and resamples, which
+on the window (marks, the layout's picture revision, a layout or a
+judging owed, the badge, and resamples, which
 `pictures_judge` asks for the shown page alone), the intersection and
 idle deadlines, the title and the pointer menu (`g.page_serial`, the
 count of pages shown), and the painting and input paths (F.9, F.10).

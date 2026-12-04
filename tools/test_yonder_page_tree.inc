@@ -82,30 +82,47 @@ static void page_tree_shown(void) {
           g.page.serial==root_serial && g.page.sheets_waiting==root_sheets_waiting,
         "page tree: a sheet naming the frame is the frame's");
 
-    /* A picture naming the frame. */
-    child->pics=os64_calloc(1,sizeof(Picture));
-    child->npics=1;
-    child->pics[0].state=PIC_WAITING;
+    /* Pictures naming the frame: one that comes, one that fails, and one
+     * still waiting when a job naming a page gone arrives for its index. */
+    child->pics=os64_calloc(3,sizeof(Picture));
+    child->npics=3;
+    for(int i=0;i<3;i++) child->pics[i].state=PIC_WAITING;
     child->pics[0].url=copy_text("http://fixture.test/a.png");
-    child->waiting=child->in_flight=1;
+    child->pics[1].url=copy_text("http://fixture.test/b.png");
+    child->pics[2].url=copy_text("http://fixture.test/c.png");
+    child->waiting=child->in_flight=3;
     int32_t root_waiting=g.page.waiting;
     size_t root_kept=g.page.kept_bytes;
     uint64_t root_jobs=g.page.picture_jobs;
+    uint64_t revision=s_layout_resources.pictures;
     g.pictures_moved=g.pictures_judge_owed=false;
     yonder_picture_job_t picture_job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=child->identity};
     yonder_picture_t product={.status=OS64_IMAGE_OK,.width=4,.height=2,.cost=32,
         .image={.width=4,.height=2,.pixels=os64_calloc(4*2,4)}};
     picture_arrived(&picture_job,&product);
-    check(child->pics[0].state==PIC_SHOWN && child->waiting==0 && child->in_flight==0 &&
+    check(child->pics[0].state==PIC_SHOWN && child->waiting==2 && child->in_flight==2 &&
           child->kept_bytes==32 && child->picture_jobs==1 &&
           g.page.waiting==root_waiting && g.page.kept_bytes==root_kept && g.page.picture_jobs==root_jobs &&
-          !g.pictures_moved && !g.pictures_judge_owed,
-        "page tree: a picture naming the frame settles on the frame, the page on screen untouched");
+          !g.pictures_moved && !g.pictures_judge_owed && s_layout_resources.pictures==revision,
+        "page tree: a picture naming the frame settles on the frame, the page on screen and its layout untouched");
+    /* The badge is the page on screen's: a stale one stands in for it, so
+     * a frame's failure that reached it would be seen recounting. */
+    uint32_t badge_missing=g.badge_missing, badge_failed=g.badge_failed;
+    g.badge_missing=g.badge_failed=77;
+    yonder_picture_job_t failed_job=picture_job; failed_job.index=1;
+    picture_arrived(&failed_job,NULL);
+    check(child->pics[1].state==PIC_FAILED && child->waiting==1 && child->picture_jobs==2 &&
+          g.badge_missing==77 && g.badge_failed==77,
+        "page tree: a frame's failed picture is the frame's, the window's badge untouched");
+    g.badge_missing=badge_missing; g.badge_failed=badge_failed;
     yonder_picture_job_t *stale=os64_calloc(1,sizeof(*stale));
-    *stale=picture_job; stale->generation=g.pages_made+1;
+    *stale=picture_job; stale->index=2; stale->generation=g.pages_made+1;
     reaped(0,stale,NULL);
-    check(child->picture_jobs==1 && g.page.picture_jobs==root_jobs,
-        "page tree: a picture for a page gone changes nothing");
+    check(child->pics[2].state==PIC_WAITING && child->waiting==1 && child->picture_jobs==2 &&
+          g.page.picture_jobs==root_jobs,
+        "page tree: a picture for a page gone is taken by no Page");
+    child->pics[2].state=PIC_FAILED;
+    child->waiting=child->in_flight=0;
 
     /* A web font naming the frame is let go: the window's files are the
      * page on screen's alone. One file, out, stands in for them. */

@@ -9157,6 +9157,7 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 // answered, its data: address would not decode as one, or the picture
 // would not) is FAILED picture-fetch, a kind of its own because a replay,
 // which fetches no picture, cannot reproduce it (MISSING image is one too).
+// The window's badge follows the page on screen's record alone.
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
@@ -9178,7 +9179,8 @@ static void picture_failed(Page *p, const char *url, const yonder_picture_t *pro
         os64_snprintf(line, sizeof(line), "%s: %s", url, why);
         yonder_diag_failed(p->diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
-    badge_follow();
+    if (p == &g.page)
+        badge_follow();
 }
 
 static void pictures_judge(Page *p);
@@ -9272,8 +9274,9 @@ refused:
 
 // A picture's job finished, for the page it names (Page.identity) wherever
 // that page is in the page trees: what it counts and keeps is that page's,
-// and what it does to the window — the view marked, a layout or a judging
-// owed — only the page on screen's. A page that is gone has it let go.
+// and what it does to the window — the view marked, the layout's pictures
+// revised, a layout or a judging owed, the badge — only the page on
+// screen's. A page that is gone has it let go.
 static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product)
 {
     Page *p = page_of_identity(job->generation);
@@ -9316,7 +9319,8 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
         picture_failed(p, pic->url, product, NULL);
         return;
     }
-    layout_revision(&s_layout_resources.pictures);
+    if (p == &g.page)
+        layout_revision(&s_layout_resources.pictures);
     pic->origin_clean = product->origin_clean;
     pic->kind = product->kind;
     pic->width = product->width;
