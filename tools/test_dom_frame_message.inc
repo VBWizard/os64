@@ -291,6 +291,14 @@ static void fm_lifecycle_cases(int policy)
                 "assert(e&&e.name==='InvalidStateError'&&kept.byteLength===2);",
                 "frame lifecycle: the method's window retires while the post is converted");
             check(fm_empty(b[0]), "frame lifecycle: and nothing was queued");
+            /* The poster retires while the message is written through a
+             * method whose window lives: the poster's own rule refuses. */
+            fm_script(ce_realms[2],
+                "let e,kept=new ArrayBuffer(2);"
+                "try{Reflect.apply(D.postMessage,A,[{get v(){retireC();return 1}},'*',[kept]])}catch(x){e=x}"
+                "assert(e&&e.name==='InvalidStateError'&&kept.byteLength===2);",
+                "frame lifecycle: the poster retires while its message is written");
+            check(fm_empty(b[0]), "frame lifecycle: and that was not queued either");
         } else {
             /* A target that retires while the message is written: the post
              * returns quietly and detaches nothing. A poster that retires so
