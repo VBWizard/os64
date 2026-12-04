@@ -322,10 +322,17 @@ mutants = [
      '    diag_cookies(g.stream.diag, g.stream.head.url, g.stream.head.encrypted);',
      '', PROOF),
     ('cookies-taken-after-scripts', YONDER,
-     '    yonder_diag_head_fact(p->diag, "final address", p->way.url);',
-     '    yonder_diag_head_fact(p->diag, "final address", p->way.url);\n'
+     '    yonder_diag_fact(p->diag, "arrived after", v);',
+     '    yonder_diag_fact(p->diag, "arrived after", v);\n'
      '    diag_cookies(p->diag, p->way.url, yonder_scripts_encrypted(p->scripts));',
      WINDOW),
+    # § 3: the final address is the response's, taken at the head; a page
+    # whose `load` pushes state replays from where it came from.
+    ('final-address-taken-after-load', YONDER,
+     '    yonder_diag_fact(p->diag, "arrived after", v);',
+     '    yonder_diag_fact(p->diag, "arrived after", v);\n'
+     '    yonder_diag_head_fact(p->diag, "final address", p->way.url);',
+     PROOF),
     # § 4: a style preload's fetch is kept at its arrival, and the sheet
     # it feeds keeps nothing more.
     ('preload-not-kept', PRELOADS,

@@ -5996,7 +5996,9 @@ static void diag_arrived(Page *p, uint64_t laid_ms)
     // was resized under the load.
     if (!diag_same_view(yonder_diag_fact_value(p->diag, "laid out at"), p->laid_width, p->laid_height))
         yonder_diag_unjudged(p->diag, "settings changed during the load");
-    yonder_diag_head_fact(p->diag, "final address", p->way.url);
+    // `final address` stays the response's, written at its head: by now
+    // the page's own scripts may have moved its address (pushState in
+    // `load`), and a replay loads the page from that fact.
     os64_snprintf(v, sizeof(v), "%ld ms", (long)((os64_micros() - yonder_diag_began(p->diag)) / 1000));
     yonder_diag_fact(p->diag, "arrived after", v);
     lt_mark(p->diag, YONDER_LT_MARK_ARRIVED);

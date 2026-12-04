@@ -208,7 +208,7 @@ the rows that say so are the whole of what a replay fakes.
 |---|---|---|---|
 | the page's bytes | `<name>.html` | `bytes: N` must equal the file's length, which is all that binds them to the record (below) | yes |
 | that the page was kept whole | record | `kept: whole` (a record without `kept:` is not a kept page) | yes (v1: assumed when unsaid, named) |
-| the address, final address | record | `address:`, `final address:` | yes |
+| the address, final address | record | `address:`, `final address:` the response's, after its redirects, taken at the head; what the page's own scripts later do to its address (`pushState`) is not it | yes |
 | the head: status, content type, charset, encrypted, body kind | record | `status:`, `content-type:`, `charset:`, `encrypted:`, `body:` (local pages: `body:` only) | yes |
 | TLS | record | `TLS:` read into the head and written back on the replay's record; nothing else on the page reads it | when said |
 | the sub-resources | `.d/index` and files | `kept lines: N` must equal the index's lines, and each line names its job (§ 4), which is all that binds them to the record (below) | yes (v1: when said) |

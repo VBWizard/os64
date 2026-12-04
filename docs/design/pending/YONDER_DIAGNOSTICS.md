@@ -908,8 +908,9 @@ and DECLINED.md's row "Kept bytes bound to their record by length" why
 no digest binds them by content).
 
 **The facts a replay rebuilds the head from**, on every page's record now:
-`final address` (written when the parse ends, so a page let go unshown
-has one too), `body` (`html`, `text` or `image`: what libway judged the
+`final address` (the response's, after its redirects; written when the
+parse ends, so a page let go unshown has one too, and never again, so a
+`pushState` in the page's `load` does not move it), `body` (`html`, `text` or `image`: what libway judged the
 body to be), and for a page from the network `content-type` and `charset`
 as the server named them (empty when it named none) and `encrypted`
 (`yes`/`no`), and its `status` (`0` when its protocol has none). And the
