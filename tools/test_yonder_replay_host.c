@@ -73,7 +73,9 @@
  *     `REPLAY incomplete <kind> <url>` (rp_answer); and a kept line no job
  *     took is a fetch the page made where it was kept and not here,
  *     `REPLAY incomplete never asked for <kind> <url>` (rp_left_over).
- *     Pictures, fonts and media are never answered (RP_NOT_REPRODUCED);
+ *     A sheet fed a preload's retained response fetches nothing, and is run
+ *     from what it carries (rp_fed). Pictures, fonts and media are never
+ *     answered (RP_NOT_REPRODUCED);
  *   - THE CLOCK. A turn with nothing to do moves the window's milliseconds
  *     on by a tick (10 ms), until the page is quiet (nothing arriving,
  *     nothing out that will be answered, no timer set) or the virtual
@@ -955,11 +957,18 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
 }
 /* A sheet's product as sheet.c makes it: parsed under its response's label
  * and the document's encoding, carrying its bytes back when the window
- * keeps its pages; or a fetch that failed. */
+ * keeps its pages; for a preload, fetched, usable (a preload's response is
+ * kept as come only when it was CSS) and carrying its bytes, unparsed; or a
+ * fetch that failed. */
 static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_sheet_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
-    if(known==RP_CAME) {
+    if(known==RP_CAME && job->preload) {
+        got->ok=got->fetched=got->usable=true;
+        os64_strcopy(got->url,sizeof(got->url),a->final);
+        os64_strcopy(got->label,sizeof(got->label),a->label);
+        got->kept=os64_malloc(a->len ? a->len : 1); memcpy(got->kept,a->bytes,a->len); got->kept_len=a->len;
+    } else if(known==RP_CAME) {
         got->ok=garb_parse_sheet(a->bytes,a->len,a->label[0] ? a->label : NULL,
             job->environment[0] ? job->environment : NULL,&got->parsed)==GARB_OK;
         os64_strcopy(got->url,sizeof(got->url),a->final);
@@ -1004,11 +1013,17 @@ static bool rp_line_left(const RpJob *j) {
             return true;
     return false;
 }
-/* Whether job `j` may be answered now: a navigation's at once; a script's
- * or a sheet's when it is the job the kept order's next line names, or has
- * no line left at all (which makes it incomplete). */
+/* A sheet's job that carries its input: a stylesheet fed a preload's
+ * retained response (style_preload.inc), which fetches nothing, so no kept
+ * line is its. */
+static bool rp_fed(const RpJob *j) {
+    return j->kind==YONDER_JOB_SHEET && ((const yonder_sheet_job_t *)j->work.job)->input_present;
+}
+/* Whether job `j` may be answered now: a navigation's and a fed sheet's at
+ * once; a script's or a sheet's when it is the job the kept order's next
+ * line names, or has no line left at all (which makes it incomplete). */
 static bool rp_turn_of(const RpJob *j) {
-    if(j->kind==YONDER_JOB_TRIP || rp_order==NULL) return true;
+    if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_order==NULL) return true;
     const RpEntry *head=rp_next_line();
     if(head!=NULL && rp_names(head,j)) return true;
     return !rp_line_left(j);
@@ -1021,7 +1036,8 @@ static bool rp_turn_of(const RpJob *j) {
  * sheet the source knows nothing of is not made up, neither as content
  * nor as a failure: it stays out, and the record says the replay was
  * incomplete (REPLAY.md § 4), so a page that asks for
- * something new reads as a corpus to record again, not as a regression. */
+ * something new reads as a corpus to record again, not as a regression.
+ * A fed sheet (rp_fed) is run as the pool runs it, from what it carries. */
 static void rp_answer(void) {
     os64_work_id_t last=rp_ids;
     for(;;) {
@@ -1030,7 +1046,9 @@ static void rp_answer(void) {
         if(i==rp_njobs) return;
         RpJob *j=&rp_jobs[i];
         void *product=NULL;
-        if(j->kind!=YONDER_JOB_TRIP) {
+        if(rp_fed(j)) {
+            (void)yonder_sheet_run(j->work.job,NULL,NULL,&product);
+        } else if(j->kind!=YONDER_JOB_TRIP) {
             const char *url=rp_job_url(j);
             RpAnswer a;
             RpKnown known=rp_lookup(rp_lookup_ctx,j->kind,url,rp_job_id(j),&a);

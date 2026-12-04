@@ -8381,6 +8381,8 @@ static void coming_drop(void)
 // the next turn looks at again; any other page's is let go.
 static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
+    // A preload's job is placed by its preloads table, not a sheet table:
+    // preload_arrived finds its page, keeps it and retains its response.
     if (job->preload) {
         preload_arrived(job, got);
         return;
@@ -8399,11 +8401,14 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     preload_consumed(p, sh);
     // Kept as the page received it, a sheet that failed as a failure,
     // beside the record of the page it is for: the stream's page has none
-    // of its own, its record is the stream's.
+    // of its own, its record is the stream's. A job fed a preload's
+    // retained response fetched nothing: that response was kept at the
+    // preload's arrival (preload_arrived).
     bool came = got != NULL && got->ok;
-    diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET, (uint32_t)job->index, job->url,
-              came ? got->url : job->url, came ? got->label : "",
-              came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
+    if (!job->input_present)
+        diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET, (uint32_t)job->index,
+                  job->url, came ? got->url : job->url, came ? got->label : "",
+                  came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
     sh->waiting = false;
     sh->id = 0;
     if (sh->holds)

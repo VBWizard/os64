@@ -350,6 +350,12 @@ identity (v1: kind and address, in kept order); each line answers one
 job; a job with no line left is `REPLAY incomplete`; a line no job took
 is `REPLAY incomplete never asked for`.
 
+A style preload's fetch is a `sheet` line, its identity the preload's
+place in its page's table of preloads, kept as a sheet's is: `came` only
+when its response was CSS. The stylesheet that consumes the preload is
+fed those bytes and fetches nothing, so it has no line of its own; one
+whose preload's bytes were not retained fetches, and is kept as any sheet.
+
 ## 5. What a replay reproduces, and what it judges
 
 Reproduced and compared: every `MISSING` and `FAILED` kind except those

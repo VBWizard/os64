@@ -36,6 +36,7 @@ PROOF = 'tools/test_yonder_replay_host.sh'
 WINDOW = 'tools/test_yonder_scripts_host.sh'
 DIAG = 'userland/apps/yonder/diag.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+PRELOADS = 'userland/apps/yonder/style_preload.inc'
 DIFF = str(pathlib.PurePath('tools', 'yonder_corpus_diff.py'))
 
 # THE INPUTS A VERSION 2 RECORD MUST SAY (REPLAY.md § 3), the runner's
@@ -325,6 +326,16 @@ mutants = [
      '    yonder_diag_head_fact(p->diag, "final address", p->way.url);\n'
      '    diag_cookies(p->diag, p->way.url, yonder_scripts_encrypted(p->scripts));',
      WINDOW),
+    # § 4: a style preload's fetch is kept at its arrival, and the sheet
+    # it feeds keeps nothing more.
+    ('preload-not-kept', PRELOADS,
+     '    bool came = got != NULL && got->fetched && got->usable;\n    diag_keep(',
+     '    bool came = got != NULL && got->fetched && got->usable;\n    if (false) diag_keep(',
+     PROOF),
+    ('fed-sheet-kept-again', YONDER,
+     '    if (!job->input_present)\n        diag_keep(',
+     '    if (true)\n        diag_keep(',
+     PROOF),
     ('setting-change-unmarked', YONDER,
      '        if (then != NULL && !os64_streq(then, diag_setting(kDiagSettings[i], now, sizeof(now))))',
      '        if (false && then != NULL && !os64_streq(then, diag_setting(kDiagSettings[i], now, sizeof(now))))',

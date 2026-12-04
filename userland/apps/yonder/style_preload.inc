@@ -327,6 +327,16 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     Preloads *map = p->preloads;
     StylePreload *entry = &map->entries[job->index];
     if (entry->settled) return;
+    // Kept as the page received it, as sheet_arrived keeps a sheet, under
+    // the preload's place in its table, before the entry takes the bytes:
+    // a replay answers the preload's own job from this line. A response
+    // that came but is not CSS is kept as failed, as a sheet's is. The
+    // stylesheet that consumes the preload is fed these bytes and fetches
+    // nothing, so its arrival keeps nothing more (sheet_arrived).
+    bool came = got != NULL && got->fetched && got->usable;
+    diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET, (uint32_t)job->index, job->url,
+              came ? got->url : job->url, came ? got->label : "",
+              came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
     entry->id = 0;
     entry->settled = true;
     entry->fetched = got != NULL && got->fetched;
