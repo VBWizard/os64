@@ -44,7 +44,7 @@ typedef enum {
     WAY_FRAME_MIXED,            // an address not potentially trustworthy under an https document
     WAY_FRAME_XFO_DENY,         // X-Frame-Options: DENY
     WAY_FRAME_XFO_SAMEORIGIN,   // SAMEORIGIN, and a document of the chain is of another origin
-    WAY_FRAME_XFO_CONFLICT,     // more than one value, and one of them DENY, SAMEORIGIN or ALLOWALL
+    WAY_FRAME_XFO_CONFLICT,     // values that differ, one of them DENY, SAMEORIGIN or ALLOWALL
     WAY_FRAME_ANCESTORS,        // an enforced policy's frame-ancestors matched not every document of the chain
     WAY_FRAME_UNREADABLE,       // a framing header line too long to read (way_response_t.omitted)
 } way_frame_verdict_t;

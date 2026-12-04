@@ -445,10 +445,11 @@ static void joined_advance(joined_t *j)
         j->i++;
 }
 
-// What one value is: its HTTP tab or space taken off both ends, ASCII
-// lowercased. Only the three keywords matter, and none holds a space, a
-// quote or a comma, so a value is read into a short buffer and anything
-// longer, or with a space inside, is another value.
+// What one value is: its HTTP tab or space taken off both ends, then
+// compared without ASCII case, which is HTML's lowercasing. Only the three
+// keywords matter, and none holds a space, a quote or a comma, so a value
+// is read into a short buffer and anything longer, or with a space inside,
+// is another value.
 enum { XFO_DENY = 1, XFO_SAMEORIGIN = 2, XFO_ALLOWALL = 4, XFO_OTHER = 8 };
 
 typedef struct {
@@ -468,7 +469,7 @@ static void value_add(value_t *v, int32_t c)
     if (v->pending != 0 || v->len + 1 >= sizeof(v->text))
         v->other = true;
     else
-        v->text[v->len++] = lower((char)c);
+        v->text[v->len++] = (char)c;
 }
 
 static uint32_t value_kind(const value_t *v)
@@ -485,12 +486,12 @@ static uint32_t value_kind(const value_t *v)
 }
 
 // Fetch's "get, decode, and split" over the joined lines, as the kinds of
-// value present: the set HTML builds, by what each member means.
-static uint32_t xfo_kinds(const way_response_t *resp, bool *present)
+// value present: the set HTML builds, by what each member means. 0 when
+// the response has no X-Frame-Options line.
+static uint32_t xfo_kinds(const way_response_t *resp)
 {
     joined_t j = {.block = resp->headers, .len = resp->headers_len};
-    *present = joined_load(&j);
-    if (!*present)
+    if (!joined_load(&j))
         return 0;
     uint32_t kinds = 0;
     value_t v = {{0}, 0, 0, false};
@@ -533,19 +534,17 @@ static uint32_t xfo_kinds(const way_response_t *resp, bool *present)
     }
 }
 
-// HTML's steps 3 to 7 over the lines that were read.
+// HTML's steps 3 to 7 over the lines that were read. No line at all is no
+// kind, and allowed. Every invalid value is the one kind XFO_OTHER, so
+// several kinds always hold a keyword, which is HTML's conflict; several
+// invalid values are one kind, allowed as a lone one is, which is HTML's
+// answer for both.
 static way_frame_verdict_t xfo_verdict(const way_response_t *resp, const way_origin_t *frame,
                                        const way_origin_t *ancestors, size_t n)
 {
-    bool present;
-    uint32_t kinds = xfo_kinds(resp, &present);
-    if (!present)
-        return WAY_FRAME_ALLOWED;
-    bool several = (kinds & (kinds - 1)) != 0;
-    if (several && (kinds & (XFO_DENY | XFO_SAMEORIGIN | XFO_ALLOWALL)) != 0)
+    uint32_t kinds = xfo_kinds(resp);
+    if ((kinds & (kinds - 1)) != 0)
         return WAY_FRAME_XFO_CONFLICT;
-    if (several)
-        return WAY_FRAME_ALLOWED;               // several invalid values: as if omitted
     if (kinds == XFO_DENY)
         return WAY_FRAME_XFO_DENY;
     if (kinds == XFO_SAMEORIGIN) {

@@ -49,7 +49,7 @@ mutants = [
     # Expressions (§ 6.7.2.8).
     ('star-matches-any-scheme', "    if (len == 1 && tok[0] == '*')\n        return os64_streq(url->scheme, \"http\")", "    if (len == 1 && tok[0] == '*')\n        return true || os64_streq(url->scheme, \"http\")"),
     ('star-ignores-self-scheme', '               (!self->opaque && os64_streq(self->scheme, url->scheme));', '               false;'),
-    ('self-is-not-read', '    if (span_is(tok, len, "\'self\'"))\n        return self_matches(self, url);\n', ''),
+    ('self-is-not-read', '    if (span_is(tok, len, "\'self\'"))\n        return self_matches(self, url);\n', '    if (false && span_is(tok, len, "\'self\'"))\n        return self_matches(self, url);\n'),
     ('self-same-origin-only', '    if (self->opaque || !os64_streq(self->host, url->host) || url_port(self) != url_port(url))\n        return false;',
      '    return false;'),
     ('self-ignores-the-host', 'if (self->opaque || !os64_streq(self->host, url->host) || url_port(self) != url_port(url))', 'if (self->opaque || url_port(self) != url_port(url))'),
@@ -65,15 +65,15 @@ mutants = [
     ('ws-does-not-match-http', 'return os64_streq(b, "wss") || os64_streq(b, "http") || os64_streq(b, "https");', 'return os64_streq(b, "wss") || os64_streq(b, "https");'),
     ('wss-does-not-match-https', '    if (os64_streq(folded, "wss"))\n        return os64_streq(b, "https");', '    if (os64_streq(folded, "wss"))\n        return false;'),
     ('wss-matches-http', '    if (os64_streq(folded, "wss"))\n        return os64_streq(b, "https");', '    if (os64_streq(folded, "wss"))\n        return os64_streq(b, "https") || os64_streq(b, "http");'),
-    ('schemeless-ignores-self', '    if (scheme == NULL &&\n        (self->opaque || !scheme_part_match(self->scheme, os64_strlen(self->scheme), url->scheme)))\n        return false;\n', ''),
-    ('scheme-not-checked', '    if (scheme != NULL && !scheme_part_match(scheme, slen, url->scheme))\n        return false;\n', ''),
+    ('schemeless-ignores-self', '    if (scheme == NULL &&\n        (self->opaque', '    if (false && scheme == NULL &&\n        (self->opaque'),
+    ('scheme-not-checked', '    if (scheme != NULL && !scheme_part_match(scheme, slen, url->scheme))', '    if (false && scheme != NULL && !scheme_part_match(scheme, slen, url->scheme))'),
     # (A scheme that starts with a digit is refused by is_scheme, and
     # accepting one changes nothing: an origin's scheme starts with a letter,
     # so no such scheme could match it.)
     # Host-part (§ 2.3.1 and § 6.7.2.10).
     ('host-grammar-takes-underscore', "    return is_alpha(c) || is_digit(c) || c == '-';", "    return is_alpha(c) || is_digit(c) || c == '-' || c == '_';"),
     ('host-grammar-takes-empty-labels', '            if (label == 0)\n                return false;\n            label = 0;', '            label = 0;'),
-    ('host-grammar-not-checked', '    if (!is_host_part(tok + host, hlen))\n        return false;\n', ''),
+    ('host-grammar-not-checked', '    if (!is_host_part(tok + host, hlen))', '    if (false && !is_host_part(tok + host, hlen))'),
     ('trailing-dot-matches', '    return span_is(pattern, plen, url->host);\n}', '    if (plen > 0 && pattern[plen - 1] == \'.\')\n        plen--;\n    return span_is(pattern, plen, url->host);\n}'),
     ('wildcard-matches-the-apex', '        return hlen >= rlen && span_is(pattern + 1, rlen, url->host + hlen - rlen);',
      '        return (hlen >= rlen && span_is(pattern + 1, rlen, url->host + hlen - rlen)) || span_is(pattern + 2, rlen - 1, url->host);'),
@@ -99,7 +99,7 @@ mutants = [
     ('non-ascii-counts-as-the-first', '        if (!ascii)\n            continue;                               // skipped before the duplicate test\n',
      '        if (!ascii && span_is(token, 15, "frame-ancestors"))\n            return false;\n'),
     ('empty-directives-end-the-policy', '        if (tlen == 0)\n            continue;\n        bool ascii', '        if (tlen == 0)\n            return false;\n        bool ascii'),
-    ('directive-not-trimmed', '        trim(&token, &tlen);\n', ''),
+    ('directive-not-trimmed', '        trim(&token, &tlen);\n', '        if (false)\n            trim(&token, &tlen);\n'),
     ('a-prefix-is-the-name', '        while (name < tlen && !ascii_whitespace(token[name]))\n            name++;\n        if (!span_is(token, name, "frame-ancestors"))',
      '        name = tlen < 15 ? tlen : 15;\n        if (!span_is(token, name, "frame-ancestors"))'),
     # Policies and the chain (CSP § 2.2.2, § 6.4.2.1).
@@ -124,18 +124,17 @@ mutants = [
     ('inner-space-ignored', '    if (v->pending != 0 || v->len + 1 >= sizeof(v->text))', '    if (v->len + 1 >= sizeof(v->text))'),
     # (Truncating a long value instead of marking it changes nothing: fifteen
     # bytes of it can never spell a keyword of ten.)
-    ('values-case-significant', '        v->text[v->len++] = lower((char)c);', '        v->text[v->len++] = (char)c;'),
     ('a-trailing-comma-adds-nothing', '        if (joined_peek(&j) < 0)\n            return kinds;\n        joined_advance(&j);                     // the comma',
      '        if (joined_peek(&j) < 0)\n            return kinds;\n        joined_advance(&j);                     // the comma\n        if (joined_peek(&j) < 0)\n            return kinds;'),
     ('xfo-name-is-a-prefix', '    return span_is(h->name, h->name_len, "x-frame-options");', '    return h->name_len >= 15 && span_is(h->name, 15, "x-frame-options");'),
     # X-Frame-Options' set (HTML § 7.7).
-    ('several-values-never-conflict', '    if (several && (kinds & (XFO_DENY | XFO_SAMEORIGIN | XFO_ALLOWALL)) != 0)\n        return WAY_FRAME_XFO_CONFLICT;\n', ''),
-    ('allowall-never-conflicts', '(kinds & (XFO_DENY | XFO_SAMEORIGIN | XFO_ALLOWALL)) != 0', '(kinds & (XFO_DENY | XFO_SAMEORIGIN)) != 0'),
-    ('several-invalid-refuse', '    if (several)\n        return WAY_FRAME_ALLOWED;               // several invalid values: as if omitted', '    if (several)\n        return WAY_FRAME_XFO_CONFLICT;'),
+    ('several-values-never-conflict', '    if ((kinds & (kinds - 1)) != 0)\n        return WAY_FRAME_XFO_CONFLICT;\n', ''),
+    ('allowall-is-another-value', '    if (span_is(v->text, v->len, "allowall"))\n        return XFO_ALLOWALL;\n', ''),
+    ('invalid-values-are-not-one-kind', '    if (v->other)\n        return XFO_OTHER;', '    if (v->other)\n        return v->len > 1 ? 16 : XFO_OTHER;'),
     ('deny-allows', '    if (kinds == XFO_DENY)\n        return WAY_FRAME_XFO_DENY;\n', ''),
     ('sameorigin-reads-the-parent-only', '        for (size_t i = 0; i < n; i++)\n            if (!way_origin_same(&ancestors[i], frame))', '        for (size_t i = 0; i < n && i < 1; i++)\n            if (!way_origin_same(&ancestors[i], frame))'),
     ('sameorigin-reads-the-top-only', '            if (!way_origin_same(&ancestors[i], frame))', '            if (!way_origin_same(&ancestors[n - 1], frame))'),
-    ('sameorigin-allows', '        for (size_t i = 0; i < n; i++)\n            if (!way_origin_same(&ancestors[i], frame))\n                return WAY_FRAME_XFO_SAMEORIGIN;\n', ''),
+    ('sameorigin-allows', '        for (size_t i = 0; i < n; i++)\n            if (!way_origin_same(&ancestors[i], frame))', '        for (size_t i = 0; i < n && false; i++)\n            if (!way_origin_same(&ancestors[i], frame))'),
     ('lone-invalid-refuses', '    return WAY_FRAME_ALLOWED;                   // a lone invalid value', '    return kinds == XFO_OTHER ? WAY_FRAME_XFO_DENY : WAY_FRAME_ALLOWED;   // a lone invalid value'),
     # The unreadable lines (way_response_t.omitted).
     ('unread-policy-ignored', '    if (omitted_names(resp, "content-security-policy"))\n        return WAY_FRAME_UNREADABLE;\n', ''),

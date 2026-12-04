@@ -156,6 +156,7 @@ static const row_t kRows[] = {
     {"X18 ALLOWALL with a trailing comma", FRAMING, XFO("ALLOWALL,"), NULL, NULL, {B}, .want = CONFLICT},
     {"X19 INVALID, INVALID", FRAMING, XFO("INVALID, INVALID"), NULL, NULL, {B}, .want = OK},
     {"X19 two different invalid values", FRAMING, XFO("A, B"), NULL, NULL, {B}, .want = OK},
+    {"X19 a spaced and a plain invalid value", FRAMING, XFO("AB CD, E"), NULL, NULL, {B}, .want = OK},
     {"X20 DENY on two lines", FRAMING, XFO("DENY") XFO("DENY"), NULL, NULL, {A}, .want = DENY},
     {"X21 tabs and spaces around values", FRAMING, XFO("\tDENY ,  DENY\t"), NULL, NULL, {A}, .want = DENY},
     {"X21 a space inside a value", FRAMING, XFO("DE NY"), NULL, NULL, {A}, .want = OK},
