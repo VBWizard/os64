@@ -1895,24 +1895,31 @@ graph's depth costs no C stack and a page sizes linear work.
 
 **Posted messages.** `postMessage(message, targetOrigin, transfer)` and
 `postMessage(message, {transfer, targetOrigin})` post to the window whose
-member it is, which is the caller's own: no other window exists for a page
-here to name. `targetOrigin` is `*`, `/` (the default, the poster's
+member it is: the caller's own, or in a cluster another window through its
+WindowProxy (IFRAME.md § postMessage, as built in F.5). The poster is the
+incumbent settings object's window, which a binding without origin
+settings always is. `targetOrigin` is `*`, `/` (the default, the poster's
 origin) or a URL whose origin it is (anything else a SyntaxError, before
-the message is read); then the message is cloned in the poster's realm and
-queued at the target window, one task each, oldest first. The host runs
+the message is read); then the message is cloned by the current realm's
+binding and queued at the target window, one task each, oldest first. A
+target whose document is no longer active is posted nothing and the call
+returns quietly; a poster whose own document is no longer active refuses
+with InvalidStateError. The host runs
 them (`os64_dom_message_next` says when the oldest was posted, so a host
 can order them among its timers by time; `os64_dom_message_fire` runs
 one). A message whose targetOrigin the document's origin does not match
-as the task runs, or that nothing could hear, is dropped without a word
+as the task runs (binding origins compared as tuples, an opaque one by
+its token), or that nothing could hear, is dropped without a word
 and without entering the engine, at its own turn: a message behind it
 posted after a timer fell due waits for that timer, which may add its
 listener; else the clone is read in the target's
 realm and a MessageEvent `message` fired at window, with its data, the
-poster's origin, the poster's window as `source`, `lastEventId` "" and an
-empty frozen `ports`; a copy the reader refuses with a catchable
-exception fires `messageerror` instead, which no page reaches today (the
-reader's only refusals in the realm that wrote the record are memory and
-the deadline, which end the task; `message.c` says so). A message a message's task posts is a later task. The queue's
+poster's origin, the poster's WindowProxy as `source`, `lastEventId` ""
+and an empty frozen `ports`; a copy the reader refuses with a catchable
+exception fires `messageerror` instead, which no page reaches today (every
+interface a record names exists where it is read, and the reader's other
+refusals, memory and the deadline, end the task; `message.c` says so). A
+message a message's task posts is a later task. The queue's
 nodes are the binding's memory; the poster's window each message holds is
 the registry's sixth list. **MessageEvent**'s constructor reads its init's
 members in name order (`data`, `lastEventId`, `origin`, `ports`, `source`);
@@ -2179,4 +2186,5 @@ The private [WindowProxy property boundary](../../docs/design/pending/IFRAME_F4_
 adds stable native proxy identity, current-Window forwarding, restricted child
 lookup and cross-origin descriptor caching. It remains an internal host seam:
 global-this, document/event exposure and browser publication are separate gates.
-Proxy-bearing Windows reject postMessage until the cross-realm adapter exists.
+Its postMessage, same-origin or cross-origin, posts to the current Window
+(`d_window_post_message`, message.c).
