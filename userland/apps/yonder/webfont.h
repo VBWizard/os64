@@ -23,7 +23,7 @@
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_FONT
     int32_t index;                  // which of the window's font files
-    uint64_t generation;            // the page it belongs to
+    uint64_t generation;            // the page it belongs to (Page.identity)
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     way_hooks_t hooks;              // cookies, the Referer, who asks, the cache: as a picture's

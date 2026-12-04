@@ -8508,7 +8508,7 @@ static void diag_picture_case(void) {
     g.page.diag=diag_new_claimed("http://x.test/",1);
     for(int i=0;i<5;i++) g.page.pics[i].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=5;
-    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page_serial};
+    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
     yonder_picture_t gone={.status=OS64_IMAGE_UNKNOWN_FORMAT,.format="svg"};
     picture_arrived(&job,&gone);
     job.index=1;
@@ -8545,7 +8545,7 @@ static void diag_picture_case(void) {
     /* A picture of a page already gone takes nothing to zero: no write. */
     int writes=fake_writes;
     yonder_picture_job_t *stale=os64_calloc(1,sizeof(*stale));
-    *stale=job; stale->generation=g.page_serial-1;
+    *stale=job; stale->generation=g.page.identity-1;
     reaped(0,stale,NULL);
     check(fake_writes==writes,"diag: a picture that settles nothing writes nothing");
     bool all_failed=true;
@@ -8604,7 +8604,7 @@ static void diag_cookies_case(void) {
     g.page.diag=diag_new_claimed("http://x.test/",2);
     g.page.pics[0].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=1;
-    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page_serial};
+    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
     job.hooks.cookies_short=(way_cookies_short_t){2,"x.test"};
     yonder_picture_t missing={.status=OS64_IMAGE_NO_FILE,.why="HTTP 404"};
     picture_arrived(&job,&missing);
@@ -8624,7 +8624,7 @@ static void diag_picture_unshown_case(void) {
     g.page.pics[0].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=1;
     g.page.kept_bytes=PICTURES_KEPT_MAX;
-    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page_serial};
+    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
     yonder_picture_t big={.status=OS64_IMAGE_OK,.cost=1};
     picture_arrived(&job,&big);
     g.page.pics[1].state=PIC_QUEUED; g.page.next_pic=1; g.page.waiting=1;
@@ -8668,7 +8668,7 @@ static void diag_picture_workerless_case(void) {
     yonder_diag_missing(g.page.diag,"element","canvas",1);
     yonder_picture_job_t *last=os64_calloc(1,sizeof(*last));
     yonder_picture_t *whole=os64_calloc(1,sizeof(*whole));
-    last->kind=YONDER_JOB_PICTURE; last->index=0; last->generation=g.page_serial;
+    last->kind=YONDER_JOB_PICTURE; last->index=0; last->generation=g.page.identity;
     whole->status=OS64_IMAGE_OK;
     g.page.pics[0].moves=false;     /* sized: its arrival moves nothing */
     reaped(0,last,whole);
@@ -9233,7 +9233,7 @@ static void diag_picture_moves_case(void) {
     g.pictures_moved=true;
     yonder_picture_job_t *job=os64_calloc(1,sizeof(*job));
     yonder_picture_t *got=os64_calloc(1,sizeof(*got));
-    job->kind=YONDER_JOB_PICTURE; job->index=0; job->generation=g.page_serial;
+    job->kind=YONDER_JOB_PICTURE; job->index=0; job->generation=g.page.identity;
     got->status=OS64_IMAGE_OK;
     reaped(0,job,got);
     char name[64]; yonder_diag_file_name(g.page.diag,name,sizeof(name));
@@ -11932,7 +11932,7 @@ static void webfont_cases(void) {
     /* Leaving the page cancels what is out; a file for a page gone is let go. */
     web_page("<style>@font-face{font-family:Web;src:url(web.ttf)}p{font-family:Web}</style><p>hello");
     yonder_webfont_job_t *stale=os64_calloc(1,sizeof(*stale));
-    *stale=*font_jobs[0].job; stale->generation=g.page_serial+1;
+    *stale=*font_jobs[0].job; stale->generation=g.page.identity+1;
     yonder_webfont_t *late=os64_calloc(1,sizeof(*late));
     reaped(0,stale,late);
     check(s_web.files[0].state==WF_WAITING && s_web.waiting==1,"web fonts: another page's file is let go");
@@ -13120,6 +13120,7 @@ static void clipped_control_cases(void) {
 #include "test_yonder_browser_jobs.inc"
 #include "test_yonder_document.inc"
 #include "test_yonder_load_events.inc"
+#include "test_yonder_page_tree.inc"
 
 /* The window's name: the page's title through fit_title. A control
  * character the page spells is a '?', never a byte the kernel would log
@@ -14733,6 +14734,14 @@ int main(void)
         printf("yonder images: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
+    if(getenv("YONDER_PAGE_TREE_ONLY")) {
+        page_tree_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"page tree: text released");
+        check(live==0,"page tree: heap empty");
+        printf("yonder page tree: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
     if(getenv("YONDER_POINTER_ONLY")) {
         pointer_window_cases(); input_links(); input_activation(); player_cases(); input_hover(); input_ui_events(); hover_batch_cases();
         os64_text_font_release(probe_font);
@@ -14931,6 +14940,7 @@ int main(void)
     if(getenv("YONDER_NO_STREAM")==NULL) bytecode_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) module_bytecode_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) exit_when_loaded_cases();
+    if(getenv("YONDER_NO_STREAM")==NULL) page_tree_cases();
     webfont_cases();
     paint_cost_cases();
     whole_view_cases();
