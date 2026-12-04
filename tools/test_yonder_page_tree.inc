@@ -1,0 +1,200 @@
+/* THE PAGE TREE (IFRAME.md § The Page tree). The browser makes no frame
+ * yet, so these cases make one by hand, a Page under a root with a
+ * document and a scripts' host of its own, and show that every finder,
+ * every arrival and every host list reaches it, that a move of its root
+ * takes it along, that its root's departure retires its scripts first,
+ * and that it is freed once, with its root. */
+
+/* A frame of `parent`'s from `html`, filling `frame`: its document, its
+ * state and its scripts' host, made with its own serial. */
+static Page *tree_frame(Page *parent, const os64_html_node_t *frame, const char *html) {
+    Page *child=page_child_new(parent,frame);
+    if(child==NULL) return NULL;
+    child->way.doc=parse_file((const uint8_t *)html,strlen(html),true);
+    child->state=os64_page_state_create(child->way.doc,0);
+    child->scripting=child->modern=true;
+    os64_strcopy(child->way.url,sizeof(child->way.url),"http://fixture.test/frame");
+    child->scripts=scripts_host(child->way.doc,child->state,child->way.url,false,child->serial,NULL,true);
+    return child;
+}
+
+/* The frame's first inline script run, as its parser's stop would run it. */
+static bool tree_frame_run(Page *child) {
+    const os64_html_document_t *doc=child->way.doc;
+    for(os64_html_node_t *n=doc->document;n;n=(os64_html_node_t *)next_within(n,doc->document))
+        if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC) {
+            os64_js_outcome_t out;
+            return yonder_scripts_parser_stop(child->scripts,n)==YONDER_STOP_BLOCK &&
+                   yonder_scripts_run_blocking(child->scripts,&out);
+        }
+    return false;
+}
+
+/* Frames under the page on screen: found, fed, scheduled, moved, departed. */
+static void page_tree_shown(void) {
+    size_t before=live;
+    loop_page("<p id=t>root</p><iframe id=f></iframe><script>setTimeout(function(){},10000)</script>");
+    check(loop_settle() && g.page.scripts!=NULL && g.page.identity!=0 && g.page.first_child==NULL,
+        "page tree: the root is on screen with its scripts, and no frames");
+    os64_html_node_t *frame=probe_id("f");
+    Page *child=tree_frame(&g.page,frame,
+        "<!doctype html><p id=c>frame</p><script>setTimeout(function(){},500)</script>");
+    check(frame!=NULL && child!=NULL && child->scripts!=NULL && tree_frame_run(child) &&
+          child->parent==&g.page && child->frame==frame && g.page.first_child==child &&
+          child->identity==child->serial && child->identity!=g.page.identity,
+        "page tree: a frame is made under the page on screen, with numbers of its own");
+    if(child==NULL || child->scripts==NULL) { loop_drop(); return; }
+    Page *nested=tree_frame(child,NULL,"<!doctype html><p>nested</p>");
+    Page *second=tree_frame(&g.page,NULL,"<!doctype html><p>second</p>");
+    check(nested!=NULL && second!=NULL && nested->parent==child && child->next_sibling==second &&
+          second->next_sibling==NULL,
+        "page tree: attach appends, and a frame may hold frames");
+    if(nested==NULL || second==NULL) { loop_drop(); return; }
+    PageWalk w; Page *order[6]; int n=0;
+    for(Page *p=page_walk_first(&w);p!=NULL && n<6;p=page_walk_next(&w)) order[n++]=p;
+    check(n==4 && order[0]==&g.page && order[1]==child && order[2]==nested && order[3]==second,
+        "page tree: the walk visits each Page once, depth first");
+
+    /* The finders. */
+    check(page_of_doc(child->way.doc)==child && page_of_host(child->scripts)==child &&
+          scripts_for(child->serial)==child->scripts && scripts_doc(child->scripts)==child->way.doc &&
+          page_of_serial(child->serial)==child && page_of_identity(child->identity)==child &&
+          page_of_doc(nested->way.doc)==nested && scripts_for(second->serial)==second->scripts,
+        "page tree: every finder answers a frame");
+    check(page_of_doc(page_doc(&g.page))==&g.page && page_of_host(g.page.scripts)==&g.page &&
+          scripts_for(yonder_scripts_serial(g.page.scripts))==g.page.scripts &&
+          page_of_identity(g.page.identity)==&g.page && page_of_serial(g.page.serial)==&g.page,
+        "page tree: and still the root");
+    check(page_of_serial(g.pages_made+1)==NULL && page_of_identity(g.pages_made+1)==NULL &&
+          scripts_for(g.pages_made+1)==NULL,
+        "page tree: a number no Page holds finds none");
+
+    /* A sheet naming the frame. */
+    uint64_t root_serial=g.page.serial;
+    int32_t root_sheets_waiting=g.page.sheets_waiting;
+    child->sheets=os64_calloc(1,sizeof(Sheet));
+    child->nsheets=1;
+    child->sheets[0].waiting=child->sheets[0].holds=true;
+    child->sheets_waiting=1;
+    yonder_sheet_job_t sheet_job={.page=child->serial,.index=0};
+    sheet_arrived(&sheet_job,NULL);
+    check(!child->sheets[0].waiting && child->sheets_waiting==0 &&
+          g.page.serial==root_serial && g.page.sheets_waiting==root_sheets_waiting,
+        "page tree: a sheet naming the frame is the frame's");
+
+    /* A picture naming the frame. */
+    child->pics=os64_calloc(1,sizeof(Picture));
+    child->npics=1;
+    child->pics[0].state=PIC_WAITING;
+    child->pics[0].url=copy_text("http://fixture.test/a.png");
+    child->waiting=child->in_flight=1;
+    int32_t root_waiting=g.page.waiting;
+    size_t root_kept=g.page.kept_bytes;
+    uint64_t root_jobs=g.page.picture_jobs;
+    g.pictures_moved=g.pictures_judge_owed=false;
+    yonder_picture_job_t picture_job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=child->identity};
+    yonder_picture_t product={.status=OS64_IMAGE_OK,.width=4,.height=2,.cost=32,
+        .image={.width=4,.height=2,.pixels=os64_calloc(4*2,4)}};
+    picture_arrived(&picture_job,&product);
+    check(child->pics[0].state==PIC_SHOWN && child->waiting==0 && child->in_flight==0 &&
+          child->kept_bytes==32 && child->picture_jobs==1 &&
+          g.page.waiting==root_waiting && g.page.kept_bytes==root_kept && g.page.picture_jobs==root_jobs &&
+          !g.pictures_moved && !g.pictures_judge_owed,
+        "page tree: a picture naming the frame settles on the frame, the page on screen untouched");
+    yonder_picture_job_t *stale=os64_calloc(1,sizeof(*stale));
+    *stale=picture_job; stale->generation=g.pages_made+1;
+    reaped(0,stale,NULL);
+    check(child->picture_jobs==1 && g.page.picture_jobs==root_jobs,
+        "page tree: a picture for a page gone changes nothing");
+
+    /* A web font naming the frame is let go: the window's files are the
+     * page on screen's alone. One file, out, stands in for them. */
+    __typeof__(s_web) web=s_web;
+    WebFontFile file={.state=WF_WAITING};
+    s_web.files=&file; s_web.nfiles=1; s_web.waiting=s_web.in_flight=1;
+    yonder_webfont_job_t font_job={.kind=YONDER_JOB_FONT,.index=0,.generation=child->identity};
+    webfont_arrived(&font_job,NULL);
+    check(file.state==WF_WAITING && s_web.waiting==1 && s_web.in_flight==1,
+        "page tree: a web font naming the frame is let go");
+    s_web=web;
+
+    /* The frame's timer, due before the root's, is what the ticker is
+     * handed. */
+    uint64_t child_due=yonder_scripts_timer_next(child->scripts);
+    uint64_t root_due=yonder_scripts_timer_next(g.page.scripts);
+    pictures_schedule();
+    check(child_due<root_due && ticker_due==child_due,
+        "page tree: the frame's timer is among the window's deadlines");
+    storage_turn();
+
+    /* A move of the root takes its frames; the slot it left holds none. */
+    Page held;
+    page_move(&held,&g.page);
+    check(child->parent==&held && second->parent==&held && nested->parent==child &&
+          g.page.first_child==NULL && page_of_doc(child->way.doc)==NULL,
+        "page tree: a moved root takes its frames, and the slot it left holds none");
+    page_move(&g.page,&held);
+    check(child->parent==&g.page && second->parent==&g.page && held.first_child==NULL &&
+          page_of_doc(child->way.doc)==child,
+        "page tree: and they come back with it");
+
+    /* Departing: the frames' scripts are retired, then the root's. */
+    page_departs();
+    check(!yonder_scripts_alive(child->scripts) && !yonder_scripts_alive(nested->scripts) &&
+          !yonder_scripts_alive(second->scripts) && !yonder_scripts_alive(g.page.scripts) &&
+          yonder_scripts_timer_next(child->scripts)==UINT64_MAX,
+        "page tree: the page departing retires its frames' scripts with its own");
+    loop_drop();
+    check(live==before,"page tree: the frames are freed with their root, nothing left");
+}
+
+/* A frame of the page arriving: found while it arrives, carried by
+ * stream_finish to the page on screen, freed when that page is left. */
+static void page_tree_arriving(void) {
+    size_t before=live;
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100; g.modern=true;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page("<p id=t>arriving</p><iframe id=f></iframe><script>var x=1</script><p>after</p>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for(int i=0;i<50 && stream_turn();i++) {}
+    check(g.stream.active && g.stream.parser!=NULL,"page tree: a page is arriving");
+    if(!g.stream.active || g.stream.parser==NULL) { loop_drop(); return; }
+    const os64_html_node_t *frame=probe_id_in(os64_html_parser_document(g.stream.parser),"f");
+    Page *child=tree_frame(&g.stream.page,frame,
+        "<!doctype html><p>frame</p><script>setTimeout(function(){},500)</script>");
+    check(frame!=NULL && child!=NULL && tree_frame_run(child) && page_of_doc(child->way.doc)==child &&
+          page_of_identity(child->identity)==child && scripts_for(child->serial)==child->scripts,
+        "page tree: a frame of the arriving page is found");
+    if(child==NULL) { loop_drop(); return; }
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    check(loop_settle() && !g.stream.active && g.page.first_child==child && child->parent==&g.page &&
+          page_of_host(child->scripts)==child && g.stream.page.first_child==NULL,
+        "page tree: the arriving page's frames arrive with it");
+
+    /* The next page: this one departs as the next one's parse begins, its
+     * frame's scripts first, and is freed with its frame when it arrives. */
+    start_trip("http://fixture.test/q",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    html=pad_page("<p>next</p>");
+    h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for(int i=0;i<50 && stream_turn();i++) {}
+    check(g.stream.parser!=NULL && g.page.first_child==child && !yonder_scripts_alive(child->scripts),
+        "page tree: the page left departs its frame's scripts as the next one's parse begins");
+    uint64_t left=g.page.identity;
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    check(loop_settle() && !g.stream.active && g.page.identity!=left && g.page.first_child==NULL,
+        "page tree: the next page arrives, the last one and its frame freed");
+    loop_drop();
+    check(live==before,"page tree: nothing left of either page");
+}
+
+static void page_tree_cases(void) {
+    page_tree_shown();
+    page_tree_arriving();
+}

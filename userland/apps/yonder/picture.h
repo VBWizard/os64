@@ -41,7 +41,7 @@ void yonder_picture_backing_free(yonder_picture_backing_t *);
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_PICTURE
     int32_t index;                  // which of the page's pictures
-    uint64_t generation;            // the page it belongs to
+    uint64_t generation;            // the page it belongs to (Page.identity)
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     // A data: picture's address, the job's own copy (os64_malloc'd), or

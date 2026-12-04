@@ -318,12 +318,12 @@ static void coming_show(void);
 
 static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
-    Page *p = g.coming.active && g.coming.page.preloads != NULL &&
-              g.coming.page.preloads->document == job->page ? &g.coming.page
-            : g.page.preloads != NULL && g.page.preloads->document == job->page ? &g.page
-            : g.stream.active && g.stream.page.preloads != NULL &&
-              g.stream.page.preloads->document == job->page ? &g.stream.page : NULL;
-    if (p == NULL || p->preloads == NULL || job->index < 0 || job->index >= p->preloads->count) return;
+    // The page whose map the job names, wherever it is in the page trees.
+    PageWalk w;
+    Page *p = page_walk_first(&w);
+    while (p != NULL && (p->preloads == NULL || p->preloads->document != job->page))
+        p = page_walk_next(&w);
+    if (p == NULL || job->index < 0 || job->index >= p->preloads->count) return;
     Preloads *map = p->preloads;
     StylePreload *entry = &map->entries[job->index];
     if (entry->settled) return;

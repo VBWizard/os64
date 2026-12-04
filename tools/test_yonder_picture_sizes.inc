@@ -102,7 +102,7 @@ static yonder_picture_job_t *sizes_job(uint32_t cw, uint32_t ch)
     yonder_picture_job_t *job = os64_calloc(1, sizeof(*job));
     check(job != NULL, "sizes: job allocated");
     job->kind = YONDER_JOB_PICTURE;
-    job->generation = g.page_serial;
+    job->generation = g.page.identity;
     os64_strcopy(job->url, sizeof(job->url), "https://t.test/a.png");
     job->cover_w = cw;
     job->cover_h = ch;
