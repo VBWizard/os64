@@ -21,18 +21,19 @@ deep in child tasks, and no frame on screen. It resumes on the road
 below, ruled by Chris (Q1): Fable runs it, Opus builds, Codex reviews,
 and the work gathers on the `frames-integration` branch.
 
-**The road to a frame a person can use**, two builders at a time at
+**The road to a frame a person can use**, three builders at a time at
 most:
 
 | Step | Slices | What exists at its end |
 |---|---|---|
-| 1 | F.17 beside F.6 | A host can publish a child's window; yonder holds a tree of one Page. Nothing a person sees changes |
-| 2 | F.7 beside F.5 | A frame has a document and runs its script, still drawn as the grey box; windows post to each other |
+| 1 | F.17, F.6 and F.5 side by side | A host can publish a child's window; windows post to each other; yonder holds a tree of one Page. Nothing a person sees changes |
+| 2 | F.7 | A frame has a document and runs its script, still drawn as the grey box |
 | 3 | F.9 | The frame is drawn in its box |
 | 4 | F.10 beside F.8 | The frame takes the pointer, the wheel and the keys; a busy frame starves nobody |
 | 5 | F.11 | Recorded, replayed, measured, accepted on the P5 |
 
-F.12 to F.14 follow. F.15 is parked (Q2).
+F.12 to F.14 follow, and F.15 after them: departed frames keep their
+memory until then (Q2), and give it back when F.15 is built.
 
 **The rules that keep a slice its size:**
 
