@@ -46,6 +46,17 @@ os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *,
     os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *,
     const os64_dom_options_t *, const way_origin_t *, os64_js_outcome_t *);
 
+/* The same, with Web Audio: the tables os64_dom_create_with_audio_renderer
+ * takes, under its rules (a provider needs both sample hooks; a live renderer
+ * needs a provider and all of its own hooks; both must outlive the binding).
+ * AudioBuffer and AudioContext are installed only when the provider is given.
+ * A table that breaks the rules is BAD_ARGUMENT and consumes nothing, as an
+ * invalid origin is. */
+os64_dom_admission_t os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *,
+    os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *,
+    const os64_dom_options_t *, const way_origin_t *,
+    const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
+
 /* os64_dom_create_child with an origin: a frame's document, or a candidate
  * that replaces one. Same states and ownership as os64_dom_create_child, and
  * a NULL origin is BAD_ARGUMENT; it also refuses BUSY while the cluster
@@ -195,7 +206,13 @@ const os64_html_node_t *os64_dom_context_frame_element(const os64_dom_context_t 
  * request recording its source, its entry (whose base resolved the URL), its
  * target and each one's generation. A cluster with no policy refuses every
  * ask. Policy is not property access: a cross-origin document that may set
- * `location.href` is still asked of the policy. */
+ * `location.href` is still asked of the policy. One asker is not a request:
+ * a document asking to navigate itself in a context with no parent (the
+ * entry and incumbent both its own binding, or a link or form of its own)
+ * asks through its binding's own queue, os64_dom_take_navigation, as a
+ * binding outside a cluster does. A framed document's links, forms and
+ * history calls, and a history call that another document makes, are not
+ * made. */
 typedef enum {
     OS64_DOM_FRAME_NAV_HREF, OS64_DOM_FRAME_NAV_ASSIGN, OS64_DOM_FRAME_NAV_REPLACE,
     OS64_DOM_FRAME_NAV_HASH, OS64_DOM_FRAME_NAV_RELOAD

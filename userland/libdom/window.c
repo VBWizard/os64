@@ -11,11 +11,32 @@ static const char *page_url(const os64_dom_t *dom)
     return dom->url != NULL ? dom->url : "about:blank";
 }
 
+/* WHO ASKS decides where a navigation goes. A document asking to navigate
+ * itself, in a browsing context with no parent, uses its binding's own
+ * queue (os64_dom_take_navigation), which carries what a request through
+ * the cluster's door has no place for: the link, the form and its
+ * submitter, the history delta. A link followed or a form submitted asks as
+ * its node's document, which is the binding d_navigate is given. A location
+ * or history call asks as the script that made it, so it is the document's
+ * own only when the entry and the incumbent settings are both this binding.
+ * Any other ask on a binding with a context goes through the door
+ * (context_navigate) or, where the door has no action for it, is not made.
+ * A binding with no context has its own queue alone. */
+static bool asks_for_itself(os64_dom_t *dom, os64_dom_navigation_kind_t kind)
+{
+    const DBrowsingContext *context = dom->browsing_context;
+    if (!context) return true;
+    if (context->parent) return false;
+    if (kind == OS64_DOM_NAVIGATE_FOLLOW || kind == OS64_DOM_NAVIGATE_SUBMIT) return true;
+    return d_settings_binding(dom, OS64_JS_SETTINGS_ENTRY) == dom &&
+        d_settings_binding(dom, OS64_JS_SETTINGS_INCUMBENT) == dom;
+}
+
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta)
 {
     /* Clearing an owed ask releases its node holds even after departure. */
-    if (kind != OS64_DOM_NAVIGATE_NONE && !d_delivery_active(dom)) return;
+    if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom, kind))) return;
     /* The last ask of a task wins, as the last location= does in a browser;
      * but with the Modern Web switch on, history.go()s add up, as HTML
      * queues each traversal after the one before it: go(-2) then go(-1) is
@@ -61,7 +82,9 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
 {
     if (ask != NULL) os64_memset(ask, 0, sizeof(*ask));
     if (dom == NULL || ask == NULL || dom->navigation.kind == OS64_DOM_NAVIGATE_NONE) return false;
-    if (dom->browsing_context || !d_delivery_active(dom)) {
+    /* An ask recorded before the binding's context was made is the binding's
+     * own only if that context has no parent (asks_for_itself). */
+    if ((dom->browsing_context && dom->browsing_context->parent) || !d_delivery_active(dom)) {
         d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
         return false;
     }
@@ -249,7 +272,7 @@ static bool fragment_encoded(const char *name, char *out, size_t cap)
 static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind_t kind, JSValueConst value,
                        bool fragment, bool assign)
 {
-    if (dom->browsing_context)
+    if (!asks_for_itself(dom, kind))
         return context_navigate(dom, ctx, value, fragment ? D_NAV_HASH :
             kind == OS64_DOM_NAVIGATE_REPLACE ? D_NAV_REPLACE : assign ? D_NAV_ASSIGN : D_NAV_HREF);
     DString text = {0};
@@ -369,7 +392,8 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
     case L_ASSIGN: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, false, true);
     case L_REPLACE: return ask_url(document, ctx, OS64_DOM_NAVIGATE_REPLACE, value, false, false);
     case L_RELOAD:
-        if (context) return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
+        if (!asks_for_itself(document, OS64_DOM_NAVIGATE_RELOAD))
+            return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
         if (!d_require_active(document, ctx)) return JS_EXCEPTION;
         d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
         return JS_UNDEFINED;

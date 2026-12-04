@@ -777,14 +777,21 @@ os64_dom_t *os64_dom_create_with_web_audio(os64_js_runtime_t *runtime, os64_html
     return os64_dom_create_with_audio_renderer(runtime, document, state, options, browser_jobs, provider, NULL, outcome);
 }
 
+/* A provider needs both sample hooks; a live renderer needs a provider and
+ * every hook of its own. A standalone binding and a cluster's share the rule. */
+static bool audio_tables_valid(const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live)
+{
+    return !(provider && (!provider->reserve_samples || !provider->release_samples)) &&
+        !(live && (!provider || !live->open || !live->close || !live->time || !live->run || !live->reserve ||
+                   !live->start || !live->update || !live->ended || !live->release));
+}
+
 os64_dom_t *os64_dom_create_with_audio_renderer(os64_js_runtime_t *runtime, os64_html_document_t *document,
     os64_page_state_t *state, const os64_dom_options_t *options, bool browser_jobs,
     const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live, os64_js_outcome_t *outcome)
 {
     if (!outcome) return NULL;
-    if ((provider && (!provider->reserve_samples || !provider->release_samples)) ||
-        (live && (!provider || !live->open || !live->close || !live->time || !live->run || !live->reserve ||
-                  !live->start || !live->update || !live->ended || !live->release))) {
+    if (!audio_tables_valid(provider, live)) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return NULL;
     }
@@ -837,13 +844,15 @@ static bool binding_origin_valid(const os64_dom_cluster_t *cluster, const way_or
     return !parsed.opaque && way_origin_same(origin, &parsed);
 }
 
-os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
+static os64_dom_admission_t create_in_realm_with_origin(os64_dom_cluster_t *cluster,
     os64_js_realm_t *realm, os64_html_document_t *document, os64_page_state_t *state,
-    const os64_dom_options_t *options, const way_origin_t *origin, os64_js_outcome_t *outcome)
+    const os64_dom_options_t *options, const way_origin_t *origin,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live,
+    os64_js_outcome_t *outcome)
 {
     os64_dom_admission_t admission = {0};
     if (!outcome) return admission;
-    if (!cluster || !binding_origin_valid(cluster, origin)) {
+    if (!cluster || !binding_origin_valid(cluster, origin) || !audio_tables_valid(provider, live)) {
         /* The engine is asked first, as create_binding would: an outcome a
          * running call is using is refused and never written. */
         os64_js_status_t status = os64_js_quiescent(cluster ? cluster->runtime : NULL, OS64_JS_ABI_ID, outcome);
@@ -851,8 +860,15 @@ os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
         return admission;
     }
     admission.binding = create_binding(cluster->runtime, realm, document, state,
-        options, outcome, cluster, &admission.consumed, false, origin, NULL, NULL);
+        options, outcome, cluster, &admission.consumed, false, origin, provider, live);
     return admission;
+}
+
+os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
+    os64_js_realm_t *realm, os64_html_document_t *document, os64_page_state_t *state,
+    const os64_dom_options_t *options, const way_origin_t *origin, os64_js_outcome_t *outcome)
+{
+    return create_in_realm_with_origin(cluster, realm, document, state, options, origin, NULL, NULL, outcome);
 }
 
 bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
@@ -865,6 +881,15 @@ os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *cl
     const os64_dom_options_t *options, const way_origin_t *origin, os64_js_outcome_t *outcome)
 {
     return d_create_in_realm_with_origin(cluster, realm, document, state, options, origin, outcome);
+}
+
+os64_dom_admission_t os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *cluster,
+    os64_js_realm_t *realm, os64_html_document_t *document, os64_page_state_t *state,
+    const os64_dom_options_t *options, const way_origin_t *origin,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live,
+    os64_js_outcome_t *outcome)
+{
+    return create_in_realm_with_origin(cluster, realm, document, state, options, origin, provider, live, outcome);
 }
 
 static os64_js_status_t recovery_prepare_native(void *, const os64_js_recovery_token_t *,
