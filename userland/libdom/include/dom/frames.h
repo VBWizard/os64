@@ -15,9 +15,10 @@
  * cluster owns every record. A record lives until os64_dom_cluster_free,
  * discarded or not, so a pointer the host keeps is valid until then and not
  * after it. These calls run on the cluster's owner thread. A call that
- * replaces, discards, makes a root or sets a policy or hook needs the engine
- * idle: it refuses BUSY while a task, a job, a DOM walk or a provider loan is
- * under way anywhere in the cluster, and changes nothing. A frame removed by
+ * replaces, discards, makes a root, dispatches a navigation or sets a policy
+ * or hook needs the engine idle: it refuses BUSY while a task, a job, a DOM
+ * walk or a provider loan is under way anywhere in the cluster, and changes
+ * nothing. A frame removed by
  * its own script is therefore discarded by the host at its next safe point,
  * not from inside the task. A CHILD may be made with script on the stack
  * (os64_dom_frames_wanted says when the host is asked to). */
@@ -37,7 +38,8 @@ bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *, way_origin_t *out);
 /* os64_dom_create_in_realm with an origin: the ROOT document's binding. Same
  * ownership contract: refusal before `consumed` leaves document and state with
  * the caller; once consumed, even a NULL binding is the cluster's. An invalid
- * origin is BAD_ARGUMENT and consumes nothing. The origin is copied before
+ * origin is BAD_ARGUMENT and consumes nothing; an outcome an enclosing call
+ * is using is refused first and never written. The origin is copied before
  * installation, and nothing can change it later. Make the binding's context
  * (os64_dom_context_create) before any author script runs in its realm. */
 os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *,
@@ -81,11 +83,17 @@ typedef struct {
  *     context. That binding is the HOLDER: the context keeps the element, with
  *     a hold on its node, and the holder as its frame element, until it is
  *     discarded or the holder finishes departing. The child is placed among
- *     the parent's children in its element's shadow-including tree order,
- *     which is what frames[i] counts.
- * `initial` is an active, origin-bearing member of this cluster, in no context,
- * with no author script run in it: a binding whose globalThis is no longer the
- * one installed with it is refused. `name` is the initial target name, the
+ *     the parent's children AT CREATION, in its element's shadow-including
+ *     tree order, which is what frames[i] counts, and is not moved after.
+ *     By HTML a moved iframe is a removed one, and its discard and any new
+ *     context are the host's: until the host discards it, a moved or removed
+ *     frame keeps its record and its index, frames.length counts it though
+ *     its contentWindow reads null, and an element put back meanwhile finds
+ *     its old context.
+ * `initial` is an active, origin-bearing member of this cluster, in no context.
+ * That no author script has run in it is the HOST'S precondition: the one
+ * symptom the call checks is a globalThis that is no longer the one installed
+ * with the binding, which it refuses. `name` is the initial target name, the
  * element's `name` attribute at creation for a child (NULL reads as ""), at
  * most 255 bytes. Changing the attribute afterwards does not rename the
  * context. Generation starts at 1.
@@ -102,8 +110,9 @@ os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *,
     const os64_html_node_t *frame_element, const char *name, os64_js_outcome_t *);
 
 /* A frame navigates: `candidate` (CHILD_ACTIVE, origin-bearing, in no context,
- * no author script run) becomes the context's document, `expected` naming the
- * generation the host last read. In one call it checks everything
+ * no author script run: the host's precondition, of which a changed globalThis
+ * is the one symptom refused) becomes the context's document, `expected`
+ * naming the generation the host last read. In one call it checks everything
  * publication needs, makes the candidate's window identity the context's
  * proxy, and publishes: the proxy is the same object and now forwards to the
  * candidate. The generation rises by one. The outgoing binding and every
@@ -142,7 +151,8 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expecte
  * the cluster: whether a first touch brings one frame into being or several
  * is the host's policy. On return the getter looks again: a context made for
  * `element` answers, none answers null. Replace, discard, root creation,
- * os64_dom_depart_finish and a policy or hook change refuse BUSY here. The
+ * navigation dispatch, os64_dom_depart_finish and a policy or hook change
+ * refuse BUSY here. The
  * host runs no author script and mutates no document from inside the call:
  * nothing checks this, and a verb would bypass libdom's mutation records and
  * reactions while the script's own walks are under way. A creation that fails
@@ -168,8 +178,9 @@ os64_dom_t *os64_dom_context_active(const os64_dom_context_t *, uint64_t expecte
 /* The parent (NULL at a root). A discarded context keeps the parent it had. */
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *);
 os64_dom_context_t *os64_dom_context_top(const os64_dom_context_t *);
-/* The index'th undiscarded child, in its frame elements' tree order; NULL past
- * the end and for a discarded context. */
+/* The index'th undiscarded child, in the order the children were placed at
+ * creation (their frame elements' tree order then); NULL past the end and
+ * for a discarded context. */
 os64_dom_context_t *os64_dom_context_child(const os64_dom_context_t *, size_t index);
 /* The frame element and, through `holder` when it is not NULL, the binding
  * whose document holds it. Both are NULL at a root and once the link is
@@ -221,7 +232,8 @@ typedef struct {
  * previous policy in force. */
 os64_js_status_t os64_dom_frames_navigation_policy(os64_dom_cluster_t *,
     const os64_dom_frame_nav_policy_t *, os64_js_outcome_t *);
-/* Takes the context's last accepted request, if any. It asks the policy again,
+/* Takes the context's last accepted request, if any. Needs the engine idle:
+ * refused BUSY on entry, the request stays queued. It asks the policy again,
  * checks every generation again, and hands the request to `consume`, borrowed
  * for that call only. False with outcome OK when there was none. False with
  * BAD_ARGUMENT when it went stale or was refused (it is gone either way). An

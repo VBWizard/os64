@@ -40,9 +40,10 @@ os64_js_status_t d_browsing_quiescent(os64_dom_cluster_t *cluster, os64_js_outco
  * a recovering one (its execution is fenced and its providers are being
  * detached), any provider loan (a host callback borrowing storage), and a
  * member's departure finish (BUSY). The parent and element checks are the
- * create call's. Members sit in a fixed array and a context goes on at the
- * registry head, so no walk under way reads freed memory or loses its
- * place. */
+ * create call's. Creation frees nothing, and the lists it changes (the
+ * registry, and the parent's children, where the door places the child) are
+ * walked by code that runs no script and calls no host, so no walk of them
+ * is under way when a child is made. */
 os64_js_status_t d_context_creatable(os64_dom_cluster_t *cluster, os64_js_outcome_t *outcome)
 {
     /* The preflight's own refusals are a realm slot and engine headroom,
@@ -377,10 +378,11 @@ static bool door_precedes(const os64_html_node_t *a, const os64_html_node_t *b)
     return false;
 }
 
-/* The hidden create appends a child last; frames[i] counts children in
- * their elements' order, so it moves before the first sibling whose element
- * follows its own. A sibling whose element is gone from the tree is passed
- * over. */
+/* The hidden create appends a child last; frames[i] counts children in the
+ * order they sit, so at creation the child moves before the first sibling
+ * whose element follows its own, and nothing moves it later (a moved frame
+ * is the host's to discard). A sibling whose element is gone from the tree
+ * is passed over. */
 static void door_place(DBrowsingContext *context)
 {
     DBrowsingContext *parent = context->parent, *before = NULL;

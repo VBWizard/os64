@@ -1673,11 +1673,16 @@ origin (`os64_dom_create_in_realm_with_origin`,
 root, or a child for one connected iframe of its parent's active document
 (held with a libhtml node hold until the context is discarded, its holder's
 departure finishes, or the cluster is torn down), and makes the binding's globalThis the
-context's WindowProxy. Children are kept in the element's shadow-including
-tree order, which is `frames[i]`'s. `os64_dom_context_replace` puts a new
-binding in a context (same proxy, the generation moves) and
-`os64_dom_context_discard` retires one; both, a root's creation and the
-navigation policy need the engine idle. A CHILD may be made with script on
+context's WindowProxy. A child is placed among its siblings at creation, in
+its element's shadow-including tree order, which is `frames[i]`'s, and is
+not moved after: a moved or removed frame keeps its record and its index
+until the host discards it (by HTML a moved iframe is a removed one), so
+`frames.length` counts it meanwhile though its `contentWindow` reads null,
+and an element put back before the discard finds its old context.
+`os64_dom_context_replace` puts a new binding in a context (same proxy, the
+generation moves) and `os64_dom_context_discard` retires one; both, a
+root's creation, navigation dispatch, the navigation policy and the hook
+need the engine idle. A CHILD may be made with script on
 the stack, which is what `os64_dom_frames_wanted`'s hook is for: an
 iframe's `contentWindow` or `contentDocument` read with no context asks the
 host, which may make one then, so a script that appends a frame reads its
