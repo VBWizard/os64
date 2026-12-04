@@ -677,7 +677,8 @@ current-origin property checks, reflective defaults, immutable prototype and
 bounded descriptor caches. Cached cross-origin operations retain their original
 Location target while invocation rechecks navigation authority.
 Taking an inactive document's legacy pending ask discards its node holds.
-WindowProxy publication remains gated. History uses its specified SecurityError
+A host publishes contexts and their WindowProxies through `dom/frames.h`
+(§ The frames row). History uses its specified SecurityError
 inactive behavior, described below.
 
 **Element actions.** `click()` is a synthetic click: the event, then the
@@ -1545,7 +1546,10 @@ reason for each).
 `originAgentCluster` are each asked of one function of the window's
 browsing context (`context_answer`) and none is installed as a constant,
 as IFRAME.md § What the open slices do now rules, so a frame's context is
-taught there; today every context is a root, and the answers are these.
+taught there. A window with no context, or a root's, answers as below; a
+child's `top`, `parent`, `length` and `frameElement` are its context's
+(`frameElement` the iframe that holds it, for a caller of the same origin,
+else null).
 `[SecureContext]` members ask the same context (`d_secure_context`).
 `opener` null (an
 assignment of anything but null makes it window's own data property),
@@ -1643,17 +1647,43 @@ The classic fixes beside them are every page's, the switch on or off:
 ### The frames row
 
 `frames.c`: the `HTMLIFrameElement` interface over the binding's iframe
-prototype, `D_PROTO_IFRAME`, and `src`, reflected as `script.src` is (read
-resolved against the document's base, set as written). It is the start of
-the HTMLIFrameElement IFRAME.md shapes (§ The cluster and the window
-proxy), a modern row of its own, so the modern switch takes it away whole,
-and phase F1 adds the rest of its members to it. Setting
-`src` sets the attribute, which libpage lists as the frame's link, and
-loads nothing: a frame a script inserts and addresses this way, as scripts
-most often do, is the stand-in a parsed one is. With the modern switch off
-the prototype is there, as every kind's is, with HTMLElement's members
-alone, so `src` set as a property is the script's own and the frame names
-nothing, as before; `setAttribute` and `innerHTML` name it either way.
+prototype, `D_PROTO_IFRAME` (IFRAME.md § The cluster and the window proxy),
+a modern row of its own, so the modern switch takes it away whole. Its
+members check their receiver is an iframe (TypeError otherwise). `src` is
+reflected as `script.src` is (read resolved against the document's base,
+set as written); `srcdoc`, `name`, `allow`, `width` and `height` as
+strings, `allowFullscreen` as a boolean, `referrerPolicy` and `loading` as
+enumerations (`""` and `"eager"` for a missing or invalid value), and
+`sandbox` is a DOMTokenList whose `supports()` knows HTML's keywords. libdom
+gives none of them a meaning: setting `src` sets the attribute, which
+libpage lists as the frame's link, and loads nothing (loading is the
+host's, IFRAME.md). `getSVGDocument()` is null.
+`contentWindow` is the WindowProxy of the context a host made for the
+element, and `contentDocument` its active document when the caller is of
+that document's origin; both are null for an iframe that holds no context.
+With the modern switch off the prototype is there, as every kind's is, with
+HTMLElement's members alone; `setAttribute` and `innerHTML` name the frame
+either way.
+
+**The front door** (`include/dom/frames.h`, `browsing_context.inc`): the
+host's exported calls for publishing contexts. A binding is built with an
+origin (`os64_dom_create_in_realm_with_origin`,
+`os64_dom_create_child_with_origin`, opaque tokens from
+`os64_dom_cluster_opaque_origin`), then `os64_dom_context_create` makes a
+root, or a child for one connected iframe of its parent's active document
+(held with a libhtml node hold until the context is discarded, its holder's
+departure finishes, or the cluster is torn down), and makes the binding's globalThis the
+context's WindowProxy. Children are kept in the element's shadow-including
+tree order, which is `frames[i]`'s. `os64_dom_context_replace` puts a new
+binding in a context (same proxy, the generation moves) and
+`os64_dom_context_discard` retires one; both, a root's creation and the
+navigation policy need the engine idle. A CHILD may be made with script on
+the stack, which is what `os64_dom_frames_wanted`'s hook is for: an
+iframe's `contentWindow` or `contentDocument` read with no context asks the
+host, which may make one then, so a script that appends a frame reads its
+window in the same task. `tools/test_dom_frames_door.c` drives it through
+the public headers alone, and `tools/test_dom_frames_exports.sh` checks the
+built `libdom.so` exports the header's names and none of the hidden ones.
 
 ### The media row
 
@@ -2177,6 +2207,7 @@ their existing behavior.
 
 The private [WindowProxy property boundary](../../docs/design/pending/IFRAME_F4_WINDOW_PROXY.md)
 adds stable native proxy identity, current-Window forwarding, restricted child
-lookup and cross-origin descriptor caching. It remains an internal host seam:
-global-this, document/event exposure and browser publication are separate gates.
+lookup and cross-origin descriptor caching. A host reaches it only through
+`dom/frames.h`'s front door (§ The frames row), which makes the proxy a
+realm's globalThis when it publishes the context.
 Proxy-bearing Windows reject postMessage until the cross-realm adapter exists.

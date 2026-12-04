@@ -70,7 +70,8 @@ void d_node_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
     const DValueMore *more = entry->more;
     if (more == NULL) return;
     const DValue *const records[] = {
-        more->style, more->class_list, more->rel_list, more->for_list, more->dataset, more->attributes,
+        more->style, more->class_list, more->rel_list, more->for_list, more->sandbox_list, more->dataset,
+        more->attributes,
         more->sheet, more->validity, more->files, more->implementation, more->canvas_object,
     };
     for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); i++)

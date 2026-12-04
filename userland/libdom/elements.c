@@ -24,7 +24,7 @@ static const char *const kLinkDestinations[] = {
     "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker", NULL,
 };
 static const char *const kScopes[] = {"row", "col", "rowgroup", "colgroup", NULL};
-static const char *const kReferrerPolicies[] = {
+const char *const d_referrer_policies[] = {
     "", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin",
     "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url", NULL,
 };
@@ -51,7 +51,7 @@ static const DReflection kRows[] = {
     STRING(D_PROTO_LINK, "media", "media"), STRING(D_PROTO_LINK, "type", "type"),
     STRING(D_PROTO_LINK, "integrity", "integrity"),
     {"as", "as", K_ENUM, D_KIND(D_PROTO_LINK), kLinkDestinations, "", "", 0},
-    {"referrerPolicy", "referrerpolicy", K_ENUM, D_KIND(D_PROTO_LINK), kReferrerPolicies, "", "", 0},
+    {"referrerPolicy", "referrerpolicy", K_ENUM, D_KIND(D_PROTO_LINK), d_referrer_policies, "", "", 0},
     NUMBER(D_PROTO_CANVAS, "width", "width", K_UNSIGNED, 300),
     NUMBER(D_PROTO_CANVAS, "height", "height", K_UNSIGNED, 150),
     STRING(D_PROTO_TIME, "dateTime", "datetime"), STRING(D_PROTO_DATA, "value", "value"),
@@ -68,7 +68,7 @@ static const DReflection kRows[] = {
     STRING(D_PROTO_ANCHOR, "target", "target"), STRING(D_PROTO_ANCHOR, "download", "download"),
     STRING(D_PROTO_ANCHOR, "ping", "ping"), STRING(D_PROTO_ANCHOR, "hreflang", "hreflang"),
     STRING(D_PROTO_ANCHOR, "type", "type"),
-    {"referrerPolicy", "referrerpolicy", K_ENUM, D_KIND(D_PROTO_ANCHOR), kReferrerPolicies, "", "", 0},
+    {"referrerPolicy", "referrerpolicy", K_ENUM, D_KIND(D_PROTO_ANCHOR), d_referrer_policies, "", "", 0},
     STRING(D_PROTO_ANCHOR, "coords", "coords"), STRING(D_PROTO_ANCHOR, "charset", "charset"),
     STRING(D_PROTO_ANCHOR, "name", "name"), STRING(D_PROTO_ANCHOR, "rev", "rev"),
     STRING(D_PROTO_ANCHOR, "shape", "shape"),
@@ -78,7 +78,7 @@ static const DReflection kRows[] = {
     STRING(D_PROTO_AREA, "download", "download"), STRING(D_PROTO_AREA, "ping", "ping"),
     STRING(D_PROTO_AREA, "rel", "rel"), STRING(D_PROTO_AREA, "hreflang", "hreflang"),
     STRING(D_PROTO_AREA, "type", "type"),
-    {"referrerPolicy", "referrerpolicy", K_ENUM, D_KIND(D_PROTO_AREA), kReferrerPolicies, "", "", 0},
+    {"referrerPolicy", "referrerpolicy", K_ENUM, D_KIND(D_PROTO_AREA), d_referrer_policies, "", "", 0},
     BOOLEAN(D_PROTO_AREA, "noHref", "nohref"),
     NULL_EMPTY(D_PROTO_BODY, "text", "text"), NULL_EMPTY(D_PROTO_BODY, "link", "link"),
     NULL_EMPTY(D_PROTO_BODY, "vLink", "vlink"), NULL_EMPTY(D_PROTO_BODY, "aLink", "alink"),

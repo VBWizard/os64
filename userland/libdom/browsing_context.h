@@ -2,16 +2,22 @@
 #define LIBDOM_BROWSING_CONTEXT_H
 
 #include <dom/dom.h>
+#include <dom/frames.h>
 
-typedef struct DBrowsingContext DBrowsingContext;
+/* The record is the exported os64_dom_context_t (dom/frames.h); libdom's own
+ * code spells it DBrowsingContext. */
+typedef struct os64_dom_context DBrowsingContext;
 #define D_CONTEXT_NAME_MAX 255
 
 /* Private owner-thread context registry. Records, reserved names and tombstones
  * live until cluster teardown. Binding admission and context publication are
- * separate: prepare an origin-bearing child, then publish it at a safe point.
- * Refusal does not consume that candidate; the host may retry or depart it.
- * This interface supplies native identity. Private WindowProxy preparation
- * uses a separate internal seam; browser publication remains gated. */
+ * separate: prepare an origin-bearing child, then publish it. Refusal does not
+ * consume that candidate; the host may retry or depart it. This interface
+ * supplies native identity alone; the window identity is a separate seam
+ * (d_window_identity_prepare). The exported door (dom/frames.h, the door
+ * section of browsing_context.inc) makes both in one call and adds the frame
+ * element. A ROOT needs full quiescence; a CHILD needs only what
+ * d_context_creatable checks, so script may be on the stack. */
 __attribute__((visibility("hidden")))
 DBrowsingContext *d_browsing_context_create(os64_dom_cluster_t *, DBrowsingContext *parent,
     os64_dom_t *initial, const char *name, os64_js_outcome_t *);

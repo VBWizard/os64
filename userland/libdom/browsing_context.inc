@@ -1,5 +1,7 @@
-/* Private native publication. No engine entry or host callback may intervene
- * between the quiescence check and the allocation-free retirement/commit. */
+/* Native publication. No host callback may intervene between the checks and
+ * the allocation-free retirement/commit, and in the hidden calls no engine
+ * entry either. The door (at the end) makes a window identity between them,
+ * which runs no author code and calls no host. */
 _Static_assert(D_REALMS <= OS64_JS_MAX_REALMS, "context cap fits retained realm namespace");
 
 static bool context_member(const os64_dom_cluster_t *cluster, const DBrowsingContext *context)
@@ -23,6 +25,44 @@ os64_js_status_t d_browsing_quiescent(os64_dom_cluster_t *cluster, os64_js_outco
     return OS64_JS_OK;
 }
 
+/* A CHILD'S CREATION INSIDE A TASK. Making a child context retires nothing
+ * and its binding has never run script, so most of what quiescence asks is
+ * not its business:
+ *   - the engine may be mid-task (an active call, a turn, a checkpoint,
+ *     queued jobs): that is the point, a script's own iframe answering in
+ *     the same script;
+ *   - an event dispatch may be under way: its path is fixed and held before
+ *     any listener runs, and names no child window;
+ *   - a member's departure guards (departure_busy) protect the frees a
+ *     FINISH makes, and creation frees nothing.
+ * What stays refused: an outcome an enclosing call is using (BUSY, and not
+ * written), a failed runtime, a poisoned or drained cluster (FAILED_RUNTIME),
+ * a recovering one (its execution is fenced and its providers are being
+ * detached), any provider loan (a host callback borrowing storage), and a
+ * member's departure finish (BUSY). The parent and element checks are the
+ * create call's. Members sit in a fixed array and a context goes on at the
+ * registry head, so no walk under way reads freed memory or loses its
+ * place. */
+os64_js_status_t d_context_creatable(os64_dom_cluster_t *cluster, os64_js_outcome_t *outcome)
+{
+    /* The preflight's own refusals are a realm slot and engine headroom,
+     * which a context takes neither of: past them it has said that the
+     * outcome is the caller's own and the runtime healthy. */
+    os64_js_status_t status = os64_js_realm_preflight(cluster ? cluster->runtime : NULL, OS64_JS_ABI_ID, 1,
+        outcome);
+    if (status == OS64_JS_REALM_LIMIT || status == OS64_JS_ADMISSION_REFUSED) {
+        os64_memset(outcome, 0, sizeof(*outcome));
+        status = OS64_JS_OK;
+    }
+    if (status != OS64_JS_OK) return status;
+    if (cluster->poisoned || cluster->drained) return outcome->status = OS64_JS_FAILED_RUNTIME;
+    if (cluster->recovering || cluster->provider_borrows) return outcome->status = OS64_JS_BUSY;
+    for (size_t i = 0; i < cluster->count; ++i)
+        if (cluster->members[i]->provider_borrows || cluster->members[i]->departure_finishing)
+            return outcome->status = OS64_JS_BUSY;
+    return OS64_JS_OK;
+}
+
 static bool context_candidate(os64_dom_cluster_t *cluster, os64_dom_t *binding)
 {
     bool member = false;
@@ -34,7 +74,8 @@ static bool context_candidate(os64_dom_cluster_t *cluster, os64_dom_t *binding)
 DBrowsingContext *d_browsing_context_create(os64_dom_cluster_t *cluster, DBrowsingContext *parent,
     os64_dom_t *initial, const char *name, os64_js_outcome_t *outcome)
 {
-    if (d_browsing_quiescent(cluster, outcome) != OS64_JS_OK) return NULL;
+    if ((parent ? d_context_creatable(cluster, outcome) : d_browsing_quiescent(cluster, outcome)) != OS64_JS_OK)
+        return NULL;
     if (!name || !context_candidate(cluster, initial) || initial->window_identity ||
         (parent && (!context_member(cluster, parent) || parent->discarded || !d_delivery_active(parent->active)))) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
@@ -106,14 +147,48 @@ static void context_retire(os64_dom_t *binding)
 {
     if (!binding) return;
     os64_js_outcome_t out;
-    /* Membership and quiescence are already established. Retirement is an
-     * allocation-free mark, with a fresh outcome and no callbacks; refusal
-     * here would violate the native transaction's embedding invariants. */
+    /* Membership is established, and so is quiescence, or (the door's fresh
+     * child whose identity failed, possibly mid-task) a binding that never
+     * ran. Retirement is an allocation-free mark, allowed inside a callback,
+     * with a fresh outcome and no callbacks; refusal here would violate the
+     * native transaction's embedding invariants. */
     if (os64_dom_depart(binding, &out) != OS64_JS_OK) os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
 }
 
-static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expected,
-    os64_dom_t *candidate, bool discard, os64_js_outcome_t *outcome)
+/* The one place a frame-element link is let go: the node hold taken at
+ * creation, then both fields, once. */
+static void context_release_frame(DBrowsingContext *context)
+{
+    if (!context->frame_element) return;
+    os64_html_release(context->frame_holder->document, context->frame_element);
+    context->frame_element = NULL;
+    context->frame_holder = NULL;
+}
+
+bool d_frame_link_live(const DBrowsingContext *context)
+{
+    const os64_dom_t *holder = context->frame_holder;
+    if (context->discarded || !context->frame_element || !d_delivery_active(holder)) return false;
+    const os64_html_node_t *document = holder->document->document;
+    return os64_html_node_document(context->frame_element) == document &&
+        os64_html_shadow_including_root(context->frame_element) == document;
+}
+
+void d_context_release_frames(os64_dom_cluster_t *cluster, const os64_dom_t *holder)
+{
+    for (DBrowsingContext *at = cluster->contexts; at; at = at->registry_next)
+        if (at->frame_element && (!holder || at->frame_holder == holder)) context_release_frame(at);
+}
+
+/* Every check a replacement or discard makes, changing nothing, so the door
+ * can make a candidate's window identity after it and publish with nothing
+ * left that could refuse. `unprepared` is the door's: its candidate's
+ * identity is made after this check, so an unprepared candidate passes here
+ * (the door itself refuses one with any identity, d_window_identity_fit).
+ * The hidden replace takes a candidate prepared already (a context whose
+ * outgoing Window has its identity needs one). */
+static os64_js_status_t context_change_check(DBrowsingContext *context, uint64_t expected,
+    os64_dom_t *candidate, bool discard, bool unprepared, os64_js_outcome_t *outcome)
 {
     os64_dom_cluster_t *cluster = context ? context->cluster : NULL;
     os64_js_status_t status = d_browsing_quiescent(cluster, outcome);
@@ -121,10 +196,10 @@ static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expec
     if (!context_member(cluster, context) || context->discarded ||
         expected != context->generation || (!discard && !context_candidate(cluster, candidate)))
         return outcome->status = OS64_JS_BAD_ARGUMENT;
-    /* Identity preparation is fallible and precedes this transaction. Refuse
-     * an unprepared replacement, or one prepared for a different context,
+    /* Identity preparation is fallible and precedes the commit. Refuse an
+     * unprepared replacement, or one prepared for a different context,
      * before retiring the outgoing document or any descendant. */
-    if (!discard && ((context->window->window_identity && !candidate->window_identity) ||
+    if (!discard && ((!unprepared && context->window->window_identity && !candidate->window_identity) ||
         (candidate->window_identity && candidate->window_identity != context->proxy)))
         return outcome->status = OS64_JS_BAD_ARGUMENT;
     if (context->generation == UINT64_MAX) return outcome->status = OS64_JS_ADMISSION_REFUSED;
@@ -133,10 +208,20 @@ static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expec
     for (DBrowsingContext *at = cluster->contexts; at; at = at->registry_next)
         if (!at->discarded && context_descendant(at, context) && at->generation == UINT64_MAX)
             return outcome->status = OS64_JS_ADMISSION_REFUSED;
+    return OS64_JS_OK;
+}
+
+/* The commit: allocation-free, no host callback, no engine entry. Each
+ * descendant is retired and discarded and lets go of its frame element; a
+ * discarded context lets go of its own, a replaced one keeps it. */
+static void context_change_commit(DBrowsingContext *context, os64_dom_t *candidate, bool discard)
+{
+    os64_dom_cluster_t *cluster = context->cluster;
     context_retire(context->active);
     for (DBrowsingContext *at = cluster->contexts; at; at = at->registry_next) {
         if (at->discarded || !context_descendant(at, context)) continue;
         context_retire(at->active);
+        context_release_frame(at);
         context_unlink(at);
         at->active = NULL;
         at->discarded = true;
@@ -145,6 +230,7 @@ static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expec
     context->active = discard ? NULL : candidate;
     context->generation++;
     if (discard) {
+        context_release_frame(context);
         context_unlink(context);
         context->discarded = true;
     } else {
@@ -157,6 +243,14 @@ static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expec
         context->window = candidate;
         candidate->browsing_context = context;
     }
+}
+
+static os64_js_status_t context_change(DBrowsingContext *context, uint64_t expected,
+    os64_dom_t *candidate, bool discard, os64_js_outcome_t *outcome)
+{
+    os64_js_status_t status = context_change_check(context, expected, candidate, discard, false, outcome);
+    if (status != OS64_JS_OK) return status;
+    context_change_commit(context, candidate, discard);
     return OS64_JS_OK;
 }
 
@@ -210,4 +304,207 @@ const char *d_browsing_context_name(const DBrowsingContext *context)
 size_t d_browsing_context_name_length(const DBrowsingContext *context)
 {
     return context ? context->name_length : 0;
+}
+
+/* ── THE DOOR (dom/frames.h) ────────────────────────────────────────────────
+ * The exported calls over the hidden ones above. What the door adds: a
+ * context is never without its window identity, a candidate's identity is
+ * made only once nothing can refuse its publication, a child knows its
+ * frame element, and a cluster that could not guard its windows is refused. */
+
+/* A cluster whose windows can be guarded: every member carries an origin
+ * (member_access lets every realm into a binding with none), and the
+ * composed callback settings are on, without which no realm's settings
+ * answer and every guarded member throws. The stream callback settings
+ * are the top of that constructor chain, and each flag below them is
+ * checked too. */
+static bool door_cluster_fit(const os64_dom_cluster_t *cluster)
+{
+    if (!cluster->timer_settings || !cluster->listener_settings || !cluster->scheduled_settings ||
+        !cluster->handler_settings || !cluster->observer_settings || !cluster->custom_settings ||
+        !cluster->synchronous_settings || !cluster->stream_callback_settings) return false;
+    for (size_t i = 0; i < cluster->count; ++i)
+        if (!cluster->members[i]->binding_origin) return false;
+    return true;
+}
+
+/* An HTML iframe connected (shadow-including) in the parent's active
+ * document, which no context holds. A link released at its holder's finish
+ * leaves no record, but that holder is departed, so its document is no
+ * parent's active one and the element cannot pass the first test. */
+static bool door_frame_element(const DBrowsingContext *parent, const os64_html_node_t *element)
+{
+    const os64_dom_t *holder = parent->active;
+    if (!element || !holder || !holder->document || element->kind != OS64_HTML_ELEMENT ||
+        element->ns != OS64_HTML_NS_HTML || element->tag != OS64_HTML_TAG_IFRAME) return false;
+    const os64_html_node_t *document = holder->document->document;
+    if (os64_html_node_document(element) != document || os64_html_shadow_including_root(element) != document)
+        return false;
+    for (const DBrowsingContext *at = parent->cluster->contexts; at; at = at->registry_next)
+        if (at->frame_element == element) return false;
+    return true;
+}
+
+/* Whether `a` comes before `b` in shadow-including tree order (a host's
+ * shadow root, and its tree, before the host's children); false when they
+ * are not in one tree. Allocation-free, two climbs. */
+static size_t door_depth(const os64_html_node_t *node)
+{
+    size_t depth = 0;
+    while ((node = os64_html_shadow_including_parent(node))) ++depth;
+    return depth;
+}
+
+static bool door_precedes(const os64_html_node_t *a, const os64_html_node_t *b)
+{
+    size_t depth_a = door_depth(a), depth_b = door_depth(b);
+    bool a_shallower = depth_a < depth_b;
+    for (; depth_a > depth_b; --depth_a) a = os64_html_shadow_including_parent(a);
+    for (; depth_b > depth_a; --depth_b) b = os64_html_shadow_including_parent(b);
+    if (a == b) return a_shallower;
+    for (;;) {
+        const os64_html_node_t *up_a = os64_html_shadow_including_parent(a);
+        const os64_html_node_t *up_b = os64_html_shadow_including_parent(b);
+        if (!up_a || !up_b) return false;
+        if (up_a == up_b) break;
+        a = up_a;
+        b = up_b;
+    }
+    if (os64_html_shadow_host(a)) return true;
+    if (os64_html_shadow_host(b)) return false;
+    for (const os64_html_node_t *at = a->next; at; at = at->next)
+        if (at == b) return true;
+    return false;
+}
+
+/* The hidden create appends a child last; frames[i] counts children in
+ * their elements' order, so it moves before the first sibling whose element
+ * follows its own. A sibling whose element is gone from the tree is passed
+ * over. */
+static void door_place(DBrowsingContext *context)
+{
+    DBrowsingContext *parent = context->parent, *before = NULL;
+    for (DBrowsingContext *at = parent->first_child; at && !before; at = at->next_sibling)
+        if (at != context && at->frame_element && door_precedes(context->frame_element, at->frame_element))
+            before = at;
+    if (!before) return;
+    context_unlink(context);
+    context->next_sibling = before;
+    context->previous_sibling = before->previous_sibling;
+    if (before->previous_sibling) before->previous_sibling->next_sibling = context;
+    else parent->first_child = context;
+    before->previous_sibling = context;
+}
+
+/* The window identity, with the binding's own realm context. On failure the
+ * pending exception is cleared, and the outcome says whether the runtime
+ * survived (FAILED_RUNTIME) or only this attempt failed (ADMISSION_REFUSED). */
+static os64_js_status_t door_identity(DBrowsingContext *context, os64_dom_t *binding,
+    os64_js_outcome_t *outcome)
+{
+    os64_js_outcome_t access;
+    JSContext *ctx = os64_js_realm_context(binding->realm, OS64_JS_ABI_ID, &access);
+    if (ctx && d_window_identity_prepare(ctx, binding, context) == 0) return OS64_JS_OK;
+    if (ctx) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (!os64_js_realm_context(binding->realm, OS64_JS_ABI_ID, &access))
+        return outcome->status = access.status;
+    return outcome->status = OS64_JS_ADMISSION_REFUSED;
+}
+
+os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *cluster,
+    os64_dom_context_t *parent, os64_dom_t *initial, const os64_html_node_t *frame_element,
+    const char *name, os64_js_outcome_t *outcome)
+{
+    os64_dom_context_result_t result = {0};
+    if (!outcome || (parent ? d_context_creatable(cluster, outcome) : d_browsing_quiescent(cluster, outcome)) !=
+            OS64_JS_OK)
+        return result;
+    if (!door_cluster_fit(cluster) || !context_candidate(cluster, initial) || !d_window_identity_fit(initial) ||
+        (parent ? !context_member(cluster, parent) || !door_frame_element(parent, frame_element)
+                : frame_element != NULL)) {
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return result;
+    }
+    DBrowsingContext *context = d_browsing_context_create(cluster, parent, initial, name ? name : "", outcome);
+    if (!context) return result;
+    if (parent) {
+        context->frame_holder = parent->active;
+        context->frame_element = frame_element;
+        os64_html_hold(parent->active->document, frame_element);
+        door_place(context);
+    }
+    result.consumed = true;
+    if (door_identity(context, initial, outcome) == OS64_JS_OK) {
+        result.context = context;
+        return result;
+    }
+    /* No context without its identity: the fresh record is discarded, its
+     * binding retired, and its element (connected, as just checked) let go. */
+    context_change_commit(context, NULL, true);
+    return result;
+}
+
+os64_js_status_t os64_dom_context_replace(os64_dom_context_t *context, uint64_t expected,
+    os64_dom_t *candidate, os64_js_outcome_t *outcome)
+{
+    os64_js_status_t status = context_change_check(context, expected, candidate, false, true, outcome);
+    if (status != OS64_JS_OK) return status;
+    if (!door_cluster_fit(context->cluster) || !d_window_identity_fit(candidate))
+        return outcome->status = OS64_JS_BAD_ARGUMENT;
+    status = door_identity(context, candidate, outcome);
+    if (status != OS64_JS_OK) return status;
+    context_change_commit(context, candidate, false);
+    return OS64_JS_OK;
+}
+
+os64_js_status_t os64_dom_context_discard(os64_dom_context_t *context, uint64_t expected,
+    os64_js_outcome_t *outcome)
+{
+    return context_change(context, expected, NULL, true, outcome);
+}
+
+/* Asked by frames.c's getters. No record of the asked element is kept: the
+ * hook runs no author script, so the getter cannot be entered again under it, and
+ * every call that could change a published context refuses there through
+ * the full quiescence check. */
+os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *cluster, os64_dom_frame_wanted_fn wanted,
+    void *opaque, os64_js_outcome_t *outcome)
+{
+    os64_js_status_t status = d_browsing_quiescent(cluster, outcome);
+    if (status != OS64_JS_OK) return status;
+    cluster->frame_wanted = wanted;
+    cluster->frame_wanted_opaque = wanted ? opaque : NULL;
+    return OS64_JS_OK;
+}
+
+uint64_t os64_dom_context_generation(const os64_dom_context_t *context)
+{
+    return d_browsing_context_generation(context);
+}
+
+os64_dom_t *os64_dom_context_active(const os64_dom_context_t *context, uint64_t expected)
+{
+    return d_browsing_context_target(context, expected);
+}
+
+os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *context)
+{
+    return d_browsing_context_parent(context);
+}
+
+os64_dom_context_t *os64_dom_context_top(const os64_dom_context_t *context)
+{
+    return d_browsing_context_top(context);
+}
+
+os64_dom_context_t *os64_dom_context_child(const os64_dom_context_t *context, size_t index)
+{
+    return d_browsing_context_child(context, index);
+}
+
+const os64_html_node_t *os64_dom_context_frame_element(const os64_dom_context_t *context,
+    os64_dom_t **holder)
+{
+    if (holder) *holder = context ? context->frame_holder : NULL;
+    return context ? context->frame_element : NULL;
 }

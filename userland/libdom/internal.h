@@ -207,7 +207,7 @@ enum {
  * of its members (d_more) and read through d_more_peek, which answers an
  * empty record for an entry that has none. */
 typedef struct DValueMore {
-    DValue *style, *class_list, *rel_list, *for_list, *dataset, *attributes;
+    DValue *style, *class_list, *rel_list, *for_list, *sandbox_list, *dataset, *attributes;
     /* Canvas bitmap and stable context identity belong to the element entry. */
     canvas_context_t *canvas;
     DValue *canvas_object;
@@ -442,7 +442,7 @@ os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
 #define D_REALMS 65
 /* Stable native identity; descendant links describe the published tree.
  * Discard keeps ancestry and the copied name, but removes the live child link. */
-struct DBrowsingContext {
+struct os64_dom_context {
     os64_dom_cluster_t *cluster;
     DBrowsingContext *registry_next, *parent, *first_child, *last_child;
     DBrowsingContext *previous_sibling, *next_sibling;
@@ -451,6 +451,13 @@ struct DBrowsingContext {
     uint64_t generation;
     size_t charged_bytes;
     bool discarded;
+    /* A child made through the door: its iframe and the binding whose
+     * document held it at creation, with a counted node hold on the element
+     * so a removed iframe stays readable until the link is let go. Both NULL
+     * at a root and once released (context_release_frame), which discard,
+     * the holder's departure finish and cluster teardown do. */
+    const os64_html_node_t *frame_element;
+    os64_dom_t *frame_holder;
     DNavigationRequest *navigation;
     size_t name_length;
     /* Reserved at admission: conversion may allocate, native rename does not.
@@ -485,6 +492,10 @@ struct os64_dom_cluster {
     bool poisoned, drained;
     bool timer_settings, listener_settings, scheduled_settings, handler_settings, observer_settings, custom_settings, synchronous_settings;
     bool stream_callback_settings;
+    /* The host's hook (os64_dom_frames_wanted): asked by contentWindow and
+     * contentDocument for an iframe that holds no context. */
+    os64_dom_frame_wanted_fn frame_wanted;
+    void *frame_wanted_opaque;
     bool recovery_enabled, recovering, recovery_running, recovery_completed;
     bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
     uint64_t recovery_generation;
@@ -1016,6 +1027,7 @@ os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);
 JSValueConst d_window_this(os64_dom_t *);
 int d_window_identity_prepare(JSContext *, os64_dom_t *, DBrowsingContext *);
+bool d_window_identity_fit(os64_dom_t *);
 bool d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
 /* Bootstrap prototypes for private origin-bearing Windows; undefined selects
  * Object.prototype for the EventTarget prototype's parent. */
@@ -1026,6 +1038,19 @@ JSValue d_custom_registry(os64_dom_t *, JSContext *);
 int d_window_member_magic(os64_dom_t *, JSContext *, JSValueConst, const char *, int, int);
 
 os64_js_status_t d_browsing_quiescent(os64_dom_cluster_t *, os64_js_outcome_t *);
+/* What a CHILD context's creation needs, which script on the stack does not
+ * fail (browsing_context.inc says why each part is kept or dropped). */
+os64_js_status_t d_context_creatable(os64_dom_cluster_t *, os64_js_outcome_t *);
+/* Lets go of the frame-element links whose holder is `holder`, or of every
+ * link with NULL. Allocation-free; releasing a hold may reclaim a detached
+ * subtree, so call it where no walk is under way. */
+void d_context_release_frames(os64_dom_cluster_t *, const os64_dom_t *holder);
+/* THE READ GATE script's answers about a frame element pass (contentWindow,
+ * contentDocument, frameElement): the context is undiscarded and still
+ * linked, its holder can take work (false from the holder's departure mark
+ * on, before the link is released at its finish), and the element is still
+ * connected (shadow-including) in the holder's document. Allocation-free. */
+bool d_frame_link_live(const DBrowsingContext *);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
@@ -2321,10 +2346,16 @@ int d_validity_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * (forms.c, 0f's P3b). */
 int d_forms_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* What a DOMTokenList is over: `class` (a classList), `rel` (a relList),
- * `for` (an output's htmlFor). */
-enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR };
+ * `for` (an output's htmlFor), `sandbox` (an iframe's sandbox). */
+enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR, D_TOKENS_SANDBOX };
 /* An output's htmlFor (mixin.c): a DOMTokenList over `for`, made once. */
 JSValue d_for_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* An iframe's sandbox (mixin.c): a DOMTokenList over `sandbox`, made once,
+ * whose supports() answers HTML's sandboxing keywords. */
+JSValue d_sandbox_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* The referrer policy keywords a referrerPolicy reflection is limited to,
+ * "" first, NULL-terminated (elements.c). */
+extern const char *const d_referrer_policies[];
 /* A form's relList and rel (mixin.c): installed on its prototype as a
  * link's are. */
 int d_form_rel_install(os64_dom_t *dom, JSContext *ctx);
