@@ -360,7 +360,8 @@ static void door_cluster_refusals(door_settled_fn settled)
 }
 
 /* A child's creation refuses under a provider loan (the navigation policy
- * runs under one) and in a drained cluster, and under a dead parent. */
+ * runs under one), under a discarded or departed parent, and in a drained
+ * cluster. */
 typedef struct {
     DoorPage *page;
     os64_dom_t *candidate;
@@ -413,6 +414,12 @@ static void door_child_refusals(door_settled_fn settled)
     os64_dom_context_result_t r = os64_dom_context_create(page.cluster, c1, grandchild.binding, two, "", &out);
     door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
         "frames door child refusals: a discarded parent holds no frame");
+    door_check(os64_dom_depart(page.binding, &out) == OS64_JS_OK, "frames door child refusals: the parent departs");
+    r = os64_dom_context_create(page.cluster, page.context, spare.binding, two, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door child refusals: a parent whose document departed holds no frame");
+    door_check(os64_dom_depart_finish(page.binding, &out) == OS64_JS_OK,
+        "frames door child refusals: the departure finishes");
 
     os64_dom_cluster_drain(page.cluster);
     r = os64_dom_context_create(page.cluster, page.context, spare.binding, two, "", &out);

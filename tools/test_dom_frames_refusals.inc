@@ -1,7 +1,7 @@
 /* The refusals a child context's creation keeps that no exported call can
  * provoke at will (browsing_context.inc § A CHILD'S CREATION INSIDE A TASK):
  * a recovering or poisoned cluster, one member's provider loan, a member's
- * departure finish. Each is set on the private record for one attempt and
+ * departure finish, a cluster-wide provider loan. Each is set on the private record for one attempt and
  * put back, so the case proves that check and no other. The door's own case
  * (test_dom_frames_door.c) proves the rest through exported names. */
 #include <dom/frames.h>
@@ -48,20 +48,23 @@ static void dom_frames_refusal_cases(void)
     if (!child.consumed) { os64_page_state_free(inner_state); os64_html_document_free(inner); }
     check(context && one && child.state == OS64_DOM_CHILD_ACTIVE, "frames refusals: a context and a candidate");
     if (context && one && child.binding) {
-        for (unsigned which = 0; which < 4; which++) {
+        for (unsigned which = 0; which < 5; which++) {
             bool *flag = which == 0 ? &cluster->recovering : which == 1 ? &cluster->poisoned
                        : which == 3 ? &root.binding->departure_finishing : NULL;
+            size_t *loan = which == 2 ? &root.binding->provider_borrows : which == 4 ? &cluster->provider_borrows
+                         : NULL;
             if (flag) *flag = true;
-            else root.binding->provider_borrows++;
+            else ++*loan;
             os64_dom_context_result_t r = os64_dom_context_create(cluster, context, child.binding, one, "", &out);
             os64_js_status_t expected = which == 1 ? OS64_JS_FAILED_RUNTIME : OS64_JS_BUSY;
             if (flag) *flag = false;
-            else root.binding->provider_borrows--;
+            else --*loan;
             check(!r.context && !r.consumed && out.status == expected && !child.binding->browsing_context,
                 which == 0 ? "frames refusals: a recovering cluster makes no child"
                 : which == 1 ? "frames refusals: a poisoned cluster makes no child"
                 : which == 2 ? "frames refusals: one member's provider loan refuses a child"
-                : "frames refusals: a member's departure finish refuses a child");
+                : which == 3 ? "frames refusals: a member's departure finish refuses a child"
+                : "frames refusals: a cluster-wide provider loan refuses a child");
         }
         os64_dom_context_result_t made = os64_dom_context_create(cluster, context, child.binding, one, "", &out);
         check(made.context && made.consumed, "frames refusals: with every flag put back the child is made");

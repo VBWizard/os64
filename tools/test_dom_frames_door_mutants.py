@@ -10,7 +10,7 @@ the release of a frame element at discard and at its holder's departure
 finish; and each refusal a child's creation keeps with script on the stack
 (browsing_context.inc § A CHILD'S CREATION INSIDE A TASK), with the door's
 own refusals of a cluster without the settings, an origin-less member, a
-dead parent and an element that already holds a context.
+departed parent and an element that already holds a context.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -78,18 +78,23 @@ mutants = [
     ('a-child-during-a-departure-finish', CONTEXTS,
      '        if (cluster->members[i]->provider_borrows || cluster->members[i]->departure_finishing)\n',
      '        if (cluster->members[i]->provider_borrows)\n'),
-    ('a-child-of-a-discarded-parent', CONTEXTS,
+    # A DISCARDED parent is refused twice over (it has no active binding, so
+    # the door finds no holder), so the dead parent broken here is a departed
+    # one, which only the delivery test refuses.
+    ('a-child-of-a-departed-parent', CONTEXTS,
      '(!context_member(cluster, parent) || parent->discarded || !d_delivery_active(parent->active))',
-     '(!context_member(cluster, parent))'),
+     '(!context_member(cluster, parent) || parent->discarded)'),
     ('an-element-holding-a-context-takes-another', CONTEXTS,
      '        if (at->frame_element == element) return false;\n',
-     ''),
+     '        if (!at) return false;\n'),
     ('a-member-without-an-origin', CONTEXTS,
      '        if (!cluster->members[i]->binding_origin) return false;\n',
-     ''),
+     '        if (!cluster->members[i]) return false;\n'),
     ('a-cluster-without-the-settings', CONTEXTS,
-     '    if (!cluster->timer_settings || !cluster->listener_settings || !cluster->scheduled_settings ||\n',
-     '    if (false || !cluster->listener_settings || !cluster->scheduled_settings ||\n'),
+     '    if (!cluster->timer_settings || !cluster->listener_settings || !cluster->scheduled_settings ||\n'
+     '        !cluster->handler_settings || !cluster->observer_settings || !cluster->custom_settings ||\n'
+     '        !cluster->synchronous_settings || !cluster->stream_callback_settings) return false;\n',
+     ''),
 ]
 
 caught, missed, unbuilt = [], [], []
