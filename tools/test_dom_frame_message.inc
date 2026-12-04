@@ -219,7 +219,7 @@ static void fm_lifecycle_cases(int policy)
     os64_js_outcome_t out;
     /* The target's document is replaced before the task: nobody hears it,
      * and the target's departure releases it. */
-    for (unsigned scene = 0; scene < 7; scene++) {
+    for (unsigned scene = 0; scene < 8; scene++) {
         CeFixture f;
         DBrowsingContext *c[5];
         if (!fm_open(&f, policy, 0, c)) { check(false, "frame messages: lifecycle fixture"); ce_close(&f); continue; }
@@ -299,6 +299,17 @@ static void fm_lifecycle_cases(int policy)
                 "assert(e&&e.name==='InvalidStateError'&&kept.byteLength===2);",
                 "frame lifecycle: the poster retires while its message is written");
             check(fm_empty(b[0]), "frame lifecycle: and that was not queued either");
+        } else if (scene == 7) {
+            /* A kept method of a window that has retired: called on a live
+             * target it refuses before converting anything; called on its
+             * own window, which is no longer active, it answers nothing. */
+            fm_script(ce_realms[0],
+                "const kept=B.postMessage;retireB();let ran=0,e,buf=new ArrayBuffer(2);"
+                "try{Reflect.apply(kept,C,[{get v(){ran++;return 1}},{transfer:[buf],get targetOrigin(){ran++;return '*'}}])}catch(x){e=x}"
+                "assert(e&&e.name==='InvalidStateError'&&ran===0&&buf.byteLength===2,'on a live target');"
+                "assert(Reflect.apply(kept,B,['own','*',[buf]])===undefined&&buf.byteLength===2,'on its own window');",
+                "frame lifecycle: a retired window's kept method");
+            check(fm_empty(b[2]) && fm_empty(b[1]), "frame lifecycle: and neither was queued");
         } else {
             /* A target that retires while the message is written: the post
              * returns quietly and detaches nothing. A poster that retires so
