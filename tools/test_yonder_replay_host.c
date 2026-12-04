@@ -2252,10 +2252,10 @@ static bool rp_digits_then(const char *s, size_t n, const char *tail) {
  * loop was and the longest wait, both counted in its ticks; and the
  * longest task, which task it was, how long it took and the layouts it
  * forced, since the counter is what chose it among the tasks; with its
- * forced layouts by phase, two clauses, when it forced any. Each clause
- * is put so only in the shape yonder writes it (paint_lines, yonder.c),
- * so a clause gone, come, or written otherwise still differs. The rest of
- * the line is the harness's clocks and the page's counts, and is compared
+ * forced layouts by phase, two clauses, when it forced any. A clause is
+ * put so only in the shape yonder writes it (paint_lines and dt_phases,
+ * yonder.c), the phases' first by its opening words, so a clause gone,
+ * come, or written otherwise still differs; every other clause is copied
  * as it is. `out` holds `len`+1 bytes; the length written. */
 static size_t rp_paint_shape(const char *line, size_t len, char *out) {
     static const char kBusy[]="the main loop busy ", kWait[]="the longest wait ", kTask[]="the longest task ",
@@ -2300,7 +2300,8 @@ static size_t rp_paint_shape(const char *line, size_t len, char *out) {
         }
         if(n>0) { memcpy(out+n,"; ",2); n+=2; }
         size_t pl=put!=NULL ? strlen(put) : cl;
-        /* A placeholder is never longer than the clause it stands for. */
+        /* `out` is as long as the line: a placeholder longer than its
+         * clause leaves the clause as it is. */
         if(put!=NULL && pl>cl) { put=NULL; pl=cl; }
         memcpy(out+n,put!=NULL ? put : c,pl); n+=pl;
         if(end==NULL) break;
