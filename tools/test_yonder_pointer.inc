@@ -269,6 +269,7 @@ static void pointer_window_cases(void)
     check(probe_text_is("out","down,cancel"),"pointer: menu release tail cannot emit auxclick");
     g.menus=NULL;
     memset(g.context_menus,0,sizeof(g.context_menus));
+    os64_free(g.context_page); g.context_page=NULL;  /* the menu's page address, as yonder's exit frees it */
     probe_drop();
 
     probe_page("<input id=c type=checkbox><p id=out>-</p>"
