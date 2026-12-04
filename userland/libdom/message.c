@@ -33,10 +33,12 @@
  *     call returns undefined, before the message is written or after, and
  *     detaches nothing. Unlike HTML a message to one is not serialized, so
  *     it throws no DataCloneError. A poster or a current realm whose own
- *     document is no longer active refuses with InvalidStateError, as a
- *     retired activity's calls do, and so does a poster with origin
- *     settings and no browsing context: it has no WindowProxy to be the
- *     source, and its raw global is no other window's to hold.
+ *     document is no longer active, at the call or during it, refuses with
+ *     InvalidStateError, as a retired activity's calls do; the target is
+ *     asked first, so a retired window's kept method called on that window
+ *     returns quietly. A poster with origin settings and no browsing
+ *     context refuses too: it has no WindowProxy to be the source, and its
+ *     raw global is no other window's to hold.
  *   - The task: when the target's document is not of the targetOrigin's
  *     origin as it runs (binding origins compared as tuples, an opaque one
  *     by its token, so two opaque origins never match though both serialize
@@ -243,13 +245,22 @@ static int post_live(os64_dom_t *poster, os64_dom_t *current, os64_dom_t *target
  * target with origin settings: one without them posts to itself. */
 JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv)
 {
-    /* The engine's current realm is the method's (its settings), while ctx
-     * is the caller's; a current realm no live member owns (a retired
-     * window's method, borrowed) leaves the caller's binding to write. */
-    os64_dom_t *current = target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_CURRENT) : NULL;
-    if (current == NULL) current = d_binding(ctx);
-    if (current == NULL) return JS_EXCEPTION;
+    /* A target whose document left answers nothing, first: a kept method
+     * of a retired window called on that window returns quietly. Then the
+     * writer. The engine's current realm is the method's (its settings),
+     * while ctx is the caller's; for a target with origin settings a
+     * current realm no live member owns (a retired window's method, kept
+     * and called on a live target) refuses before anything is converted,
+     * as the writer that retires during the call does. A target without
+     * origin settings is its caller's own window, whose binding writes. */
     if (!d_delivery_active(target)) return JS_UNDEFINED;
+    os64_dom_t *current = target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_CURRENT)
+                                                         : d_binding(ctx);
+    if (current == NULL && target->binding_origin != NULL) {
+        d_error(ctx, "InvalidStateError", "The postMessage method's document is inactive");
+        return JS_EXCEPTION;
+    }
+    if (current == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "postMessage needs a message");
     bool string_form = argc >= 3 ||
         (argc == 2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]) && !JS_IsObject(argv[1]));

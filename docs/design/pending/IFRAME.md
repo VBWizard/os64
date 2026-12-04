@@ -681,8 +681,10 @@ proxy as `source`; it names no binding and no context, so the poster may
 depart before the task runs. A post to a window whose document is no
 longer active returns undefined, before its arguments are read or after
 serialization, queuing and detaching nothing: unlike HTML no
-DataCloneError is thrown for one. A poster or a method's window that
-retires mid-call refuses with InvalidStateError, as does a poster with
+DataCloneError is thrown for one; that check comes first. A poster or a
+method's window that has retired, before the call or during it, refuses
+with InvalidStateError (so a retired window's kept method refuses on a
+live target and is quiet on its own window), as does a poster with
 origin settings and no context of its own, which has no proxy to be the
 source. The writer knows an object by its engine class, so another
 realm's Map or Blob is written as what it is. A message queued for a document that is replaced

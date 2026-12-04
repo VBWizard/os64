@@ -1906,8 +1906,10 @@ origin) or a URL whose origin it is (anything else a SyntaxError, before
 the message is read); then the message is cloned by the current realm's
 binding and queued at the target window, one task each, oldest first. A
 target whose document is no longer active is posted nothing and the call
-returns quietly; a poster or a current realm whose own document is no
-longer active refuses with InvalidStateError, as does a poster with origin
+returns quietly, which is asked first; a poster or a current realm whose
+own document is no longer active, at the call or during it, refuses with
+InvalidStateError (a retired window's kept method refuses on a live
+target and is quiet on its own window), as does a poster with origin
 settings and no browsing context, which has no WindowProxy to be the
 source. The host runs
 them (`os64_dom_message_next` says when the oldest was posted, so a host
