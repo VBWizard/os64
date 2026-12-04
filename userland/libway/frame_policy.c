@@ -399,7 +399,6 @@ typedef struct {
     const char *v;              // the line in hand's value
     size_t vlen, i;
     uint8_t sep;                // bytes of ", " still to hand before v[0]
-    bool any;                   // a line was found at all
 } joined_t;
 
 static bool is_xfo(const way_header_t *h)
