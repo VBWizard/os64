@@ -832,7 +832,10 @@ os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
     os64_dom_admission_t admission = {0};
     if (!outcome) return admission;
     if (!cluster || !binding_origin_valid(cluster, origin)) {
-        outcome->status = OS64_JS_BAD_ARGUMENT;
+        /* The engine is asked first, as create_binding would: an outcome a
+         * running call is using is refused and never written. */
+        os64_js_status_t status = os64_js_quiescent(cluster ? cluster->runtime : NULL, OS64_JS_ABI_ID, outcome);
+        if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;
         return admission;
     }
     admission.binding = create_binding(cluster->runtime, realm, document, state,

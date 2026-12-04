@@ -65,13 +65,15 @@ static void door_unconsumed(DoorDocument *d, bool consumed)
     d->state = NULL;
 }
 
-/* The element whose id is `id`, by a walk of the public node fields. */
+/* The element whose id is `id`, by a walk of the public node fields, shadow
+ * trees included. */
 static const os64_html_node_t *door_find(const os64_html_node_t *node, const char *id)
 {
     for (; node; node = node->next) {
         const os64_html_attr_t *attr = os64_html_attr(node, "id");
         if (attr && !strcmp(attr->value, id)) return node;
-        const os64_html_node_t *inner = door_find(node->first_child, id);
+        const os64_html_node_t *inner = node->shadow_root ? door_find(node->shadow_root->first_child, id) : NULL;
+        if (!inner) inner = door_find(node->first_child, id);
         if (inner) return inner;
     }
     return NULL;
@@ -85,6 +87,7 @@ static os64_dom_options_t door_options(const char *url, bool modern)
     os64_dom_options_t options = os64_dom_default_options();
     options.url = url;
     options.modern = modern;
+    options.shadow_trees = modern;
     options.now_ms = door_ms;
     options.now_us = door_us;
     return options;
@@ -132,7 +135,14 @@ typedef struct {
     bool modern;
 } DoorPage;
 
+static bool door_open_showing(DoorPage *page, bool modern, bool settings, const char *html);
+
 static bool door_open(DoorPage *page, bool modern, bool settings)
+{
+    return door_open_showing(page, modern, settings, door_parent_html);
+}
+
+static bool door_open_showing(DoorPage *page, bool modern, bool settings, const char *html)
 {
     memset(page, 0, sizeof(*page));
     page->modern = modern;
@@ -147,7 +157,7 @@ static bool door_open(DoorPage *page, bool modern, bool settings)
     if (!page->cluster || !page->realm) return false;
     way_origin_of("https://a.test/", 0, &page->a);
     way_origin_of("https://b.test/", 0, &page->b);
-    DoorDocument d = door_parse(door_parent_html);
+    DoorDocument d = door_parse(html);
     os64_dom_options_t options = door_options("https://a.test/parent", modern);
     os64_dom_admission_t admission = os64_dom_create_in_realm_with_origin(page->cluster, page->realm,
         d.document, d.state, &options, &page->a, &out);
@@ -165,11 +175,13 @@ static bool door_root(DoorPage *page)
     return root.context && root.consumed;
 }
 
-/* A child binding of `origin` showing door_child_html, not yet in a
- * context. */
-static os64_dom_child_t door_child(DoorPage *page, const way_origin_t *origin, const char *url)
+/* A child binding of `origin` showing `html`, not yet in a context; its
+ * document goes to `*document` when that is not NULL. */
+static os64_dom_child_t door_child_showing(DoorPage *page, const way_origin_t *origin, const char *url,
+    const char *html, os64_html_document_t **document)
 {
-    DoorDocument d = door_parse(door_child_html);
+    DoorDocument d = door_parse(html);
+    if (document) *document = d.document;
     os64_dom_options_t options = door_options(url, page->modern);
     os64_dom_installation_t installation = door_installation();
     os64_js_outcome_t out;
@@ -177,6 +189,11 @@ static os64_dom_child_t door_child(DoorPage *page, const way_origin_t *origin, c
         &installation, origin, &out);
     door_unconsumed(&d, child.consumed);
     return child;
+}
+
+static os64_dom_child_t door_child(DoorPage *page, const way_origin_t *origin, const char *url)
+{
+    return door_child_showing(page, origin, url, door_child_html, NULL);
 }
 
 static void door_close(DoorPage *page)
@@ -357,6 +374,80 @@ static void door_cluster_refusals(door_settled_fn settled)
         "frames door refusals: a binding whose globalThis is not pristine is refused, not consumed");
     door_close(&page);
     door_check(settled(), "frames door refusals: teardown returns every allocation");
+}
+
+/* Which elements a child may take, its name's limit, and a frame inside a
+ * shadow tree, placed in shadow-including tree order between light-tree
+ * frames: before, the host's shadow tree, the host's own child, after. */
+static const char door_shadow_html[] =
+    "<!doctype html><html><head><title>shadow</title></head><body>"
+    "<iframe id=before></iframe><div id=host><iframe id=light></iframe></div><iframe id=after></iframe>"
+    "<iframe id=loose></iframe></body></html>";
+static const char door_framed_child_html[] =
+    "<!doctype html><html><body><iframe id=own></iframe></body></html>";
+
+static void door_element_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_shadow_html) && door_root(&page),
+        "frames door elements: parent");
+    const os64_html_node_t *loose = door_find(page.document->document, "loose");
+    door_run(page.realm,
+        "globalThis.loose=document.getElementById('loose');loose.remove();"
+        "const shadow=document.getElementById('host').attachShadow({mode:'open'});"
+        "const f=document.createElement('iframe');f.id='shadowed';shadow.append(f);"
+        "assert(f.isConnected&&!loose.isConnected,'connected and not');",
+        "frames door elements: a disconnected iframe and one in a shadow tree");
+    os64_html_document_t *own_document = NULL;
+    os64_dom_child_t framed = door_child_showing(&page, &page.a, "https://a.test/framed", door_framed_child_html,
+        &own_document);
+    const os64_html_node_t *own = framed.consumed ? door_find(own_document->document, "own") : NULL;
+    os64_dom_child_t candidate = door_child(&page, &page.a, "https://a.test/candidate");
+    door_check(loose && own && candidate.state == OS64_DOM_CHILD_ACTIVE, "frames door elements: the candidates");
+
+    os64_dom_context_result_t r = os64_dom_context_create(page.cluster, page.context, candidate.binding, loose, "",
+        &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door elements: a disconnected iframe of the parent's document is refused, nothing consumed");
+    r = os64_dom_context_create(page.cluster, page.context, candidate.binding, own, "", &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door elements: an iframe of another document is refused, nothing consumed");
+    char name[258];
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
+    r = os64_dom_context_create(page.cluster, page.context, candidate.binding,
+        door_find(page.document->document, "before"), name, &out);
+    door_check(!r.context && !r.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+        "frames door elements: a name over 255 bytes is refused, nothing consumed");
+    door_run(page.realm,
+        "document.body.append(loose);assert(loose.isConnected&&loose.contentWindow===null,'put back, no context');",
+        "frames door elements: the refused iframe is put back");
+    name[255] = 0;
+    r = os64_dom_context_create(page.cluster, page.context, candidate.binding, loose, name, &out);
+    door_check(r.context && r.consumed,
+        "frames door elements: the refusals held nothing, and a name of 255 bytes is taken");
+
+    /* Made out of order, the frames land in shadow-including tree order. */
+    static const char *const order[] = {"after", "light", "shadowed", "before"};
+    os64_dom_context_t *made[4] = {0};
+    for (unsigned i = 0; i < 4; ++i) {
+        os64_dom_child_t child = door_child(&page, &page.a, "https://a.test/placed");
+        made[i] = os64_dom_context_create(page.cluster, page.context, child.binding,
+            door_find(page.document->document, order[i]), order[i], &out).context;
+    }
+    door_check(made[0] && made[1] && made[2] && made[3] &&
+        os64_dom_context_child(page.context, 0) == made[3] && os64_dom_context_child(page.context, 1) == made[2] &&
+        os64_dom_context_child(page.context, 2) == made[1] && os64_dom_context_child(page.context, 3) == made[0] &&
+        os64_dom_context_child(page.context, 4) == r.context,
+        "frames door elements: before, the shadow tree's frame, the host's child, after, then the frame put back");
+    door_run(page.realm,
+        "const shadowed=document.getElementById('host').shadowRoot.firstChild;"
+        "assert(frames.length===5&&shadowed.contentWindow===frames[1]&&frames[1].name==='shadowed','frames[1]');"
+        "assert(frames[0].name==='before'&&frames[2].name==='light'&&frames[3].name==='after','its neighbours');",
+        "frames door elements: script reads the shadow tree's frame at its place");
+    door_close(&page);
+    door_check(settled(), "frames door elements: teardown returns every allocation");
 }
 
 /* A child's creation refuses under a provider loan (the navigation policy
@@ -550,6 +641,12 @@ static void door_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t
         os64_dom_context_result_t alias = os64_dom_context_create(w->page->cluster, w->page->context,
             candidate.binding, element, "", door_running_outcome);
         w->alias_refused = !alias.context && !alias.consumed && !memcmp(&saved, door_running_outcome, sizeof(saved));
+        /* So is a root binding's admission with no origin: the outcome is
+         * asked about before the origin. */
+        os64_dom_admission_t root_binding = os64_dom_create_in_realm_with_origin(w->page->cluster, w->page->realm,
+            NULL, NULL, NULL, NULL, door_running_outcome);
+        w->alias_refused = w->alias_refused && !root_binding.binding && !root_binding.consumed &&
+            !memcmp(&saved, door_running_outcome, sizeof(saved));
     }
     w->made = door_wanted_make(w, element, "https://a.test/wanted");
     if (w->mode == WANT_BOTH) w->other_made = door_wanted_make(w, w->other, "https://a.test/other");
@@ -593,7 +690,8 @@ static void door_wanted_cases(door_settled_fn settled)
         "frames door hook: the host's other calls are refused inside the hook");
     door_check(w.calls == 1 && w.forbidden_refused && w.alias_refused && w.made,
         "frames door hook: replace, discard, root creation, policy and hook changes and a finish refuse BUSY, "
-        "the running outcome is never written, and the child is still made");
+        "the running outcome is never written (by a child's context or a root binding's admission), and the "
+        "child is still made");
 
     w.mode = WANT_NOTHING;
     w.calls = 0;
@@ -640,6 +738,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_check = check;
     door_tree_cases(settled);
     door_cluster_refusals(settled);
+    door_element_cases(settled);
     door_child_refusals(settled);
     door_change_cases(settled);
     door_departure_cases(settled);

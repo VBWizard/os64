@@ -10,7 +10,10 @@ the release of a frame element at discard and at its holder's departure
 finish; and each refusal a child's creation keeps with script on the stack
 (browsing_context.inc § A CHILD'S CREATION INSIDE A TASK), with the door's
 own refusals of a cluster without the settings, an origin-less member, a
-departed parent and an element that already holds a context.
+departed parent, an element outside the parent's tree and an element that
+already holds a context; the discard of a record whose window identity
+failed; and a root binding's refusal that would write an outcome an
+enclosing call is using.
 
 The shape is test_dom_wrapper_mutants.py's: each mutant is applied to the
 tree's copy of its file, the suite is run, and the file is put back from the
@@ -95,6 +98,16 @@ mutants = [
      '        !cluster->handler_settings || !cluster->observer_settings || !cluster->custom_settings ||\n'
      '        !cluster->synchronous_settings || !cluster->stream_callback_settings) return false;\n',
      ''),
+    ('a-frame-element-outside-the-parents-tree', CONTEXTS,
+     '    if (os64_html_node_document(element) != document || os64_html_shadow_including_root(element) != document)\n'
+     '        return false;\n',
+     ''),
+    ('an-identity-failure-keeps-its-record', CONTEXTS,
+     '    context_change_commit(context, NULL, true);\n    return result;\n',
+     '    return result;\n'),
+    ('a-root-binding-writes-an-aliased-outcome', CORE,
+     '        if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;\n        return admission;\n',
+     '        (void)status;\n        outcome->status = OS64_JS_BAD_ARGUMENT;\n        return admission;\n'),
 ]
 
 caught, missed, unbuilt = [], [], []
