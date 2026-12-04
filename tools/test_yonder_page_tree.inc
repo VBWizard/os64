@@ -30,26 +30,45 @@ static bool tree_frame_run(Page *child) {
     return false;
 }
 
-/* Frames under the page on screen: found, fed, scheduled, moved, departed. */
+/* The window left as page_tree_shown found it: the page and its frames
+ * dropped, the storage it made freed. */
+static void page_tree_storage_end(void) {
+    loop_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+}
+
+/* Frames under the page on screen: found, fed, scheduled, moved, departed.
+ * The root and its frame share one origin's storage, which is how the
+ * host lists' reach and the departure's order show: what each page's
+ * storage owes, and whose write the file is left holding. */
 static void page_tree_shown(void) {
     size_t before=live;
-    loop_page("<p id=t>root</p><iframe id=f></iframe><script>setTimeout(function(){},10000)</script>");
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    loop_page("<p id=t>root</p><iframe id=f></iframe>"
+        "<script>setTimeout(function(){localStorage.setItem('r','1')},10000);"
+        "setTimeout(function(){localStorage.setItem('k','root')},10100)</script>");
     check(loop_settle() && g.page.scripts!=NULL && g.page.identity!=0 && g.page.first_child==NULL,
         "page tree: the root is on screen with its scripts, and no frames");
     os64_html_node_t *frame=probe_id("f");
     Page *child=tree_frame(&g.page,frame,
-        "<!doctype html><p id=c>frame</p><script>setTimeout(function(){},500)</script>");
+        "<!doctype html><p id=c>frame</p><script>localStorage.setItem('a','1');"
+        "setTimeout(function(){localStorage.setItem('b','2')},500);"
+        "setTimeout(function(){localStorage.setItem('c','3')},700);"
+        "setTimeout(function(){localStorage.setItem('k','frame')},900)</script>");
     check(frame!=NULL && child!=NULL && child->scripts!=NULL && tree_frame_run(child) &&
           child->parent==&g.page && child->frame==frame && g.page.first_child==child &&
           child->identity==child->serial && child->identity!=g.page.identity,
         "page tree: a frame is made under the page on screen, with numbers of its own");
-    if(child==NULL || child->scripts==NULL) { loop_drop(); return; }
+    if(child==NULL || child->scripts==NULL) { page_tree_storage_end(); return; }
     Page *nested=tree_frame(child,NULL,"<!doctype html><p>nested</p>");
     Page *second=tree_frame(&g.page,NULL,"<!doctype html><p>second</p>");
     check(nested!=NULL && second!=NULL && nested->parent==child && child->next_sibling==second &&
           second->next_sibling==NULL,
         "page tree: attach appends, and a frame may hold frames");
-    if(nested==NULL || second==NULL) { loop_drop(); return; }
+    if(nested==NULL || second==NULL) { page_tree_storage_end(); return; }
     PageWalk w; Page *order[6]; int n=0;
     for(Page *p=page_walk_first(&w);p!=NULL && n<6;p=page_walk_next(&w)) order[n++]=p;
     check(n==4 && order[0]==&g.page && order[1]==child && order[2]==nested && order[3]==second,
@@ -142,7 +161,39 @@ static void page_tree_shown(void) {
     pictures_schedule();
     check(child_due<root_due && ticker_due==child_due,
         "page tree: the frame's timer is among the window's deadlines");
+
+    /* The frame's script committed its first write as its task ended; the
+     * write its timer makes, within a second of that, waits until it is
+     * due, and the loop's storage turn commits it then. */
+    os64_js_outcome_t out;
+    now_ms=child_due;
+    bool fired=yonder_scripts_timer_fire(child->scripts,now_ms,&out);
+    uint64_t owed=yonder_scripts_storage_due(child->scripts);
+    bool waited=fired && owed>now_ms && owed!=UINT64_MAX && !store_holds("b","2");
+    now_ms=owed;
     storage_turn();
+    check(waited && yonder_scripts_storage_due(child->scripts)==UINT64_MAX && store_holds("b","2"),
+        "page tree: the storage turn commits what the frame's storage owes");
+
+    /* Its next write waits a second again; Clear page storage forgets it. */
+    fired=yonder_scripts_timer_fire(child->scripts,now_ms,&out);
+    owed=yonder_scripts_storage_due(child->scripts);
+    char line[160];
+    storage_clear(line,sizeof(line));
+    check(fired && owed>now_ms && owed!=UINT64_MAX && yonder_scripts_storage_due(child->scripts)==UINT64_MAX,
+        "page tree: Clear page storage forgets what the frame's storage owes");
+
+    /* The frame and the root each write `k`, both waiting to be
+     * committed, for the departure below: the frame's within a second of
+     * its last commit, the root's within a second of its first. */
+    bool frame_wrote=yonder_scripts_timer_fire(child->scripts,now_ms,&out);
+    now_ms=yonder_scripts_timer_next(g.page.scripts);
+    bool root_wrote=yonder_scripts_timer_fire(g.page.scripts,now_ms,&out);
+    now_ms=yonder_scripts_timer_next(g.page.scripts);
+    root_wrote=root_wrote && yonder_scripts_timer_fire(g.page.scripts,now_ms,&out);
+    check(frame_wrote && root_wrote && yonder_scripts_storage_due(child->scripts)!=UINT64_MAX &&
+          yonder_scripts_storage_due(g.page.scripts)!=UINT64_MAX && store_holds("k",NULL),
+        "page tree: the frame and the root each owe a write of the same key");
 
     /* A move of the root takes its frames; the slot it left holds none. */
     Page held;
@@ -155,13 +206,17 @@ static void page_tree_shown(void) {
           page_of_doc(child->way.doc)==child,
         "page tree: and they come back with it");
 
-    /* Departing: the frames' scripts are retired, then the root's. */
+    /* Departing: the frames' scripts are retired, then the root's. Each
+     * retirement commits what its storage owes, so the root's write of
+     * `k` is the one the file is left holding. */
     page_departs();
     check(!yonder_scripts_alive(child->scripts) && !yonder_scripts_alive(nested->scripts) &&
           !yonder_scripts_alive(second->scripts) && !yonder_scripts_alive(g.page.scripts) &&
           yonder_scripts_timer_next(child->scripts)==UINT64_MAX,
         "page tree: the page departing retires its frames' scripts with its own");
-    loop_drop();
+    check(store_holds("k","root"),
+        "page tree: the frames' scripts are retired before the root's");
+    page_tree_storage_end();
     check(live==before,"page tree: the frames are freed with their root, nothing left");
 }
 
