@@ -38,13 +38,7 @@ void d_navigation_authority_free(os64_dom_cluster_t *cluster)
 
 static os64_dom_t *origin_settings(os64_dom_t *target, os64_js_settings_role_t role)
 {
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_settings_realm(target->runtime, OS64_JS_ABI_ID, role, &out);
-    for (size_t i = 0; realm && i < target->cluster->count; ++i) {
-        os64_dom_t *binding = target->cluster->members[i];
-        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;
-    }
-    return NULL;
+    return d_settings_binding(target, role);
 }
 
 static bool navigation_current(const DNavigationRequest *request)

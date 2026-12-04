@@ -21,7 +21,9 @@ every-turn checks, their lists and the image check's quiet key (`turn`,
 against the --canvas probe, test_dom_turn_checks.inc); and the Fullscreen
 API's rules (`fullscreen`, against the --fullscreen probe,
 test_dom_fullscreen.inc); and Media Source Extensions' rules (`mse`, against
-the --mse probe, test_dom_mse.inc, MSE_DOM.md).
+the --mse probe, test_dom_mse.inc, MSE_DOM.md); and posting between windows
+(`messages`, against the --frame-message probe, test_dom_frame_message.inc,
+IFRAME.md § postMessage).
 """
 import argparse
 import os
@@ -40,6 +42,7 @@ parser.add_argument('--realms',action='store_true',help='run F2 cluster ownershi
 parser.add_argument('--turn',action='store_true',help="run the every-turn checks' list and quiet-key mutants")
 parser.add_argument('--fullscreen',action='store_true',help="run the Fullscreen API's mutants")
 parser.add_argument('--mse',action='store_true',help="run Media Source Extensions' mutants")
+parser.add_argument('--messages',action='store_true',help="run the mutants of posting between windows")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -51,7 +54,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -429,6 +432,21 @@ mutants = [
     ('mse-change-type-no-reopen', 'mse', 'mse', '            reopen(dom, s);\n            os64_dom_fed_result_t r', '            os64_dom_fed_result_t r'),
     ('mse-change-type-result-lost', 'mse', 'mse', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);\n            take_result(b, &r);', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);'),
     ('mse-change-type-no-retype', 'mse', 'mse', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);\n', ''),
+    ('message-origin-unjudged', 'messages', 'message', '    return way_origin_same(&origin, message->target);', '    return true;'),
+    ('message-opaque-by-text', 'messages', 'message', '    return way_origin_same(&origin, message->target);', '    return (origin.opaque && message->target->opaque) || way_origin_same(&origin, message->target);'),
+    ('message-opaque-slash-any', 'messages', 'message', 'message->target_kind = origin.opaque && origin.id == 0 ? T_POSTER : T_ORIGIN;', 'message->target_kind = origin.opaque ? T_POSTER : T_ORIGIN;'),
+    ('message-poster-current', 'messages', 'message', 'd_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;', 'd_settings_binding(target, OS64_JS_SETTINGS_CURRENT) : target;'),
+    ('message-poster-target', 'messages', 'message', ': target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;', ': target;'),
+    ('message-source-target', 'messages', 'message', '                                                           : d_window_identity(poster, ctx);', '                                                           : d_window_identity(poster, ctx);\n        if (poster->browsing_context != NULL && target->browsing_context != NULL) { JS_FreeValue(ctx, message->source); message->source = d_window_proxy(ctx, target->browsing_context); }'),
+    ('message-inactive-target-written', 'messages', 'message', '    if (!d_delivery_active(target)) return JS_UNDEFINED;\n    os64_dom_t *current', '    os64_dom_t *current'),
+    ('message-target-retired-queued', 'messages', 'message', '    return d_delivery_active(target) ? 1 : 0;', '    return target != NULL ? 1 : 0;'),
+    ('message-poster-retired-posts', 'messages', 'message', '    if (poster == NULL || !d_delivery_active(poster)) {', '    if (poster == NULL) {'),
+    ('message-contextless-poster-posts', 'messages', 'message', '    if (poster->binding_origin != NULL && poster->browsing_context == NULL) {', '    if (false) {'),
+    ('message-retired-method-borrows-caller', 'messages', 'message', '    if (current == NULL && target->binding_origin != NULL) {\n        d_error(ctx, "InvalidStateError", "The postMessage method\'s document is inactive");\n        return JS_EXCEPTION;\n    }', '    if (current == NULL) current = d_binding(ctx);'),
+    ('message-writer-retired-writes', 'messages', 'message', '    if (!d_delivery_active(current)) {', '    if (current == NULL) {'),
+    ('message-slash-by-current', 'messages', 'message', '        message_origin(poster, &origin);\n        message->target_kind', '        (void)poster;\n        message_origin(dom, &origin);\n        message->target_kind'),
+    ('message-departed-target-fires', 'messages', 'message', '    if (outcome == NULL || !d_delivery_active(dom)) return false;\n    for (bool dropped = false; d_delivery_active(dom) && dom->messages != NULL; dropped = true) {', '    if (outcome == NULL) return false;\n    for (bool dropped = false; dom->messages != NULL; dropped = true) {'),
+    ('message-departure-keeps-queue', 'messages', 'message', '    while (dom->messages != NULL) {\n        DMessage *message = dom->messages;\n        dom->messages = message->next;\n        message_free(dom, message);\n    }\n    dom->messages_last = NULL;\n    for (DPort', '    for (DPort'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -440,7 +458,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -463,7 +481,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')

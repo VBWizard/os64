@@ -61,6 +61,11 @@ static void dom_window_authority_cases(void)
         realm_script(ce_realms[1],
             "globalThis.received='';onmessage=e=>{received=e.data}",
             "Window authority: receiver's own message listener");
+        /* A poster with origin settings posts only with a browsing context
+         * of its own, whose WindowProxy is the message's source. */
+        os64_js_outcome_t out;
+        check(d_browsing_context_create(f.cluster,NULL,f.bindings[0],"poster",&out)!=NULL,
+              "Window authority: the poster has a browsing context");
         realm_script(ce_realms[0],
             "globalThis.timerRan=0;Reflect.apply(B.setTimeout,C,[()=>timerRan++,0]);"
             "Reflect.apply(A.postMessage,B,['receiver-message','*']);",
@@ -69,7 +74,6 @@ static void dom_window_authority_cases(void)
               os64_dom_timer_next(f.bindings[1])==UINT64_MAX&&
               os64_dom_timer_next(f.bindings[2])!=UINT64_MAX,
               "Window authority: timer belongs to receiver, not source or function owner");
-        os64_js_outcome_t out;
         check(os64_dom_timer_fire(f.bindings[2],UINT64_MAX,&out)&&out.status==OS64_JS_OK,
               "Window authority: receiver timer delivers");
         check(os64_dom_message_next(f.bindings[0])==UINT64_MAX&&

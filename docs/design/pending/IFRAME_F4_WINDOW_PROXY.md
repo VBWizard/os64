@@ -61,10 +61,9 @@ navigation permission/current generation. A live caller may invoke a cached
 function after the function's creation realm departs.
 
 Close/focus/blur retain the existing no-close/no-focus behavior; there is no
-opener relationship. `postMessage` on proxy-bearing Windows explicitly throws
-NotSupportedError before conversion, including the ordinary member path. It
-cannot silently use the standalone self-post implementation; F.5 owns the
-cross-realm adapter.
+opener relationship. `postMessage` on proxy-bearing Windows, the ordinary
+member path and the cross-origin descriptor alike, takes F.5's cross-realm
+steps (`d_window_post_message`; IFRAME.md § postMessage, as built).
 
 ## Ownership and refusal
 
