@@ -13,7 +13,7 @@ static yonder_picture_job_t *picture_svg_job(const char *url)
     yonder_picture_job_t *job = os64_calloc(1,sizeof(*job));
     check(job != NULL,"SVG image job allocated");
     job->kind=YONDER_JOB_PICTURE; job->svg_enabled=true;
-    job->generation=g.page_serial; job->index=0;
+    job->generation=g.page.identity; job->index=0;
     os64_strcopy(job->url,sizeof(job->url),url);
     return job;
 }

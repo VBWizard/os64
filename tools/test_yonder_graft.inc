@@ -40,7 +40,7 @@ static void graft_browser_cases(void)
     check(picture>=0,"graft browser: picture catalog entry");
     if(picture>=0) {
         g.page.pics[picture].state=PIC_WAITING;g.page.waiting=g.page.in_flight=1;
-        yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=picture,.generation=g.page_serial};
+        yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=picture,.generation=g.page.identity};
         yonder_picture_t product={.status=OS64_IMAGE_OK,.width=73,.height=29,
             .image={.width=73,.height=29,.pixels=os64_calloc(73*29,4)}};
         uint64_t revision=s_layout_resources.pictures;layouts=geometry_layout_total;
@@ -143,7 +143,7 @@ static void graft_base_cases(void)
             if(k<0)continue;
             int width=i?91:37;
             g.page.pics[k].state=PIC_WAITING;g.page.waiting=g.page.in_flight=1;
-            yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=k,.generation=g.page_serial};
+            yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=k,.generation=g.page.identity};
             yonder_picture_t product={.status=OS64_IMAGE_OK,.width=width,.height=29,
                 .image={.width=width,.height=29,.pixels=os64_calloc(width*29,4)}};
             picture_arrived(&job,&product);

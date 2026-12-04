@@ -53,7 +53,7 @@ static yonder_picture_job_t *data_job(const char *url, bool svg)
     yonder_picture_job_t *job=os64_calloc(1,sizeof(*job));
     check(job!=NULL,"data: job allocated");
     job->kind=YONDER_JOB_PICTURE; job->svg_enabled=svg;
-    job->generation=g.page_serial; job->index=0;
+    job->generation=g.page.identity; job->index=0;
     job->data_url=os64_malloc(strlen(url)+1);
     check(job->data_url!=NULL,"data: job address allocated");
     memcpy(job->data_url,url,strlen(url)+1);
@@ -385,7 +385,7 @@ static void data_page_cases(void)
     data_pool_open();
     check(picture_for(&g.page,DATA_RASTER)==0,"data: one entry, to be left");
     pictures_feed(&g.page);
-    g.page_serial++;                /* another page is on screen when it lands */
+    g.page.identity=++g.pages_made; /* another page is on screen when it lands */
     check(data_run_held() && g.page.pics[0].state==PIC_WAITING && g.page.pics[0].image.pixels==NULL,
           "data: a picture for a page gone is let go, not shown");
     data_pool_close(); probe_drop();

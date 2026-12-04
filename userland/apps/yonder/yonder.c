@@ -907,6 +907,20 @@ typedef enum {
 // text/plain page has no tree of its own, so it is given one.
 typedef struct Page {
     way_page_t way;
+    // THE PAGE TREE (IFRAME.md § The Page tree): a frame's content is a
+    // Page held by the Page whose document has the frame's element.
+    // `parent` is that Page, NULL at a root; `frame` is the element, a node
+    // of the parent's document, borrowed and not held (a child is freed
+    // before its parent's document on every path); `first_child` and
+    // `next_sibling` are its frames, in the order they were made. A root
+    // is held by value: in a role's slot of `g`, or in a local of the code
+    // moving it between slots while that code holds it. A child is on the
+    // heap, its parent's. A move of
+    // a Page moves its frames with it (page_move, page_children_move); any
+    // other struct copy borrows them, and only page_clear frees them.
+    struct Page *parent;
+    const os64_html_node_t *frame;
+    struct Page *first_child, *next_sibling;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -971,6 +985,12 @@ typedef struct Page {
     // in a winner is resolved against (flow_layer_t.sheet).
     int32_t cascade_entry[SHEETS_MAX];
     uint64_t serial;
+    // What names the page to its pictures' and web fonts' jobs, for its
+    // whole life (page_of_identity): its first serial, a root's being its
+    // navigation's, which its scripts' host carries too. `serial` cannot
+    // be it: it names the sheet table, and moves at every rebuild, while a
+    // picture asked for before the rebuild is still the page's.
+    uint64_t identity;
     // The pictures, one per address, and for each of libpage's pictures
     // (os64_page_image) and backgrounds (os64_page_background) which of
     // these it is, -1 for one that will not be fetched.
@@ -1359,9 +1379,12 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll);
 // Whether an element other than the root is full screen: what is shown,
 // hit and scrolled is that element alone.
 static bool fs_layer(void);
+static void page_children_free(Page *p);
 
 static void page_clear(Page *p)
 {
+    // Its frames first, each with its own, while its document still is.
+    page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
     fs_page_going(p);
@@ -3219,8 +3242,9 @@ static struct {
     // mailbox. Its mailbox is held here while it is current; a bell from
     // any other is not read. `kind`, `crumb` and `fragment` are what
     // arriving needs; `sent` is the window's own copy of a form being sent,
-    // kept for the page that comes back (Reload sends it again).
-    struct {
+    // kept for the page that comes back (Reload sends it again). The type
+    // is Stream (named below `g`), and this the window's one.
+    struct Stream {
         bool active;
         yonder_mail_t *mail;
         NavKind kind;
@@ -3290,7 +3314,8 @@ static struct {
         size_t local_len, local_at;
     } stream;
     uint64_t generation;
-    // Which page is on screen, so a picture finished for another is let go.
+    // Which page is on screen, counted as each arrives, so what was kept for
+    // the one before (its title, its pointer menu) is known to be stale.
     uint64_t page_serial;
     uint64_t pages_made;            // the last Page.serial handed out
     uint64_t documents_made;        // the last Page.document handed out
@@ -3435,6 +3460,143 @@ static struct {
     uint8_t key_seq;
     uint8_t cancelled_arrow_bursts;
 } g;   // zeroed: the session's histories are large, and .data would carry them in the file
+
+// A page arriving: its parse, its scripts until it has arrived, its record.
+typedef struct Stream Stream;
+
+// ── The page tree (IFRAME.md § The Page tree) ──────────────────────────
+//
+// Every Page the window holds, visited once each: the roots in their roles
+// — the page on screen, the one stream_finish holds for its
+// DOMContentLoaded (its own local, so a root of its own), the one waiting
+// for its sheets, the one arriving — and under each its frames, depth
+// first by the links. A root is skipped should it be another's slot. The
+// walk allocates nothing, and with no frames costs a test or two a role.
+typedef struct {
+    Page *roots[4];
+    int32_t nroots, next;
+    Page *at;
+} PageWalk;
+
+static Page *page_walk_next(PageWalk *w)
+{
+    Page *p = w->at;
+    if (p != NULL && p->first_child != NULL)
+        return w->at = p->first_child;
+    // Up to the nearest next sibling, never past the root.
+    for (; p != NULL && p->parent != NULL; p = p->parent)
+        if (p->next_sibling != NULL)
+            return w->at = p->next_sibling;
+    return w->at = w->next < w->nroots ? w->roots[w->next++] : NULL;
+}
+
+static Page *page_walk_first(PageWalk *w)
+{
+    w->nroots = w->next = 0;
+    w->at = NULL;
+    w->roots[w->nroots++] = &g.page;
+    Page *held = g.finishing.page;
+    if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page)
+        w->roots[w->nroots++] = held;
+    if (g.coming.active)
+        w->roots[w->nroots++] = &g.coming.page;
+    if (g.stream.active)
+        w->roots[w->nroots++] = &g.stream.page;
+    return page_walk_next(w);
+}
+
+// The Page whose sheet table `serial` names (Page.serial; the stream's own
+// while its page arrives), NULL for none: a sheet's job's owner.
+static Page *page_of_serial(uint64_t serial)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if ((p == &g.stream.page ? g.stream.serial : p->serial) == serial)
+            return p;
+    return NULL;
+}
+
+// The Page `identity` names (Page.identity), NULL for none: a picture's or
+// a web font's job's owner.
+static Page *page_of_identity(uint64_t identity)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (p->identity == identity)
+            return p;
+    return NULL;
+}
+
+// `to` takes `from`'s frames, which name it as their parent from now on;
+// `from` holds none.
+static void page_children_move(Page *to, Page *from)
+{
+    to->first_child = from->first_child;
+    from->first_child = NULL;
+    for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
+        c->parent = to;
+}
+
+// A Page moved whole into another slot, its frames with it; `from` is left
+// empty.
+static void page_move(Page *to, Page *from)
+{
+    *to = *from;
+    page_children_move(to, from);
+    os64_memset(from, 0, sizeof(*from));
+}
+
+// A new frame of `parent`'s, last among its frames, filling `frame`: an
+// empty Page with numbers of its own, its document and its scripts' host
+// (made with its serial) the caller's to give it. NULL with no memory.
+// `unused`: its caller in the browser is frames' birth, IFRAME_TRACKER.csv's
+// F.7; the host's page tree case calls it.
+__attribute__((unused)) static Page *page_child_new(Page *parent, const os64_html_node_t *frame)
+{
+    Page *child = os64_calloc(1, sizeof(*child));
+    if (child == NULL)
+        return NULL;
+    child->serial = child->identity = ++g.pages_made;
+    child->parent = parent;
+    child->frame = frame;
+    Page **last = &parent->first_child;
+    while (*last != NULL)
+        last = &(*last)->next_sibling;
+    *last = child;
+    return child;
+}
+
+static void sheets_leave(Page *p);
+static void pictures_leave(Page *p);
+
+// A frame taken out of its parent's list and freed, its own frames first
+// (page_clear's): what it has out is cancelled, then it goes.
+static void page_child_free(Page *child)
+{
+    Page **at = &child->parent->first_child;
+    while (*at != child)
+        at = &(*at)->next_sibling;
+    *at = child->next_sibling;
+    sheets_leave(child);
+    pictures_leave(child);
+    page_clear(child);
+    os64_free(child);
+}
+
+static void page_children_free(Page *p)
+{
+    while (p->first_child != NULL)
+        page_child_free(p->first_child);
+}
+
+// The page's frames unloaded, each one's own first (page_departs).
+static void page_children_depart(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        page_children_depart(c);
+        yonder_scripts_depart(c->scripts);
+    }
+}
 
 // What marked the whole view for a paint (mark_whole), counted by the
 // paint (s_cost.whole_by). A paint of the whole view that none of yonder's
@@ -6703,8 +6865,9 @@ static void refresh_if_declared(void)
 // THE PAGE ON SCREEN DEPARTS: a navigation away from it has become a page,
 // whose parse begins now (stream_parser), or the window is closing. This is
 // where a browser unloads the document, and so does yonder: its scripts'
-// runtime is retired (yonder_scripts_depart), so no task of its runs again,
-// and what it changed in its storage is committed now, so the next page's
+// runtime is retired (yonder_scripts_depart), its frames' first, so no
+// task of theirs runs again, and what they changed in storage is
+// committed now, so the next page's
 // scripts read it: localStorage in the file, sessionStorage in the
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
@@ -6716,6 +6879,7 @@ static void page_departs(void)
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
     census_depart(&g.page);
+    page_children_depart(&g.page);
     yonder_scripts_depart(g.page.scripts);
 }
 
@@ -6835,8 +6999,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     page_clear(&g.page);
     // After the departure write (page_clear), which names the page's fonts.
     webfonts_leave();
-    g.page = *fresh;
-    os64_memset(fresh, 0, sizeof(*fresh));
+    page_move(&g.page, fresh);
     // The entries its scripts made before it was shown join the session:
     // those behind it each a new way, as a pushState is, and those ahead
     // of it (a Back before it was shown made them) where Forward goes. A
@@ -6962,7 +7125,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
     // A streamed page has its serial from the start of its navigation: its
     // scripts' fetches already carry it.
     if (fresh->serial == 0)
-        fresh->serial = ++g.pages_made;
+        fresh->serial = fresh->identity = ++g.pages_made;
     // DOMContentLoaded's listeners may have changed the tree since the
     // model was built; the sheet table is read from the model.
     if (!page_model_refresh(fresh)) {
@@ -6982,8 +7145,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         return;
     }
     g.coming.active = true;
-    g.coming.page = *fresh;
-    os64_memset(fresh, 0, sizeof(*fresh));
+    page_move(&g.coming.page, fresh);
     g.coming.kind = kind;
     if (crumb != NULL)
         g.coming.crumb = *crumb;
@@ -7091,7 +7253,7 @@ static void open_local(const char *path, NavKind kind, const way_position_t *cru
         g.stream.crumb = *crumb;
     g.stream.scripting = g.scripts_on;
     stream_modern_capture();
-    g.stream.serial = ++g.pages_made;
+    g.stream.page.identity = g.stream.serial = ++g.pages_made;
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     g.stream.has_head = true;
@@ -7208,6 +7370,9 @@ static void stream_drop(void)
     if (g.asker == ASK_WORKER)
         bar_forget();
     os64_html_document_t *doc = g.stream.parser != NULL ? os64_html_parser_abandon(g.stream.parser) : NULL;
+    // Its frames go first, as page_clear's do: the stream's page is never
+    // given to page_clear.
+    page_children_free(&g.stream.page);
     // The sheets it sent for are not wanted; their holds are on the
     // document, which goes last.
     sheets_leave(&g.stream.page);
@@ -7480,7 +7645,7 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     }
     g.nav.id = id;
     g.stream.active = true;
-    g.stream.serial = ++g.pages_made;
+    g.stream.page.identity = g.stream.serial = ++g.pages_made;
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     // What its entries keep for a later Reload or Back to replay: the
@@ -7682,7 +7847,7 @@ static void hooks_ask(way_hooks_t *hooks, const char *page_url, way_dest_t dest)
 
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked);
-static void picture_fact(const Picture *pic, const char *what);
+static void picture_fact(const Page *p, const Picture *pic, const char *what);
 
 // Hands picture `index` to the pool: its job, asked to cover `cover_w` x
 // `cover_h` device pixels (0 x 0: whole), a resample of one already had when
@@ -7700,7 +7865,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     }
     job->kind = YONDER_JOB_PICTURE;
     job->index = index;
-    job->generation = g.page_serial;
+    job->generation = p->identity;
     job->agent = g.way.agent;
     job->svg_enabled = p->modern;
     job->dark = s_dark;
@@ -7791,7 +7956,7 @@ static void pictures_feed(Page *p)
         pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);
         if (pic->resample_id == 0) {
             pic->refused_w=pic->want_w;pic->refused_h=pic->want_h;
-            picture_fact(pic, "could not be asked for again at the size it is drawn");
+            picture_fact(p, pic, "could not be asked for again at the size it is drawn");
             continue;
         }
         pic->resampling = true;
@@ -8352,7 +8517,8 @@ static void coming_show(void)
 {
     if (!g.coming.active)
         return;
-    Page page = g.coming.page;
+    Page page;
+    page_move(&page, &g.coming.page);
     NavKind kind = g.coming.kind;
     way_position_t crumb = g.coming.crumb;
     char fragment[sizeof(g.coming.fragment)];
@@ -8377,17 +8543,16 @@ static void coming_drop(void)
 
 // A sheet's job finished. It belongs to the page waiting for its sheets —
 // which is shown once the last is in — to the page on screen, which is
-// laid out again with it, or to the stream's page, whose stopped script
-// the next turn looks at again; any other page's is let go.
+// laid out again with it, to the stream's page, whose stopped script the
+// next turn looks at again, or to a frame of one of them, whose sheet is
+// kept; a page that is gone has it let go.
 static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
     if (job->preload) {
         preload_arrived(job, got);
         return;
     }
-    Page *p = g.coming.active && g.coming.page.serial == job->page ? &g.coming.page
-            : g.page.serial == job->page ? &g.page
-            : g.stream.active && g.stream.serial == job->page ? &g.stream.page : NULL;
+    Page *p = page_of_serial(job->page);
     if (p == NULL || job->index < 0 || job->index >= p->nsheets)
         return;
     diag_cookies_short(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks.cookies_short);
@@ -8994,6 +9159,7 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 // answered, its data: address would not decode as one, or the picture
 // would not) is FAILED picture-fetch, a kind of its own because a replay,
 // which fetches no picture, cannot reproduce it (MISSING image is one too).
+// The window's badge follows the page on screen's record alone.
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
@@ -9015,17 +9181,18 @@ static void picture_failed(Page *p, const char *url, const yonder_picture_t *pro
         os64_snprintf(line, sizeof(line), "%s: %s", url, why);
         yonder_diag_failed(p->diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
-    badge_follow();
+    if (p == &g.page)
+        badge_follow();
 }
 
 static void pictures_judge(Page *p);
 
-// A note on the page's record about picture `pic`, keyed by its address.
-static void picture_fact(const Picture *pic, const char *what)
+// A note on page `p`'s record about its picture `pic`, keyed by its address.
+static void picture_fact(const Page *p, const Picture *pic, const char *what)
 {
     char key[OS64_FETCH_URL_MAX + 16], name[128];
     os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, name, sizeof(name)));
-    yonder_diag_fact(g.page.diag, key, what);
+    yonder_diag_fact(p->diag, key, what);
 }
 
 // A shown picture's pixels asked for again at the size it is drawn
@@ -9048,7 +9215,7 @@ static void picture_resampled(yonder_picture_job_t *job, yonder_picture_t *produ
         ? (size_t)pic->image.width*pic->image.height*4 : 0;
     if(!product || product->status!=OS64_IMAGE_OK || product->kind!=YONDER_PICTURE_RASTER ||
        (!shown && pic->state!=PIC_NOT_KEPT)) {
-        picture_fact(pic,"could not be had again at the size it is drawn");
+        picture_fact(&g.page,pic,"could not be had again at the size it is drawn");
         goto refused;
     }
     if(shown && product->image.width==pic->image.width && product->image.height==pic->image.height)
@@ -9071,7 +9238,7 @@ static void picture_resampled(yonder_picture_job_t *job, yonder_picture_t *produ
     added+=incoming_encoded;
     if(added>PICTURES_KEPT_MAX-(g.page.kept_bytes-retired)) {
         g.page.picture_budget_refusals++;
-        if(shown)picture_fact(pic,"past the memory kept at the size it is drawn; kept at the size it was");
+        if(shown)picture_fact(&g.page,pic,"past the memory kept at the size it is drawn; kept at the size it was");
         goto refused;
     }
     yonder_picture_backing_t *full=NULL;
@@ -9098,7 +9265,7 @@ static void picture_resampled(yonder_picture_job_t *job, yonder_picture_t *produ
     if(g.page.kept_bytes>g.page.picture_kept_peak)g.page.picture_kept_peak=g.page.kept_bytes;
     if(!shown) {
         pic->state=PIC_SHOWN;g.page.not_kept--;
-        picture_fact(pic,"kept at the size it is drawn: whole, it was past the memory kept");
+        picture_fact(&g.page,pic,"kept at the size it is drawn: whole, it was past the memory kept");
     }
     mark_whole(WHOLE_PICTURE,false);
     pictures_judge(&g.page);return;
@@ -9107,46 +9274,55 @@ refused:
     pictures_judge(&g.page);
 }
 
+// A picture's job finished, for the page it names (Page.identity) wherever
+// that page is in the page trees: what it counts and keeps is that page's,
+// and what it does to the window — the view marked, the layout's pictures
+// revised, a layout or a judging owed, the badge — only the page on
+// screen's. A page that is gone has it let go.
 static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product)
 {
-    if (job->generation != g.page_serial || job->index < 0 || job->index >= g.page.npics)
-        return;                     // a page no longer on screen
-    Picture *pic = &g.page.pics[job->index];
+    Page *p = page_of_identity(job->generation);
+    if (p == NULL || job->index < 0 || job->index >= p->npics)
+        return;                     // a page that is gone
+    Picture *pic = &p->pics[job->index];
     if (job->resample ? !pic->resampling : pic->state != PIC_WAITING)
         return;
-    g.page.picture_jobs++;
-    g.page.picture_resamples += job->resample;
+    p->picture_jobs++;
+    p->picture_resamples += job->resample;
     if (product != NULL) {
-        g.page.picture_decodes += product->decoded;
-        g.page.picture_reductions += product->reduced;
-        g.page.picture_decode_us += product->decode_us;
-        if (product->decode_us > g.page.picture_decode_max_us)
-            g.page.picture_decode_max_us = product->decode_us;
-        g.page.picture_decode_untimed += (product->decoded || product->reduced) && !product->decode_timed;
-        g.page.picture_decode_nomem += product->decoded && product->status == OS64_IMAGE_NO_MEMORY;
-        g.page.picture_decode_limit += product->decoded && product->status == OS64_IMAGE_LIMIT;
+        p->picture_decodes += product->decoded;
+        p->picture_reductions += product->reduced;
+        p->picture_decode_us += product->decode_us;
+        if (product->decode_us > p->picture_decode_max_us)
+            p->picture_decode_max_us = product->decode_us;
+        p->picture_decode_untimed += (product->decoded || product->reduced) && !product->decode_timed;
+        p->picture_decode_nomem += product->decoded && product->status == OS64_IMAGE_NO_MEMORY;
+        p->picture_decode_limit += product->decoded && product->status == OS64_IMAGE_LIMIT;
         if (product->fetched) {
-            g.page.picture_network += product->served == WAY_SERVED_NETWORK;
+            p->picture_network += product->served == WAY_SERVED_NETWORK;
             if (product->served == WAY_SERVED_NETWORK)
-                g.page.picture_network_bytes += product->body_bytes;
-            g.page.picture_fresh += product->served == WAY_SERVED_KEPT;
-            g.page.picture_validated += product->served == WAY_SERVED_CONFIRMED;
-            g.page.picture_stale += product->served == WAY_SERVED_STALE;
+                p->picture_network_bytes += product->body_bytes;
+            p->picture_fresh += product->served == WAY_SERVED_KEPT;
+            p->picture_validated += product->served == WAY_SERVED_CONFIRMED;
+            p->picture_stale += product->served == WAY_SERVED_STALE;
         }
     }
-    diag_cookies_short(g.page.diag, &job->hooks.cookies_short);
+    diag_cookies_short(p->diag, &job->hooks.cookies_short);
     if (job->resample) {
-        picture_resampled(job, product);
+        // Asked for by pictures_judge, which judges the page on screen alone.
+        if (p == &g.page)
+            picture_resampled(job, product);
         return;
     }
-    g.page.waiting--;
-    g.page.in_flight--;
+    p->waiting--;
+    p->in_flight--;
     if (product == NULL || product->status != OS64_IMAGE_OK) {
         pic->state = PIC_FAILED;
-        picture_failed(&g.page, pic->url, product, NULL);
+        picture_failed(p, pic->url, product, NULL);
         return;
     }
-    layout_revision(&s_layout_resources.pictures);
+    if (p == &g.page)
+        layout_revision(&s_layout_resources.pictures);
     pic->origin_clean = product->origin_clean;
     pic->kind = product->kind;
     pic->width = product->width;
@@ -9158,30 +9334,30 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
     size_t backing=pic->kind==YONDER_PICTURE_SEQUENCE?0:encoded;
     // Admit display pixels even if their reconstruction does not fit. Whole
     // rasters keep bytes for the first layout decision when there is room.
-    if(bytes<=PICTURES_KEPT_MAX-g.page.kept_bytes &&
-       backing>PICTURES_KEPT_MAX-g.page.kept_bytes-bytes)backing=0;
-    if (bytes > PICTURES_KEPT_MAX - g.page.kept_bytes ||
-        backing > PICTURES_KEPT_MAX - g.page.kept_bytes - bytes) {
-        g.page.picture_budget_refusals++;
+    if(bytes<=PICTURES_KEPT_MAX-p->kept_bytes &&
+       backing>PICTURES_KEPT_MAX-p->kept_bytes-bytes)backing=0;
+    if (bytes > PICTURES_KEPT_MAX - p->kept_bytes ||
+        backing > PICTURES_KEPT_MAX - p->kept_bytes - bytes) {
+        p->picture_budget_refusals++;
         // Metadata remains successful. Raster backing can supply a smaller
         // display; refused sequences leave room for other displayable images.
         pic->state = PIC_NOT_KEPT;
-        if(pic->kind==YONDER_PICTURE_RASTER && encoded && encoded<=PICTURES_KEPT_MAX-g.page.kept_bytes) {
+        if(pic->kind==YONDER_PICTURE_RASTER && encoded && encoded<=PICTURES_KEPT_MAX-p->kept_bytes) {
             pic->encoded=product->encoded;product->encoded=NULL;
-            pic->cost=encoded;g.page.kept_bytes+=encoded;
-            if(g.page.kept_bytes>g.page.picture_kept_peak)g.page.picture_kept_peak=g.page.kept_bytes;
+            pic->cost=encoded;p->kept_bytes+=encoded;
+            if(p->kept_bytes>p->picture_kept_peak)p->picture_kept_peak=p->kept_bytes;
         }
-        g.page.not_kept++;
-        picture_fact(pic, "past the memory kept for the page's pictures");
-        if (picture_moves_page(&g.page, job->index))g.pictures_moved = true;
-        if (pic->kind == YONDER_PICTURE_RASTER)g.pictures_judge_owed = true;
+        p->not_kept++;
+        picture_fact(p, pic, "past the memory kept for the page's pictures");
+        if (p == &g.page && picture_moves_page(p, job->index))g.pictures_moved = true;
+        if (p == &g.page && pic->kind == YONDER_PICTURE_RASTER)g.pictures_judge_owed = true;
         return;
     }
     if(full && job->recoverable) {
         pic->full=yonder_picture_backing_new();
         if(!pic->full) {
             pic->state=PIC_FAILED;
-            picture_failed(&g.page,pic->url,NULL,"no memory for image pixel owner");
+            picture_failed(p,pic->url,NULL,"no memory for image pixel owner");
             return;
         }
         pic->full->image=product->image;
@@ -9198,15 +9374,17 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
     product->sequence = NULL;
     pic->state = PIC_SHOWN;
     pic->cost = bytes;
-    g.page.kept_bytes += bytes;
-    if (g.page.kept_bytes > g.page.picture_kept_peak)
-        g.page.picture_kept_peak = g.page.kept_bytes;
+    p->kept_bytes += bytes;
+    if (p->kept_bytes > p->picture_kept_peak)
+        p->picture_kept_peak = p->kept_bytes;
     if (pic->moving != NULL) {
         pic->playing = true;
         pic->due = yonder_now_ms() + frame_delay(pic);
         pictures_schedule();
     }
-    if (picture_moves_page(&g.page, job->index))
+    if (p != &g.page)
+        return;
+    if (picture_moves_page(p, job->index))
         g.pictures_moved = true;
     if (pic->kind == YONDER_PICTURE_RASTER)
         g.pictures_judge_owed = true;
@@ -10119,7 +10297,7 @@ static void webfonts_feed(bool laid)
             why = "no memory to ask for it";
         } else {
             *job = (yonder_webfont_job_t){.kind = YONDER_JOB_FONT, .index = s_web.next,
-                                          .generation = g.page_serial, .agent = g.way.agent};
+                                          .generation = g.page.identity, .agent = g.way.agent};
             os64_strcopy(job->url, sizeof(job->url), w->url);
             // A blob: address's entry, taken at the face's first use: later
             // than the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
@@ -10169,11 +10347,12 @@ static void webfonts_unhold(void)
 
 // A file came back: opened in the page's text context, held for room
 // (WF_HELD), or named as failed — and the next layout draws the face from
-// its next source.
+// its next source. The files are the page on screen's (s_web), so one
+// naming any other page, a frame's included, is let go.
 static void webfont_arrived(const yonder_webfont_job_t *job, yonder_webfont_t *product)
 {
-    if (job->generation != g.page_serial || job->index < 0 || job->index >= s_web.nfiles)
-        return;                     // a page no longer on screen
+    if (page_of_identity(job->generation) != &g.page || job->index < 0 || job->index >= s_web.nfiles)
+        return;                     // not the page on screen's
     diag_cookies_short(g.page.diag, &job->hooks.cookies_short);
     WebFontFile *w = &s_web.files[job->index];
     if (w->state != WF_WAITING)
@@ -12039,14 +12218,15 @@ static void pictures_schedule(void)
         deadline_offer(&d, g.coming.due, PAST_ARRIVAL);
     if (g.stream.active && g.stream.sheets_due != 0)
         deadline_offer(&d, g.stream.sheets_due, PAST_STREAM);
-    // A page's timers, covered or not: a page that counts down keeps
-    // counting while another window is in front (DOM_D7.md § The clock).
-    const yonder_scripts_t *hosts[] = {g.page.scripts, g.stream.scripts,
-                                       g.coming.active ? g.coming.page.scripts : NULL};
-    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++) {
-        deadline_offer(&d, yonder_scripts_timer_next(hosts[i]), PAST_TIMERS);
+    // Every page's timers, frames' included, covered or not: a page that
+    // counts down keeps counting while another window is in front
+    // (DOM_D7.md § The clock).
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        const yonder_scripts_t *host = page_scripts(p);
+        deadline_offer(&d, yonder_scripts_timer_next(host), PAST_TIMERS);
         // Its storage's next commit, which the loop meets (storage_turn).
-        deadline_offer(&d, yonder_scripts_storage_due(hosts[i]), PAST_TIMERS);
+        deadline_offer(&d, yonder_scripts_storage_due(host), PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
     deadline_offer(&d, yonder_cookies_due(s_cookies), PAST_TIMERS);
@@ -17111,25 +17291,22 @@ static bool fetchable(const char *url)
            (os64_strlen(url) > 7 && os64_memcmp(url, "file://", 7) == 0);
 }
 
-// The host a serial names, in whichever role its page is: arriving, held
+// The host a serial names, in whichever role its page is — arriving, held
 // by stream_finish for its DOMContentLoaded, waiting for its sheets, or on
-// screen. NULL: its page is gone. A script's request is its own page's
-// wherever that page is: what the window gives it of a page — its origin,
-// a `src` script's Referer, the record it is written in — comes from this
-// host, and a serial that finds none is refused, which the page sees as a
-// network error, never taken as the page on screen's.
+// screen — or a frame of any of them. NULL: its page is gone. A script's
+// request is its own page's wherever that page is: what the window gives
+// it of a page — its origin, a `src` script's Referer, the record it is
+// written in — comes from this host, and a serial that finds none is
+// refused, which the page sees as a network error, never taken as the page
+// on screen's.
 static yonder_scripts_t *scripts_for(uint64_t serial)
 {
-    if (g.stream.scripts != NULL && yonder_scripts_serial(g.stream.scripts) == serial)
-        return g.stream.scripts;
-    if (g.finishing.page != NULL && g.finishing.page->scripts != NULL &&
-        yonder_scripts_serial(g.finishing.page->scripts) == serial)
-        return g.finishing.page->scripts;
-    if (g.coming.active && g.coming.page.scripts != NULL &&
-        yonder_scripts_serial(g.coming.page.scripts) == serial)
-        return g.coming.page.scripts;
-    if (g.page.scripts != NULL && yonder_scripts_serial(g.page.scripts) == serial)
-        return g.page.scripts;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        yonder_scripts_t *host = page_scripts(p);
+        if (host != NULL && yonder_scripts_serial(host) == serial)
+            return host;
+    }
     return NULL;
 }
 
@@ -18357,14 +18534,15 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
 // The document a host's page is, for the asks its task made.
 static const os64_html_document_t *scripts_doc(const yonder_scripts_t *host)
 {
-    if (host == g.page.scripts)
-        return page_doc(&g.page);
-    if (g.coming.active && host == g.coming.page.scripts)
-        return page_doc(&g.coming.page);
-    if (g.finishing.page != NULL && host == g.finishing.page->scripts)
-        return page_doc(g.finishing.page);
-    if (host == g.stream.scripts && g.stream.parser != NULL)
-        return os64_html_parser_document(g.stream.parser);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p != &g.stream.page) {
+            if (host == p->scripts)
+                return page_doc(p);
+        } else if (host == g.stream.scripts && g.stream.parser != NULL) {
+            return os64_html_parser_document(g.stream.parser);
+        }
+    }
     return NULL;
 }
 
@@ -19445,19 +19623,21 @@ static uint64_t resizes_next(void)
 // and moves the session when it arrives (session_go, g.traversing).
 
 // The page whose document `doc` is: on screen, held by stream_finish,
-// waiting for its sheets, or arriving. NULL for none.
+// waiting for its sheets, or arriving, or a frame of any of them. NULL for
+// none.
 static Page *page_of_doc(const os64_html_document_t *doc)
 {
     if (doc == NULL)
         return NULL;
-    if (page_doc(&g.page) == doc)
-        return &g.page;
-    if (g.finishing.page != NULL && page_doc(g.finishing.page) == doc)
-        return g.finishing.page;
-    if (g.coming.active && page_doc(&g.coming.page) == doc)
-        return &g.coming.page;
-    if (g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc)
-        return stream_page();
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p != &g.stream.page) {
+            if (page_doc(p) == doc)
+                return p;
+        } else if (g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc) {
+            return stream_page();
+        }
+    }
     return NULL;
 }
 
@@ -19472,14 +19652,10 @@ static Page *page_of_host(const yonder_scripts_t *host)
 {
     if (host == NULL)
         return NULL;
-    if (host == g.page.scripts)
-        return &g.page;
-    if (g.finishing.page != NULL && host == g.finishing.scripts)
-        return g.finishing.page;
-    if (g.coming.active && host == g.coming.page.scripts)
-        return &g.coming.page;
-    if (g.stream.active && host == g.stream.scripts)
-        return stream_page();
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (host == page_scripts(p))
+            return p == &g.stream.page ? stream_page() : p;
     return NULL;
 }
 
@@ -20565,11 +20741,11 @@ static bool script_followup(bool scripts_ready, bool painted_frame)
 // not be kept is said on the status line, once.
 static void storage_turn(void)
 {
-    yonder_scripts_t *hosts[] = {g.page.scripts, g.stream.scripts, g.coming.active ? g.coming.page.scripts : NULL};
     uint64_t now = yonder_now_ms();
-    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
-        if (yonder_scripts_storage_due(hosts[i]) <= now)
-            yonder_scripts_storage_settle(hosts[i]);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (yonder_scripts_storage_due(page_scripts(p)) <= now)
+            yonder_scripts_storage_settle(page_scripts(p));
     const char *problem = yonder_storage_problem(s_storage);
     if (problem != NULL && !os64_streq(problem, s_storage_said)) {
         os64_strcopy(s_storage_said, sizeof(s_storage_said), problem);
@@ -20636,9 +20812,9 @@ static void storage_clear(char *line, size_t cap)
         return;
     }
     int64_t removed = yonder_storage_clear(s_storage);
-    yonder_scripts_t *hosts[] = {g.page.scripts, g.stream.scripts, g.coming.active ? g.coming.page.scripts : NULL};
-    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
-        yonder_scripts_storage_forget(hosts[i]);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        yonder_scripts_storage_forget(page_scripts(p));
     s_storage_said[0] = '\0';
     if (removed < 0)
         os64_strcopy(line, cap, "Cleared this window's page storage; some stored files could not be removed.");
@@ -21235,12 +21411,17 @@ static void reaped(os64_work_id_t id, void *job, void *product)
     // Work came back: an `--exit-when-loaded` run's quiet starts again.
     s_exit_quiet_from = yonder_now_ms();
     if (*(const uint32_t *)job == YONDER_JOB_PICTURE) {
-        int32_t waiting = g.page.waiting;
+        // Its page is fed its next pictures; the page on screen when its
+        // page is gone. The web fonts are the page on screen's alone.
+        Page *p = page_of_identity(((const yonder_picture_job_t *)job)->generation);
+        if (p == NULL)
+            p = &g.page;
+        int32_t waiting = p->waiting;
         picture_arrived(job, product);
         yonder_picture_release(job, product);
-        pictures_feed(&g.page);
-        if (waiting > 0 && g.page.waiting == 0 && s_web.waiting == 0)
-            diag_pictures_in(&g.page);
+        pictures_feed(p);
+        if (waiting > 0 && p->waiting == 0 && (p != &g.page || s_web.waiting == 0))
+            diag_pictures_in(p);
         return;
     }
     if (*(const uint32_t *)job == YONDER_JOB_FONT) {
@@ -21458,7 +21639,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         yonder_scripts_activate(g.stream.scripts);
     fresh.scripts = g.stream.scripts;
     fresh.state = g.stream.state;
-    fresh.serial = g.stream.serial;
+    fresh.serial = fresh.identity = g.stream.serial;
     // The record is the page's from here: stream_drop below must not end it.
     fresh.diag = g.stream.diag;
     g.stream.diag = NULL;
@@ -21525,7 +21706,8 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
-    // owes, a scroll it asked for.
+    // owes, a scroll it asked for. So do its frames.
+    page_children_move(&fresh, found);
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
