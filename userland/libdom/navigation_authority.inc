@@ -165,3 +165,17 @@ bool d_navigation_dispatch(DBrowsingContext *context,
     authority->busy = false;
     return true;
 }
+
+/* The door's names for the two calls above (dom/frames.h § NAVIGATION). */
+os64_js_status_t os64_dom_frames_navigation_policy(os64_dom_cluster_t *cluster,
+    const os64_dom_frame_nav_policy_t *policy, os64_js_outcome_t *outcome)
+{
+    return d_navigation_policy(cluster, policy, outcome);
+}
+
+bool os64_dom_context_navigation_dispatch(os64_dom_context_t *context,
+    void (*consume)(void *, const os64_dom_frame_nav_request_t *), void *opaque,
+    os64_js_outcome_t *outcome)
+{
+    return d_navigation_dispatch(context, consume, opaque, outcome);
+}

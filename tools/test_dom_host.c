@@ -16,6 +16,8 @@
 void *dom_host_private_alloc(os64_dom_t *, size_t);
 void d_free(os64_dom_t *, void *);
 
+void dom_frames_door_cases(void (*check)(int, const char *), bool (*settled)(void));
+
 /* Internal installation seam, exercised without exposing child bindings in Yonder. */
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
@@ -337,6 +339,10 @@ static char *native_serialized(const os64_html_node_t *node)
 #include "test_dom_window_identity.inc"
 #include "test_dom_window_names.inc"
 #include "test_dom_window_name.inc"
+/* The front door's case, its own translation unit (test_dom_frames_door.c):
+ * it gets this probe's check and asks whether every allocation came back. */
+static bool dom_settled(void) { return live == 0 && dom_live == 0 && !dom_allocations; }
+#include "test_dom_frames_refusals.inc"
 #include "test_dom_frame_message.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
@@ -754,6 +760,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--location-context")){dom_location_context_cases();printf("DOM Location context: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--navigation-authority")){dom_navigation_authority_cases();printf("DOM navigation authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--browsing-context")){dom_browsing_context_cases();printf("DOM browsing contexts: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frames-door")){dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();printf("DOM frames door: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&(!strcmp(argv[1],"--c3-lifetimes")||!strcmp(argv[1],"--c3-lifetimes-controls"))){lifetime_controls=!strcmp(argv[1],"--c3-lifetimes-controls");dom_lifetime_cases();printf("DOM C3 lifetimes: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-authority")){dom_window_authority_cases();printf("DOM Window authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--binding-authority")){dom_binding_authority_cases();printf("DOM binding authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -789,7 +796,7 @@ int main(int argc, char **argv)
     dom_observer_settings_cases();
     dom_custom_settings_cases();
     dom_promise_settings_cases();
-    dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();
+    dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();
     dom_import_settings_cases();
     dom_neutral_promise_cases();
     dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();

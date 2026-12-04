@@ -64,6 +64,18 @@ for source in userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c u
     fi
     objects+=("$object")
 done
+# THE FRONT DOOR'S CASE calls libdom's exported names and nothing else, so it
+# is compiled with the public include directories alone and may not include
+# a header by a quoted path (a private header is one quote away).
+if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frames_door.c; then
+    echo "test_dom_frames_door.c: a quoted #include (above); the door's case takes public headers alone" >&2
+    exit 1
+fi
+cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
+    -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
+    -Iuserland/libjs/include -Iuserland/libos64/include -Iabi/include -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -c tools/test_dom_frames_door.c -o "$work/frames-door.o"
+objects+=("$work/frames-door.o")
 # Source-local interception counts binding allocations without attributing
 # engine or tree allocations to the binding's own failure sweep. The private
 # allocator name is distinct because these DSOs share one host executable.

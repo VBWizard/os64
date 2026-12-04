@@ -179,10 +179,11 @@ static const char *page_address(const os64_dom_t *dom)
  * isSecureContext and originAgentCluster, every one asked here and none
  * installed as a constant, so the frame slice teaches this one function
  * what a frame's context answers instead of reshaping seven members.
- * `context` is the binding whose window is asked. Private proxy-bearing
- * contexts use their native tree for length/top/parent; ordinary bindings
- * keep the standalone answers. Frame elements and ancestor-based secure
- * context calculation remain part of the browser tree integration. */
+ * `context` is the binding whose window is asked. Proxy-bearing contexts
+ * use their native tree for length/top/parent and their frame element
+ * (dom/frames.h) for frameElement; ordinary bindings keep the standalone
+ * answers. Ancestor-based secure context calculation remains part of the
+ * browser tree integration. */
 /* A SECURE CONTEXT: a page whose address is potentially trustworthy
  * (libway's one judgement, way_url_trustworthy, which counts about:blank,
  * what a binding with no address is), or a page read from disk. Secure
@@ -214,6 +215,17 @@ static JSValue context_answer(os64_dom_t *context, JSContext *ctx, int question)
             DBrowsingContext *related = question == C_TOP ? d_browsing_context_top(browsing)
                 : browsing->parent ? browsing->parent : browsing;
             return d_window_proxy(ctx, related);
+        }
+        /* The element holding this window, wrapped in its own (the
+         * parent's) realm, when the link passes the read gate and this
+         * window's document, which a caller reaching this member is same
+         * origin with, is same origin with the holder's. */
+        if (question == C_FRAME_ELEMENT) {
+            const os64_dom_t *holder = browsing->frame_holder;
+            if (!attached || !d_frame_link_live(browsing) || !context->binding_origin ||
+                !holder->binding_origin || !way_origin_same(context->binding_origin, holder->binding_origin))
+                return JS_NULL;
+            return d_wrap(browsing->frame_holder, ctx, browsing->frame_element);
         }
     }
     switch (question) {

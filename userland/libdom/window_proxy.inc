@@ -41,6 +41,45 @@ JSValue d_window_identity(os64_dom_t *dom, JSContext *ctx)
     return JS_DupValue(ctx, d_window_this(dom));
 }
 
+/* Whether the raw global's own `globalThis` is still the data property the
+ * bootstrap installed, naming that global: 1 yes, 0 no, -1 an exception.
+ * Reads it without running a getter. */
+static int window_global_pristine(JSContext *ctx, os64_dom_t *dom, JSAtom key)
+{
+    JSPropertyDescriptor descriptor = {0};
+    int found = JS_GetOwnProperty(ctx, &descriptor, dom->window->value, key);
+    bool pristine = found > 0 && !(descriptor.flags & JS_PROP_GETSET) &&
+        (descriptor.flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE)) ==
+            (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) &&
+        JS_IsObject(descriptor.value) &&
+        JS_VALUE_GET_PTR(descriptor.value) == JS_VALUE_GET_PTR(dom->window->value);
+    if (found > 0) {
+        JS_FreeValue(ctx, descriptor.value);
+        JS_FreeValue(ctx, descriptor.getter);
+        JS_FreeValue(ctx, descriptor.setter);
+    }
+    return found < 0 ? -1 : pristine;
+}
+
+/* The door's question before it makes a record: could this binding take a
+ * window identity now? Its global must still be its own and pristine, and
+ * no identity made already. False also when the runtime refuses the
+ * question; any exception is cleared. */
+bool d_window_identity_fit(os64_dom_t *dom)
+{
+    os64_js_outcome_t access;
+    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    if (!ctx || dom->window_identity) return false;
+    JSValue global = JS_GetGlobalObject(ctx);
+    bool own = JS_VALUE_GET_PTR(global) == JS_VALUE_GET_PTR(dom->window->value);
+    JS_FreeValue(ctx, global);
+    JSAtom key = own ? JS_NewAtom(ctx, "globalThis") : JS_ATOM_NULL;
+    int pristine = key != JS_ATOM_NULL ? window_global_pristine(ctx, dom, key) : -1;
+    if (key != JS_ATOM_NULL) JS_FreeAtom(ctx, key);
+    if (pristine < 0 && own) JS_FreeValue(ctx, JS_GetException(ctx));
+    return pristine > 0;
+}
+
 /* Trusted preparation, under checked context access and before author code.
  * A prepared candidate must not execute until native context publication:
  * the stable proxy still forwards to the outgoing document until that commit.
@@ -64,21 +103,10 @@ int d_window_identity_prepare(JSContext *ctx, os64_dom_t *dom, DBrowsingContext 
     if (dom->window_identity) return 0;
     JSAtom key = JS_NewAtom(ctx, "globalThis");
     if (key == JS_ATOM_NULL) return -1;
-    JSPropertyDescriptor descriptor = {0};
-    int found = JS_GetOwnProperty(ctx, &descriptor, dom->window->value, key);
-    bool pristine = found > 0 && !(descriptor.flags & JS_PROP_GETSET) &&
-        (descriptor.flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE)) ==
-            (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) &&
-        JS_IsObject(descriptor.value) &&
-        JS_VALUE_GET_PTR(descriptor.value) == JS_VALUE_GET_PTR(dom->window->value);
-    if (found > 0) {
-        JS_FreeValue(ctx, descriptor.value);
-        JS_FreeValue(ctx, descriptor.getter);
-        JS_FreeValue(ctx, descriptor.setter);
-    }
-    if (!pristine) {
+    int pristine = window_global_pristine(ctx, dom, key);
+    if (pristine <= 0) {
         JS_FreeAtom(ctx, key);
-        if (found >= 0) JS_ThrowTypeError(ctx, "Window identity requires pristine globalThis");
+        if (pristine == 0) JS_ThrowTypeError(ctx, "Window identity requires pristine globalThis");
         return -1;
     }
     JSValue proxy = d_window_proxy(ctx, context);

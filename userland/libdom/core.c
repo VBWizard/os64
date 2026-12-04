@@ -844,12 +844,27 @@ os64_dom_admission_t d_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
     os64_dom_admission_t admission = {0};
     if (!outcome) return admission;
     if (!cluster || !binding_origin_valid(cluster, origin)) {
-        outcome->status = OS64_JS_BAD_ARGUMENT;
+        /* The engine is asked first, as create_binding would: an outcome a
+         * running call is using is refused and never written. */
+        os64_js_status_t status = os64_js_quiescent(cluster ? cluster->runtime : NULL, OS64_JS_ABI_ID, outcome);
+        if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;
         return admission;
     }
     admission.binding = create_binding(cluster->runtime, realm, document, state,
         options, outcome, cluster, &admission.consumed, false, origin, NULL, NULL);
     return admission;
+}
+
+bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *cluster, way_origin_t *out)
+{
+    return d_cluster_opaque_origin(cluster, out);
+}
+
+os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *cluster,
+    os64_js_realm_t *realm, os64_html_document_t *document, os64_page_state_t *state,
+    const os64_dom_options_t *options, const way_origin_t *origin, os64_js_outcome_t *outcome)
+{
+    return d_create_in_realm_with_origin(cluster, realm, document, state, options, origin, outcome);
 }
 
 static os64_js_status_t recovery_prepare_native(void *, const os64_js_recovery_token_t *,
@@ -1406,10 +1421,13 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
     dom->installing = false;
 }
 
+/* `door` is dom/frames.h's: an origin is required, and a cluster that is
+ * recovering (its execution fenced, its providers being detached) refuses
+ * BUSY, since the door's child may be made with script on the stack. */
 static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
     os64_html_document_t *document, os64_page_state_t *state,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
-    const way_origin_t *origin, os64_js_outcome_t *outcome)
+    const way_origin_t *origin, bool door, os64_js_outcome_t *outcome)
 {
     os64_dom_child_t child = {0};
     os64_js_runtime_t *runtime = cluster ? cluster->runtime : NULL;
@@ -1426,8 +1444,11 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return child;
     }
-    if (origin && !binding_origin_valid(cluster, origin)) { outcome->status = OS64_JS_BAD_ARGUMENT; return child; }
-    if (cluster->provider_borrows) { outcome->status = OS64_JS_BUSY; return child; }
+    if ((door && !origin) || (origin && !binding_origin_valid(cluster, origin))) {
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return child;
+    }
+    if (cluster->provider_borrows || (door && cluster->recovering)) { outcome->status = OS64_JS_BUSY; return child; }
     if (cluster->count == D_REALMS) { outcome->status = OS64_JS_REALM_LIMIT; return child; }
     os64_dom_options_t selected = options ? *options : os64_dom_default_options();
     if (selected.max_bytes < sizeof(os64_dom_t) ||
@@ -1495,7 +1516,15 @@ os64_dom_child_t os64_dom_create_child(os64_dom_cluster_t *cluster,
     const os64_dom_options_t *options, const os64_dom_installation_t *installation,
     os64_js_outcome_t *outcome)
 {
-    return create_child(cluster, document, state, options, installation, NULL, outcome);
+    return create_child(cluster, document, state, options, installation, NULL, false, outcome);
+}
+
+os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *cluster,
+    os64_html_document_t *document, os64_page_state_t *state,
+    const os64_dom_options_t *options, const os64_dom_installation_t *installation,
+    const way_origin_t *origin, os64_js_outcome_t *outcome)
+{
+    return create_child(cluster, document, state, options, installation, origin, true, outcome);
 }
 
 os64_dom_child_t d_create_child_with_origin(os64_dom_cluster_t *cluster,
@@ -1510,7 +1539,7 @@ os64_dom_child_t d_create_child_with_origin(os64_dom_cluster_t *cluster,
         if (status == OS64_JS_OK) outcome->status = OS64_JS_BAD_ARGUMENT;
         return (os64_dom_child_t){0};
     }
-    return create_child(cluster, document, state, options, installation, origin, outcome);
+    return create_child(cluster, document, state, options, installation, origin, false, outcome);
 }
 
 /* Quiescent activity shutdown retains exported values, registration identity
@@ -1570,6 +1599,10 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
     if (status != OS64_JS_OK) goto done;
     departure_activity_cancel(dom);
     departure_detach(dom);
+    /* The frames this document held: script stopped seeing them at the
+     * departure mark (frames.c's read gate); their node holds go here, the
+     * first quiescent call libdom is given. */
+    if (dom->cluster) d_context_release_frames(dom->cluster, dom);
     dom->departure_finished = true;
 done:
     dom->departure_finishing = false;
@@ -1701,6 +1734,8 @@ void os64_dom_cluster_drain(os64_dom_cluster_t *cluster)
     /* Close every entry door before releasing callbacks in any member. */
     for (size_t i = 0; i < cluster->count; ++i)
         d_mutation_stop(cluster->members[i]);
+    /* Group teardown ends the program on an outstanding node hold. */
+    d_context_release_frames(cluster, NULL);
     for (size_t i = 0; i < cluster->count; ++i)
         binding_drain(cluster->members[i]);
 }
@@ -1709,6 +1744,9 @@ void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
 {
     if (!cluster) return;
     lifetime_free(cluster);
+    /* A cluster freed without a drain still holds its frame elements; the
+     * documents they are held in go with the bindings. */
+    d_context_release_frames(cluster, NULL);
     /* A later member may release storage charged to an earlier member.
      * Keep all ledger descriptors until the native sweeps are finished. */
     for (size_t i = 0; i < cluster->count; ++i) binding_free(cluster->members[i]);

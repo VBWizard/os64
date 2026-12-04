@@ -1,0 +1,247 @@
+#ifndef OS64_DOM_FRAMES_H
+#define OS64_DOM_FRAMES_H
+
+#include <dom/dom.h>
+#include <html/html.h>
+#include <way/origin.h>
+
+#pragma GCC visibility push(default)
+
+/* THE FRONT DOOR (IFRAME.md § The cluster and the window proxy): what a host
+ * calls to give a cluster's documents windows that know each other.
+ *
+ * A browsing context is a stable identity inside one cluster, with one window
+ * proxy that stays the same object as documents replace each other in it. The
+ * cluster owns every record. A record lives until os64_dom_cluster_free,
+ * discarded or not, so a pointer the host keeps is valid until then and not
+ * after it. These calls run on the cluster's owner thread. A call that
+ * replaces, discards, makes a root, dispatches a navigation or sets a policy
+ * or hook needs the engine idle: it refuses BUSY while a task, a job, a DOM
+ * walk or a provider loan is under way anywhere in the cluster, and changes
+ * nothing. A frame removed by
+ * its own script is therefore discarded by the host at its next safe point,
+ * not from inside the task. A CHILD may be made with script on the stack
+ * (os64_dom_frames_wanted says when the host is asked to). */
+typedef struct os64_dom_context os64_dom_context_t;
+
+/* ORIGINS. A binding made through this header carries an immutable origin
+ * that every cross-origin check reads. That origin is separate from the
+ * document's URL and base. A tuple origin must be canonical (the one
+ * way_origin_of makes). An opaque origin is a token this cluster issued:
+ * equal tokens are one origin and distinct tokens are two. A token is this
+ * cluster's alone and carries no mark that says so, so a token from another
+ * cluster is a misuse the call cannot detect. Copying a token is how an
+ * inherited origin is spelled. False when the cluster is poisoned, drained or
+ * out of tokens; *out is unchanged then. */
+bool os64_dom_cluster_opaque_origin(os64_dom_cluster_t *, way_origin_t *out);
+
+/* os64_dom_create_in_realm with an origin: the ROOT document's binding. Same
+ * ownership contract: refusal before `consumed` leaves document and state with
+ * the caller; once consumed, even a NULL binding is the cluster's. An invalid
+ * origin is BAD_ARGUMENT and consumes nothing; an outcome an enclosing call
+ * is using is refused first and never written. The origin is copied before
+ * installation, and nothing can change it later. Make the binding's context
+ * (os64_dom_context_create) before any author script runs in its realm. */
+os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *,
+    os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *,
+    const os64_dom_options_t *, const way_origin_t *, os64_js_outcome_t *);
+
+/* os64_dom_create_child with an origin: a frame's document, or a candidate
+ * that replaces one. Same states and ownership as os64_dom_create_child, and
+ * a NULL origin is BAD_ARGUMENT; it also refuses BUSY while the cluster
+ * recovers from a failure. CHILD_ACTIVE is a binding nothing shows yet: give
+ * it to os64_dom_context_create or os64_dom_context_replace before any author
+ * script runs in it. */
+os64_dom_child_t os64_dom_create_child_with_origin(os64_dom_cluster_t *,
+    os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
+    const os64_dom_installation_t *, const way_origin_t *, os64_js_outcome_t *);
+
+/* What os64_dom_context_create did with the binding it was given.
+ * context != NULL: published, and `consumed` is true.
+ * context == NULL, consumed false: refused before anything changed. The
+ *   binding is as it was, and the caller may retry or depart it.
+ * context == NULL, consumed true: the record was made, but the window identity
+ *   could not be, so the call discarded the record. The binding is departed
+ *   (finish it with os64_dom_depart_finish, and never reuse it). The discarded
+ *   record stays charged until root teardown. An outcome of FAILED_RUNTIME
+ *   means root teardown. */
+typedef struct {
+    os64_dom_context_t *context;
+    bool consumed;
+} os64_dom_context_result_t;
+
+/* Makes a context showing `initial`, makes its window proxy, and makes that
+ * proxy the realm's global `this` (and `window`, `self`, `frames`,
+ * `globalThis`, `document.defaultView`), in one call.
+ *   ROOT: parent and frame_element NULL. Needs the engine idle.
+ *   CHILD: legal inside a running task, outside the hook as well as in it; it
+ *     refuses BUSY only for an outcome an enclosing call is using, a cluster
+ *     that is recovering, a provider loan, or a member's departure finish.
+ *     parent is a published, undiscarded context whose active binding can
+ *     take work, and frame_element is an HTML `iframe` element connected
+ *     (shadow-including) in that binding's document that holds no other live
+ *     context. That binding is the HOLDER: the context keeps the element, with
+ *     a hold on its node, and the holder as its frame element, until it is
+ *     discarded or the holder finishes departing. The child is placed among
+ *     the parent's children AT CREATION, in its element's shadow-including
+ *     tree order, which is what frames[i] counts, and is not moved after.
+ *     By HTML a moved iframe is a removed one, and its discard and any new
+ *     context are the host's: until the host discards it, a moved or removed
+ *     frame keeps its record and its index, frames.length counts it though
+ *     its contentWindow reads null, and an element put back meanwhile finds
+ *     its old context.
+ * `initial` is an active, origin-bearing member of this cluster, in no context.
+ * That no author script has run in it is the HOST'S precondition: the one
+ * symptom the call checks is a globalThis that is no longer the one installed
+ * with the binding, which it refuses. `name` is the initial target name, the
+ * element's `name` attribute at creation for a child (NULL reads as ""), at
+ * most 255 bytes. Changing the attribute afterwards does not rename the
+ * context. Generation starts at 1.
+ * Refusals: BUSY, BAD_ARGUMENT, FAILED_RUNTIME (a failed runtime, or a
+ * poisoned or drained cluster), REALM_LIMIT (65 contexts made in this cluster,
+ * discarded ones included), ADMISSION_REFUSED (native quota). A cluster with
+ * any member made without an origin, or made without the composed callback
+ * settings (os64_dom_cluster_create_with_stream_callback_settings, or a
+ * constructor built on it such as ..._with_browser_jobs), is refused
+ * BAD_ARGUMENT: the first would be a window every realm may enter, the second
+ * one no realm may. */
+os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *,
+    os64_dom_context_t *parent, os64_dom_t *initial,
+    const os64_html_node_t *frame_element, const char *name, os64_js_outcome_t *);
+
+/* A frame navigates: `candidate` (CHILD_ACTIVE, origin-bearing, in no context,
+ * no author script run: the host's precondition, of which a changed globalThis
+ * is the one symptom refused) becomes the context's document, `expected`
+ * naming the generation the host last read. In one call it checks everything
+ * publication needs, makes the candidate's window identity the context's
+ * proxy, and publishes: the proxy is the same object and now forwards to the
+ * candidate. The generation rises by one. The outgoing binding and every
+ * descendant context's binding are departed, and those descendants are
+ * discarded, their frame elements released. The host finishes each departed
+ * binding (os64_dom_depart_finish) before releasing its provider storage. A
+ * root whose origin changes loses its target name. A child keeps its name and
+ * its frame element.
+ * Refusal (BUSY, BAD_ARGUMENT for a stale generation, a discarded context or
+ * an unfit candidate, ADMISSION_REFUSED for an exhausted generation) changes
+ * nothing. The candidate stays as it was and the caller may retry or depart
+ * it. Should the identity step fail (engine or native allocation), the
+ * candidate and the context stay as they were, and the outcome is
+ * FAILED_RUNTIME when the runtime did not survive, ADMISSION_REFUSED when it
+ * did. */
+os64_js_status_t os64_dom_context_replace(os64_dom_context_t *, uint64_t expected,
+    os64_dom_t *candidate, os64_js_outcome_t *);
+
+/* The frame is gone (its element left the document, or the host tears the page
+ * down): the context and every descendant are discarded, their active bindings
+ * departed, their frame elements released, and their generations rise by one.
+ * A kept proxy answers as a closed, detached window. The record stays a
+ * tombstone until root teardown. Refusal (BUSY, BAD_ARGUMENT for a stale
+ * generation or an already discarded context, ADMISSION_REFUSED for an
+ * exhausted generation in the subtree) changes nothing. */
+os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expected,
+    os64_js_outcome_t *);
+
+/* THE HOST'S HOOK. A script asked an iframe for its contentWindow or
+ * contentDocument, the element is connected (shadow-including) in a document
+ * whose binding is a context's active one, and it holds no live context.
+ * libdom calls `wanted` from that getter, with script on the stack, at most
+ * once per getter call. Inside the call the host may make a child binding
+ * (os64_dom_create_child_with_origin) and its context (os64_dom_context_create)
+ * for `element` or for any other connected iframe of an active document in
+ * the cluster: whether a first touch brings one frame into being or several
+ * is the host's policy. On return the getter looks again: a context made for
+ * `element` answers, none answers null. Replace, discard, root creation,
+ * navigation dispatch, os64_dom_depart_finish and a policy or hook change
+ * refuse BUSY here. The
+ * host runs no author script and mutates no document from inside the call:
+ * nothing checks this, and a verb would bypass libdom's mutation records and
+ * reactions while the script's own walks are under way. A creation that fails
+ * after consuming its binding leaves the element with no live context, so the
+ * next read asks again: a host that does not want to retry remembers the
+ * element, since each failed child keeps its realm slot until root teardown.
+ * `holder` (the binding whose document holds the element) and `element` are
+ * borrowed for the call. Set, or clear with NULL, with the engine idle;
+ * refusal (BUSY) keeps the previous hook. The opaque storage lives until a
+ * later successful change or root teardown. */
+typedef void (*os64_dom_frame_wanted_fn)(void *opaque, os64_dom_t *holder,
+    const os64_html_node_t *element);
+os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *, os64_dom_frame_wanted_fn,
+    void *opaque, os64_js_outcome_t *);
+
+/* READERS: allocation-free, owner thread, no membership check (a pointer from
+ * this cluster, before os64_dom_cluster_free). NULL in, NULL or 0 out. */
+uint64_t os64_dom_context_generation(const os64_dom_context_t *);
+/* The active binding while `expected` is the generation and that binding can
+ * still take work, else NULL. Borrowed: read it again after anything that may
+ * run script or publish. */
+os64_dom_t *os64_dom_context_active(const os64_dom_context_t *, uint64_t expected);
+/* The parent (NULL at a root). A discarded context keeps the parent it had. */
+os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *);
+os64_dom_context_t *os64_dom_context_top(const os64_dom_context_t *);
+/* The index'th undiscarded child, in the order the children were placed at
+ * creation (their frame elements' tree order then); NULL past the end and
+ * for a discarded context. */
+os64_dom_context_t *os64_dom_context_child(const os64_dom_context_t *, size_t index);
+/* The frame element and, through `holder` when it is not NULL, the binding
+ * whose document holds it. Both are NULL at a root and once the link is
+ * released: at discard, at the holder's departure finish, and at cluster
+ * teardown. Script's answers stop earlier, when the holder departs or the
+ * element leaves the holder's document. */
+const os64_html_node_t *os64_dom_context_frame_element(const os64_dom_context_t *,
+    os64_dom_t **holder);
+
+/* NAVIGATION. A script's ask to navigate a context (location.href =, assign,
+ * replace, hash, reload, from any document with authority to ask) becomes a
+ * request recording its source, its entry (whose base resolved the URL), its
+ * target and each one's generation. A cluster with no policy refuses every
+ * ask. Policy is not property access: a cross-origin document that may set
+ * `location.href` is still asked of the policy. */
+typedef enum {
+    OS64_DOM_FRAME_NAV_HREF, OS64_DOM_FRAME_NAV_ASSIGN, OS64_DOM_FRAME_NAV_REPLACE,
+    OS64_DOM_FRAME_NAV_HASH, OS64_DOM_FRAME_NAV_RELOAD
+} os64_dom_frame_nav_action_t;
+typedef enum { OS64_DOM_FRAME_NAV_ENQUEUE, OS64_DOM_FRAME_NAV_DISPATCH } os64_dom_frame_nav_phase_t;
+typedef struct {
+    bool transient_activation, target_loaded;
+    uint64_t restrictions;
+} os64_dom_frame_nav_snapshot_t;
+/* Holds no JS values. The bindings and contexts it names are the cluster's and
+ * outlive the request. */
+typedef struct {
+    os64_dom_t *source, *entry, *target;
+    os64_dom_context_t *source_context, *entry_context, *target_context;
+    uint64_t source_generation, entry_generation, target_generation, policy_generation;
+    os64_dom_frame_nav_action_t action;
+    os64_dom_navigation_kind_t kind;
+    os64_dom_frame_nav_snapshot_t snapshot;
+    char url[OS64_DOM_URL_MAX];
+} os64_dom_frame_nav_request_t;
+/* `snapshot` fills the activation and policy inputs for an ask; `allow`
+ * answers it at enqueue and again at dispatch. Both run under provider loans,
+ * so a publication call made from inside them refuses BUSY. */
+typedef struct {
+    void *opaque;
+    bool (*snapshot)(void *, os64_dom_t *source, os64_dom_t *target,
+        os64_dom_frame_nav_snapshot_t *);
+    bool (*allow)(void *, const os64_dom_frame_nav_request_t *, os64_dom_frame_nav_phase_t);
+} os64_dom_frame_nav_policy_t;
+/* Sets (or with NULL revokes) the cluster's policy, copied. Engine idle. Each
+ * change invalidates every request already queued. The opaque storage must
+ * live until a later successful change or root teardown. Refusal (BUSY,
+ * BAD_ARGUMENT for a policy missing a function, ADMISSION_REFUSED) leaves the
+ * previous policy in force. */
+os64_js_status_t os64_dom_frames_navigation_policy(os64_dom_cluster_t *,
+    const os64_dom_frame_nav_policy_t *, os64_js_outcome_t *);
+/* Takes the context's last accepted request, if any. Needs the engine idle:
+ * refused BUSY on entry, the request stays queued. It asks the policy again,
+ * checks every generation again, and hands the request to `consume`, borrowed
+ * for that call only. False with outcome OK when there was none. False with
+ * BAD_ARGUMENT when it went stale or was refused (it is gone either way). An
+ * asynchronous loader carries the generations and checks them again before it
+ * replaces the document. */
+bool os64_dom_context_navigation_dispatch(os64_dom_context_t *,
+    void (*consume)(void *, const os64_dom_frame_nav_request_t *), void *,
+    os64_js_outcome_t *);
+
+#pragma GCC visibility pop
+#endif
