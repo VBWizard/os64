@@ -47,9 +47,13 @@ int js_test_clock_failed;
 /* os64's allocator, file and clock entry points, answered by the host. The
  * allocator counts live bytes so --start can say what a page holds. */
 static size_t live_bytes, peak_bytes;
+/* Every allocation and every clock read, so a round can say how many of
+ * each it made (the clock is a system call on os64, a vDSO read here). */
+static uint64_t allocations, clock_reads;
 typedef struct { size_t size; size_t pad; } Hdr;
 void *os64_malloc(size_t n)
 {
+    allocations++;
     Hdr *h = malloc(sizeof(Hdr) + n);
     if (!h) return NULL;
     h->size = n;
@@ -96,7 +100,7 @@ static uint64_t mono_ns(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 }
-int64_t os64_micros(void) { return (int64_t)(mono_ns() / 1000); }
+int64_t os64_micros(void) { clock_reads++; return (int64_t)(mono_ns() / 1000); }
 /* The page's clock: timers fire by moving it, never by waiting. */
 static uint64_t fake_ms;
 static uint64_t now_ms(void *o) { (void)o; return fake_ms; }
@@ -311,6 +315,7 @@ int main(int argc, char **argv)
     double *t = calloc((size_t)rounds, sizeof(double));
     double sum = 0;
     snprintf(call, sizeof(call), "%sRound()", part);
+    uint64_t allocations_before = allocations, clock_reads_before = clock_reads;
     for (int r = 0; r < rounds; r++) {
         uint64_t t0 = mono_ns();
         if (run(&p, call, part) < 0) return 1;
@@ -319,7 +324,10 @@ int main(int argc, char **argv)
         sum += t[r];
     }
     qsort(t, (size_t)rounds, sizeof(double), compare);
-    printf("RESULT %s %s %.2f (median round %.3f) heard %zu\n", mode, part, sum, t[rounds / 2], misses_heard);
+    printf("RESULT %s %s %.2f (median round %.3f) heard %zu; a round: allocations %llu, clock reads %llu\n",
+           mode, part, sum, t[rounds / 2], misses_heard,
+           (unsigned long long)((allocations - allocations_before) / (uint64_t)rounds),
+           (unsigned long long)((clock_reads - clock_reads_before) / (uint64_t)rounds));
     free(t);
     close_page(&p);
     free(setup);
