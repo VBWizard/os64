@@ -301,10 +301,15 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
  * The own-realm rule (d_own_realm), with the current realm as the asking
  * realm, the role window_proxy_access resolves: same realm is same origin
  * by identity, so the full path would take the same-origin branch and land
- * on this global. The engine's `ctx` must be that realm too, for the
- * census hook and the calls the forward makes. The target's delivery flags
- * and the proxy owner's are what the full path's checks demand, so they
- * are asked as well. An index key is a child window's, never forwarded:
+ * on this global. The rule skips only the search for the source binding
+ * and the comparison of origins. The engine's `ctx` must be that realm
+ * too, for the census hook and the calls the forward makes. What the full
+ * path demands besides is asked as well: the target's delivery flags; the
+ * proxy owner's closed flag, which it demands through
+ * d_context(proxy->owner); and libjs's admission checks for the two queries
+ * it makes, the primary realm's lending (os64_js_query_lendable) and the
+ * settings scope (os64_js_query_settings_open), so a refusal is left to its
+ * own error. An index key is a child window's, never forwarded:
  * JS_AtomGetArrayIndex reads that off the atom without making its string.
  * Allocation-free and lock-free: the proxy class's id is read from its slot,
  * which was filled before the first proxy, this one included, was made. */
@@ -315,7 +320,8 @@ static os64_dom_t *window_proxy_own(JSContext *ctx, JSValueConst object, JSAtom 
     os64_dom_t *target = proxy->context->window;
     uint32_t index;
     if (ctx != target->own_context || !d_own_realm(target, JS_GetCurrentContext(target->engine)) ||
-        !d_delivery_active(target) || proxy->owner->closed || JS_AtomGetArrayIndex(ctx, key, &index))
+        !d_delivery_active(target) || proxy->owner->closed || JS_AtomGetArrayIndex(ctx, key, &index) ||
+        !os64_js_query_settings_open(&target->query) || !os64_js_query_lendable(&target->query))
         return NULL;
     return target;
 }
@@ -335,8 +341,10 @@ static JSValueConst window_forward_receiver(os64_dom_t *target, JSValueConst obj
 }
 
 /* A forwarded get starts its lookup at the raw global in the global's own
- * context, so the engine's global miss hook hears a name nothing has, as it
- * does for a bare name; the census below is the full path's. */
+ * context, so its misses are heard by the engine's global miss hook as a
+ * bare name's are. The census in the tail below serves the full path; the
+ * two ways the forward's report differs from it are DEBTS.md's (the
+ * forwarded window miss row). */
 static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key, JSValueConst receiver)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);

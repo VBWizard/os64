@@ -406,8 +406,11 @@ os64_js_realm_t *os64_js_realm_from_context(os64_js_runtime_t *runtime, JSContex
  * compares the ABI as the checked forms do; the fast forms take the pass in
  * place of the ABI and an outcome. Each makes every check of its checked
  * form whose answer can change between calls (the runtime's health, the
- * realm's lifecycle, the settings scope, the budget), and answers NULL, or
- * a status, where the checked form refuses; the checked form says why.
+ * realm's lifecycle, the settings scope, the budget), and answers NULL,
+ * false, or a status, where the checked form refuses; the checked form says
+ * why. The two that answer true or false ask a checked form's checks up to
+ * where it would resolve something, for a caller that already knows the
+ * answer it would resolve.
  * The pass is the caller's storage and libjs's contents: a pass never
  * opened or closed is refused, never trusted, and holds no libjs resource,
  * so it may be freed without a close. A pass is not used after its runtime
@@ -424,9 +427,16 @@ void os64_js_query_close(os64_js_query_t *query);
 JSContext *os64_js_query_realm_context(const os64_js_query_t *query, os64_js_realm_t *realm);
 /* os64_js_realm_from_context's answer for the pass's runtime. */
 os64_js_realm_t *os64_js_query_realm_from_context(const os64_js_query_t *query, JSContext *context);
+/* Whether os64_js_query_realm_from_context would reach its membership scan:
+ * the primary realm's checks alone, with no escape noted. */
+bool os64_js_query_lendable(const os64_js_query_t *query);
 /* os64_js_settings_realm's answer for the pass's runtime. */
 os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *query,
     os64_js_settings_role_t role);
+/* Whether os64_js_query_settings_realm would go on to resolve a role: its
+ * checks of the runtime and the settings scope, before the role and the
+ * realm. */
+bool os64_js_query_settings_open(const os64_js_query_t *query);
 /* os64_js_check_budget's status, BAD_ARGUMENT also for a refused pass;
  * the limit and host error of a failure are the checked form's to report. */
 os64_js_status_t os64_js_query_budget(const os64_js_query_t *query);

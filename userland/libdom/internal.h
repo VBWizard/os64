@@ -648,8 +648,11 @@ struct os64_dom {
     DValue *window_identity;
     /* The engine context of the binding's own realm, taken with `window`
      * from the realm it installs into. Only compared (d_own_realm), never
-     * called through: while the binding is its context's active document
-     * its realm, and so this context, is alive. NULL until installed. */
+     * called through. The comparison is sound for the binding's life: the
+     * native functions the binding retains each hold this context, so its
+     * address names no other context while the binding lives, whatever its
+     * realm's state (a binding can stay active with its realm retired or
+     * failed). NULL until installed. */
     JSContext *own_context;
     DValue *invoke, *navigator, *style_prototype, *static_list;
     /* navigator.languages, plugins and mimeTypes, each [SameObject]; made by
@@ -1087,7 +1090,15 @@ bool d_delivery_active(const os64_dom_t *dom);
  * old proxy. Two compares (a binding with no browsing context never
  * passes); `asking` is the context the full path would resolve to a realm
  * for the same operation, so a caller passes exactly what its full path
- * reads. Anything else takes the full path unchanged. */
+ * reads. Anything else takes the full path unchanged.
+ *
+ * What the rule answers is the full path's search for the source binding
+ * and its comparison of origins, and nothing else: a fast path still asks
+ * libjs the admission checks its full path's query makes before resolving
+ * (os64_js_query_lendable, os64_js_query_settings_open), so whatever
+ * refuses that query (a failed or cancelled runtime; for the settings query
+ * also callback cleanup, a private setup, or no settings scope open) sends
+ * it down the full path to raise its own error. */
 static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking)
 {
     return asking == target->own_context && target->browsing_context &&

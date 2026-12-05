@@ -377,9 +377,12 @@ one. Same realm is same origin by identity; the active test keeps a
 departed document's script, whose realm is still its own, away from the
 document now behind its old proxy. The asking realm is the one each full
 path resolves: the native's context for `d_context`, the native caller
-for a Window member, the current realm for the proxy. On the rule a
-native skips the cluster walk, a Window member skips the settings query,
-and the proxy forwards get, set and has of a key that is no index to the
+for a Window member, the current realm for the proxy. The own-realm paths
+keep the runtime's admission checks (libjs's `os64_js_query_lendable` and
+`os64_js_query_settings_open`, what each full path's query checks before
+it resolves) and skip only the source lookup and the origin compare. On
+the rule a native skips the cluster walk, a Window member skips the
+search for its source, and the proxy forwards get, set and has of a key that is no index to the
 raw global (libjs patch 0049 reads an index off the atom), passing the
 raw global as the receiver only when it was given the proxy and the
 proxy is the global's identity, so script still sees the proxy as `this`

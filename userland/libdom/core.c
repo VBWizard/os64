@@ -169,8 +169,11 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
     }
     /* The own-realm rule (d_own_realm): `ctx` is the asking realm here, and
      * a binding asked from its own realm while it is its context's active
-     * document is the usable member the walk below would find. */
-    if (dom->cluster && d_own_realm(dom, ctx)) return true;
+     * document is the usable member the walk below would find. It skips
+     * only that walk: the checks the query below makes before its scan
+     * (the primary realm's lending) are asked, and a refusal is left to the
+     * full path's own error. */
+    if (dom->cluster && d_own_realm(dom, ctx) && os64_js_query_lendable(&dom->query)) return true;
     if (dom->cluster) {
         os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, ctx);
         for (size_t i = 0; realm && i < dom->cluster->count; ++i)
@@ -325,10 +328,14 @@ static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin,
     if (!target->binding_origin) return true;
     /* The own-realm rule (d_own_realm), with the native caller as the asking
      * realm, the role the walk below resolves: the source is then the
-     * target, same origin by identity. The target's delivery flags are what
-     * the walk demands of that source, so the fast path demands them too
-     * and leaves a refusal to the walk's own error. */
-    if (d_own_realm(target, JS_GetNativeCallerContext(target->engine)) && d_delivery_active(target)) return true;
+     * target, same origin by identity. It skips only the search for the
+     * source and the comparison of origins. The settings query's checks
+     * before it resolves the role (os64_js_query_settings_open) and the
+     * target's delivery flags, which the walk demands of that source, are
+     * asked too, and a refusal is left to the walk's own error. */
+    if (d_own_realm(target, JS_GetNativeCallerContext(target->engine)) && d_delivery_active(target) &&
+        os64_js_query_settings_open(&target->query))
+        return true;
     os64_js_realm_t *realm = os64_js_query_settings_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     os64_dom_t *source = NULL;
     for (size_t i = 0; realm && i < target->cluster->count; ++i)
