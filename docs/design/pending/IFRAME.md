@@ -1162,7 +1162,7 @@ and proof; they are not silently settled by this document's older claims.
   exposing the global.
 
   **As measured on the P5 (F.7.2, 2026-12-05).** `yonder
-  --exit-when-loaded` on the JS benchmark's parts, his `yonder.conf` with
+  --exit-when-loaded` on the JS benchmark's parts, Chris's `yonder.conf` with
   and without `frames = on`, milliseconds for 10 rounds, 3 runs each;
   before is install 2ef389d31, after is d88e42175 (F.7.10 to F.7.13):
 
