@@ -254,19 +254,25 @@ Patch 0050 lets an owned job carry a host payload inside its queue entry
 (`JS_EnqueueJobPayload`, `JSJobPayloadClass`): the entry is allocated with
 room after it for the class and the payload's bytes, its body is the
 engine's own `js_payload_job`, which calls the class's `run` and then its
-`finalize`, and the discard path, which the failed-code branch and the
-runtime's teardown both take, calls `finalize` for an entry that never ran.
-So a host's scheduled callback is one allocation, the entry, where it was
-the entry, a holder object for the capture and the holder's record. The
-payload's references are held from outside the object graph, as a job's
-arguments are, so the collector's cycle walk never lowers them and nothing
-marks a payload. An ordinary job is untouched: `JSJobEntry` keeps its size,
-the executed path asks nothing new (only discard compares the body against
-`js_payload_job`), and the entry helper that both enqueue forms share is
-`force_inline`, so an ordinary enqueue's zero `extra` folds away and no
-helper symbol is left in the object. It adds a function and a struct of the
-host's own and changes no structure the ABI shares, so the ABI identifier
-stays. Covered by the runtime host suite's job-payload cases (a payload
-runs and is finalized once; teardown finalizes a queued one once) and the
-DOM host suite's scheduled-settings cases (teardown with a payload job
-queued, and each enqueue allocation refused).
+`finalize`. An entry that never runs is finalized where it ends:
+`js_discard_job` (a host's discard, libjs's teardown included) and
+`js_execute_job`'s failed-code branch, which refuses the body, each compare
+the entry's body against `js_payload_job` and call `finalize`. So a host's
+scheduled callback is one allocation, the entry, where it was the entry, a
+holder object for the capture and the holder's record. The payload's
+references are held from outside the object graph, as a job's arguments
+are, so the collector's cycle walk never lowers them and nothing marks a
+payload. The peeks (`JS_PeekJobGroup`, `JS_PeekPendingJob`,
+`JS_PeekFinalizationTask`) set `JSJobInfo.payload` from the same
+comparison, so a host knows a payload job before it executes one; libjs
+marks only such a job's execution for its first callback (CONTRACT.md
+§ Fast queries). An ordinary job is untouched: `JSJobEntry` keeps its size,
+the executed path asks nothing new, and the entry helper that both enqueue
+forms share is `force_inline`, so an ordinary enqueue's zero `extra` folds
+away and no helper symbol is left in the object. The public `JSJobInfo`
+grew, so the ABI identifier is os64-js/7. Covered by the runtime host
+suite's job-payload cases (a payload runs and is finalized once; teardown,
+failed code and a retired realm each finalize a queued one once, its body
+never run; an ordinary job's callback observes in full) and the DOM host
+suite's scheduled-settings cases (teardown with a payload job queued, and
+each enqueue allocation refused).
