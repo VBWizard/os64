@@ -19,8 +19,12 @@
                Promise.then chains and queueMicrotask: the paths the
                browser-job policy and its composed callback settings run.
 
-  Each part is ROUNDS rounds of fixed work, a task each, so no task nears
-  the execution limit; it says `RESULT <part> <ms>` (the rounds' sum, in
+  Each part is ROUNDS rounds of fixed work, a task each (a callbacks
+  round's first task holds its events, promises and microtasks), sized so
+  a round stays far below the 5 s execution limit even where the proxy
+  makes the window part several times slower, as it does under QEMU's
+  emulated CPU: a round that passed the limit would end the page's
+  scripts and every part after it. It says `RESULT <part> <ms>` (the rounds' sum, in
   milliseconds) and the median round, into the <pre> and to console.log.
   console.log is yonder's standard output: `yonder --exit-when-loaded
   /tests/pages/js-bench.html > /tmp/js-bench.txt` keeps the lines in a
@@ -37,7 +41,7 @@
 <pre id="out"></pre>
 <div id="work"></div>
 <script>
-var ROUNDS = 5;
+var ROUNDS = 10;
 var out = document.getElementById('out');
 function say(line) {
   out.textContent += line + '\n';
@@ -51,12 +55,12 @@ function PlainPoint(x, y) { this.x = x; this.y = y; }
 PlainPoint.prototype.norm = function () { return this.x * this.x + this.y * this.y; };
 function plainRound() {
   var sum = 0, i, p, k;
-  for (i = 0; i < 200000; i++) sum = plainAdd(sum, i & 7);
-  for (i = 0; i < 50000; i++) { p = new PlainPoint(i, i + 1); sum += p.norm() & 1; }
+  for (i = 0; i < 50000; i++) sum = plainAdd(sum, i & 7);
+  for (i = 0; i < 12500; i++) { p = new PlainPoint(i, i + 1); sum += p.norm() & 1; }
   var counter = (function () { var n = 0; return function () { return ++n; }; })();
-  for (i = 0; i < 100000; i++) sum += counter() & 1;
+  for (i = 0; i < 25000; i++) sum += counter() & 1;
   var bag = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
-  for (i = 0; i < 20000; i++) for (k in bag) sum += bag[k];
+  for (i = 0; i < 5000; i++) for (k in bag) sum += bag[k];
   plainTotal += sum;
 }
 
@@ -69,10 +73,10 @@ this.winStep = 1;
 function windowRound() {
   var i, k;
   window.winSum = 0;
-  for (i = 0; i < 200000; i++) window.winSum = window.winAdd(window.winSum, i & 7);
-  for (i = 0; i < 100000; i++) globalThis.winCount = globalThis.winCount + self.winStep;
-  for (i = 0; i < 100000; i++) self.winSum += self.winCount & 1;
-  for (i = 0; i < 20000; i++) for (k in globalThis.winBag) window.winSum += globalThis.winBag[k];
+  for (i = 0; i < 50000; i++) window.winSum = window.winAdd(window.winSum, i & 7);
+  for (i = 0; i < 25000; i++) globalThis.winCount = globalThis.winCount + self.winStep;
+  for (i = 0; i < 25000; i++) self.winSum += self.winCount & 1;
+  for (i = 0; i < 5000; i++) for (k in globalThis.winBag) window.winSum += globalThis.winBag[k];
   window.winTotal += window.winSum;
 }
 
@@ -80,8 +84,8 @@ function windowRound() {
 var work = document.getElementById('work');
 function domRound() {
   var i, el, n = 0;
-  for (i = 0; i < 20000; i++) if (document.getElementById('out')) n++;
-  for (i = 0; i < 2000; i++) {
+  for (i = 0; i < 5000; i++) if (document.getElementById('out')) n++;
+  for (i = 0; i < 500; i++) {
     el = document.createElement('span');
     el.textContent = 'item ' + i;
     work.appendChild(el);
@@ -93,7 +97,7 @@ function domRound() {
 
 // Part 4: callbacks. Each round is one chain of each kind, timed from the
 // round's start to the last callback of the last chain.
-var TIMERS = 200, EVENTS = 20000, THENS = 20000, MICROTASKS = 20000;
+var TIMERS = 50, EVENTS = 5000, THENS = 5000, MICROTASKS = 5000;
 function callbacksRound(done) {
   var start = performance.now();
   var target = document.createElement('div'), heard = 0;
