@@ -151,12 +151,14 @@ var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === unde
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch
-// keeps an index.
+// keeps an index. touched30 does it on 30 named elements, so the two show
+// how much of it follows the document's size.
 var TOUCHES = 200;
 function touchedRound() {
-  var el = document.getElementById('named1500'), seen = 0, i, name;
+  var home = 'named' + (NAMED >> 1), el = document.getElementById(home), seen = 0, i, name;
   for (i = 0; i < TOUCHES; i++) { name = 'touched' + (i & 1); el.id = name; if (window[name] === el) seen++; }
-  el.id = 'named1500';
+  el.id = home;
   return seen;
 }
-var prepare_touched = prepare_churn;
+var prepare_touched = prepare_churn, touched30Round = touchedRound;
+var prepare_touched30 = function () { makeNamed30(); if (window.noSuchFeature === undefined) missHeard++; };

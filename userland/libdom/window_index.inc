@@ -373,7 +373,7 @@ void d_window_index_free(os64_dom_t *dom)
 /* ── Lookups ───────────────────────────────────────────────────────────── */
 
 /* A lookup's key, with its text made only when an answer needs it: a walk
- * without the table, a child's name, a collection's filter. */
+ * (no table, or an unknown name), a child's name, a collection's filter. */
 typedef struct {
     JSAtom atom;
     JSValue value;
