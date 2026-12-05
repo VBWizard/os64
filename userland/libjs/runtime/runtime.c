@@ -1911,6 +1911,13 @@ static JSContext *settings_context(os64_js_runtime_t *runtime, os64_js_settings_
     }
 }
 
+/* Whether a checked settings scope is active, inside a call and a turn: the
+ * scope settings_lookup demands before it resolves a role. */
+static bool settings_scope_active(const os64_js_runtime_t *runtime)
+{
+    return runtime->settings_calls != NULL && runtime->active && runtime->turn;
+}
+
 /* The realm answering for a role, once settings_open has passed; NULL with
  * the refusal and its reason otherwise. Shared by the checked and the fast
  * forms. */
@@ -1922,7 +1929,7 @@ static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_sett
         *why = "unknown settings role";
         return NULL;
     }
-    if (runtime->settings_calls == NULL || !runtime->active || !runtime->turn) {
+    if (!settings_scope_active(runtime)) {
         *refused = OS64_JS_ADMISSION_REFUSED;
         *why = "no checked settings scope is active";
         return NULL;
@@ -2319,9 +2326,11 @@ JS_PUBLIC os64_js_status_t os64_js_check_budget(os64_js_runtime_t *runtime,
 
 /* ── The fast queries (os64_js_query_*, js_engine.h § THE FAST QUERIES) ──
  * Each answers what its checked form answers, from the same shared checks
- * (realm_lendable, settings_open, settings_lookup, budget_status). What a
- * fast form leaves out is what cannot change while its pass is open, the
- * ABI the pass compared when it opened, and what only an outcome needs:
+ * (realm_lendable, settings_open, settings_scope_active, settings_lookup,
+ * budget_status); os64_js_query_lendable and os64_js_query_settings_open
+ * answer only whether a query's checks pass up to where it would resolve.
+ * What a fast form leaves out is what cannot change while its pass is open,
+ * the ABI the pass compared when it opened, and what only an outcome needs:
  * the outcome's zeroing and the walk that refuses an outcome in use. */
 static bool query_open(const os64_js_query_t *query)
 {
@@ -2362,6 +2371,21 @@ JS_PUBLIC os64_js_realm_t *os64_js_query_realm_from_context(const os64_js_query_
 {
     if (os64_js_query_realm_context(query, primary(query != NULL ? query->_runtime : NULL)) == NULL) return NULL;
     return realm_for_context(query->_runtime, context);
+}
+
+JS_PUBLIC bool os64_js_query_lendable(const os64_js_query_t *query)
+{
+    if (!query_open(query)) return false;
+    os64_js_realm_t *realm = primary(query->_runtime);
+    const char *why;
+    return realm != NULL && realm_lendable(realm, &why) == OS64_JS_OK;
+}
+
+JS_PUBLIC bool os64_js_query_settings_open(const os64_js_query_t *query)
+{
+    if (!query_open(query)) return false;
+    const char *why;
+    return settings_open(query->_runtime, &why) == OS64_JS_OK && settings_scope_active(query->_runtime);
 }
 
 JS_PUBLIC os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *query,
