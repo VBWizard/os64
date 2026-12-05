@@ -408,6 +408,31 @@ switch off, from 671x, and costs the same on 30 named elements as on
 `touched` (a name read right after a change marked it) pays one walk of
 the document per read, as before the index.
 
+**As built, F.7.12 (#844): a document's script reaches its own window
+without the cross-realm checks.** The checks a script's access to a
+window makes (which realm a native runs in, which realm called a Window
+member, whether the asker is same origin with the window behind a proxy)
+are skipped when one rule holds, `d_own_realm` (internal.h): the asking realm is
+the target's own realm, and that realm's document is its context's active
+one. Same realm is same origin by identity; the active test keeps a
+departed document's script, whose realm is still its own, away from the
+document now behind its old proxy. The asking realm is the one each full
+path resolves: the native's context for `d_context`, the native caller
+for a Window member, the current realm for the proxy. The own-realm paths
+keep the runtime's admission checks (libjs's `os64_js_query_lendable` and
+`os64_js_query_settings_open`, what each full path's query checks before
+it resolves) and skip only the source lookup and the origin compare. On
+the rule a native skips the cluster walk, a Window member skips the
+search for its source, and the proxy forwards get, set and has of a key that is no index to the
+raw global (libjs patch 0049 reads an index off the atom), passing the
+raw global as the receiver only when it was given the proxy and the
+proxy is the global's identity, so script still sees the proxy as `this`
+and another receiver is kept. delete, define, own keys and descriptors
+keep the full path, and anything that fails the rule takes it unchanged.
+After this cure the host driver reads window 2.6x and dom 1.1x, from
+5.2x and 1.23x; what remains on `window.` is the bare `window` read, the
+admission checks and the forward itself (DEBTS.md, H).
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a

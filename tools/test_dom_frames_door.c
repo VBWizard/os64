@@ -968,6 +968,104 @@ static void door_miss_cases(door_settled_fn settled)
     door_check(settled(), "frames door miss: teardown returns every allocation");
 }
 
+/* A page's own script on its own window, which the own-realm paths answer
+ * without the access walk (d_own_realm), held to the answers the walk gives
+ * when another realm asks: an author's accessor sees the window as `this`,
+ * getter and setter, through `window.`, `self.`, `globalThis.` and a bare
+ * name; `window.x` and a bare `x` are one property both ways; a receiver
+ * that is not the window is kept; an index key and a child's name answer as
+ * they do from anywhere. */
+static const char door_own_script[] =
+    "globalThis.seen=[];"
+    "Object.defineProperty(window,'acc',{get(){seen.push(this===window&&this===self&&this===globalThis);return 5},"
+        "set(v){seen.push(this===window&&v===6)},configurable:true});"
+    "assert(window.acc===5&&self.acc===5&&globalThis.acc===5&&acc===5,'the getter answers');"
+    "window.acc=6;self.acc=6;globalThis.acc=6;acc=6;"
+    "assert(seen.length===8&&seen.every(x=>x),'an accessor sees the window: '+seen);"
+    "Object.defineProperty(window,'strictWho',{get(){'use strict';return this},"
+        "set(v){'use strict';seen.push(this)},configurable:true});"
+    "assert(window.strictWho===window&&strictWho===window,'a strict getter');"
+    "window.strictWho=1;assert(seen.pop()===window,'a strict setter');"
+    "window.wx=1;assert(wx===1&&'wx' in window&&Object.keys(window).includes('wx'),'window.x, then x');"
+    "var bx=2;assert(window.bx===2&&'bx' in window,'a var, then window.x');"
+    "window.bx=3;assert(bx===3,'window.x writes the var');"
+    "implicitX=4;assert(window.implicitX===4,'a sloppy assignment, then window.x');"
+    "let lx=5;assert(window.lx===undefined&&!('lx' in window),'a let is no property');"
+    "Object.defineProperty(window,'ro',{value:1,writable:false,configurable:true});"
+    "window.ro=2;assert(window.ro===1,'a read-only property is kept');"
+    "let refused;try{(function(){'use strict';window.ro=2})()}catch(e){refused=e.name}"
+    "assert(refused==='TypeError','strict assignment to it throws');"
+    "const other={};"
+    "Object.defineProperty(window,'who',{get(){return this},set(v){this.put=v},configurable:true});"
+    "assert(Reflect.get(window,'who',other)===other&&Reflect.get(window,'who')===window&&"
+        "Reflect.get(window,'who',window)===window,'Reflect.get keeps its receiver');"
+    "assert(Reflect.set(window,'who',7,other)&&other.put===7&&!('put' in window),'Reflect.set keeps its receiver');"
+    "assert(Reflect.set(window,'who',8)&&window.put===8,'and the window is the window');"
+    "assert(Reflect.set(window,'dataKey',9,other)&&other.dataKey===9&&!('dataKey' in window),'a data set lands on the receiver');"
+    "assert(Reflect.has(window,'wx')&&!Reflect.has(window,'nothingHere'),'has');"
+    "assert(window[0]===frames[0]&&window[1]===frames[1]&&window.length===2&&(0 in window)&&!(2 in window),'index keys');"
+    "assert(window.first===frames[0],'a child by its name');"
+    "assert(window[4294967294]===undefined&&!(4294967294 in window),'the largest index');"
+    "window[4294967295]='big';assert(window['4294967295']==='big','one past it is a name');"
+    "assert(!Reflect.set(window,'0',1)&&!Reflect.set(window,'4294967294',1),'an index is never set');"
+    "refused=undefined;try{(function(){'use strict';window[0]=1})()}catch(e){refused=e.name}"
+    "assert(refused==='TypeError','strict index assignment throws');"
+    "globalThis.readOwn=k=>window[k];"
+    "globalThis.topGet=Object.getOwnPropertyDescriptor(window,'top').get;";
+
+/* The page, a same-origin child, a cross-origin child, and the same-origin
+ * child's document replaced while a function it left behind is still held. */
+static void door_own_realm_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door own realm: parent");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *two = door_find(page.document->document, "two");
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_child_t second = door_child(&page, &page.b, "https://b.test/second");
+    os64_dom_context_t *c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one, "first", &out).context;
+    os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two, "second", &out).context;
+    door_check(c1 && c2, "frames door own realm: two children");
+    door_run(page.realm, door_own_script, "frames door own realm: the page's own window");
+    door_run(first.realm,
+        "assert(parent.acc===5&&parent.wx===1&&parent.bx===3&&parent.who===parent,'a sibling reads');"
+        "assert(Reflect.get(parent,'who',window)===window,'and keeps its receiver');"
+        "parent.fromChild=1;assert(parent.fromChild===1&&Reflect.has(parent,'fromChild'),'a sibling writes');"
+        "assert(parent[0]===window&&parent.first===window&&parent.length===2,'a sibling indexes');"
+        "assert(parent.readOwn('wx')===1,'the page\\'s function, called from here, reads its own window');"
+        "assert(Function.prototype.call.call(parent.topGet,parent)===parent,'its getter, through this realm\\'s call');"
+        "globalThis.childRead=k=>parent[k];"
+        "parent.leftRead=()=>window.x;parent.leftWrite=v=>{window.x=v};window.x='old';",
+        "frames door own realm: a same-origin sibling");
+    door_run(second.realm,
+        "denied(()=>parent.acc);denied(()=>parent.wx);denied(()=>{parent.wx=2});denied(()=>Reflect.has(parent,'wx'));"
+        "assert(parent.length===2&&parent[1]===window&&parent.top===parent,'the cross-origin set');",
+        "frames door own realm: a cross-origin realm");
+    door_run(page.realm,
+        "assert(seen.length===9&&seen[8]===true,'the sibling\\'s read of the accessor saw the window');"
+        "assert(wx===1&&fromChild===1,'the sibling\\'s write is the page\\'s');"
+        "assert(frames[0].childRead('wx')===1,'the sibling\\'s function, called from here');"
+        "assert(frames[0].Function.prototype.call.call(topGet,window)===window,'a getter through another realm\\'s call');"
+        "assert(frames[0].x==='old'&&leftRead()==='old','the frame\\'s window before replacement');",
+        "frames door own realm: the page after its children");
+    os64_dom_child_t next = door_child(&page, &page.a, "https://a.test/next");
+    door_check(os64_dom_context_replace(c1, 1, next.binding, &out) == OS64_JS_OK,
+        "frames door own realm: the same-origin child is replaced");
+    door_run(page.realm,
+        "denied(()=>leftRead());denied(()=>leftWrite('late'));"
+        "assert(frames[0].x===undefined&&!('x' in frames[0]),'the new document has no x');"
+        "frames[0].handed=leftRead;frames[0].handedWrite=leftWrite;",
+        "frames door own realm: a departed document's function reaches nothing");
+    door_run(next.realm,
+        "denied(()=>handed());denied(()=>handedWrite('late'));"
+        "assert(window.x===undefined&&typeof x==='undefined','and its window has none');"
+        "window.x='new';assert(x==='new'&&parent.frames[0].x==='new','the new document\\'s own window');",
+        "frames door own realm: the new document, handed the departed function");
+    door_close(&page);
+    door_check(settled(), "frames door own realm: teardown returns every allocation");
+}
+
 /* The audio constructor installs AudioBuffer and AudioContext in a cluster
  * binding; the plain one does not; a table that breaks the standalone rules
  * is refused and consumes nothing. */
@@ -1040,5 +1138,6 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_audio_cases(settled);
     door_large_cases(settled);
     door_miss_cases(settled);
+    door_own_realm_cases(settled);
     door_navigation_cases(settled);
 }

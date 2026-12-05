@@ -50,6 +50,12 @@ static void owner_callback_finalizer(JSRuntime *engine,JSValue value)
     os64_js_status_t result=js_owner_callback_invoke(s->runtime,OS64_JS_ABI_ID,s->keys[1],s->entry,owner_callback_never,&calls,&out);
     s->check((result==OS64_JS_BUSY || result==OS64_JS_FAILED_RUNTIME) && !calls,
         "checked callbacks: cleanup guard refuses a replacement invocation");
+    os64_js_query_t query=OS64_JS_QUERY_INIT;
+    s->check(os64_js_query_open(s->runtime,OS64_JS_ABI_ID,&query,&out)!=OS64_JS_OK ||
+        (!os64_js_query_settings_open(&query) &&
+         !os64_js_settings_realm(s->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_ENTRY,&out) &&
+         (out.status==OS64_JS_BUSY || out.status==OS64_JS_FAILED_RUNTIME)),
+        "checked callbacks: cleanup closes the settings admission query as it closes the checked query");
     if(s->scope)owner_callback_roles(s,s->scope);
     if(s->nested_clear && root->index==0) {
         JSOwnerStatus closed=js_owner_callback_close(s->runtime,OS64_JS_ABI_ID,s->keys[1]);
