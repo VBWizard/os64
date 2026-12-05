@@ -271,13 +271,22 @@ int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count
  * frame_removed, which every reader of the link asks.
  *
  * Only removal records are looked at, and contexts only while the cluster
- * has a hook. For each live child context the question is whether its element is
- * in the removed run, a climb from the element (a frame's iframe moved
- * within the document is removed by its first record and inserted by its
- * second, and the climb is not fooled by the move). A holder with no child
- * context and no refused frame never registers this consumer. A removed run
- * clears the refusal bits inside it (only while some are set), so an iframe
- * put back is offered to the hook again. */
+ * has a hook. A run whose every node is a leaf that is no iframe (no
+ * children, no shadow root) holds no frame and asks nothing more (a text
+ * node, an empty element). Otherwise, for each live child context the question is
+ * whether its element is in the removed run, a climb from the element (a
+ * frame's iframe moved within the document is removed by its first record
+ * and inserted by its second, and the climb is not fooled by the move). A
+ * holder with no child context and no refused frame never registers this
+ * consumer. A removed run clears the refusal bits inside it (only while
+ * some are set), so an iframe put back is offered to the hook again. */
+static bool frame_run_may_hold(const os64_html_node_t *run, size_t length)
+{
+    for (size_t i = 0; i < length && run; i++, run = run->next)
+        if (run->first_child || run->shadow_root || frame_iframe(run)) return true;
+    return false;
+}
+
 static bool frame_within(const os64_html_node_t *node, const os64_html_node_t *run, size_t length)
 {
     for (; node; node = os64_html_shadow_including_parent(node)) {
@@ -304,7 +313,9 @@ static const os64_html_node_t *frame_subtree_next(const os64_html_node_t *root, 
 
 static void frame_watch(os64_dom_t *dom, const os64_html_change_t *change)
 {
-    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0) return;
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0 ||
+        !frame_run_may_hold(change->removed, change->nremoved))
+        return;
     DBrowsingContext *context = dom->browsing_context;
     if (dom->cluster && dom->cluster->frame_wanted && context && !context->discarded && context->active == dom)
         for (DBrowsingContext *at = context->first_child; at; at = at->next_sibling)

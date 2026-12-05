@@ -167,12 +167,21 @@ var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === unde
 // body, each touched, so the on mode's hook gives each a context): what the
 // switch's watch for a frame's removal costs the DOM when every removal is of
 // something else. With the switch off the iframes are there and hold none.
+// The watch passes over a removed leaf at once, so churnk and churnk40 give
+// each element a text child: a removal the watch must climb for.
 function makeFrames(n) {
   for (var i = 0; i < n; i++) { var f = document.createElement('iframe'); f.name = 'frame' + i; document.body.appendChild(f); f.contentWindow; }
   prepare_churn();
 }
 var churn1Round = churnRound, churn40Round = churnRound;
 var prepare_churn1 = function () { makeFrames(1); }, prepare_churn40 = function () { makeFrames(40); };
+function churnkRound() {
+  var d = document, w = work, i, el;
+  for (i = 0; i < 3000; i++) { el = d.createElement('span'); el.id = 'churn' + i; el.textContent = 'k'; w.appendChild(el); }
+  while (w.firstChild) w.removeChild(w.firstChild);
+}
+var churnk40Round = churnkRound;
+var prepare_churnk = prepare_churn, prepare_churnk40 = prepare_churn40;
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch
