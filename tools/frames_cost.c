@@ -1,0 +1,327 @@
+/* frames_cost: what yonder.conf's `frames = on` costs a script, measured on
+ * the host. A measuring tool, not a suite: it passes nothing and fails
+ * nothing; tools/frames_cost.sh builds it and prints a table.
+ *
+ * It opens one small page the way yonder does in each MODE, runs the
+ * shared setup script (tools/frames_cost.js), then times ROUNDS calls of
+ * one part's `<part>Round()`, each followed by the page's timers on a fake
+ * clock, and prints the median round. The modes are the steps between the
+ * switch's two ends, so a difference can be put on the step that makes it:
+ *
+ *   none      the document and its page state, no runtime (a page with no
+ *             script with the switch off)
+ *   off       the switch off: a standalone binding, no browser jobs
+ *   jobs      a standalone binding with the browser-job policy
+ *   noorigin  the switch's cluster, a binding with no origin
+ *   noroot    the cluster and the binding's origin, no root context (so no
+ *             window proxy: the origin's own costs)
+ *   on        the switch on: cluster, origin, root context and its proxy
+ *
+ * Every binding gets a census hook, as yonder's does on every page
+ * (scripts.c installs one whenever the page has a record, which is every
+ * navigation). The heap is the host's malloc behind os64's allocator names,
+ * the clock CLOCK_MONOTONIC: a host time is a ratio and a place to look,
+ * never a time on the P5.
+ *
+ *   frames_cost MODE PARTS.js PART [ROUNDS]
+ *   frames_cost MODE --start PAGE.html [PAGES]   (a page's start, by step)
+ */
+#include <dom/dom.h>
+#include <dom/frames.h>
+#include <html/html.h>
+#include <page/page.h>
+#include <way/origin.h>
+#include <os64/js.h>
+#include <os64/js_engine.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <stdint.h>
+#include "os64/date.h"
+
+/* tools/test_js_port_calendar.c reads the wall clock from here. */
+os64_time_t js_test_clock = {.epoch = 1700000000, .ticks_into_second = 37, .ticks_per_second = 100};
+int js_test_clock_failed;
+
+/* os64's allocator, file and clock entry points, answered by the host. The
+ * allocator counts live bytes so --start can say what a page holds. */
+static size_t live_bytes, peak_bytes;
+typedef struct { size_t size; size_t pad; } Hdr;
+void *os64_malloc(size_t n)
+{
+    Hdr *h = malloc(sizeof(Hdr) + n);
+    if (!h) return NULL;
+    h->size = n;
+    live_bytes += n;
+    if (live_bytes > peak_bytes) peak_bytes = live_bytes;
+    return h + 1;
+}
+void *os64_malloc_from(size_t n, const void *caller) { (void)caller; return os64_malloc(n); }
+size_t os64_malloc_size(const void *p) { return p ? ((const Hdr *)p)[-1].size : 0; }
+void os64_free(void *p)
+{
+    if (!p) return;
+    live_bytes -= os64_malloc_size(p);
+    free((Hdr *)p - 1);
+}
+void *os64_realloc(void *p, size_t n)
+{
+    if (!p) return os64_malloc(n);
+    if (!n) { os64_free(p); return NULL; }
+    void *q = os64_malloc(n);
+    if (!q) return NULL;
+    size_t o = os64_malloc_size(p);
+    memcpy(q, p, o < n ? o : n);
+    os64_free(p);
+    return q;
+}
+void *os64_calloc(size_t c, size_t s)
+{
+    if (s && c > SIZE_MAX / s) return NULL;
+    void *p = os64_malloc(c * s);
+    if (p) memset(p, 0, c * s);
+    return p;
+}
+const char *os64_getenv(const char *key) { return getenv(key); }
+int64_t os64_write(int32_t fd, const void *data, size_t n) { (void)fd; (void)data; return (int64_t)n; }
+void os64_exit(int32_t status) { exit(status); }
+int64_t os64_open(const char *path, const char *mode) { (void)path; (void)mode; return -1; }
+int64_t os64_read(int32_t h, void *b, size_t s) { (void)h; (void)b; (void)s; return -1; }
+int64_t os64_close(int32_t h) { (void)h; return 0; }
+void os64_yield(void) {}
+static uint64_t mono_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+int64_t os64_micros(void) { return (int64_t)(mono_ns() / 1000); }
+/* The page's clock: timers fire by moving it, never by waiting. */
+static uint64_t fake_ms;
+static uint64_t now_ms(void *o) { (void)o; return fake_ms; }
+static uint64_t now_us(void *o) { (void)o; return fake_ms * 1000; }
+
+static const char page_html[] =
+    "<!doctype html><html><head><title>bench</title></head><body>"
+    "<h1>JavaScript in a page</h1><p>text</p><pre id=out></pre><div id=work></div>"
+    "<div id=named style=\"display: none\"></div></body></html>";
+
+static char *read_file(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); exit(2); }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *b = malloc((size_t)n + 1);
+    if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) exit(2);
+    b[n] = 0;
+    fclose(f);
+    *len = (size_t)n;
+    return b;
+}
+
+typedef struct {
+    os64_js_runtime_t *rt;
+    os64_dom_cluster_t *cluster;
+    os64_dom_t *dom;
+    os64_dom_context_t *context;
+    os64_html_document_t *doc;
+    os64_page_state_t *state;
+    bool consumed;
+} Page;
+
+static size_t misses_heard;
+static void heard(void *opaque, const char *name) { (void)opaque; (void)name; misses_heard++; }
+/* --start's steps, summed over the pages opened. */
+static double t_runtime, t_output, t_intl, t_cluster, t_dom, t_context;
+
+static int open_page(Page *p, const char *mode, const char *html, size_t html_len)
+{
+    memset(p, 0, sizeof(*p));
+    os64_html_options_t ho = os64_html_options_default();
+    ho.charset = "utf-8";
+    os64_html_parser_t *parser = os64_html_parser_new(&ho);
+    os64_html_parser_feed(parser, html, html_len);
+    p->doc = os64_html_parser_finish(parser);
+    p->state = os64_page_state_create(p->doc, 0);
+    if (!strcmp(mode, "none")) return 0;
+    bool off = !strcmp(mode, "off"), jobs = !strcmp(mode, "jobs"), noorigin = !strcmp(mode, "noorigin"),
+         noroot = !strcmp(mode, "noroot"), on = !strcmp(mode, "on");
+    if (!off && !jobs && !noorigin && !noroot && !on) { fprintf(stderr, "unknown mode %s\n", mode); return -1; }
+    os64_js_config_t config = {os64_js_default_limits()};
+    config.limits.stack_bytes = 1024 * 1024;
+    config.limits.memory_bytes = (size_t)512 << 20;
+    config.limits.execution_ms = 600000;
+    config.limits.jobs_per_turn = (uint64_t)1 << 20;
+    os64_js_outcome_t out;
+    uint64_t t0 = mono_ns();
+    if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID, &p->rt, &out) != OS64_JS_OK) {
+        fprintf(stderr, "runtime: %s\n", out.message);
+        return -1;
+    }
+    uint64_t t1 = mono_ns();
+    /* yonder installs output and Intl before a browser-jobs binding or a
+     * cluster opens its installation task (scripts.c ensure_runtime). */
+    if (os64_js_install_output(p->rt, 1, OS64_JS_OUTPUT_CONSOLE, &out) != OS64_JS_OK) return -1;
+    uint64_t t2 = mono_ns();
+    if (!getenv("NOINTL") && os64_js_install_intl(p->rt, "en-US", &out) != OS64_JS_OK) {
+        fprintf(stderr, "intl: %s\n", out.message);
+        return -1;
+    }
+    uint64_t t3 = mono_ns();
+    os64_dom_options_t o = os64_dom_default_options();
+    o.url = "https://a.test/page";
+    o.modern = true;
+    o.shadow_trees = true;
+    o.ranges = true;
+    o.now_ms = now_ms;
+    o.now_us = now_us;
+    uint64_t t4 = t3, t5;
+    if (off || jobs) {
+        p->dom = os64_dom_create_with_audio_renderer(p->rt, p->doc, p->state, &o, jobs, NULL, NULL, &out);
+        t5 = t4 = mono_ns();
+    } else {
+        const os64_dom_cluster_limits_t lim = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+        p->cluster = os64_dom_cluster_create_with_browser_jobs(p->rt, &lim, &out);
+        if (!p->cluster) { fprintf(stderr, "cluster: %s\n", out.message); return -1; }
+        t4 = mono_ns();
+        os64_js_realm_t *realm = os64_js_primary_realm(p->rt, OS64_JS_ABI_ID, &out);
+        way_origin_t origin;
+        way_origin_of("https://a.test/", 0, &origin);
+        os64_dom_admission_t a = noorigin
+            ? os64_dom_create_in_realm(p->cluster, realm, p->doc, p->state, &o, &out)
+            : os64_dom_create_in_realm_with_origin(p->cluster, realm, p->doc, p->state, &o, &origin, &out);
+        p->dom = a.binding;
+        p->consumed = a.consumed;
+        t5 = mono_ns();
+        if (!p->dom) { fprintf(stderr, "dom: %s\n", out.message); return -1; }
+        if (on) {
+            os64_dom_context_result_t r = os64_dom_context_create(p->cluster, NULL, p->dom, NULL, "", &out);
+            if (!r.context) { fprintf(stderr, "context: %s\n", out.message); return -1; }
+            p->context = r.context;
+        }
+    }
+    uint64_t t6 = mono_ns();
+    if (!p->dom) { fprintf(stderr, "dom: %s\n", out.message); return -1; }
+    os64_dom_set_global_miss(p->dom, heard, NULL);
+    t_runtime += (t1 - t0) / 1e6;
+    t_output += (t2 - t1) / 1e6;
+    t_intl += (t3 - t2) / 1e6;
+    t_cluster += p->cluster ? (t4 - t3) / 1e6 : 0;
+    t_dom += (p->cluster ? t5 - t4 : t4 - t3) / 1e6;
+    t_context += (t6 - t5) / 1e6;
+    return 0;
+}
+
+static void close_page(Page *p)
+{
+    if (p->cluster) {
+        os64_dom_cluster_drain(p->cluster);
+        os64_js_destroy(p->rt);
+        os64_dom_cluster_free(p->cluster);
+    } else if (p->rt) {
+        os64_dom_drain(p->dom);
+        os64_js_destroy(p->rt);
+        os64_dom_free(p->dom);
+        os64_page_state_free(p->state);
+        os64_html_document_free(p->doc);
+        return;
+    }
+    if (!p->consumed) {
+        os64_page_state_free(p->state);
+        os64_html_document_free(p->doc);
+    }
+}
+
+static int run(Page *p, const char *src, const char *name)
+{
+    os64_js_outcome_t out;
+    if (os64_js_run(p->rt, src, strlen(src), name, &out) != OS64_JS_OK) {
+        fprintf(stderr, "%s: status %d %s\n%s\n", name, out.status, out.message, out.stack_trace);
+        return -1;
+    }
+    return 0;
+}
+
+static void drain_timers(Page *p)
+{
+    os64_js_outcome_t out;
+    for (;;) {
+        uint64_t next = os64_dom_timer_next(p->dom);
+        if (next == UINT64_MAX) break;
+        if (next > fake_ms) fake_ms = next;
+        if (!os64_dom_timer_fire(p->dom, fake_ms, &out)) break;
+        if (out.status != OS64_JS_OK) { fprintf(stderr, "timer: %d %s\n", out.status, out.message); break; }
+    }
+}
+
+static int start(const char *mode, const char *path, int pages)
+{
+    size_t len;
+    char *html = read_file(path, &len);
+    double total = 0;
+    size_t peak = 0, held = 0;
+    for (int i = 0; i < pages; i++) {
+        Page p;
+        size_t base = live_bytes;
+        peak_bytes = live_bytes;
+        uint64_t t0 = mono_ns();
+        if (open_page(&p, mode, html, len) < 0) return 1;
+        total += (mono_ns() - t0) / 1e6;
+        if (peak_bytes - base > peak) peak = peak_bytes - base;
+        held = live_bytes - base;
+        close_page(&p);
+    }
+    printf("START %s: %.3f ms a page (runtime %.3f output %.3f intl %.3f cluster %.3f binding %.3f context %.3f); "
+           "held after start %zu bytes, peak %zu\n", mode, total / pages, t_runtime / pages, t_output / pages,
+           t_intl / pages, t_cluster / pages, t_dom / pages, t_context / pages, held, peak);
+    free(html);
+    return 0;
+}
+
+static int compare(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : x > y;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 4) {
+        fprintf(stderr, "usage: frames_cost MODE PARTS.js PART [ROUNDS] | frames_cost MODE --start PAGE.html [PAGES]\n");
+        return 2;
+    }
+    const char *mode = argv[1];
+    if (!strcmp(argv[2], "--start")) return start(mode, argv[3], argc > 4 ? atoi(argv[4]) : 20);
+    size_t slen;
+    char *setup = read_file(argv[2], &slen);
+    const char *part = argv[3];
+    int rounds = argc > 4 ? atoi(argv[4]) : 7;
+    if (rounds < 1) rounds = 1;
+    Page p;
+    if (open_page(&p, mode, page_html, sizeof(page_html) - 1) < 0) return 1;
+    if (run(&p, setup, argv[2]) < 0) return 1;
+    drain_timers(&p);
+    char call[256];
+    snprintf(call, sizeof(call), "prepare_%s()", part);
+    if (run(&p, call, "prepare") < 0) return 1;
+    drain_timers(&p);
+    double *t = calloc((size_t)rounds, sizeof(double));
+    double sum = 0;
+    snprintf(call, sizeof(call), "%sRound()", part);
+    for (int r = 0; r < rounds; r++) {
+        uint64_t t0 = mono_ns();
+        if (run(&p, call, part) < 0) return 1;
+        drain_timers(&p);
+        t[r] = (mono_ns() - t0) / 1e6;
+        sum += t[r];
+    }
+    qsort(t, (size_t)rounds, sizeof(double), compare);
+    printf("RESULT %s %s %.2f (median round %.3f) heard %zu\n", mode, part, sum, t[rounds / 2], misses_heard);
+    free(t);
+    close_page(&p);
+    free(setup);
+    return 0;
+}
