@@ -373,10 +373,12 @@ object for its capture, the holder's record and the engine's job entry,
 and read the clock three times a job. Engine patch 0050 lets an owned job
 carry a payload inside its queue entry (`JS_EnqueueJobPayload`, a run and
 a finalize hook), so the capture rides in the entry and the engine
-finalizes it once, whether the job runs or is discarded. The payload's
-callback asks through `os64_js_query_job_callback`, which stands on the
-observation that admitted the job and leaves the clock to the one after
-it (libjs CONTRACT.md § Fast queries gives the rule and its bound);
+finalizes it once, whether the job runs, is discarded or meets failed
+code. The payload's callback asks through `os64_js_query_job_callback`,
+which, as a payload job's first callback, stands on the observation that
+admitted the job and leaves the clock to the one after it (libjs
+CONTRACT.md § Fast queries gives the rule, its bound and the mark that
+limits it to payload jobs);
 listeners, scheduled and synchronous
 callbacks ask through the pass's `os64_js_query_callback_with_settings`.
 Measured on the host driver, policy alone (`jobs` against off): callbacks
