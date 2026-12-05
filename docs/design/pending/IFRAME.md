@@ -367,6 +367,24 @@ inside a 1.5 s budget, which is what lets `--exit-when-loaded` see the set
 through, since it leaves a page whose only work for 3 s has been timers;
 `js-bench-all.html` runs every part in one page.
 
+**As built, F.7.13 (#845): a queued microtask is one allocation and one
+clock read.** Under the browser-job policy `queueMicrotask` made a holder
+object for its capture, the holder's record and the engine's job entry,
+and read the clock three times a job. Engine patch 0050 lets an owned job
+carry a payload inside its queue entry (`JS_EnqueueJobPayload`, a run and
+a finalize hook), so the capture rides in the entry and the engine
+finalizes it once, whether the job runs or is discarded. The payload's
+callback asks through `os64_js_query_job_callback`, which stands on the
+observation that admitted the job and leaves the clock to the one after
+it (libjs CONTRACT.md § Fast queries gives the rule and its bound);
+listeners, scheduled and synchronous
+callbacks ask through the pass's `os64_js_query_callback_with_settings`.
+Measured on the host driver, policy alone (`jobs` against off): callbacks
+1.08x and micro1 1.33x (from 1.25x and 2.16x); with the switch on, evt1
+1.09x, callbacks 1.13x and micro1 1.56x (from 1.21x, 1.29x and 2.44x). A
+callback's settings scope costs the callback and not the calls inside it,
+and a timer firing's ten clock reads are both modes' (DEBTS.md).
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a
