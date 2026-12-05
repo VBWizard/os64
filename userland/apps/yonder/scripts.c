@@ -145,8 +145,9 @@ struct yonder_scripts {
     bool writing;
     uint64_t written;
     // Which types the document's on<type> attributes name, at the tree
-    // version it was last looked at: a page whose only script is a handler
-    // attribute has no runtime until an event one of them names.
+    // version it was last looked at: with `frames` off, a page whose only
+    // script is a handler attribute has no runtime until an event one of
+    // them names (with it on, the runtime is made with the host).
     uint64_t handlers_version;
     bool handlers_scanned;
     os64_dom_handler_mask_t handlers;

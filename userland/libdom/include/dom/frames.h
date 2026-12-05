@@ -49,9 +49,9 @@ os64_dom_admission_t os64_dom_create_in_realm_with_origin(os64_dom_cluster_t *,
 /* The same, with Web Audio: the tables os64_dom_create_with_audio_renderer
  * takes, under its rules (a provider needs both sample hooks; a live renderer
  * needs a provider and all of its own hooks; both must outlive the binding).
- * AudioBuffer and AudioContext are installed only when the provider is given.
- * A table that breaks the rules is BAD_ARGUMENT and consumes nothing, as an
- * invalid origin is. */
+ * AudioBuffer is installed when the provider is given, and AudioContext when
+ * the live renderer is too. A table that breaks the rules is BAD_ARGUMENT
+ * and consumes nothing, as an invalid origin is. */
 os64_dom_admission_t os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *,
     os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *,
     const os64_dom_options_t *, const way_origin_t *,

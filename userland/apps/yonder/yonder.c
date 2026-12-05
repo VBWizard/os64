@@ -17860,9 +17860,10 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
     yonder_scripts_set_cookies(host, &cookies);
     // With the switch on the cluster takes the document and its state now,
-    // while only the parser borrows them: a runtime for every HTML page
-    // shown with scripts on, script or no script (IFRAME.md § The Page
-    // tree, as built). One that cannot be made leaves the host retired.
+    // as a group's first member may be taken with its borrowers: a runtime
+    // for every page that gets a script host, script or no script (IFRAME.md
+    // § The Page tree, as built). One that cannot be made leaves the host
+    // retired.
     os64_js_outcome_t out;
     if (s_frames_switch && host != NULL && !yonder_scripts_start(host, &out)) {
         char line[OS64_JS_MESSAGE_CAP + 96];

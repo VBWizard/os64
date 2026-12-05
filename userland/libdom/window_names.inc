@@ -16,10 +16,10 @@ bool d_window_named_match(const os64_html_node_t *node, const char *name)
     return attr && os64_streq(attr->value, name);
 }
 
-/* Inside a page's call the walk answers to its budget. Outside one (BAD_ARGUMENT:
- * a binding's installation reading the global, which a miss sends down the
- * prototype chain to this object) there is no budget to ask, and the walk is
- * bounded by the document. */
+/* Inside a page's call the walk answers to its budget, so a page cannot hold
+ * the window in a lookup. Outside one (BAD_ARGUMENT) there is no budget to
+ * ask and no page's code waiting on the answer, and the walk is bounded by
+ * the document. */
 static int window_names_poll(os64_dom_t *dom, JSContext *ctx, size_t *steps)
 {
     if (++*steps % 64) return 0;

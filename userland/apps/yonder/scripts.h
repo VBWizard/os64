@@ -274,12 +274,14 @@ size_t yonder_script_stack_limit(size_t stack);
 yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_t *state,
                                      const yonder_scripts_options_t *options);
 // The runtime made now rather than at the first need: with `frames` on, the
-// window calls this once the host's user agent and cookies are set, while
-// nothing yet borrows the document or its state but the parser, so the
-// cluster can take both. False when it could not be made: the host is
-// retired, as a runtime that fails at its first need is, and the page is
-// read without its scripts; `*out` says why. Whether or not it is true, the
-// document and state may now be the cluster's (yonder_scripts_document_free).
+// window calls this once the host's user agent and cookies are set, before
+// any model borrows the state. The cluster can take the document while it
+// still parses and has borrowers, because a group's first member may have
+// both (libhtml), and the state with it. False when it could not be made:
+// the host is retired, as a runtime that fails at its first need is, and
+// the page is read without its scripts; `*out` says why. Whether or not it
+// is true, the document and state may now be the cluster's
+// (yonder_scripts_document_free).
 bool yonder_scripts_start(yonder_scripts_t *scripts, os64_js_outcome_t *out);
 // Where a page's document and its control state go when the page does, in
 // place of os64_page_state_free and os64_html_document_free: freed, state
