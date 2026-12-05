@@ -828,8 +828,8 @@ static const char *rp_index_read(const char *folder, RpIndex *x, RpFault *fault)
     return bad;
 }
 /* Whether line `e` is the one kept for job `id` of `kind` at `url`: by
- * the job's own identity too (a script's token, a sheet's place in its
- * page's table), so two jobs of one kind and address each take the
+ * the job's own identity too (rp_job_id), so two jobs of one kind and
+ * address, a stylesheet and a preload among them, each take the
  * outcome their own fetch had; a version 1 line records none. */
 static bool rp_entry_is(const RpEntry *e, uint32_t kind, const char *url, uint32_t id) {
     return e->kind==kind && (e->any_id || e->id==id) && !strcmp(e->url,url);
@@ -989,11 +989,12 @@ static const char *rp_job_url(const RpJob *j) {
                                       : ((const yonder_sheet_job_t *)j->work.job)->url;
 }
 /* The identity a script's or a sheet's job carries, which the kept index
- * records beside its address: a script's token, a sheet's place in its
- * page's table. */
+ * records beside its address: a script's token, a sheet's
+ * yonder_diag_sheet_identity, as the keeper writes it. */
 static uint32_t rp_job_id(const RpJob *j) {
-    return j->kind==YONDER_JOB_SCRIPT ? ((const yonder_script_job_t *)j->work.job)->token
-                                      : (uint32_t)((const yonder_sheet_job_t *)j->work.job)->index;
+    if(j->kind==YONDER_JOB_SCRIPT) return ((const yonder_script_job_t *)j->work.job)->token;
+    const yonder_sheet_job_t *s=j->work.job;
+    return yonder_diag_sheet_identity(s->index,s->preload);
 }
 static bool rp_names(const RpEntry *e, const RpJob *j) { return rp_entry_is(e,j->kind,rp_job_url(j),rp_job_id(j)); }
 /* THE KEPT ORDER, when the answers come from a kept index (NULL when they
@@ -2904,6 +2905,41 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         printf("  two async scripts did not run in the order they were kept in\n"); bad++;
     }
     free(record); free(f1); free(f2); free(f3); free(f4); free(f5); free(dfolder); free(dir);
+
+    /* A style preload and a stylesheet for one address, first in their two
+     * tables, which do not share a fetch (their crossorigin differs): where
+     * the page was kept the stylesheet's response came first and the
+     * preload's fetch failed. The page asks for the preload first, so
+     * unless a preload's identity is its own (yonder_diag_sheet_identity)
+     * the replay hands the preload the stylesheet's line and the
+     * stylesheet the preload's, and each element fires the other's event.
+     * The keeper answers in the order jobs are asked, so only a written
+     * index can keep them the other way round. */
+    dir=rp_cat(work,"/preload-twin","");
+    dfolder=rp_cat(dir,"/fixture.test-0001.d","");
+    if(!rp_put_dir(dir) || !rp_put_dir(dfolder)) bad++;
+    static const char kTwinRecord[]="address: http://fixture.test/twin\nverdict: clean\nstatus: 200 OK\n"
+        "final address: http://fixture.test/twin\nbody: html\ncontent-type: text/html\ncharset: \nencrypted: no\nkept: whole\n";
+    static const char kTwinPage[]="<!doctype html><head><script>var seen='';</script>"
+        "<link rel=preload as=style href=a.css crossorigin onload=\"seen+='P'\" onerror=\"seen+='p'\">"
+        "<link rel=stylesheet href=a.css onload=\"seen+='S'\" onerror=\"seen+='s'\"></head><body><p>twin</p>"
+        "<script>setTimeout(function(){if(seen.length==2&&seen.indexOf('S')>=0&&seen.indexOf('p')>=0)sheetsAsKept();"
+        "else wrongSheets()},1000)</script>";
+    char twin_index[256];
+    snprintf(twin_index,sizeof(twin_index),"# yonder kept index 2\n"
+             "1\tsheet\thttp://fixture.test/a.css\tcame\thttp://fixture.test/a.css\t\t%u\n"
+             "2\tsheet\thttp://fixture.test/a.css\tfailed\thttp://fixture.test/a.css\t\t%u\n",
+             (unsigned)yonder_diag_sheet_identity(0,false),(unsigned)yonder_diag_sheet_identity(0,true));
+    f1=rp_cat(dir,"/fixture.test-0001.txt",""); f2=rp_cat(dir,"/fixture.test-0001.html","");
+    f3=rp_cat(dfolder,"/index",""); f4=rp_cat(dfolder,"/1.css","");
+    if(!rp_put_record(f1,kTwinRecord,kTwinPage,2) || !rp_put(f2,kTwinPage,sizeof(kTwinPage)-1) ||
+       !rp_put(f3,twin_index,strlen(twin_index)) || !rp_put(f4,"p{color:red}",12)) bad++;
+    rc=rp_replay_copy(dir,"fixture.test-0001.txt",60000,&t,&record);
+    if(rc!=0 || t.states[RP_INCOMPLETE]!=0 || t.states[RP_UNFINISHED]!=0 || record==NULL ||
+       strstr(record,"sheetsAsKept")==NULL || strstr(record,"wrongSheets")!=NULL) {
+        printf("  a preload and a stylesheet for one address did not each take their own kept line\n"); bad++;
+    }
+    free(record); free(f1); free(f2); free(f3); free(f4); free(dfolder); free(dir);
 
     /* A page that goes somewhere of its own: the replay stops there, says
      * where it went, and the timer the page set for later never fires. */

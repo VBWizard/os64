@@ -8408,8 +8408,9 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // preload's arrival (preload_arrived).
     bool came = got != NULL && got->ok;
     if (!job->input_present)
-        diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET, (uint32_t)job->index,
-                  job->url, came ? got->url : job->url, came ? got->label : "",
+        diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
+                  yonder_diag_sheet_identity(job->index, false), job->url, came ? got->url : job->url,
+                  came ? got->label : "",
                   came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
     sh->waiting = false;
     sh->id = 0;

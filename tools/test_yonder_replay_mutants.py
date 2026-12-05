@@ -37,6 +37,7 @@ WINDOW = 'tools/test_yonder_scripts_host.sh'
 DIAG = 'userland/apps/yonder/diag.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 PRELOADS = 'userland/apps/yonder/style_preload.inc'
+SHEET_ID = 'userland/apps/yonder/diag.h'
 DIFF = str(pathlib.PurePath('tools', 'yonder_corpus_diff.py'))
 
 # THE INPUTS A VERSION 2 RECORD MUST SAY (REPLAY.md § 3), the runner's
@@ -339,6 +340,11 @@ mutants = [
      '    bool came = got != NULL && got->fetched && got->usable;\n    diag_keep(',
      '    bool came = got != NULL && got->fetched && got->usable;\n    if (false) diag_keep(',
      PROOF),
+    # § 4: a preload's identity is marked as a preload's, so a preload and
+    # a stylesheet for one address at the same place are two jobs.
+    ('preload-identity-unmarked', SHEET_ID,
+     '    return (uint32_t)index | (preload ? YONDER_DIAG_SHEET_PRELOAD : 0u);',
+     '    (void)preload;\n    return (uint32_t)index;', PROOF),
     ('fed-sheet-kept-again', YONDER,
      '    if (!job->input_present)\n        diag_keep(',
      '    if (true)\n        diag_keep(',

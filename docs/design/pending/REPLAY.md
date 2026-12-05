@@ -351,7 +351,12 @@ job; a job with no line left is `REPLAY incomplete`; a line no job took
 is `REPLAY incomplete never asked for`.
 
 A style preload's fetch is a `sheet` line, its identity the preload's
-place in its page's table of preloads, kept as a sheet's is: `came` only
+place in its page's table of preloads marked as a preload's, with the top
+bit of the 32-bit number set (2147483648 and up; a stylesheet's is its
+place in its own table, below that), so a preload and a stylesheet for one
+address at the same place in their two tables are two jobs and not one
+(`yonder_diag_sheet_identity`, diag.h, which the keeper and the replay
+both call). It is kept as a sheet's is: `came` only
 when its response was CSS. The stylesheet that consumes the preload is
 fed those bytes and fetches nothing, so it has no line of its own; one
 whose preload's bytes were not retained fetches, and is kept as any sheet.
