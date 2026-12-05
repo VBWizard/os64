@@ -1,10 +1,10 @@
-/* A job payload's callback and the budget (CONTRACT.md § Fast queries): the
- * payload's first callback stands on the observation that admitted its job,
- * any other callback (an ordinary job's included) observes in full, and the
- * observation after the job notices a deadline the callback spent. The
- * payloads are made the way a binding makes them: captured through a pass,
- * enqueued with JS_EnqueueJobPayload, finalized once by the engine whether
- * the job runs, is discarded or meets failed code. */
+/* A job payload's callback and the budget (CONTRACT.md § Fast queries): a
+ * callback reached inside a call reads the clock no times, in a payload job,
+ * in an ordinary job and from script, and the observation after the job
+ * notices a deadline the callback spent. The payloads are made the way a
+ * binding makes them: captured through a pass, enqueued with
+ * JS_EnqueueJobPayload, finalized once by the engine whether the job runs,
+ * is discarded or meets failed code. */
 enum { PAYLOAD_CALL, PAYLOAD_TWICE, PAYLOAD_SILENT, PAYLOAD_REFUSED_FIRST };
 
 typedef struct {
@@ -41,7 +41,7 @@ static JSValue payload_callback(PayloadJob *job, unsigned which)
     payload_body_reads = -1;
     JSValue value = JS_UNDEFINED;
     const char *why = NULL;
-    os64_js_status_t status = os64_js_query_job_callback(&f->query, f->realm, &job->record,
+    os64_js_status_t status = os64_js_query_callback_with_settings(&f->query, f->realm, &job->record,
         payload_body, NULL, &value, &why);
     f->reads[which][0] = payload_body_reads < 0 ? -1 : payload_body_reads - start;
     f->reads[which][1] = clock_reads - start;
@@ -58,7 +58,7 @@ static JSValue payload_run(JSContext *ctx, void *payload)
         /* No body: refused at admission, before anything runs. */
         PayloadFixture *f = job->fixture;
         JSValue value = JS_UNDEFINED;
-        f->refused = os64_js_query_job_callback(&f->query, f->realm, &job->record,
+        f->refused = os64_js_query_callback_with_settings(&f->query, f->realm, &job->record,
             NULL, NULL, &value, NULL);
         return payload_callback(job, 1);
     }
@@ -93,7 +93,7 @@ static JSValue payload_enqueue(JSContext *ctx, JSValueConst self, int argc, JSVa
     return JS_UNDEFINED;
 }
 
-/* direct(callback): the job form reached outside any job. */
+/* direct(callback): the callback form reached from script, outside any job. */
 static JSValue payload_direct(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self; (void)argc;
@@ -151,8 +151,8 @@ static JSValue raw_ordinary_job(JSContext *ctx, int argc, JSValueConst *argv)
 }
 
 /* libjs discards a failed realm's jobs before executing them, so the
- * engine's failed-code branch is reached here, on a raw runtime: the peek
- * tells a payload job from an ordinary one, and a payload job whose context
+ * engine's failed-code branch is reached here, on a raw runtime: an ordinary
+ * job and a payload job peek and run alike, and a payload job whose context
  * is marked failed is refused its body and finalized once. */
 static void raw_payload_cases(void)
 {
@@ -165,14 +165,14 @@ static void raw_payload_cases(void)
     JS_EnableExecutionScopeTracking(runtime);
     JSJobInfo info = {0};
     check(JS_EnqueueJob(ctx, raw_ordinary_job, 0, NULL) == 0 &&
-          JS_PeekPendingJob(runtime, &info) && !info.payload,
-          "raw job payloads: the peek says an ordinary job is not a payload job");
+          JS_PeekPendingJob(runtime, &info) && info.context == ctx,
+          "raw job payloads: the peek sees an ordinary job");
     JSContext *job_context = NULL;
     check(JS_ExecutePendingJob(runtime, &job_context) == 1, "raw job payloads: the ordinary job runs");
     char bytes[16] = {0};
     check(JS_EnqueueJobPayload(ctx, ctx, ctx, &raw_payload_class, bytes, sizeof(bytes)) == 0 &&
-          JS_PeekPendingJob(runtime, &info) && info.payload,
-          "raw job payloads: the peek says a payload job is one");
+          JS_PeekPendingJob(runtime, &info) && info.context == ctx,
+          "raw job payloads: the peek sees a payload job as it sees any job");
     check(JS_MarkContextExecutableFailed(ctx), "raw job payloads: the context marked failed");
     int executed = JS_ExecutePendingJob(runtime, &job_context);
     check(executed == -1 && raw_payload_runs == 0 && raw_payload_finalized == 1 && !JS_IsJobPending(runtime),
@@ -221,28 +221,26 @@ static void job_payload_cases(void)
                   f.runs == 1 && f.called == 1 && f.finalized == 1,
                   "job payloads: a payload runs once and is finalized once");
             check(f.reads[0][0] == 0 && f.reads[0][1] == 0,
-                  "job payloads: the first callback stands on the job's observation, before and after");
+                  "job payloads: a payload job's callback reads the clock no times, before or after");
             check(realm_execute(f.realm, "enqueue(()=>{ran++},1);", &out) == OS64_JS_OK &&
                   f.runs == 2 && f.called == 3 && f.finalized == 2 && f.reads[0][1] == 0,
                   "job payloads: a job calling back twice runs both");
-            check(f.reads[1][0] == 1 && f.reads[1][1] == 2,
-                  "job payloads: the second callback in a job observes in full");
+            check(f.reads[1][0] == 0 && f.reads[1][1] == 0,
+                  "job payloads: the second callback in a job reads the clock no times");
             check(realm_execute(f.realm, "enqueue(()=>{ran++},2);", &out) == OS64_JS_OK &&
                   f.runs == 3 && f.called == 3 && f.finalized == 3,
                   "job payloads: a silent payload is finalized without a callback");
             check(realm_execute(f.realm, "direct(()=>{ran++});", &out) == OS64_JS_OK &&
-                  f.called == 4 && f.reads[0][0] == 1 && f.reads[0][1] == 2,
-                  "job payloads: a job that never called back leaves no observation for a later callback");
+                  f.called == 4 && f.reads[0][0] == 0 && f.reads[0][1] == 0,
+                  "job payloads: a callback reached from script reads the clock no times");
             check(realm_execute(f.realm, "Promise.resolve().then(()=>direct(()=>{ran++}));", &out) == OS64_JS_OK &&
-                  f.called == 5 && f.reads[0][0] == 1 && f.reads[0][1] == 2,
-                  "job payloads: a callback inside an ordinary job observes in full");
-            /* The refused attempt runs nothing, so the job's observation still
-             * describes the state the second attempt enters: it takes the mark. */
+                  f.called == 5 && f.reads[0][0] == 0 && f.reads[0][1] == 0,
+                  "job payloads: a callback inside an ordinary job (a reaction) reads the clock no times");
             check(realm_execute(f.realm, "enqueue(()=>{ran++},3);", &out) == OS64_JS_OK &&
                   f.refused == OS64_JS_BAD_ARGUMENT && f.called == 6 && f.finalized == 4,
                   "job payloads: a first attempt refused at admission, then a second");
             check(f.reads[1][0] == 0 && f.reads[1][1] == 0,
-                  "job payloads: an attempt refused at admission leaves the mark to the next");
+                  "job payloads: the attempt after a refusal reads the clock no times");
             os64_js_destroy(f.runtime);
         }
         if (payload_open(&f, policy)) {

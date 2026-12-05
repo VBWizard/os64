@@ -1876,9 +1876,6 @@ void d_scheduled_call(os64_dom_t *, const DScheduledCallback *, JSValueConst,
 JSValue d_scheduled_invoke(os64_dom_t *, JSContext *, const DScheduledCallback *,
                            JSValueConst, int, JSValueConst *);
 JSValue d_scheduled_construct(os64_dom_t *, JSContext *, const DScheduledCallback *);
-/* A job payload's callback, invoked as the job's first act (no arguments,
- * `this` undefined): os64_js_query_job_callback's entry. */
-JSValue d_scheduled_job_invoke(os64_dom_t *, JSContext *, const DScheduledCallback *);
 
 /* Record reporting provenance without moving a revoked-proxy error from
  * invocation to registration. A catchable lookup failure uses the registering

@@ -1261,8 +1261,7 @@ whose incarnation is not its runtime's.
 | `os64_js_query_settings_open(q)` | the checks `os64_js_query_settings_realm` makes before it resolves a role | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; an active checked scope and turn | the same, the role, the realm's admission and the legacy escape (no realm is answered) |
 | `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
 | `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
-| `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | the pass open; callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; the observations before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, and the failure's limit and host error |
-| `os64_js_query_job_callback(q, entry, record, body, opaque, value, why)` | the same | the row above, except that a job payload's first callback takes the observation that admitted its job as its entry observation and the one that follows the job as its exit observation, checking only the verdicts no clock decides | the row above, and the two clock reads |
+| `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | the pass open; callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; cancellation and the allocator's failures latched before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, the failure's limit and host error, and, inside an active call, the clock read before and after the body |
 
 Each fast form shares its checks with the checked form's code, so the two
 cannot drift apart. Each answers NULL, false, or a status, where its checked
@@ -1275,28 +1274,24 @@ does. From an open task with no call active it is its checked form, given
 an outcome the runtime keeps for it: entering a call needs an outcome to
 own, and every callback made inside a call entered that way borrows it.
 
-`os64_js_query_job_callback` stands on what the drain already did. Each job
-is admitted by an observation of the budget. When the job is a payload job
-(the engine's peek says so, `JSJobInfo.payload`), the drain sets a mark
-while the engine executes it; for any other job it sets none, because an
-ordinary job's body may run author code before a callback inside it. The
-mark is taken by `os64_js_query_job_callback` alone. It is cleared without
-being taken by any fast callback form past admission, and by the drain when
-the execute returns, whether or not anything took it. So it serves one
-callback: the call a payload's run hook makes as its first act, with no
-author code run since the observation; a run hook that runs author code any
-other way first does not use the job form. A callback refused at admission
-runs nothing and leaves the mark for the run hook's next attempt, whose
-callback is still the first code to run since the observation. That callback latches cancellation and the
-allocator's failures at entry and exit without reading the clock. The
-deadline it may spend is noticed by the next observation, which is the
-drain's admission of the next job, or the call's own as it leaves after
-the last, and no author code runs before it. Inside the callback the engine
-calls libjs's interrupt handler, which reads the clock, once every 10000 of
-its polls, as in any call, so a deadline spent there in fewer polls stops
-the next job rather than the callback, and none runs. A second callback in
-the same job, a callback inside an ordinary job, a callback after a job
-that never called back, and one reached outside a job observe in full.
+A borrowed callback reads no clock. It is watched as any code in the call
+it borrows is: the call observed the budget as it began; the engine calls
+libjs's interrupt handler, which observes it, once every 10000 polls of a
+context (a poll at every function call and every backward branch); and the
+call observes it as it leaves, as does the drain before each job it runs.
+At its entry and its return the callback latches only the verdicts no clock
+decides, cancellation and the allocator's failures, so a callback that finds
+the runtime cancelled or out of memory is refused, and one that leaves it so
+answers that failure. A deadline spent inside a borrowed callback is noticed
+by the next of those observations, never later than 10000 polls of the
+context that polls, and not as the callback returns: a later listener of
+the same dispatch and its caller's code run first, up to that bound. The
+counter is the context's, so code that takes turns across several realms
+can run 10000 polls in each between two observations (DEBTS.md). This is
+the bound a callback had with no settings policy, which reads no clock
+either. The clock is read where a call or a task begins and ends, and by
+the drain, not by the callbacks they contain, because on os64 a read is a
+system call.
 
 ## Native callback budget checking
 

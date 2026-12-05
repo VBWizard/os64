@@ -43,24 +43,14 @@ void os64_js_callback_release(JSRuntime *engine, os64_js_callback_t *record);
 
 typedef JSValue os64_js_callback_body_t(JSContext *entry, JSValueConst callback, void *opaque);
 /* The fast form of os64_js_callback_with_settings (js_engine.h § THE FAST
- * QUERIES): its checks, its scope and its budget observations, without an
- * outcome; status and value as the checked form's. `why` (may be NULL)
+ * QUERIES): its checks and its scope, without an outcome; status and value
+ * as the checked form's. Inside an active call the callback borrows that
+ * call and reads no clock: the call watches its budget, and the callback
+ * latches only cancellation and the allocator's failures at its entry and
+ * its return. From an open task with no call active it is the checked form,
+ * observations and all (CONTRACT.md § Fast queries). `why` (may be NULL)
  * names a refusal; it stays readable until the next call into libjs. */
 os64_js_status_t os64_js_query_callback_with_settings(const os64_js_query_t *query,
-    os64_js_realm_t *entry, const os64_js_callback_t *record,
-    os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why);
-/* The same, for the callback a job payload's run hook invokes as its first
- * act; a run hook that runs author code any other way first does not call
- * it. The drain sets a mark while it executes a payload job (and no other
- * job) it has just observed; this form takes the mark, so its entry latches
- * the clockless verdicts (cancellation, the allocator's failures) without
- * reading the clock, and its exit leaves the clock to the observation that
- * follows the job. Any fast callback form past admission and the end of the
- * job clear the mark; a refusal at admission runs nothing and leaves it.
- * Without the mark (a second callback in one job, a callback inside an
- * ordinary job or outside any job) this form observes as
- * os64_js_query_callback_with_settings does (CONTRACT.md § Fast queries). */
-os64_js_status_t os64_js_query_job_callback(const os64_js_query_t *query,
     os64_js_realm_t *entry, const os64_js_callback_t *record,
     os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why);
 /* The binding supplies the callback's separately established associated entry

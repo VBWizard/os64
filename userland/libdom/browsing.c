@@ -114,7 +114,7 @@ typedef struct {
 static JSValue scheduled_run(JSContext *ctx, void *payload)
 {
     ScheduledJob *job = payload;
-    JSValue result = d_scheduled_job_invoke(job->activity, ctx, &job->callback);
+    JSValue result = d_scheduled_invoke(job->activity, ctx, &job->callback, JS_UNDEFINED, 0, NULL);
     /* The report binding is retained with the cluster. Avoid a checked
      * context lookup here: terminal failure must keep its pending exception. */
     if (JS_IsException(result)) job->report->thrown_script = job->script;
