@@ -182,6 +182,18 @@ function churnkRound() {
 }
 var churnk40Round = churnkRound;
 var prepare_churnk = prepare_churn, prepare_churnk40 = prepare_churn40;
+// listset, listempty: a list of 3000 items given by innerHTML, the shape a
+// page uses to show results. listset assigns it over the last round's list,
+// which is one removal of 3000 items and one drained fragment; listempty
+// assigns it into an empty element and empties it with textContent, so the
+// round's one removal from the document is the emptying. Each beside 0 and
+// 40 live frames.
+var LIST = new Array(3001).join('<li>item</li>');
+function listsetRound() { work.innerHTML = LIST; }
+function listemptyRound() { work.innerHTML = LIST; work.textContent = ''; }
+var listset40Round = listsetRound, listempty40Round = listemptyRound;
+var prepare_listset = prepare_churn, prepare_listempty = prepare_churn;
+var prepare_listset40 = prepare_churn40, prepare_listempty40 = prepare_churn40;
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch

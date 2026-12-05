@@ -45,13 +45,14 @@ _Static_assert(sizeof(kRows) / sizeof(kRows[0]) < F_CONTENT_WINDOW, "the rows ar
 
 /* The live context `element` holds, through no table: the binding whose
  * document owns the element, that binding's context (it must be the active
- * one), and that context's children (d_frame_child). Sixty-five records at
+ * one, and not removed: a frame under a removed frame is gone with it), and
+ * that context's children (d_frame_child). Sixty-five records at
  * most; no allocation. */
 static DBrowsingContext *frame_context(os64_dom_t *dom, const os64_html_node_t *element)
 {
     os64_dom_t *holder = d_owner(dom, element);
     DBrowsingContext *parent = holder ? holder->browsing_context : NULL;
-    if (!parent || parent->discarded || parent->active != holder) return NULL;
+    if (!parent || parent->discarded || parent->frame_removed || parent->active != holder) return NULL;
     return d_frame_child(parent, element);
 }
 

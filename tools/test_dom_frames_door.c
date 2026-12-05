@@ -1274,6 +1274,117 @@ static void door_reader_removal_cases(door_settled_fn settled)
     door_check(settled(), "frames door readers: teardown returns every allocation");
 }
 
+/* FRAMES INSIDE A REMOVED FRAME are gone with it, as HTML destroys a removed
+ * navigable's children: the outer frame's document holds two iframes, the
+ * hook makes the first, and the outer iframe is removed. */
+typedef struct {
+    DoorPage *page;
+    unsigned calls;
+    os64_dom_t *outer;
+    os64_dom_context_t *outer_context;
+} DoorNested;
+
+static const char door_nested_child_html[] =
+    "<!doctype html><html><head><title>outer</title></head><body>"
+    "<iframe id=inner name=inner></iframe><iframe id=spare name=spare></iframe></body></html>";
+
+static void door_nested_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    DoorNested *n = opaque;
+    n->calls++;
+    os64_js_outcome_t out;
+    if (holder == n->page->binding) {
+        os64_dom_child_t child = door_child_showing(n->page, &n->page->a, "https://a.test/outer",
+            door_nested_child_html, NULL);
+        if (child.state != OS64_DOM_CHILD_ACTIVE) return;
+        os64_dom_context_t *made = os64_dom_context_create(n->page->cluster, n->page->context, child.binding,
+            element, "outer", &out).context;
+        if (made) { n->outer = child.binding; n->outer_context = made; }
+    } else if (holder == n->outer) {
+        os64_dom_child_t child = door_child(n->page, &n->page->a, "https://a.test/inner");
+        if (child.state == OS64_DOM_CHILD_ACTIVE)
+            os64_dom_context_create(n->page->cluster, n->outer_context, child.binding, element, "inner", &out);
+    }
+}
+
+static const char door_nested_html[] =
+    "<!doctype html><html><head><title>nested</title></head><body>"
+    "<div id=box><iframe id=outer name=outer></iframe></div><ul id=list></ul></body></html>";
+
+static void door_reader_nested_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_nested_html) && door_root(&page),
+        "frames door readers, nested: parent");
+    DoorNested n = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_nested_wanted, &n, &out) == OS64_JS_OK,
+        "frames door readers, nested: the hook");
+    door_run(page.realm,
+        "const outer=document.getElementById('outer'),wa=outer.contentWindow;globalThis.outer=outer;"
+        "globalThis.inner=wa.document.getElementById('inner');globalThis.spare=wa.document.getElementById('spare');"
+        "const wb=inner.contentWindow;globalThis.wa=wa;globalThis.wb=wb;"
+        "assert(wa!==null&&wb!==null&&wb.parent===wa&&wb.top===window&&wa.length===2,'a frame in a frame');",
+        "frames door readers, nested: the outer frame and its first inner frame are made");
+    door_check(n.calls == 2, "frames door readers, nested: one ask each");
+    door_run(page.realm,
+        "const list=document.getElementById('list');"
+        "list.innerHTML='<li>a</li><li>b</li>'+'<li>c</li>'.repeat(50);list.textContent='';"
+        "const d=document.createElement('div');d.innerHTML='<p><b>x</b></p>';d.firstChild.remove();"
+        "assert(!wa.closed&&!wb.closed&&frames.length===1&&frames[0]===wa,'removals elsewhere leave the frames');",
+        "frames door readers, nested: a drained fragment, an emptied list and a detached removal mark nothing");
+    door_run(page.realm,
+        "document.getElementById('box').remove();"
+        "assert(wa.closed===true&&wb.closed===true,'both windows close');"
+        "assert(wb.parent===null&&wb.top===null&&wb.length===0,'the inner window has no parent, top or frames');"
+        "assert(inner.contentWindow===null&&inner.contentDocument===null,'the inner iframe holds no window');"
+        "assert(spare.contentWindow===null,'an untouched iframe in the removed frame is offered to nobody');"
+        "assert(frames.length===0,'counted no more');",
+        "frames door readers, nested: removing the outer iframe removes the frames in it");
+    door_check(n.calls == 2, "frames door readers, nested: no iframe in the removed frame asked the hook");
+    door_run(page.realm,
+        "const box=document.createElement('div');document.body.append(box);"
+        "box.append(outer);"
+        "const na=outer.contentWindow;"
+        "assert(na!==null&&na!==wa&&wa.closed&&wb.closed&&frames[0]===na,'a new outer frame; the old inner stays closed');",
+        "frames door readers, nested: the outer iframe put back is a new frame");
+    door_check(n.calls == 3, "frames door readers, nested: the outer iframe put back asked again");
+    door_close(&page);
+    door_check(settled(), "frames door readers, nested: teardown returns every allocation");
+}
+
+/* ENUMERATING THE WINDOW'S KEYS. The listing asks nothing, but `for (k in
+ * window)` reads each listed key's descriptor back for its enumerable bit
+ * (the engine's JS_GPN_ENUM_ONLY), and that read asks the hook for each
+ * untouched frame, as a value read does. Pinned here as it stands; DEBTS
+ * books it with its cure. */
+static const char door_enum_html[] =
+    "<!doctype html><html><head><title>keys</title></head><body>"
+    "<iframe name=a></iframe><iframe name=b></iframe><iframe name=c></iframe></body></html>";
+
+static void door_reader_enum_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_enum_html) && door_root(&page),
+        "frames door readers, keys: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, keys: the hook");
+    door_run(page.realm,
+        "const keys=Reflect.ownKeys(window);assert(keys[0]==='0'&&keys[2]==='2'&&!keys.includes('3'),'three indices');",
+        "frames door readers, keys: the listing alone");
+    door_check(r.calls == 0, "frames door readers, keys: listing the keys asks nothing");
+    door_run(page.realm,
+        "const seen=[];for(const k in window)if(/^[0-9]+$/.test(k))seen.push(k);"
+        "assert(seen.join()==='0,1,2','the indices enumerate');",
+        "frames door readers, keys: for-in over the window");
+    door_check(r.calls == 3 && r.made == 3,
+        "frames door readers, keys: for-in's enumerability read asks the hook for each untouched frame (DEBTS)");
+    door_close(&page);
+    door_check(settled(), "frames door readers, keys: teardown returns every allocation");
+}
+
 /* The cluster's cap: the 65th touched frame holds no window, and reading it
  * again does not ask again. */
 static void door_reader_cap_cases(door_settled_fn settled)
@@ -1327,5 +1438,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_navigation_cases(settled);
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);
+    door_reader_nested_cases(settled);
+    door_reader_enum_cases(settled);
     door_reader_cap_cases(settled);
 }

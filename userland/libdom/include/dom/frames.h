@@ -110,9 +110,13 @@ typedef struct {
  *       holder's document is gone for script at once: its window reads
  *       closed, it is counted no more, its iframe holds no live context, and
  *       the iframe put back, in the same task or later, is a new frame
- *       offered to the hook. The discard is still the host's, at the end of
- *       the task, since it needs the engine idle; until then the record, its
- *       hold on the element and its place in os64_dom_context_child stay.
+ *       offered to the hook. Every frame inside it goes with it: their
+ *       windows read closed and the iframes of their documents are offered
+ *       to no hook. A frame whose iframe left while there was no hook reads
+ *       so once a hook is set. The discard is still the host's, at the end
+ *       of the task, since it needs the engine idle; until then each record,
+ *       its hold on the element and its place in os64_dom_context_child
+ *       stay.
  * `initial` is an active, origin-bearing member of this cluster, in no context.
  * That no author script has run in it is the HOST'S precondition: the one
  * symptom the call checks is a globalThis that is no longer the one installed
@@ -167,10 +171,13 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expecte
 /* THE HOST'S HOOK. A script asked an iframe for its contentWindow or
  * contentDocument, or read the frame that frames[i] or a name finds (with a
  * hook those count iframes, os64_dom_context_create says how); the element
- * is connected (shadow-including) in a document whose binding is a
- * context's active one, and it holds no live context. libdom calls `wanted`
- * from that read, with script on the stack, at most once per element per
- * read. A has-check, a delete, a key listing and `length` ask nothing.
+ * is connected (shadow-including) in a document whose binding is the
+ * active one of a context not removed, and it holds no live context. libdom
+ * calls `wanted` from that read, with script on the stack, at most once per
+ * element per read. A has-check, a delete, a key listing and `length` ask
+ * nothing; but enumerating the window (for-in, Object.keys) reads each
+ * listed index back for its enumerable bit, and that read asks as a value
+ * read does, once for each frame no context holds (DEBTS.md).
  * Inside the call the host may make a child binding
  * (os64_dom_create_child_with_origin) and its context (os64_dom_context_create)
  * for `element` or for any other connected iframe of an active document in
