@@ -28,8 +28,8 @@
  * names may have changed, and upkeep marks each of them unknown: an id or
  * name attribute's old value and the element's id and name now, and the id
  * and name of every element in the subtrees a child list change added or
- * removed (an iframe's name among them, for the frame kind). It tests no connectivity, pairs no values and depends on no order
- * among the records. A lookup of an unknown name walks the tree for that one
+ * removed (an iframe's name among them, for the frame kind). It tests no
+ * connectivity, pairs no values and depends on no order among the records. A lookup of an unknown name walks the tree for that one
  * name, as a lookup without the table does, and stores the answer, so the
  * truth about a name is always the tree's, read after the change. The first
  * element is a borrowed pointer, and safely so: an element leaves the tree

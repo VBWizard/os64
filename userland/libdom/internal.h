@@ -414,7 +414,8 @@ struct DTimer {
  * lives on the node and goes with it. FRAME_REFUSED: an iframe the host's
  * hook was asked for and made no context for (d_frame_ask), so no reader
  * asks again; its holder counts these (frame_refusals), and a removal that
- * takes the iframe out of the document clears the bit (d_frame_watch). */
+ * takes the iframe out of the document clears the bit (browsing_context.inc,
+ * frame_watch). */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2 };
 typedef struct {
     os64_dom_navigation_kind_t kind;
@@ -462,7 +463,7 @@ struct os64_dom_context {
     const os64_html_node_t *frame_element;
     os64_dom_t *frame_holder;
     /* The frame element left the holder's document while the cluster had a
-     * hook (d_frame_watch): the link reads dead from then on, put back or
+     * hook (browsing_context.inc, frame_watch): the link reads dead from then on, put back or
      * not, and the element holds no live context, so its next touch makes
      * a new one. The hold and both fields stay until the discard. */
     bool frame_removed;
@@ -1019,14 +1020,15 @@ struct os64_dom {
     /* THE FRAME LIST (browsing_context.inc, d_frame_list): the document
      * tree's iframes in tree order, as the document stood at `version`,
      * which the window's readers count while the cluster has a hook. Made
-     * at the first read after a change; the elements are borrowed, read
-     * only while the version holds. */
+     * at the first read after a change (`made` false: never made); the
+     * elements are borrowed, read only while the version holds. */
     struct {
         const os64_html_node_t **at;
         size_t count, capacity;
         uint64_t version;
+        bool made;
     } frames;
-    /* THE REMOVAL WATCH (d_frame_watch): registered on a holder when its
+    /* THE REMOVAL WATCH (browsing_context.inc, frame_watch): registered on a holder when its
      * first child context is made or its first frame is refused, kept. */
     DMutationConsumer frame_watch;
     bool frame_watching;

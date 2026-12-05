@@ -208,7 +208,7 @@ bool d_frames_counted(const DBrowsingContext *context)
 int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count)
 {
     uint64_t version = os64_html_version(holder->document);
-    if (holder->frames.version != version) {
+    if (!holder->frames.made || holder->frames.version != version) {
         const os64_html_node_t *root = holder->document->document;
         size_t found = 0;
         for (const os64_html_node_t *node = root->first_child; node; node = d_walk_next(root, node))
@@ -228,6 +228,7 @@ int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *con
             if (frame_iframe(node)) holder->frames.at[found++] = node;
         holder->frames.count = found;
         holder->frames.version = version;
+        holder->frames.made = true;
     }
     *at = holder->frames.at;
     *count = holder->frames.count;
@@ -239,6 +240,7 @@ void d_frame_list_free(os64_dom_t *dom)
     d_free(dom, dom->frames.at);
     dom->frames.at = NULL;
     dom->frames.count = dom->frames.capacity = 0;
+    dom->frames.made = false;
 }
 
 DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element)

@@ -155,10 +155,9 @@ static DBrowsingContext *window_document_context(os64_dom_t *dom)
 /* The window's frame at `index` (d_frame_count's frames): 1 when there is
  * one, with its live context in `child` (NULL for a frame no context holds
  * yet), 0 when there is none or the hook refused it, -1 with an exception
- * pending. With `make`, a
- * frame no context holds is offered to the host's hook first; without it,
- * nothing is made, so a has-check or a key listing never brings a frame
- * into being. */
+ * pending. With `make`, a frame no context holds is offered to the host's
+ * hook first; without it, nothing is made, so a has-check or a delete never
+ * brings a frame into being. */
 static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t index, bool make,
     DBrowsingContext **child)
 {
