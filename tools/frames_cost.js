@@ -118,6 +118,17 @@ function then1Round() { var p = Promise.resolve(0); for (var i = 0; i < 20000; i
 function micro1Round() { var left = 20000; function micro() { if (--left > 0) queueMicrotask(micro); } queueMicrotask(micro); }
 function timer1Round() { var left = 200; function tick() { if (--left > 0) setTimeout(tick, 0); } setTimeout(tick, 0); }
 var prepare_evt1 = noop, prepare_evnew1 = noop, prepare_then1 = noop, prepare_micro1 = noop, prepare_timer1 = noop;
+// The settings frame: one microtask whose callback makes 1000 plain calls,
+// beside the same microtask making none, and the same calls made by the
+// round's own script. scope1k less scope0 is what the calls cost inside a
+// callback's settings scope, so a mode that charges every call in a scope
+// shows it there, one that charges the callback shows it in scope0, and
+// direct1k is the calls outside any callback.
+function thousandCalls() { var f = plainAdd, s = 0, i; for (i = 0; i < 1000; i++) s = f(s, i & 7); return s; }
+function scope1kRound() { queueMicrotask(thousandCalls); }
+function scope0Round() { queueMicrotask(noop); }
+function direct1kRound() { return thousandCalls(); }
+var prepare_scope1k = noop, prepare_scope0 = noop, prepare_direct1k = noop;
 
 // misses: names the window lacks, on a document of NAMED elements with ids;
 // and protoread/objread, names that live past the window's named

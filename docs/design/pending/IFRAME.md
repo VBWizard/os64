@@ -392,6 +392,26 @@ After this cure the host driver reads window 2.6x and dom 1.1x, from
 5.2x and 1.23x; what remains on `window.` is the bare `window` read, the
 admission checks and the forward itself (DEBTS.md, H).
 
+**As built, F.7.13 (#845): a queued microtask is one allocation and one
+clock read.** Under the browser-job policy `queueMicrotask` made a holder
+object for its capture, the holder's record and the engine's job entry,
+and read the clock three times a job. Engine patch 0050 lets an owned job
+carry a payload inside its queue entry (`JS_EnqueueJobPayload`, a run and
+a finalize hook), so the capture rides in the entry and the engine
+finalizes it once, whether the job runs, is discarded or meets failed
+code. The payload's callback asks through `os64_js_query_job_callback`,
+which, as a payload job's first callback, stands on the observation that
+admitted the job and leaves the clock to the one after it (libjs
+CONTRACT.md § Fast queries gives the rule, its bound and the mark that
+limits it to payload jobs);
+listeners, scheduled and synchronous
+callbacks ask through the pass's `os64_js_query_callback_with_settings`.
+Measured on the host driver, policy alone (`jobs` against off): callbacks
+1.10x and micro1 1.35x (from 1.28x and 2.21x); with the switch on, evt1
+1.09x, callbacks 1.16x and micro1 1.64x (from 1.23x, 1.29x and 2.48x). A
+callback's settings scope costs the callback and not the calls inside it,
+and a timer firing's ten clock reads are both modes' (DEBTS.md).
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a

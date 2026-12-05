@@ -83,8 +83,10 @@ int64_t os64_write(int32_t handle, const void *bytes, size_t size)
 }
 
 static int clock_error;
+static int64_t clock_reads;
 int64_t os64_micros(void)
 {
+    clock_reads++;
     if (clock_error) return clock_error;
     monotonic += clock_step;
     return monotonic;
@@ -2587,6 +2589,7 @@ static void module_bytecode_cases(void)
 #include "test_js_failure_records.inc"
 #include "test_js_recovery_barrier.inc"
 #include "test_js_child_recovery.inc"
+#include "test_js_job_payloads.inc"
 
 static void finalization_task_recovery_cases(void)
 {
@@ -3813,6 +3816,12 @@ int main(int argc, char **argv)
         printf("libjs settings bridge: %u checks, %u failures\n", checks, failures);
         return failures != 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "--job-payloads")) {
+        job_payload_cases();
+        check(live == 0, "job payloads release allocations");
+        printf("libjs job payloads: %u checks, %u failures\n", checks, failures);
+        return failures != 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--callback-settings")) {
         callback_settings_cases();
         check(live == 0, "callback records release allocations");
@@ -3973,6 +3982,7 @@ int main(int argc, char **argv)
     file_cases(); file_boundary_cases(); output_cases(); console_cases(); console_error_cases(); transaction_descriptor_cases(); transaction_trap_case(); setup_allocation_cases();
     execution_scope_cases(); ledger_cases(); collector_cases(); collector_limit_cases(); failed_code_cases(); failure_record_cases(); recovery_barrier_cases(); child_recovery_cases(); retention_cases(); owner_runtime_failure_cases(); owner_admission_failure_cases(); owner_realm_failure_cases(); owner_scope_failure_cases(); owner_failure_host_cases(); owner_setup_failure_cases(); owner_rejection_host_cases(); owner_task_host_cases(); owner_provider_host_cases(); owner_settings_host_cases(); owner_invocation_host_cases(); owner_callback_host_cases();
     realm_cases(); finalization_task_recovery_cases(); realm_host_cases(); promise_failure_cases(); finalization_failure_cases(); import_failure_cases(); neutral_promise_failure_cases();
+    job_payload_cases();
 
     task_cases();
     script_host_cases();

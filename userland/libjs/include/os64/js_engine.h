@@ -408,7 +408,8 @@ os64_js_realm_t *os64_js_realm_from_context(os64_js_runtime_t *runtime, JSContex
  * form whose answer can change between calls (the runtime's health, the
  * realm's lifecycle, the settings scope, the budget), and answers NULL,
  * false, or a status, where the checked form refuses; the checked form says
- * why. The two that answer true or false ask a checked form's checks up to
+ * why, and the callback forms (js_callbacks.h) name it through their `why`.
+ * The two that answer true or false ask a checked form's checks up to
  * where it would resolve something, for a caller that already knows the
  * answer it would resolve.
  * The pass is the caller's storage and libjs's contents: a pass never

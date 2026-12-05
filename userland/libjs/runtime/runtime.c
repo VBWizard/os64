@@ -130,6 +130,17 @@ struct os64_js_runtime {
     bool active, turn, task, checkpointing, source_truncated, destroying;
     bool ran_jobs, host_settings_enabled, metadata_selected;
     bool finalization_tasks_enabled, browser_jobs_enabled;
+    /* The job mark. Set by step_job while the engine executes a payload job
+     * it has just observed (the peek's JSJobInfo.payload), for no other
+     * job. Taken by os64_js_query_job_callback, which stands on that
+     * observation for its own entry, so a run hook calls that form as its
+     * first act or not at all. Cleared without being taken by any fast
+     * callback form past admission, and by step_job when the execute
+     * returns. A refusal at admission runs nothing and leaves it. */
+    bool job_observed;
+    /* The outcome a fast callback form lends the checked form when it must
+     * enter a call from an open task (query_callback_run). */
+    os64_js_outcome_t spare_outcome;
     uint64_t owed_count;
     char source_name[OS64_JS_SOURCE_NAME_CAP];
     /* The ledger (os64_js_ledger_*), NULL while off; samples every
@@ -428,9 +439,9 @@ static void latch(os64_js_runtime_t *runtime, os64_js_status_t value,
         runtime->recovery_state = OS64_JS_RECOVERY_GLOBAL;
 }
 
-/* An interrupt or allocator refusal is sticky even if script catches the
- * engine's exception. The host observes the structured verdict on return. */
-static bool observe(os64_js_runtime_t *runtime)
+/* Latches the verdicts that need no clock, cancellation and the allocator's
+ * failures; true when the runtime has failed. */
+static bool observe_sticky(os64_js_runtime_t *runtime)
 {
     if (__atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE))
         latch(runtime, OS64_JS_CANCELLED, OS64_JS_LIMIT_NONE, 0);
@@ -438,6 +449,14 @@ static bool observe(os64_js_runtime_t *runtime)
         latch(runtime, OS64_JS_LIMIT, OS64_JS_LIMIT_MEMORY, 0);
     if (runtime->allocator.failures & JSPORT_ALLOC_OOM)
         latch(runtime, OS64_JS_HOST_FAILURE, OS64_JS_LIMIT_NONE, 0);
+    return runtime->failure != OS64_JS_OK;
+}
+
+/* An interrupt or allocator refusal is sticky even if script catches the
+ * engine's exception. The host observes the structured verdict on return. */
+static bool observe(os64_js_runtime_t *runtime)
+{
+    observe_sticky(runtime);
     /* A diagnostic runtime keeps observing global health after a timeout;
      * the original terminal verdict and deadline are never replaced. */
     bool after_timeout = runtime->failure != OS64_JS_OK && runtime->failure_records_enabled &&
@@ -1025,7 +1044,12 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     /* Admit queries under the existing job guard. Prepared neutral reactions
      * have no entry; their invoked code can still supply current/incumbent. */
     if (prepared) runtime->settings_calls = &settings;
+    /* A payload job's body is the host's own run hook, which reaches its
+     * callback before any author code runs; any other job's body may run
+     * author code first, so a callback inside it observes in full. */
+    runtime->job_observed = info.payload;
     int result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
+    runtime->job_observed = false;
     if (prepared) runtime->settings_calls = settings.previous;
     if (runtime->failure_records_enabled) runtime->failure_job = previous;
     *context = report ? report : info.owner != NULL ? info.owner : info.context;
@@ -1716,6 +1740,36 @@ static JSValue settings_body(JSContext *context, void *opaque)
     return scoped_settings_body(context, opaque);
 }
 
+/* A settings call's admission, which the checked and the fast forms share:
+ * both realms may answer, and there is a turn to run in, borrowed from an
+ * active call or entered from an open task. */
+static os64_js_status_t settings_call_admits(os64_js_runtime_t *runtime, os64_js_realm_t *entry,
+                                             os64_js_realm_t *incumbent, const char **why)
+{
+    os64_js_status_t refused = settings_admits(runtime, entry, why);
+    if (refused == OS64_JS_OK && incumbent != NULL) refused = settings_admits(runtime, incumbent, why);
+    if (refused != OS64_JS_OK) return refused;
+    if (!runtime->turn || (!runtime->active && !runtime->task)) {
+        *why = "settings require an active turn or open task";
+        return OS64_JS_BAD_ARGUMENT;
+    }
+    return OS64_JS_OK;
+}
+
+/* The scope itself: publishes the call to settings queries, then runs body
+ * under entry and incumbent. False when the engine's nesting limit refuses. */
+static bool settings_scope_run(os64_js_runtime_t *runtime, os64_js_realm_t *entry,
+    os64_js_realm_t *incumbent, os64_js_outcome_t *outcome, os64_js_settings_body_t *body,
+    void *opaque, JSValue *value)
+{
+    SettingsCall call = {runtime->settings_calls, entry, outcome, body, opaque};
+    runtime->settings_calls = &call;
+    bool admitted = JS_RunWithSettings(entry->context, incumbent ? incumbent->context : NULL,
+                                      settings_body, &call, value);
+    runtime->settings_calls = call.previous;
+    return admitted;
+}
+
 JS_PUBLIC os64_js_status_t os64_js_realm_with_settings(os64_js_realm_t *entry,
     os64_js_realm_t *incumbent, const char *caller_abi, os64_js_settings_body_t *body,
     void *opaque, JSValue *value, os64_js_outcome_t *outcome)
@@ -1725,25 +1779,16 @@ JS_PUBLIC os64_js_status_t os64_js_realm_with_settings(os64_js_realm_t *entry,
     if (result != OS64_JS_OK) return result;
     if (body == NULL || value == NULL)
         return status(outcome, OS64_JS_BAD_ARGUMENT, "settings body and value output are required");
-    result = settings_eligible(runtime, entry, outcome);
-    if (result != OS64_JS_OK) return result;
-    if (incumbent != NULL) {
-        result = settings_eligible(runtime, incumbent, outcome);
-        if (result != OS64_JS_OK) return result;
-    }
+    const char *why = NULL;
+    result = settings_call_admits(runtime, entry, incumbent, &why);
+    if (result != OS64_JS_OK) return status(outcome, result, why);
     bool borrowed = runtime->active;
-    if (!runtime->turn || (!borrowed && !runtime->task))
-        return status(outcome, OS64_JS_BAD_ARGUMENT, "settings require an active turn or open task");
     if (observe(runtime)) { sticky(runtime, outcome); return outcome->status; }
     if (!borrowed) {
         result = enter(runtime, outcome);
         if (result != OS64_JS_OK) return result;
     }
-    SettingsCall call = {runtime->settings_calls, entry, outcome, body, opaque};
-    runtime->settings_calls = &call;
-    bool admitted = JS_RunWithSettings(entry->context, incumbent ? incumbent->context : NULL,
-                                      settings_body, &call, value);
-    runtime->settings_calls = call.previous;
+    bool admitted = settings_scope_run(runtime, entry, incumbent, outcome, body, opaque, value);
     if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "settings scope nesting limit reached");
     else if (JS_IsException(*value)) outcome->status = OS64_JS_EXCEPTION;
     if (observe(runtime)) sticky(runtime, outcome);
@@ -1775,6 +1820,9 @@ JS_PUBLIC os64_js_status_t os64_js_enable_host_settings(os64_js_runtime_t *runti
     return OS64_JS_OK;
 }
 
+static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                        os64_js_status_t *refused, const char **why);
+
 static int job_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
 {
     (void)context;
@@ -1783,9 +1831,12 @@ static int job_incumbent_capture(JSContext *context, JSContext **incumbent, void
     /* Private interface installation is trusted bootstrap. It cannot expose
      * checked author settings; its transaction keeps the existing job policy. */
     if (runtime->setup_realm != NULL) return 0;
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_settings_realm(runtime, OS64_JS_ABI_ID,
-                                                   OS64_JS_SETTINGS_INCUMBENT, &out);
+    /* os64_js_settings_realm's checks, without an outcome to zero: the
+     * engine asks once a Promise reaction. */
+    const char *why;
+    os64_js_status_t refused;
+    if (settings_open(runtime, &why) != OS64_JS_OK) return -1;
+    os64_js_realm_t *realm = settings_lookup(runtime, OS64_JS_SETTINGS_INCUMBENT, &refused, &why);
     if (!realm) return -1;
     *incumbent = realm->context;
     return 0;
@@ -1974,6 +2025,16 @@ JS_PUBLIC os64_js_status_t os64_js_callback_capture(os64_js_runtime_t *runtime,
     return OS64_JS_OK;
 }
 
+/* Empties a populated record, then releases what it held: finalizers can
+ * reenter native cleanup, and the holder already looks empty to them. */
+static void callback_drop(os64_js_callback_t *record)
+{
+    JSRuntime *engine = record->runtime->engine;
+    JSValue held = record->value;
+    *record = (os64_js_callback_t)OS64_JS_CALLBACK_INIT;
+    JS_FreeValueRT(engine, held);
+}
+
 JS_PUBLIC os64_js_status_t os64_js_callback_clear(os64_js_runtime_t *runtime,
     const char *caller_abi, os64_js_callback_t *record, os64_js_outcome_t *outcome)
 {
@@ -1990,10 +2051,7 @@ JS_PUBLIC os64_js_status_t os64_js_callback_clear(os64_js_runtime_t *runtime,
     }
     if (record->runtime != runtime)
         return status(outcome, OS64_JS_BAD_ARGUMENT, "callback belongs to another runtime");
-    JSValue held = record->value;
-    *record = (os64_js_callback_t)OS64_JS_CALLBACK_INIT;
-    /* Finalizers can reenter native cleanup; the holder already looks empty. */
-    JS_FreeValueRT(runtime->engine, held);
+    callback_drop(record);
     return OS64_JS_OK;
 }
 
@@ -2011,6 +2069,15 @@ typedef struct CallbackInvocation {
     os64_js_callback_body_t *body;
     void *opaque;
 } CallbackInvocation;
+
+/* Whether a record, body and output may be invoked: the arguments' own
+ * check, which the checked and the fast forms share. */
+static bool callback_invocable(const os64_js_runtime_t *runtime, const os64_js_callback_t *record,
+                               os64_js_callback_body_t *body, const JSValue *value)
+{
+    return record != NULL && record->runtime == runtime && record->incumbent != NULL &&
+        JS_IsObject(record->value) && body != NULL && value != NULL;
+}
 
 static JSValue callback_settings_body(JSContext *entry, void *opaque)
 {
@@ -2031,12 +2098,88 @@ JS_PUBLIC os64_js_status_t os64_js_callback_with_settings(os64_js_realm_t *entry
     os64_js_runtime_t *runtime = entry != NULL ? entry->runtime : NULL;
     os64_js_status_t result = settings_ready(runtime, caller_abi, outcome);
     if (result != OS64_JS_OK) return result;
-    if (record == NULL || record->runtime != runtime || record->incumbent == NULL ||
-        !JS_IsObject(record->value) || body == NULL || value == NULL)
+    if (!callback_invocable(runtime, record, body, value))
         return status(outcome, OS64_JS_BAD_ARGUMENT, "a matching callback record, body and value output are required");
     CallbackInvocation call = {record, body, opaque};
     return os64_js_realm_with_settings(entry, record->incumbent, caller_abi,
         callback_settings_body, &call, value, outcome);
+}
+
+JS_PUBLIC void os64_js_callback_release(JSRuntime *engine, os64_js_callback_t *record)
+{
+    if (record == NULL || record->runtime == NULL) return;
+    if (record->runtime->engine != engine)
+        jsport_fatal("callback release runtime ownership", __FILE__, __LINE__);
+    callback_drop(record);
+}
+
+static bool query_open(const os64_js_query_t *query);
+
+/* os64_js_callback_with_settings for a pass, without an outcome. Inside an
+ * active call it borrows that call, as the checked form does; entering a
+ * call from an open task needs an outcome to own, so that case is the
+ * checked form's, with the runtime's own spare outcome, which no other call
+ * can be using then (a call entered that way makes every call inside it a
+ * borrowing one). `job_first` is os64_js_query_job_callback's case: while
+ * the job mark is set (job_observed: a payload job, nothing run since its
+ * observation), the observation that admitted the job stands for this
+ * entry's, and the observation that follows the job (the drain's next, or
+ * leave()'s) for its exit; neither reads the clock, both latch the sticky
+ * verdicts. Without the mark it observes in full. */
+static os64_js_status_t query_callback_run(const os64_js_query_t *query, os64_js_realm_t *entry,
+    const os64_js_callback_t *record, os64_js_callback_body_t *body, void *opaque,
+    JSValue *value, const char **why, bool job_first)
+{
+    const char *reason = NULL;
+    if (why == NULL) why = &reason;
+    if (!query_open(query)) { *why = "pass is not open"; return OS64_JS_BAD_ARGUMENT; }
+    os64_js_runtime_t *runtime = query->_runtime;
+    os64_js_status_t refused = settings_open(runtime, why);
+    if (refused != OS64_JS_OK) return refused;
+    if (entry == NULL || !callback_invocable(runtime, record, body, value)) {
+        *why = "a matching callback record, body and value output are required";
+        return OS64_JS_BAD_ARGUMENT;
+    }
+    refused = settings_call_admits(runtime, entry, record->incumbent, why);
+    if (refused != OS64_JS_OK) return refused;
+    job_first = job_first && runtime->job_observed;
+    runtime->job_observed = false;
+    if (!runtime->active) {
+        os64_js_outcome_t *out = &runtime->spare_outcome;
+        os64_js_status_t result = os64_js_callback_with_settings(entry, OS64_JS_ABI_ID, record,
+            body, opaque, value, out);
+        *why = out->message;
+        return result;
+    }
+    if (job_first ? observe_sticky(runtime) : observe(runtime)) {
+        *why = "runtime has failed";
+        return runtime->failure;
+    }
+    CallbackInvocation invocation = {record, body, opaque};
+    bool admitted = settings_scope_run(runtime, entry, record->incumbent, NULL,
+                                       callback_settings_body, &invocation, value);
+    os64_js_status_t result = !admitted ? OS64_JS_ADMISSION_REFUSED
+        : JS_IsException(*value) ? OS64_JS_EXCEPTION : OS64_JS_OK;
+    if (!admitted) *why = "settings scope nesting limit reached";
+    if (job_first ? observe_sticky(runtime) : observe(runtime)) {
+        *why = "runtime has failed";
+        result = runtime->failure;
+    }
+    return result;
+}
+
+JS_PUBLIC os64_js_status_t os64_js_query_callback_with_settings(const os64_js_query_t *query,
+    os64_js_realm_t *entry, const os64_js_callback_t *record,
+    os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why)
+{
+    return query_callback_run(query, entry, record, body, opaque, value, why, false);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_query_job_callback(const os64_js_query_t *query,
+    os64_js_realm_t *entry, const os64_js_callback_t *record,
+    os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why)
+{
+    return query_callback_run(query, entry, record, body, opaque, value, why, true);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_quiescent(os64_js_runtime_t *runtime,

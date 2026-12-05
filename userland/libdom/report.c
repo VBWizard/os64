@@ -364,20 +364,20 @@ bool d_synchronous_live(JSContext *ctx, const DSynchronousCallback *record)
 
 /* The caller owns the guard. Keep callback-interface lookup and return
  * conversion in body so abrupt completion unwinds the same checked scope. */
-JSValue d_synchronous_invoke(JSContext *ctx, const DSynchronousCallback *record,
+JSValue d_synchronous_invoke(os64_dom_t *dom, JSContext *ctx, const DSynchronousCallback *record,
                              os64_js_callback_body_t *body, void *opaque)
 {
     if (!record->captured.runtime) return body(ctx, record->captured.value, opaque);
     JSValue result = JS_UNDEFINED;
-    os64_js_outcome_t out;
-    os64_js_status_t status = os64_js_callback_with_settings(record->entry, OS64_JS_ABI_ID,
-        &record->captured, body, opaque, &result, &out);
+    const char *why = NULL;
+    os64_js_status_t status = os64_js_query_callback_with_settings(&dom->query, record->entry,
+        &record->captured, body, opaque, &result, &why);
     if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED
                 ? d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired")
-                : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", out.message);
+                : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||
             status == OS64_JS_HOST_FAILURE || status == OS64_JS_FAILED_RUNTIME)
@@ -404,7 +404,7 @@ JSValue d_synchronous_call(os64_dom_t *dom, JSContext *ctx, const DSynchronousCa
                            JSValueConst self, int argc, JSValueConst *argv)
 {
     SynchronousCall call = {dom, self, argc, argv};
-    return d_synchronous_invoke(ctx, record, synchronous_call, &call);
+    return d_synchronous_invoke(dom, ctx, record, synchronous_call, &call);
 }
 
 static bool scheduled_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
@@ -506,19 +506,19 @@ static JSValue scheduled_body(JSContext *ctx, JSValueConst function, void *opaqu
 /* An admitted DOM call, native job or binding timer owns the turn and guard.
  * Prepare the author callback, preserving its pending terminal exception. */
 static JSValue scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record,
-                                JSValueConst self, int argc, JSValueConst *argv, bool construct)
+                                JSValueConst self, int argc, JSValueConst *argv, bool construct, bool job_first)
 {
     ScheduledInvocation call = {activity, self, argc, argv, construct};
     if (!record->captured.runtime) return scheduled_body(ctx, record->value, &call);
     JSValue result = JS_UNDEFINED;
-    os64_js_outcome_t out;
-    os64_js_status_t status = os64_js_callback_with_settings(record->entry, OS64_JS_ABI_ID,
-        &record->captured, scheduled_body, &call, &result, &out);
+    const char *why = NULL;
+    os64_js_status_t status = (job_first ? os64_js_query_job_callback : os64_js_query_callback_with_settings)
+        (&activity->query, record->entry, &record->captured, scheduled_body, &call, &result, &why);
     if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED ? JS_UNDEFINED
-                : JS_ThrowInternalError(ctx, "Scheduled callback settings refused: %s", out.message);
+                : JS_ThrowInternalError(ctx, "Scheduled callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||
             status == OS64_JS_HOST_FAILURE || status == OS64_JS_FAILED_RUNTIME)
@@ -530,12 +530,17 @@ static JSValue scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DSch
 JSValue d_scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record,
                            JSValueConst self, int argc, JSValueConst *argv)
 {
-    return scheduled_invoke(activity, ctx, record, self, argc, argv, false);
+    return scheduled_invoke(activity, ctx, record, self, argc, argv, false, false);
+}
+
+JSValue d_scheduled_job_invoke(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record)
+{
+    return scheduled_invoke(activity, ctx, record, JS_UNDEFINED, 0, NULL, false, true);
 }
 
 JSValue d_scheduled_construct(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record)
 {
-    return scheduled_invoke(activity, ctx, record, JS_UNDEFINED, 0, NULL, true);
+    return scheduled_invoke(activity, ctx, record, JS_UNDEFINED, 0, NULL, true, false);
 }
 
 uint32_t d_callback_record(os64_dom_t *dom, JSContext *ctx, JSValueConst function,

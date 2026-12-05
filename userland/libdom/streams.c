@@ -152,7 +152,7 @@ static JSValue call_stream_callback(JSContext *ctx, JSValueConst self, int argc,
         call.args[i] = JS_GetPropertyUint32(ctx, argv[2], i);
         if (JS_IsException(call.args[i])) goto done;
     }
-    result = d_synchronous_invoke(ctx, &callback->settings, stream_callback_body, &call);
+    result = d_synchronous_invoke(dom, ctx, &callback->settings, stream_callback_body, &call);
     /* WebIDL converts a thrown completion to a rejected promise after callback
      * cleanup, in the caller's realm. Terminal failures are not rejections. */
     if (call.conversion == 2 && JS_IsException(result) && d_exception_catchable(ctx)) {
