@@ -1234,6 +1234,37 @@ the lifecycle, limits, installers, error fallback, job tracking, cancellation,
 header mismatch, custom callbacks, and fatal teardown contracts. J2 records
 the standalone production profile's guest evidence. M1 supplies the maths library.
 
+## Fast queries
+
+A binding asks some questions on every member access and every callback:
+which realm a context belongs to, whether a realm's context may be lent,
+which realm answers for a settings role, whether the budget still holds, and
+the incumbent of a callback it captures. The checked forms answer each with
+a zeroed outcome, an ABI string comparison and a walk refusing an outcome in
+use; for a caller that asks a million times a second those are most of the
+cost, and none of them can change between two calls.
+
+`os64_js_query_open` makes a pass (`os64_js_query_t`, js_engine.h § THE FAST
+QUERIES): it compares the caller's ABI with libjs's once, as every checked
+form does, and records the runtime and its incarnation. It refuses a runtime
+being destroyed. The pass is the caller's storage; it holds no libjs
+resource, so it may be freed without a close, and `os64_js_query_close`
+clears it. A fast query refuses a pass never opened, closed, absent, or one
+whose incarnation is not its runtime's.
+
+| Fast form | Its checked form | What the fast form keeps | What it leaves out |
+|---|---|---|---|
+| `os64_js_query_realm_context(q, realm)` | `os64_js_realm_context` | the realm belongs to the pass's runtime; runtime destroying, failed or cancelled; realm failed; the legacy escape | the ABI comparison, the outcome's zeroing and in-use walk |
+| `os64_js_query_realm_from_context(q, ctx)` | `os64_js_realm_from_context` | the primary realm's checks above, then the membership scan | the same |
+| `os64_js_query_settings_realm(q, role)` | `os64_js_settings_realm` | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; the role; an active checked scope and turn; the realm a member, not retired, not staged; the legacy escape | the same |
+| `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
+| `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
+
+Each fast form shares its checks with the checked form's code, so the two
+cannot drift apart. Each answers NULL, or a status, where its checked form
+refuses; a caller that needs to know why asks the checked form. Neither
+allocates. No owner-thread check is made by either form.
+
 ## Native callback budget checking
 
 `os64_js_check_budget` accepts the runtime, caller ABI and a separate outcome.

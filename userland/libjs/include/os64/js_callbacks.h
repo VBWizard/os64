@@ -22,6 +22,10 @@ typedef struct {
 os64_js_status_t os64_js_callback_capture(os64_js_runtime_t *runtime,
     const char *caller_abi, JSValueConst value, os64_js_callback_t *record,
     os64_js_outcome_t *outcome);
+/* The capture's fast form (js_engine.h § THE FAST QUERIES): the same checks
+ * and result for the pass's runtime; BAD_ARGUMENT also for a refused pass. */
+os64_js_status_t os64_js_query_callback_capture(const os64_js_query_t *query,
+    JSValueConst value, os64_js_callback_t *record);
 /* Clear before releasing the held value, including in a callback/finalizer
  * and after failure or retirement. Empty records are idempotent. No clock,
  * exception consumption or guard acquisition; normal value finalization runs. */

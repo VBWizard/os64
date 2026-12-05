@@ -586,8 +586,8 @@ static bool handler_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
 {
     os64_js_outcome_t out;
     JSContext *associated = JS_GetObjectRealm(ctx, value);
-    *entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-    if (!*entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID, value, captured, &out) != OS64_JS_OK) {
+    *entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+    if (!*entry || os64_js_query_callback_capture(&dom->query, value, captured) != OS64_JS_OK) {
         d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");
         return false;
     }
@@ -802,8 +802,7 @@ static JSValue slot_value(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
      * The target's binding selects both the attribute and its compilation
      * context; an existing compiled function keeps its own realm. */
     dom = entry->node ? d_owner(dom, entry->node) : entry->dom;
-    os64_js_outcome_t outcome;
-    ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    ctx = os64_js_query_realm_context(&dom->query, dom->realm);
     if (!ctx) return JS_EXCEPTION;
     if (slot_refresh(dom, ctx, entry, slot) < 0) return JS_EXCEPTION;
     if (slot->handler == D_SLOT_UNCOMPILED && entry != dom->window && entry->node != NULL &&
@@ -1925,8 +1924,7 @@ os64_dom_t *d_callback_owner(os64_dom_t *dom, JSContext *ctx, JSValueConst callb
     if (!dom->cluster || !JS_IsFunction(ctx, callback)) return dom;
     JSContext *realm_ctx = JS_GetFunctionRealm(ctx, callback);
     if (realm_ctx == NULL) return NULL;
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_realm_from_context(dom->runtime, realm_ctx, OS64_JS_ABI_ID, &out);
+    os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, realm_ctx);
     for (size_t i = 0; i < dom->cluster->count; ++i)
         if (dom->cluster->members[i]->realm == realm) return dom->cluster->members[i];
     return dom;
@@ -1971,10 +1969,9 @@ static JSValue target_method_on(os64_dom_t *dom, JSContext *ctx, JSValueConst se
             goto done;
         }
         if (present && magic == M_ADD) {
-            os64_js_outcome_t out;
             JSContext *associated = JS_GetObjectRealm(ctx, argv[1]);
-            callback_entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-            if (!callback_entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID, argv[1], &captured, &out) != OS64_JS_OK) {
+            callback_entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+            if (!callback_entry || os64_js_query_callback_capture(&dom->query, argv[1], &captured) != OS64_JS_OK) {
                 result = d_error(ctx, "InvalidStateError", "Listener callback settings are unavailable");
                 goto done;
             }
