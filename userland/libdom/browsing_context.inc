@@ -282,8 +282,10 @@ int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count
  * subtree's) holds neither. A run whose every node is a leaf that is no
  * iframe (no children, no shadow root) holds no frame either (a text node,
  * an empty element). Contexts are looked at only while the cluster has a
- * hook. One record costs the removed nodes plus each live frame's depth,
- * never their product: the run's nodes are given a bit
+ * hook. One record costs its parent's depth, the removed run's nodes and
+ * each live frame's depth, never the product of the last two (and, while a
+ * refusal is outstanding, the removed content, which the refusal loop
+ * below walks): the run's nodes are given a bit
  * (D_BINDING_FRAME_RUN), each live child's iframe climbs (shadow-including)
  * until it meets a node with the bit or the root, and the bits are cleared
  * before the watch returns, with nothing in between that can run script,
@@ -386,8 +388,9 @@ static void frame_watch_start(os64_dom_t *holder)
 }
 
 /* An iframe with no live context, connected in a document that is the
- * active one of a context not removed, is offered to the host's hook (dom/frames.h § THE
- * HOST'S HOOK), which may make the child then and there. Not under a
+ * active one of a context not removed, is offered to the host's hook
+ * (dom/frames.h § THE HOST'S HOOK), which may make the child then and
+ * there. Not under a
  * provider loan, since a child's creation refuses one, and not again once
  * the hook has made nothing for it: that element is marked refused
  * (D_BINDING_FRAME_REFUSED) until it leaves the document. -1 when the task
@@ -564,9 +567,9 @@ static bool door_cluster_fit(const os64_dom_cluster_t *cluster)
 
 /* An HTML iframe connected (shadow-including) in the active document of a
  * parent that is not itself removed (frame_removed: a frame under a removed
- * one is gone with it), which no live context holds: a context whose element left the
- * document (frame_removed) keeps its record until the host discards it, and
- * the element put back is a new frame. A link released at its holder's
+ * one is gone with it), which no live context holds: a context whose
+ * element left the document (frame_removed) keeps its record until the host
+ * discards it, and the element put back is a new frame. A link released at its holder's
  * finish leaves no record, but that holder is departed, so its document is
  * no parent's active one and the element cannot pass the first test. */
 static bool door_frame_element(const DBrowsingContext *parent, const os64_html_node_t *element)
