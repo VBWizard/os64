@@ -13,7 +13,8 @@
 # the same question); and the entry helper is force_inline, so an ordinary
 # enqueue's zero `extra` folds away (nm: no js_enqueue_job_entry symbol is
 # left). tools/frames_cost.sh's off-mode parts (cb, micro1, evt1, then1,
-# plain) each moved under 2 per cent between builds without and with it.
+# plain), timed in builds without and with it, moved by no more than 2.2 per
+# cent either way, the size of the runs' own spread.
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -2579,20 +2579,30 @@
