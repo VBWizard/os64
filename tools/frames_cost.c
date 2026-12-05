@@ -47,8 +47,11 @@ int js_test_clock_failed;
 /* os64's allocator, file and clock entry points, answered by the host. The
  * allocator counts live bytes so --start can say what a page holds. */
 static size_t live_bytes, peak_bytes;
-/* Every allocation and every clock read, so a round can say how many of
- * each it made (the clock is a system call on os64, a vDSO read here). */
+/* Calls of os64_malloc and of os64_micros, so a round can say how many of
+ * each it made (the clock is a system call on os64, a vDSO read here).
+ * os64_malloc is below the engine's slab, which serves blocks of 512 bytes
+ * or less from 4 KiB arenas: the count is arenas, the engine's larger
+ * blocks and the host's own allocations, not the engine's small ones. */
 static uint64_t allocations, clock_reads;
 typedef struct { size_t size; size_t pad; } Hdr;
 void *os64_malloc(size_t n)
