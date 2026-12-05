@@ -134,3 +134,17 @@ function protoreadRound() { var f; for (var i = 0; i < MISSES; i++) f = addEvent
 function objreadRound() { var f; for (var i = 0; i < MISSES; i++) f = window.hasOwnProperty; return f; }
 var prepare_missdot = makeNamed, prepare_misstypeof = makeNamed, prepare_missin = makeNamed,
     prepare_protoread = makeNamed, prepare_objread = makeNamed;
+// The misses again on a document of 30 named elements: what a miss costs
+// should not follow the document's size.
+function makeNamed30() { NAMED = 30; makeNamed(); }
+var missdot30Round = missdotRound, misstypeof30Round = misstypeofRound, missin30Round = missinRound;
+var prepare_missdot30 = makeNamed30, prepare_misstypeof30 = makeNamed30, prepare_missin30 = makeNamed30;
+// churn: 3000 elements with ids made, inserted and removed a round, on the
+// named document with the window's name index built (one miss first) where
+// the switch makes one: what keeping the index costs the DOM.
+function churnRound() {
+  var d = document, w = work, i, el;
+  for (i = 0; i < 3000; i++) { el = d.createElement('span'); el.id = 'churn' + i; w.appendChild(el); }
+  while (w.firstChild) w.removeChild(w.firstChild);
+}
+var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === undefined) missHeard++; };
