@@ -94,9 +94,19 @@ os64_page_state_group_t *os64_page_state_group_create(size_t max_bytes)
     if (g) { g->bytes = g->peak = sizeof(*g); g->limit = max_bytes; }
     return g;
 }
+/* A FIRST member may arrive with models borrowing it. Ungrouped, no value
+ * block is marked shared (p_publish marks a value only when the model's
+ * document does not own the control's node, and only a group finds such a
+ * node's state), so every value a model borrows is one p_state_publish
+ * repoints before p_state_dealloc frees it; the join changes no block and no
+ * model, and from then on the group's rule covers what is marked. A LATER
+ * member with models stays refused: its models hold HTML pins, which
+ * os64_html_group_check refuses in a later member. A private owner is
+ * refused whichever member it would be: its last model frees it, which a
+ * grouped state may not be. */
 bool os64_page_state_group_check(os64_page_state_group_t *g, os64_page_state_t *state)
 {
-    if (!g || !state || state->group || state->private_owner || state->models ||
+    if (!g || !state || state->group || state->private_owner || (g->first && state->models) ||
         state->bytes > g->limit - g->bytes) return false;
     for (os64_page_state_t *s = g->first; s; s = s->group_next)
         if (s->doc == state->doc) return false;
