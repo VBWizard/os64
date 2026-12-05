@@ -402,9 +402,9 @@ restarts builds afresh. The DOM and yonder host suites build with
 checks the whole table against the tree at a lookup once the document has
 changed (every known slot exact, every name the tree supplies holding a
 slot), and stops at the first disagreement; the product never sets it.
-On `tools/frames_cost.sh` a miss read as `window.x` is about 4x the
-switch off, from 671x, and costs the same on 30 named elements as on
-3000; `objread` (4.6x to 5.2x) is over its 4x by the proxy's own floor;
+On `tools/frames_cost.sh`, with F.7.12's forward, a miss read as
+`window.x` is about 2.3x the switch off, from 671x, and costs the same
+on 30 named elements as on 3000; `objread` is 3.0x to 3.2x;
 `touched` (a name read right after a change marked it) pays one walk of
 the document per read, as before the index.
 
