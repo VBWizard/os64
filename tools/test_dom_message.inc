@@ -229,14 +229,18 @@ static void dom_clone_hostile_cases(void)
     fixture_free(&f);
 
     /* A getter that re-enters the clone, posts a message, detaches a
-     * buffer in the transfer list, or grows a buffer already written. */
+     * buffer in the transfer list, or grows a buffer already written.
+     * The nesting is shallow on purpose: the check is that each clone is
+     * its own, and a depth near the engine's stack limit would fail in
+     * the sanitized build, whose call frames are several times larger,
+     * whenever a frame grows. The limit is the next check's. */
     options = p2b_options(P2B_URL);
     f = fixture_new(&options);
     if (!fixture_ready(&f)) return;
     p2b_script(&f,
-        "let n=0;const o={get a(){return n++<40?structuredClone(o):'end'}};"
+        "let n=0;const o={get a(){return n++<20?structuredClone(o):'end'}};"
         "let c=structuredClone(o),depth=0;while(typeof c.a==='object'){c=c.a;depth++}"
-        "assert(depth===40&&c.a==='end','a clone inside a getter is a clone of its own: '+depth);"
+        "assert(depth===20&&c.a==='end','a clone inside a getter is a clone of its own: '+depth);"
         "let e;const forever={get a(){return structuredClone(forever)}};try{structuredClone(forever)}catch(x){e=x}"
         "assert(e instanceof RangeError||e instanceof InternalError,'endless re-entry ends as the engine ends recursion: '+e);"
         "globalThis.order=[];addEventListener('message',m=>order.push(m.data.tag));"
