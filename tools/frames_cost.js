@@ -117,6 +117,10 @@ function evnew1Round() { var e; for (var i = 0; i < 20000; i++) e = new Event('p
 function then1Round() { var p = Promise.resolve(0); for (var i = 0; i < 20000; i++) p = p.then(function (v) { return v + 1; }); }
 function micro1Round() { var left = 20000; function micro() { if (--left > 0) queueMicrotask(micro); } queueMicrotask(micro); }
 function timer1Round() { var left = 200; function tick() { if (--left > 0) setTimeout(tick, 0); } setTimeout(tick, 0); }
+// The host's dispatches (frames_cost.c's host* parts): one listener at
+// window, and two, each called once a dispatch.
+function prepare_hostevt1() { var h = 0; window.addEventListener('ping', function () { h++; }); }
+function prepare_hostevt2() { var h = 0; window.addEventListener('ping', function () { h++; }); window.addEventListener('ping', function () { h++; }); }
 var prepare_evt1 = noop, prepare_evnew1 = noop, prepare_then1 = noop, prepare_micro1 = noop, prepare_timer1 = noop;
 // The settings frame: one microtask whose callback makes 1000 plain calls,
 // beside the same microtask making none, and the same calls made by the

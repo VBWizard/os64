@@ -53,6 +53,8 @@ static size_t live_bytes, peak_bytes;
  * or less from 4 KiB arenas: the count is arenas, the engine's larger
  * blocks and the host's own allocations, not the engine's small ones. */
 static uint64_t allocations, clock_reads;
+/* A host* part's dispatches a round. */
+#define HOST_DISPATCHES 2000
 typedef struct { size_t size; size_t pad; } Hdr;
 void *os64_malloc(size_t n)
 {
@@ -318,10 +320,24 @@ int main(int argc, char **argv)
     double *t = calloc((size_t)rounds, sizeof(double));
     double sum = 0;
     snprintf(call, sizeof(call), "%sRound()", part);
+    /* A part named host*: the round is the host's own dispatches of `ping`
+     * at window (os64_dom_dispatch, one task each, the way a click reaches
+     * a listener), the part's prepare having added the listeners. */
+    bool host = !strncmp(part, "host", 4);
+    const os64_dom_event_t ping = {.type = "ping"};
     uint64_t allocations_before = allocations, clock_reads_before = clock_reads;
     for (int r = 0; r < rounds; r++) {
         uint64_t t0 = mono_ns();
-        if (run(&p, call, part) < 0) return 1;
+        if (host) {
+            for (int i = 0; i < HOST_DISPATCHES; i++) {
+                os64_js_outcome_t out;
+                bool prevented;
+                if (os64_dom_dispatch(p.dom, NULL, &ping, &prevented, &out) != OS64_JS_OK) {
+                    fprintf(stderr, "%s: dispatch %d %s\n", part, out.status, out.message);
+                    return 1;
+                }
+            }
+        } else if (run(&p, call, part) < 0) return 1;
         drain_timers(&p);
         t[r] = (mono_ns() - t0) / 1e6;
         sum += t[r];
