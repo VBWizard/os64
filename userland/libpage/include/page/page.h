@@ -37,7 +37,8 @@ typedef struct os64_page_state os64_page_state_t;
 
 /* A state group owns its admitted states until group teardown, before the
  * corresponding HTML group is freed. States must share an HTML lifetime
- * group; admit them before borrowing models. The cap includes states,
+ * group; the first may be admitted with models borrowing it, a later one
+ * only before any model borrows it. The cap includes states,
  * records, scratch transactions and retained cross-document value bytes. */
 typedef struct os64_page_state_group os64_page_state_group_t;
 os64_page_state_group_t *os64_page_state_group_create(size_t max_bytes);
