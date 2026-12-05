@@ -33,6 +33,46 @@ static size_t nheld_by_listener;
 // Set while the parser is listened to: the parser makes a text node with
 // its first character in it, so no text it adds is empty.
 static bool told_texts_full;
+// What the listener has been told each element's attributes are: how many
+// it carried when its insertion was first told, and one more for each
+// attribute record that adds one (html.h: the inserted nodes carry their
+// attributes, and any later change is its own record). attrs_as_told holds
+// the tree to it once the parse is done.
+static const HNode *told_elements[1024];
+static size_t told_attr_counts[1024], ntold_elements;
+static size_t attr_count(const HNode *n)
+{
+    size_t count = 0;
+    for (const HAttr *a = n->attrs; a; a = a->next)
+        count++;
+    return count;
+}
+static size_t *told_attrs_of(const HNode *n)
+{
+    for (size_t i = 0; i < ntold_elements; i++)
+        if (told_elements[i] == n)
+            return &told_attr_counts[i];
+    return NULL;
+}
+static void told_attrs_inserted(const HNode *n)
+{
+    if (n->kind != OS64_HTML_ELEMENT || told_attrs_of(n) || ntold_elements == H_ARRAY(told_elements))
+        return;
+    told_elements[ntold_elements] = n;
+    told_attr_counts[ntold_elements++] = attr_count(n);
+}
+static bool attrs_as_told(const HNode *n)
+{
+    if (n->kind == OS64_HTML_ELEMENT) {
+        size_t *told_count = told_attrs_of(n);
+        if (!told_count || *told_count != attr_count(n))
+            return false;
+    }
+    for (const HNode *c = n->first_child; c; c = c->next)
+        if (!attrs_as_told(c))
+            return false;
+    return true;
+}
 
 static void listen(void *opaque, const os64_html_change_t *c)
 {
@@ -56,6 +96,8 @@ static void listen(void *opaque, const os64_html_change_t *c)
             check(n && n->parent == c->target, "listener: added node %zu lies in the target", i);
             if (told_texts_full && n && n->kind == OS64_HTML_TEXT)
                 check(n->text_len > 0, "listener: a text the parser adds has its data when told");
+            if (n)
+                told_attrs_inserted(n);
             t->added[i] = n;
         }
         n = c->removed;
@@ -77,6 +119,11 @@ static void listen(void *opaque, const os64_html_change_t *c)
         memcpy(t->old, old, len < sizeof(t->old) ? len : sizeof(t->old) - 1);
     if (c->kind != OS64_HTML_CHANGE_ATTR)
         return;
+    size_t *told_count = told_attrs_of(c->target);
+    if (told_count && old == NULL)
+        ++*told_count;
+    else if (told_count && !os64_html_attr_ns(c->target, c->attr_ns, c->attr_local))
+        --*told_count;
     check(c->attr_name && c->attr_local, "listener: an attribute record names the attribute");
     snprintf(t->name, sizeof(t->name), "%s", c->attr_name ? c->attr_name : "");
     snprintf(t->local, sizeof(t->local), "%s", c->attr_local ? c->attr_local : "");
@@ -86,7 +133,7 @@ static void listen(void *opaque, const os64_html_change_t *c)
 static void listen_to(os64_html_document_t *doc)
 {
     told_doc = doc;
-    ntold = told_dropped = 0;
+    ntold = told_dropped = ntold_elements = 0;
     told_texts_full = false;
     os64_html_observe(doc, listen, doc);
 }
@@ -497,6 +544,30 @@ static void t_observe_parser(void)
     check(texts_are_appends(&appends) && appends >= 2 && removals_told() >= 1,
           "the parser, undisturbed: its appends are text records, and its moves are told");
     check(told_dropped == 0, "the listener kept every record");
+    check(attrs_as_told(doc->document), "the parser, undisturbed: every element's attributes are what it was told");
+    os64_html_document_free(doc);
+
+    // The html element's own tag: its attributes are the element's when its
+    // insertion is told, and no record follows to add them.
+    p = parser_listened();
+    feed(p, "<html id=late lang=en><body>");
+    doc = os64_html_parser_finish(p);
+    check(ntold >= 1 && told[0].c.kind == CHILDREN && told[0].added[0] == doc->html,
+          "the parser's html element: its insertion is the first record");
+    check(attrs_as_told(doc->document) && told_attrs_of(doc->html) && *told_attrs_of(doc->html) == 2,
+          "the parser's html element carries its id when its insertion is told");
+    os64_html_document_free(doc);
+
+    // A formatting element the parser reconstructs is a clone that carries
+    // the original's attributes when its insertion is told.
+    p = parser_listened();
+    feed(p, "<body><p><b id=x class=c>1<p>2</b>");
+    doc = os64_html_parser_finish(p);
+    size_t bs = 0;
+    for (size_t i = 0; i < ntold_elements; i++)
+        bs += told_elements[i]->name && strcmp(told_elements[i]->name, "b") == 0 && told_attr_counts[i] == 2;
+    check(bs == 2 && attrs_as_told(doc->document),
+          "a reconstructed formatting element carries its attributes when its insertion is told");
     os64_html_document_free(doc);
 
     // The same once a verb has moved a node between two calls: the parser
@@ -512,6 +583,7 @@ static void t_observe_parser(void)
     doc = os64_html_parser_finish(p);
     m_apply_told();
     check(m_matches(doc->document), "the parser, disturbed: the mirror rebuilt from its records is its tree");
+    check(attrs_as_told(doc->document), "the parser, disturbed: every element's attributes are what it was told");
     check(texts_are_appends(&appends) && appends >= 2 && removals_told() >= 1,
           "the parser, disturbed: its appends and its moves are told");
     os64_html_document_free(doc);

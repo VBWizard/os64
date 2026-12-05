@@ -581,7 +581,9 @@ int64_t os64_html_set_text(os64_html_document_t *doc, os64_html_node_t *node, co
  *
  * THE DOCUMENT PARSER IS TOLD AS A VERB IS: every node it links in or takes
  * out, every character it appends to a text node, every attribute a second
- * `html` or `body` tag adds. A fragment parse tells nothing, since it
+ * `html` or `body` tag adds. When an insertion is told, the inserted nodes
+ * carry their attributes; any later change to them is told as its own
+ * record. A fragment parse tells nothing, since it
  * builds in a tree of its own and the result reaches the document by a
  * verb. Nor does a clone: nothing can be listening to a copy being built.
  *

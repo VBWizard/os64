@@ -353,9 +353,71 @@ static void window_index_cases(void)
     }
 }
 
+/* A binding over a document the parser is still building, its index built by
+ * a lookup before the first tag: the elements the parser then inserts must
+ * reach it with their attributes (html.h, THE LISTENER). The html element's
+ * own tag, and a formatting element the parser reconstructs as a clone of
+ * one already open, are the two the parser made complete only after it had
+ * told their insertion. */
+static void window_index_parser_case(void)
+{
+    os64_js_config_t config = fixture_config();
+    config.limits.memory_bytes = 64u << 20;
+    os64_js_runtime_t *runtime = NULL;
+    os64_js_outcome_t out;
+    check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "name index, parser: runtime");
+    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+    way_origin_t origin;
+    way_origin_of("https://a.test/", 0, &origin);
+    os64_html_options_t html_options = os64_html_options_default();
+    html_options.charset = "utf-8";
+    os64_html_parser_t *parser = os64_html_parser_new(&html_options);
+    os64_html_document_t *document = parser ? os64_html_parser_document(parser) : NULL;
+    os64_page_state_t *state = document ? os64_page_state_create(document, 0) : NULL;
+    os64_dom_options_t options = p2b_options("https://a.test/");
+    options.modern = true;
+    os64_dom_admission_t root = cluster && state ?
+        os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options, &origin, &out) :
+        (os64_dom_admission_t){0};
+    check(root.binding != NULL, "name index, parser: a binding over the document being parsed");
+    if (root.binding) {
+        static const char before[] =
+            "if(typeof late!=='undefined'||window.fmt!==undefined||'late' in window)"
+            "throw new Error('nothing parsed, nothing named');";
+        check(os64_js_realm_run(realm, before, sizeof(before) - 1, "parser before", &out) == OS64_JS_OK &&
+              root.binding->window_index && root.binding->window_index->slots,
+              "name index, parser: a lookup before the first tag builds the index");
+        static const char page[] = "<html id=late><body><p><b id=fmt>1<p>2";
+        os64_html_parser_feed(parser, page, sizeof(page) - 1);
+        static const char after[] =
+            "if(window.late!==document.documentElement||late!==document.documentElement||!('late' in window))"
+            "throw new Error('the html element is named by its own tag');"
+            "let f=window.fmt;"
+            "if(!(f instanceof HTMLCollection)||f.length!==2||f[0].parentNode===f[1].parentNode)"
+            "throw new Error('the reconstructed b is named as the one it copies');";
+        os64_js_status_t ran = os64_js_realm_run(realm, after, sizeof(after) - 1, "parser after", &out);
+        if (ran != OS64_JS_OK) fprintf(stderr, "name index, parser: %s\n", out.message);
+        check(ran == OS64_JS_OK && root.binding->window_index->slots,
+              "name index, parser: the parser's html element and a reconstructed clone carry their names when told");
+    }
+    /* The binding owns the document; finish hands it over and frees the parser. */
+    os64_html_document_t *finished = parser ? os64_html_parser_finish(parser) : NULL;
+    if (!root.consumed) {
+        os64_page_state_free(state);
+        os64_html_document_free(finished);
+    }
+    os64_dom_cluster_drain(cluster);
+    os64_js_destroy(runtime);
+    os64_dom_cluster_free(cluster);
+    check(live == 0 && dom_live == 0 && !dom_allocations, "name index, parser: teardown returns every allocation");
+}
+
 static void dom_window_names_cases(void)
 {
     window_index_cases();
+    window_index_parser_case();
     window_names_failure_cases();
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
         CeFixture f; DBrowsingContext *c[5]; os64_js_outcome_t out;
