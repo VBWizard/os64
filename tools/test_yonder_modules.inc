@@ -135,7 +135,11 @@ static int count_in(const char *text, const char *needle);
 /* MODULE_FAILURES.md: a module whose evaluation rejects after a top-level
  * await is reported as a script's failure, once, on the record (and the
  * window's error event hears it once), however it was loaded. A module
- * that throws at once is reported as before, and only once. */
+ * that throws at once is reported as before, and only once. With frames
+ * on, the browser's job policy ends each late module's body at its
+ * `await` (DEBTS.md, ES modules: "With frames on, a module's body ends at
+ * its first top-level await"), so its throw never runs: that run holds the
+ * one that throws at once to the rule and pins what the late ones become. */
 static void module_late_failure_case(void) {
     fake_fetch_reset();
     fake_answer("GET","http://fixture.test/m/late.js",200,MODULE_JS,"await 0; throw Error('late src')");
@@ -148,14 +152,56 @@ static void module_late_failure_case(void) {
     check(loop_settle() && request_land("/m/late.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
           loop_settle(),"modules: a page of late-failing modules arrives");
     const char *out=element_text("out");
+    const char *record=request_record_text();
+    if(s_frames_switch) {
+        check(count_in(out,"Uncaught Error: at once")==1 && count_in(record,": at once")==1,
+              "modules: with frames on, a failure at once is heard once and is one FAILED line");
+        check(strstr(out,"late")==NULL && strstr(record,": late")==NULL &&
+              count_in(record,": unhandled rejection: TypeError: Job callback incumbent settings unavailable (1)")==3 &&
+              count_in(record,"FAILED script http://fixture.test/m/late.js: unhandled rejection: ")==1,
+              "modules: with frames on, each late module's body ends at its await, so its throw never "
+              "runs; the record has the await's rejection, once a module, and the error event hears none");
+        request_drop();
+        return;
+    }
     check(count_in(out,"Uncaught Error: late src")==1 && count_in(out,"Uncaught Error: late inline")==1 &&
           count_in(out,"Uncaught Error: late inserted")==1 && count_in(out,"Uncaught Error: at once")==1,
           "modules: the window's error event hears each failure once, late or at once");
-    const char *record=request_record_text();
     check(count_in(record,"FAILED script http://fixture.test/m/late.js: late src")==1 &&
           count_in(record,": late inline")==1 && count_in(record,": late inserted")==1 &&
           count_in(record,": at once")==1,
           "modules: each is a FAILED line on the record, once, a late one as surely as one at once");
+    request_drop();
+}
+
+/* A module's body goes on after a top-level `await`, as an async
+ * function's does after its own, whether a classic script or the module
+ * called it. With frames on, the browser's job policy rejects the module's
+ * evaluation at its first top-level `await` (DEBTS.md, ES modules: "With
+ * frames on, a module's body ends at its first top-level await"), so
+ * nothing after it runs, not even its `catch`: that run holds the async
+ * functions to the rule and pins the module's loss, so the day it is paid
+ * this case says so. */
+static void module_top_level_await_case(void) {
+    fake_fetch_reset();
+    module_page("<script>async function f(){await 0;note('classic')}f()</script>"
+        "<script type=module>async function g(){await 0;note('g')}g();"
+        "note('a');try{await 0;note('b')}catch(e){note('caught')}</script>");
+    check(loop_settle() && g.page.tree!=NULL && script_rebuild() && loop_settle(),
+          "modules: a page with a top-level await arrives");
+    const char *record=request_record_text();
+    if(s_frames_switch) {
+        check(probe_text_is("out","classic|a|g") && count_in(record,"\nFAILED ")==1 &&
+              count_in(record,"FAILED script http://fixture.test/final#inline-3: unhandled rejection: "
+                              "TypeError: Job callback incumbent settings unavailable (1)")==1 &&
+              strstr(g.status_text,"unhandled rejection: TypeError: Job callback incumbent settings unavailable"),
+              "modules: with frames on, an async function goes on after its await, and a module's body "
+              "ends at its first top-level await, before the next statement and its catch, with the "
+              "rejection on the record and the status line");
+    } else {
+        check(probe_text_is("out","classic|a|g|b") && strstr(record,"\nFAILED ")==NULL,
+              "modules: async functions and a module's body each go on after an await");
+    }
     request_drop();
 }
 
@@ -464,6 +510,7 @@ static void module_cases(void) {
     module_classic_import_case();
     module_failure_case();
     module_late_failure_case();
+    module_top_level_await_case();
     module_preload_case();
     module_takeover_case();
     module_no_content_case();

@@ -1,0 +1,209 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>JavaScript in a page, timed in five parts</title>
+<!--
+  IFRAME.md F.7.2's page: what yonder.conf's `frames = on` costs a page
+  with no frames, in five parts kept apart so the cost of the window's
+  proxy and the cost of the browser-job policy can be told from each other.
+
+  1. plain:    bare identifiers, calls, methods, closures and property loops,
+               which never pass through the window object (the proxy's
+               control).
+  2. window:   the same work reached through window., globalThis., self.
+               and the top-level this: every read and write is a get or a
+               set on the window object, which with the switch on is the
+               root context's proxy.
+  3. dom:      getElementById, createElement and appendChild, textContent,
+               the DOM's accessors, which take the window's receiver.
+  4. callbacks: setTimeout(0) chains, addEventListener dispatch,
+               Promise.then chains and queueMicrotask: the paths the
+               browser-job policy and its composed callback settings run.
+  5. misses:   names the window does not have, read as feature detection
+               reads them, on a document of NAMED elements with ids, made
+               when the part begins. With the switch on the window has
+               named properties (an element's id read as `window.id`),
+               so a name it lacks is looked for among the document's
+               elements and each lookup walks them all; with it off the
+               window has none, and a miss walks nothing. Three spellings,
+               a RESULT line each: `window.name` (misses-dot), which with
+               the switch on goes through the proxy, and when the page has
+               a record (the miss census) walks twice; `typeof name`
+               (misses-typeof), which reads the realm's global itself; and
+               `'name' in window` (misses-in), a has-check the census does
+               not hear.
+
+  Each part is ROUNDS rounds of fixed work, a task each (a callbacks
+  round's first task holds its events, promises and microtasks), sized so
+  a round stays below the 5 s execution limit with the switch on under
+  QEMU's emulated CPU, where the proxy makes the window part and the
+  misses many times slower: a round that passed the limit would end the
+  page's scripts and every part after it. It says `RESULT <part> <ms>` (the rounds' sum, in
+  milliseconds) and the median round, into the <pre> and to console.log.
+  console.log is yonder's standard output: `yonder --exit-when-loaded
+  /tests/pages/js-bench.html > /tmp/js-bench.txt` keeps the lines in a
+  file, and the run leaves once the page is quiet. `RESULT done` ends a
+  complete run.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  pre { font: 14px monospace; background: #eee; padding: 8px; }
+  #work { display: none; }
+</style>
+<h1>JavaScript in a page, timed in five parts</h1>
+<p>Each part runs several rounds of fixed work; the times are the rounds' sums, in milliseconds.</p>
+<pre id="out"></pre>
+<div id="work"></div>
+<div id="named" style="display: none"></div>
+<script>
+var ROUNDS = 10;
+var out = document.getElementById('out');
+function say(line) {
+  out.textContent += line + '\n';
+  console.log(line);
+}
+
+// Part 1: bare identifiers only.
+var plainTotal = 0;
+function plainAdd(a, b) { return a + b; }
+function PlainPoint(x, y) { this.x = x; this.y = y; }
+PlainPoint.prototype.norm = function () { return this.x * this.x + this.y * this.y; };
+function plainRound() {
+  var sum = 0, i, p, k;
+  for (i = 0; i < 50000; i++) sum = plainAdd(sum, i & 7);
+  for (i = 0; i < 12500; i++) { p = new PlainPoint(i, i + 1); sum += p.norm() & 1; }
+  var counter = (function () { var n = 0; return function () { return ++n; }; })();
+  for (i = 0; i < 25000; i++) sum += counter() & 1;
+  var bag = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
+  for (i = 0; i < 5000; i++) for (k in bag) sum += bag[k];
+  plainTotal += sum;
+}
+
+// Part 2: the same shape of work, every name read and written on the window.
+window.winTotal = 0;
+window.winAdd = function (a, b) { return a + b; };
+globalThis.winBag = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
+self.winCount = 0;
+this.winStep = 1;
+function windowRound() {
+  var i, k;
+  window.winSum = 0;
+  for (i = 0; i < 50000; i++) window.winSum = window.winAdd(window.winSum, i & 7);
+  for (i = 0; i < 25000; i++) globalThis.winCount = globalThis.winCount + self.winStep;
+  for (i = 0; i < 25000; i++) self.winSum += self.winCount & 1;
+  for (i = 0; i < 5000; i++) for (k in globalThis.winBag) window.winSum += globalThis.winBag[k];
+  window.winTotal += window.winSum;
+}
+
+// Part 3: the DOM's accessors.
+var work = document.getElementById('work');
+function domRound() {
+  var i, el, n = 0;
+  for (i = 0; i < 5000; i++) if (document.getElementById('out')) n++;
+  for (i = 0; i < 500; i++) {
+    el = document.createElement('span');
+    el.textContent = 'item ' + i;
+    work.appendChild(el);
+  }
+  for (el = work.firstChild; el; el = el.nextSibling) n += el.textContent.length & 1;
+  while (work.firstChild) work.removeChild(work.firstChild);
+  return n;
+}
+
+// Part 4: callbacks. Each round is one chain of each kind, timed from the
+// round's start to the last callback of the last chain.
+var TIMERS = 50, EVENTS = 5000, THENS = 5000, MICROTASKS = 5000;
+function callbacksRound(done) {
+  var start = performance.now();
+  var target = document.createElement('div'), heard = 0;
+  target.addEventListener('ping', function () { heard++; });
+  for (var i = 0; i < EVENTS; i++) target.dispatchEvent(new Event('ping'));
+  var p = Promise.resolve(0);
+  for (i = 0; i < THENS; i++) p = p.then(function (v) { return v + 1; });
+  p.then(function () {
+    var left = MICROTASKS;
+    function micro() { if (--left > 0) queueMicrotask(micro); else timers(); }
+    queueMicrotask(micro);
+  });
+  function timers() {
+    var left = TIMERS;
+    function tick() { if (--left > 0) setTimeout(tick, 0); else done(performance.now() - start, heard); }
+    setTimeout(tick, 0);
+  }
+}
+
+// Part 5: misses. The named elements are made once, before the part's
+// first round; each round asks MISSES times in one spelling.
+var NAMED = 3000, MISSES = 2000, missHeard = 0;
+function makeNamed() {
+  var named = document.getElementById('named');
+  for (var i = 0; i < NAMED; i++) {
+    var el = document.createElement('span');
+    el.id = 'named' + i;
+    named.appendChild(el);
+  }
+}
+function missDotRound() {
+  for (var i = 0; i < MISSES; i++) if (window.noSuchFeature === undefined) missHeard++;
+}
+function missTypeofRound() {
+  for (var i = 0; i < MISSES; i++) if (typeof noSuchFeature === 'undefined') missHeard++;
+}
+function missInRound() {
+  for (var i = 0; i < MISSES; i++) if (!('noSuchFeature' in window)) missHeard++;
+}
+
+function median(list) {
+  var s = list.slice().sort(function (a, b) { return a - b; });
+  return s[s.length >> 1];
+}
+function report(name, rounds) {
+  var sum = 0;
+  for (var i = 0; i < rounds.length; i++) sum += rounds[i];
+  say('RESULT ' + name + ' ' + sum.toFixed(1) + ' (median round ' + median(rounds).toFixed(1) + ')');
+}
+function syncPart(name, round, next) {
+  var rounds = [];
+  function one() {
+    var t = performance.now();
+    round();
+    rounds.push(performance.now() - t);
+    if (rounds.length < ROUNDS) setTimeout(one, 0);
+    else { report(name, rounds); setTimeout(next, 0); }
+  }
+  setTimeout(one, 0);
+}
+function callbacksPart(next) {
+  var rounds = [];
+  function one() {
+    callbacksRound(function (ms, heard) {
+      if (heard !== EVENTS) say('callbacks: heard ' + heard + ' of ' + EVENTS + ' events');
+      rounds.push(ms);
+      if (rounds.length < ROUNDS) setTimeout(one, 0);
+      else { report('callbacks', rounds); setTimeout(next, 0); }
+    });
+  }
+  setTimeout(one, 0);
+}
+
+addEventListener('load', function () {
+  say('js-bench: ' + ROUNDS + ' rounds a part');
+  syncPart('plain', plainRound, function () {
+    syncPart('window', windowRound, function () {
+      syncPart('dom', domRound, function () {
+        callbacksPart(function () {
+          makeNamed();
+          syncPart('misses-dot', missDotRound, function () {
+            syncPart('misses-typeof', missTypeofRound, function () {
+              syncPart('misses-in', missInRound, function () {
+                if (missHeard !== 3 * ROUNDS * MISSES)
+                  say('misses: ' + missHeard + ' of ' + 3 * ROUNDS * MISSES + ' lookups missed');
+                say('RESULT done');
+              });
+            });
+          });
+        });
+      });
+    });
+  });
+});
+</script>

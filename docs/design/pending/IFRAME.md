@@ -299,6 +299,55 @@ count of pages shown), and the painting and input paths (F.9, F.10).
 the host's page tree case (`tools/test_yonder_page_tree.inc`) calls it
 now.
 
+**As built (F.7.1).** yonder.conf's `frames` (a developer key with no row
+in the dialog, read at start) is off unless it says `on`, and off a page
+is what it was before the key, its record byte for byte. On, it turns on
+three things for every page. The WINDOW PROXY: the page's document is
+admitted into a cluster of its own (`frames_admit` in scripts.c, through
+`os64_dom_create_in_realm_with_origin_and_audio`, every aggregate limit
+`SIZE_MAX`, since one member's own caps bound it as they bound a
+standalone binding), and its root context is made last, after every
+provider and before any author script, so `window`, `self`, `top`,
+`parent` and the realm's global `this` are the proxy. The BROWSER-JOB
+POLICY with the composed callback settings, which that cluster's
+constructor (`os64_dom_cluster_create_with_browser_jobs`) sets whatever
+`browser_jobs` says. And the EAGER RUNTIME: `yonder_scripts_start` makes
+the runtime, the cluster, the binding and the context when the host is
+made, before any model borrows the state; that is a runtime for every page
+that gets a script host, script or no script. The cluster can take the
+document then because libhtml lets a document still parsing, and with
+borrowers, join a group as its FIRST member, and refuses a later member
+that is still parsing. A start that fails retires the host, says why on
+the status line and in one FAILED line, and the page is read without
+scripts. The binding's origin is the committed address's tuple, or an
+opaque token of the cluster for an address with none (`file:`, `data:`,
+`about:blank`); a tuple the door refuses as written is asked again as an
+opaque token, and a FAILED line says so when that is what made the
+binding. Once the cluster holds the document and state, the page hands
+them to `yonder_scripts_document_free` in place of their own frees, and
+the cluster is freed at the last of three moments (the host goes, the
+page lets go of its document, the last tree that may read the binding's
+effects goes), its entry (`Kept`) made before the cluster so one never
+exists without the other. Who may navigate the root is decided by who
+asks (libdom `window.c` `asks_for_itself`): a link followed or a form
+submitted in the root's own document, and a script whose entry and
+incumbent settings are both the root's, keep the binding's own queue; a
+child's binding never does. The record names `frames: on` only when it
+is. `tools/test_yonder_scripts_host.sh` runs every case off and then on,
+and `tools/pages/js-bench.html` prices the proxy and the policy on the
+P5 (its RESULT lines go to yonder's standard output, so `yonder
+--exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
+keeps them). With frames on, the job policy ends a module's body at its
+first top-level `await`, so nothing after it runs and a module that would
+fail later never reaches its failure (DEBTS.md, ES modules); a record made
+with frames on replays with the switch off (DEBTS.md, the replay corpus).
+With frames on the window has named properties (an element's id, or a
+form's, image's, embed's or object's name, read as `window.x`, which the
+standalone binding does not offer), so a
+name the window lacks costs a walk of the document however it is read,
+and two read as `window.x` when the page has a record (the miss census);
+with frames off a miss walks nothing (js-bench's misses part prices it).
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a

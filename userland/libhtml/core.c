@@ -310,10 +310,18 @@ static void queue_join(HNode **head, HNode *other)
     *head = other;
 }
 
+/* A document still being parsed may join only as the group's FIRST member.
+ * The first join re-stamps nothing and merges no queue (os64_html_group_add):
+ * the group takes the document's version as its epoch and the document keeps
+ * its own blocks, nodes and pending lists, so the parser's references into
+ * them stay what they were, and what it allocates afterwards is charged to
+ * the group as any member's growth is. A later member's join re-stamps its
+ * blocks and nodes and moves its pending queues onto the first member, which
+ * a live parser's state was not written to survive. */
 int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *doc)
 {
     HDoc *d = (HDoc *)doc;
-    if (!group || !d || d->group || d->charge_group || d->parser ||
+    if (!group || !d || d->group || d->charge_group || (group->first && d->parser) ||
         (group->first && (d->held || d->pinned || d->readers || d->ranges)))
         return OS64_HTML_BAD_ARGUMENT;
     if (d->pub.arena_bytes > group->limit - group->bytes)

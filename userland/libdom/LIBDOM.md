@@ -1081,7 +1081,10 @@ no-quirks document does in any page, as other browsers' does.
 `os64_dom_set_global_miss` tells an owner-thread hook each name a lookup on
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
 `globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
-ask. The hook hears the name before the lookup answers, and the answer
+ask. In a cluster, where `window` and `self` are the window's proxy, the
+proxy tells the hook what a lookup through it missed when the window
+asking is the window itself; another frame's reach for it is not that
+window's census. The hook hears the name before the lookup answers, and the answer
 (undefined, or the ReferenceError) is unchanged, so feature detection sees
 what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer

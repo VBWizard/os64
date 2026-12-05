@@ -13,4 +13,13 @@ cleanup() {
 trap cleanup EXIT
 . tools/yonder_host_build.sh
 yonder_host_build "$work" tools/test_yonder_scripts_host.c "$work/yonder-scripts"
-"$work/yonder-scripts" "$@"
+# Every case with yonder.conf's frames switch off, then on (IFRAME.md F.7.1),
+# from one build; YONDER_FRAMES=off or =on runs that way alone.
+if [ -n "${YONDER_FRAMES:-}" ]; then
+    "$work/yonder-scripts" "$@"
+else
+    status=0
+    YONDER_FRAMES=off "$work/yonder-scripts" "$@" || status=1
+    YONDER_FRAMES=on "$work/yonder-scripts" "$@" || status=1
+    exit "$status"
+fi

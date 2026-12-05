@@ -528,6 +528,11 @@ static void global_miss(void *opaque, const char *name)
     }
 }
 
+void d_global_miss_heard(os64_dom_t *dom, const char *name)
+{
+    global_miss(dom, name);
+}
+
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque)
 {

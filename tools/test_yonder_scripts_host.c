@@ -1102,6 +1102,15 @@ static yonder_page_memory_t probe_page_memory;  /* the next probe_page's documen
 /* The window's agent's preset lines: not NULL, so a job handed none is told
  * from one handed the window's. */
 static const way_identity_t s_window_identity={.hints="sec-ch-ua: \"Window\";v=\"1\"\r\n",.language="en"};
+/* Read by probe_page's frames path alone, where the host is made with the
+ * page and cannot be made again for its document: the page's address in
+ * place of the fixture's, a claimed record made before the host, and the
+ * allocation of the host's making to refuse (0 for none), with whether that
+ * allocation was reached. */
+static const char *probe_url;
+static bool probe_diag;
+static size_t probe_host_cut;
+static bool probe_host_cut_reached;
 static void probe_page(const char *html, bool scripts) {
     yonder_canvas_keeps_free(g.canvas_keeps);       /* made at a paint, as the window's close frees them */
     os64_memset(&g,0,sizeof(g));
@@ -1125,7 +1134,21 @@ static void probe_page(const char *html, bool scripts) {
     g.page.way.doc=parse_file((const uint8_t *)html,strlen(html),scripts);
     g.page.scripting=scripts;
     os64_strcopy(g.page.way.url,sizeof(g.page.way.url),"https://fixture.test/page");
-    g.page.way.model=os64_page_build(g.page.way.doc,g.page.way.url,NULL,NULL);
+    /* With the frames switch the host is made before the model, with the
+     * state the model then adopts, in stream_finish's order: the cluster
+     * takes a state no model borrows yet. */
+    if(scripts && s_frames_switch) {
+        if(probe_url) os64_strcopy(g.page.way.url,sizeof(g.page.way.url),probe_url);
+        if(probe_diag) g.page.diag=diag_new_claimed(g.page.way.url,1);
+        g.page.state=os64_page_state_create(g.page.way.doc,0);
+        g.script_ms=5000;
+        if(probe_host_cut) fail_at=attempts+probe_host_cut;
+        g.page.scripts=scripts_host(g.page.way.doc,g.page.state,g.page.way.url,false,++g.pages_made,
+            g.page.diag,g.page.modern);
+        probe_host_cut_reached=fail_at!=0 && attempts>=fail_at;
+        fail_at=0;
+    }
+    g.page.way.model=os64_page_build(g.page.way.doc,g.page.way.url,NULL,g.page.state);
     check(g.page.way.model!=NULL,"fixture model builds");
     s_env.text=probe_text; s_env.fonts=probe_fonts; s_env.replaced_size=replaced_size;
     sheets_start(&g.page);
@@ -1137,8 +1160,9 @@ static void probe_page(const char *html, bool scripts) {
     if(scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
-        g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
-            g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
+        if(!s_frames_switch)
+            g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
+                g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
                 yonder_scripts_connected(g.page.scripts,n);
@@ -3652,6 +3676,16 @@ static void input_activation(void) {
  * and libway is not asked. The page's own script defines what the link
  * calls, as a login dropdown's does. */
 static void javascript_page(const char *html, bool scripts) {
+    /* With the frames switch on, the host made with the page has the record
+     * from its start: the document is its cluster's, so no second host can
+     * be made for it. */
+    if(scripts && s_frames_switch) {
+        probe_diag=true;
+        probe_page(html,true);
+        probe_diag=false;
+        script_turn();
+        return;
+    }
     probe_page(html,scripts);
     g.page.diag=diag_new_claimed("https://fixture.test/page",1);
     if(!scripts) return;
@@ -5438,8 +5472,14 @@ static void loop_handler_runtime_at_click(void) {
      * that already has one costs a few KiB. */
     size_t before=live_bytes;
     input_click_at("h");
-    check(probe_text_is("h","clicked") && live_bytes>before+100*1024,
-        "loop: the runtime is made by the click, the first event an attribute names");
+    /* With the frames switch the runtime is made with the host, before the
+     * click (IFRAME.md F.7.1, eager), so the click makes none. */
+    if(s_frames_switch)
+        check(probe_text_is("h","clicked") && live_bytes<before+100*1024,
+            "loop: with frames on the runtime was made with the page, and the click makes none");
+    else
+        check(probe_text_is("h","clicked") && live_bytes>before+100*1024,
+            "loop: the runtime is made by the click, the first event an attribute names");
     loop_drop();
 }
 /* A script that queues a job and then throws (google.com's inline-1):
@@ -7065,6 +7105,43 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     yonder_scripts_options_t selected = *options;
     selected.browser_jobs = fixture_browser_jobs;
     return __real_yonder_scripts_new(doc, state, &selected);
+}
+/* The frames switch's admission (frames_root_cases): the next N refused
+ * BAD_ARGUMENT, unconsumed, as the door refuses an origin it will not take.
+ * The two counts are the start's rows with no standalone twin, so the
+ * refusal sweep can show it reached each: an admission that consumed the
+ * document and state and made no binding, and a root context that consumed
+ * the binding and was discarded (the binding departed). */
+static int frames_refuse_admission;
+static unsigned frames_consumed_unbound, frames_consumed_discarded;
+os64_dom_admission_t __real_os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *,
+    os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
+    const way_origin_t *, const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
+os64_dom_admission_t __wrap_os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *cluster,
+    os64_js_realm_t *realm, os64_html_document_t *doc, os64_page_state_t *state, const os64_dom_options_t *options,
+    const way_origin_t *origin, const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live,
+    os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_admission > 0) {
+        frames_refuse_admission--;
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return (os64_dom_admission_t){0};
+    }
+    os64_dom_admission_t a = __real_os64_dom_create_in_realm_with_origin_and_audio(cluster, realm, doc, state,
+                                                                                  options, origin, provider, live,
+                                                                                  outcome);
+    if (a.consumed && a.binding == NULL) frames_consumed_unbound++;
+    return a;
+}
+os64_dom_context_result_t __real_os64_dom_context_create(os64_dom_cluster_t *, os64_dom_context_t *, os64_dom_t *,
+    const os64_html_node_t *, const char *, os64_js_outcome_t *);
+os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
+    os64_dom_t *initial, const os64_html_node_t *frame_element, const char *name, os64_js_outcome_t *outcome)
+{
+    os64_dom_context_result_t r = __real_os64_dom_context_create(cluster, parent, initial, frame_element, name,
+                                                                 outcome);
+    if (r.consumed && r.context == NULL) frames_consumed_discarded++;
+    return r;
 }
 static os64_js_runtime_t *teardown_fixture_runtime;
 os64_js_status_t __wrap_os64_js_create_with_teardown(const os64_js_config_t *config,
@@ -9436,8 +9513,10 @@ static void diag_page_cases(void) {
 
     loop_modern_off=false;
 
-    /* An address that spells a token keeps it out of the plain lines. */
-    stream_window(); g.scripts_on=true;
+    /* An address that spells a token keeps it out of the plain lines. The
+     * task budget is the settings' (1 to 60 s), which a runtime made with
+     * the page (the frames switch) is made with. */
+    stream_window(); g.scripts_on=true; g.script_ms=5000;
     start_trip("http://fixture.test/FAILED/MISSING",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     seq=yonder_diag_seq(g.stream.diag);
     {
@@ -14680,12 +14759,148 @@ static void mse_switch_cases(void)
     s_mse = was;
 }
 
+/* The page's root in a cluster (IFRAME.md F.7.1), both ways: with the
+ * switch on the window is the root context's proxy and the page still
+ * navigates by its own links, forms and location; with it off there is no
+ * context. Then the frames switch's own rows: the origin, and every way
+ * the eager start can fail, each freeing what it made. */
+static bool frames_record_has(const char *line) {
+    static char record[8192];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    return strstr(record,line)!=NULL;
+}
+static void frames_root_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[160];
+    /* The page twice, the heap counted after the first: the window keeps
+     * what a page's text and layout first use (main checks it all freed). */
+    size_t before = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) before = live;
+        probe_page("<p id=out>-</p><script>"
+            "document.getElementById('out').textContent=[window===globalThis,self===window,top===window,"
+            "parent===window,frames===window,length,frameElement===null,document.defaultView===window].join(',');"
+            "</script>",true);
+        script_turn();
+        snprintf(name,sizeof(name),"frames root (%s): the window reads as one object, a root with no frames",mode);
+        check(probe_text_is("out","true,true,true,true,true,0,true,true"),name);
+        snprintf(name,sizeof(name),"frames root (%s): a context exactly when the switch is on",mode);
+        check((yonder_scripts_context(g.page.scripts)!=NULL)==s_frames_switch,name);
+        probe_drop();
+    }
+    snprintf(name,sizeof(name),"frames root (%s): teardown frees every cluster and returns the heap",mode);
+    check(s_kept==NULL && live==before,name);
+
+    probe_page("<a id=go href=/gone>go</a>",true);
+    script_turn();
+    input_click_at("go");
+    snprintf(name,sizeof(name),"frames root (%s): a link the person clicks is followed",mode);
+    check(status_says("background workers"),name);
+    probe_drop();
+
+    probe_page("<form id=f action=/sent><button id=send>send</button></form>",true);
+    script_turn();
+    input_click_at("send");
+    snprintf(name,sizeof(name),"frames root (%s): a form the person submits is sent",mode);
+    check(status_says("background workers"),name);
+    probe_drop();
+
+    probe_page("<p id=out>-</p><script>location.href='/next';</script>",true);
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): the page's own location.href navigates",mode);
+    check(status_says("background workers"),name);
+    probe_drop();
+    snprintf(name,sizeof(name),"frames root (%s): every cluster is freed after pages that navigate",mode);
+    check(s_kept==NULL,name);
+    if (!s_frames_switch) return;
+
+    /* A file's page has no tuple origin: its binding's is an opaque token
+     * of its own cluster, which equals itself, so a message to '/' arrives
+     * (a standalone binding's opaque origin equals nothing). */
+    probe_url = "file:///tmp/page.html";
+    probe_page("<p id=out>-</p><script>"
+        "addEventListener('message',function(e){document.getElementById('out').textContent=e.origin+' '+(e.source===window)});"
+        "postMessage('x','/');</script>",true);
+    probe_url = NULL;
+    for (int i = 0; i < 4; i++) script_turn();
+    check(probe_text_is("out","null true"),"frames root: a file's page is an opaque origin that equals itself");
+    probe_drop();
+
+    /* The door refusing the tuple: asked again as an opaque origin, which
+     * a message the page sends itself carries, and the record says why. */
+    probe_diag = true;
+    frames_refuse_admission = 1;
+    probe_page("<p id=out>-</p><script>"
+        "addEventListener('message',function(e){document.getElementById('out').textContent=e.origin});"
+        "postMessage('x','*');</script>",true);
+    for (int i = 0; i < 4; i++) script_turn();
+    check(frames_refuse_admission == 0 && yonder_scripts_context(g.page.scripts) != NULL &&
+          probe_text_is("out","null") && frames_record_has("tuple-refused; read as opaque"),
+          "frames root: a tuple the door refuses is read as opaque, with one FAILED line");
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    /* Refused both ways: no binding, the page read without its scripts,
+     * its cluster gone at once since it never took the document. */
+    frames_refuse_admission = 2;
+    probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
+    script_turn();
+    check(frames_refuse_admission == 0 && yonder_scripts_context(g.page.scripts) == NULL && s_kept == NULL &&
+          probe_text_is("out","-") && !frames_record_has("tuple-refused") &&
+          frames_record_has("could not be started"),
+          "frames root: an admission refused both ways leaves the page its document, without scripts");
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag = false;
+    check(s_kept==NULL,"frames root: the origin rows free every cluster");
+
+    /* EVERY ALLOCATION OF THE EAGER START REFUSED IN TURN (the engine, the
+     * Kept entry, the cluster, the binding, the root context, and what each
+     * makes): the page reads with or without its scripts, never in between,
+     * and its drop frees the cluster whichever row failed. */
+    unsigned rows = 0, without = 0;
+    frames_consumed_unbound = frames_consumed_discarded = 0;
+    for (size_t cut = 1; cut <= 4000; cut++) {
+        before = live;
+        probe_host_cut = cut;
+        probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
+        bool reached = probe_host_cut_reached;
+        probe_host_cut = 0;
+        script_turn();
+        bool scripted = yonder_scripts_context(g.page.scripts) != NULL;
+        if (!scripted) without++;
+        snprintf(name,sizeof(name),"frames start refusal %zu: the page runs its script exactly when its context was made",cut);
+        check(probe_text_is("out", scripted ? "ran" : "-"), name);
+        probe_drop();
+        snprintf(name,sizeof(name),"frames start refusal %zu: its drop frees the cluster and returns the heap",cut);
+        check(s_kept==NULL && live==before, name);
+        if (!reached) break;
+        rows++;
+    }
+    printf("frames start: %u allocations refused in turn, %u left the page without scripts; "
+           "%u admissions consumed with no binding, %u root contexts consumed and discarded\n",
+           rows, without, frames_consumed_unbound, frames_consumed_discarded);
+    check(rows > 0 && without > 0, "frames start: the sweep reached the start's allocations");
+    check(frames_consumed_unbound > 0, "frames start: the sweep reached an admission consumed with no binding");
+    check(frames_consumed_discarded > 0, "frames start: the sweep reached a root context consumed and discarded");
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
         .backend=flow_test_backend(),.memory_cap=8*1024*1024};
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"text context");
     check(os64_text_font_bitmap(probe_text,&probe_font)==OS64_FONT_OK,"bitmap face");
+    /* YONDER_FRAMES=on runs every case with yonder.conf's frames switch on
+     * (test_yonder_scripts_host.sh runs the binary both ways). */
+    s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
+    if (getenv("YONDER_FRAMES_ONLY")) {
+        frames_root_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
+        check(live==0,"frames: heap empty");
+        printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_WEB_AUDIO_ONLY")) {
         web_audio_page_cases();
         os64_text_font_release(probe_font);
@@ -14946,6 +15161,7 @@ int main(void)
     paint_cost_cases();
     whole_view_cases();
     title_fit_cases();
+    frames_root_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
@@ -14956,7 +15172,7 @@ int main(void)
            os64_js_round_trips,os64_js_round_trips_skipped);
     check(os64_js_round_trips>0,"round trip: classic scripts were run from their bytecode");
 #endif
-    printf("Yonder scripted-page host: %u checks, %u failed\n",checks,failures);
+    printf("Yonder scripted-page host (frames %s): %u checks, %u failed\n",s_frames_switch?"on":"off",checks,failures);
     return failures?1:0;
 }
 #endif

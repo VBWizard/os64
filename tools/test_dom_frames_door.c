@@ -142,7 +142,18 @@ static bool door_open(DoorPage *page, bool modern, bool settings)
     return door_open_showing(page, modern, settings, door_parent_html);
 }
 
+static bool door_open_audio(DoorPage *page, bool modern, bool settings, const char *html,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live);
+
 static bool door_open_showing(DoorPage *page, bool modern, bool settings, const char *html)
+{
+    return door_open_audio(page, modern, settings, html, NULL, NULL);
+}
+
+/* With a provider or a live table, the binding is made by the audio
+ * constructor; with neither, by the plain one. */
+static bool door_open_audio(DoorPage *page, bool modern, bool settings, const char *html,
+    const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live)
 {
     memset(page, 0, sizeof(*page));
     page->modern = modern;
@@ -159,8 +170,11 @@ static bool door_open_showing(DoorPage *page, bool modern, bool settings, const 
     way_origin_of("https://b.test/", 0, &page->b);
     DoorDocument d = door_parse(html);
     os64_dom_options_t options = door_options("https://a.test/parent", modern);
-    os64_dom_admission_t admission = os64_dom_create_in_realm_with_origin(page->cluster, page->realm,
-        d.document, d.state, &options, &page->a, &out);
+    os64_dom_admission_t admission = provider || live
+        ? os64_dom_create_in_realm_with_origin_and_audio(page->cluster, page->realm,
+            d.document, d.state, &options, &page->a, provider, live, &out)
+        : os64_dom_create_in_realm_with_origin(page->cluster, page->realm,
+            d.document, d.state, &options, &page->a, &out);
     page->document = d.document;
     door_unconsumed(&d, admission.consumed);
     page->binding = admission.binding;
@@ -733,6 +747,269 @@ static void door_classic_cases(door_settled_fn settled)
     door_check(settled(), "frames door classic: teardown returns every allocation");
 }
 
+/* A policy that allows everything and counts what it was asked. */
+typedef struct {
+    unsigned asked;
+    os64_dom_t *source, *target;
+} DoorAsked;
+
+static bool door_asked_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+    os64_dom_frame_nav_snapshot_t *snapshot)
+{
+    DoorAsked *asked = opaque;
+    asked->asked++;
+    asked->source = source;
+    asked->target = target;
+    snapshot->target_loaded = true;
+    return true;
+}
+
+static bool door_asked_allow(void *opaque, const os64_dom_frame_nav_request_t *request, os64_dom_frame_nav_phase_t phase)
+{
+    (void)opaque; (void)request; (void)phase;
+    return true;
+}
+
+/* What the binding's own queue holds, released; kind NONE when empty. */
+static os64_dom_navigation_t door_take(os64_dom_t *binding, os64_html_document_t *document)
+{
+    os64_dom_navigation_t ask;
+    if (!os64_dom_take_navigation(binding, &ask)) return ask;
+    if (ask.node) os64_html_release(document, ask.node);
+    if (ask.submitter) os64_html_release(document, ask.submitter);
+    return ask;
+}
+
+static const char door_nav_html[] =
+    "<!doctype html><html><head><title>parent</title></head><body>"
+    "<iframe id=one name=first></iframe><a id=link href=/linked>link</a>"
+    "<form id=form action=/sent><button id=send>send</button></form></body></html>";
+static const char door_nav_child_html[] =
+    "<!doctype html><html><head><title>child</title></head><body><a id=link href=/inner>link</a></body></html>";
+
+/* WHO ASKS decides where a navigation goes: a root's own document keeps the
+ * binding's queue, with the node, submitter and delta the door cannot carry;
+ * a framed document, and another document asking of the root, go through the
+ * door (or, for history, are not made). */
+static void door_navigation_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    DoorAsked asked = {0};
+    os64_dom_frame_nav_policy_t policy = {.opaque = &asked, .snapshot = door_asked_snapshot, .allow = door_asked_allow};
+    door_check(door_open_showing(&page, true, true, door_nav_html) && door_root(&page) &&
+        os64_dom_frames_navigation_policy(page.cluster, &policy, &out) == OS64_JS_OK,
+        "frames door navigation: a root and a policy");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    const os64_html_node_t *link = door_find(page.document->document, "link");
+    const os64_html_node_t *form = door_find(page.document->document, "form");
+    const os64_html_node_t *send = door_find(page.document->document, "send");
+    os64_html_document_t *inner = NULL;
+    os64_dom_child_t child = door_child_showing(&page, &page.a, "https://a.test/child", door_nav_child_html, &inner);
+    os64_dom_context_result_t framed = os64_dom_context_create(page.cluster, page.context, child.binding, one, "first", &out);
+    door_check(framed.context != NULL, "frames door navigation: a same-origin child");
+
+    door_run(page.realm, "location.href='/next';", "frames door navigation: the root sets its own location");
+    os64_dom_navigation_t ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_URL && !strcmp(ask.url, "https://a.test/next") && asked.asked == 0,
+        "frames door navigation: the root's own location ask is the binding's, the policy not asked");
+    door_run(page.realm, "location.replace('/instead');", "frames door navigation: the root replaces itself");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_REPLACE && !strcmp(ask.url, "https://a.test/instead") && asked.asked == 0,
+        "frames door navigation: the root's own replace is the binding's");
+    door_run(page.realm, "location.reload();", "frames door navigation: the root reloads itself");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_RELOAD && asked.asked == 0,
+        "frames door navigation: the root's own reload is the binding's");
+    door_run(page.realm, "history.back();", "frames door navigation: the root goes back");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_HISTORY && ask.delta == -1,
+        "frames door navigation: the root's own history call keeps its delta");
+    door_run(page.realm, "document.getElementById('link').click();", "frames door navigation: the root's link");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_FOLLOW && ask.node == link && asked.asked == 0,
+        "frames door navigation: the root's link is followed with its node");
+    door_run(page.realm, "document.getElementById('send').click();", "frames door navigation: the root's form");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_SUBMIT && ask.node == form && ask.submitter == send && asked.asked == 0,
+        "frames door navigation: the root's form is submitted with its submitter");
+
+    door_run(child.realm, "location.href='/elsewhere';", "frames door navigation: the child sets its own location");
+    ask = door_take(child.binding, inner);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 1 && asked.source == child.binding &&
+        asked.target == child.binding, "frames door navigation: the child's own ask goes through the door");
+    door_run(child.realm, "document.getElementById('link').click();history.back();",
+        "frames door navigation: the child's link and history");
+    ask = door_take(child.binding, inner);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 1,
+        "frames door navigation: the child's link and history are not made");
+
+    door_run(child.realm, "parent.location.href='/from-child';",
+        "frames door navigation: the child sets the root's location");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 2 && asked.source == child.binding &&
+        asked.target == page.binding, "frames door navigation: a root asked by another binding goes through the door");
+    door_run(child.realm, "parent.history.back();", "frames door navigation: the child sends the root back");
+    ask = door_take(page.binding, page.document);
+    door_check(ask.kind == OS64_DOM_NAVIGATE_NONE && asked.asked == 2,
+        "frames door navigation: a history call another binding makes of the root is not made");
+    door_run(page.realm, "frames[0].location.href='/to-child';",
+        "frames door navigation: the root sets the child's location");
+    door_check(asked.asked == 3 && asked.source == page.binding && asked.target == child.binding &&
+        door_take(page.binding, page.document).kind == OS64_DOM_NAVIGATE_NONE,
+        "frames door navigation: the root asking of its child goes through the door");
+    door_close(&page);
+    door_check(settled(), "frames door navigation: teardown returns every allocation");
+}
+
+/* A provider and a renderer that do nothing but count, so the case can ask
+ * whether the cluster's teardown gave back everything a script took. */
+static struct { size_t reserved, reserves, opened, closed, sources, released; } door_audio;
+static bool door_audio_reserve(void *opaque, size_t bytes)
+{
+    (void)opaque;
+    door_audio.reserved += bytes;
+    door_audio.reserves++;
+    return true;
+}
+static void door_audio_release(void *opaque, size_t bytes) { (void)opaque; door_audio.reserved -= bytes; }
+static void *door_audio_open(void) { door_audio.opened++; return &door_audio; }
+static void door_audio_close(void *context) { (void)context; door_audio.closed++; }
+static void door_audio_run(void *context, bool running) { (void)context; (void)running; }
+static double door_audio_time(void *context) { (void)context; return 0; }
+static void *door_audio_reserve_source(void *context) { (void)context; door_audio.sources++; return &door_audio.sources; }
+static void door_audio_start(void *context, void *source, const float *const *planes, uint32_t channels,
+    uint32_t length, float sample_rate, double when, double offset, double rate, bool connected)
+{
+    (void)context; (void)source; (void)planes; (void)channels; (void)length; (void)sample_rate;
+    (void)when; (void)offset; (void)rate; (void)connected;
+}
+static void door_audio_update(void *context, void *source, double rate, bool connected, double stop)
+{
+    (void)context; (void)source; (void)rate; (void)connected; (void)stop;
+}
+static bool door_audio_ended(void *context, void *source) { (void)context; (void)source; return false; }
+static void door_audio_source_release(void *context, void *source) { (void)context; (void)source; door_audio.released++; }
+
+/* A document of many elements is admitted and given its root context: the
+ * installation's reads of the global that miss reach the window's named
+ * properties, which walk the document with no page's call to budget them,
+ * and a page's own miss still walks it under its budget. */
+static void door_large_cases(door_settled_fn settled)
+{
+    static char html[16384];
+    size_t at = (size_t)snprintf(html, sizeof(html), "<!doctype html>");
+    for (int i = 0; i < 300 && at < sizeof(html) - 64; i++)
+        at += (size_t)snprintf(html + at, sizeof(html) - at, "<p>%d</p>", i);
+    snprintf(html + at, sizeof(html) - at, "<p id=last>last</p>");
+    DoorPage page;
+    door_check(door_open_showing(&page, true, true, html) && door_root(&page),
+        "frames door: a document of three hundred elements is admitted and gets its context");
+    if (page.context)
+        door_run(page.realm, "assert(typeof noSuchName === 'undefined' && window.last.id === 'last', "
+            "'a miss and a named element, read through the walk');", "frames door: a large document's names");
+    door_close(&page);
+    door_check(settled(), "frames door large: teardown returns every allocation");
+}
+
+/* The names a binding's global-miss hook heard, joined by '|'. */
+static char door_misses[256];
+
+static void door_miss_heard(void *opaque, const char *name)
+{
+    (void)opaque;
+    size_t at = strlen(door_misses);
+    snprintf(door_misses + at, sizeof(door_misses) - at, "%s%s", at ? "|" : "", name);
+}
+
+/* A cluster member's `window` and `self` are its proxy: a miss read through
+ * them is told to the hook as a bare name's is, a name found is not, and a
+ * same-origin child reading the parent's proxy is not the parent's census. */
+static void door_miss_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door miss: parent and its context");
+    const os64_html_node_t *one = door_find(page.document->document, "one");
+    os64_js_outcome_t out;
+    os64_dom_child_t first = door_child(&page, &page.a, "https://a.test/first");
+    os64_dom_context_result_t c1 = os64_dom_context_create(page.cluster, page.context, first.binding, one,
+        "first", &out);
+    door_check(c1.context && c1.consumed, "frames door miss: a same-origin child in its context");
+    door_misses[0] = 0;
+    os64_dom_set_global_miss(page.binding, door_miss_heard, NULL);
+    door_run(page.realm,
+        "assert(window.noSuchA===undefined&&self.noSuchB===undefined&&typeof noSuchC==='undefined','misses');"
+        "assert(window.plain.id==='plain'&&typeof window.document==='object','found');",
+        "frames door miss: the parent reads its own global");
+    door_run(first.realm, "assert(parent.noSuchD===undefined,'the parent asked from the child');",
+        "frames door miss: the child reads the parent");
+    door_check(!strcmp(door_misses, "noSuchA|noSuchB|noSuchC"),
+        "frames door miss: the hook heard the parent's three misses, through the proxy and bare, and nothing else");
+    if (strcmp(door_misses, "noSuchA|noSuchB|noSuchC"))
+        fprintf(stderr, "frames door miss: heard %s\n", door_misses);
+    os64_dom_set_global_miss(page.binding, NULL, NULL);
+    door_close(&page);
+    door_check(settled(), "frames door miss: teardown returns every allocation");
+}
+
+/* The audio constructor installs AudioBuffer and AudioContext in a cluster
+ * binding; the plain one does not; a table that breaks the standalone rules
+ * is refused and consumes nothing. */
+static void door_audio_cases(door_settled_fn settled)
+{
+    const os64_dom_web_audio_provider_t provider = {NULL, door_audio_reserve, door_audio_release};
+    const os64_dom_audio_live_t live = {door_audio_open, door_audio_close, door_audio_run, door_audio_time,
+        door_audio_reserve_source, door_audio_start, door_audio_update, door_audio_ended, door_audio_source_release};
+    DoorPage page;
+    memset(&door_audio, 0, sizeof(door_audio));
+    door_check(door_open_audio(&page, true, true, door_parent_html, &provider, &live) && door_root(&page),
+        "frames door audio: a root made with the audio constructor");
+    door_run(page.realm,
+        "assert(typeof AudioContext==='function'&&typeof AudioBuffer==='function','both exist');"
+        "const b=new AudioBuffer({length:64,sampleRate:8000,numberOfChannels:2});"
+        "assert(b.length===64&&b.numberOfChannels===2,'a buffer');"
+        "const c=new AudioContext();assert(c.state!==undefined,'a context');",
+        "frames door audio: AudioContext and AudioBuffer exist and work");
+    door_check(door_audio.reserves == 2 && door_audio.opened == 1, "frames door audio: the tables are the binding's");
+    door_close(&page);
+    door_check(door_audio.reserved == 0 && door_audio.closed == door_audio.opened,
+        "frames door audio: teardown gives the samples back and closes the context");
+    door_check(settled(), "frames door audio: teardown returns every allocation");
+
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door audio: a root made without");
+    door_run(page.realm,
+        "assert(typeof AudioContext==='undefined'&&typeof AudioBuffer==='undefined','neither exists');",
+        "frames door audio: without the tables neither interface exists");
+    door_close(&page);
+    door_check(settled(), "frames door audio: plain teardown returns every allocation");
+
+    os64_js_config_t config = {.limits = {64u << 20, 256 * 1024, 64 * 1024, 1000, 100}};
+    os64_js_outcome_t out;
+    os64_js_runtime_t *runtime = NULL;
+    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    door_check(os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK,
+        "frames door audio: refusal runtime");
+    os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+    os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+    way_origin_t a;
+    way_origin_of("https://a.test/", 0, &a);
+    const os64_dom_web_audio_provider_t half = {NULL, door_audio_reserve, NULL};
+    for (int which = 0; which < 2; ++which) {
+        DoorDocument d = door_parse(door_parent_html);
+        os64_dom_options_t options = door_options("https://a.test/parent", true);
+        os64_dom_admission_t admission = os64_dom_create_in_realm_with_origin_and_audio(cluster, realm,
+            d.document, d.state, &options, &a, which ? NULL : &half, which ? &live : NULL, &out);
+        door_check(!admission.binding && !admission.consumed && out.status == OS64_JS_BAD_ARGUMENT,
+            which ? "frames door audio: a renderer without a provider is refused, nothing consumed"
+                  : "frames door audio: a provider missing a hook is refused, nothing consumed");
+        door_unconsumed(&d, admission.consumed);
+    }
+    os64_dom_cluster_drain(cluster);
+    os64_js_destroy(runtime);
+    os64_dom_cluster_free(cluster);
+    door_check(settled(), "frames door audio: refusal teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
 {
     door_check = check;
@@ -744,4 +1021,8 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_departure_cases(settled);
     door_wanted_cases(settled);
     door_classic_cases(settled);
+    door_audio_cases(settled);
+    door_large_cases(settled);
+    door_miss_cases(settled);
+    door_navigation_cases(settled);
 }

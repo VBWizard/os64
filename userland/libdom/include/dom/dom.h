@@ -1546,7 +1546,10 @@ bool os64_dom_idle_before(os64_dom_t *dom, uint64_t render_due, uint64_t next_fr
  * ask wins, but with the Modern Web switch on history.go()s in a row add
  * up to one delta (OS64_DOM_NAVIGATE_HISTORY), as HTML runs each after the
  * one before it. False when there is none or the document is inactive;
- * taking from an inactive document discards the owed ask and its node holds. */
+ * taking from an inactive document discards the owed ask and its node holds.
+ * A binding in a browsing context keeps here only the asks it makes of
+ * itself in a context with no parent (frames.h § NAVIGATION); a framed
+ * binding's are discarded the same way. */
 bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask);
 /* An error a nested dispatch or a handler compile reported inside a task the
  * host did not open through libdom (a script run with os64_js_run). The

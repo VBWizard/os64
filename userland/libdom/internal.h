@@ -1030,6 +1030,10 @@ void d_location_exotic_drain(os64_dom_t *);
 void d_exposure_counts(const os64_dom_t *, DExposureCounts *);
 /* Private host seams. Prepare identity before author execution/publication. */
 JSValue d_window_proxy(JSContext *, DBrowsingContext *);
+/* A name the page reached for on its global and did not find, told to the
+ * host's global-miss hook as the engine tells a lookup on the global
+ * object itself (os64_dom_set_global_miss). */
+void d_global_miss_heard(os64_dom_t *, const char *name);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);

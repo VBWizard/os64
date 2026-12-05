@@ -217,30 +217,42 @@ static void load_before_scripts_case(void) {
 /* yonder_scripts_owe's one allocation refused: nothing kept and nothing
  * held, and the next owe is kept. Then the ring grows past its first
  * size, and is compacted when a drain stopped part way (a heard event in
- * the middle) and it fills: every event still fires, in order, once. */
+ * the middle) and it fills: every event still fires, in order, once.
+ * With frames on, the page's runtime is made with the page (IFRAME.md
+ * F.7.1), so both sheets are owed as they settle and the ring is made then:
+ * they are drained first, and the refusal row, which needs a ring not yet
+ * made, is the frames-off run's alone. The rows after it start from an
+ * empty ring of the first size either way. */
 static void load_owe_ring_case(void) {
     probe_page("<p id=out></p><style id=heard onload=\"var o=document.getElementById('out');"
                "o.textContent=o.textContent+'h'\"></style><style id=quiet></style>",true);
     yonder_scripts_t *s=g.page.scripts;
     os64_html_node_t *heard=probe_id("heard"), *quiet=probe_id("quiet");
-    size_t was=live;
-    fail_at=attempts+1;
-    check(!yonder_scripts_owe(s,quiet,false) && !yonder_scripts_owed_pending(s) && live==was,
-          "load events: an owe refused for want of memory keeps nothing");
-    fail_at=0;
+    os64_js_outcome_t out;
+    if(s_frames_switch)
+        check(yonder_scripts_owed_fire(s,&out) && probe_text_is("out","h") &&
+              !yonder_scripts_owed_fire(s,&out) && !yonder_scripts_owed_pending(s),
+              "load events: with frames on, the page's own sheets were owed as they settled, the heard one firing");
+    else {
+        size_t was=live;
+        fail_at=attempts+1;
+        check(!yonder_scripts_owe(s,quiet,false) && !yonder_scripts_owed_pending(s) && live==was,
+              "load events: an owe refused for want of memory keeps nothing");
+        fail_at=0;
+    }
+    const char *one=s_frames_switch ? "hh" : "h", *two=s_frames_switch ? "hhh" : "hh";
     check(yonder_scripts_owe(s,quiet,false) && yonder_scripts_owed_pending(s),"load events: the next owe is kept");
     for(int i=0;i<4;i++) (void)yonder_scripts_owe(s,quiet,false);
     (void)yonder_scripts_owe(s,heard,false);
     for(int i=0;i<10;i++) (void)yonder_scripts_owe(s,quiet,false);
-    os64_js_outcome_t out;
-    check(yonder_scripts_owed_fire(s,&out) && out.status==OS64_JS_OK && probe_text_is("out","h") &&
+    check(yonder_scripts_owed_fire(s,&out) && out.status==OS64_JS_OK && probe_text_is("out",one) &&
           yonder_scripts_owed_pending(s),"load events: a drain stops at the first heard event, the rest still owed");
     for(int i=0;i<3;i++) (void)yonder_scripts_owe(s,quiet,false);
     (void)yonder_scripts_owe(s,heard,false);
     for(int i=0;i<30;i++) (void)yonder_scripts_owe(s,quiet,false);
-    check(yonder_scripts_owed_fire(s,&out) && probe_text_is("out","hh") && yonder_scripts_owed_pending(s),
+    check(yonder_scripts_owed_fire(s,&out) && probe_text_is("out",two) && yonder_scripts_owed_pending(s),
           "load events: compacted and grown, the ring keeps its order: the second heard event is next");
-    check(!yonder_scripts_owed_fire(s,&out) && !yonder_scripts_owed_pending(s) && probe_text_is("out","hh"),
+    check(!yonder_scripts_owed_fire(s,&out) && !yonder_scripts_owed_pending(s) && probe_text_is("out",two),
           "load events: the quiet rest are passed over in one drain, which ran no task");
     probe_drop();
 }
