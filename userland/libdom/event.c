@@ -2395,6 +2395,7 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->function_ctor == NULL) return -1;
     dom->window = d_retain(dom, ctx, JS_DupValue(ctx, global));
     if (dom->window == NULL) return -1;
+    dom->own_context = ctx;
     JSValue invoker = JS_NewCFunctionData(ctx, invoke, 2, 0, 1, &dom->anchor->value);
     dom->invoke = d_retain(dom, ctx, invoker);
     if (dom->invoke == NULL) return -1;

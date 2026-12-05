@@ -646,6 +646,11 @@ struct os64_dom {
     struct DWindowProxy *window_proxy_state;
     /* Borrowed cluster root; also identifies a prepared replacement candidate. */
     DValue *window_identity;
+    /* The engine context of the binding's own realm, taken with `window`
+     * from the realm it installs into. Only compared (d_own_realm), never
+     * called through: while the binding is its context's active document
+     * its realm, and so this context, is alive. NULL until installed. */
+    JSContext *own_context;
     DValue *invoke, *navigator, *style_prototype, *static_list;
     /* navigator.languages, plugins and mimeTypes, each [SameObject]; made by
      * the Modern Web's window objects row (window.c), NULL without it. */
@@ -1074,6 +1079,20 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
 bool d_delivery_active(const os64_dom_t *dom);
+/* THE OWN-REALM RULE, on which every fast path that skips an access check
+ * rests: the asking realm IS the target's own realm, and that realm's
+ * document is its browsing context's ACTIVE one. Same realm is same origin
+ * by identity; the active test is what keeps a departed document's script,
+ * whose realm is still its own, from reaching the new document through the
+ * old proxy. Two compares (a binding with no browsing context never
+ * passes); `asking` is the context the full path would resolve to a realm
+ * for the same operation, so a caller passes exactly what its full path
+ * reads. Anything else takes the full path unchanged. */
+static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking)
+{
+    return asking == target->own_context && target->browsing_context &&
+        target->browsing_context->active == target;
+}
 /* Service-creating methods refuse inactive owners after argument conversion. */
 bool d_require_active(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.

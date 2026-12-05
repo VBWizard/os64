@@ -167,6 +167,10 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
         d_error(ctx, "InvalidStateError", "DOM runtime is unavailable");
         return false;
     }
+    /* The own-realm rule (d_own_realm): `ctx` is the asking realm here, and
+     * a binding asked from its own realm while it is its context's active
+     * document is the usable member the walk below would find. */
+    if (dom->cluster && d_own_realm(dom, ctx)) return true;
     if (dom->cluster) {
         os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, ctx);
         for (size_t i = 0; realm && i < dom->cluster->count; ++i)
@@ -319,6 +323,12 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi)
 static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin, bool retained_relevant)
 {
     if (!target->binding_origin) return true;
+    /* The own-realm rule (d_own_realm), with the native caller as the asking
+     * realm, the role the walk below resolves: the source is then the
+     * target, same origin by identity. The target's delivery flags are what
+     * the walk demands of that source, so the fast path demands them too
+     * and leaves a refusal to the walk's own error. */
+    if (d_own_realm(target, JS_GetNativeCallerContext(target->engine)) && d_delivery_active(target)) return true;
     os64_js_realm_t *realm = os64_js_query_settings_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     os64_dom_t *source = NULL;
     for (size_t i = 0; realm && i < target->cluster->count; ++i)
@@ -367,7 +377,12 @@ os64_dom_t *d_member_callback(JSContext *ctx, JSValueConst self, int *magic,
     *magic &= ~(D_WINDOW_MEMBER | D_WINDOW_CROSS);
     os64_dom_t *target = d_window_proxy_target(self);
     if (target && target->cluster != owner->cluster) target = NULL;
+    /* A receiver that is the owner's own window, by its proxy or raw, ends
+     * the search where the walk would: no other member has that window, and
+     * a proxy is no member's raw window. */
     if (JS_IsNull(self) || JS_IsUndefined(self)) target = owner;
+    else if (target == owner) {}
+    else if (owner->cluster && d_same_object(self, owner->window)) target = owner;
     else if (owner->cluster)
         for (size_t i = 0; i < owner->cluster->count; ++i)
             if (d_same_object(self, owner->cluster->members[i]->window))
@@ -671,7 +686,9 @@ static int unforgeable_window(os64_dom_t *dom, JSContext *ctx, JSValueConst glob
 }
 
 /* Legacy getters duplicate data[1] while their binding is open. Private
- * Window getters select the receiver's retained value after authorization.
+ * Window getters select the receiver's retained value after authorization;
+ * the owner's own document is data[1] itself, the wrapper made at install,
+ * since the wrapper table keeps one wrapper per node for the page's life.
  * The data root keeps the original value alive until the function is freed. */
 static JSValue held_get(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                         JSValue *data)
@@ -684,9 +701,10 @@ static JSValue held_get(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     os64_dom_t *dom = JS_GetAnyOpaque(data[0], &id);
     if (dom == NULL || dom->closed) return d_error(ctx, "InvalidStateError", "DOM binding is closed");
     if (magic & D_WINDOW_MEMBER) {
+        os64_dom_t *owner = dom;
         dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
         if (!dom) return JS_EXCEPTION;
-        if (magic == 1) return d_wrap(dom, ctx, dom->document->document);
+        if (magic == 1) return dom == owner ? JS_DupValue(ctx, data[1]) : d_wrap(dom, ctx, dom->document->document);
         if (magic == 2) return JS_DupValue(ctx, dom->history->value);
         if (magic == 3) return d_custom_registry(dom, ctx);
         return JS_ThrowTypeError(ctx, "Unknown Window value getter");
