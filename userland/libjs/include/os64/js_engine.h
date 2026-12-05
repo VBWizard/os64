@@ -344,7 +344,9 @@ os64_js_status_t os64_js_module_requests(os64_js_runtime_t *runtime, const char 
  * Either failure goes to the script host's `exception`, never to
  * `rejected`. An evaluation still pending is watched: when it fails later,
  * the host's `exception` hears it then, and the outcome of the call whose
- * jobs surfaced it carries it (CONTRACT.md § Modules). */
+ * jobs surfaced it carries it (CONTRACT.md § Modules). With host settings
+ * on, the run's scope names the module's realm as its backup incumbent
+ * (CONTRACT.md § Opt-in host scopes). */
 os64_js_status_t os64_js_module_run(os64_js_runtime_t *runtime, const char *caller_abi,
                                     os64_js_module_t *module, os64_js_outcome_t *outcome);
 typedef enum {

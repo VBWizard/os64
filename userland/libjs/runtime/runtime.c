@@ -727,7 +727,8 @@ static JSValue module_rejected(JSContext *context, JSValueConst self, int argc, 
     return JS_UNDEFINED;
 }
 
-/* A module still evaluating when its run returns is watched with a
+/* A module still evaluating when its evaluation returns is watched, inside
+ * its run's settings scope (module_body), with a
  * rejection handler of libjs's own, through the engine's own `then`, so its
  * failure is heard whatever else handles the promise: an import() of the
  * module puts a handler on it too, and then the tracker never hears it.
@@ -4729,11 +4730,18 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_requests(os64_js_realm_t *realm,
     return leave(runtime, outcome);
 }
 
+/* A module run's body, inside its settings scope when host settings are
+ * on. A pending evaluation is watched here, under the scope's backup,
+ * because a browser job policy captures an incumbent for the watch's
+ * handler as for any other. */
 static JSValue module_body(JSContext *context, void *opaque)
 {
     os64_js_module_t *module = opaque;
     if (JS_ResolveModule(context, module->module) < 0) return JS_EXCEPTION;
-    return JS_EvalFunction(context, JS_DupValue(context, module->module));
+    JSValue promise = JS_EvalFunction(context, JS_DupValue(context, module->module));
+    if (!JS_IsException(promise) && JS_PromiseState(context, promise) == JS_PROMISE_PENDING)
+        module_watch(module->realm, promise);
+    return promise;
 }
 
 JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, const char *caller_abi,
@@ -4751,8 +4759,14 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
     if (observe(runtime)) return leave(runtime, outcome);
     module->run = true;
     realm->evaluated = true;
+    /* The realm is the run's backup incumbent. A classic script needs none:
+     * all of it runs inside its own script frame. A module's root is async,
+     * and the engine does the root's continuation work after the root's
+     * frame has left the stack, where only a backup can name the incumbent.
+     * Its settings are the ones HTML's script-having context, the module's
+     * own, would name there, since a realm runs only the modules it owns. */
     JSValue promise = runtime->host_settings_enabled
-        ? host_settings(realm, NULL, module_body, module, outcome)
+        ? host_settings(realm, realm, module_body, module, outcome)
         : module_body(realm->context, module);
     if (JS_IsException(promise)) {
         // Resolving or linking threw: no evaluation, so no promise.
@@ -4782,8 +4796,6 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
         JS_FreeValue(realm->context, reason);
         *outcome = module->failure;
         outcome->status = OS64_JS_EXCEPTION;
-    } else if (JS_PromiseState(realm->context, promise) == JS_PROMISE_PENDING) {
-        module_watch(realm, promise);
     }
     return leave(runtime, outcome);
 }

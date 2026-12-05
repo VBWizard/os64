@@ -3820,7 +3820,7 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--browser-jobs")) {
-        browser_job_reporting_cases(); neutral_promise_settings_cases(); finalization_task_cases();
+        browser_job_reporting_cases(); browser_job_module_cases(); neutral_promise_settings_cases(); finalization_task_cases();
         check(live == 0, "browser jobs release allocations");
         printf("Browser jobs: %u checks, %u failures\n",checks,failures);
         return failures != 0;
