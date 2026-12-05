@@ -19,6 +19,14 @@
  *             and the host's hook (`wanted`), so a frame script touches
  *             gets a context
  *
+ * --start opens a page as yonder starts one: its document, state and model,
+ * then the runtime in MODE only at the first need, which for a file is a
+ * script element in it (START_NEED=1 makes one regardless), so a page with
+ * no script makes no runtime in any mode; with the switch on, the document
+ * and state then join their cluster with the model borrowing them. Its
+ * extra mode `eager` makes `on`'s runtime before the model, for every page.
+ * It prints the runtimes it made.
+ *
  * Every binding gets a census hook, as yonder's does on every page
  * (scripts.c installs one whenever the page has a record, which is every
  * navigation). The heap is the host's malloc behind os64's allocator names,
@@ -187,7 +195,10 @@ static void wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *ele
 /* --start's steps, summed over the pages opened. */
 static double t_runtime, t_output, t_intl, t_cluster, t_dom, t_context;
 
-static int open_page(Page *p, const char *mode, const char *html, size_t html_len)
+/* Runtimes made, for --start's count. */
+static unsigned runtimes_made;
+
+static void open_document(Page *p, const char *html, size_t html_len)
 {
     memset(p, 0, sizeof(*p));
     os64_html_options_t ho = os64_html_options_default();
@@ -196,9 +207,13 @@ static int open_page(Page *p, const char *mode, const char *html, size_t html_le
     os64_html_parser_feed(parser, html, html_len);
     p->doc = os64_html_parser_finish(parser);
     p->state = os64_page_state_create(p->doc, 0);
-    if (!strcmp(mode, "none")) return 0;
+}
+
+/* The page's runtime and binding in MODE (`eager` is `on`'s steps). */
+static int open_runtime(Page *p, const char *mode)
+{
     bool off = !strcmp(mode, "off"), jobs = !strcmp(mode, "jobs"), noorigin = !strcmp(mode, "noorigin"),
-         noroot = !strcmp(mode, "noroot"), on = !strcmp(mode, "on");
+         noroot = !strcmp(mode, "noroot"), on = !strcmp(mode, "on") || !strcmp(mode, "eager");
     if (!off && !jobs && !noorigin && !noroot && !on) { fprintf(stderr, "unknown mode %s\n", mode); return -1; }
     os64_js_config_t config = {os64_js_default_limits()};
     config.limits.stack_bytes = 1024 * 1024;
@@ -211,6 +226,7 @@ static int open_page(Page *p, const char *mode, const char *html, size_t html_le
         fprintf(stderr, "runtime: %s\n", out.message);
         return -1;
     }
+    runtimes_made++;
     uint64_t t1 = mono_ns();
     /* yonder installs output and Intl before a browser-jobs binding or a
      * cluster opens its installation task (scripts.c ensure_runtime). */
@@ -269,6 +285,25 @@ static int open_page(Page *p, const char *mode, const char *html, size_t html_le
     return 0;
 }
 
+static int open_page(Page *p, const char *mode, const char *html, size_t html_len)
+{
+    open_document(p, html, html_len);
+    return !strcmp(mode, "none") ? 0 : open_runtime(p, mode);
+}
+
+/* Whether the page holds a script element, the first need --start's page
+ * can have (yonder's other needs are a person's or a timer's). */
+static bool page_has_script(const os64_html_document_t *doc)
+{
+    for (const os64_html_node_t *n = doc->document; n; ) {
+        if (os64_dom_script_kind(n) != OS64_DOM_SCRIPT_NONE) return true;
+        if (n->first_child) { n = n->first_child; continue; }
+        while (n && !n->next) n = n->parent;
+        if (n) n = n->next;
+    }
+    return false;
+}
+
 static void close_page(Page *p)
 {
     if (p->cluster) {
@@ -317,20 +352,35 @@ static int start(const char *mode, const char *path, int pages)
     char *html = read_file(path, &len);
     double total = 0;
     size_t peak = 0, held = 0;
+    runtimes_made = 0;
+    bool eager = !strcmp(mode, "eager");
     for (int i = 0; i < pages; i++) {
         Page p;
         size_t base = live_bytes;
         peak_bytes = live_bytes;
         uint64_t t0 = mono_ns();
-        if (open_page(&p, mode, html, len) < 0) return 1;
+        /* yonder's start: the document, its state and the page's model,
+         * and the runtime at the first need, which in either mode comes
+         * after the model (scripts.c ensure_runtime); `eager` makes it
+         * before the model, as the switch did before the runtime was made
+         * at first need. */
+        open_document(&p, html, len);
+        if (eager && open_runtime(&p, mode) < 0) return 1;
+        os64_page_t *model = os64_page_build(p.doc, "https://a.test/page", NULL, p.state);
+        if (!model) { fprintf(stderr, "model\n"); return 1; }
+        if (!eager && strcmp(mode, "none") && (getenv("START_NEED") || page_has_script(p.doc)) &&
+            open_runtime(&p, mode) < 0) return 1;
         total += (mono_ns() - t0) / 1e6;
         if (peak_bytes - base > peak) peak = peak_bytes - base;
         held = live_bytes - base;
+        /* Models first: a state group refuses to be freed while one borrows. */
+        os64_page_free(model);
         close_page(&p);
     }
     printf("START %s: %.3f ms a page (runtime %.3f output %.3f intl %.3f cluster %.3f binding %.3f context %.3f); "
-           "held after start %zu bytes, peak %zu\n", mode, total / pages, t_runtime / pages, t_output / pages,
-           t_intl / pages, t_cluster / pages, t_dom / pages, t_context / pages, held, peak);
+           "held after start %zu bytes, peak %zu; runtimes made %u\n", mode, total / pages, t_runtime / pages,
+           t_output / pages, t_intl / pages, t_cluster / pages, t_dom / pages, t_context / pages, held, peak,
+           runtimes_made);
     free(html);
     return 0;
 }

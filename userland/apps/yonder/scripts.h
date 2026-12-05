@@ -6,8 +6,8 @@
 #include <dom/pointer.h>
 
 // A page's SCRIPT HOST (DOM_D7.md § The script host of a page): its runtime
-// and binding, made at the first script that runs (with the host when
-// `frames` is on, yonder_scripts_start), and the lists HTML's
+// and binding, made at the page's first need of script (with `frames` on,
+// in a cluster the document and its state join then), and the lists HTML's
 // script order needs: the parser-blocking script the parse is stopped at,
 // the `defer` scripts in document order (a parser-inserted module among
 // them), and the scripts READY to run — an `async` one whose source has
@@ -110,7 +110,7 @@ typedef struct {
     bool browser_jobs;
     // The page's document runs in a cluster of its own (yonder.conf's
     // `frames`; IFRAME.md § The Page tree): the runtime, the cluster, the
-    // binding and its root context are made with the host, the window is
+    // binding and its root context are made at the first need, the window is
     // the context's proxy, and the cluster's browser-job policy and
     // composed callback settings are on whatever `browser_jobs` says. The
     // document and state are the cluster's once admitted, and go to
@@ -273,16 +273,6 @@ size_t yonder_script_stack_limit(size_t stack);
 // No runtime yet. NULL on no memory.
 yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_t *state,
                                      const yonder_scripts_options_t *options);
-// The runtime made now rather than at the first need: with `frames` on, the
-// window calls this once the host's user agent and cookies are set, before
-// any model borrows the state. The cluster can take the document while it
-// still parses and has borrowers, because a group's first member may have
-// both (libhtml), and the state with it. False when it could not be made:
-// the host is retired, as a runtime that fails at its first need is, and
-// the page is read without its scripts; `*out` says why. Whether or not it
-// is true, the document and state may now be the cluster's
-// (yonder_scripts_document_free).
-bool yonder_scripts_start(yonder_scripts_t *scripts, os64_js_outcome_t *out);
 // Where a page's document and its control state go when the page does, in
 // place of os64_page_state_free and os64_html_document_free: freed, state
 // first, when no cluster holds them; else handed to the cluster that does,

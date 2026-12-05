@@ -302,7 +302,7 @@ now.
 **As built (F.7.1).** yonder.conf's `frames` (a developer key with no row
 in the dialog, read at start) is off unless it says `on`, and off a page
 is what it was before the key, its record byte for byte. On, it turns on
-three things for every page. The WINDOW PROXY: the page's document is
+two things for every page. The WINDOW PROXY: the page's document is
 admitted into a cluster of its own (`frames_admit` in scripts.c, through
 `os64_dom_create_in_realm_with_origin_and_audio`, every aggregate limit
 `SIZE_MAX`, since one member's own caps bound it as they bound a
@@ -311,15 +311,12 @@ provider and before any author script, so `window`, `self`, `top`,
 `parent` and the realm's global `this` are the proxy. The BROWSER-JOB
 POLICY with the composed callback settings, which that cluster's
 constructor (`os64_dom_cluster_create_with_browser_jobs`) sets whatever
-`browser_jobs` says. And the EAGER RUNTIME: `yonder_scripts_start` makes
-the runtime, the cluster, the binding and the context when the host is
-made, before any model borrows the state; that is a runtime for every page
-that gets a script host, script or no script. The cluster can take the
-document then because libhtml lets a document still parsing, and with
-borrowers, join a group as its FIRST member, and refuses a later member
-that is still parsing. A start that fails retires the host, says why on
-the status line and in one FAILED line, and the page is read without
-scripts. The binding's origin is the committed address's tuple, or an
+`browser_jobs` says. The runtime, the cluster, the binding and the
+context come at the page's first need of script, as F.7.15 built it
+(below). A start that fails retires the host and the page is read
+without scripts; when the need was a script's turn, a FAILED line names
+that script. The
+binding's origin is the committed address's tuple, or an
 opaque token of the cluster for an address with none (`file:`, `data:`,
 `about:blank`); a tuple the door refuses as written is asked again as an
 opaque token, and a FAILED line says so when that is what made the
@@ -453,6 +450,28 @@ Measured on the host driver, policy alone (`jobs` against off): callbacks
 1.09x, callbacks 1.16x and micro1 1.64x (from 1.23x, 1.29x and 2.48x). A
 callback's settings scope costs the callback and not the calls inside it,
 and a timer firing's ten clock reads are both modes' (DEBTS.md).
+
+**As built, F.7.15 (#847): with the switch on, the root's runtime comes
+at the page's first need.** The first need is what it always was with
+the switch off (`ensure_runtime` in scripts.c): a script's turn, classic
+or module; an import map; a `javascript:` address; an event dispatched
+to the page (an attribute's handler among them); a form's validation; a
+media element's turn; a press on a modern page. Until then a page has a
+host and no runtime, cluster, binding or context, so a page with no
+script makes none. Whenever the need comes, the document and its state
+join the cluster as its FIRST member, after the model and the layout's
+tree already borrow them: libhtml admits a first member with a parser,
+pins and readers, and libpage admits a first state with models
+borrowing it (`os64_page_state_group_check` gives the reason: ungrouped,
+no value block is marked shared, so a join changes no block and no
+model). A later member with any of these is refused by both. Measured on
+the host driver (`tools/frames_cost.sh --start`, ratios on this
+machine): a page with no script starts in the same time with the switch
+on as off (0.94x to 1.09x) and makes 0 runtimes, where mode `eager`, the
+order before F.7.15, makes one a page and costs about 220 times as much;
+js-bench.html's start is 1.01x off. The P5 showed a page with no script
+arriving in 49 ms with the switch on against 22 ms off; that page is not
+yet measured on the P5 with this change.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
