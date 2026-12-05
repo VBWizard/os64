@@ -416,7 +416,7 @@ typedef enum { YONDER_DIAG_KEPT_SCRIPT, YONDER_DIAG_KEPT_SHEET, YONDER_DIAG_KEPT
 // the page saw it fail. The
 // index is written again whole with its line, and the record's `kept lines`
 // fact says how many it holds. `job` is the job's own identity (a
-// script's token, a sheet's place in its page's table, a module's place in
+// script's token, a sheet's yonder_diag_sheet_identity, a module's place in
 // its page's map), so a replay gives
 // two jobs of one kind and address each the outcome its own fetch had;
 // `url` is the address its job carried, `final` the one it came from after
@@ -443,6 +443,21 @@ typedef enum { YONDER_DIAG_KEPT_SCRIPT, YONDER_DIAG_KEPT_SHEET, YONDER_DIAG_KEPT
 // reads a kept page of version 1 by REPLAY.md § 3, matching its jobs by
 // kind and address in the order kept.
 #define YONDER_DIAG_INDEX_VERSION 2
+
+// A `sheet` line's identity. Two tables fetch sheets, a page's stylesheets
+// and its style preloads, each numbering its own from 0, and both are kept
+// as `sheet` lines; a preload and a stylesheet for one address at the same
+// place in their tables would otherwise be one identity, and a replay
+// would hand each the other's outcome whenever their responses came back
+// in the other order. A stylesheet's identity is its place; a preload's is
+// its place with the top bit set (REPLAY.md § 4). The keeper and the
+// replay both take it from here.
+#define YONDER_DIAG_SHEET_PRELOAD 0x80000000u
+static inline uint32_t yonder_diag_sheet_identity(int32_t index, bool preload)
+{
+    return (uint32_t)index | (preload ? YONDER_DIAG_SHEET_PRELOAD : 0u);
+}
+
 int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept_t kind, uint32_t job,
                                   const char *url, const char *final, const char *label,
                                   const void *bytes, size_t n);

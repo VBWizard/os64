@@ -73,7 +73,9 @@
  *     `REPLAY incomplete <kind> <url>` (rp_answer); and a kept line no job
  *     took is a fetch the page made where it was kept and not here,
  *     `REPLAY incomplete never asked for <kind> <url>` (rp_left_over).
- *     Pictures, fonts and media are never answered (RP_NOT_REPRODUCED);
+ *     A sheet fed a preload's retained response fetches nothing, and is run
+ *     from what it carries (rp_fed). Pictures, fonts and media are never
+ *     answered (RP_NOT_REPRODUCED);
  *   - THE CLOCK. A turn with nothing to do moves the window's milliseconds
  *     on by a tick (10 ms), until the page is quiet (nothing arriving,
  *     nothing out that will be answered, no timer set) or the virtual
@@ -113,7 +115,10 @@
  * yonder kept is written out to WORK-DIR/kept beside the records it wrote,
  * replayed into WORK-DIR/out by the path above, and each replayed record
  * must be the page's own (rp_same: both were read in this harness, which
- * answers no picture or font either way). Then copies of one, and pages
+ * answers no picture or font either way). Each replays complete, except a
+ * page that went elsewhere by itself where it was kept: its replay goes as
+ * far as going, there, and is incomplete for that alone, and those are
+ * counted apart (rp_went_as_kept). Then copies of one, and pages
  * written here, are replayed as corpora that must not pass silently
  * (rp_corpus_cases), each refusal checked by the reason its one rule
  * gives; tools/test_yonder_replay_mutants.py breaks each rule in turn and
@@ -823,8 +828,8 @@ static const char *rp_index_read(const char *folder, RpIndex *x, RpFault *fault)
     return bad;
 }
 /* Whether line `e` is the one kept for job `id` of `kind` at `url`: by
- * the job's own identity too (a script's token, a sheet's place in its
- * page's table), so two jobs of one kind and address each take the
+ * the job's own identity too (rp_job_id), so two jobs of one kind and
+ * address, a stylesheet and a preload among them, each take the
  * outcome their own fetch had; a version 1 line records none. */
 static bool rp_entry_is(const RpEntry *e, uint32_t kind, const char *url, uint32_t id) {
     return e->kind==kind && (e->any_id || e->id==id) && !strcmp(e->url,url);
@@ -955,11 +960,19 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
 }
 /* A sheet's product as sheet.c makes it: parsed under its response's label
  * and the document's encoding, carrying its bytes back when the window
- * keeps its pages; or a fetch that failed. */
+ * keeps its pages; for a preload, fetched, usable (a preload's line says
+ * `came` only when its response was CSS) and carrying its bytes, unparsed;
+ * or a fetch that failed, which for a preload is also one that came but was
+ * not CSS (REPLAY.md § 8). */
 static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_sheet_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
-    if(known==RP_CAME) {
+    if(known==RP_CAME && job->preload) {
+        got->ok=got->fetched=got->usable=true;
+        os64_strcopy(got->url,sizeof(got->url),a->final);
+        os64_strcopy(got->label,sizeof(got->label),a->label);
+        got->kept=os64_malloc(a->len ? a->len : 1); memcpy(got->kept,a->bytes,a->len); got->kept_len=a->len;
+    } else if(known==RP_CAME) {
         got->ok=garb_parse_sheet(a->bytes,a->len,a->label[0] ? a->label : NULL,
             job->environment[0] ? job->environment : NULL,&got->parsed)==GARB_OK;
         os64_strcopy(got->url,sizeof(got->url),a->final);
@@ -976,11 +989,12 @@ static const char *rp_job_url(const RpJob *j) {
                                       : ((const yonder_sheet_job_t *)j->work.job)->url;
 }
 /* The identity a script's or a sheet's job carries, which the kept index
- * records beside its address: a script's token, a sheet's place in its
- * page's table. */
+ * records beside its address: a script's token, a sheet's
+ * yonder_diag_sheet_identity, as the keeper writes it. */
 static uint32_t rp_job_id(const RpJob *j) {
-    return j->kind==YONDER_JOB_SCRIPT ? ((const yonder_script_job_t *)j->work.job)->token
-                                      : (uint32_t)((const yonder_sheet_job_t *)j->work.job)->index;
+    if(j->kind==YONDER_JOB_SCRIPT) return ((const yonder_script_job_t *)j->work.job)->token;
+    const yonder_sheet_job_t *s=j->work.job;
+    return yonder_diag_sheet_identity(s->index,s->preload);
 }
 static bool rp_names(const RpEntry *e, const RpJob *j) { return rp_entry_is(e,j->kind,rp_job_url(j),rp_job_id(j)); }
 /* THE KEPT ORDER, when the answers come from a kept index (NULL when they
@@ -1004,11 +1018,17 @@ static bool rp_line_left(const RpJob *j) {
             return true;
     return false;
 }
-/* Whether job `j` may be answered now: a navigation's at once; a script's
- * or a sheet's when it is the job the kept order's next line names, or has
- * no line left at all (which makes it incomplete). */
+/* A sheet's job that carries its input: a stylesheet fed a preload's
+ * retained response (style_preload.inc), which fetches nothing, so no kept
+ * line is its. */
+static bool rp_fed(const RpJob *j) {
+    return j->kind==YONDER_JOB_SHEET && ((const yonder_sheet_job_t *)j->work.job)->input_present;
+}
+/* Whether job `j` may be answered now: a navigation's and a fed sheet's at
+ * once; a script's or a sheet's when it is the job the kept order's next
+ * line names, or has no line left at all (which makes it incomplete). */
 static bool rp_turn_of(const RpJob *j) {
-    if(j->kind==YONDER_JOB_TRIP || rp_order==NULL) return true;
+    if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_order==NULL) return true;
     const RpEntry *head=rp_next_line();
     if(head!=NULL && rp_names(head,j)) return true;
     return !rp_line_left(j);
@@ -1021,7 +1041,8 @@ static bool rp_turn_of(const RpJob *j) {
  * sheet the source knows nothing of is not made up, neither as content
  * nor as a failure: it stays out, and the record says the replay was
  * incomplete (REPLAY.md § 4), so a page that asks for
- * something new reads as a corpus to record again, not as a regression. */
+ * something new reads as a corpus to record again, not as a regression.
+ * A fed sheet (rp_fed) is run as the pool runs it, from what it carries. */
 static void rp_answer(void) {
     os64_work_id_t last=rp_ids;
     for(;;) {
@@ -1030,7 +1051,9 @@ static void rp_answer(void) {
         if(i==rp_njobs) return;
         RpJob *j=&rp_jobs[i];
         void *product=NULL;
-        if(j->kind!=YONDER_JOB_TRIP) {
+        if(rp_fed(j)) {
+            (void)yonder_sheet_run(j->work.job,NULL,NULL,&product);
+        } else if(j->kind!=YONDER_JOB_TRIP) {
             const char *url=rp_job_url(j);
             RpAnswer a;
             RpKnown known=rp_lookup(rp_lookup_ctx,j->kind,url,rp_job_id(j),&a);
@@ -1265,7 +1288,9 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     }
     /* Leaving, in yonder's own order as it closes: the pool first, which
      * lets go of what it still holds, then the pages, which write their
-     * records. */
+     * records, the session history the page's own entries are in, and
+     * after the departure write, which reads their counts, the canvases'
+     * kept draws. */
     clock_step=0;
     rp_release_all();
     pool_submit_hook=NULL; pool_cancel_hook=NULL; pool_open=false; g.pool=NULL; rp_order=NULL;
@@ -1274,6 +1299,12 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     forms_drop();
     page_clear(&g.page); page_clear(&g.coming.page);
+    way_history_clear(&g.way);
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    /* The list of canvases a paint acknowledges unseen is the process's,
+     * kept between paints, and yonder's process ending is what lets it go;
+     * a replay ends a window and not its process, so it lets it go here. */
+    os64_free(s_unseen_canvases); s_unseen_canvases=NULL; s_nunseen_canvases=s_unseen_cap=0;
     os64_ui_font_release(&g.ui);
     os64_text_font_release(probe_font); probe_font=NULL;
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"replay: the page's text is all let go");
@@ -2205,7 +2236,8 @@ static way_head_t rp_head(int status, const char *reason, const char *type, cons
  * and neither side holds a line an input made. Let be, by their keys: a
  * `paint stages` line, whose times are the processor's counter
  * (YONDER_DIAGNOSTICS.md § What paints cost), which no clock of the
- * harness moves, and a `script heap` line, whose peak is the engine's
+ * harness moves, the same counter's values on the `paint` line, by their
+ * shape (rp_paint_shape), and a `script heap` line, whose peak is the engine's
  * allocations in whatever order the run made them, and the memory census's
  * lines (`memory`, `memory dom`, `memory script`, `memory timeline`,
  * `census`; MEMORY_CENSUS.md), whose figures are the run's own; and
@@ -2224,19 +2256,114 @@ static bool rp_let_be(const char *line, size_t len, bool replay) {
                        (len>=15 && !strncmp(line,"REPLAY budget: ",15)) ||
                        (len>=23 && !strncmp(line,"REPLAY not reproduced: ",23))));
 }
-static bool rp_same(const char *name, const char *a, const char *b) {
+/* Whether `s` (`n` bytes) is the decimal and tenth `D.D` with `tail` after
+ * it, the way the paint line writes a time. */
+static bool rp_tenths_then(const char *s, size_t n, const char *tail) {
+    size_t i=0, t=strlen(tail);
+    while(i<n && isdigit((unsigned char)s[i])) i++;
+    if(i==0 || i+2>n || s[i]!='.' || !isdigit((unsigned char)s[i+1])) return false;
+    return n-(i+2)==t && !memcmp(s+i+2,tail,t);
+}
+/* Whether `s` (`n` bytes) is digits and then `tail`. */
+static bool rp_digits_then(const char *s, size_t n, const char *tail) {
+    size_t i=0, t=strlen(tail);
+    while(i<n && isdigit((unsigned char)s[i])) i++;
+    return i>0 && n-i==t && !memcmp(s+i,tail,t);
+}
+/* A `paint` line, its clauses ("; " between them) copied into `out` with
+ * the values the processor's counter decides put as `#`: how busy the
+ * loop was and the longest wait, both counted in its ticks; and the
+ * longest task, which task it was, how long it took and the layouts it
+ * forced, since the counter is what chose it among the tasks; with its
+ * forced layouts by phase, two clauses, when it forced any. A clause is
+ * put so only in the shape yonder writes it (paint_lines and dt_phases,
+ * yonder.c), the phases' first by its opening words, so a clause gone,
+ * come, or written otherwise still differs; every other clause is copied
+ * as it is. `out` holds `len`+1 bytes; the length written. */
+static size_t rp_paint_shape(const char *line, size_t len, char *out) {
+    static const char kBusy[]="the main loop busy ", kWait[]="the longest wait ", kTask[]="the longest task ",
+        kPhases[]="the longest task's forced layouts by phase: ";
+    size_t at=0, n=0;
+    bool phases=false;
+    while(at<=len) {
+        const char *c=line+at, *end=rp_find(c,len-at,"; ",2);
+        size_t cl=end!=NULL ? (size_t)(end-c) : len-at;
+        const char *put=NULL;
+        if(phases) {
+            /* The phases' last clause: `N boxes, M of them copied`. */
+            const char *comma=rp_find(c,cl,", ",2);
+            if(comma!=NULL && rp_digits_then(c,(size_t)(comma-c)," boxes") &&
+               rp_digits_then(comma+2,cl-(size_t)(comma+2-c)," of them copied"))
+                put="# boxes, # of them copied";
+            phases=false;
+        } else if(cl>sizeof(kBusy)-1 && !memcmp(c,kBusy,sizeof(kBusy)-1) &&
+                  rp_digits_then(c+sizeof(kBusy)-1,cl-(sizeof(kBusy)-1),"%")) {
+            put="the main loop busy #%";
+        } else if(cl>sizeof(kWait)-1 && !memcmp(c,kWait,sizeof(kWait)-1) &&
+                  rp_digits_then(c+sizeof(kWait)-1,cl-(sizeof(kWait)-1)," ms")) {
+            put="the longest wait # ms";
+        } else if(cl>sizeof(kPhases)-1 && !memcmp(c,kPhases,sizeof(kPhases)-1)) {
+            put="the longest task's forced layouts by phase: #";
+            phases=true;
+        } else if(cl>sizeof(kTask)-1 && !memcmp(c,kTask,sizeof(kTask)-1)) {
+            /* `<what>, D.D ms, forcing N layouts in D.D ms`: found from its
+             * end, since what the task was may hold anything. */
+            const char *forcing=NULL;
+            for(const char *f=c;(f=rp_find(f,cl-(size_t)(f-c),", forcing ",10))!=NULL;f++) forcing=f;
+            const char *took=NULL;
+            if(forcing!=NULL)
+                for(const char *f=c+sizeof(kTask)-1;f<forcing;f++)
+                    if(f[0]==',' && f[1]==' ') took=f;
+            const char *in=forcing!=NULL ? rp_find(forcing,cl-(size_t)(forcing-c)," layouts in ",12) : NULL;
+            if(took!=NULL && in!=NULL && took>c+sizeof(kTask)-1 &&
+               rp_tenths_then(took+2,(size_t)(forcing-took-2)," ms") &&
+               rp_digits_then(forcing+10,(size_t)(in-forcing-10),"") &&
+               rp_tenths_then(in+12,cl-(size_t)(in+12-c)," ms"))
+                put="the longest task #, # ms, forcing # layouts in # ms";
+        }
+        if(n>0) { memcpy(out+n,"; ",2); n+=2; }
+        size_t pl=put!=NULL ? strlen(put) : cl;
+        /* `out` is as long as the line: a placeholder longer than its
+         * clause leaves the clause as it is. */
+        if(put!=NULL && pl>cl) { put=NULL; pl=cl; }
+        memcpy(out+n,put!=NULL ? put : c,pl); n+=pl;
+        if(end==NULL) break;
+        at+=cl+2;
+    }
+    out[n]='\0';
+    return n;
+}
+/* Whether two `paint` lines differ in anything but what rp_paint_shape
+ * puts as `#`. */
+static bool rp_paint_same(const char *x, size_t xl, const char *y, size_t yl) {
+    char *a=malloc(xl+1), *b=malloc(yl+1);
+    bool same=a!=NULL && b!=NULL;
+    if(same) {
+        size_t al=rp_paint_shape(x,xl,a), bl=rp_paint_shape(y,yl,b);
+        same=al==bl && !memcmp(a,b,al);
+    }
+    free(a); free(b);
+    return same;
+}
+/* Whether the kept record `a` and its replay's `b` say the same; `going`,
+ * when not NULL, is a whole line of the replay's to let be once: the
+ * navigation a page that went elsewhere by itself stops at. */
+static bool rp_same(const char *name, const char *a, const char *b, const char *going) {
     bool same=true;
     const char *x=a, *y=b;
+    size_t gl=going!=NULL ? strlen(going) : 0;
     while(*x || *y) {
         const char *xe=strchr(x,'\n'), *ye=strchr(y,'\n');
         size_t xl=xe ? (size_t)(xe-x) : strlen(x), yl=ye ? (size_t)(ye-y) : strlen(y);
         if(*x && rp_let_be(x,xl,false)) { x+=xl+(xe?1:0); continue; }
         if(*y && rp_let_be(y,yl,true)) { y+=yl+(ye?1:0); continue; }
+        if(going!=NULL && *y && yl==gl && !memcmp(y,going,gl)) { going=NULL; y+=yl+(ye?1:0); continue; }
         bool stages=xl>14 && yl>14 && !strncmp(x,"paint stages: ",14) && !strncmp(y,"paint stages: ",14);
         bool heap=xl>13 && yl>13 && !strncmp(x,"script heap: ",13) && !strncmp(y,"script heap: ",13);
         bool census=(xl>6 && yl>6 && !strncmp(x,"memory",6) && !strncmp(y,"memory",6)) ||
                     (xl>8 && yl>8 && !strncmp(x,"census: ",8) && !strncmp(y,"census: ",8));
-        if(!stages && !heap && !census && (xl!=yl || memcmp(x,y,xl))) {
+        bool paint=xl>7 && yl>7 && !strncmp(x,"paint: ",7) && !strncmp(y,"paint: ",7) && rp_paint_same(x,xl,y,yl);
+        if(!stages && !heap && !census && !paint && (xl!=yl || memcmp(x,y,xl))) {
             if(same) printf("  %s: the replay's record differs from the page's own\n",name);
             printf("    kept:   %.*s\n    replay: %.*s\n",(int)xl,x,(int)yl,y);
             same=false;
@@ -2244,6 +2371,91 @@ static bool rp_same(const char *name, const char *a, const char *b) {
         x+=xl+(xe?1:0); y+=yl+(ye?1:0);
     }
     return same;
+}
+
+/* A PAGE THAT GOES ELSEWHERE BY ITSELF replays only as far as going
+ * (REPLAY.md, the debts): its replay is incomplete for that reason and no
+ * other. The replay's record states it, its state line `incomplete
+ * navigation <address>`; the line the replay said it with, written as the
+ * record writes it, or NULL for a record that states no navigation. */
+static char *rp_going(const char *record) {
+    static const char kHead[]="\nREPLAY state: incomplete navigation ";
+    const char *at=record!=NULL ? strstr(record,kHead) : NULL;
+    if(at==NULL) return NULL;
+    at+=strlen("\nREPLAY state: incomplete ");
+    size_t n=strcspn(at,"\n");
+    char *line=malloc(n+19);
+    if(line!=NULL) snprintf(line,n+19,"REPLAY incomplete %.*s",(int)n,at);
+    return line;
+}
+/* Where the fixtures' child saw page `name` go by itself, from the list it
+ * wrote (`name` TAB address, a line each), or NULL. */
+static char *rp_went_to(const char *went, const char *name) {
+    size_t n=strlen(name);
+    for(const char *at=went; at!=NULL && *at; at=strchr(at,'\n'), at=at!=NULL ? at+1 : NULL)
+        if(!strncmp(at,name,n) && at[n]=='\t') return strndup(at+n+1,strcspn(at+n+1,"\n"));
+    return NULL;
+}
+/* Whether page `name`'s replay (record `record`, stopped at `going`, see
+ * rp_going) went where the page went by itself when it was kept (`to`,
+ * see rp_went_to), and went nowhere if the page did not: a replay that
+ * stops at going, as kept, says no other line of being incomplete. With
+ * `say`, a page that is not so is said. */
+static bool rp_went_as_kept(const char *name, const char *record, const char *to, const char *going, bool say) {
+    if(to==NULL && going==NULL) return true;
+    if(to==NULL || going==NULL) {
+        if(say) printf("  %s: %s\n",name,to==NULL ? "its replay went elsewhere and the page, kept, did not" :
+                       "the page went elsewhere by itself where it was kept, and its replay did not");
+        return false;
+    }
+    RpText want={0};
+    rp_add(&want,"REPLAY incomplete navigation ",29); rp_add_escaped(&want,to);
+    unsigned lines=0;
+    for(const char *at=record; at!=NULL && *at; at=strchr(at,'\n'), at=at!=NULL ? at+1 : NULL)
+        lines+=!strncmp(at,"REPLAY incomplete ",18);
+    bool as=!strcmp(want.p,going) && lines==1;
+    if(!as && say)
+        printf("  %s: kept, it went to %s; its replay %s, and says %u lines of being incomplete\n",name,to,going,lines);
+    free(want.p);
+    return as;
+}
+
+/* The rule for a page that goes elsewhere by itself, on records written
+ * here: stopped at going where the page went is that outcome; a replay
+ * incomplete for anything else, or for that and more, or gone elsewhere
+ * than the page went, or where the page did not go, is not. The problems
+ * found. */
+static unsigned rp_went_cases(void) {
+    static const char kGone[]="address: http://fixture.test/g\nREPLAY state: incomplete navigation http://fixture.test/n\n"
+        "verdict: clean\nREPLAY incomplete navigation http://fixture.test/n\nend\n";
+    static const char kMore[]="address: http://fixture.test/g\nREPLAY state: incomplete navigation http://fixture.test/n\n"
+        "verdict: clean\nREPLAY incomplete navigation http://fixture.test/n\n"
+        "REPLAY incomplete sheet http://fixture.test/a.css\nend\n";
+    static const char kSheet[]="address: http://fixture.test/g\nREPLAY state: incomplete sheet http://fixture.test/a.css\n"
+        "verdict: clean\nREPLAY incomplete sheet http://fixture.test/a.css\nend\n";
+    static const char kClean[]="address: http://fixture.test/g\nREPLAY state: verdict\nverdict: clean\nend\n";
+    static const struct { const char *what, *record, *to; bool as; } kCases[]={
+        {"stopped at going where the page went",kGone,"http://fixture.test/n",true},
+        {"neither went anywhere",kClean,NULL,true},
+        {"incomplete for a sheet is not going",kSheet,NULL,true},
+        {"going, and incomplete for a sheet too",kMore,"http://fixture.test/n",false},
+        {"gone elsewhere than the page went",kGone,"http://fixture.test/m",false},
+        {"gone where the page did not go",kGone,NULL,false},
+        {"the page went and its replay did not",kClean,"http://fixture.test/n",false},
+        {"the page went and its replay was incomplete for a sheet",kSheet,"http://fixture.test/n",false},
+    };
+    unsigned bad=0;
+    for(size_t i=0;i<sizeof(kCases)/sizeof(kCases[0]);i++) {
+        char *going=rp_going(kCases[i].record);
+        bool sheet=kCases[i].record==kSheet;
+        if(rp_went_as_kept(kCases[i].what,kCases[i].record,kCases[i].to,going,false)!=kCases[i].as ||
+           (sheet && going!=NULL)) {
+            printf("  going elsewhere: %s: read as %s\n",kCases[i].what,kCases[i].as ? "not that" : "that");
+            bad++;
+        }
+        free(going);
+    }
+    return bad;
 }
 
 /* THE CASES A CORPUS MUST NOT PASS SILENTLY, each a copy of the first
@@ -2693,6 +2905,41 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         printf("  two async scripts did not run in the order they were kept in\n"); bad++;
     }
     free(record); free(f1); free(f2); free(f3); free(f4); free(f5); free(dfolder); free(dir);
+
+    /* A style preload and a stylesheet for one address, first in their two
+     * tables, which do not share a fetch (their crossorigin differs): where
+     * the page was kept the stylesheet's response came first and the
+     * preload's fetch failed. The page asks for the preload first, so
+     * unless a preload's identity is its own (yonder_diag_sheet_identity)
+     * the replay hands the preload the stylesheet's line and the
+     * stylesheet the preload's, and each element fires the other's event.
+     * The keeper answers in the order jobs are asked, so only a written
+     * index can keep them the other way round. */
+    dir=rp_cat(work,"/preload-twin","");
+    dfolder=rp_cat(dir,"/fixture.test-0001.d","");
+    if(!rp_put_dir(dir) || !rp_put_dir(dfolder)) bad++;
+    static const char kTwinRecord[]="address: http://fixture.test/twin\nverdict: clean\nstatus: 200 OK\n"
+        "final address: http://fixture.test/twin\nbody: html\ncontent-type: text/html\ncharset: \nencrypted: no\nkept: whole\n";
+    static const char kTwinPage[]="<!doctype html><head><script>var seen='';</script>"
+        "<link rel=preload as=style href=a.css crossorigin onload=\"seen+='P'\" onerror=\"seen+='p'\">"
+        "<link rel=stylesheet href=a.css onload=\"seen+='S'\" onerror=\"seen+='s'\"></head><body><p>twin</p>"
+        "<script>setTimeout(function(){if(seen.length==2&&seen.indexOf('S')>=0&&seen.indexOf('p')>=0)sheetsAsKept();"
+        "else wrongSheets()},1000)</script>";
+    char twin_index[256];
+    snprintf(twin_index,sizeof(twin_index),"# yonder kept index 2\n"
+             "1\tsheet\thttp://fixture.test/a.css\tcame\thttp://fixture.test/a.css\t\t%u\n"
+             "2\tsheet\thttp://fixture.test/a.css\tfailed\thttp://fixture.test/a.css\t\t%u\n",
+             (unsigned)yonder_diag_sheet_identity(0,false),(unsigned)yonder_diag_sheet_identity(0,true));
+    f1=rp_cat(dir,"/fixture.test-0001.txt",""); f2=rp_cat(dir,"/fixture.test-0001.html","");
+    f3=rp_cat(dfolder,"/index",""); f4=rp_cat(dfolder,"/1.css","");
+    if(!rp_put_record(f1,kTwinRecord,kTwinPage,2) || !rp_put(f2,kTwinPage,sizeof(kTwinPage)-1) ||
+       !rp_put(f3,twin_index,strlen(twin_index)) || !rp_put(f4,"p{color:red}",12)) bad++;
+    rc=rp_replay_copy(dir,"fixture.test-0001.txt",60000,&t,&record);
+    if(rc!=0 || t.states[RP_INCOMPLETE]!=0 || t.states[RP_UNFINISHED]!=0 || record==NULL ||
+       strstr(record,"sheetsAsKept")==NULL || strstr(record,"wrongSheets")!=NULL) {
+        printf("  a preload and a stylesheet for one address did not each take their own kept line\n"); bad++;
+    }
+    free(record); free(f1); free(f2); free(f3); free(f4); free(dfolder); free(dir);
 
     /* A page that goes somewhere of its own: the replay stops there, says
      * where it went, and the timer the page set for later never fires. */
@@ -3281,6 +3528,48 @@ static unsigned rp_elapsed_cases(void) {
     return bad;
 }
 
+/* THE PAINT LINE'S COUNTER (rp_paint_same): two lines alike but for what
+ * the processor's counter decided are the same, and a line that differs
+ * from them in a count, in a clause gone or come, or in a clause written
+ * in another shape is not. The problems found. */
+static unsigned rp_paint_cases(void) {
+    static const char kHead[]="paint: nothing painted in 0.6 s; 0 ticks, 3 schedules; ",
+        kTail[]="; 2 layouts, 0 of them for animations; 3 script tasks: 0 scripts, 2 timers, 1 events";
+    static const struct { const char *a, *b; bool same; } kLines[]={
+        {"the main loop busy 100%; the longest wait 0 ms; the longest task load, 22.0 ms, forcing 0 layouts in 0.0 ms",
+         "the main loop busy 97%; the longest wait 12 ms; the longest task timer http://a.test/p.html#timer-1, "
+         "3.1 ms, forcing 2 layouts in 1.5 ms",true},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 1 layouts in 0.0 ms; the longest task's "
+         "forced layouts by phase: 1 in 0.1 ms, model 0.0 ms (0); 4 boxes, 0 of them copied",
+         "the main loop busy 100%; the longest task load, 9.0 ms, forcing 3 layouts in 2.0 ms; the longest task's "
+         "forced layouts by phase: 3 in 2.0 ms, model 1.0 ms (1); 12 boxes, 3 of them copied",true},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 0 layouts in 0.0 ms",
+         "the main loop busy 100%",false},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 0 layouts in 0.0 ms",
+         "the main loop busy 100%; the longest task load, 2.0 s, forcing 0 layouts in 0.0 ms",false},
+        {"the main loop busy 100%; the longest wait 0 ms","too short a span to time; the longest wait 0 ms",false},
+        {"the main loop busy 100%; the longest task load, 2.0 ms, forcing 1 layouts in 0.0 ms",
+         "the main loop busy 100%; the longest task load, 2.0 ms, forcing 1 layouts in 0.0 ms; the longest task's "
+         "forced layouts by phase: 1 in 0.1 ms, model 0.0 ms (0); 4 boxes, 0 of them copied",false},
+    };
+    unsigned bad=0;
+    for(size_t i=0;i<sizeof(kLines)/sizeof(kLines[0]);i++)
+        for(int count=0;count<2;count++) {
+            /* Each pair as it is, then with a count of the page's own
+             * moved on one side, which no counter decides. */
+            char *a=rp_cat(kHead,kLines[i].a,kTail), *b=rp_cat(kHead,kLines[i].b,kTail);
+            if(count) { char *two=strstr(b,"; 2 layouts"); two[2]='3'; }
+            bool same=rp_paint_same(a,strlen(a),b,strlen(b));
+            if(same!=(kLines[i].same && !count)) {
+                printf("  paint line %zu%s: read as %s\n    %s\n    %s\n",i,count ? " with a count moved" : "",
+                       same ? "the same" : "different",a,b);
+                bad++;
+            }
+            free(a); free(b);
+        }
+    return bad;
+}
+
 static int rp_self_test(const char *work) {
     char kept[4096], out[4096];
     snprintf(kept,sizeof(kept),"%s/kept",work); snprintf(out,sizeof(out),"%s/out",work);
@@ -3359,16 +3648,17 @@ static int rp_self_test(const char *work) {
          "<!doctype html><p>percent</p><script src=s.js></script>",
          rp_head(200,"OK","text/html","","http://fixture.test/M%49SSING/MISSING/p.html",false,WAY_BODY_HTML),
          NULL,"M%2549SSING/M%49SSING/s.js: ran",0,false,false,false},
-        /* Canvases, one a script makes, are one FAILED line, and a frame a
-         * script inserts with its src property is no failure: a replay
-         * writes the same lines. */
+        /* Read with the modern switch off, where a scripted canvas is a
+         * stand-in: canvases, one a script makes, are one FAILED line, and
+         * a frame a script inserts with its src property is no failure: a
+         * replay writes the same lines. */
         {"canvases and an inserted frame","http://fixture.test/loud",
          "<!doctype html><canvas></canvas><canvas width=10 height=10></canvas><script>"
          "var f=document.createElement('iframe');f.src='/poll';document.body.appendChild(f);"
          "document.body.appendChild(document.createElement('canvas'))</script>",
          rp_head(200,"OK","text/html","","http://fixture.test/loud",false,WAY_BODY_HTML),
          "\nFAILED unsupported: iframe\nFAILED unsupported: frame",
-         "\nFAILED unsupported: canvas (1)\nMISSING element canvas (3)",0,false,false,false},
+         "\nFAILED unsupported: canvas (1)\nMISSING element canvas (3)",0,false,true,false},
         /* Read with every input unlike the harness's, its script writing
          * each into its record as the name of a global it looks for, so a
          * replay that takes the harness's value for any of them writes
@@ -3399,13 +3689,15 @@ static int rp_self_test(const char *work) {
      * it, and what yonder kept written out, IN A CHILD OF ITS OWN (REPLAY.md
      * § 6): the window and its fakes run there, so every process that
      * replays a page starts from a parent none of that has touched. The
-     * child says how many pages it kept, the first hand-made page's name
-     * and that of the page read with inputs unlike the harness's in
+     * child says how many pages it kept, the first hand-made page's name,
+     * that of the page read with inputs unlike the harness's, and each
+     * page that went elsewhere by itself and where (rp_went_to), in
      * WORK-DIR/fixtures, and exits with its problems. */
     fflush(stdout); fflush(stderr);
     pid_t keeper=fork();
     if(keeper<0) { printf("  no process to keep the fixtures in\n"); free(said); return 2; }
     if(keeper==0) {
+        RpText went={0};
         for(int set=0;set<4;set++) {
             char **files=NULL; size_t nfiles=0;
             RpFault fault;
@@ -3449,6 +3741,12 @@ static int rp_self_test(const char *work) {
                 const char *record=rp_written("/tmp/kept",address,load.seq,name,sizeof(name),&wlen);
                 if(set==3 && i==0 && record!=NULL) snprintf(first_hand,sizeof(first_hand),"%s",name);
                 if(set==3 && hand[i].other && record!=NULL) snprintf(other_hand,sizeof(other_hand),"%s",name);
+                /* A page that went elsewhere by itself where it was kept,
+                 * and where: its replay must go as far as going, there. */
+                if(ran.end==RP_NAVIGATED && record!=NULL && !strncmp(rp_first[RP_INCOMPLETE],"navigation ",11)) {
+                    rp_add(&went,name,strlen(name)); rp_add(&went,"\t",1);
+                    rp_add(&went,rp_first[RP_INCOMPLETE]+11,strlen(rp_first[RP_INCOMPLETE]+11)); rp_add(&went,"\n",1);
+                }
                 if(record==NULL || !rp_copy_kept(kept) || ran.harness_failures!=0 || ran.live_after!=live_before) {
                     printf("  %s (%s): %s\n",address,set<3 ? files[i] : hand[i].what,
                         record==NULL ? "no record" : ran.harness_failures ? "harness checks failed" :
@@ -3477,7 +3775,11 @@ static int rp_self_test(const char *work) {
         }
         char kept_said[600];
         snprintf(kept_said,sizeof(kept_said),"%u\n%s\n%s\n",pages,first_hand,other_hand);
-        if(!rp_put(said,kept_said,strlen(kept_said))) bad++;
+        RpText all={0};
+        rp_add(&all,kept_said,strlen(kept_said));
+        if(went.n) rp_add(&all,went.p,went.n);
+        if(!rp_put(said,all.p,all.n)) bad++;
+        free(all.p); free(went.p);
         bad+=rp_faults;
         fflush(stdout); fflush(stderr);
         _exit(bad>63 ? 63 : (int)bad);
@@ -3490,22 +3792,29 @@ static int rp_self_test(const char *work) {
                WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
         bad++;
     }
+    char *text=rp_file(said,NULL);
+    const char *went="";
     {
-        char *text=rp_file(said,NULL), *nl=text!=NULL ? strchr(text,'\n') : NULL;
+        char *nl=text!=NULL ? strchr(text,'\n') : NULL;
         char *second=nl!=NULL ? strchr(nl+1,'\n') : NULL;
-        if(second==NULL || !rp_decimal(text,(size_t)(nl-text),&pages) || second-nl<3 || strlen(second+1)<2) {
+        char *third=second!=NULL ? strchr(second+1,'\n') : NULL;
+        if(third==NULL || !rp_decimal(text,(size_t)(nl-text),&pages) || second-nl<3 || third-second<3) {
             printf("  the fixtures' child did not say what it kept\n"); bad++;
         } else {
             snprintf(first_hand,sizeof(first_hand),"%.*s",(int)(second-nl-1),nl+1);
-            snprintf(other_hand,sizeof(other_hand),"%.*s",(int)strcspn(second+1,"\n"),second+1);
+            snprintf(other_hand,sizeof(other_hand),"%.*s",(int)(third-second-1),second+1);
+            went=third+1;
         }
-        free(text);
     }
     free(said);
-    /* Every one replayed from what was written out, the way a corpus is. */
+    /* Every one replayed from what was written out, the way a corpus is,
+     * each to the page's own record; a page whose replay says it stopped
+     * because the page went elsewhere by itself (rp_going) went there where
+     * it was kept, and is incomplete for that alone (rp_went_as_kept): those
+     * are counted apart, and every other incomplete page is a problem. */
     RpTally t={0};
     int rc=rp_replay_dir(kept,out,60000,NULL,&t);
-    if(rc!=0 || rp_replayed(&t)!=pages || t.states[RP_INCOMPLETE]!=0 || t.states[RP_UNFINISHED]!=0) bad++;
+    unsigned gone=0;
     char **records=NULL; size_t nrecords=0;
     RpFault fault;
     if(rp_fs_list(kept,".txt",&records,&nrecords,&fault)!=RP_FS_OK || nrecords!=pages) bad++;
@@ -3513,16 +3822,24 @@ static int rp_self_test(const char *work) {
         size_t alen=0, blen=0;
         char *a=rp_cat(kept,"/",records[i]), *b=rp_cat(out,"/",records[i]);
         char *x=rp_file(a,&alen), *y=rp_file(b,&blen);
-        if(x==NULL || y==NULL || !rp_same(records[i],x,y)) bad++;
-        free(x); free(y); free(a); free(b);
+        char *going=rp_going(y), *to=rp_went_to(went,records[i]);
+        if(!rp_went_as_kept(records[i],y,to,going,true)) bad++;
+        else gone+=going!=NULL;
+        if(x==NULL || y==NULL || !rp_same(records[i],x,y,going)) bad++;
+        free(going); free(to); free(x); free(y); free(a); free(b);
     }
     rp_fs_names_free(records,nrecords);
+    free(text);
+    if(rc!=0 || rp_replayed(&t)!=pages || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
     bad+=rp_corpus_cases(work,kept,first_hand,other_hand);
     bad+=rp_grammar_vectors();
     bad+=rp_window_cases();
     bad+=rp_elapsed_cases();
+    bad+=rp_paint_cases();
+    bad+=rp_went_cases();
     bad+=rp_faults;
-    printf("replay self-test: %u pages kept and replayed, %u problems\n",pages,bad);
+    printf("replay self-test: %u pages kept and replayed, %u of them going elsewhere by themselves as kept, %u problems\n",
+           pages,gone,bad);
     return bad!=0;
 }
 
