@@ -3,15 +3,18 @@
 // part in JS_BENCH_PART before loading this file; "all" runs every part in
 // the one page, for a person.
 //
-// A part runs rounds of fixed work, a task each, until ROUNDS rounds or
-// BUDGET_MS of rounds have run, whichever comes first, and at least
-// MIN_ROUNDS: a round is sized to stay below the 5 s execution limit under
-// QEMU with the switch on, and the budget keeps a slow part from holding
-// the set for minutes. `timers` runs once and `startup` is one sample (each
-// says why). A part says `RESULT <part> <ms> (median round <ms>)`,
+// A part runs rounds of fixed work, a task each, up to ROUNDS rounds, and
+// starts no round that its slowest round so far says would end past
+// BUDGET_MS from the part's start; the first round always runs. The budget
+// is what lets `yonder --exit-when-loaded` see the set through: it leaves a
+// page that has gone 3 s with no job coming back, and timers are not jobs,
+// so a part, which runs on timers alone, has to report and move on inside
+// that. A round is therefore sized to stay well under the budget under
+// QEMU with the switch on. `timers` runs once and `startup` is one sample
+// (each says why). A part says `RESULT <part> <ms> (median round <ms>)`,
 // the rounds' sum and the median, into the <pre> and to console.log, then
 // goes to the next part's page. The last part says `RESULT done`.
-var ROUNDS = 10, MIN_ROUNDS = 3, BUDGET_MS = 1500;
+var ROUNDS = 10, BUDGET_MS = 1500;
 var ORDER = ['plain', 'window', 'dom', 'callbacks', 'timers', 'misses-dot', 'misses-typeof',
              'misses-in', 'protoread', 'gdoc', 'startup'];
 var out = document.getElementById('out');
@@ -98,8 +101,10 @@ function timersRound(done) {
 // misses: names the window lacks, read as feature detection reads them, on
 // a document of NAMED elements with ids; protoread: a name the window has
 // on its prototype chain, past its named properties, on the same document;
-// gdoc: `document`, a Window member, read bare.
-var NAMED = 3000, MISSES = 2000;
+// gdoc: `document`, a Window member, read bare. With the switch on a miss
+// walks all NAMED elements, so MISSES is what keeps a round inside the
+// budget under QEMU.
+var NAMED = 3000, MISSES = 500;
 function makeNamed() {
   var named = document.getElementById('named');
   for (var i = 0; i < NAMED; i++) {
@@ -138,8 +143,9 @@ function report(name, rounds) {
   say('RESULT ' + name + ' ' + sum.toFixed(1) + ' (median round ' + median(rounds).toFixed(1) + ')');
 }
 function enough(name, rounds, began) {
+  var slowest = Math.max.apply(null, rounds);
   return rounds.length >= (ONCE[name] ? 1 : ROUNDS) ||
-    (rounds.length >= MIN_ROUNDS && performance.now() - began >= BUDGET_MS);
+    performance.now() - began + slowest > BUDGET_MS;
 }
 function runPart(name, next) {
   var rounds = [], began = performance.now();
@@ -186,6 +192,6 @@ function run(part) {
 addEventListener('load', function () {
   var first = JS_BENCH_PART === 'all' ? ORDER[0] : JS_BENCH_PART;
   if (first === ORDER[0])
-    say('js-bench: up to ' + ROUNDS + ' rounds a part, at least ' + MIN_ROUNDS + ', ' + BUDGET_MS + ' ms of rounds');
+    say('js-bench: up to ' + ROUNDS + ' rounds a part, at least 1, within ' + BUDGET_MS + ' ms');
   run(first);
 });
