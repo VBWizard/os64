@@ -15,7 +15,9 @@
  *   noorigin  the switch's cluster, a binding with no origin
  *   noroot    the cluster and the binding's origin, no root context (so no
  *             window proxy: the origin's own costs)
- *   on        the switch on: cluster, origin, root context and its proxy
+ *   on        the switch on: cluster, origin, root context and its proxy,
+ *             and the host's hook (`wanted`), so a frame script touches
+ *             gets a context
  *
  * Every binding gets a census hook, as yonder's does on every page
  * (scripts.c installs one whenever the page has a record, which is every
@@ -143,6 +145,45 @@ typedef struct {
 
 static size_t misses_heard;
 static void heard(void *opaque, const char *name) { (void)opaque; (void)name; misses_heard++; }
+
+/* THE HOST'S HOOK in `on` mode, as yonder's frames switch sets one: a frame
+ * script touches gets a same-origin child showing a small document, named
+ * by its iframe's name attribute, so a part can have live frames. */
+static const char child_html[] = "<!doctype html><html><head><title>child</title></head><body></body></html>";
+static size_t frames_made;
+static void wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    Page *p = opaque;
+    if (holder != p->dom) return;
+    os64_html_options_t ho = os64_html_options_default();
+    ho.charset = "utf-8";
+    os64_html_parser_t *parser = os64_html_parser_new(&ho);
+    os64_html_parser_feed(parser, child_html, sizeof(child_html) - 1);
+    os64_html_document_t *doc = os64_html_parser_finish(parser);
+    os64_page_state_t *state = os64_page_state_create(doc, 0);
+    os64_dom_options_t o = os64_dom_default_options();
+    o.url = "https://a.test/child";
+    o.modern = true;
+    o.now_ms = now_ms;
+    o.now_us = now_us;
+    os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM};
+    installation.now_ms = fake_ms;
+    installation.now_us = fake_ms * 1000;
+    for (unsigned i = 0; i < OS64_DOM_TIMING_COUNT; ++i) installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+    way_origin_t origin;
+    way_origin_of("https://a.test/", 0, &origin);
+    os64_js_outcome_t out;
+    os64_dom_child_t child = os64_dom_create_child_with_origin(p->cluster, doc, state, &o, &installation, &origin,
+        &out);
+    if (!child.consumed) {
+        os64_page_state_free(state);
+        os64_html_document_free(doc);
+    }
+    if (child.state != OS64_DOM_CHILD_ACTIVE) return;
+    const os64_html_attr_t *name = os64_html_attr(element, "name");
+    if (os64_dom_context_create(p->cluster, p->context, child.binding, element, name ? name->value : "", &out).context)
+        frames_made++;
+}
 /* --start's steps, summed over the pages opened. */
 static double t_runtime, t_output, t_intl, t_cluster, t_dom, t_context;
 
@@ -210,6 +251,10 @@ static int open_page(Page *p, const char *mode, const char *html, size_t html_le
             os64_dom_context_result_t r = os64_dom_context_create(p->cluster, NULL, p->dom, NULL, "", &out);
             if (!r.context) { fprintf(stderr, "context: %s\n", out.message); return -1; }
             p->context = r.context;
+            if (os64_dom_frames_wanted(p->cluster, wanted, p, &out) != OS64_JS_OK) {
+                fprintf(stderr, "hook: %s\n", out.message);
+                return -1;
+            }
         }
     }
     uint64_t t6 = mono_ns();
@@ -343,8 +388,8 @@ int main(int argc, char **argv)
         sum += t[r];
     }
     qsort(t, (size_t)rounds, sizeof(double), compare);
-    printf("RESULT %s %s %.2f (median round %.3f) heard %zu; a round: allocations %llu, clock reads %llu\n",
-           mode, part, sum, t[rounds / 2], misses_heard,
+    printf("RESULT %s %s %.2f (median round %.3f) heard %zu frames %zu; a round: allocations %llu, clock reads %llu\n",
+           mode, part, sum, t[rounds / 2], misses_heard, frames_made,
            (unsigned long long)((allocations - allocations_before) / (uint64_t)rounds),
            (unsigned long long)((clock_reads - clock_reads_before) / (uint64_t)rounds));
     free(t);

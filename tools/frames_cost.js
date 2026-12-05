@@ -163,6 +163,16 @@ function churnRound() {
   while (w.firstChild) w.removeChild(w.firstChild);
 }
 var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === undefined) missHeard++; };
+// churn1, churn40: the same churn beside 1 and 40 live frames (iframes in the
+// body, each touched, so the on mode's hook gives each a context): what the
+// switch's watch for a frame's removal costs the DOM when every removal is of
+// something else. With the switch off the iframes are there and hold none.
+function makeFrames(n) {
+  for (var i = 0; i < n; i++) { var f = document.createElement('iframe'); f.name = 'frame' + i; document.body.appendChild(f); f.contentWindow; }
+  prepare_churn();
+}
+var churn1Round = churnRound, churn40Round = churnRound;
+var prepare_churn1 = function () { makeFrames(1); }, prepare_churn40 = function () { makeFrames(40); };
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch
