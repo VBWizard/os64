@@ -1548,11 +1548,15 @@ bool d_named_match(const os64_html_node_t *node, const char *name);
  * every walk ask. The index is a binding's (os64_dom.window_index), made at
  * the first named lookup after installation; its atoms go at the drain, its
  * storage at the free. A test build with OS64_DOM_NAME_INDEX_CHECK checks every answer it
- * gives against a walk. */
+ * gives, and the whole table once the document has changed, against a walk. */
 typedef struct {
     JSAtom atom;                    /* JS_ATOM_NULL: a slot never used */
     uint32_t count;                 /* connected elements supplying the name */
     const os64_html_node_t *first;  /* the first of them, NULL until asked */
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    uint32_t tally;                 /* the whole-table check's own count and first */
+    const os64_html_node_t *tally_first;
+#endif
 } DWindowNameSlot;
 struct DWindowIndex {
     DMutationConsumer consumer;     /* registered at the first build, kept */
@@ -1561,6 +1565,9 @@ struct DWindowIndex {
     uint32_t shift;                 /* 32 - log2(capacity) */
     bool listening;
     uint32_t builds, drops;         /* tables built, and dropped by upkeep that could not keep them */
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    uint64_t checked_version;       /* the document version the whole table was last checked at */
+#endif
 };
 bool d_window_named_match(const os64_html_node_t *node, const char *name);
 void d_window_index_drain(os64_dom_t *dom);

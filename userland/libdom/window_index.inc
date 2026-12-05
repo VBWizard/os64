@@ -200,7 +200,7 @@ static bool window_index_count(os64_dom_t *dom, struct DWindowIndex *index, JSCo
         if (!window_index_resize(dom, index, 1)) { JS_FreeAtom(ctx, atom); return false; }
         slot = window_index_slot(index, atom);
     }
-    *slot = (DWindowNameSlot){atom, 1, NULL};
+    *slot = (DWindowNameSlot){.atom = atom, .count = 1, .first = NULL};
     index->held++;
     return true;
 }
@@ -326,14 +326,19 @@ static void window_index_changed(os64_dom_t *dom, const os64_html_change_t *chan
 
 /* 1 with a table; 0 with none (no listener to keep one, or no memory), and
  * the lookup walks; -1 with an exception pending when the budget refused
- * the walk, which leaves no table. A lookup made before the binding is
- * installed is libdom's own (installing reads absent globals through the
- * chain), not the page's, and builds nothing. */
+ * the walk, which leaves no table. A table the listener no longer keeps is
+ * released, since nothing tells it of changes. A lookup made before the
+ * binding is installed is libdom's own (installing reads absent globals
+ * through the chain), not the page's, and builds nothing. */
 static int window_index_ready(os64_dom_t *dom, JSContext *ctx)
 {
     struct DWindowIndex *index = dom->window_index;
+    if (!dom->mutation_installed) {
+        if (index != NULL) window_index_release(dom, index);
+        return 0;
+    }
     if (index != NULL && index->slots != NULL) return 1;
-    if (!dom->mutation_installed || !dom->window_index_open || dom->installing) return 0;
+    if (!dom->window_index_open || dom->installing) return 0;
     if (index == NULL) {
         index = d_alloc_kind(dom, sizeof(*index), OS64_DOM_MEM_NAMES);
         if (index == NULL) return 0;
@@ -431,8 +436,10 @@ static int window_named_elements(os64_dom_t *dom, JSContext *ctx, const char *na
 #ifdef OS64_DOM_NAME_INDEX_CHECK
 /* THE CROSS-CHECK, test builds only: every answer the table gives is the
  * walk's answer too, present or absent, one or more, and the cached first
- * element. A change the upkeep missed stops the suite at the lookup that
- * read it. The walk polls no budget, so checking changes no outcome. */
+ * element, and the whole table is checked against the tree once the
+ * document has changed (window_index_check_table). A change the upkeep
+ * missed stops the suite at the next lookup. The walks poll no budget, so
+ * checking changes no outcome. */
 static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uint32_t count,
     const os64_html_node_t *cached)
 {
@@ -459,6 +466,58 @@ static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uin
     }
     window_key_free(ctx, &key);
 }
+
+static void window_index_table_wrong(JSContext *ctx, JSAtom atom, const char *what, uint32_t table, uint32_t tree)
+{
+    const char *text = JS_AtomToCString(ctx, atom);
+    char line[220];
+    int length = os64_snprintf(line, sizeof(line),
+        "libdom: the Window's name index %s for '%.80s': the table %u, the tree %u\n",
+        what, text ? text : "(unreadable)", table, tree);
+    os64_write(2, line, length > 0 ? (size_t)length : 0);
+    __builtin_trap();
+}
+
+/* The whole table against one walk, at a lookup made once the document has
+ * changed since the last time it was checked, so a change the upkeep
+ * missed is caught whether or not a later lookup asks its name: every
+ * slot's count is the number of connected elements supplying its name, its
+ * cached first element is the first of them, and no element supplies a
+ * name the table lacks. The tally lives in the check build's own slot
+ * fields, so checking allocates nothing a harness counts or cuts; an atom
+ * the check cannot make skips it. */
+static void window_index_check_table(os64_dom_t *dom, JSContext *ctx, struct DWindowIndex *index)
+{
+    uint64_t version = os64_html_version(dom->document);
+    if (index->checked_version == version) return;
+    for (uint32_t i = 0; i < index->capacity; i++) {
+        index->slots[i].tally = 0;
+        index->slots[i].tally_first = NULL;
+    }
+    bool pending = JS_HasException(ctx), checked = true;
+    const os64_html_node_t *root = dom->document->document;
+    for (const os64_html_node_t *at = root->first_child; checked && at != NULL; at = d_walk_next(root, at)) {
+        DWindowName names[2];
+        size_t count = window_names_of(at, names);
+        for (size_t i = 0; i < count && checked; i++) {
+            JSAtom atom = JS_NewAtomLen(ctx, names[i].text, names[i].length);
+            if (atom == JS_ATOM_NULL) { checked = false; break; }
+            DWindowNameSlot *slot = window_index_slot(index, atom);
+            if (slot->atom != atom) window_index_table_wrong(ctx, atom, "lacks a name the tree supplies", 0, 1);
+            JS_FreeAtom(ctx, atom);
+            if (slot->tally++ == 0) slot->tally_first = at;
+        }
+    }
+    for (uint32_t i = 0; checked && i < index->capacity; i++) {
+        const DWindowNameSlot *slot = &index->slots[i];
+        if (slot->atom == JS_ATOM_NULL) continue;
+        if (slot->count != slot->tally) window_index_table_wrong(ctx, slot->atom, "counts wrongly", slot->count, slot->tally);
+        if (slot->first != NULL && slot->first != slot->tally_first)
+            window_index_table_wrong(ctx, slot->atom, "caches a first element that is not first", slot->count, slot->tally);
+    }
+    if (!pending && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
+    if (checked) index->checked_version = version;
+}
 #endif
 
 /* How many connected elements of the document tree supply the key: 0, 1,
@@ -473,6 +532,7 @@ static int window_names_count(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, 
         DWindowNameSlot *slot = window_index_slot(dom->window_index, key->atom);
         if (slot->atom == key->atom) *count = slot->count;
 #ifdef OS64_DOM_NAME_INDEX_CHECK
+        window_index_check_table(dom, ctx, dom->window_index);
         window_index_check(dom, ctx, key->atom, *count, slot->atom == key->atom ? slot->first : NULL);
 #endif
         if (*count > 2) *count = 2;

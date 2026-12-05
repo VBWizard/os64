@@ -34,8 +34,9 @@ yonder_host_build() {
         -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iuserland/libos64
         -Iuserland/libmedia/include -Iabi/include -Itools -Itools/fonts
         -isystem userland/obj/js/upstream -fsanitize=address,undefined -fno-sanitize-recover=all)
-    # Every answer the Window's name index gives is checked against a walk of
-    # the document, and a disagreement stops the run (window_index.inc).
+    # Every answer the Window's name index gives, and the whole table once
+    # the document has changed, is checked against a walk of the document,
+    # and a disagreement stops the run (window_index.inc).
     host_flags+=(-DOS64_DOM_NAME_INDEX_CHECK)
     # JS_ROUND_TRIP=1 builds libjs's round trip (BYTECODE_CACHE.md § 8):
     # every classic script compiled under a name of its own, written, read

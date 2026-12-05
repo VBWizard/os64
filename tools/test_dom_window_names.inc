@@ -228,6 +228,21 @@ static void window_index_cases(void)
         check(window_index_cut_hit == 1 && window_index_cut_pending == 0 && dom->window_index->drops == drops + 1,
               "name index: a refused table dropped the index and left no exception");
         check(dom->window_index->slots != NULL, "name index: the next lookup built it again");
+        /* With the listener stopped nothing keeps the table: the next lookup
+         * releases it and walks, and the restarted listener's next lookup
+         * builds it again. */
+        uint32_t builds = dom->window_index->builds;
+        d_mutation_stop(dom);
+        realm_script(ce_realms[0],
+            "{let u=document.createElement('p');u.id='unheard';document.body.append(u);"
+            "assert(window.unheard===u,'found by a walk');u.remove();assert(window.unheard===undefined,'gone');}",
+            "name index: with the listener stopped, lookups walk");
+        check(dom->window_index->slots == NULL, "name index: a table no listener keeps is released");
+        d_mutation_start(dom);
+        realm_script(ce_realms[0], "assert(window.zq7.id==='zq7'&&window.unheard===undefined);",
+            "name index: the restarted listener's lookup answers");
+        check(dom->window_index->slots != NULL && dom->window_index->builds == builds + 1,
+              "name index: built again once a listener keeps it");
         memory_balanced(dom, "name index before drain");
         uint32_t atoms_built = window_index_atoms(dom);
         d_window_index_drain(dom);
