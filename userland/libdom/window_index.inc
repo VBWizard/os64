@@ -452,7 +452,7 @@ static int window_named_elements(os64_dom_t *dom, JSContext *ctx, const char *na
     if (os64_strlen(name) != length) return 0;
     for (const os64_html_node_t *at = root->first_child; at; at = d_walk_next(root, at)) {
         if (window_names_poll(dom, ctx, &steps) < 0) return -1;
-        if (*frames < 2 && window_frame_match(at, name, length)) ++*frames;
+        if (at->tag == OS64_HTML_TAG_IFRAME && *frames < 2 && window_frame_match(at, name, length)) ++*frames;
         if (*multiple || !d_window_named_match(at, name)) continue;
         if (*first) *multiple = true;
         else *first = at;

@@ -170,7 +170,8 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expecte
  * is connected (shadow-including) in a document whose binding is a
  * context's active one, and it holds no live context. libdom calls `wanted`
  * from that read, with script on the stack, at most once per element per
- * read. A has-check, a key listing and `length` ask nothing. Inside the call the host may make a child binding
+ * read. A has-check, a delete, a key listing and `length` ask nothing.
+ * Inside the call the host may make a child binding
  * (os64_dom_create_child_with_origin) and its context (os64_dom_context_create)
  * for `element` or for any other connected iframe of an active document in
  * the cluster: whether a first touch brings one frame into being or several

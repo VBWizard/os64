@@ -273,8 +273,8 @@ int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count
  * Only removal records are looked at, and contexts only while the cluster
  * has a hook. A run whose every node is a leaf that is no iframe (no
  * children, no shadow root) holds no frame and asks nothing more (a text
- * node, an empty element). Otherwise, for each live child context the question is
- * whether its element is in the removed run, a climb from the element (a
+ * node, an empty element). Otherwise, for each live child context the
+ * question is whether its element is in the removed run, a climb from the element (a
  * frame's iframe moved within the document is removed by its first record
  * and inserted by its second, and the climb is not fooled by the move). A
  * holder with no child context and no refused frame never registers this

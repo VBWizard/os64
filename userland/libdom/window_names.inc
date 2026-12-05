@@ -33,8 +33,12 @@ static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *ke
     uint8_t frames;
     if (window_names_count(dom, ctx, key, count, &frames) < 0) return -1;
     DBrowsingContext *context = window_document_context(dom);
+    /* Whether frames are counted is asked only of a name with a child
+     * context or a frame to find, so a miss on a page with neither (the
+     * common lookup) pays nothing for it. */
+    if (context == NULL || (context->first_child == NULL && !frames)) return *count != 0;
     bool counted = d_frames_counted(context);
-    if (context == NULL || (context->first_child == NULL && !(counted && frames))) return *count != 0;
+    if (context->first_child == NULL && !counted) return *count != 0;
     if (window_key_text(ctx, key) < 0) return -1;
     if (key->text == NULL || !key->length) return *count != 0;
     if (!counted) *child = window_named_child(dom, key->text, key->length);
