@@ -1042,8 +1042,19 @@ bool __wrap_flow_motion_tick(flow_tree_t *tree,uint64_t now,flow_point_t scroll,
     if(tick_refuse) { if(moved!=NULL) *moved=false; return false; }
     return __real_flow_motion_tick(tree,now,scroll,mark,ctx,moved);
 }
+/* The frames root's retirement case: the bytes the document holds retired
+ * as the next layout begins, read once while armed, before that layout's
+ * old tree lets its pin go. */
+static bool retire_probe;
+static size_t retire_seen;
+static void retire_sample(const os64_html_document_t *doc) {
+    if(!retire_probe) return;
+    retire_seen=os64_html_retired_bytes(doc);
+    retire_probe=false;
+}
 flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env) {
+    retire_sample(doc);
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1062,6 +1073,7 @@ flow_tree_t *__real_flow_layout_incremental(const os64_html_document_t *,const o
 flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env,const flow_tree_t *previous,const flow_reuse_inputs_t *inputs,flow_profile_t *profile,
     int64_t (*clock)(void *),void *clock_ctx) {
+    retire_sample(doc);
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -14785,8 +14797,9 @@ static void mse_switch_cases(void)
 /* The page's root in a cluster (IFRAME.md F.7.1), both ways: with the
  * switch on the window is the root context's proxy and the page still
  * navigates by its own links, forms and location; with it off there is no
- * context. Then the frames switch's own rows: the origin, and every way
- * the eager start can fail, each freeing what it made. */
+ * context. Both ways the runtime comes at the page's first need, after its
+ * layout. Then the frames switch's own rows: the origin, and every way the
+ * start a page's first script makes can fail, each freeing what it made. */
 static bool frames_record_has(const char *line) {
     static char record[8192];
     yonder_diag_render(g.page.diag,record,sizeof(record));
@@ -14821,6 +14834,85 @@ static void frames_root_cases(void) {
     for (int i = 0; i < 4; i++) script_turn();
     snprintf(name,sizeof(name),"frames root (%s): a page with no script makes no runtime",mode);
     check(js_runtimes_made == made && yonder_scripts_context(g.page.scripts) == NULL && s_kept == NULL,name);
+    probe_drop();
+
+    /* A page whose first need is its script's turn, after its layout, makes
+     * exactly one runtime, and with the switch on the root context then. */
+    const char *ran = "<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>";
+    made = js_runtimes_made;
+    probe_page(ran,true);
+    snprintf(name,sizeof(name),"frames root (%s): a page builds and lays out with no runtime",mode);
+    check(js_runtimes_made == made && yonder_scripts_context(g.page.scripts) == NULL,name);
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): its first need after layout makes exactly one runtime",mode);
+    check(js_runtimes_made == made + 1 && probe_text_is("out","ran") &&
+          (yonder_scripts_context(g.page.scripts) != NULL) == s_frames_switch,name);
+    probe_drop();
+
+    /* A `javascript:` address on a page with no script is the first need. */
+    made = js_runtimes_made;
+    probe_page("<p id=out>-</p>",true);
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): a javascript: address is the first need, and runs",mode);
+    check(js_runtimes_made == made &&
+          yonder_scripts_address(g.page.scripts,"javascript:void(document.getElementById('out').textContent='ran')",NULL) &&
+          script_turn() && probe_text_is("out","ran") && js_runtimes_made == made + 1 &&
+          (yonder_scripts_context(g.page.scripts) != NULL) == s_frames_switch,name);
+    probe_drop();
+    snprintf(name,sizeof(name),"frames root (%s): the address's cluster is freed with the page",mode);
+    check(s_kept == NULL,name);
+
+    /* Navigation away before any need: the departed host runs nothing and
+     * makes nothing, and the page's drop returns the heap. */
+    made = js_runtimes_made;
+    before = live;
+    probe_page(ran,true);
+    page_departs();
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): a page left before its first need makes no runtime",mode);
+    check(js_runtimes_made == made && probe_text_is("out","-") && yonder_scripts_context(g.page.scripts) == NULL,name);
+    probe_drop();
+    snprintf(name,sizeof(name),"frames root (%s): and its drop returns the heap",mode);
+    check(s_kept == NULL && live == before,name);
+
+    /* Scripts turned off and on: before the first need the host goes with
+     * no runtime made; after it, with its cluster, which the page's drop
+     * frees. */
+    for (int need = 0; need < 2; need++) {
+        made = js_runtimes_made;
+        probe_page(ran,true);
+        if (need) script_turn();
+        settings_use(YONDER_AGENT,false,5);
+        snprintf(name,sizeof(name),"frames root (%s): scripts off %s the first need frees the host",mode,need ? "after" : "before");
+        check(g.page.scripts == NULL && js_runtimes_made == made + (unsigned)need &&
+              probe_text_is("out", need ? "ran" : "-"),name);
+        settings_use(YONDER_AGENT,true,5);
+        script_turn();
+        snprintf(name,sizeof(name),"frames root (%s): on again %s it, nothing runs until the page is read again",mode,need ? "after" : "before");
+        check(g.scripts_on && js_runtimes_made == made + (unsigned)need,name);
+        probe_drop();
+        snprintf(name,sizeof(name),"frames root (%s): the page's drop frees every cluster (%s the need)",mode,need ? "after" : "before");
+        check(s_kept == NULL,name);
+    }
+
+    /* The retirement path after a late join: the first script gives the
+     * text a block of its own, which the layout after it pins; the second
+     * replaces that text and a node, and the pin holds the old block until
+     * the turn's next layout, whose old tree lets it go. */
+    probe_page("<p id=out>old text</p><p id=gone>gone</p>"
+        "<script>document.getElementById('out').firstChild.data='first text';</script>"
+        "<script>var o=document.getElementById('out');o.firstChild.data='second text';"
+        "var n=document.createElement('p');n.textContent='new';document.getElementById('gone').replaceWith(n);"
+        "</script>",true);
+    script_turn();
+    retire_seen = 0;
+    retire_probe = true;
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): text replaced under a pin is retired until the next layout",mode);
+    check(!retire_probe && retire_seen > 0 && probe_text_is("out","second text") && probe_id("gone") == NULL,name);
+    snprintf(name,sizeof(name),"frames root (%s): and that layout's old tree lets the blocks go",mode);
+    check(os64_html_retired_bytes(g.page.way.doc) == 0,name);
+    retire_probe = false;
     probe_drop();
 
     probe_page("<a id=go href=/gone>go</a>",true);
@@ -14877,8 +14969,9 @@ static void frames_root_cases(void) {
     probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
     script_turn();
     check(frames_refuse_admission == 0 && yonder_scripts_context(g.page.scripts) == NULL && s_kept == NULL &&
-          probe_text_is("out","-") && !frames_record_has("tuple-refused"),
-          "frames root: an admission refused both ways leaves the page its document, without scripts");
+          probe_text_is("out","-") && !frames_record_has("tuple-refused") &&
+          frames_record_has("FAILED script https://fixture.test/page#inline-1: the runtime failed (this page runs without script)"),
+          "frames root: an admission refused both ways leaves the page its document, without scripts, and the record says so");
     probe_drop();
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_diag = false;
