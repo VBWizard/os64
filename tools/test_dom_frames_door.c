@@ -947,6 +947,22 @@ static void door_miss_cases(door_settled_fn settled)
         "frames door miss: the hook heard the parent's three misses, through the proxy and bare, and nothing else");
     if (strcmp(door_misses, "noSuchA|noSuchB|noSuchC"))
         fprintf(stderr, "frames door miss: heard %s\n", door_misses);
+    /* What the page then gives a name answers by it and is heard no more;
+     * renamed, the old name is a miss again; a child context keeps its name
+     * over an element's. */
+    door_misses[0] = 0;
+    door_run(page.realm,
+        "const late=document.createElement('p');late.id='noSuchA';document.body.append(late);"
+        "assert(window.noSuchA===late,'given');late.id='renamedA';"
+        "assert(window.noSuchA===undefined&&window.renamedA===late,'renamed');"
+        "const twin=document.createElement('p');twin.id='first';document.body.append(twin);"
+        "assert(window.first===frames[0],'the child keeps its name');twin.remove();late.remove();"
+        "assert(window.renamedA===undefined,'removed');",
+        "frames door miss: names the page gives, renames and removes");
+    door_check(!strcmp(door_misses, "noSuchA|renamedA"),
+        "frames door miss: the hook heard the renamed name and the removed one, and nothing found");
+    if (strcmp(door_misses, "noSuchA|renamedA"))
+        fprintf(stderr, "frames door miss: heard %s\n", door_misses);
     os64_dom_set_global_miss(page.binding, NULL, NULL);
     door_close(&page);
     door_check(settled(), "frames door miss: teardown returns every allocation");
