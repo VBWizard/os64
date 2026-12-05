@@ -344,7 +344,28 @@ form's, image's, embed's or object's name, read as `window.x`, which the
 standalone binding does not offer), so a
 name the window lacks costs a walk of the document however it is read,
 and two read as `window.x` when the page has a record (the miss census);
-with frames off a miss walks nothing (js-bench's misses part prices it).
+with frames off a miss walks nothing (js-bench's misses parts price it).
+
+**As built, F.7.10 (#842): a binding asks its hot questions through a
+pass.** The questions a binding asks on every call (which realm a context
+is, the settings for a role, the budget, a callback's capture) went through
+libjs's checked entry points, which zero a whole outcome, compare the ABI
+string and walk the outcomes in use on every call. A binding now opens a
+pass when it is made (`os64_js_query_open`, the one checked call, which
+compares the ABI and records the runtime and its incarnation; it holds no
+resource) and closes it when it is freed, and asks through the fast forms
+(`os64_js_query_*`). They leave out only what is constant for the pass's
+life and what success never needs, keep every check that can change
+between calls, and refuse a pass never opened, closed, or whose incarnation is
+not its runtime's (libjs CONTRACT.md § Fast queries has the table). The checked
+entry points are unchanged, and the fast forms are libdom's alone.
+`tools/frames_cost.sh` measures the switch on the host, on against off of
+one build, in ratios (never P5 times); after this cure window is 5.4x, dom
+1.24x and callbacks 1.28x, from 10.6x, 1.35x and 1.33x. js-bench is one
+page a part (`js-bench-<part>.html`), each going to the next and each
+inside a 1.5 s budget, which is what lets `--exit-when-loaded` see the set
+through, since it leaves a page whose only work for 3 s has been timers;
+`js-bench-all.html` runs every part in one page.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
