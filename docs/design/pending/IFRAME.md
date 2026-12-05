@@ -313,10 +313,10 @@ POLICY with the composed callback settings, which that cluster's
 constructor (`os64_dom_cluster_create_with_browser_jobs`) sets whatever
 `browser_jobs` says. And the EAGER RUNTIME: `yonder_scripts_start` makes
 the runtime, the cluster, the binding and the context when the host is
-made, while only the parser borrows the document and its state, so the
-cluster can take both; that is a runtime for every HTML page shown with
-scripts on, script or no script. libhtml lets a document still parsing
-join a group as its FIRST member for this, and refuses a later member
+made, before any model borrows the state; that is a runtime for every page
+that gets a script host, script or no script. The cluster can take the
+document then because libhtml lets a document still parsing, and with
+borrowers, join a group as its FIRST member, and refuses a later member
 that is still parsing. A start that fails retires the host, says why on
 the status line and in one FAILED line, and the page is read without
 scripts. The binding's origin is the committed address's tuple, or an
@@ -337,9 +337,16 @@ is. `tools/test_yonder_scripts_host.sh` runs every case off and then on,
 and `tools/pages/js-bench.html` prices the proxy and the policy on the
 P5 (its RESULT lines go to yonder's standard output, so `yonder
 --exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
-keeps them). With frames on, the job policy refuses a promise reaction
-made after a module's top-level await, which also loses such a module's
-late failure (DEBTS.md, ES modules).
+keeps them). With frames on, the job policy ends a module's body at its
+first top-level `await`, so nothing after it runs and a module that would
+fail later never reaches its failure (DEBTS.md, ES modules); a record made
+with frames on replays with the switch off (DEBTS.md, the replay corpus).
+With frames on the window has named properties (an element's id, or a
+form's, image's, embed's or object's name, read as `window.x`, which the
+standalone binding does not offer), so a
+name the window lacks costs a walk of the document however it is read,
+and two read as `window.x` when the page has a record (the miss census);
+with frames off a miss walks nothing (js-bench's misses part prices it).
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
