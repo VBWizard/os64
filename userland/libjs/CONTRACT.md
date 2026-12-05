@@ -1259,11 +1259,35 @@ whose incarnation is not its runtime's.
 | `os64_js_query_settings_realm(q, role)` | `os64_js_settings_realm` | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; the role; an active checked scope and turn; the realm a member, not retired, not staged; the legacy escape | the same |
 | `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
 | `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
+| `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; the observations before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, and the failure's limit and host error |
+| `os64_js_query_job_callback(q, entry, record, body, opaque, value, why)` | the same | the row above, except that a job payload's first callback takes the observation that admitted its job as its entry observation and the one that follows the job as its exit observation, checking only the verdicts no clock decides | the row above, and the two clock reads |
 
 Each fast form shares its checks with the checked form's code, so the two
 cannot drift apart. Each answers NULL, or a status, where its checked form
-refuses; a caller that needs to know why asks the checked form. Neither
-allocates. No owner-thread check is made by either form.
+refuses; a callback form names the refusal through `why`, and a caller of
+any other that needs to know why asks the checked form. No form allocates
+anything of its own, and no owner-thread check is made by either form.
+
+A callback form inside an active call borrows that call, as its checked form
+does. From an open task with no call active it is its checked form, given
+an outcome the runtime keeps for it: entering a call needs an outcome to
+own, and every callback made inside a call entered that way borrows it.
+
+`os64_js_query_job_callback` stands on what the drain already did. Each job
+is admitted by an observation of the budget, and the drain sets a mark while
+the engine executes that job, clearing it when the execute returns whether
+or not anything took it. The first callback form to take the mark clears it,
+so it serves one callback: the call a payload's run hook makes as its first
+act, with no author code run since the observation. That callback latches
+cancellation and the allocator's failures at entry and exit without reading
+the clock. The deadline it may spend is noticed by the next observation,
+which is the drain's admission of the next job, or the call's own as it
+leaves after the last, and no author code runs before it. Inside the
+callback the engine calls libjs's interrupt handler, which reads the clock,
+once every 10000 of its polls, as in any call, so a deadline spent there in fewer polls stops the
+next job rather than the callback, and none runs. A second callback in the same job,
+a callback after a job that never called back, and one reached outside a
+job observe in full.
 
 ## Native callback budget checking
 

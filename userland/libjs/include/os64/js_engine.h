@@ -407,7 +407,8 @@ os64_js_realm_t *os64_js_realm_from_context(os64_js_runtime_t *runtime, JSContex
  * place of the ABI and an outcome. Each makes every check of its checked
  * form whose answer can change between calls (the runtime's health, the
  * realm's lifecycle, the settings scope, the budget), and answers NULL, or
- * a status, where the checked form refuses; the checked form says why.
+ * a status, where the checked form refuses; the checked form says why,
+ * and the callback forms (js_callbacks.h) name it through their `why`.
  * The pass is the caller's storage and libjs's contents: a pass never
  * opened or closed is refused, never trusted, and holds no libjs resource,
  * so it may be freed without a close. A pass is not used after its runtime

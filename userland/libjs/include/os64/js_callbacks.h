@@ -35,8 +35,30 @@ os64_js_status_t os64_js_callback_clear(os64_js_runtime_t *runtime,
  * A C-root record must not be presented as an engine edge. */
 void os64_js_callback_mark(JSRuntime *engine, const os64_js_callback_t *record,
     JS_MarkFunc *mark);
+/* Clear a record the engine holds outside any object, a job payload's
+ * (JS_EnqueueJobPayload), from that payload's finalize hook. The record
+ * names its own runtime, which must be the engine's; empty records are
+ * idempotent. No outcome, clock, exception or guard. */
+void os64_js_callback_release(JSRuntime *engine, os64_js_callback_t *record);
 
 typedef JSValue os64_js_callback_body_t(JSContext *entry, JSValueConst callback, void *opaque);
+/* The fast form of os64_js_callback_with_settings (js_engine.h § THE FAST
+ * QUERIES): its checks, its scope and its budget observations, without an
+ * outcome; status and value as the checked form's. `why` (may be NULL)
+ * names a refusal; it stays readable until the next call into libjs. */
+os64_js_status_t os64_js_query_callback_with_settings(const os64_js_query_t *query,
+    os64_js_realm_t *entry, const os64_js_callback_t *record,
+    os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why);
+/* The same, for the callback a job payload's run hook invokes as its first
+ * act: the budget was observed as the job began, with no author code run
+ * since, so its entry latches the clockless verdicts (cancellation, the
+ * allocator's failures) without reading the clock, and its exit leaves the
+ * clock to the observation that follows the job. A second callback in one
+ * job, or one reached outside a payload job, observes as
+ * os64_js_query_callback_with_settings does (CONTRACT.md § Fast queries). */
+os64_js_status_t os64_js_query_job_callback(const os64_js_query_t *query,
+    os64_js_realm_t *entry, const os64_js_callback_t *record,
+    os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why);
 /* The binding supplies the callback's separately established associated entry
  * realm and performs its invocation/conversions in body. This helper does not
  * infer that realm or implement a WebIDL callback type. The value and captured
