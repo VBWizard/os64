@@ -389,9 +389,18 @@ static void window_index_parser_case(void)
         check(os64_js_realm_run(realm, before, sizeof(before) - 1, "parser before", &out) == OS64_JS_OK &&
               root.binding->window_index && root.binding->window_index->slots,
               "name index, parser: a lookup before the first tag builds the index");
+        /* The parser reads its first 1024 bytes for an encoding before it
+         * parses any, so a comment fills that window first. */
+        char pad[1100];
+        memset(pad, 'x', sizeof(pad));
+        memcpy(pad, "<!--", 4);
+        memcpy(pad + sizeof(pad) - 3, "-->", 3);
+        os64_html_parser_feed(parser, pad, sizeof(pad));
         static const char page[] = "<html id=late><body><p><b id=fmt>1<p>2";
         os64_html_parser_feed(parser, page, sizeof(page) - 1);
         static const char after[] =
+            "if(!document.documentElement||document.documentElement.id!=='late'||document.querySelectorAll('b').length!==2)"
+            "throw new Error('the page is parsed');"
             "if(window.late!==document.documentElement||late!==document.documentElement||!('late' in window))"
             "throw new Error('the html element is named by its own tag');"
             "let f=window.fmt;"
