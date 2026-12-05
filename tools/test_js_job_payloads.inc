@@ -1,10 +1,11 @@
 /* A job payload's callback and the budget (CONTRACT.md § Fast queries): the
  * payload's first callback stands on the observation that admitted its job,
- * any other callback observes in full, and the observation after the job
- * notices a deadline the callback spent. The payloads are made the way a
- * binding makes them: captured through a pass, enqueued with
- * JS_EnqueueJobPayload, finalized once by the engine. */
-enum { PAYLOAD_CALL, PAYLOAD_TWICE, PAYLOAD_SILENT };
+ * any other callback (an ordinary job's included) observes in full, and the
+ * observation after the job notices a deadline the callback spent. The
+ * payloads are made the way a binding makes them: captured through a pass,
+ * enqueued with JS_EnqueueJobPayload, finalized once by the engine whether
+ * the job runs, is discarded or meets failed code. */
+enum { PAYLOAD_CALL, PAYLOAD_TWICE, PAYLOAD_SILENT, PAYLOAD_REFUSED_FIRST };
 
 typedef struct {
     os64_js_runtime_t *runtime;
@@ -12,6 +13,7 @@ typedef struct {
     os64_js_query_t query;
     unsigned runs, finalized, called;
     int64_t reads[2][2];
+    os64_js_status_t refused;
 } PayloadFixture;
 
 typedef struct {
@@ -52,6 +54,14 @@ static JSValue payload_run(JSContext *ctx, void *payload)
     PayloadJob *job = payload;
     job->fixture->runs++;
     if (job->kind == PAYLOAD_SILENT) return JS_UNDEFINED;
+    if (job->kind == PAYLOAD_REFUSED_FIRST) {
+        /* No body: refused at admission, before anything runs. */
+        PayloadFixture *f = job->fixture;
+        JSValue value = JS_UNDEFINED;
+        f->refused = os64_js_query_job_callback(&f->query, f->realm, &job->record,
+            NULL, NULL, &value, NULL);
+        return payload_callback(job, 1);
+    }
     JSValue value = payload_callback(job, 0);
     if (job->kind != PAYLOAD_TWICE || JS_IsException(value)) return value;
     JS_FreeValue(ctx, value);
@@ -105,6 +115,77 @@ static JSValue payload_spend(JSContext *ctx, JSValueConst self, int argc, JSValu
     return JS_UNDEFINED;
 }
 
+/* retire(): the calling realm retired, its queued jobs left in the queue for
+ * the drain to find ineligible. */
+static JSValue payload_retire(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc; (void)argv;
+    os64_js_outcome_t out;
+    if (os64_js_realm_retire(payload_fixture->realm, OS64_JS_ABI_ID, &out) != OS64_JS_OK)
+        return JS_ThrowInternalError(ctx, "retire refused");
+    return JS_UNDEFINED;
+}
+
+/* The raw engine's own counters, for the cases libjs's drain never reaches. */
+static unsigned raw_payload_runs, raw_payload_finalized;
+
+static JSValue raw_payload_run(JSContext *ctx, void *payload)
+{
+    (void)ctx; (void)payload;
+    raw_payload_runs++;
+    return JS_UNDEFINED;
+}
+
+static void raw_payload_finalize(JSRuntime *rt, void *payload)
+{
+    (void)rt; (void)payload;
+    raw_payload_finalized++;
+}
+
+static const JSJobPayloadClass raw_payload_class = {raw_payload_run, raw_payload_finalize};
+
+static JSValue raw_ordinary_job(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)argc; (void)argv;
+    return JS_UNDEFINED;
+}
+
+/* libjs discards a failed realm's jobs before executing them, so the
+ * engine's failed-code branch is reached here, on a raw runtime: the peek
+ * tells a payload job from an ordinary one, and a payload job whose context
+ * is marked failed is refused its body and finalized once. */
+static void raw_payload_cases(void)
+{
+    size_t before = live;
+    raw_payload_runs = raw_payload_finalized = 0;
+    JSRuntime *runtime = JS_NewRuntime();
+    JSContext *ctx = runtime ? JS_NewContext(runtime) : NULL;
+    check(ctx != NULL, "raw job payloads: runtime and context");
+    if (!ctx) goto done;
+    JS_EnableExecutionScopeTracking(runtime);
+    JSJobInfo info = {0};
+    check(JS_EnqueueJob(ctx, raw_ordinary_job, 0, NULL) == 0 &&
+          JS_PeekPendingJob(runtime, &info) && !info.payload,
+          "raw job payloads: the peek says an ordinary job is not a payload job");
+    JSContext *job_context = NULL;
+    check(JS_ExecutePendingJob(runtime, &job_context) == 1, "raw job payloads: the ordinary job runs");
+    char bytes[16] = {0};
+    check(JS_EnqueueJobPayload(ctx, ctx, ctx, &raw_payload_class, bytes, sizeof(bytes)) == 0 &&
+          JS_PeekPendingJob(runtime, &info) && info.payload,
+          "raw job payloads: the peek says a payload job is one");
+    check(JS_MarkContextExecutableFailed(ctx), "raw job payloads: the context marked failed");
+    int executed = JS_ExecutePendingJob(runtime, &job_context);
+    check(executed == -1 && raw_payload_runs == 0 && raw_payload_finalized == 1 && !JS_IsJobPending(runtime),
+          "raw job payloads: failed code refuses the body and finalizes the payload once");
+    JSValue exception = JS_GetException(job_context ? job_context : ctx);
+    JS_FreeValue(ctx, exception);
+done:
+    if (ctx) JS_FreeContext(ctx);
+    if (runtime) JS_FreeRuntime(runtime);
+    check(raw_payload_finalized == 1, "raw job payloads: teardown does not finalize it again");
+    check(live == before, "raw job payloads: nothing leaks");
+}
+
 static bool payload_open(PayloadFixture *f, int policy)
 {
     *f = (PayloadFixture){0};
@@ -123,7 +204,8 @@ static bool payload_open(PayloadFixture *f, int policy)
     JSValue global = JS_GetGlobalObject(ctx);
     check(JS_SetPropertyStr(ctx, global, "enqueue", JS_NewCFunction(ctx, payload_enqueue, "enqueue", 2)) == 1 &&
           JS_SetPropertyStr(ctx, global, "direct", JS_NewCFunction(ctx, payload_direct, "direct", 1)) == 1 &&
-          JS_SetPropertyStr(ctx, global, "spend", JS_NewCFunction(ctx, payload_spend, "spend", 0)) == 1,
+          JS_SetPropertyStr(ctx, global, "spend", JS_NewCFunction(ctx, payload_spend, "spend", 0)) == 1 &&
+          JS_SetPropertyStr(ctx, global, "retire", JS_NewCFunction(ctx, payload_retire, "retire", 0)) == 1,
           "job payloads: natives installed");
     JS_FreeValue(ctx, global);
     return true;
@@ -151,7 +233,24 @@ static void job_payload_cases(void)
             check(realm_execute(f.realm, "direct(()=>{ran++});", &out) == OS64_JS_OK &&
                   f.called == 4 && f.reads[0][0] == 1 && f.reads[0][1] == 2,
                   "job payloads: a job that never called back leaves no observation for a later callback");
+            check(realm_execute(f.realm, "Promise.resolve().then(()=>direct(()=>{ran++}));", &out) == OS64_JS_OK &&
+                  f.called == 5 && f.reads[0][0] == 1 && f.reads[0][1] == 2,
+                  "job payloads: a callback inside an ordinary job observes in full");
+            /* The refused attempt runs nothing, so the job's observation still
+             * describes the state the second attempt enters: it takes the mark. */
+            check(realm_execute(f.realm, "enqueue(()=>{ran++},3);", &out) == OS64_JS_OK &&
+                  f.refused == OS64_JS_BAD_ARGUMENT && f.called == 6 && f.finalized == 4,
+                  "job payloads: a first attempt refused at admission, then a second");
+            check(f.reads[1][0] == 0 && f.reads[1][1] == 0,
+                  "job payloads: an attempt refused at admission leaves the mark to the next");
             os64_js_destroy(f.runtime);
+        }
+        if (payload_open(&f, policy)) {
+            check(realm_execute(f.realm, "enqueue(()=>{},0);retire();", &out) == OS64_JS_OK &&
+                  f.runs == 0 && f.finalized == 1,
+                  "job payloads: a job whose realm retired is discarded and finalized once");
+            os64_js_destroy(f.runtime);
+            check(f.finalized == 1, "job payloads: teardown does not finalize the discarded job again");
         }
         if (payload_open(&f, policy)) {
             os64_js_status_t status = realm_execute(f.realm,
@@ -170,4 +269,5 @@ static void job_payload_cases(void)
         }
     }
     payload_fixture = NULL;
+    raw_payload_cases();
 }

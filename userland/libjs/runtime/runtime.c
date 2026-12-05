@@ -130,10 +130,13 @@ struct os64_js_runtime {
     bool active, turn, task, checkpointing, source_truncated, destroying;
     bool ran_jobs, host_settings_enabled, metadata_selected;
     bool finalization_tasks_enabled, browser_jobs_enabled;
-    /* Set by step_job while the engine executes a job it has just observed
-     * and cleared when the execute returns, consumed or not; the job's
-     * first callback (os64_js_query_job_callback) takes it as its own entry
-     * observation and clears it. */
+    /* The job mark. Set by step_job while the engine executes a payload job
+     * it has just observed (the peek's JSJobInfo.payload), for no other
+     * job. Taken by os64_js_query_job_callback, which stands on that
+     * observation for its own entry, so a run hook calls that form as its
+     * first act or not at all. Cleared without being taken by any fast
+     * callback form past admission, and by step_job when the execute
+     * returns. A refusal at admission runs nothing and leaves it. */
     bool job_observed;
     /* The outcome a fast callback form lends the checked form when it must
      * enter a call from an open task (query_callback_run). */
@@ -436,10 +439,8 @@ static void latch(os64_js_runtime_t *runtime, os64_js_status_t value,
         runtime->recovery_state = OS64_JS_RECOVERY_GLOBAL;
 }
 
-/* An interrupt or allocator refusal is sticky even if script catches the
- * engine's exception. The host observes the structured verdict on return. */
-/* The verdicts observe() latches without the clock: cancellation and the
- * allocator's failures. */
+/* Latches the verdicts that need no clock, cancellation and the allocator's
+ * failures; true when the runtime has failed. */
 static bool observe_sticky(os64_js_runtime_t *runtime)
 {
     if (__atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE))
@@ -451,6 +452,8 @@ static bool observe_sticky(os64_js_runtime_t *runtime)
     return runtime->failure != OS64_JS_OK;
 }
 
+/* An interrupt or allocator refusal is sticky even if script catches the
+ * engine's exception. The host observes the structured verdict on return. */
 static bool observe(os64_js_runtime_t *runtime)
 {
     observe_sticky(runtime);
@@ -1041,7 +1044,10 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     /* Admit queries under the existing job guard. Prepared neutral reactions
      * have no entry; their invoked code can still supply current/incumbent. */
     if (prepared) runtime->settings_calls = &settings;
-    runtime->job_observed = true;
+    /* A payload job's body is the host's own run hook, which reaches its
+     * callback before any author code runs; any other job's body may run
+     * author code first, so a callback inside it observes in full. */
+    runtime->job_observed = info.payload;
     int result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
     runtime->job_observed = false;
     if (prepared) runtime->settings_calls = settings.previous;
@@ -2107,10 +2113,12 @@ static bool query_open(const os64_js_query_t *query);
  * call from an open task needs an outcome to own, so that case is the
  * checked form's, with the runtime's own spare outcome, which no other call
  * can be using then (a call entered that way makes every call inside it a
- * borrowing one). `job_first` is os64_js_query_job_callback's case: the
- * observation that admitted the job stands for this entry's, and the
- * observation that follows the job (the drain's next, or leave()'s) for its
- * exit; neither reads the clock, both latch the sticky verdicts. */
+ * borrowing one). `job_first` is os64_js_query_job_callback's case: while
+ * the job mark is set (job_observed: a payload job, nothing run since its
+ * observation), the observation that admitted the job stands for this
+ * entry's, and the observation that follows the job (the drain's next, or
+ * leave()'s) for its exit; neither reads the clock, both latch the sticky
+ * verdicts. Without the mark it observes in full. */
 static os64_js_status_t query_callback_run(const os64_js_query_t *query, os64_js_realm_t *entry,
     const os64_js_callback_t *record, os64_js_callback_body_t *body, void *opaque,
     JSValue *value, const char **why, bool job_first)

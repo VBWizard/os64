@@ -50,11 +50,15 @@ os64_js_status_t os64_js_query_callback_with_settings(const os64_js_query_t *que
     os64_js_realm_t *entry, const os64_js_callback_t *record,
     os64_js_callback_body_t *body, void *opaque, JSValue *value, const char **why);
 /* The same, for the callback a job payload's run hook invokes as its first
- * act: the budget was observed as the job began, with no author code run
- * since, so its entry latches the clockless verdicts (cancellation, the
- * allocator's failures) without reading the clock, and its exit leaves the
- * clock to the observation that follows the job. A second callback in one
- * job, or one reached outside a payload job, observes as
+ * act; a run hook that runs author code any other way first does not call
+ * it. The drain sets a mark while it executes a payload job (and no other
+ * job) it has just observed; this form takes the mark, so its entry latches
+ * the clockless verdicts (cancellation, the allocator's failures) without
+ * reading the clock, and its exit leaves the clock to the observation that
+ * follows the job. Any fast callback form past admission and the end of the
+ * job clear the mark; a refusal at admission runs nothing and leaves it.
+ * Without the mark (a second callback in one job, a callback inside an
+ * ordinary job or outside any job) this form observes as
  * os64_js_query_callback_with_settings does (CONTRACT.md § Fast queries). */
 os64_js_status_t os64_js_query_job_callback(const os64_js_query_t *query,
     os64_js_realm_t *entry, const os64_js_callback_t *record,
