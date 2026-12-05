@@ -185,7 +185,6 @@ SKIPPED = {
     'test_telnetd_storage.py': 'needs an idle guest',
     # Suites that need an input this script cannot supply.
     'test_layout_stream.sh': 'needs an ARTICLE file and an output directory',
-    'test_yonder_replay_host.sh': 'needs a kept-pages corpus (KEPT-DIR OUT-DIR)',
     'test_yonder_wpt_host.sh': 'a WPT directory needs the tree tools/wpt_fetch.sh fetches; its --selftest runs above',
 }
 
