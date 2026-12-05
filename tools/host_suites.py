@@ -14,9 +14,10 @@ arguments, some are variants a flag selects (the mutant harnesses name
 those), some need an output directory, some are peers or servers a guest
 drives, some are imported by other suites, and the `*_mutants.py` files are
 harnesses that take hours and are not run here (CLAUDE.md: mutants run once
-per slice, at its end). Every test_* file in tools/ must be accounted for in
-exactly one place below, or this script refuses to start and names it: a
-suite added without a line here is a suite nobody runs.
+per slice, at its end); libjs's counterexample replays that want the objects
+another run kept are not run here either. Every test_* file in tools/ must
+be accounted for in exactly one place below, or this script refuses to start
+and names it: a suite added without a line here is a suite nobody runs.
 
 Each suite runs with the tree's top as its working directory, its own log in
 --out, HOST_BUILD_JOBS capped so two suites do not each take every CPU, and a
@@ -46,8 +47,9 @@ TOOLS = ROOT / 'tools'
 # 'bin:<program>' (one it execs) or 'dir:<path>' (a tree under the top it
 # reads, such as the fetched WPT checkout); a missing one makes the suite a
 # SKIP.
-# `OUT` in argv is replaced by a fresh directory under --out (suites that
-# write an output directory they are given).
+# `OUT` in argv is replaced by the path of a directory under --out that does
+# not exist (suites that write an output directory they are given; some
+# refuse one that is already there, so a reused --out must not hand it back).
 
 def sh(name, *args, needs=()):
     return (f'{name}' + (' ' + ' '.join(args) if args else ''),
@@ -109,12 +111,17 @@ PY_SUITES = [
     py('test_gterm_fonts_host'),
     py('test_jpeg_host'),
     py('test_js_image'),
+    # Negative controls that build their own broken variants from the
+    # source, so an output directory is all they need.
+    py('test_js_owner_incarnation_mutations', '--output', 'OUT'),
+    py('test_js_owner_tickets_mutations', '--output', 'OUT'),
     py('test_js_prepare'),
     py('test_js_teardown_audit'),
     py('test_math_audit'),
     py('test_mutants_parallel_caps'),
     py('test_mutants_parallel_discard'),
     py('test_memory_try_host'),
+    py('test_porter'),
     py('test_pty_budget_host'),
     py('test_pulse_ui_host'),
     py('test_roam_launch_host'),
@@ -183,12 +190,21 @@ SKIPPED = {
     'test_dom_recovery_guest.py': 'needs matching TESTRUN boot ISO/disk inputs and a fresh output directory',
     'test_telnetd_limits.py': 'needs an idle guest',
     'test_telnetd_storage.py': 'needs an idle guest',
+    'test_js_owner_incarnation_guest.py': 'needs a TESTRUN boot ISO, its matching disk image and a fresh output directory',
+    'test_js_owner_runtime_guest.py': 'needs a TESTRUN boot ISO, its matching disk image and a fresh output directory',
+    'test_js_owner_tickets_guest.py': 'needs a TESTRUN boot ISO, its matching disk image and a fresh output directory',
+    'test_porter_preview.py': 'boots QEMU on a built ISO and data disk',
     # Suites that need an input this script cannot supply.
     'test_layout_stream.sh': 'needs an ARTICLE file and an output directory',
     'test_yonder_wpt_host.sh': 'a WPT directory needs the tree tools/wpt_fetch.sh fetches; its --selftest runs above',
 }
 
 HARNESS = re.compile(r'^test_.*_mutants\.py$')
+# libjs's counterexample replays: each takes --artifacts, the objects a
+# JS_RUNTIME_KEEP=1 run of tools/test_js_runtime_host.sh leaves behind, which
+# this script has no such run to take from. A replay that needs no artifacts
+# is a suite in PY_SUITES, which is looked at first.
+JS_REPLAY = re.compile(r'^test_js_(owner|host)_.*_mutations\.py$')
 # Not suites: fixtures, headers, drivers the suites compile.
 NOT_SUITES = re.compile(r'\.(c|h|inc|json|husk)$')
 
@@ -216,7 +232,7 @@ def tripwire():
             continue
         if p.suffix == '.sh' and p.name not in SKIPPED:
             continue        # a bare .sh runs by default
-        if p.name not in accounted:
+        if p.name not in accounted and not JS_REPLAY.match(p.name):
             missing.append(p.name)
     stale = [n for n in SKIPPED if not (TOOLS / n).exists()]
     for _, argv, _ in SH_WITH_ARGS + PY_SUITES:
@@ -237,6 +253,16 @@ def missing_prerequisite(needs):
     return None
 
 
+def new_output_dir(out_dir, stem):
+    """A path under out_dir that names nothing yet: <stem>.out, else <stem>.<n>.out."""
+    path = out_dir / f'{stem}.out'
+    n = 1
+    while path.exists():
+        n += 1
+        path = out_dir / f'{stem}.{n}.out'
+    return path
+
+
 def run_one(suite, out_dir, timeout, build_jobs):
     name, argv, needs = suite
     log = out_dir / (re.sub(r'[^A-Za-z0-9_.-]+', '_', name) + '.log')
@@ -244,7 +270,9 @@ def run_one(suite, out_dir, timeout, build_jobs):
     if why:
         log.write_text(f'SKIP: {why}\n')
         return name, 'SKIP', 0.0, why
-    argv = [a if a != 'OUT' else str(out_dir / (name.split()[0] + '.out')) for a in argv]
+    if 'OUT' in argv:
+        output = str(new_output_dir(out_dir, name.split()[0]))
+        argv = [a if a != 'OUT' else output for a in argv]
     env = dict(os.environ, HOST_BUILD_JOBS=str(build_jobs), MAKEFLAGS=f'-j{build_jobs}')
     start = time.monotonic()
     with open(log, 'wb') as f:
