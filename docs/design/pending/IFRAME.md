@@ -342,9 +342,10 @@ keeps them). A record made with frames on replays with the switch off
 With frames on the window has named properties (an element's id, or a
 form's, image's, embed's or object's name, read as `window.x`, which the
 standalone binding does not offer), so a
-name the window lacks costs a walk of the document however it is read,
-and two read as `window.x` when the page has a record (the miss census);
-with frames off a miss walks nothing (js-bench's misses parts price it).
+name the window lacks is asked of the window's name index however it is
+read, and twice read as `window.x` when the page has a record (the miss
+census); with frames off a miss asks nothing (js-bench's misses parts
+price it).
 
 **As built, F.7.10 (#842): a binding asks its hot questions through a
 pass.** The questions a binding asks on every call (which realm a context
@@ -366,6 +367,38 @@ page a part (`js-bench-<part>.html`), each going to the next and each
 inside a 1.5 s budget, which is what lets `--exit-when-loaded` see the set
 through, since it leaves a page whose only work for 3 s has been timers;
 `js-bench-all.html` runs every part in one page.
+
+**As built, F.7.11 (#843): named access asks a name index.** Named access asks a name index, not the document
+(libdom `window_index.inc`). A binding's first named lookup after it is
+installed walks the document tree once and builds a table from each
+name's atom to how many connected elements supply it, the first of them
+cached once a lookup asks; a consumer of the document's listener
+(`mutation.c`) keeps it from then on. A child list changed under a parent
+in the document tree counts each removed subtree's names down and each
+added subtree's up; an `id`, or a `name` on embed, form, img or object,
+set, changed or removed on an element in the tree counts the old value
+down and the new one up; every count clears its name's cached first
+element. A shadow tree, a template's contents and a subtree of no
+document are never counted. Upkeep runs inside libhtml's listener and
+does no more than make an atom and grow the table; when either fails, or
+an attribute change cannot be read (an element with two `id` records,
+one in a namespace, losing one of them), the table is dropped and the next
+lookup builds it again, or walks when that fails too. One predicate says
+which names an element supplies, and the build, the upkeep and every
+walk ask it. A lookup allocates no string for its name unless the name is a
+number or not ASCII, the census is handed the atom, and
+the table is the binding's memory (`names` among its kinds), its atoms
+released at the drain and its storage at the free. A page that asks no
+named lookup builds no table and registers no consumer; installation's
+own reads of absent globals still walk (`window_index_open`), and with
+the listener stopped a table is released and lookups walk, since nothing
+would keep it. The DOM and yonder host suites build with
+`OS64_DOM_NAME_INDEX_CHECK`, which answers every lookup by a walk too,
+checks the whole table against the tree at a lookup once the document has
+changed, and stops at the first disagreement; the product never sets it.
+On `tools/frames_cost.sh` a miss read as `window.x` is 3.9x the switch
+off, from 671x, and costs the same on 30 named elements as on 3000;
+`objread` (4.2x) is over its 4x by the proxy's own floor.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
