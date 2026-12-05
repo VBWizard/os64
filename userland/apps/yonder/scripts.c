@@ -145,9 +145,8 @@ struct yonder_scripts {
     bool writing;
     uint64_t written;
     // Which types the document's on<type> attributes name, at the tree
-    // version it was last looked at: with `frames` off, a page whose only
-    // script is a handler attribute has no runtime until an event one of
-    // them names (with it on, the runtime is made with the host).
+    // version it was last looked at: a page whose only script is a handler
+    // attribute has no runtime until an event one of them names.
     uint64_t handlers_version;
     bool handlers_scanned;
     os64_dom_handler_mask_t handlers;
@@ -729,10 +728,12 @@ static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
     return root.context != NULL;
 }
 
-// The runtime and its binding, made at the first script that runs, or with
-// the host when `frames` is on (yonder_scripts_start), which makes the
-// binding in a cluster of its own and its root context (frames_admit,
-// frames_root). The heap
+// The runtime and its binding, made at the page's first need of script;
+// with `frames` on, the binding in a cluster of its own and its root context
+// (frames_admit, frames_root). The document and its state join that cluster
+// then as its first member, which they may do with the parser, the trees'
+// pins and the models already borrowing them (os64_html_group_check,
+// os64_page_state_group_check). The heap
 // is the host's (options.memory_bytes, yonder.conf's script_memory_mb), else
 // libjs's standalone profile, and so is the binding's budget
 // (options.dom_bytes, libdom's share of page_memory_mb), else libdom's
@@ -994,17 +995,6 @@ void yonder_scripts_free(yonder_scripts_t *s)
         kept->host_gone = true;
         kept_settle(kept);
     }
-}
-
-bool yonder_scripts_start(yonder_scripts_t *s, os64_js_outcome_t *out)
-{
-    os64_memset(out, 0, sizeof(*out));
-    if (s == NULL || s->dead)
-        return false;
-    if (ensure_runtime(s, out))
-        return true;
-    retire(s);
-    return false;
 }
 
 void yonder_scripts_document_free(os64_html_document_t *doc, os64_page_state_t *state)
