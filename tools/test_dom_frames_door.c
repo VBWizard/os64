@@ -1028,6 +1028,22 @@ static void door_own_realm_cases(door_settled_fn settled)
     os64_dom_context_t *c2 = os64_dom_context_create(page.cluster, page.context, second.binding, two, "second", &out).context;
     door_check(c1 && c2, "frames door own realm: two children");
     door_run(page.realm, door_own_script, "frames door own realm: the page's own window");
+    /* An element's name read through the forward: the raw global's chain
+     * reaches the named-properties object, and its index, as a bare name
+     * does. A change marks the names it touches unknown, and the reads after
+     * it walk for them; the host build checks each answer against a walk. */
+    door_run(page.realm,
+        "let e=document.createElement('div');e.id='nx';document.body.append(e);"
+        "assert(window.nx===e&&nx===e&&('nx' in window)&&Reflect.has(window,'nx'),'a name, three ways');"
+        "assert(window.ny===undefined&&typeof ny==='undefined'&&!('ny' in window),'an absent name, three ways');"
+        "e.id='ny';"
+        "assert(window.ny===e&&ny===e&&('ny' in window),'the new name after the change');"
+        "assert(window.nx===undefined&&typeof nx==='undefined'&&!('nx' in window),'the old name after the change');"
+        "let f=document.createElement('img');f.name='ny';document.body.append(f);"
+        "assert(window.ny instanceof HTMLCollection&&window.ny.length===2&&ny.length===2&&window.ny[1]===f,'two');"
+        "f.remove();e.remove();"
+        "assert(window.ny===undefined&&typeof ny==='undefined'&&!('ny' in window),'removed');",
+        "frames door own realm: an element's name through the forward, before and after a change");
     door_run(first.realm,
         "assert(parent.acc===5&&parent.wx===1&&parent.bx===3&&parent.who===parent,'a sibling reads');"
         "assert(Reflect.get(parent,'who',window)===window,'and keeps its receiver');"
