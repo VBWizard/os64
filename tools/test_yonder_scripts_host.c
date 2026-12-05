@@ -5199,6 +5199,14 @@ static void loop_names_parsed(void) {
     check(probe_text_is("out","undefined undefined object object undefined undefined object"),
         "names: what the parser appends and what a script writes answer by name, a renamed one by its new name");
     loop_drop();
+    loop_page("<p id=out>start</p><script>var seen=[typeof dup];</script><u id=dup>1</u>"
+        "<script>seen.push(dup.textContent);</script><u id=dup>2</u>"
+        "<script>seen.push(dup.length,dup[1].textContent);dup[0].remove();seen.push(dup.textContent);"
+        "document.getElementById('out').textContent=seen.join(' ');</script>");
+    check(loop_settle() && g.page.tree!=NULL,"names: a page whose parser adds a second element of one name");
+    check(probe_text_is("out","undefined 1 2 2 2"),
+        "names: a name the parser adds is absent, then one element, then two, then the second alone");
+    loop_drop();
 }
 static void loop_write_src(void) {
     loop_page("<p id=out>start</p><script>document.write('<script src=\"written.js\"></scr'+'ipt>');</script>"

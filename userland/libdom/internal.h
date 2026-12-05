@@ -1552,13 +1552,15 @@ bool d_named_match(const os64_html_node_t *node, const char *name);
 /* THE WINDOW'S NAME INDEX (window_index.inc). Whether `node` supplies
  * `name` to the Window's named properties: the one predicate the index and
  * every walk ask. The index is a binding's (os64_dom.window_index), made at
- * the first named lookup after installation; its atoms go at the drain, its
- * storage at the free. A test build with OS64_DOM_NAME_INDEX_CHECK checks every answer it
- * gives, and the whole table once the document has changed, against a walk. */
+ * the first named lookup after installation; its table goes when the
+ * listener stops (d_mutation_stop), its storage at the free. A test build
+ * with OS64_DOM_NAME_INDEX_CHECK checks every answer it gives, and the whole
+ * table once the document has changed, against a walk. */
 typedef struct {
     JSAtom atom;                    /* JS_ATOM_NULL: a slot never used */
-    uint32_t count;                 /* connected elements supplying the name */
-    const os64_html_node_t *first;  /* the first of them, NULL until asked */
+    bool known;                     /* count and first are the tree's; false: walk for the name */
+    uint8_t count;                  /* connected elements supplying the name: 0, 1, or 2 for more */
+    const os64_html_node_t *first;  /* the first of them in tree order, NULL with none */
 #ifdef OS64_DOM_NAME_INDEX_CHECK
     uint32_t tally;                 /* the whole-table check's own count and first */
     const os64_html_node_t *tally_first;
@@ -1568,9 +1570,11 @@ struct DWindowIndex {
     DMutationConsumer consumer;     /* registered at the first build, kept */
     DWindowNameSlot *slots;         /* NULL: no table */
     uint32_t capacity, held;        /* held: slots holding an atom */
+    uint32_t unknown;               /* slots holding an atom whose count is not known */
     uint32_t shift;                 /* 32 - log2(capacity) */
     bool listening;
-    uint32_t builds, drops;         /* tables built, and dropped by upkeep that could not keep them */
+    uint32_t builds, drops, walks;  /* tables built; tables dropped for want of an atom or memory,
+                                     * or mostly unknown; unknown slots a lookup walked for */
 #ifdef OS64_DOM_NAME_INDEX_CHECK
     uint64_t checked_version;       /* the document version the whole table was last checked at */
 #endif

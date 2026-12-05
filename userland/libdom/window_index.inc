@@ -5,29 +5,47 @@
  * name, and which is first in tree order. A walk of every element answers
  * both, and every lookup that passes that object on the global's prototype
  * chain would pay for it, a miss and `addEventListener` alike. The index
- * answers the first from a table and the second from a cache, so a miss
- * walks nothing and a hit walks only to fill the cache, and asking either
- * question allocates no string unless the name is a number or not ASCII.
+ * answers both from a table, so a miss of a name no element has walks
+ * nothing, and asking allocates no string unless the name is a number or
+ * not ASCII.
  *
- * The table maps a name's atom to how many connected elements of the
- * document tree supply it, with the first of them once a lookup has asked
- * for it. One walk builds it at the first named lookup made after the
- * binding is installed (installation's own reads walk), and a consumer of
- * the document's listener (mutation.c), which sees every child list and
- * attribute change the tree takes, keeps it from then on. A page that never
- * asks a named lookup never builds it. The cached first element is a
- * borrowed pointer: every change that counts its name up or down clears
- * it, and removing or moving an element is such a change.
+ * The table maps a name's atom to a slot that is KNOWN, holding how many
+ * connected elements of the document tree supply the name (0, 1, or 2 for
+ * more) and the first of them in tree order, or UNKNOWN. A name with no slot
+ * is supplied by no element. One walk builds the table at the first named
+ * lookup made after the binding is installed (installation's own reads
+ * walk), making a known slot for every name the tree supplies; a page that
+ * never asks a named lookup never builds it.
+ *
+ * A consumer of the document's listener (mutation.c), which hears every
+ * child list and attribute change the tree takes, keeps it from then on, and
+ * it NEVER DERIVES A COUNT FROM A RECORD: libhtml's records say what changed,
+ * not what the tree was before (a node replaced by its own child is already
+ * in its new place when its removal is told; two attributes changed at once
+ * are told after the final list is in place). A record only says which
+ * names may have changed, and upkeep marks each of them unknown: an id or
+ * name attribute's old value and the element's id and name now, and the id
+ * and name of every element in the subtrees a child list change added or
+ * removed. It tests no connectivity, pairs no values and depends on no order
+ * among the records. A lookup of an unknown name walks the tree for that one
+ * name, as a lookup without the table does, and stores the answer, so the
+ * truth about a name is always the tree's, read after the change. The first
+ * element is a borrowed pointer, and safely so: an element leaves the tree
+ * only by a change whose record names it or a subtree holding it, which
+ * makes its names unknown and clears the pointer.
  *
  * Upkeep runs inside libhtml's listener, so it runs no script, throws
  * nothing into the page and polls no budget. It may make an atom, which
  * allocates when the name is new to the engine, and the table grows when a
- * name is new to it. When either fails, or a change is one upkeep cannot
- * read (window_upkeep_attr), the table is dropped, any exception upkeep
- * left pending is cleared, and the next lookup builds it again, or walks
- * the document when that fails too. A slot whose count falls to zero keeps
- * its atom until the table is next resized, so churning the same names
- * allocates nothing. */
+ * name is new to it. When either fails the table is dropped, any exception
+ * upkeep left pending is cleared, and the next lookup builds it again, or
+ * walks the document when that fails too. A table that would grow mostly to
+ * hold unknown names is dropped instead of grown, so names a page churns and
+ * never asks for cost it a build, not memory without bound. A slot keeps
+ * its atom until the table is next resized, when a known slot whose count
+ * is zero gives it up, so churning the same names allocates nothing. The
+ * listener stopping
+ * releases the table (d_mutation_stop), since nothing keeps it then. */
 #ifdef OS64_DOM_NAME_INDEX_CHECK
 #include "os64/io.h"
 #endif
@@ -99,14 +117,6 @@ static int window_names_poll(os64_dom_t *dom, JSContext *ctx, size_t *steps)
     return -1;
 }
 
-/* Named access reads the document tree: not a shadow tree, a template's
- * contents or a subtree of no document, whose roots have no parent. */
-static bool window_index_in_tree(const os64_dom_t *dom, const os64_html_node_t *node)
-{
-    while (node->parent != NULL) node = node->parent;
-    return node == dom->document->document;
-}
-
 /* ── The table ─────────────────────────────────────────────────────────── */
 
 static DWindowNameSlot *window_index_slot(const struct DWindowIndex *index, JSAtom atom)
@@ -118,13 +128,22 @@ static DWindowNameSlot *window_index_slot(const struct DWindowIndex *index, JSAt
     }
 }
 
-/* A table sized for the names still counted and `extra` more, at a load of
- * a quarter, so it grows again only when half full; a zero-count name's atom
- * is released here. False, the old table untouched, when no memory. */
+/* A slot a resize lets go: one known to be supplied by no element, which a
+ * missing slot says as well. An unknown slot stays, since its name may be
+ * in the tree. */
+static bool window_index_spare(const DWindowNameSlot *slot)
+{
+    return slot->known && slot->count == 0;
+}
+
+/* A table sized for the slots worth keeping and `extra` more, at a load of
+ * a quarter, so it grows again only when half full; a spare slot's atom is
+ * released here. False, the old table untouched, when no memory. */
 static bool window_index_resize(os64_dom_t *dom, struct DWindowIndex *index, uint32_t extra)
 {
     uint64_t live = extra;
-    for (uint32_t i = 0; i < index->capacity; i++) live += index->slots[i].count != 0;
+    for (uint32_t i = 0; i < index->capacity; i++)
+        live += index->slots[i].atom != JS_ATOM_NULL && !window_index_spare(&index->slots[i]);
     uint32_t capacity = 16, shift = 28;
     while (capacity < 4 * live) {
         if (capacity == (uint32_t)1 << 30) return false;
@@ -141,7 +160,7 @@ static bool window_index_resize(os64_dom_t *dom, struct DWindowIndex *index, uin
     index->held = 0;
     for (uint32_t i = 0; i < old_capacity; i++) {
         if (old[i].atom == JS_ATOM_NULL) continue;
-        if (old[i].count == 0) { JS_FreeAtomRT(dom->engine, old[i].atom); continue; }
+        if (window_index_spare(&old[i])) { JS_FreeAtomRT(dom->engine, old[i].atom); continue; }
         *window_index_slot(index, old[i].atom) = old[i];
         index->held++;
     }
@@ -156,51 +175,52 @@ static void window_index_release(os64_dom_t *dom, struct DWindowIndex *index)
         if (index->slots[i].atom != JS_ATOM_NULL) JS_FreeAtomRT(dom->engine, index->slots[i].atom);
     d_free(dom, index->slots);
     index->slots = NULL;
-    index->capacity = index->held = 0;
+    index->capacity = index->held = index->unknown = 0;
 }
 
-/* A count that would fall below zero means a change the table missed. A
- * test build stops there (the cross-check below is the same tripwire); the
- * product drops the table, which a lookup builds again from the tree. */
-static void window_index_missed(const char *what)
-{
-#ifdef OS64_DOM_NAME_INDEX_CHECK
-    char line[160];
-    int length = os64_snprintf(line, sizeof(line), "libdom: the Window's name index %s\n", what);
-    os64_write(2, line, length > 0 ? (size_t)length : 0);
-    __builtin_trap();
-#else
-    (void)what;
-#endif
-}
-
-/* Counts `name` up or down by one for an element joining or leaving the
- * document tree, clearing its cached first element. False when the table
- * cannot keep the name. */
-static bool window_index_count(os64_dom_t *dom, struct DWindowIndex *index, JSContext *ctx,
-    DWindowName name, int delta)
+/* The slot for `name`, made known with no element (the build counts it) or
+ * unknown (upkeep's) when the table has none. NULL when the table cannot
+ * keep the name: no atom, no memory to grow, or a growth when three
+ * quarters or more of what it holds is unknown. The names a build makes
+ * known are more than a quarter of what the table holds when it first
+ * grows, and the next growth needs the table to hold twice as many, so a
+ * table grows at most once to hold names nobody has asked for and stays
+ * within a few times the size its build gave it. */
+static DWindowNameSlot *window_index_take(os64_dom_t *dom, struct DWindowIndex *index, JSContext *ctx,
+    DWindowName name, bool known)
 {
     JSAtom atom = JS_NewAtomLen(ctx, name.text, name.length);
-    if (atom == JS_ATOM_NULL) return false;
+    if (atom == JS_ATOM_NULL) return NULL;
     DWindowNameSlot *slot = window_index_slot(index, atom);
     if (slot->atom == atom) {
         JS_FreeAtom(ctx, atom);
-        if (delta < 0 && slot->count == 0) { window_index_missed("counted a name below zero"); return false; }
-        slot->count += delta;
-        slot->first = NULL;
-        return true;
-    }
-    if (delta < 0) {
-        JS_FreeAtom(ctx, atom);
-        window_index_missed("lost an element it never counted");
-        return false;
+        return slot;
     }
     if ((index->held + 1) * 2 > index->capacity) {
-        if (!window_index_resize(dom, index, 1)) { JS_FreeAtom(ctx, atom); return false; }
+        if ((uint64_t)index->unknown * 4 >= (uint64_t)index->held * 3 || !window_index_resize(dom, index, 1)) {
+            JS_FreeAtom(ctx, atom);
+            return NULL;
+        }
         slot = window_index_slot(index, atom);
     }
-    *slot = (DWindowNameSlot){.atom = atom, .count = 1, .first = NULL};
+    *slot = (DWindowNameSlot){.atom = atom, .known = known, .count = 0, .first = NULL};
     index->held++;
+    index->unknown += !known;
+    return slot;
+}
+
+/* A name a change may have touched: whatever the slot knew is forgotten,
+ * and the next lookup of the name walks for it. */
+static bool window_index_forget(os64_dom_t *dom, struct DWindowIndex *index, JSContext *ctx, DWindowName name)
+{
+    DWindowNameSlot *slot = window_index_take(dom, index, ctx, name, false);
+    if (slot == NULL) return false;
+    if (slot->known) {
+        slot->known = false;
+        index->unknown++;
+    }
+    slot->count = 0;
+    slot->first = NULL;
     return true;
 }
 
@@ -215,7 +235,7 @@ static void window_index_fail(os64_dom_t *dom, struct DWindowIndex *index, JSCon
 
 /* ── Upkeep: the document listener's consumer ──────────────────────────── */
 
-/* The binding's own context, asked for once a change has a name to count. */
+/* The binding's own context, asked for once a change has a name to mark. */
 typedef struct {
     os64_dom_t *dom;
     struct DWindowIndex *index;
@@ -223,90 +243,55 @@ typedef struct {
     bool pending;
 } DWindowUpkeep;
 
-static bool window_upkeep_count(DWindowUpkeep *u, DWindowName name, int delta)
+static bool window_upkeep_forget(DWindowUpkeep *u, DWindowName name)
 {
+    if (name.length == 0) return true;
     if (u->ctx == NULL) {
         u->ctx = os64_js_query_realm_context(&u->dom->query, u->dom->realm);
         if (u->ctx == NULL) return false;
         u->pending = JS_HasException(u->ctx);
     }
-    return window_index_count(u->dom, u->index, u->ctx, name, delta);
+    return window_index_forget(u->dom, u->index, u->ctx, name);
 }
 
-static bool window_upkeep_subtree(DWindowUpkeep *u, const os64_html_node_t *root, int delta)
+/* The names `node` supplies now. */
+static bool window_upkeep_node(DWindowUpkeep *u, const os64_html_node_t *node)
 {
-    for (const os64_html_node_t *at = root; at != NULL; at = d_walk_next(root, at)) {
-        DWindowName names[2];
-        size_t count = window_names_of(at, names);
-        for (size_t i = 0; i < count; i++)
-            if (!window_upkeep_count(u, names[i], delta)) return false;
-    }
-    return true;
-}
-
-/* A run leaving or joining a parent in the document tree. A run that left
- * a parent outside it (a fragment drained, a node from a disconnected
- * subtree) was never counted; one joining such a parent is not. */
-static bool window_upkeep_children(DWindowUpkeep *u, const os64_html_change_t *change)
-{
-    if (!window_index_in_tree(u->dom, change->target)) return true;
-    const os64_html_node_t *node = change->removed;
-    for (size_t i = 0; i < change->nremoved && node != NULL; i++, node = node->next)
-        if (!window_upkeep_subtree(u, node, -1)) return false;
-    node = change->added;
-    for (size_t i = 0; i < change->nadded && node != NULL; i++, node = node->next)
-        if (!window_upkeep_subtree(u, node, 1)) return false;
-    return true;
-}
-
-static bool window_name_in(DWindowName name, const DWindowName *names, size_t count)
-{
+    DWindowName names[2];
+    size_t count = window_names_of(node, names);
     for (size_t i = 0; i < count; i++)
-        if (names[i].length == name.length && !os64_memcmp(names[i].text, name.text, name.length)) return true;
-    return false;
+        if (!window_upkeep_forget(u, names[i])) return false;
+    return true;
 }
 
-static bool window_attr_ns_same(const char *a, const char *b)
+/* Every element of each run's subtree, as the subtree is now, whatever
+ * tree the run left or joined: an element that has since moved out of the
+ * subtree has a record of its own that names it. */
+static bool window_upkeep_runs(DWindowUpkeep *u, const os64_html_node_t *run, size_t length)
 {
-    return a == NULL ? b == NULL : b != NULL && os64_streq(a, b);
+    for (size_t i = 0; i < length && run != NULL; i++, run = run->next)
+        for (const os64_html_node_t *at = run; at != NULL; at = d_walk_next(run, at))
+            if (!window_upkeep_node(u, at)) return false;
+    return true;
 }
 
-/* An id, or a name on one of the four tags, set, changed or removed on an
- * element in the document tree. The element's names before the change are
- * its names now with the changed attribute's old value put back, as
- * os64_html_attr finds it: the first record of that qualified name. Records
- * of one qualified name in different namespaces are the only way two can
- * share it; when the changed one is gone and another remains, which of the
- * two was first is not known, and the table is dropped instead. */
+/* An id, or a name on one of the four tags, set, changed or removed: the
+ * value it had, and the element's names now. Its other attribute's value
+ * when the record was made is not needed: any change to that has a record
+ * of its own. */
 static bool window_upkeep_attr(DWindowUpkeep *u, const os64_html_change_t *change)
 {
     const os64_html_node_t *node = change->target;
     if (node->kind != OS64_HTML_ELEMENT || change->attr_name == NULL) return true;
-    bool id = os64_streq(change->attr_name, "id");
-    if (!id && !(os64_streq(change->attr_name, "name") && window_names_by_name(node))) return true;
-    if (!window_index_in_tree(u->dom, node)) return true;
-    const os64_html_attr_t *first = os64_html_attr(node, change->attr_name), *changed = NULL;
-    for (const os64_html_attr_t *a = node->attrs; a != NULL && changed == NULL; a = a->next)
-        if (os64_streq(a->name, change->attr_name) && window_attr_ns_same(a->ns, change->attr_ns)) changed = a;
-    DWindowName before;
-    if (changed != NULL && first != changed) before = window_name_text(first->value);
-    else if (changed != NULL || first == NULL) {
+    if (!os64_streq(change->attr_name, "id") &&
+        !(os64_streq(change->attr_name, "name") && window_names_by_name(node))) return true;
+    if (change->attr_old != NULL) {
         /* Stored values end at their first NUL, as the walk reads them. */
-        const char *nul = change->attr_old ? os64_memchr(change->attr_old, 0, change->attr_old_len) : NULL;
-        before = (DWindowName){change->attr_old,
-            change->attr_old ? (nul ? (size_t)(nul - change->attr_old) : change->attr_old_len) : 0};
-    } else return false;
-    const os64_html_attr_t *other = os64_html_attr(node, id ? "name" : "id");
-    DWindowName other_value = window_name_text(other ? other->value : NULL);
-    DWindowName old_names[2], new_names[2];
-    size_t old_count = id ? window_names_from(node, before, other_value, old_names)
-                          : window_names_from(node, other_value, before, old_names);
-    size_t new_count = window_names_of(node, new_names);
-    for (size_t i = 0; i < old_count; i++)
-        if (!window_name_in(old_names[i], new_names, new_count) && !window_upkeep_count(u, old_names[i], -1)) return false;
-    for (size_t i = 0; i < new_count; i++)
-        if (!window_name_in(new_names[i], old_names, old_count) && !window_upkeep_count(u, new_names[i], 1)) return false;
-    return true;
+        const char *nul = os64_memchr(change->attr_old, 0, change->attr_old_len);
+        DWindowName old = {change->attr_old, nul ? (size_t)(nul - change->attr_old) : change->attr_old_len};
+        if (!window_upkeep_forget(u, old)) return false;
+    }
+    return window_upkeep_node(u, node);
 }
 
 static void window_index_changed(os64_dom_t *dom, const os64_html_change_t *change)
@@ -315,7 +300,9 @@ static void window_index_changed(os64_dom_t *dom, const os64_html_change_t *chan
     if (index->slots == NULL) return;
     DWindowUpkeep u = {dom, index, NULL, false};
     bool kept = true;
-    if (change->kind == OS64_HTML_CHANGE_CHILDREN) kept = window_upkeep_children(&u, change);
+    if (change->kind == OS64_HTML_CHANGE_CHILDREN)
+        kept = window_upkeep_runs(&u, change->removed, change->nremoved) &&
+               window_upkeep_runs(&u, change->added, change->nadded);
     else if (change->kind == OS64_HTML_CHANGE_ATTR) kept = window_upkeep_attr(&u, change);
     if (!kept) window_index_fail(dom, index, u.ctx, u.pending);
 }
@@ -324,17 +311,14 @@ static void window_index_changed(os64_dom_t *dom, const os64_html_change_t *chan
 
 /* 1 with a table; 0 with none (no listener to keep one, or no memory), and
  * the lookup walks; -1 with an exception pending when the budget refused
- * the walk, which leaves no table. A table the listener no longer keeps is
- * released, since nothing tells it of changes. A lookup made before the
- * binding is installed is libdom's own (installing reads absent globals
- * through the chain), not the page's, and builds nothing. */
+ * the walk, which leaves no table. A lookup made before the binding is
+ * installed is libdom's own (installing reads absent globals through the
+ * chain), not the page's, and builds nothing. The walk visits elements in
+ * tree order, so the first element a slot is given is the first. */
 static int window_index_ready(os64_dom_t *dom, JSContext *ctx)
 {
     struct DWindowIndex *index = dom->window_index;
-    if (!dom->mutation_installed) {
-        if (index != NULL) window_index_release(dom, index);
-        return 0;
-    }
+    if (!dom->mutation_installed) return 0;
     if (index != NULL && index->slots != NULL) return 1;
     if (!dom->window_index_open || dom->installing) return 0;
     if (index == NULL) {
@@ -350,11 +334,15 @@ static int window_index_ready(os64_dom_t *dom, JSContext *ctx)
         if (window_names_poll(dom, ctx, &steps) < 0) { window_index_release(dom, index); return -1; }
         DWindowName names[2];
         size_t count = window_names_of(at, names);
-        for (size_t i = 0; i < count; i++)
-            if (!window_index_count(dom, index, ctx, names[i], 1)) {
+        for (size_t i = 0; i < count; i++) {
+            DWindowNameSlot *slot = window_index_take(dom, index, ctx, names[i], true);
+            if (slot == NULL) {
                 window_index_fail(dom, index, ctx, pending);
                 return 0;
             }
+            if (slot->count == 0) slot->first = at;
+            if (slot->count < 2) slot->count++;
+        }
     }
     if (!index->listening) {
         d_mutation_register(dom, &index->consumer, window_index_changed);
@@ -364,9 +352,10 @@ static int window_index_ready(os64_dom_t *dom, JSContext *ctx)
     return 1;
 }
 
-/* Atoms belong to the engine, so they are released while it lives (the
- * binding's drain); the storage goes with the binding (its free), which
- * runs after the engine is gone and so releases no atom. */
+/* The table goes when the listener stops (d_mutation_stop), which a
+ * binding's drain does while the engine that owns the atoms lives; the
+ * storage goes with the binding (its free), which runs after the engine is
+ * gone and so releases no atom. */
 void d_window_index_drain(os64_dom_t *dom)
 {
     if (dom->window_index != NULL) window_index_release(dom, dom->window_index);
@@ -432,12 +421,12 @@ static int window_named_elements(os64_dom_t *dom, JSContext *ctx, const char *na
 }
 
 #ifdef OS64_DOM_NAME_INDEX_CHECK
-/* THE CROSS-CHECK, test builds only: every answer the table gives is the
- * walk's answer too, present or absent, one or more, and the cached first
- * element, and the whole table is checked against the tree once the
- * document has changed (window_index_check_table). A change the upkeep
- * missed stops the suite at the next lookup. The walks poll no budget, so
- * checking changes no outcome. */
+/* THE CROSS-CHECK, test builds only: every answer a lookup gives with the
+ * table built is the walk's answer too, present or absent, one or more, and
+ * the slot's first element, and the whole table is checked against the
+ * tree once the document has changed (window_index_check_table). A change
+ * upkeep failed to mark stops the suite at the next lookup. The walks poll
+ * no budget, so checking changes no outcome. */
 static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uint32_t count,
     const os64_html_node_t *cached)
 {
@@ -467,23 +456,24 @@ static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uin
 
 static void window_index_table_wrong(JSContext *ctx, JSAtom atom, const char *what, uint32_t table, uint32_t tree)
 {
-    const char *text = JS_AtomToCString(ctx, atom);
+    const char *text = atom != JS_ATOM_NULL ? JS_AtomToCString(ctx, atom) : NULL;
     char line[220];
     int length = os64_snprintf(line, sizeof(line),
         "libdom: the Window's name index %s for '%.80s': the table %u, the tree %u\n",
-        what, text ? text : "(unreadable)", table, tree);
+        what, text ? text : atom != JS_ATOM_NULL ? "(unreadable)" : "(the whole table)", table, tree);
     os64_write(2, line, length > 0 ? (size_t)length : 0);
     __builtin_trap();
 }
 
 /* The whole table against one walk, at a lookup made once the document has
- * changed since the last time it was checked, so a change the upkeep
- * missed is caught whether or not a later lookup asks its name: every
- * slot's count is the number of connected elements supplying its name, its
- * cached first element is the first of them, and no element supplies a
- * name the table lacks. The tally lives in the check build's own slot
- * fields, so checking allocates nothing a harness counts or cuts; an atom
- * the check cannot make skips it. */
+ * changed since the last time it was checked, so a change upkeep failed to
+ * mark is caught whether or not a later lookup asks its name: every known
+ * slot's count is the number of connected elements supplying its name (2
+ * for more) and its first element the first of them, every name an element
+ * supplies has a slot, known or unknown, and the unknown slots are as many
+ * as the table says. The tally lives in the check build's own slot fields,
+ * so checking allocates nothing a harness counts or cuts; an atom the check
+ * cannot make skips it. */
 static void window_index_check_table(os64_dom_t *dom, JSContext *ctx, struct DWindowIndex *index)
 {
     uint64_t version = os64_html_version(dom->document);
@@ -506,58 +496,92 @@ static void window_index_check_table(os64_dom_t *dom, JSContext *ctx, struct DWi
             if (slot->tally++ == 0) slot->tally_first = at;
         }
     }
+    uint32_t unknown = 0;
     for (uint32_t i = 0; checked && i < index->capacity; i++) {
         const DWindowNameSlot *slot = &index->slots[i];
         if (slot->atom == JS_ATOM_NULL) continue;
-        if (slot->count != slot->tally) window_index_table_wrong(ctx, slot->atom, "counts wrongly", slot->count, slot->tally);
-        if (slot->first != NULL && slot->first != slot->tally_first)
-            window_index_table_wrong(ctx, slot->atom, "caches a first element that is not first", slot->count, slot->tally);
+        if (!slot->known) { unknown++; continue; }
+        uint32_t tree = slot->tally < 2 ? slot->tally : 2;
+        if (slot->count != tree) window_index_table_wrong(ctx, slot->atom, "counts wrongly", slot->count, slot->tally);
+        if (slot->first != slot->tally_first)
+            window_index_table_wrong(ctx, slot->atom, "holds a first element that is not first", slot->count, slot->tally);
     }
+    if (checked && unknown != index->unknown)
+        window_index_table_wrong(ctx, JS_ATOM_NULL, "miscounts its unknown slots", index->unknown, unknown);
     if (!pending && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     if (checked) index->checked_version = version;
 }
 #endif
 
+/* The table's slot for a key, or NULL with no table. */
+static DWindowNameSlot *window_key_slot(os64_dom_t *dom, const DWindowKey *key)
+{
+    struct DWindowIndex *index = dom->window_index;
+    return index != NULL && index->slots != NULL ? window_index_slot(index, key->atom) : NULL;
+}
+
+/* The tree's answer for a key the table cannot give, from a walk for its
+ * name: how many elements supply it (0, 1, or 2 for more) and the first.
+ * An unknown slot for the name takes the answer and is known again. -1
+ * with an exception pending when the budget refused the walk. */
+static int window_names_walk(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count,
+    const os64_html_node_t **first)
+{
+    *count = 0;
+    *first = NULL;
+    if (window_key_text(ctx, key) < 0) return -1;
+    if (key->text == NULL || !key->length) return 0;
+    bool multiple;
+    if (window_named_elements(dom, ctx, key->text, key->length, first, &multiple) < 0) return -1;
+    *count = *first ? multiple ? 2 : 1 : 0;
+    DWindowNameSlot *slot = window_key_slot(dom, key);
+    if (slot != NULL && slot->atom == key->atom && !slot->known) {
+        slot->known = true;
+        slot->count = (uint8_t)*count;
+        slot->first = *first;
+        dom->window_index->unknown--;
+        dom->window_index->walks++;
+    }
+    return 0;
+}
+
 /* How many connected elements of the document tree supply the key: 0, 1,
- * or 2 for more than one. -1 with an exception pending when the budget
- * refused a walk. */
+ * or 2 for more than one. A known slot answers, a missing one answers 0,
+ * and an unknown one or no table walks. -1 with an exception pending when
+ * the budget refused a walk. */
 static int window_names_count(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count)
 {
     int ready = window_index_ready(dom, ctx);
     if (ready < 0) return -1;
     *count = 0;
-    if (ready) {
-        DWindowNameSlot *slot = window_index_slot(dom->window_index, key->atom);
-        if (slot->atom == key->atom) *count = slot->count;
-#ifdef OS64_DOM_NAME_INDEX_CHECK
-        window_index_check_table(dom, ctx, dom->window_index);
-        window_index_check(dom, ctx, key->atom, *count, slot->atom == key->atom ? slot->first : NULL);
-#endif
-        if (*count > 2) *count = 2;
-        return 0;
+    DWindowNameSlot *slot = ready ? window_index_slot(dom->window_index, key->atom) : NULL;
+    if (slot != NULL && slot->atom == key->atom && slot->known) *count = slot->count;
+    else if (slot == NULL || slot->atom == key->atom) {
+        const os64_html_node_t *first;
+        if (window_names_walk(dom, ctx, key, count, &first) < 0) return -1;
     }
-    if (window_key_text(ctx, key) < 0) return -1;
-    if (key->text == NULL || !key->length) return 0;
-    const os64_html_node_t *first;
-    bool multiple;
-    if (window_named_elements(dom, ctx, key->text, key->length, &first, &multiple) < 0) return -1;
-    *count = first ? multiple ? 2 : 1 : 0;
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    if (ready && (slot = window_key_slot(dom, key)) != NULL) {
+        window_index_check_table(dom, ctx, dom->window_index);
+        window_index_check(dom, ctx, key->atom, *count,
+            slot->atom == key->atom && slot->known ? slot->first : NULL);
+    }
+#endif
     return 0;
 }
 
-/* The first element in tree order supplying a key that one element was
- * found to supply: the cache, or a walk that fills it. 1 found, 0 none, -1
- * with an exception pending when the budget refused the walk. */
+/* The first element in tree order supplying a key: the table's, or a walk's.
+ * 1 found, 0 none, -1 with an exception pending when the budget refused the
+ * walk. */
 static int window_names_first(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, const os64_html_node_t **first)
 {
-    struct DWindowIndex *index = dom->window_index;
-    DWindowNameSlot *slot = index != NULL && index->slots != NULL ? window_index_slot(index, key->atom) : NULL;
-    if (slot != NULL && slot->atom == key->atom && slot->first != NULL) { *first = slot->first; return 1; }
+    DWindowNameSlot *slot = window_key_slot(dom, key);
     *first = NULL;
-    if (window_key_text(ctx, key) < 0) return -1;
-    bool multiple;
-    if (key->text != NULL && window_named_elements(dom, ctx, key->text, key->length, first, &multiple) < 0)
-        return -1;
-    if (slot != NULL && slot->atom == key->atom) slot->first = *first;
+    if (slot != NULL && slot->atom != key->atom) return 0;
+    if (slot != NULL && slot->known) *first = slot->first;
+    else {
+        uint32_t count;
+        if (window_names_walk(dom, ctx, key, &count, first) < 0) return -1;
+    }
     return *first != NULL;
 }

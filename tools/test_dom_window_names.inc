@@ -98,6 +98,30 @@ static JSValue window_index_insert(JSContext *ctx, JSValueConst self, int argc, 
     return JS_UNDEFINED;
 }
 
+/* indexSetBoth(img, id, name): both attributes changed by one
+ * os64_html_set_attrs, which publishes the final list before it tells the
+ * listener of either change. */
+static JSValue window_index_set_both(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    if (argc < 3) return JS_ThrowTypeError(ctx, "indexSetBoth: a node, an id and a name");
+    const os64_html_node_t *node = d_node(window_index_dom, ctx, argv[0]);
+    if (node == NULL) return JS_EXCEPTION;
+    size_t id_length, name_length;
+    const char *id = JS_ToCStringLen(ctx, &id_length, argv[1]);
+    const char *name = id ? JS_ToCStringLen(ctx, &name_length, argv[2]) : NULL;
+    int64_t status = OS64_HTML_NO_MEMORY;
+    if (name != NULL) {
+        os64_html_attr_change_t changes[2] = {{.name = "id", .value = id, .value_len = id_length},
+                                              {.name = "name", .value = name, .value_len = name_length}};
+        status = os64_html_set_attrs(window_index_dom->document, (os64_html_node_t *)node, changes, 2);
+    }
+    JS_FreeCString(ctx, id);
+    JS_FreeCString(ctx, name);
+    if (status != OS64_HTML_OK) return JS_ThrowInternalError(ctx, "indexSetBoth: refused");
+    return JS_UNDEFINED;
+}
+
 static uint32_t window_index_atoms(os64_dom_t *dom)
 {
     JSMemoryUsage usage;
@@ -177,17 +201,17 @@ static void window_index_cases(void)
             "a2.remove();assert(window.dup===a1);b.append(a2);assert(window.dup.length===2);a1.remove();assert(window.dup===a2);"
             "a2.remove();assert(window.dup===undefined);",
             "name index: two elements with one name: the collection, and either removed");
-        /* A stale first element cannot be read: the cache holds the only
+        /* A stale first element cannot be read: the slot holds the only
          * element with the name, a second joins after it, the first is
          * removed and collected, and the lookup answers the second. */
         realm_script(ce_realms[0],
             "b.insertAdjacentHTML('beforeend','<u id=stale>first</u>');assert(window.stale.textContent==='first');"
             "b.insertAdjacentHTML('beforeend','<u id=stale>second</u>');assert(window.stale.length===2);",
-            "name index: the cached first element, then a second");
+            "name index: the slot's first element, then a second");
         JS_RunGC(dom->engine);
         realm_script(ce_realms[0],
             "b.querySelector('u').remove();",
-            "name index: the cached first element removed");
+            "name index: the slot's first element removed");
         JS_RunGC(dom->engine);
         realm_script(ce_realms[0], "assert(window.stale.textContent==='second');",
             "name index: a stale first element is never read; the second answers");
@@ -199,7 +223,7 @@ static void window_index_cases(void)
             "t.innerHTML='<i id=tpl></i>';assert(window.tpl===undefined);"
             "let dis=document.createElement('div');dis.innerHTML='<i id=dis></i>';assert(window.dis===undefined);"
             "dis.firstChild.id='dis2';assert(window.dis2===undefined);b.append(dis);assert(window.dis2===dis.firstChild);",
-            "name index: a shadow tree, a template's contents and a disconnected subtree are not counted");
+            "name index: a shadow tree, a template's contents and a disconnected subtree supply no name");
         realm_script(ce_realms[2], "assert(typeof absentInC==='undefined');", "name index: a second member builds its own");
         realm_script(ce_realms[0],
             "let x=C.document.createElement('div');x.id='adopted';C.document.body.append(x);"
@@ -211,38 +235,108 @@ static void window_index_cases(void)
         check(JS_DefinePropertyValueStr(ctx, global, "indexRefusedInsert",
                   JS_NewCFunction(ctx, window_index_insert, "indexRefusedInsert", 1), JS_PROP_C_W_E) >= 0,
               "name index: allocation seam installed");
+        check(JS_DefinePropertyValueStr(ctx, global, "indexSetBoth",
+                  JS_NewCFunction(ctx, window_index_set_both, "indexSetBoth", 3), JS_PROP_C_W_E) >= 0,
+              "name index: two-attribute seam installed");
         JS_FreeValue(ctx, global);
         window_index_dom = dom;
         window_index_cut_hit = 0;
         window_index_cut_pending = 0;
+        /* Upkeep takes no count from a record (window_index.inc). The record
+         * orders that taught it: a node replaced by its own child, whose
+         * removal is told once the child is already in its new place; two
+         * attributes changed at once, told after the final list is in place;
+         * and the reorders and removals a cached first element must follow. */
+        realm_script(ce_realms[0],
+            "{let outer=document.createElement('div');outer.innerHTML='<span id=rc></span>';b.append(outer);"
+            "assert(window.rc===outer.firstChild);let sp=outer.firstChild;document.body.replaceChild(outer.firstChild,outer);"
+            "assert(window.rc===sp,'replaced by its own child');sp.remove();assert(window.rc===undefined,'then removed');}",
+            "name index: a node replaced by its own child");
+        realm_script(ce_realms[0],
+            "{let im=document.createElement('img');im.id='sa';im.name='sb';b.append(im);assert(window.sa===im&&window.sb===im);"
+            "indexSetBoth(im,'sb','sa');assert(window.sa===im&&window.sb===im,'swapped');"
+            "indexSetBoth(im,'sc','sd');assert(window.sa===undefined&&window.sb===undefined&&window.sc===im&&window.sd===im,'renamed');"
+            "im.remove();assert(window.sc===undefined&&window.sd===undefined,'removed');}",
+            "name index: id and name swapped by one change");
+        realm_script(ce_realms[0],
+            "{let o1=document.createElement('p'),o2=document.createElement('p');o1.id=o2.id='ord';b.append(o1,o2);"
+            "assert(window.ord.length===2&&window.ord[0]===o1);b.insertBefore(o2,o1);assert(window.ord[0]===o2,'reordered');"
+            "o2.remove();assert(window.ord===o1,'the first of the pair removed');b.append(o2);o1.remove();"
+            "assert(window.ord===o2,'the first of the pair removed again');o2.remove();assert(window.ord===undefined);}",
+            "name index: two elements of one name reordered, and the first of them removed");
+        uint32_t walks = dom->window_index->walks;
+        realm_script(ce_realms[0], "{let g=document.createElement('i');g.id='gone';b.append(g);g.remove();}",
+            "name index: a name marked unknown leaves the tree");
+        realm_script(ce_realms[0], "assert(window.gone===undefined);", "name index: an unknown name absent from the tree");
+        check(dom->window_index->walks == walks + 1, "name index: an unknown name is walked for once");
+        realm_script(ce_realms[0], "for(let i=0;i<5;i++)assert(window.gone===undefined&&typeof gone==='undefined');",
+            "name index: the absent name asked again");
+        check(dom->window_index->walks == walks + 1, "name index: once walked, the miss is flat");
         /* A batch big enough that upkeep must grow the table, inserted with
-         * the index freshly built and the table's own allocation refused. */
+         * the index freshly built and the table's own allocation refused.
+         * Restarting the listener releases the table, so the lookup made
+         * once the batch is ready builds it with no unknown slot, and the
+         * first growth after a build is one the table makes rather than
+         * refuses as mostly unknown. */
+        d_mutation_stop(dom);
+        d_mutation_start(dom);
         uint32_t drops = dom->window_index->drops;
         realm_script(ce_realms[0],
-            "let g=document.createElement('div');g.className='batch';assert(typeof absentG==='undefined');"
+            "let g=document.createElement('div');g.className='batch';"
             "for(let i=0;i<2048;i++){let e=document.createElement('i');e.id='g_'+i;g.append(e)}"
-            "indexRefusedInsert(g);"
+            "assert(typeof absentG==='undefined');indexRefusedInsert(g);"
             "for(let i of [0,1,1000,2047])assert(window['g_'+i]===document.getElementById('g_'+i),'g_'+i);"
             "assert(window.zq7.id==='zq7');",
             "name index: upkeep refused its table; the next lookup answers rightly");
         check(window_index_cut_hit == 1 && window_index_cut_pending == 0 && dom->window_index->drops == drops + 1,
               "name index: a refused table dropped the index and left no exception");
         check(dom->window_index->slots != NULL, "name index: the next lookup built it again");
-        /* With the listener stopped nothing keeps the table: the next lookup
-         * releases it and walks, and the restarted listener's next lookup
-         * builds it again. */
-        uint32_t builds = dom->window_index->builds;
+        /* Names a page churns and never asks for: the table grows once to
+         * hold them unknown, then drops itself rather than grow again, and
+         * the next lookup builds it from the tree. */
+        realm_script(ce_realms[0], "document.querySelector('.batch').remove();assert(window.g_0===undefined);",
+            "name index: the batch removed");
         d_mutation_stop(dom);
-        realm_script(ce_realms[0],
-            "{let u=document.createElement('p');u.id='unheard';document.body.append(u);"
-            "assert(window.unheard===u,'found by a walk');u.remove();assert(window.unheard===undefined,'gone');}",
-            "name index: with the listener stopped, lookups walk");
-        check(dom->window_index->slots == NULL, "name index: a table no listener keeps is released");
         d_mutation_start(dom);
-        realm_script(ce_realms[0], "assert(window.zq7.id==='zq7'&&window.unheard===undefined);",
-            "name index: the restarted listener's lookup answers");
+        realm_script(ce_realms[0], "assert(window.zq8.id==='zq8');", "name index: built without the batch");
+        uint32_t churn_drops = dom->window_index->drops, churn_builds = dom->window_index->builds;
+        realm_script(ce_realms[0],
+            "{let h=document.createElement('div');b.append(h);"
+            "for(let i=0;i<4096;i++){let e=document.createElement('i');e.id='u_'+i;h.append(e)}h.remove();}",
+            "name index: 4096 names churned and never asked for");
+        check(dom->window_index->drops == churn_drops + 1 && dom->window_index->slots == NULL,
+              "name index: a table mostly unknown is dropped, not grown");
+        realm_script(ce_realms[0], "assert(window.u_1===undefined&&window.zq8.id==='zq8');",
+            "name index: the lookup after the churn answers the tree");
+        check(dom->window_index->builds == churn_builds + 1, "name index: built again after the churn");
+        /* Nothing keeps a table while the listener is stopped, so stopping
+         * it releases the table: the document changes unheard, the listener
+         * restarts with no lookup between, and the next lookup builds the
+         * table from the tree as it is. */
+        uint32_t builds = dom->window_index->builds;
+        realm_script(ce_realms[0], "assert(window.zq7.id==='zq7');", "name index: zq7 answered before the listener stops");
+        d_mutation_stop(dom);
+        check(dom->window_index->slots == NULL, "name index: stopping the listener releases the table");
+        realm_script(ce_realms[0],
+            "{document.getElementById('zq7').remove();let u=document.createElement('p');u.id='unheard';document.body.append(u);}",
+            "name index: the document changes with the listener stopped");
+        d_mutation_start(dom);
+        JS_RunGC(dom->engine);
+        realm_script(ce_realms[0],
+            "assert(window.zq7===undefined,'removed unheard');assert(window.unheard.localName==='p','added unheard');"
+            "assert(window.zq8.id==='zq8');",
+            "name index: the restarted listener's first lookup answers the tree");
         check(dom->window_index->slots != NULL && dom->window_index->builds == builds + 1,
               "name index: built again once a listener keeps it");
+        d_mutation_stop(dom);
+        realm_script(ce_realms[0],
+            "{let u=document.createElement('p');u.id='unheard2';document.body.append(u);"
+            "assert(window.unheard2===u,'found by a walk');u.remove();assert(window.unheard2===undefined,'gone');}",
+            "name index: with the listener stopped, lookups walk");
+        check(dom->window_index->slots == NULL, "name index: no table is built without a listener");
+        d_mutation_start(dom);
+        realm_script(ce_realms[0], "assert(window.zq8.id==='zq8'&&window.unheard2===undefined);",
+            "name index: the table built again for the drain below");
         memory_balanced(dom, "name index before drain");
         uint32_t atoms_built = window_index_atoms(dom);
         d_window_index_drain(dom);

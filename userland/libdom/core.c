@@ -1437,7 +1437,6 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);
-    d_window_index_drain(dom);
     departure_detach(dom);
     dom->options.url = dom->options.referrer = NULL;
     for (size_t b = 0; b < D_BUCKETS; ++b)
@@ -1658,7 +1657,6 @@ static void binding_drain(os64_dom_t *dom)
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);
-    d_window_index_drain(dom);
     /* What the page changed in its storage and has not committed goes to
      * the store before the binding is gone: the last of its commits. */
     d_storage_drain(dom);

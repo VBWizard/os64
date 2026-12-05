@@ -148,3 +148,15 @@ function churnRound() {
   while (w.firstChild) w.removeChild(w.firstChild);
 }
 var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === undefined) missHeard++; };
+// touched: an element's id changed and the new name read at once, on the
+// same document and index: what reading a name a change has just touched
+// costs, which is one walk of the document for that name where the switch
+// keeps an index.
+var TOUCHES = 200;
+function touchedRound() {
+  var el = document.getElementById('named1500'), seen = 0, i, name;
+  for (i = 0; i < TOUCHES; i++) { name = 'touched' + (i & 1); el.id = name; if (window[name] === el) seen++; }
+  el.id = 'named1500';
+  return seen;
+}
+var prepare_touched = prepare_churn;
