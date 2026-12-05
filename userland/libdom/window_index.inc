@@ -26,7 +26,7 @@
  * read (window_upkeep_attr), the table is dropped, any exception upkeep
  * left pending is cleared, and the next lookup builds it again, or walks
  * the document when that fails too. A slot whose count falls to zero keeps
- * its atom until the table next grows, so churning the same names
+ * its atom until the table is next resized, so churning the same names
  * allocates nothing. */
 #ifdef OS64_DOM_NAME_INDEX_CHECK
 #include "os64/io.h"
