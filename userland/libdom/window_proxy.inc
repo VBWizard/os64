@@ -23,9 +23,11 @@ static const char *const window_cross_names[] = {
     "toStringTag", "hasInstance", "isConcatSpreadable"
 };
 
+/* Read from the slot, without the class lock: a proxy exists only after the
+ * slot was filled, and an empty slot (0, no class) matches no object. */
 os64_dom_t *d_window_proxy_target(JSValueConst value)
 {
-    DWindowProxy *proxy = JS_GetOpaque(value, os64_js_class_id(&window_proxy_slot));
+    DWindowProxy *proxy = JS_GetOpaque(value, window_proxy_slot);
     return proxy ? proxy->context->window : NULL;
 }
 
@@ -293,8 +295,61 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
     window_denied(ctx); return -1;
 }
 
+/* The window behind the proxy when a get, set or has may go straight to its
+ * raw global; NULL sends the operation down the full path unchanged.
+ *
+ * The own-realm rule (d_own_realm), with the current realm as the asking
+ * realm, the role window_proxy_access resolves: same realm is same origin
+ * by identity, so the full path would take the same-origin branch and land
+ * on this global. The rule skips only the search for the source binding
+ * and the comparison of origins. The engine's `ctx` must be that realm
+ * too, for the census hook and the calls the forward makes. What the full
+ * path demands besides is asked as well: the target's delivery flags; the
+ * proxy owner's closed flag, which it demands through
+ * d_context(proxy->owner); and libjs's admission checks for the two queries
+ * it makes, the primary realm's lending (os64_js_query_lendable) and the
+ * settings scope (os64_js_query_settings_open), so a refusal is left to its
+ * own error. An index key is a child window's, never forwarded:
+ * JS_AtomGetArrayIndex reads that off the atom without making its string.
+ * Allocation-free and lock-free: the proxy class's id is read from its slot,
+ * which was filled before the first proxy, this one included, was made. */
+static os64_dom_t *window_proxy_own(JSContext *ctx, JSValueConst object, JSAtom key)
+{
+    DWindowProxy *proxy = JS_GetOpaque(object, window_proxy_slot);
+    if (!proxy) return NULL;
+    os64_dom_t *target = proxy->context->window;
+    uint32_t index;
+    if (ctx != target->own_context || !d_own_realm(target, JS_GetCurrentContext(target->engine)) ||
+        !d_delivery_active(target) || proxy->owner->closed || JS_AtomGetArrayIndex(ctx, key, &index) ||
+        !os64_js_query_settings_open(&target->query) || !os64_js_query_lendable(&target->query))
+        return NULL;
+    return target;
+}
+
+/* The receiver a forward hands the raw global. A receiver that is the proxy
+ * itself becomes the raw global only once the global's window identity is
+ * this proxy: the engine then shows every accessor and exotic the proxy as
+ * `this` (patch 0043), so script never sees the raw global, and an own
+ * property is set in place instead of redefined through the proxy. Any
+ * other receiver, `Reflect.get(window, k, other)`'s `other`, is kept. */
+static JSValueConst window_forward_receiver(os64_dom_t *target, JSValueConst object, JSValueConst receiver)
+{
+    bool proxy = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(object);
+    bool identity = target->window_identity &&
+        JS_VALUE_GET_PTR(target->window_identity->value) == JS_VALUE_GET_PTR(object);
+    return proxy && identity ? target->window->value : receiver;
+}
+
+/* A forwarded get starts its lookup at the raw global in the global's own
+ * context, so its misses are heard by the engine's global miss hook as a
+ * bare name's are. The census in the tail below serves the full path; the
+ * two ways the forward's report differs from it are DEBTS.md's (the
+ * forwarded window miss row). */
 static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key, JSValueConst receiver)
 {
+    os64_dom_t *own = window_proxy_own(ctx, object, key);
+    if (own) return JS_GetPropertyInternal(ctx, own->window->value, key,
+        window_forward_receiver(own, object, receiver), false);
     JSPropertyDescriptor desc;
     int found = window_get_own(ctx, &desc, object, key);
     if (found < 0) return JS_EXCEPTION;
@@ -335,6 +390,8 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
 
 static int window_proxy_has(JSContext *ctx, JSValueConst object, JSAtom key)
 {
+    os64_dom_t *own = window_proxy_own(ctx, object, key);
+    if (own) return JS_HasProperty(ctx, own->window->value, key);
     int found = window_get_own(ctx, NULL, object, key);
     if (found) return found;
     DWindowProxy *proxy = JS_GetOpaque(object, os64_js_class_id(&window_proxy_slot));
@@ -348,6 +405,9 @@ static int window_proxy_has(JSContext *ctx, JSValueConst object, JSAtom key)
 static int window_proxy_set(JSContext *ctx, JSValueConst object, JSAtom key,
     JSValueConst value, JSValueConst receiver, int flags)
 {
+    os64_dom_t *own = window_proxy_own(ctx, object, key);
+    if (own) return JS_SetPropertyInternal(ctx, own->window->value, key, JS_DupValue(ctx, value),
+        window_forward_receiver(own, object, receiver), flags);
     os64_dom_t *source;
     DWindowProxy *proxy = window_proxy_access(ctx, object, &source);
     if (!proxy) return -1;

@@ -119,9 +119,108 @@ static void dom_frames_identity_failure_case(void)
     check(live == 0 && dom_live == 0 && !dom_allocations, "frames identity failure: teardown returns every allocation");
 }
 
+/* What a page's own script was answered after its runtime stopped admitting
+ * it, as `note` heard it, and the runtime `cancelNow` cancels. */
+static char frames_admission_noted[512];
+static os64_js_runtime_t *frames_admission_runtime;
+
+static JSValue frames_admission_note(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    const char *text = argc > 0 ? JS_ToCString(ctx, argv[0]) : NULL;
+    if (text) {
+        size_t at = strlen(frames_admission_noted);
+        snprintf(frames_admission_noted + at, sizeof(frames_admission_noted) - at, "%s%s", at ? "," : "", text);
+        JS_FreeCString(ctx, text);
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue frames_admission_cancel(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    os64_js_cancel(frames_admission_runtime);
+    return JS_UNDEFINED;
+}
+
+/* THE RUNTIME'S ADMISSION, on the own-realm paths (d_own_realm): after a
+ * memory-limit failure the page's script caught, each operation those paths
+ * serve (a Window member, `window.x` get, set and `in`, a plain DOM native)
+ * is answered as the full path answers, because a fast path that finds the
+ * runtime refusing takes the full path; and after its runtime is cancelled
+ * from inside the script, the first of them is refused and ends the script.
+ * The answers are the ones the build before the own-realm paths gives. */
+static void dom_frames_admission_case(void)
+{
+    static const char probes[] =
+        "const probe=(what,f)=>{let r;try{r=f();r='ok:'+typeof r}catch(e){r=(e&&e.name)||'thrown'}note(what+'='+r)};"
+        "probe('document',()=>document);probe('name',()=>window.name);"
+        "probe('get',()=>window.wx);probe('set',()=>{window.wx=2});probe('in',()=>'wx' in window);"
+        "probe('native',()=>doc.createElement('p'));";
+    /* After a cancel the first operation is refused by its full path, and
+     * an error raised on a cancelled runtime cannot be caught
+     * (d_exception_catchable), so it ends the script and nothing is heard.
+     * A fast path that answered instead would be heard. */
+    static const struct { const char *name, *trigger, *expected; } modes[] = {
+        {"memory", "try{new Uint8Array(128*1024*1024)}catch(e){}",
+         "document=SecurityError,name=SecurityError,get=SecurityError,set=SecurityError,in=SecurityError,native=ok:object"},
+        {"cancel", "cancelNow();", ""},
+    };
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        os64_js_config_t config = fixture_config();
+        config.limits.memory_bytes = 64u << 20;
+        os64_js_runtime_t *runtime = NULL;
+        os64_js_outcome_t out;
+        check(os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &out) == OS64_JS_OK, "frames admission: runtime");
+        os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+        os64_dom_cluster_t *cluster = os64_dom_cluster_create_with_browser_jobs(runtime, &limits, &out);
+        os64_js_realm_t *realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out);
+        way_origin_t origin;
+        way_origin_of("https://a.test/", 0, &origin);
+        os64_html_document_t *document = frames_refusal_parse(frames_refusal_html);
+        os64_page_state_t *state = os64_page_state_create(document, 0);
+        os64_dom_options_t options = p2b_options("https://a.test/");
+        options.modern = true;
+        os64_dom_admission_t root = os64_dom_create_in_realm_with_origin(cluster, realm, document, state, &options,
+            &origin, &out);
+        os64_dom_context_t *context = root.binding ?
+            os64_dom_context_create(cluster, NULL, root.binding, NULL, "", &out).context : NULL;
+        check(context != NULL, "frames admission: a page in its context");
+        if (context) {
+            JSContext *ctx = os64_js_realm_context(realm, OS64_JS_ABI_ID, &out);
+            JSValue global = JS_GetGlobalObject(ctx);
+            check(JS_SetPropertyStr(ctx, global, "note", JS_NewCFunction(ctx, frames_admission_note, "note", 1)) == 1 &&
+                JS_SetPropertyStr(ctx, global, "cancelNow",
+                    JS_NewCFunction(ctx, frames_admission_cancel, "cancelNow", 0)) == 1,
+                "frames admission: the host's note and cancel");
+            JS_FreeValue(ctx, global);
+            static const char healthy[] =
+                "window.wx=1;globalThis.doc=document;if(doc.title!==''||window.wx!==1)throw new Error('healthy');";
+            check(os64_js_realm_run(realm, healthy, sizeof(healthy) - 1, "admission healthy", &out) == OS64_JS_OK,
+                "frames admission: the page answers while healthy");
+            frames_admission_noted[0] = 0;
+            frames_admission_runtime = runtime;
+            char source[1024];
+            snprintf(source, sizeof(source), "%s%s", modes[i].trigger, probes);
+            os64_js_status_t ran = os64_js_realm_run(realm, source, strlen(source), "admission refused", &out);
+            frames_admission_runtime = NULL;
+            fprintf(stderr, "frames admission %s: status %d, heard %s\n", modes[i].name, ran, frames_admission_noted);
+            check(ran != OS64_JS_OK && !strcmp(frames_admission_noted, modes[i].expected),
+                i ? "frames admission: after a cancel, the first own-realm operation is refused and ends the script"
+                  : "frames admission: after a caught memory-limit failure, each own-realm operation is answered as "
+                    "the full path answers");
+        }
+        os64_dom_cluster_drain(cluster);
+        os64_js_destroy(runtime);
+        os64_dom_cluster_free(cluster);
+        check(live == 0 && dom_live == 0 && !dom_allocations, "frames admission: teardown returns every allocation");
+    }
+}
+
 static void dom_frames_refusal_cases(void)
 {
     dom_frames_identity_failure_case();
+    dom_frames_admission_case();
     os64_js_config_t config = fixture_config();
     config.limits.memory_bytes = 64u << 20;
     os64_js_runtime_t *runtime = NULL;

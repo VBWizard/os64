@@ -1256,16 +1256,18 @@ whose incarnation is not its runtime's.
 |---|---|---|---|
 | `os64_js_query_realm_context(q, realm)` | `os64_js_realm_context` | the realm belongs to the pass's runtime; runtime destroying, failed or cancelled; realm failed; the legacy escape | the ABI comparison, the outcome's zeroing and in-use walk |
 | `os64_js_query_realm_from_context(q, ctx)` | `os64_js_realm_from_context` | the primary realm's checks above, then the membership scan | the same |
+| `os64_js_query_lendable(q)` | the checks `os64_js_query_realm_from_context` makes before its scan | the primary realm's checks above: runtime destroying, failed or cancelled; primary realm failed | the same, the legacy escape (no context is lent), and the scan |
 | `os64_js_query_settings_realm(q, role)` | `os64_js_settings_realm` | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; the role; an active checked scope and turn; the realm a member, not retired, not staged; the legacy escape | the same |
+| `os64_js_query_settings_open(q)` | the checks `os64_js_query_settings_realm` makes before it resolves a role | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; an active checked scope and turn | the same, the role, the realm's admission and the legacy escape (no realm is answered) |
 | `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
 | `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
 | `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | the pass open; callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; the observations before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, and the failure's limit and host error |
 | `os64_js_query_job_callback(q, entry, record, body, opaque, value, why)` | the same | the row above, except that a job payload's first callback takes the observation that admitted its job as its entry observation and the one that follows the job as its exit observation, checking only the verdicts no clock decides | the row above, and the two clock reads |
 
 Each fast form shares its checks with the checked form's code, so the two
-cannot drift apart. Each answers NULL, or a status, where its checked form
-refuses; a callback form names the refusal through `why`, and a caller of
-any other that needs to know why asks the checked form. No form allocates
+cannot drift apart. Each answers NULL, false, or a status, where its checked
+form refuses; a callback form names the refusal through `why`, and a caller
+of any other that needs to know why asks the checked form. No form allocates
 anything of its own, and no owner-thread check is made by either form.
 
 A callback form inside an active call borrows that call, as its checked form

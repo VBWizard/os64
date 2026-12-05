@@ -250,6 +250,16 @@ the limit itself; libjs's allocator counts each refusal. The public
 collector struct grew, so the ABI identifier is os64-js/6. Covered by the
 runtime host suite's limit case and `tools/test_collector_limit_mutants.py`.
 
+Patch 0049 makes upstream's own array-index test public as
+`JS_AtomGetArrayIndex`: an integer atom is an index, and a string atom is
+one when its characters are a canonical number below 2^32 - 1; the atom's
+own string is read in place, so the answer makes no string and allocates
+nothing. libdom's window proxy asks it to tell an index key, which names a
+child window, from a name it can forward to the window's own global. It
+adds a function and changes no structure, so the ABI identifier stays.
+Covered by the DOM host suite's window proxy cases, which read and write
+index keys and names on both sides of 2^31 through the forward.
+
 Patch 0050 lets an owned job carry a host payload inside its queue entry
 (`JS_EnqueueJobPayload`, `JSJobPayloadClass`): the entry is allocated with
 room after it for the class and the payload's bytes, its body is the
