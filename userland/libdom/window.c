@@ -1949,6 +1949,7 @@ void d_exposure_counts(const os64_dom_t *dom, DExposureCounts *out)
     }
     *out = counts;
 }
+#include "window_index.inc"
 #include "window_names.inc"
 
 void d_window_free(os64_dom_t *dom)

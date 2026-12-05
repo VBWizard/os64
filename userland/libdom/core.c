@@ -20,7 +20,7 @@ static const char *const kMemKindNames[OS64_DOM_MEM_KINDS] = {
     [OS64_DOM_MEM_MUTATION] = "mutation", [OS64_DOM_MEM_INTERSECTION] = "intersection",
     [OS64_DOM_MEM_RESIZE] = "resize", [OS64_DOM_MEM_CUSTOM] = "custom", [OS64_DOM_MEM_RANGE] = "range",
     [OS64_DOM_MEM_TIMER] = "timer", [OS64_DOM_MEM_URL] = "url", [OS64_DOM_MEM_TEXT] = "text",
-    [OS64_DOM_MEM_AUDIO_SAMPLES] = "audio samples",
+    [OS64_DOM_MEM_AUDIO_SAMPLES] = "audio samples", [OS64_DOM_MEM_NAMES] = "names",
 };
 
 // `caller` is who a region the heap takes for the block is booked to
@@ -1198,6 +1198,8 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     os64_js_outcome_t out;
     if (os64_js_realm_set_import_base(dom->realm, OS64_JS_ABI_ID, import_base, dom, &out) != OS64_JS_OK)
         goto fail;
+    /* From here a named lookup is the page's, and may build the name index. */
+    dom->window_index_open = true;
     return 0;
 fail:
     return -1;
@@ -1425,6 +1427,7 @@ static void child_abort(os64_dom_t *dom, struct DObservers *observers, struct DC
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);
+    d_window_index_drain(dom);
     departure_detach(dom);
     dom->options.url = dom->options.referrer = NULL;
     for (size_t b = 0; b < D_BUCKETS; ++b)
@@ -1645,6 +1648,7 @@ static void binding_drain(os64_dom_t *dom)
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);
+    d_window_index_drain(dom);
     /* What the page changed in its storage and has not committed goes to
      * the store before the binding is gone: the last of its commits. */
     d_storage_drain(dom);
@@ -1713,6 +1717,7 @@ static void binding_free(os64_dom_t *dom)
     d_fullscreen_free(dom);
     d_walkers_free(dom);
     d_ranges_free(dom);
+    d_window_index_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
     d_free(dom, dom->binding_origin);

@@ -528,9 +528,20 @@ static void global_miss(void *opaque, const char *name)
     }
 }
 
-void d_global_miss_heard(os64_dom_t *dom, const char *name)
+int d_global_miss_heard(os64_dom_t *dom, JSContext *ctx, JSAtom name)
 {
-    global_miss(dom, name);
+    if (dom->global_miss == NULL) return 0;
+    JSValue value = JS_AtomToValue(ctx, name);
+    if (JS_IsException(value)) return -1;
+    int result = 0;
+    if (JS_IsString(value)) {
+        const char *text = JS_ToCString(ctx, value);
+        if (text != NULL) global_miss(dom, text);
+        else result = -1;
+        JS_FreeCString(ctx, text);
+    }
+    JS_FreeValue(ctx, value);
+    return result;
 }
 
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
