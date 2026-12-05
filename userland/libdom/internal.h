@@ -1783,7 +1783,8 @@ typedef struct {
 bool d_synchronous_capture(os64_dom_t *, JSContext *, JSValueConst, DSynchronousCallback *);
 void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
-JSValue d_synchronous_invoke(JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
+/* The binding is any of the runtime's: its pass is what the call needs. */
+JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
 JSValue d_synchronous_call(os64_dom_t *, JSContext *, const DSynchronousCallback *, JSValueConst,
                            int, JSValueConst *);
 /* Owning holders keep one callback value; captured.value aliases it in
@@ -1806,6 +1807,9 @@ void d_scheduled_call(os64_dom_t *, const DScheduledCallback *, JSValueConst,
 JSValue d_scheduled_invoke(os64_dom_t *, JSContext *, const DScheduledCallback *,
                            JSValueConst, int, JSValueConst *);
 JSValue d_scheduled_construct(os64_dom_t *, JSContext *, const DScheduledCallback *);
+/* A job payload's callback, invoked as the job's first act (no arguments,
+ * `this` undefined): os64_js_query_job_callback's entry. */
+JSValue d_scheduled_job_invoke(os64_dom_t *, JSContext *, const DScheduledCallback *);
 
 /* Record reporting provenance without moving a revoked-proxy error from
  * invocation to registration. A catchable lookup failure uses the registering

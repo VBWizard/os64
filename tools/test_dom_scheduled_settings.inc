@@ -97,7 +97,7 @@ static void dom_scheduled_settings_cases(void)
     size_t job_cuts[2] = {0};
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++)
     for (unsigned family = 0; family < 4; family++)
-    for (size_t mode = 0; mode < 13 + job_cuts[policy]; mode++) {
+    for (size_t mode = 0; mode < 14 + job_cuts[policy]; mode++) {
         if ((mode >= 12 && family != 3) || (mode == 9 && family == 3) || (mode == 10 && family != 1 && family != 2) ||
             (mode == 11 && family != 0 && family != 2)) continue;
         scheduled_clock_retire = false;
@@ -157,13 +157,23 @@ static void dom_scheduled_settings_cases(void)
                 JSValue enqueue = JS_GetPropertyStr(c,a,"enqueue");
                 check(os64_js_realm_task_begin(scheduled_realms[0],OS64_JS_ABI_ID,"enqueue-cut",&out) == OS64_JS_OK,
                       "scheduled settings: allocation task opened");
-                scheduled_cut = mode - 12;
+                /* 12 measures the enqueue's allocations, 13 tears the
+                 * runtime down with the queued job, 14 on refuse each. */
+                bool teardown = mode == 13;
+                scheduled_cut = mode > 13 ? mode - 13 : 0;
                 os64_js_realm_call(scheduled_realms[0],OS64_JS_ABI_ID,enqueue,JS_UNDEFINED,0,NULL,NULL,&out);
                 size_t measured = attempts - scheduled_started;
                 fail_at = 0;
                 if (scheduled_cut) {
-                    check(measured >= scheduled_cut && out.status != OS64_JS_OK,
+                    /* libjs makes any allocator refusal the runtime's
+                     * failure, so the page sees the same whichever of the
+                     * enqueue's allocations is refused. */
+                    check(measured >= scheduled_cut && out.status == OS64_JS_HOST_FAILURE && !out.jobs_pending,
                           "scheduled settings: enqueue engine allocation refusal reached");
+                } else if (teardown) {
+                    check(out.status == OS64_JS_OK && out.jobs_pending,
+                          "scheduled settings: a payload job is queued for teardown");
+                    os64_js_cancel(runtime);
                 } else {
                     check(out.status == OS64_JS_OK && out.jobs_pending && measured < 64,
                           "scheduled settings: enqueue allocation measurement");
@@ -171,8 +181,11 @@ static void dom_scheduled_settings_cases(void)
                     fprintf(stderr,"scheduled microtask enqueue allocations: policy=%d cuts=%zu\n",policy,measured);
                 }
                 JS_FreeValue(c,enqueue); JS_FreeValue(c,a);
-                os64_js_task_end(runtime,OS64_JS_ABI_ID,&out);
-                check(scheduled_calls == (scheduled_cut ? 0u : 1u),
+                os64_js_status_t ended = os64_js_task_end(runtime,OS64_JS_ABI_ID,&out);
+                if (teardown)
+                    check(ended == OS64_JS_CANCELLED && out.jobs_pending,
+                          "scheduled settings: a cancelled task leaves its payload job queued");
+                check(scheduled_calls == (scheduled_cut || teardown ? 0u : 1u),
                       "scheduled settings: refused enqueue cannot execute callback");
             } else if (mode == 5) {
                 /* No prepared host scope: refusal must precede timeout getters. */

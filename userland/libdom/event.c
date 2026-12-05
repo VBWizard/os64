@@ -963,17 +963,17 @@ static JSValue run_record(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
             : call_error_handler(ctx, callback, event_target_value(entry), state);
     } else if (captured && captured->runtime) {
         ListenerCall call = {dom, counter, entry, event, captured, callback_entry};
-        os64_js_outcome_t out;
+        const char *why = NULL;
         result = JS_UNDEFINED;
-        os64_js_status_t status = os64_js_callback_with_settings(callback_entry, OS64_JS_ABI_ID,
-            captured, listener->handler == D_LISTENER ? prepared_listener : prepared_handler, &call, &result, &out);
+        os64_js_status_t status = os64_js_query_callback_with_settings(&dom->query, callback_entry,
+            captured, listener->handler == D_LISTENER ? prepared_listener : prepared_handler, &call, &result, &why);
         if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
             /* Budget failure can accompany the body's pending exception.
              * Preserve it; terminal failure must not enter a script catch. */
             if (!JS_IsException(result)) {
                 JS_FreeValue(ctx, result);
                 result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED ? JS_UNDEFINED
-                    : JS_ThrowInternalError(ctx, "Listener settings refused: %s", out.message);
+                    : JS_ThrowInternalError(ctx, "Listener settings refused: %s", why ? why : "");
             }
             if (sticky(status)) JS_SetUncatchableException(ctx, true);
         }

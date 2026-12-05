@@ -58,7 +58,7 @@
  * BarProps, external) take an assignment as window's own data property;
  * top, [LegacyUnforgeable], has no setter and cannot be redefined. */
 
-static JSClassID bar_slot, external_slot, scheduled_job_slot;
+static JSClassID bar_slot, external_slot;
 static int bar_mark, external_mark;
 
 /* What window answers from its browsing context (context_answer). */
@@ -101,40 +101,36 @@ static JSValue microtask(JSContext *ctx, int argc, JSValueConst *argv)
     return result;
 }
 
-/* A queued job owns the holder; its callback is a traced edge, not a second
- * C root. Discarding or draining the engine job releases the capture too. */
+/* A queued microtask's payload, inside the engine's job entry
+ * (JS_EnqueueJobPayload): the job owns the capture, a root of the collector
+ * as a job's arguments are, and the engine finalizes it once, whether the
+ * job runs or is discarded. */
 typedef struct {
     os64_dom_t *activity, *report;
     DScheduledCallback callback;
     uint32_t script;
 } ScheduledJob;
 
-static void scheduled_job_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+static JSValue scheduled_run(JSContext *ctx, void *payload)
 {
-    ScheduledJob *job = JS_GetOpaque(value, os64_js_class_id(&scheduled_job_slot));
-    if (job) JS_MarkValue(rt, job->callback.value, mark);
-}
-
-static void scheduled_job_free(JSRuntime *rt, JSValue value)
-{
-    ScheduledJob *job = JS_GetOpaque(value, os64_js_class_id(&scheduled_job_slot));
-    if (job) {
-        d_scheduled_clear(job->activity, &job->callback);
-        js_free_rt(rt, job);
-    }
-}
-
-static JSValue scheduled_microtask(JSContext *ctx, int argc, JSValueConst *argv)
-{
-    (void)argc;
-    ScheduledJob *job = JS_GetOpaque(argv[0], os64_js_class_id(&scheduled_job_slot));
-    if (!job) return JS_ThrowInternalError(ctx, "Scheduled microtask holder is unavailable");
-    JSValue result = d_scheduled_invoke(job->activity, ctx, &job->callback, JS_UNDEFINED, 0, NULL);
+    ScheduledJob *job = payload;
+    JSValue result = d_scheduled_job_invoke(job->activity, ctx, &job->callback);
     /* The report binding is retained with the cluster. Avoid a checked
      * context lookup here: terminal failure must keep its pending exception. */
     if (JS_IsException(result)) job->report->thrown_script = job->script;
     return result;
 }
+
+/* Needs no binding: the record names its runtime. */
+static void scheduled_finalize(JSRuntime *rt, void *payload)
+{
+    ScheduledJob *job = payload;
+    if (job->callback.captured.runtime) os64_js_callback_release(rt, &job->callback.captured);
+    else JS_FreeValueRT(rt, job->callback.value);
+    job->callback = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
+}
+
+static const JSJobPayloadClass scheduled_job_class = {scheduled_run, scheduled_finalize};
 
 static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst function)
 {
@@ -153,16 +149,11 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
     JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
     JSContext *report_context = os64_js_query_realm_context(&report->query, report->realm);
     if (!activity || !report_context) goto fail;
-    JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&scheduled_job_slot));
-    if (JS_IsException(object)) goto fail;
-    ScheduledJob *job = js_malloc(ctx, sizeof(*job));
-    if (!job) { JS_FreeValue(ctx, object); goto fail; }
-    *job = (ScheduledJob){dom, report, callback, script};
-    callback = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
-    JS_SetOpaque(object, job);
-    int queued = JS_EnqueueJobOwned(report_context, owner, activity, scheduled_microtask, 1, &object);
-    JS_FreeValue(ctx, object);
-    return queued < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    ScheduledJob job = {dom, report, callback, script};
+    /* Enqueueing takes the capture; a refusal leaves it here. */
+    if (JS_EnqueueJobPayload(report_context, owner, activity, &scheduled_job_class, &job, sizeof(job)) < 0)
+        goto fail;
+    return JS_UNDEFINED;
 fail:
     d_scheduled_clear(dom, &callback);
     return JS_EXCEPTION;
@@ -359,13 +350,6 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 
 int d_browsing_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    if (d_settings(dom, scheduled)) {
-        JSClassID id = os64_js_class_id(&scheduled_job_slot);
-        const JSClassDef definition = {.class_name = "ScheduledMicrotask",
-            .finalizer = scheduled_job_free, .gc_mark = scheduled_job_mark};
-        if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0)
-            return -1;
-    }
     static const struct { const char *name; int magic; bool writable; } kAttributes[] = {
         {"opener", B_OPENER, true}, {"closed", B_CLOSED, false},
         {"clientInformation", B_CLIENT_INFORMATION, true}, {"isSecureContext", B_CONTEXT + C_SECURE, false},
