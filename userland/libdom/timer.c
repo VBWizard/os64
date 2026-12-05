@@ -191,10 +191,9 @@ static JSValue timer_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_js_callback_t captured = OS64_JS_CALLBACK_INIT;
     os64_js_realm_t *entry = NULL;
     if (function && d_settings(dom, timer)) {
-        os64_js_outcome_t out;
         JSContext *associated = JS_GetCallbackRealm(ctx, handler);
-        entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-        if (!entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID, handler, &captured, &out) != OS64_JS_OK)
+        entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+        if (!entry || os64_js_query_callback_capture(&dom->query, handler, &captured) != OS64_JS_OK)
             return d_error(ctx, "InvalidStateError", "Timer callback settings are unavailable");
     }
     // The old web's setTimeout("tick()", 1000): a string is a script.

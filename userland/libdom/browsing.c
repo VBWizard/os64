@@ -150,9 +150,8 @@ static JSValue queue_callback(os64_dom_t *dom, JSContext *ctx, JSValueConst func
         JS_FreeValue(ctx, JS_GetException(ctx));
         owner = ctx;
     }
-    os64_js_outcome_t out;
-    JSContext *activity = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &out);
-    JSContext *report_context = os64_js_realm_context(report->realm, OS64_JS_ABI_ID, &out);
+    JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
+    JSContext *report_context = os64_js_query_realm_context(&report->query, report->realm);
     if (!activity || !report_context) goto fail;
     JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&scheduled_job_slot));
     if (JS_IsException(object)) goto fail;
@@ -302,9 +301,8 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
             JS_FreeValue(ctx, JS_GetException(ctx));
             owner = ctx;
         }
-        os64_js_outcome_t access;
-        JSContext *activity = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
-        JSContext *report_context = os64_js_realm_context(report_owner->realm, OS64_JS_ABI_ID, &access);
+        JSContext *activity = os64_js_query_realm_context(&dom->query, dom->realm);
+        JSContext *report_context = os64_js_query_realm_context(&report_owner->query, report_owner->realm);
         if (!activity || !report_context) return JS_EXCEPTION;
         JSValueConst job[2] = {argv[0], JS_NewUint32(ctx, script)};
         /* The job writes thrown_script through its execution binding. Keep

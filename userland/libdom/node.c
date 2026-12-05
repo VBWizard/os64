@@ -97,8 +97,7 @@ JSValue d_holder_take(os64_dom_t *dom, const os64_html_node_t *node)
         uint8_t slot = os64_html_node_creation_realm(node);
         if (slot >= dom->cluster->count || dom->cluster->members[slot]->closed) return JS_UNDEFINED;
     }
-    os64_js_outcome_t access;
-    JSContext *ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &access);
+    JSContext *ctx = os64_js_query_realm_context(&dom->query, dom->realm);
     if (ctx == NULL) return JS_UNDEFINED;
     JSValue wrapper = d_wrap(dom, ctx, node);
     if (!JS_IsException(wrapper)) return wrapper;
@@ -297,8 +296,7 @@ JSValue d_wrap_constructed(os64_dom_t *dom, JSContext *ctx, const os64_html_node
         if (slot >= dom->cluster->count)
             return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
         dom = dom->cluster->members[slot];
-        os64_js_outcome_t out;
-        ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &out);
+        ctx = os64_js_query_realm_context(&dom->query, dom->realm);
         if (!ctx) return JS_EXCEPTION;
     }
     entry = wrapper_prepare(dom, ctx, node, prototype);
