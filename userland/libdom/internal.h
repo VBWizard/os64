@@ -411,8 +411,11 @@ struct DTimer {
 };
 /* The binding's bits on a node (os64_html_node_t.binding). STARTED: a
  * script's ALREADY STARTED, which belongs to the node's identity, so it
- * lives on the node and goes with it. */
-enum { D_BINDING_STARTED = 1 };
+ * lives on the node and goes with it. FRAME_REFUSED: an iframe the host's
+ * hook was asked for and made no context for (d_frame_ask), so no reader
+ * asks again; its holder counts these (frame_refusals), and a removal that
+ * takes the iframe out of the document clears the bit (d_frame_watch). */
+enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2 };
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node, *submitter;
@@ -458,6 +461,11 @@ struct os64_dom_context {
      * the holder's departure finish and cluster teardown do. */
     const os64_html_node_t *frame_element;
     os64_dom_t *frame_holder;
+    /* The frame element left the holder's document while the cluster had a
+     * hook (d_frame_watch): the link reads dead from then on, put back or
+     * not, and the element holds no live context, so its next touch makes
+     * a new one. The hold and both fields stay until the discard. */
+    bool frame_removed;
     DNavigationRequest *navigation;
     size_t name_length;
     /* Reserved at admission: conversion may allocate, native rename does not.
@@ -1008,6 +1016,21 @@ struct os64_dom {
      * install_binding as it finishes). */
     struct DWindowIndex *window_index;
     bool window_index_open;
+    /* THE FRAME LIST (browsing_context.inc, d_frame_list): the document
+     * tree's iframes in tree order, as the document stood at `version`,
+     * which the window's readers count while the cluster has a hook. Made
+     * at the first read after a change; the elements are borrowed, read
+     * only while the version holds. */
+    struct {
+        const os64_html_node_t **at;
+        size_t count, capacity;
+        uint64_t version;
+    } frames;
+    /* THE REMOVAL WATCH (d_frame_watch): registered on a holder when its
+     * first child context is made or its first frame is refused, kept. */
+    DMutationConsumer frame_watch;
+    bool frame_watching;
+    size_t frame_refusals;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1081,9 +1104,26 @@ void d_context_release_frames(os64_dom_cluster_t *, const os64_dom_t *holder);
 /* THE READ GATE script's answers about a frame element pass (contentWindow,
  * contentDocument, frameElement): the context is undiscarded and still
  * linked, its holder can take work (false from the holder's departure mark
- * on, before the link is released at its finish), and the element is still
+ * on, before the link is released at its finish), the element has not left
+ * the document since the context was made (frame_removed), and it is still
  * connected (shadow-including) in the holder's document. Allocation-free. */
 bool d_frame_link_live(const DBrowsingContext *);
+/* THE WINDOW'S FRAMES WITH A HOOK (browsing_context.inc § The frames the
+ * window counts). While the cluster has a hook, a context's window counts
+ * the iframes of its active document's tree, not its child contexts:
+ * d_frames_counted says whether that holds for `context`, d_frame_list
+ * gives them (-1 with an exception pending when the list cannot be made),
+ * d_frame_count how many frames a window has either way (none for a context
+ * discarded or whose own iframe left its document), d_frame_child the live
+ * child holding one, and d_frame_ask offers one to the hook (-1 when the
+ * task failed meanwhile; a refusal is remembered on the element,
+ * D_BINDING_FRAME_REFUSED). */
+bool d_frames_counted(const DBrowsingContext *context);
+int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count);
+int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count);
+DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element);
+int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
+void d_frame_list_free(os64_dom_t *dom);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
@@ -1588,11 +1628,12 @@ bool d_named_match(const os64_html_node_t *node, const char *name);
  * table once the document has changed, against a walk. */
 typedef struct {
     JSAtom atom;                    /* JS_ATOM_NULL: a slot never used */
-    bool known;                     /* count and first are the tree's; false: walk for the name */
+    bool known;                     /* count, frames and first are the tree's; false: walk for the name */
     uint8_t count;                  /* connected elements supplying the name: 0, 1, or 2 for more */
+    uint8_t frames;                 /* the document tree's iframes whose name attribute it is: 0, 1, 2+ */
     const os64_html_node_t *first;  /* the first of them in tree order, NULL with none */
 #ifdef OS64_DOM_NAME_INDEX_CHECK
-    uint32_t tally;                 /* the whole-table check's own count and first */
+    uint32_t tally, tally_frames;   /* the whole-table check's own counts and first */
     const os64_html_node_t *tally_first;
 #endif
 } DWindowNameSlot;

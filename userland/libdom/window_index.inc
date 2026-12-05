@@ -11,8 +11,10 @@
  *
  * The table maps a name's atom to a slot that is KNOWN, holding how many
  * connected elements of the document tree supply the name (0, 1, or 2 for
- * more) and the first of them in tree order, or UNKNOWN. A name with no slot
- * is supplied by no element. One walk builds the table at the first named
+ * more) and the first of them in tree order, and how many of the tree's
+ * iframes offer it as their frame's name (THE FRAME KIND, counted the same
+ * way), or UNKNOWN. A name with no slot is supplied by no element and
+ * offered by no iframe. One walk builds the table at the first named
  * lookup made after the binding is installed (installation's own reads
  * walk), making a known slot for every name the tree supplies; a page that
  * never asks a named lookup never builds it.
@@ -26,7 +28,7 @@
  * names may have changed, and upkeep marks each of them unknown: an id or
  * name attribute's old value and the element's id and name now, and the id
  * and name of every element in the subtrees a child list change added or
- * removed. It tests no connectivity, pairs no values and depends on no order
+ * removed (an iframe's name among them, for the frame kind). It tests no connectivity, pairs no values and depends on no order
  * among the records. A lookup of an unknown name walks the tree for that one
  * name, as a lookup without the table does, and stores the answer, so the
  * truth about a name is always the tree's, read after the change. The first
@@ -42,8 +44,8 @@
  * walks the document when that fails too. A table that would grow mostly to
  * hold unknown names is dropped instead of grown, so names a page churns and
  * never asks for cost it a build, not memory without bound. A slot keeps
- * its atom until the table is next resized, when a known slot whose count
- * is zero gives it up, so churning the same names allocates nothing. The
+ * its atom until the table is next resized, when a known slot whose counts
+ * are both zero gives it up, so churning the same names allocates nothing. The
  * listener stopping
  * releases the table (d_mutation_stop), since nothing keeps it then. */
 #ifdef OS64_DOM_NAME_INDEX_CHECK
@@ -95,6 +97,30 @@ static size_t window_names_of(const os64_html_node_t *node, DWindowName out[2])
         window_name_text(name ? name->value : NULL), out);
 }
 
+/* THE FRAME KIND: the name attribute an iframe of the document tree offers
+ * as its frame's target name while no context holds it (window_frame_by_name
+ * reads it so; a context, once made, answers by the name it was made with).
+ * An iframe offers it beside its id, which it supplies as any element does;
+ * the slot counts the two apart (DWindowNameSlot.frames), since a frame's
+ * name comes before every element's (HTML § 7.2.2.3). */
+static bool window_is_iframe(const os64_html_node_t *node)
+{
+    return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IFRAME;
+}
+
+static DWindowName window_frame_name_of(const os64_html_node_t *node)
+{
+    if (!window_is_iframe(node)) return (DWindowName){NULL, 0};
+    const os64_html_attr_t *name = os64_html_attr(node, "name");
+    return window_name_text(name ? name->value : NULL);
+}
+
+static bool window_frame_match(const os64_html_node_t *node, const char *name, size_t length)
+{
+    DWindowName frame = window_frame_name_of(node);
+    return frame.length && frame.length == length && !os64_memcmp(frame.text, name, length);
+}
+
 bool d_window_named_match(const os64_html_node_t *node, const char *name)
 {
     DWindowName names[2];
@@ -133,7 +159,7 @@ static DWindowNameSlot *window_index_slot(const struct DWindowIndex *index, JSAt
  * in the tree. */
 static bool window_index_spare(const DWindowNameSlot *slot)
 {
-    return slot->known && slot->count == 0;
+    return slot->known && slot->count == 0 && slot->frames == 0;
 }
 
 /* A table sized for the slots worth keeping and `extra` more, at a load of
@@ -203,7 +229,7 @@ static DWindowNameSlot *window_index_take(os64_dom_t *dom, struct DWindowIndex *
         }
         slot = window_index_slot(index, atom);
     }
-    *slot = (DWindowNameSlot){.atom = atom, .known = known, .count = 0, .first = NULL};
+    *slot = (DWindowNameSlot){.atom = atom, .known = known, .count = 0, .frames = 0, .first = NULL};
     index->held++;
     index->unknown += !known;
     return slot;
@@ -220,6 +246,7 @@ static bool window_index_forget(os64_dom_t *dom, struct DWindowIndex *index, JSC
         index->unknown++;
     }
     slot->count = 0;
+    slot->frames = 0;
     slot->first = NULL;
     return true;
 }
@@ -254,14 +281,14 @@ static bool window_upkeep_forget(DWindowUpkeep *u, DWindowName name)
     return window_index_forget(u->dom, u->index, u->ctx, name);
 }
 
-/* The names `node` supplies now. */
+/* The names `node` supplies now, its frame's name among them. */
 static bool window_upkeep_node(DWindowUpkeep *u, const os64_html_node_t *node)
 {
     DWindowName names[2];
     size_t count = window_names_of(node, names);
     for (size_t i = 0; i < count; i++)
         if (!window_upkeep_forget(u, names[i])) return false;
-    return true;
+    return window_upkeep_forget(u, window_frame_name_of(node));
 }
 
 /* Every element of each run's subtree, as the subtree is now, whatever
@@ -275,16 +302,17 @@ static bool window_upkeep_runs(DWindowUpkeep *u, const os64_html_node_t *run, si
     return true;
 }
 
-/* An id, or a name on one of the four tags, set, changed or removed: the
- * value it had, and the element's names now. Its other attribute's value
- * when the record was made is not needed: any change to that has a record
- * of its own. */
+/* An id, or a name on one of the four tags or an iframe, set, changed or
+ * removed: the value it had, and the element's names now. Its other
+ * attribute's value when the record was made is not needed: any change to
+ * that has a record of its own. */
 static bool window_upkeep_attr(DWindowUpkeep *u, const os64_html_change_t *change)
 {
     const os64_html_node_t *node = change->target;
     if (node->kind != OS64_HTML_ELEMENT || change->attr_name == NULL) return true;
     if (!os64_streq(change->attr_name, "id") &&
-        !(os64_streq(change->attr_name, "name") && window_names_by_name(node))) return true;
+        !(os64_streq(change->attr_name, "name") && (window_names_by_name(node) || window_is_iframe(node))))
+        return true;
     if (change->attr_old != NULL) {
         /* Stored values end at their first NUL, as the walk reads them. */
         const char *nul = os64_memchr(change->attr_old, 0, change->attr_old_len);
@@ -342,6 +370,15 @@ static int window_index_ready(os64_dom_t *dom, JSContext *ctx)
             }
             if (slot->count == 0) slot->first = at;
             if (slot->count < 2) slot->count++;
+        }
+        DWindowName frame = window_frame_name_of(at);
+        if (frame.length) {
+            DWindowNameSlot *slot = window_index_take(dom, index, ctx, frame, true);
+            if (slot == NULL) {
+                window_index_fail(dom, index, ctx, pending);
+                return 0;
+            }
+            if (slot->frames < 2) slot->frames++;
         }
     }
     if (!index->listening) {
@@ -402,32 +439,36 @@ static void window_key_free(JSContext *ctx, DWindowKey *key)
     JS_FreeValue(ctx, key->value);
 }
 
+/* The elements supplying `name` (the first, and whether there are more) and
+ * how many iframes offer it as their frame's name (0, 1, or 2 for more). */
 static int window_named_elements(os64_dom_t *dom, JSContext *ctx, const char *name, size_t length,
-    const os64_html_node_t **first, bool *multiple)
+    const os64_html_node_t **first, bool *multiple, uint8_t *frames)
 {
     const os64_html_node_t *root = dom->document->document;
     size_t steps = 0;
-    *first = NULL; *multiple = false;
+    *first = NULL; *multiple = false; *frames = 0;
     /* Native DOM attribute storage is NUL-terminated. A key with an embedded
      * NUL may match a context name, but must not alias an attribute prefix. */
     if (os64_strlen(name) != length) return 0;
     for (const os64_html_node_t *at = root->first_child; at; at = d_walk_next(root, at)) {
         if (window_names_poll(dom, ctx, &steps) < 0) return -1;
-        if (!d_window_named_match(at, name)) continue;
-        if (*first) { *multiple = true; break; }
-        *first = at;
+        if (*frames < 2 && window_frame_match(at, name, length)) ++*frames;
+        if (*multiple || !d_window_named_match(at, name)) continue;
+        if (*first) *multiple = true;
+        else *first = at;
+        if (*multiple && *frames == 2) break;
     }
     return 0;
 }
 
 #ifdef OS64_DOM_NAME_INDEX_CHECK
 /* THE CROSS-CHECK, test builds only: every answer a lookup gives with the
- * table built is the walk's answer too, present or absent, one or more, and
- * the slot's first element, and the whole table is checked against the
+ * table built is the walk's answer too, present or absent, one or more, the
+ * slot's first element and its frames, and the whole table is checked against the
  * tree once the document has changed (window_index_check_table). A change
  * upkeep failed to mark stops the suite at the next lookup. The walks poll
  * no budget, so checking changes no outcome. */
-static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uint32_t count,
+static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uint32_t count, uint8_t frames,
     const os64_html_node_t *cached)
 {
     DWindowKey key = {.atom = atom, .value = JS_UNDEFINED};
@@ -438,16 +479,19 @@ static void window_index_check(os64_dom_t *dom, JSContext *ctx, JSAtom atom, uin
         return;
     }
     const os64_html_node_t *root = dom->document->document, *first = NULL;
-    uint32_t found = 0;
+    uint32_t found = 0, framed = 0;
     if (key.text != NULL && key.length && os64_strlen(key.text) == key.length)
-        for (const os64_html_node_t *at = root->first_child; at && found < 2; at = d_walk_next(root, at))
-            if (d_window_named_match(at, key.text)) { if (!found) first = at; found++; }
-    if ((count > 0) != (found > 0) || (count > 1) != (found > 1) || (cached != NULL && cached != first)) {
-        char line[200];
+        for (const os64_html_node_t *at = root->first_child; at && (found < 2 || framed < 2); at = d_walk_next(root, at)) {
+            if (found < 2 && d_window_named_match(at, key.text)) { if (!found) first = at; found++; }
+            if (framed < 2 && window_frame_match(at, key.text, key.length)) framed++;
+        }
+    if ((count > 0) != (found > 0) || (count > 1) != (found > 1) || (cached != NULL && cached != first) ||
+        frames != framed) {
+        char line[220];
         int length = os64_snprintf(line, sizeof(line),
-            "libdom: the Window's name index answered %u%s for '%.80s' where the tree holds %u\n",
-            count, cached != NULL && cached != first ? " with a stale first element" : "",
-            key.text ? key.text : "(symbol)", found);
+            "libdom: the Window's name index answered %u (frames %u)%s for '%.80s' where the tree holds %u (%u)\n",
+            count, frames, cached != NULL && cached != first ? " with a stale first element" : "",
+            key.text ? key.text : "(symbol)", found, framed);
         os64_write(2, line, length > 0 ? (size_t)length : 0);
         __builtin_trap();
     }
@@ -469,8 +513,9 @@ static void window_index_table_wrong(JSContext *ctx, JSAtom atom, const char *wh
  * changed since the last time it was checked, so a change upkeep failed to
  * mark is caught whether or not a later lookup asks its name: every known
  * slot's count is the number of connected elements supplying its name (2
- * for more) and its first element the first of them, every name an element
- * supplies has a slot, known or unknown, and the unknown slots are as many
+ * for more), its first element the first of them, and its frames the number
+ * of iframes offering it as their frame's name (2 for more), every name an
+ * element supplies or an iframe offers has a slot, known or unknown, and the unknown slots are as many
  * as the table says. The tally lives in the check build's own slot fields,
  * so checking allocates nothing a harness counts or cuts; an atom the check
  * cannot make skips it. */
@@ -479,7 +524,7 @@ static void window_index_check_table(os64_dom_t *dom, JSContext *ctx, struct DWi
     uint64_t version = os64_html_version(dom->document);
     if (index->checked_version == version) return;
     for (uint32_t i = 0; i < index->capacity; i++) {
-        index->slots[i].tally = 0;
+        index->slots[i].tally = index->slots[i].tally_frames = 0;
         index->slots[i].tally_first = NULL;
     }
     bool pending = JS_HasException(ctx), checked = true;
@@ -495,6 +540,15 @@ static void window_index_check_table(os64_dom_t *dom, JSContext *ctx, struct DWi
             JS_FreeAtom(ctx, atom);
             if (slot->tally++ == 0) slot->tally_first = at;
         }
+        DWindowName frame = window_frame_name_of(at);
+        if (checked && frame.length) {
+            JSAtom atom = JS_NewAtomLen(ctx, frame.text, frame.length);
+            if (atom == JS_ATOM_NULL) { checked = false; break; }
+            DWindowNameSlot *slot = window_index_slot(index, atom);
+            if (slot->atom != atom) window_index_table_wrong(ctx, atom, "lacks a frame name the tree offers", 0, 1);
+            JS_FreeAtom(ctx, atom);
+            slot->tally_frames++;
+        }
     }
     uint32_t unknown = 0;
     for (uint32_t i = 0; checked && i < index->capacity; i++) {
@@ -505,6 +559,9 @@ static void window_index_check_table(os64_dom_t *dom, JSContext *ctx, struct DWi
         if (slot->count != tree) window_index_table_wrong(ctx, slot->atom, "counts wrongly", slot->count, slot->tally);
         if (slot->first != slot->tally_first)
             window_index_table_wrong(ctx, slot->atom, "holds a first element that is not first", slot->count, slot->tally);
+        uint32_t frames = slot->tally_frames < 2 ? slot->tally_frames : 2;
+        if (slot->frames != frames)
+            window_index_table_wrong(ctx, slot->atom, "counts frames wrongly", slot->frames, slot->tally_frames);
     }
     if (checked && unknown != index->unknown)
         window_index_table_wrong(ctx, JS_ATOM_NULL, "miscounts its unknown slots", index->unknown, unknown);
@@ -521,23 +578,26 @@ static DWindowNameSlot *window_key_slot(os64_dom_t *dom, const DWindowKey *key)
 }
 
 /* The tree's answer for a key the table cannot give, from a walk for its
- * name: how many elements supply it (0, 1, or 2 for more) and the first.
- * An unknown slot for the name takes the answer and is known again. -1
- * with an exception pending when the budget refused the walk. */
+ * name: how many elements supply it (0, 1, or 2 for more), the first, and
+ * how many iframes offer it as their frame's name (0, 1, or 2 for more). An
+ * unknown slot for the name takes the answer and is known again. -1 with an
+ * exception pending when the budget refused the walk. */
 static int window_names_walk(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count,
-    const os64_html_node_t **first)
+    const os64_html_node_t **first, uint8_t *frames)
 {
     *count = 0;
     *first = NULL;
+    *frames = 0;
     if (window_key_text(ctx, key) < 0) return -1;
     if (key->text == NULL || !key->length) return 0;
     bool multiple;
-    if (window_named_elements(dom, ctx, key->text, key->length, first, &multiple) < 0) return -1;
+    if (window_named_elements(dom, ctx, key->text, key->length, first, &multiple, frames) < 0) return -1;
     *count = *first ? multiple ? 2 : 1 : 0;
     DWindowNameSlot *slot = window_key_slot(dom, key);
     if (slot != NULL && slot->atom == key->atom && !slot->known) {
         slot->known = true;
         slot->count = (uint8_t)*count;
+        slot->frames = *frames;
         slot->first = *first;
         dom->window_index->unknown--;
         dom->window_index->walks++;
@@ -545,25 +605,29 @@ static int window_names_walk(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, u
     return 0;
 }
 
-/* How many connected elements of the document tree supply the key: 0, 1,
- * or 2 for more than one. A known slot answers, a missing one answers 0,
- * and an unknown one or no table walks. -1 with an exception pending when
- * the budget refused a walk. */
-static int window_names_count(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count)
+/* How many connected elements of the document tree supply the key (0, 1,
+ * or 2 for more than one), and how many of its iframes offer it as their
+ * frame's name, counted the same way. A known slot answers, a missing one
+ * answers 0, and an unknown one or no table walks. -1 with an exception
+ * pending when the budget refused a walk. */
+static int window_names_count(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count, uint8_t *frames)
 {
     int ready = window_index_ready(dom, ctx);
     if (ready < 0) return -1;
     *count = 0;
+    *frames = 0;
     DWindowNameSlot *slot = ready ? window_index_slot(dom->window_index, key->atom) : NULL;
-    if (slot != NULL && slot->atom == key->atom && slot->known) *count = slot->count;
-    else if (slot == NULL || slot->atom == key->atom) {
+    if (slot != NULL && slot->atom == key->atom && slot->known) {
+        *count = slot->count;
+        *frames = slot->frames;
+    } else if (slot == NULL || slot->atom == key->atom) {
         const os64_html_node_t *first;
-        if (window_names_walk(dom, ctx, key, count, &first) < 0) return -1;
+        if (window_names_walk(dom, ctx, key, count, &first, frames) < 0) return -1;
     }
 #ifdef OS64_DOM_NAME_INDEX_CHECK
     if (ready && (slot = window_key_slot(dom, key)) != NULL) {
         window_index_check_table(dom, ctx, dom->window_index);
-        window_index_check(dom, ctx, key->atom, *count,
+        window_index_check(dom, ctx, key->atom, *count, *frames,
             slot->atom == key->atom && slot->known ? slot->first : NULL);
     }
 #endif
@@ -581,7 +645,8 @@ static int window_names_first(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, 
     if (slot != NULL && slot->known) *first = slot->first;
     else {
         uint32_t count;
-        if (window_names_walk(dom, ctx, key, &count, first) < 0) return -1;
+        uint8_t frames;
+        if (window_names_walk(dom, ctx, key, &count, first, &frames) < 0) return -1;
     }
     return *first != NULL;
 }

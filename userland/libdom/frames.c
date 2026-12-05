@@ -15,7 +15,8 @@
  * `contentWindow` and `contentDocument` answer for the context a host made
  * for the element through the door (dom/frames.h), and null for an iframe
  * that holds none once the host's hook, if it has one, has been asked and
- * made none. contentDocument is null too when the getter's own
+ * made none (d_frame_ask: an iframe it made nothing for is not offered again
+ * until it leaves the document). contentDocument is null too when the getter's own
  * document (the current settings object's) is not same origin with the
  * frame's, or the frame's document can take no work. getSVGDocument is
  * null: a frame's document is never an SVG one here.
@@ -44,37 +45,14 @@ _Static_assert(sizeof(kRows) / sizeof(kRows[0]) < F_CONTENT_WINDOW, "the rows ar
 
 /* The live context `element` holds, through no table: the binding whose
  * document owns the element, that binding's context (it must be the active
- * one), and that context's children, whose links pass d_frame_link_live.
- * Sixty-five records at most; no allocation. */
+ * one), and that context's children (d_frame_child). Sixty-five records at
+ * most; no allocation. */
 static DBrowsingContext *frame_context(os64_dom_t *dom, const os64_html_node_t *element)
 {
     os64_dom_t *holder = d_owner(dom, element);
     DBrowsingContext *parent = holder ? holder->browsing_context : NULL;
     if (!parent || parent->discarded || parent->active != holder) return NULL;
-    for (DBrowsingContext *at = parent->first_child; at; at = at->next_sibling)
-        if (at->frame_element == element && at->frame_holder == holder && d_frame_link_live(at)) return at;
-    return NULL;
-}
-
-/* An iframe with no context, connected in a document that is a context's
- * active one, is offered to the host's hook (dom/frames.h § THE HOST'S
- * HOOK), which may make the child then and there. Not under a provider
- * loan, since a child's creation refuses one. -1 when the task failed
- * meanwhile (the runtime's budget, as context_navigate asks after its
- * policy), so the getter throws; 0 otherwise, whatever the host did. */
-static int frame_ask(os64_dom_t *dom, const os64_html_node_t *element)
-{
-    os64_dom_t *holder = d_owner(dom, element);
-    os64_dom_cluster_t *cluster = holder ? holder->cluster : NULL;
-    if (!cluster || !cluster->frame_wanted || cluster->provider_borrows) return 0;
-    DBrowsingContext *parent = holder->browsing_context;
-    const os64_html_node_t *document = holder->document->document;
-    if (!parent || parent->discarded || parent->active != holder || !d_delivery_active(holder) ||
-        os64_html_node_document(element) != document || os64_html_shadow_including_root(element) != document)
-        return 0;
-    cluster->frame_wanted(cluster->frame_wanted_opaque, holder, element);
-    os64_js_outcome_t out;
-    return os64_js_check_budget(holder->runtime, OS64_JS_ABI_ID, &out) == OS64_JS_OK ? 0 : -1;
+    return d_frame_child(parent, element);
 }
 
 static JSValue frame_member(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv, int magic,
@@ -106,7 +84,7 @@ static JSValue frame_member(JSContext *ctx, JSValueConst this_value, int argc, J
     if (magic == F_SVG_DOCUMENT) return JS_NULL;
     DBrowsingContext *child = frame_context(dom, node);
     if (!child) {
-        if (frame_ask(dom, node) < 0) return JS_EXCEPTION;
+        if (d_frame_ask(d_owner(dom, node), node) < 0) return JS_EXCEPTION;
         child = frame_context(dom, node);
     }
     if (magic == F_CONTENT_WINDOW) return child ? d_window_proxy(ctx, child) : JS_NULL;

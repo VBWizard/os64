@@ -169,7 +169,8 @@ static void context_release_frame(DBrowsingContext *context)
 bool d_frame_link_live(const DBrowsingContext *context)
 {
     const os64_dom_t *holder = context->frame_holder;
-    if (context->discarded || !context->frame_element || !d_delivery_active(holder)) return false;
+    if (context->discarded || context->frame_removed || !context->frame_element || !d_delivery_active(holder))
+        return false;
     const os64_html_node_t *document = holder->document->document;
     return os64_html_node_document(context->frame_element) == document &&
         os64_html_shadow_including_root(context->frame_element) == document;
@@ -179,6 +180,179 @@ void d_context_release_frames(os64_dom_cluster_t *cluster, const os64_dom_t *hol
 {
     for (DBrowsingContext *at = cluster->contexts; at; at = at->registry_next)
         if (at->frame_element && (!holder || at->frame_holder == holder)) context_release_frame(at);
+}
+
+/* ── The frames the window counts ──────────────────────────────────────────
+ * With no hook a window counts its child contexts, which exist only for the
+ * frames a host made. A host with a hook makes contexts lazily, so while the
+ * cluster has one the window counts what HTML counts, the document-tree
+ * child navigables: the iframes of its active document's tree in tree
+ * order, an iframe in a shadow tree not among them (it still gets a context
+ * through contentWindow). A frame with no context yet is offered to the hook
+ * when script reads it (d_frame_ask).
+ *
+ * The list is kept on the holder binding, keyed on the document's version
+ * and made by a walk at the first read after a change, so a page that never
+ * reads its frames pays nothing for it and keeps no listener for it. */
+static bool frame_iframe(const os64_html_node_t *node)
+{
+    return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IFRAME;
+}
+
+bool d_frames_counted(const DBrowsingContext *context)
+{
+    return context && !context->discarded && !context->frame_removed && context->active &&
+        context->cluster->frame_wanted && d_delivery_active(context->active);
+}
+
+int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count)
+{
+    uint64_t version = os64_html_version(holder->document);
+    if (holder->frames.version != version) {
+        const os64_html_node_t *root = holder->document->document;
+        size_t found = 0;
+        for (const os64_html_node_t *node = root->first_child; node; node = d_walk_next(root, node))
+            found += frame_iframe(node);
+        if (found > holder->frames.capacity) {
+            const os64_html_node_t **grown = d_alloc_kind(holder, found * sizeof(*grown), OS64_DOM_MEM_COLLECTION);
+            if (!grown) {
+                d_error(ctx, "QuotaExceededError", "Window frame list quota exceeded");
+                return -1;
+            }
+            d_free(holder, holder->frames.at);
+            holder->frames.at = grown;
+            holder->frames.capacity = found;
+        }
+        found = 0;
+        for (const os64_html_node_t *node = root->first_child; node; node = d_walk_next(root, node))
+            if (frame_iframe(node)) holder->frames.at[found++] = node;
+        holder->frames.count = found;
+        holder->frames.version = version;
+    }
+    *at = holder->frames.at;
+    *count = holder->frames.count;
+    return 0;
+}
+
+void d_frame_list_free(os64_dom_t *dom)
+{
+    d_free(dom, dom->frames.at);
+    dom->frames.at = NULL;
+    dom->frames.count = dom->frames.capacity = 0;
+}
+
+DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element)
+{
+    for (DBrowsingContext *at = parent ? parent->first_child : NULL; at; at = at->next_sibling)
+        if (at->frame_element == element && at->frame_holder == parent->active && d_frame_link_live(at)) return at;
+    return NULL;
+}
+
+int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count)
+{
+    *count = 0;
+    if (!context || context->discarded || context->frame_removed) return 0;
+    if (d_frames_counted(context)) {
+        const os64_html_node_t *const *at;
+        return d_frame_list(context->active, ctx, &at, count);
+    }
+    for (const DBrowsingContext *at = context->first_child; at; at = at->next_sibling) ++*count;
+    return 0;
+}
+
+/* THE REMOVAL WATCH, a consumer of the holder's document listener (no
+ * script, no allocation, nothing thrown). By HTML a frame whose iframe
+ * leaves the document is destroyed then, its window closed and gone from
+ * its parent's frames, and an iframe put back is a new frame. The discard
+ * itself needs a quiescent engine, so it stays the host's, at the end of
+ * the task; what script sees is settled here: the context is marked
+ * frame_removed, which every reader of the link asks.
+ *
+ * Only removal records are looked at, and contexts only while the cluster
+ * has a hook. For each live child context the question is whether its element is
+ * in the removed run, a climb from the element (a frame's iframe moved
+ * within the document is removed by its first record and inserted by its
+ * second, and the climb is not fooled by the move). A holder with no child
+ * context and no refused frame never registers this consumer. A removed run
+ * clears the refusal bits inside it (only while some are set), so an iframe
+ * put back is offered to the hook again. */
+static bool frame_within(const os64_html_node_t *node, const os64_html_node_t *run, size_t length)
+{
+    for (; node; node = os64_html_shadow_including_parent(node)) {
+        const os64_html_node_t *at = run;
+        for (size_t i = 0; i < length && at; i++, at = at->next)
+            if (at == node) return true;
+    }
+    return false;
+}
+
+/* Shadow-including preorder over `root`'s subtree. */
+static const os64_html_node_t *frame_subtree_next(const os64_html_node_t *root, const os64_html_node_t *at)
+{
+    if (at->shadow_root) return at->shadow_root;
+    if (at->first_child) return at->first_child;
+    while (at != root) {
+        if (at->next) return at->next;
+        const os64_html_node_t *host = os64_html_shadow_host(at);
+        if (host && host->first_child) return host->first_child;
+        at = host ? host : at->parent;
+    }
+    return NULL;
+}
+
+static void frame_watch(os64_dom_t *dom, const os64_html_change_t *change)
+{
+    if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0) return;
+    DBrowsingContext *context = dom->browsing_context;
+    if (dom->cluster && dom->cluster->frame_wanted && context && !context->discarded && context->active == dom)
+        for (DBrowsingContext *at = context->first_child; at; at = at->next_sibling)
+            if (at->frame_holder == dom && at->frame_element && !at->frame_removed &&
+                frame_within(at->frame_element, change->removed, change->nremoved))
+                at->frame_removed = true;
+    const os64_html_node_t *run = change->removed;
+    for (size_t i = 0; dom->frame_refusals && i < change->nremoved && run; i++, run = run->next)
+        for (const os64_html_node_t *node = run; node && dom->frame_refusals; node = frame_subtree_next(run, node))
+            if (node->binding & D_BINDING_FRAME_REFUSED) {
+                os64_html_set_binding(node, (uint8_t)(node->binding & ~D_BINDING_FRAME_REFUSED));
+                dom->frame_refusals--;
+            }
+}
+
+static void frame_watch_start(os64_dom_t *holder)
+{
+    if (holder->frame_watching) return;
+    d_mutation_register(holder, &holder->frame_watch, frame_watch);
+    holder->frame_watching = true;
+}
+
+/* An iframe with no live context, connected in a document that is a
+ * context's active one, is offered to the host's hook (dom/frames.h § THE
+ * HOST'S HOOK), which may make the child then and there. Not under a
+ * provider loan, since a child's creation refuses one, and not again once
+ * the hook has made nothing for it: that element is marked refused
+ * (D_BINDING_FRAME_REFUSED) until it leaves the document. -1 when the task
+ * failed meanwhile (the runtime's budget, as context_navigate asks after its
+ * policy), so the reader throws; 0 otherwise, whatever the host did. */
+int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
+{
+    os64_dom_cluster_t *cluster = holder ? holder->cluster : NULL;
+    if (!cluster || !cluster->frame_wanted || cluster->provider_borrows ||
+        (element->binding & D_BINDING_FRAME_REFUSED))
+        return 0;
+    DBrowsingContext *parent = holder->browsing_context;
+    const os64_html_node_t *document = holder->document->document;
+    if (!parent || parent->discarded || parent->active != holder || !d_delivery_active(holder) ||
+        os64_html_node_document(element) != document || os64_html_shadow_including_root(element) != document)
+        return 0;
+    cluster->frame_wanted(cluster->frame_wanted_opaque, holder, element);
+    os64_js_outcome_t out;
+    if (os64_js_check_budget(holder->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK) return -1;
+    if (!d_frame_child(parent, element)) {
+        os64_html_set_binding(element, (uint8_t)(element->binding | D_BINDING_FRAME_REFUSED));
+        holder->frame_refusals++;
+        frame_watch_start(holder);
+    }
+    return 0;
 }
 
 /* Every check a replacement or discard makes, changing nothing, so the door
@@ -330,9 +504,11 @@ static bool door_cluster_fit(const os64_dom_cluster_t *cluster)
 }
 
 /* An HTML iframe connected (shadow-including) in the parent's active
- * document, which no context holds. A link released at its holder's finish
- * leaves no record, but that holder is departed, so its document is no
- * parent's active one and the element cannot pass the first test. */
+ * document, which no live context holds: a context whose element left the
+ * document (frame_removed) keeps its record until the host discards it, and
+ * the element put back is a new frame. A link released at its holder's
+ * finish leaves no record, but that holder is departed, so its document is
+ * no parent's active one and the element cannot pass the first test. */
 static bool door_frame_element(const DBrowsingContext *parent, const os64_html_node_t *element)
 {
     const os64_dom_t *holder = parent->active;
@@ -342,7 +518,7 @@ static bool door_frame_element(const DBrowsingContext *parent, const os64_html_n
     if (os64_html_node_document(element) != document || os64_html_shadow_including_root(element) != document)
         return false;
     for (const DBrowsingContext *at = parent->cluster->contexts; at; at = at->registry_next)
-        if (at->frame_element == element) return false;
+        if (at->frame_element == element && !at->frame_removed) return false;
     return true;
 }
 
@@ -387,7 +563,8 @@ static void door_place(DBrowsingContext *context)
 {
     DBrowsingContext *parent = context->parent, *before = NULL;
     for (DBrowsingContext *at = parent->first_child; at && !before; at = at->next_sibling)
-        if (at != context && at->frame_element && door_precedes(context->frame_element, at->frame_element))
+        if (at != context && at->frame_element && !at->frame_removed &&
+            door_precedes(context->frame_element, at->frame_element))
             before = at;
     if (!before) return;
     context_unlink(context);
@@ -434,6 +611,7 @@ os64_dom_context_result_t os64_dom_context_create(os64_dom_cluster_t *cluster,
         context->frame_element = frame_element;
         os64_html_hold(parent->active->document, frame_element);
         door_place(context);
+        frame_watch_start(parent->active);
     }
     result.consumed = true;
     if (door_identity(context, initial, outcome) == OS64_JS_OK) {
