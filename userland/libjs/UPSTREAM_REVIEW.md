@@ -272,17 +272,17 @@ scheduled callback is one allocation, the entry, where it was the entry, a
 holder object for the capture and the holder's record. The payload's
 references are held from outside the object graph, as a job's arguments
 are, so the collector's cycle walk never lowers them and nothing marks a
-payload. The peeks (`JS_PeekJobGroup`, `JS_PeekPendingJob`,
-`JS_PeekFinalizationTask`) set `JSJobInfo.payload` from the same
-comparison, so a host knows a payload job before it executes one; libjs
-marks only such a job's execution for its first callback (CONTRACT.md
-§ Fast queries). An ordinary job is untouched: `JSJobEntry` keeps its size,
-the executed path asks nothing new, and the entry helper that both enqueue
-forms share is `force_inline`, so an ordinary enqueue's zero `extra` folds
-away and no helper symbol is left in the object. The public `JSJobInfo`
-grew, so the ABI identifier is os64-js/7. Covered by the runtime host
-suite's job-payload cases (a payload runs and is finalized once; teardown,
-failed code and a retired realm each finalize a queued one once, its body
-never run; an ordinary job's callback observes in full) and the DOM host
-suite's scheduled-settings cases (teardown with a payload job queued, and
-each enqueue allocation refused).
+payload. An ordinary job is untouched: `JSJobEntry` and `JSJobInfo` keep
+their size, the peeks and the executed path ask nothing new, and the entry
+helper that both enqueue forms share is `force_inline`, so an ordinary
+enqueue's zero `extra` folds away and no helper symbol is left in the
+object. The peeks do not tell a payload job apart: a callback reached
+inside any job is a borrowed callback, watched by the call the drain runs
+in (CONTRACT.md § Fast queries), so no host needs to know. Every public
+structure keeps the layout it had before patch 0050, and the identifier
+is os64-js/8 all the same, because an identifier is never reused (os64-js/7
+named the `JSJobInfo` that told payload jobs apart). Covered by the runtime
+host suite's job-payload cases (a payload runs and is finalized once;
+teardown, failed code and a retired realm each finalize a queued one once,
+its body never run) and the DOM host suite's scheduled-settings cases
+(teardown with a payload job queued, and each enqueue allocation refused).
