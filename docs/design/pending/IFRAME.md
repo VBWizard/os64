@@ -382,8 +382,8 @@ limits it to payload jobs);
 listeners, scheduled and synchronous
 callbacks ask through the pass's `os64_js_query_callback_with_settings`.
 Measured on the host driver, policy alone (`jobs` against off): callbacks
-1.08x and micro1 1.33x (from 1.25x and 2.16x); with the switch on, evt1
-1.09x, callbacks 1.13x and micro1 1.56x (from 1.21x, 1.29x and 2.44x). A
+1.10x and micro1 1.35x (from 1.28x and 2.21x); with the switch on, evt1
+1.09x, callbacks 1.16x and micro1 1.64x (from 1.23x, 1.29x and 2.48x). A
 callback's settings scope costs the callback and not the calls inside it,
 and a timer firing's ten clock reads are both modes' (DEBTS.md).
 
