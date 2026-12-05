@@ -145,3 +145,31 @@ function protoreadRound() { var f; for (var i = 0; i < MISSES; i++) f = addEvent
 function objreadRound() { var f; for (var i = 0; i < MISSES; i++) f = window.hasOwnProperty; return f; }
 var prepare_missdot = makeNamed, prepare_misstypeof = makeNamed, prepare_missin = makeNamed,
     prepare_protoread = makeNamed, prepare_objread = makeNamed;
+// The misses again on a document of 30 named elements: what a miss costs
+// should not follow the document's size.
+function makeNamed30() { NAMED = 30; makeNamed(); }
+var missdot30Round = missdotRound, misstypeof30Round = misstypeofRound, missin30Round = missinRound;
+var prepare_missdot30 = makeNamed30, prepare_misstypeof30 = makeNamed30, prepare_missin30 = makeNamed30;
+// churn: 3000 elements with ids made, inserted and removed a round, on the
+// named document with the window's name index built (one miss first) where
+// the switch makes one: what keeping the index costs the DOM.
+function churnRound() {
+  var d = document, w = work, i, el;
+  for (i = 0; i < 3000; i++) { el = d.createElement('span'); el.id = 'churn' + i; w.appendChild(el); }
+  while (w.firstChild) w.removeChild(w.firstChild);
+}
+var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === undefined) missHeard++; };
+// touched: an element's id changed and the new name read at once, on the
+// same document and index: what reading a name a change has just touched
+// costs, which is one walk of the document for that name where the switch
+// keeps an index. touched30 does it on 30 named elements, so the two show
+// how much of it follows the document's size.
+var TOUCHES = 200;
+function touchedRound() {
+  var home = 'named' + (NAMED >> 1), el = document.getElementById(home), seen = 0, i, name;
+  for (i = 0; i < TOUCHES; i++) { name = 'touched' + (i & 1); el.id = name; if (window[name] === el) seen++; }
+  el.id = home;
+  return seen;
+}
+var prepare_touched = prepare_churn, touched30Round = touchedRound;
+var prepare_touched30 = function () { makeNamed30(); if (window.noSuchFeature === undefined) missHeard++; };

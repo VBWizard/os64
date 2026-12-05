@@ -1003,6 +1003,11 @@ struct os64_dom {
     struct DPort *ports;
     void (*global_miss)(void *opaque, const char *name);
     void *global_miss_opaque;
+    /* The Window's name index (window_index.inc), NULL until a named lookup
+     * made once the binding is installed (window_index_open, set by
+     * install_binding as it finishes). */
+    struct DWindowIndex *window_index;
+    bool window_index_open;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -1046,8 +1051,10 @@ void d_exposure_counts(const os64_dom_t *, DExposureCounts *);
 JSValue d_window_proxy(JSContext *, DBrowsingContext *);
 /* A name the page reached for on its global and did not find, told to the
  * host's global-miss hook as the engine tells a lookup on the global
- * object itself (os64_dom_set_global_miss). */
-void d_global_miss_heard(os64_dom_t *, const char *name);
+ * object itself (os64_dom_set_global_miss). The atom becomes text only
+ * when a hook is listening and the name is a string; -1 with an exception
+ * pending when the text cannot be made. */
+int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);
@@ -1572,7 +1579,39 @@ DQuery *d_table_query(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *o
  * next refresh. False with an exception pending. */
 bool d_query_items(DQuery *query, JSContext *ctx, const os64_html_node_t *const **nodes, size_t *count);
 bool d_named_match(const os64_html_node_t *node, const char *name);
+/* THE WINDOW'S NAME INDEX (window_index.inc). Whether `node` supplies
+ * `name` to the Window's named properties: the one predicate the index and
+ * every walk ask. The index is a binding's (os64_dom.window_index), made at
+ * the first named lookup after installation; its table goes when the
+ * listener stops (d_mutation_stop), its storage at the free. A test build
+ * with OS64_DOM_NAME_INDEX_CHECK checks every answer it gives, and the whole
+ * table once the document has changed, against a walk. */
+typedef struct {
+    JSAtom atom;                    /* JS_ATOM_NULL: a slot never used */
+    bool known;                     /* count and first are the tree's; false: walk for the name */
+    uint8_t count;                  /* connected elements supplying the name: 0, 1, or 2 for more */
+    const os64_html_node_t *first;  /* the first of them in tree order, NULL with none */
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    uint32_t tally;                 /* the whole-table check's own count and first */
+    const os64_html_node_t *tally_first;
+#endif
+} DWindowNameSlot;
+struct DWindowIndex {
+    DMutationConsumer consumer;     /* registered at the first build, kept */
+    DWindowNameSlot *slots;         /* NULL: no table */
+    uint32_t capacity, held;        /* held: slots holding an atom */
+    uint32_t unknown;               /* slots holding an atom whose count is not known */
+    uint32_t shift;                 /* 32 - log2(capacity) */
+    bool listening;
+    uint32_t builds, drops, walks;  /* tables built; tables dropped for want of an atom or memory,
+                                     * or mostly unknown; unknown slots a lookup walked for */
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    uint64_t checked_version;       /* the document version the whole table was last checked at */
+#endif
+};
 bool d_window_named_match(const os64_html_node_t *node, const char *name);
+void d_window_index_drain(os64_dom_t *dom);
+void d_window_index_free(os64_dom_t *dom);
 bool d_classic_match(const os64_html_node_t *root, const os64_html_node_t *node, unsigned kind);
 /* One of HTML § 4.10.2's listed elements, which a fieldset's `elements`
  * lists, and a form's all but an image button: button, fieldset, input,

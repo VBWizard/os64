@@ -359,7 +359,11 @@ static void associate_form(os64_html_parser_t *p, HNode *n, HNode *parent)
         p->d->records++;
     }
 }
-static HNode *element(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push)
+/* An element for `t`, or for a copy of `like` (a formatting element
+ * reconstructed, whose clone takes its attributes), made complete before it
+ * is linked, so the listener told of its insertion is told of an element
+ * with its attributes (html.h, THE LISTENER). */
+static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push, const HNode *like)
 {
     if (push && p->stack.n >= p->opt.max_depth) {
         h_refuse(p, OS64_HTML_TOO_DEEP);
@@ -376,13 +380,22 @@ static HNode *element(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool 
     if (p->d->pub.refusal)
         return NULL;
 
+    /* A formatting element's clones share its attribute records, unless a
+     * verb has made that list the element's own. */
+    int64_t why = OS64_HTML_OK;
+    if (like && !d_attrs_inherit(p->d, like, n, &why)) {
+        h_refuse(p, why);
+        return NULL;
+    }
+
     if (ns == HTML)
         n->tag = os64_html_tag_from_name(n->name);
 
     else {
         if (ns == SVG)
             n->name = adjust(n->name, svg_tags, H_ARRAY(svg_tags));
-        foreign_attrs(p, n->attrs, ns);
+        if (!like)
+            foreign_attrs(p, n->attrs, ns);
     }
     p->d->form_inputs += d_form_input(n);
     if (named(n, "template")) {
@@ -427,6 +440,10 @@ static HNode *element(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool 
         h_late_meta(p, n);
 
     return n;
+}
+static HNode *element(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push)
+{
+    return element_like(p, t, ns, push, NULL);
 }
 static HNode *synthetic(os64_html_parser_t *p, const char *name)
 {
@@ -485,24 +502,25 @@ static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
 {
     HNode *n;
 
+    /* An inserted clone takes its attributes before it is linked. One the
+     * adoption agency makes is linked by its caller, after this. */
     if (insert) {
         HToken t = {0};
         t.type = H_START;
         t.name.s = (char *)old->name;
         t.name.len = h_len(old->name);
-        n = element(p, &t, old->ns, true);
-    } else {
-        n = h_node(p, ELEMENT);
-        if (n) {
-            n->name = old->name;
-            n->ns = old->ns;
-            n->tag = old->tag;
-        }
+        return element_like(p, &t, old->ns, true, old);
     }
+    n = h_node(p, ELEMENT);
+    if (!n)
+        return NULL;
+    n->name = old->name;
+    n->ns = old->ns;
+    n->tag = old->tag;
     /* A formatting element's clones share its attribute records, unless a
      * verb has made that list the element's own. */
     int64_t why = OS64_HTML_OK;
-    if (n && !d_attrs_inherit(p->d, old, n, &why)) {
+    if (!d_attrs_inherit(p->d, old, n, &why)) {
         h_refuse(p, why);
         return NULL;
     }
@@ -1517,16 +1535,21 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
         if (!push_open(p, &p->d->html))
             return false;
 
+        /* The tag's attributes are the element's before it is linked, so
+         * the listener told of its insertion is told of an element that
+         * carries them (html.h, THE LISTENER). A verb may have given the
+         * element attributes before the parser reached its tag; the tag
+         * then adds to them once it is linked, each addition told, as a
+         * second tag's would be. */
+        bool merge = start(t, "html") && (p->d->html.attrs || (*h_word(&p->d->html) & H_ATTRS_PRIVATE));
+        if (start(t, "html") && !merge)
+            p->d->html.attrs = t->attrs;
         attach(p, &p->d->root, NULL, &p->d->html);
         p->mode = M_BEFORE_HEAD;
 
         if (start(t, "html")) {
-            /* A verb may have given the element attributes before the parser
-             * reached its tag; the tag then adds to them, as a second one would. */
-            if (p->d->html.attrs || (*h_word(&p->d->html) & H_ATTRS_PRIVATE))
+            if (merge)
                 merge_attrs(p, &p->d->html, t->attrs);
-            else
-                p->d->html.attrs = t->attrs;
             return false;
         }
         return true;

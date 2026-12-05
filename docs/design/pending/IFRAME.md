@@ -342,9 +342,10 @@ keeps them). A record made with frames on replays with the switch off
 With frames on the window has named properties (an element's id, or a
 form's, image's, embed's or object's name, read as `window.x`, which the
 standalone binding does not offer), so a
-name the window lacks costs a walk of the document however it is read,
-and two read as `window.x` when the page has a record (the miss census);
-with frames off a miss walks nothing (js-bench's misses parts price it).
+name the window lacks is asked of the window's name index however it is
+read, and twice read as `window.x` when the page has a record (the miss
+census); with frames off a miss asks nothing (js-bench's misses parts
+price it).
 
 **As built, F.7.10 (#842): a binding asks its hot questions through a
 pass.** The questions a binding asks on every call (which realm a context
@@ -366,6 +367,46 @@ page a part (`js-bench-<part>.html`), each going to the next and each
 inside a 1.5 s budget, which is what lets `--exit-when-loaded` see the set
 through, since it leaves a page whose only work for 3 s has been timers;
 `js-bench-all.html` runs every part in one page.
+
+**As built, F.7.11 (#843): named access asks a name index.** Named access asks a name index, not the document
+(libdom `window_index.inc`). A binding's first named lookup after it is
+installed walks the document tree once and builds a table from each
+name's atom to a slot that is known, holding how many connected elements
+supply the name (0, 1, or 2 for more) and the first of them, or unknown;
+a name with no slot is supplied by none. A consumer of the document's
+listener (`mutation.c`) keeps it from then on, and never takes a count
+from a record, since libhtml's records do not promise the tree as it was
+before (a node replaced by its own child is already in place when its
+removal is told; two attributes set together are told after the final
+list): a record only marks names unknown, an `id`'s or embed, form, img
+or object `name`'s old value and the element's names now, and the names
+of every element in a child list change's added and removed subtrees,
+with no test of where they are and no pairing across records. A lookup
+of an unknown name walks the tree for that name alone and the slot is
+known again, so the answer is always the tree's, read after the change.
+Upkeep runs inside libhtml's listener and does no more than make an atom
+and grow the table; when either fails, or the table would grow while
+three quarters of it is unknown (a page churning names it never asks
+for), the table is dropped and the next lookup builds it again, or walks
+when that fails too. One predicate says which names an element supplies,
+and the build, the upkeep and every walk ask it. A lookup allocates no
+string for its name unless the name is a number or not ASCII, the census
+is handed the atom, and the table is the binding's memory (`names` among
+its kinds), its storage freed with the binding. A page that asks no
+named lookup builds no table and registers no consumer; installation's
+own reads of absent globals still walk (`window_index_open`), and
+stopping the listener releases the table, since nothing would keep it,
+so a lookup with the listener stopped walks and the first after it
+restarts builds afresh. The DOM and yonder host suites build with
+`OS64_DOM_NAME_INDEX_CHECK`, which answers every lookup by a walk too,
+checks the whole table against the tree at a lookup once the document has
+changed (every known slot exact, every name the tree supplies holding a
+slot), and stops at the first disagreement; the product never sets it.
+On `tools/frames_cost.sh`, with F.7.12's forward, a miss read as
+`window.x` is about 2.3x the switch off, from 671x, and costs the same
+on 30 named elements as on 3000; `objread` is 3.0x to 3.2x;
+`touched` (a name read right after a change marked it) pays one walk of
+the document per read, as before the index.
 
 **As built, F.7.12 (#844): a document's script reaches its own window
 without the cross-realm checks.** The checks a script's access to a

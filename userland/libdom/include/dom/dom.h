@@ -1078,6 +1078,7 @@ typedef enum {
     OS64_DOM_MEM_URL,         /* URL and URLSearchParams state */
     OS64_DOM_MEM_TEXT,        /* text the binding copies out: content, encodings */
     OS64_DOM_MEM_AUDIO_SAMPLES,
+    OS64_DOM_MEM_NAMES,       /* the Window's name index */
     OS64_DOM_MEM_KINDS
 } os64_dom_mem_kind_t;
 typedef struct {

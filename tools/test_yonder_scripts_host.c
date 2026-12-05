@@ -5185,6 +5185,29 @@ static void loop_write_order(void) {
         "write: the written script's text lands before the text after it, the writer's later text behind");
     loop_drop();
 }
+/* The Window's name index (window_index.inc): built by the first script's
+ * lookup, then kept by what the parser appends and what a script writes;
+ * the build's cross-check holds every answer to a walk. Named access is
+ * the cluster binding's, so frames on alone. */
+static void loop_names_parsed(void) {
+    if (!s_frames_switch) return;
+    loop_page("<p id=out>start</p><script>var seen=[typeof later,typeof missing];</script>"
+        "<i id=later>later</i><script>document.write('<b id=written>written</b>');</script>"
+        "<script>seen.push(typeof later,typeof written,typeof missing);later.id='renamed';"
+        "seen.push(typeof later,typeof renamed);document.getElementById('out').textContent=seen.join(' ');</script>");
+    check(loop_settle() && g.page.tree!=NULL,"names: a page that reads names while it arrives");
+    check(probe_text_is("out","undefined undefined object object undefined undefined object"),
+        "names: what the parser appends and what a script writes answer by name, a renamed one by its new name");
+    loop_drop();
+    loop_page("<p id=out>start</p><script>var seen=[typeof dup];</script><u id=dup>1</u>"
+        "<script>seen.push(dup.textContent);</script><u id=dup>2</u>"
+        "<script>seen.push(dup.length,dup[1].textContent);dup[0].remove();seen.push(dup.textContent);"
+        "document.getElementById('out').textContent=seen.join(' ');</script>");
+    check(loop_settle() && g.page.tree!=NULL,"names: a page whose parser adds a second element of one name");
+    check(probe_text_is("out","undefined 1 2 2 2"),
+        "names: a name the parser adds is absent, then one element, then two, then the second alone");
+    loop_drop();
+}
 static void loop_write_src(void) {
     loop_page("<p id=out>start</p><script>document.write('<script src=\"written.js\"></scr'+'ipt>');</script>"
         "<p id=after>after</p>");
@@ -5263,6 +5286,7 @@ static void loop_write_teardown(void) {
 }
 static void loop_write_cases(void) {
     loop_write_order();
+    loop_names_parsed();
     loop_write_src();
     loop_write_refused();
     loop_write_cut();

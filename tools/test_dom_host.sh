@@ -34,6 +34,10 @@ flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
     -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
     -Iuserland/libtls/upstream/inc -isystem userland/obj/js/upstream -fsanitize=address,undefined -fno-sanitize-recover=all
     '-DGARB_MODERN_PROBE="animation-name"')
+# Every answer the Window's name index gives, and the whole table once the
+# document has changed, is checked against a walk of the document, and a
+# disagreement stops the suite (window_index.inc).
+flags+=(-DOS64_DOM_NAME_INDEX_CHECK)
 # DOM_GC_STRESS=1: a whole engine collection at each of libdom's safe points
 # (report.c d_safe_point), so every mark is checked by the engine's
 # assertions many times over.

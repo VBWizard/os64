@@ -374,16 +374,7 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
     if (JS_IsUndefined(result) && target->global_miss != NULL &&
         origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT) == target)
         has = JS_IsNull(proto) ? 0 : JS_HasProperty(ctx, proto, key);
-    if (has == 0) {
-        JSValue name = JS_AtomToValue(ctx, key);
-        if (JS_IsString(name)) {
-            const char *text = JS_ToCString(ctx, name);
-            if (text) d_global_miss_heard(target, text);
-            else has = -1;
-            JS_FreeCString(ctx, text);
-        }
-        JS_FreeValue(ctx, name);
-    }
+    if (has == 0 && d_global_miss_heard(target, ctx, key) < 0) has = -1;
     JS_FreeValue(ctx, proto);
     return has < 0 ? JS_EXCEPTION : result;
 }

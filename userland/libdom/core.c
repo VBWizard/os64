@@ -20,7 +20,7 @@ static const char *const kMemKindNames[OS64_DOM_MEM_KINDS] = {
     [OS64_DOM_MEM_MUTATION] = "mutation", [OS64_DOM_MEM_INTERSECTION] = "intersection",
     [OS64_DOM_MEM_RESIZE] = "resize", [OS64_DOM_MEM_CUSTOM] = "custom", [OS64_DOM_MEM_RANGE] = "range",
     [OS64_DOM_MEM_TIMER] = "timer", [OS64_DOM_MEM_URL] = "url", [OS64_DOM_MEM_TEXT] = "text",
-    [OS64_DOM_MEM_AUDIO_SAMPLES] = "audio samples",
+    [OS64_DOM_MEM_AUDIO_SAMPLES] = "audio samples", [OS64_DOM_MEM_NAMES] = "names",
 };
 
 // `caller` is who a region the heap takes for the block is booked to
@@ -1225,6 +1225,8 @@ static int install_binding(os64_dom_t *dom, JSContext *ctx)
     os64_js_outcome_t out;
     if (os64_js_realm_set_import_base(dom->realm, OS64_JS_ABI_ID, import_base, dom, &out) != OS64_JS_OK)
         goto fail;
+    /* From here a named lookup is the page's, and may build the name index. */
+    dom->window_index_open = true;
     return 0;
 fail:
     return -1;
@@ -1748,6 +1750,7 @@ static void binding_free(os64_dom_t *dom)
     d_fullscreen_free(dom);
     d_walkers_free(dom);
     d_ranges_free(dom);
+    d_window_index_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
     d_free(dom, dom->binding_origin);
