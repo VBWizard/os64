@@ -32,10 +32,12 @@ int64_t os64_close(int32_t handle)
  * contends. */
 void os64_yield(void) {}
 /* A clock that stands still unless a case makes it step, so a deadline is
- * met only where a case means it to be. */
+ * met only where a case means it to be; it counts its reads, so a case can
+ * say how many a callback made. */
 static int64_t dom_clock = 10000000, dom_clock_step;
+static uint64_t dom_clock_reads;
 int64_t os64_micros(void)
-{ return dom_clock += dom_clock_step; }
+{ dom_clock_reads++; return dom_clock += dom_clock_step; }
 static os64_js_config_t fixture_config(void)
 {
     return (os64_js_config_t){.limits={16*1024*1024,256*1024,64*1024,1000,100}};
@@ -764,7 +766,7 @@ int main(int argc, char **argv)
     if(argc==2&&(!strcmp(argv[1],"--c3-lifetimes")||!strcmp(argv[1],"--c3-lifetimes-controls"))){lifetime_controls=!strcmp(argv[1],"--c3-lifetimes-controls");dom_lifetime_cases();printf("DOM C3 lifetimes: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-authority")){dom_window_authority_cases();printf("DOM Window authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--binding-authority")){dom_binding_authority_cases();printf("DOM binding authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--browser-jobs")){dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_finalization_settings_cases();printf("DOM browser jobs: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--browser-jobs")){dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_finalization_settings_cases();printf("DOM browser jobs: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--finalization-settings")){dom_finalization_settings_cases();printf("DOM finalization settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--promise-settings")){dom_promise_settings_cases();printf("DOM Promise settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom-settings")){dom_custom_settings_cases();printf("DOM custom settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -796,7 +798,7 @@ int main(int argc, char **argv)
     dom_observer_settings_cases();
     dom_custom_settings_cases();
     dom_promise_settings_cases();
-    dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();
+    dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();
     dom_import_settings_cases();
     dom_neutral_promise_cases();
     dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();

@@ -506,14 +506,14 @@ static JSValue scheduled_body(JSContext *ctx, JSValueConst function, void *opaqu
 /* An admitted DOM call, native job or binding timer owns the turn and guard.
  * Prepare the author callback, preserving its pending terminal exception. */
 static JSValue scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record,
-                                JSValueConst self, int argc, JSValueConst *argv, bool construct, bool job_first)
+                                JSValueConst self, int argc, JSValueConst *argv, bool construct)
 {
     ScheduledInvocation call = {activity, self, argc, argv, construct};
     if (!record->captured.runtime) return scheduled_body(ctx, record->value, &call);
     JSValue result = JS_UNDEFINED;
     const char *why = NULL;
-    os64_js_status_t status = (job_first ? os64_js_query_job_callback : os64_js_query_callback_with_settings)
-        (&activity->query, record->entry, &record->captured, scheduled_body, &call, &result, &why);
+    os64_js_status_t status = os64_js_query_callback_with_settings(&activity->query, record->entry,
+        &record->captured, scheduled_body, &call, &result, &why);
     if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
@@ -530,17 +530,12 @@ static JSValue scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DSch
 JSValue d_scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record,
                            JSValueConst self, int argc, JSValueConst *argv)
 {
-    return scheduled_invoke(activity, ctx, record, self, argc, argv, false, false);
-}
-
-JSValue d_scheduled_job_invoke(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record)
-{
-    return scheduled_invoke(activity, ctx, record, JS_UNDEFINED, 0, NULL, false, true);
+    return scheduled_invoke(activity, ctx, record, self, argc, argv, false);
 }
 
 JSValue d_scheduled_construct(os64_dom_t *activity, JSContext *ctx, const DScheduledCallback *record)
 {
-    return scheduled_invoke(activity, ctx, record, JS_UNDEFINED, 0, NULL, true, false);
+    return scheduled_invoke(activity, ctx, record, JS_UNDEFINED, 0, NULL, true);
 }
 
 uint32_t d_callback_record(os64_dom_t *dom, JSContext *ctx, JSValueConst function,

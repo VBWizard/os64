@@ -3,18 +3,16 @@
 # entry, a holder object and a record. The payload's finalize runs exactly
 # once: after its run, on discard (teardown included), or in place of a run
 # refused for failed code. Nothing marks a payload: a queued job's references
-# are roots, as its arguments are. The peeks say whether the head job is a
-# payload job (JSJobInfo.payload), so a host can tell its own jobs apart
-# before it executes one.
-# An ordinary job costs what it did but for that answer: JSJobEntry is
-# untouched (104 bytes on x86-64, gdb's sizeof on the built core); the peek
-# gains one comparison of the entry's body against js_payload_job and a store;
-# the executed path gains nothing (only the discard and failed-code paths ask
-# the same question); and the entry helper is force_inline, so an ordinary
-# enqueue's zero `extra` folds away (nm: no js_enqueue_job_entry symbol is
-# left). tools/frames_cost.sh's off-mode parts (cb, micro1, evt1, then1,
-# plain), timed in builds without and with it, moved by no more than 2.2 per
-# cent either way, the size of the runs' own spread.
+# are roots, as its arguments are.
+# An ordinary job costs what it did: JSJobEntry and JSJobInfo are untouched
+# (104 and 24 bytes on x86-64, gdb's sizeof on the built core); the peeks and
+# the executed path ask nothing new (only the discard and failed-code paths
+# compare the entry's body against js_payload_job); and the entry helper is
+# force_inline, so an ordinary enqueue's zero `extra` folds away (nm: no
+# js_enqueue_job_entry symbol is left). tools/frames_cost.sh's off-mode parts
+# (cb, micro1, evt1, then1, plain), timed in builds without and with it,
+# moved by no more than 2.2 per cent either way, the size of the runs' own
+# spread.
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -2579,20 +2579,30 @@
@@ -100,15 +98,6 @@
      return 0;
  }
  
-@@ -2645,7 +2695,7 @@
- {
-     JSJobEntry *e = js_job_first(rt, group, FALSE);
-     if (!e) return FALSE;
--    *info = (JSJobInfo){ e->realm, e->owner, e->activity };
-+    *info = (JSJobInfo){ e->realm, e->owner, e->activity, e->job_func == js_payload_job };
-     return TRUE;
- }
- 
 @@ -2656,6 +2706,8 @@
      js_job_unlink(e);
      for (i = 0; i < e->argc; i++)
@@ -118,15 +107,6 @@
      if (e->owner) JS_FreeContext(e->owner);
      if (e->activity) JS_FreeContext(e->activity);
      if (e->incumbent) JS_FreeContext(e->incumbent);
-@@ -2679,7 +2731,7 @@
- {
-     JSJobEntry *e = js_job_first(rt, group, TRUE);
-     if (!e) return FALSE;
--    *info = (JSJobInfo){ e->realm, e->owner, e->activity };
-+    *info = (JSJobInfo){ e->realm, e->owner, e->activity, e->job_func == js_payload_job };
-     return TRUE;
- }
- 
 @@ -2822,9 +2874,11 @@
      rt->job_callback_script = e->script_or_module;
      if (ctx->executable_failed || (e->owner && e->owner->executable_failed) ||
@@ -143,17 +123,7 @@
          if (!JS_RunWithSettings(e->owner, e->owner, js_job_settings_body, e, &res))
 --- a/quickjs.h
 +++ b/quickjs.h
-@@ -1212,6 +1212,9 @@
-  * Contexts must belong to the same runtime. Queue entries retain them. */
- typedef struct JSJobInfo {
-     JSContext *context, *owner, *activity;
-+    /* os64: the job is a payload job (JS_EnqueueJobPayload), whose body is
-+       the host's own run hook. */
-+    JS_BOOL payload;
- } JSJobInfo;
- int JS_EnqueueJobOwned(JSContext *ctx, JSContext *owner, JSContext *activity,
-                       JSJobFunc *job_func, int argc, JSValueConst *argv);
-@@ -1221,6 +1224,21 @@
+@@ -1221,6 +1221,21 @@
   * author callbacks reached by its algorithm. Raw Owned jobs are unchanged. */
  int JS_EnqueueJobNeutralSettings(JSContext *ctx, JSJobFunc *job_func,
                                   int argc, JSValueConst *argv);

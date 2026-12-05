@@ -326,8 +326,8 @@
     },
     {
       "path": "patches/0050-job-payloads.patch",
-      "sha256": "c340c5037c6aad8d66fbab46131eeb41eb692d8eef3ad9c329d39c60ebf2f4eb",
-      "reason": "An owned job may carry a host payload inside its queue entry, with a run and a finalize hook, so a scheduled callback costs the entry alone; the payload is finalized once (after its run, on discard and at teardown, or for failed code) and is a root as job arguments are. The peeks say whether the head job is a payload job. Ordinary entries keep their size and their executed path, and the shared entry helper is inlined so their enqueue is unchanged."
+      "sha256": "a6976cf8d45943a852129504cae024948db658c8c69a192fc9873a5bc2c1c9f1",
+      "reason": "An owned job may carry a host payload inside its queue entry, with a run and a finalize hook, so a scheduled callback costs the entry alone; the payload is finalized once (after its run, on discard and at teardown, or for failed code) and is a root as job arguments are. Ordinary entries keep their size, their peek and their executed path, and the shared entry helper is inlined so their enqueue is unchanged."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

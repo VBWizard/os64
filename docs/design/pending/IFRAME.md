@@ -440,13 +440,14 @@ and read the clock three times a job. Engine patch 0050 lets an owned job
 carry a payload inside its queue entry (`JS_EnqueueJobPayload`, a run and
 a finalize hook), so the capture rides in the entry and the engine
 finalizes it once, whether the job runs, is discarded or meets failed
-code. The payload's callback asks through `os64_js_query_job_callback`,
-which, as a payload job's first callback, stands on the observation that
-admitted the job and leaves the clock to the one after it (libjs
-CONTRACT.md § Fast queries gives the rule, its bound and the mark that
-limits it to payload jobs);
-listeners, scheduled and synchronous
-callbacks ask through the pass's `os64_js_query_callback_with_settings`.
+code. The payload's callback asked through `os64_js_query_job_callback`,
+which, as a payload job's first callback, stood on the observation that
+admitted the job and left the clock to the one after it; listeners,
+scheduled and synchronous callbacks asked through the pass's
+`os64_js_query_callback_with_settings`. F.7.14 retired the job form and
+its mark: every callback reached inside a call now reads no clock, and
+the payload's callback asks through the pass's form like the rest (libjs
+CONTRACT.md § Fast queries gives the rule and its bound).
 Measured on the host driver, policy alone (`jobs` against off): callbacks
 1.10x and micro1 1.35x (from 1.28x and 2.21x); with the switch on, evt1
 1.09x, callbacks 1.16x and micro1 1.64x (from 1.23x, 1.29x and 2.48x). A
@@ -1159,6 +1160,41 @@ and proof; they are not silently settled by this document's older claims.
   fixtures before and after; the budget is a few percent, and if it is
   more, the fix is caching the forward's target per call site, not
   exposing the global.
+
+  **As measured on the P5 (F.7.2, 2026-12-05).** `yonder
+  --exit-when-loaded` on the JS benchmark's parts, Chris's `yonder.conf` with
+  and without `frames = on`, milliseconds for 10 rounds, 3 runs each;
+  before is install 2ef389d31, after is d88e42175 (F.7.10 to F.7.13):
+
+  | part | before off -> on | after off -> on |
+  |---|---|---|
+  | window (~460K accesses a round) | 128 -> 1284 (x10) | 129 -> 299 (x2.3); +37 ns an access, was +250 |
+  | dom | 48 -> 62 (+29%) | 35 -> 40 (+13%, runs 38 to 42); new chained page 37 -> 39 |
+  | misses `window.x` (3000 named) | 4.5 -> 1925 | 4.4 -> 8.1; +185 ns a miss, was 96 us |
+  | misses `typeof x` | 5.5 -> 960 | 5.1 -> 6.3 |
+  | misses `'x' in window` | 3.9 -> 958 | 3.9 -> 7.9 |
+  | plain | 78 -> 94.5 | old page 80 -> 94; new chained page 79 -> 77 (the arena cliff, not the switch) |
+  | bare `document` read x100K (new part gdoc) | - | 38 -> 58: +20 ns a read |
+  | protoread (new) | - | 1.0 -> 2.5 |
+  | startup, timers (new) | - | 65 -> 65; 509 -> 509 |
+  | callbacks as shipped (each round ends on a `setTimeout(0)`, so rounded to the timer tick) | 300 -> 400 | 281 -> 317 |
+  | callbacks, no timer at the end (5000 events, thens and microtasks a round) | - | 177 -> 228.5 (+29%) |
+  | of which an event listener (50,000; 2 runs) | - | 76.8 -> 114.7: +760 ns (+49%) |
+  | of which a promise reaction (50,000; 2 runs) | - | 82.1 -> 83.3: 0 |
+  | of which a microtask (50,000; 2 runs) | - | 34.4 -> 42.6: +164 ns (+24%) |
+
+  Not re-measured: a page with no scripts, which arrived 22 ms off and
+  49 ms on before the cures (cure E is in F.7.4's design).
+
+  What was ruled: Chris accepted `window.` access at 2.3 times
+  switch-off on 2026-12-05, and the engine's forwarding object that would
+  take it lower stays booked. The plain row is the engine's allocator
+  (its arena cliff) and not the switch: the new chained page reads 79 ->
+  77. The listener's +760 ns was two clock reads a listener call,
+  each a system call on os64 (about 365 ns on the P5, measured: a million
+  `Date.now()` against a million `Math.abs`); F.7.14 removed both (a
+  callback reached inside a call reads no clock, libjs CONTRACT.md § Fast
+  queries), and the listener row after it is not yet measured on the P5.
 - **Realm retirement while objects live.** A retained function can enter
   its creation realm after its frame leaves. Retain valid backing and
   define which host activity is disabled; existing windowless documents
