@@ -199,8 +199,7 @@ static int window_cross_descriptor(DWindowProxy *proxy, JSContext *ctx, os64_dom
     if (!entry) {
         entry = d_alloc(proxy->owner, sizeof(*entry));
         if (!entry) { d_error(ctx, "QuotaExceededError", "Window descriptor quota exceeded"); return -1; }
-        os64_js_outcome_t out;
-        JSContext *realm = os64_js_realm_context(source->realm, OS64_JS_ABI_ID, &out);
+        JSContext *realm = os64_js_query_realm_context(&source->query, source->realm);
         if (!realm) { d_free(proxy->owner, entry); window_denied(ctx); return -1; }
         JSValue parts = JS_NewArray(ctx);
         if (JS_IsException(parts)) { d_free(proxy->owner, entry); return -1; }

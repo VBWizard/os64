@@ -504,6 +504,12 @@ struct os64_dom_cluster {
 struct os64_dom {
     os64_js_runtime_t *runtime;
     os64_js_realm_t *realm;
+    /* The binding's pass for libjs's fast queries (js_engine.h § THE FAST
+     * QUERIES): opened on `runtime` when the binding is allocated, closed
+     * when it is freed. Every per-access and per-callback question about
+     * realms, settings and the budget goes through it; a refused pass
+     * answers as the runtime refusing. */
+    os64_js_query_t query;
     os64_dom_cluster_t *cluster;
     JSRuntime *engine;
     os64_html_document_t *document;

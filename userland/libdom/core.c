@@ -159,15 +159,22 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
         d_error(ctx, "InvalidStateError", "DOM binding is closed");
         return false;
     }
-    os64_js_outcome_t outcome;
+    /* The binding's pass compared libdom's ABI with libjs's when it opened;
+     * a caller compiled against another is refused here. The linker keeps
+     * one copy of a string literal its units share, so a caller's is
+     * usually this unit's own and the comparison of text is skipped. */
+    if ((uintptr_t)abi != (uintptr_t)OS64_JS_ABI_ID && os64_strcmp(abi, OS64_JS_ABI_ID) != 0) {
+        d_error(ctx, "InvalidStateError", "DOM runtime is unavailable");
+        return false;
+    }
     if (dom->cluster) {
-        os64_js_realm_t *realm = os64_js_realm_from_context(dom->runtime, ctx, abi, &outcome);
+        os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, ctx);
         for (size_t i = 0; realm && i < dom->cluster->count; ++i)
             if (dom->cluster->members[i]->realm == realm && !dom->cluster->members[i]->closed) return true;
         d_error(ctx, "InvalidStateError", "Context is not a usable cluster member");
         return false;
     }
-    if (os64_js_realm_context(dom->realm, abi, &outcome) != ctx) {
+    if (os64_js_query_realm_context(&dom->query, dom->realm) != ctx) {
         d_error(ctx, "InvalidStateError", "DOM runtime is unavailable");
         return false;
     }
@@ -253,8 +260,7 @@ int d_callback_eligible(os64_dom_t *owner, JSContext *ctx, JSValueConst callback
      * from the registration. A revoked proxy keeps its normal exception. */
     JSContext *function_ctx = JS_GetFunctionRealm(ctx, callback);
     if (!function_ctx) return -1;
-    os64_js_outcome_t outcome;
-    os64_js_realm_t *realm = os64_js_realm_from_context(owner->runtime, function_ctx, OS64_JS_ABI_ID, &outcome);
+    os64_js_realm_t *realm = os64_js_query_realm_from_context(&owner->query, function_ctx);
     if (!realm) {
         d_error(ctx, "InvalidStateError", "Callback realm is unavailable");
         return -1;
@@ -284,9 +290,8 @@ bool d_exception_catchable(JSContext *ctx)
     /* Inside a page's call the budget is asked, which also sees a memory
      * limit the engine has not yet raised to the runtime; anywhere else,
      * whether the runtime has failed. */
-    os64_js_outcome_t probe;
-    os64_js_status_t status = os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &probe);
-    if (status == OS64_JS_BAD_ARGUMENT) return os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &probe) != NULL;
+    os64_js_status_t status = os64_js_query_budget(&dom->query);
+    if (status == OS64_JS_BAD_ARGUMENT) return os64_js_query_realm_context(&dom->query, dom->realm) != NULL;
     return status == OS64_JS_OK;
 }
 
@@ -314,9 +319,7 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi)
 static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin, bool retained_relevant)
 {
     if (!target->binding_origin) return true;
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_settings_realm(target->runtime, OS64_JS_ABI_ID,
-        OS64_JS_SETTINGS_NATIVE_CALLER, &out);
+    os64_js_realm_t *realm = os64_js_query_settings_realm(&target->query, OS64_JS_SETTINGS_NATIVE_CALLER);
     os64_dom_t *source = NULL;
     for (size_t i = 0; realm && i < target->cluster->count; ++i)
         if (target->cluster->members[i]->realm == realm) source = target->cluster->members[i];
@@ -331,8 +334,7 @@ static bool member_access(os64_dom_t *target, JSContext *ctx, bool cross_origin,
 os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role)
 {
     if (!any->cluster) return NULL;
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_settings_realm(any->runtime, OS64_JS_ABI_ID, role, &out);
+    os64_js_realm_t *realm = os64_js_query_settings_realm(&any->query, role);
     for (size_t i = 0; realm && i < any->cluster->count; ++i) {
         os64_dom_t *binding = any->cluster->members[i];
         if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;
@@ -1211,6 +1213,14 @@ static os64_dom_t *allocate_binding(os64_js_runtime_t *runtime, os64_js_realm_t 
 {
     os64_dom_t *dom = os64_calloc(1, sizeof(*dom));
     if (dom == NULL) { outcome->status = OS64_JS_HOST_FAILURE; return NULL; }
+    /* A pass holds nothing of libjs's, so the failure paths that free the
+     * binding unopened or open need no close. */
+    os64_js_outcome_t opened;
+    if (os64_js_query_open(runtime, OS64_JS_ABI_ID, &dom->query, &opened) != OS64_JS_OK) {
+        os64_free(dom);
+        *outcome = opened;
+        return NULL;
+    }
     dom->runtime = runtime;
     dom->realm = realm;
     dom->cluster = cluster;
@@ -1740,6 +1750,7 @@ static void binding_free(os64_dom_t *dom)
     d_free(dom, dom->images);
     d_free(dom, dom->canvases);
     d_free(dom, dom->sweeps);
+    os64_js_query_close(&dom->query);
     if (dom->cluster) dom->cluster->bytes -= sizeof(*dom);
     else os64_free(dom);
 }

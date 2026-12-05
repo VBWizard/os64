@@ -1,0 +1,136 @@
+// tools/frames_cost.c's parts: js-bench.html's five parts as the host driver
+// runs them, and the splits that put each part's cost on one operation.
+// A part NAME is `NAMERound()`, called once a round, and `prepare_NAME()`,
+// called once before the first round.
+var out = document.getElementById('out');
+function noop() {}
+
+// plain: bare identifiers only (js-bench.html's plain part).
+var plainTotal = 0;
+function plainAdd(a, b) { return a + b; }
+function PlainPoint(x, y) { this.x = x; this.y = y; }
+PlainPoint.prototype.norm = function () { return this.x * this.x + this.y * this.y; };
+function plainRound() {
+  var sum = 0, i, p, k;
+  for (i = 0; i < 50000; i++) sum = plainAdd(sum, i & 7);
+  for (i = 0; i < 12500; i++) { p = new PlainPoint(i, i + 1); sum += p.norm() & 1; }
+  var counter = (function () { var n = 0; return function () { return ++n; }; })();
+  for (i = 0; i < 25000; i++) sum += counter() & 1;
+  var bag = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
+  for (i = 0; i < 5000; i++) for (k in bag) sum += bag[k];
+  plainTotal += sum;
+}
+var prepare_plain = noop;
+// plain's splits.
+function gread1Round() { var f, i; for (i = 0; i < 500000; i++) f = plainAdd; return f; }  // a bare global read
+function lcall1Round() { var a = plainAdd, sum = 0, i; for (i = 0; i < 500000; i++) sum = a(sum, i & 7); return sum; }
+function gcall1Round() { var sum = 0, i; for (i = 0; i < 500000; i++) sum = plainAdd(sum, i & 7); return sum; }
+function newp1Round() { var P = PlainPoint, s = 0, i, p; for (i = 0; i < 125000; i++) { p = new P(i, i + 1); s += p.norm() & 1; } return s; }
+function closure1Round() { var counter = (function () { var n = 0; return function () { return ++n; }; })(), s = 0, i; for (i = 0; i < 250000; i++) s += counter() & 1; return s; }
+function forin1Round() { var bag = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8}, s = 0, i, k; for (i = 0; i < 50000; i++) for (k in bag) s += bag[k]; return s; }
+function gbuiltin1Round() { var f, i; for (i = 0; i < 500000; i++) f = Math; return f; }  // an engine global
+var gvar = 1;
+function gvar1Round() { var f = 0, i; for (i = 0; i < 500000; i++) f += gvar; return f; }
+function gwrite1Round() { var i; for (i = 0; i < 500000; i++) gvar = i; }
+function gmiss1Round() { var n = 0, i; for (i = 0; i < 500000; i++) if (typeof nothingHere === 'undefined') n++; return n; }
+function gdoc1Round() { var f, i; for (i = 0; i < 500000; i++) f = document; return f; }  // a Window member, bare
+var prepare_gread1 = noop, prepare_lcall1 = noop, prepare_gcall1 = noop, prepare_newp1 = noop,
+    prepare_closure1 = noop, prepare_forin1 = noop, prepare_gbuiltin1 = noop, prepare_gvar1 = noop,
+    prepare_gwrite1 = noop, prepare_gmiss1 = noop, prepare_gdoc1 = noop;
+
+// window: the same shape of work, every name read and written on the window.
+window.winTotal = 0;
+window.winAdd = function (a, b) { return a + b; };
+globalThis.winBag = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
+self.winCount = 0;
+this.winStep = 1;
+function windowRound() {
+  var i, k;
+  window.winSum = 0;
+  for (i = 0; i < 50000; i++) window.winSum = window.winAdd(window.winSum, i & 7);
+  for (i = 0; i < 25000; i++) globalThis.winCount = globalThis.winCount + self.winStep;
+  for (i = 0; i < 25000; i++) self.winSum += self.winCount & 1;
+  for (i = 0; i < 5000; i++) for (k in globalThis.winBag) window.winSum += globalThis.winBag[k];
+  window.winTotal += window.winSum;
+}
+var prepare_window = noop;
+// window's splits.
+function wget1Round() { var f, i; for (i = 0; i < 200000; i++) f = window.winStep; return f; }
+function wset1Round() { var i; for (i = 0; i < 200000; i++) window.winCount = i; }
+function wdoc1Round() { var f, i; for (i = 0; i < 200000; i++) f = window.document; return f; }        // a getter
+function wproto1Round() { var f, i; for (i = 0; i < 200000; i++) f = window.addEventListener; return f; } // on the chain
+function wbare1Round() { var f, i; for (i = 0; i < 200000; i++) f = window; return f; }                  // `window` itself
+var prepare_wget1 = noop, prepare_wset1 = noop, prepare_wdoc1 = noop, prepare_wproto1 = noop, prepare_wbare1 = noop;
+
+// dom: the DOM's accessors.
+var work = document.getElementById('work');
+function domRound() {
+  var i, el, n = 0;
+  for (i = 0; i < 5000; i++) if (document.getElementById('out')) n++;
+  for (i = 0; i < 500; i++) {
+    el = document.createElement('span');
+    el.textContent = 'item ' + i;
+    work.appendChild(el);
+  }
+  for (el = work.firstChild; el; el = el.nextSibling) n += el.textContent.length & 1;
+  while (work.firstChild) work.removeChild(work.firstChild);
+  return n;
+}
+var prepare_dom = noop;
+// dom's splits: the same work with `document` and `work` held in locals.
+function dlocal1Round() {
+  var d = document, w = work, i, el, n = 0;
+  for (i = 0; i < 5000; i++) if (d.getElementById('out')) n++;
+  for (i = 0; i < 500; i++) { el = d.createElement('span'); el.textContent = 'item ' + i; w.appendChild(el); }
+  for (el = w.firstChild; el; el = el.nextSibling) n += el.textContent.length & 1;
+  while (w.firstChild) w.removeChild(w.firstChild);
+  return n;
+}
+function dgid1Round() { var d = document, n = 0, i; for (i = 0; i < 50000; i++) if (d.getElementById('out')) n++; return n; }
+function dacc1Round() { var w = work, n = 0, i; for (i = 0; i < 200000; i++) if (w.firstChild === null) n++; return n; }
+var prepare_dlocal1 = noop, prepare_dgid1 = noop, prepare_dacc1 = noop;
+
+// cb: callbacks, one timer a round (the P5's f72-cb1 shape; the page's
+// 50-timer chain rides the clock and is its own part there).
+var TIMERS = 1, EVENTS = 5000, THENS = 5000, MICROTASKS = 5000;
+function cbRound() {
+  var target = document.createElement('div'), heard = 0;
+  target.addEventListener('ping', function () { heard++; });
+  for (var i = 0; i < EVENTS; i++) target.dispatchEvent(new Event('ping'));
+  var p = Promise.resolve(0);
+  for (i = 0; i < THENS; i++) p = p.then(function (v) { return v + 1; });
+  p.then(function () {
+    var left = MICROTASKS;
+    function micro() { if (--left > 0) queueMicrotask(micro); else timers(); }
+    queueMicrotask(micro);
+  });
+  function timers() {
+    var left = TIMERS;
+    function tick() { if (--left > 0) setTimeout(tick, 0); }
+    setTimeout(tick, 0);
+  }
+}
+var prepare_cb = noop;
+// cb's splits.
+function evt1Round() { var t = document.createElement('div'), h = 0; t.addEventListener('ping', function () { h++; }); for (var i = 0; i < 20000; i++) t.dispatchEvent(new Event('ping')); }
+function evnew1Round() { var e; for (var i = 0; i < 20000; i++) e = new Event('ping'); return e; }
+function then1Round() { var p = Promise.resolve(0); for (var i = 0; i < 20000; i++) p = p.then(function (v) { return v + 1; }); }
+function micro1Round() { var left = 20000; function micro() { if (--left > 0) queueMicrotask(micro); } queueMicrotask(micro); }
+function timer1Round() { var left = 200; function tick() { if (--left > 0) setTimeout(tick, 0); } setTimeout(tick, 0); }
+var prepare_evt1 = noop, prepare_evnew1 = noop, prepare_then1 = noop, prepare_micro1 = noop, prepare_timer1 = noop;
+
+// misses: names the window lacks, on a document of NAMED elements with ids;
+// and protoread/objread, names that live past the window's named
+// properties on its chain, on the same document.
+var NAMED = 3000, MISSES = 2000, missHeard = 0;
+function makeNamed() {
+  var named = document.getElementById('named');
+  for (var i = 0; i < NAMED; i++) { var el = document.createElement('span'); el.id = 'named' + i; named.appendChild(el); }
+}
+function missdotRound() { for (var i = 0; i < MISSES; i++) if (window.noSuchFeature === undefined) missHeard++; }
+function misstypeofRound() { for (var i = 0; i < MISSES; i++) if (typeof noSuchFeature === 'undefined') missHeard++; }
+function missinRound() { for (var i = 0; i < MISSES; i++) if (!('noSuchFeature' in window)) missHeard++; }
+function protoreadRound() { var f; for (var i = 0; i < MISSES; i++) f = addEventListener; return f; }
+function objreadRound() { var f; for (var i = 0; i < MISSES; i++) f = window.hasOwnProperty; return f; }
+var prepare_missdot = makeNamed, prepare_misstypeof = makeNamed, prepare_missin = makeNamed,
+    prepare_protoread = makeNamed, prepare_objread = makeNamed;

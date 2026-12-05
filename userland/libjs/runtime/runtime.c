@@ -1468,6 +1468,23 @@ JS_PUBLIC JSContext *os64_js_context(os64_js_runtime_t *runtime, const char *cal
     return os64_js_realm_context(primary(runtime), caller_abi, outcome);
 }
 
+/* Whether a realm's context may be lent now: the checks whose answers can
+ * change between two calls, which the checked and the fast forms share. */
+static os64_js_status_t realm_lendable(os64_js_realm_t *realm, const char **why)
+{
+    os64_js_runtime_t *runtime = realm->runtime;
+    if (runtime->destroying || runtime->failure != OS64_JS_OK ||
+        __atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE)) {
+        *why = "runtime has failed";
+        return OS64_JS_FAILED_RUNTIME;
+    }
+    if (realm->failed) {
+        *why = "realm executable state has failed";
+        return OS64_JS_REALM_FAILED;
+    }
+    return OS64_JS_OK;
+}
+
 static JSContext *realm_context(os64_js_realm_t *realm, const char *caller_abi,
                                 os64_js_outcome_t *outcome, bool exported)
 {
@@ -1482,13 +1499,10 @@ static JSContext *realm_context(os64_js_realm_t *realm, const char *caller_abi,
         status(outcome, OS64_JS_ABI_MISMATCH, "binding header ABI mismatch");
         return NULL;
     }
-    if (runtime->destroying || runtime->failure != OS64_JS_OK ||
-        __atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE)) {
-        status(outcome, OS64_JS_FAILED_RUNTIME, "runtime has failed");
-        return NULL;
-    }
-    if (realm->failed) {
-        status(outcome, OS64_JS_REALM_FAILED, "realm executable state has failed");
+    const char *why = NULL;
+    os64_js_status_t refused = realm_lendable(realm, &why);
+    if (refused != OS64_JS_OK) {
+        status(outcome, refused, why);
         return NULL;
     }
     if (exported) owner_legacy_escape(runtime);
@@ -1627,6 +1641,43 @@ JS_PUBLIC bool os64_js_realm_is_retired(const os64_js_realm_t *realm)
     return realm != NULL && realm->retired;
 }
 
+/* Whether settings may be read now, and whether a realm may answer for a
+ * role: the checks whose answers can change between two calls, which the
+ * checked and the fast forms share. */
+static os64_js_status_t settings_open(os64_js_runtime_t *runtime, const char **why)
+{
+    if (owner_callback_cleanup_active(runtime)) {
+        *why = "callback cleanup is executing";
+        return OS64_JS_BUSY;
+    }
+    if (runtime->destroying || runtime->failure != OS64_JS_OK || runtime->allocator.failures ||
+        __atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE)) {
+        *why = "runtime requires root cleanup";
+        return OS64_JS_FAILED_RUNTIME;
+    }
+    if (runtime->setup_realm != NULL) {
+        *why = "private setup cannot expose published settings";
+        return OS64_JS_REALM_INSTALLING;
+    }
+    return OS64_JS_OK;
+}
+static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_realm_t *realm, const char **why)
+{
+    if (realm == NULL || !realm_member(runtime, realm)) {
+        *why = "settings realm is not a member";
+        return OS64_JS_ADMISSION_REFUSED;
+    }
+    if (realm->retired) {
+        *why = "settings realm has retired";
+        return realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED;
+    }
+    if (realm->staged) {
+        *why = "settings realm is installing";
+        return OS64_JS_REALM_INSTALLING;
+    }
+    return OS64_JS_OK;
+}
+
 /* Querying attribution must not consume an exception or run the clock while
  * a caller is unwinding. Execution admission separately observes its budget. */
 static os64_js_status_t settings_ready(os64_js_runtime_t *runtime, const char *abi,
@@ -1639,26 +1690,17 @@ static os64_js_status_t settings_ready(os64_js_runtime_t *runtime, const char *a
         return status(out, OS64_JS_BAD_ARGUMENT, "runtime and ABI are required");
     if (os64_strcmp(abi, OS64_JS_ABI_ID) != 0)
         return status(out, OS64_JS_ABI_MISMATCH, "binding header ABI mismatch");
-    if (owner_callback_cleanup_active(runtime))
-        return status(out, OS64_JS_BUSY, "callback cleanup is executing");
-    if (runtime->destroying || runtime->failure != OS64_JS_OK || runtime->allocator.failures ||
-        __atomic_load_n(&runtime->cancelled, __ATOMIC_ACQUIRE))
-        return status(out, OS64_JS_FAILED_RUNTIME, "runtime requires root cleanup");
-    if (runtime->setup_realm != NULL)
-        return status(out, OS64_JS_REALM_INSTALLING, "private setup cannot expose published settings");
-    return OS64_JS_OK;
+    const char *why = NULL;
+    os64_js_status_t refused = settings_open(runtime, &why);
+    return refused == OS64_JS_OK ? OS64_JS_OK : status(out, refused, why);
 }
 
 static os64_js_status_t settings_eligible(os64_js_runtime_t *runtime, os64_js_realm_t *realm,
                                           os64_js_outcome_t *out)
 {
-    if (realm == NULL || !realm_member(runtime, realm))
-        return status(out, OS64_JS_ADMISSION_REFUSED, "settings realm is not a member");
-    if (realm->retired)
-        return status(out, realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED, "settings realm has retired");
-    if (realm->staged)
-        return status(out, OS64_JS_REALM_INSTALLING, "settings realm is installing");
-    return OS64_JS_OK;
+    const char *why = NULL;
+    os64_js_status_t refused = settings_admits(runtime, realm, &why);
+    return refused == OS64_JS_OK ? OS64_JS_OK : status(out, refused, why);
 }
 
 static JSValue scoped_settings_body(JSContext *context, void *opaque)
@@ -1869,23 +1911,45 @@ static JSContext *settings_context(os64_js_runtime_t *runtime, os64_js_settings_
     }
 }
 
+/* The realm answering for a role, once settings_open has passed; NULL with
+ * the refusal and its reason otherwise. Shared by the checked and the fast
+ * forms. */
+static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                        os64_js_status_t *refused, const char **why)
+{
+    if (!settings_role_valid(role)) {
+        *refused = OS64_JS_BAD_ARGUMENT;
+        *why = "unknown settings role";
+        return NULL;
+    }
+    if (runtime->settings_calls == NULL || !runtime->active || !runtime->turn) {
+        *refused = OS64_JS_ADMISSION_REFUSED;
+        *why = "no checked settings scope is active";
+        return NULL;
+    }
+    os64_js_realm_t *realm = realm_for_context(runtime, settings_context(runtime, role));
+    *refused = settings_admits(runtime, realm, why);
+    if (*refused != OS64_JS_OK) return NULL;
+    owner_legacy_escape(runtime);
+    return realm;
+}
+
 JS_PUBLIC os64_js_realm_t *os64_js_settings_realm(os64_js_runtime_t *runtime,
     const char *caller_abi, os64_js_settings_role_t role, os64_js_outcome_t *outcome)
 {
     if (settings_ready(runtime, caller_abi, outcome) != OS64_JS_OK) return NULL;
-    if (!settings_role_valid(role)) {
-        status(outcome, OS64_JS_BAD_ARGUMENT, "unknown settings role");
-        return NULL;
-    }
-    if (runtime->settings_calls == NULL || !runtime->active || !runtime->turn) {
-        status(outcome, OS64_JS_ADMISSION_REFUSED, "no checked settings scope is active");
-        return NULL;
-    }
-    JSContext *context = settings_context(runtime, role);
-    os64_js_realm_t *realm = realm_for_context(runtime, context);
-    if (settings_eligible(runtime, realm, outcome) != OS64_JS_OK) return NULL;
-    owner_legacy_escape(runtime);
+    os64_js_status_t refused;
+    const char *why = NULL;
+    os64_js_realm_t *realm = settings_lookup(runtime, role, &refused, &why);
+    if (realm == NULL) status(outcome, refused, why);
     return realm;
+}
+
+/* Whether a value and a record may be captured: the arguments' own check. */
+static bool capture_arguments(JSValueConst value, const os64_js_callback_t *record)
+{
+    return record != NULL && record->runtime == NULL && record->incumbent == NULL &&
+        JS_IsUndefined(record->value) && JS_IsObject(value);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_callback_capture(os64_js_runtime_t *runtime,
@@ -1894,8 +1958,7 @@ JS_PUBLIC os64_js_status_t os64_js_callback_capture(os64_js_runtime_t *runtime,
 {
     os64_js_status_t result = settings_ready(runtime, caller_abi, outcome);
     if (result != OS64_JS_OK) return result;
-    if (record == NULL || record->runtime != NULL || record->incumbent != NULL ||
-        !JS_IsUndefined(record->value) || !JS_IsObject(value))
+    if (!capture_arguments(value, record))
         return status(outcome, OS64_JS_BAD_ARGUMENT, "an object and empty callback record are required");
     os64_js_realm_t *incumbent = os64_js_settings_realm(runtime, caller_abi,
         OS64_JS_SETTINGS_INCUMBENT, outcome);
@@ -2226,6 +2289,14 @@ os64_js_status_t js_owner_runtime_activate(os64_js_runtime_t *runtime, const cha
     return realm_activate(realm, caller_abi, outcome, false);
 }
 
+/* The budget's verdict inside an active budgeted call: OK, the sticky
+ * failure observe() latched, or BAD_ARGUMENT outside such a call. */
+static os64_js_status_t budget_status(os64_js_runtime_t *runtime)
+{
+    if (!runtime->active || !runtime->turn) return OS64_JS_BAD_ARGUMENT;
+    return observe(runtime) ? runtime->failure : OS64_JS_OK;
+}
+
 JS_PUBLIC os64_js_status_t os64_js_check_budget(os64_js_runtime_t *runtime,
                                                const char *caller_abi,
                                                os64_js_outcome_t *outcome)
@@ -2237,12 +2308,91 @@ JS_PUBLIC os64_js_status_t os64_js_check_budget(os64_js_runtime_t *runtime,
         return status(outcome, OS64_JS_BAD_ARGUMENT, "runtime and ABI are required");
     if (os64_strcmp(caller_abi, OS64_JS_ABI_ID) != 0)
         return status(outcome, OS64_JS_ABI_MISMATCH, "binding header ABI mismatch");
-    if (!runtime->active || !runtime->turn)
+    os64_js_status_t result = budget_status(runtime);
+    if (result == OS64_JS_OK) return OS64_JS_OK;
+    if (result == OS64_JS_BAD_ARGUMENT)
         return status(outcome, OS64_JS_BAD_ARGUMENT, "an active budgeted callback is required");
-    if (!observe(runtime)) return OS64_JS_OK;
     outcome->limit = runtime->failed_limit;
     outcome->host_error = runtime->host_error;
-    return status(outcome, runtime->failure, "native work exceeded the active runtime budget");
+    return status(outcome, result, "native work exceeded the active runtime budget");
+}
+
+/* ── The fast queries (os64_js_query_*, js_engine.h § THE FAST QUERIES) ──
+ * Each answers what its checked form answers, from the same shared checks
+ * (realm_lendable, settings_open, settings_lookup, budget_status). What a
+ * fast form leaves out is what cannot change while its pass is open, the
+ * ABI the pass compared when it opened, and what only an outcome needs:
+ * the outcome's zeroing and the walk that refuses an outcome in use. */
+static bool query_open(const os64_js_query_t *query)
+{
+    return query != NULL && query->_runtime != NULL &&
+        query->_incarnation == js_owner_runtime_incarnation(query->_runtime);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_query_open(os64_js_runtime_t *runtime, const char *caller_abi,
+    os64_js_query_t *query, os64_js_outcome_t *outcome)
+{
+    if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (outcome_in_use(runtime, outcome)) return OS64_JS_BUSY;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (runtime == NULL || caller_abi == NULL || query == NULL)
+        return status(outcome, OS64_JS_BAD_ARGUMENT, "runtime, ABI and pass are required");
+    if (os64_strcmp(caller_abi, OS64_JS_ABI_ID) != 0)
+        return status(outcome, OS64_JS_ABI_MISMATCH, "binding header ABI mismatch");
+    if (runtime->destroying) return status(outcome, OS64_JS_FAILED_RUNTIME, "runtime is being destroyed");
+    *query = (os64_js_query_t){runtime, js_owner_runtime_incarnation(runtime)};
+    return OS64_JS_OK;
+}
+
+JS_PUBLIC void os64_js_query_close(os64_js_query_t *query)
+{
+    if (query != NULL) *query = (os64_js_query_t)OS64_JS_QUERY_INIT;
+}
+
+JS_PUBLIC JSContext *os64_js_query_realm_context(const os64_js_query_t *query, os64_js_realm_t *realm)
+{
+    if (!query_open(query) || realm == NULL || realm->runtime != query->_runtime) return NULL;
+    const char *why;
+    if (realm_lendable(realm, &why) != OS64_JS_OK) return NULL;
+    owner_legacy_escape(realm->runtime);
+    return realm->context;
+}
+
+JS_PUBLIC os64_js_realm_t *os64_js_query_realm_from_context(const os64_js_query_t *query, JSContext *context)
+{
+    if (os64_js_query_realm_context(query, primary(query != NULL ? query->_runtime : NULL)) == NULL) return NULL;
+    return realm_for_context(query->_runtime, context);
+}
+
+JS_PUBLIC os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *query,
+    os64_js_settings_role_t role)
+{
+    if (!query_open(query)) return NULL;
+    const char *why;
+    os64_js_status_t refused;
+    if (settings_open(query->_runtime, &why) != OS64_JS_OK) return NULL;
+    return settings_lookup(query->_runtime, role, &refused, &why);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_query_budget(const os64_js_query_t *query)
+{
+    if (!query_open(query)) return OS64_JS_BAD_ARGUMENT;
+    return budget_status(query->_runtime);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_query_callback_capture(const os64_js_query_t *query,
+    JSValueConst value, os64_js_callback_t *record)
+{
+    if (!query_open(query)) return OS64_JS_BAD_ARGUMENT;
+    os64_js_runtime_t *runtime = query->_runtime;
+    const char *why;
+    os64_js_status_t refused = settings_open(runtime, &why);
+    if (refused != OS64_JS_OK) return refused;
+    if (!capture_arguments(value, record)) return OS64_JS_BAD_ARGUMENT;
+    os64_js_realm_t *incumbent = settings_lookup(runtime, OS64_JS_SETTINGS_INCUMBENT, &refused, &why);
+    if (incumbent == NULL) return refused;
+    *record = (os64_js_callback_t){JS_DupValueRT(runtime->engine, value), runtime, incumbent};
+    return OS64_JS_OK;
 }
 
 JS_PUBLIC JSClassID os64_js_class_id(JSClassID *slot)

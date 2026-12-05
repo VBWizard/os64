@@ -333,11 +333,9 @@ bool d_synchronous_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
         record->captured.value = JS_DupValue(ctx, value);
         return true;
     }
-    os64_js_outcome_t out;
     JSContext *associated = JS_GetObjectRealm(ctx, value);
-    record->entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-    if (!record->entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID,
-            value, &record->captured, &out) != OS64_JS_OK) {
+    record->entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+    if (!record->entry || os64_js_query_callback_capture(&dom->query, value, &record->captured) != OS64_JS_OK) {
         d_error(ctx, "InvalidStateError", "Synchronous callback settings are unavailable");
         return false;
     }
@@ -414,11 +412,9 @@ static bool scheduled_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst valu
 {
     *record = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
     if (enabled) {
-        os64_js_outcome_t out;
         JSContext *associated = JS_GetCallbackRealm(ctx, value);
-        record->entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-        if (!record->entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID,
-                value, &record->captured, &out) != OS64_JS_OK) {
+        record->entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+        if (!record->entry || os64_js_query_callback_capture(&dom->query, value, &record->captured) != OS64_JS_OK) {
             d_error(ctx, "InvalidStateError", "Scheduled callback settings are unavailable");
             return false;
         }
@@ -453,8 +449,7 @@ int d_captured_eligible(os64_dom_t *dom, JSContext *ctx, const DScheduledCallbac
             os64_js_realm_is_retired(record->entry)) return 0;
         /* The executable-realm lookup runs no author code. Its revoked-proxy
          * exception belongs to the associated realm, just as invocation does. */
-        os64_js_outcome_t out;
-        ctx = os64_js_realm_context(record->entry, OS64_JS_ABI_ID, &out);
+        ctx = os64_js_query_realm_context(&dom->query, record->entry);
         if (!ctx) return 0;
     }
     return d_callback_eligible(dom, ctx, record->value);

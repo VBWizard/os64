@@ -93,8 +93,7 @@ bool d_window_named_match(const os64_html_node_t *node, const char *name)
 static int window_names_poll(os64_dom_t *dom, JSContext *ctx, size_t *steps)
 {
     if (++*steps % 64) return 0;
-    os64_js_outcome_t out;
-    os64_js_status_t status = os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &out);
+    os64_js_status_t status = os64_js_query_budget(&dom->query);
     if (status == OS64_JS_OK || status == OS64_JS_BAD_ARGUMENT) return 0;
     d_error(ctx, "InvalidStateError", "Window name lookup requires a live script budget");
     return -1;
@@ -227,8 +226,7 @@ typedef struct {
 static bool window_upkeep_count(DWindowUpkeep *u, DWindowName name, int delta)
 {
     if (u->ctx == NULL) {
-        os64_js_outcome_t out;
-        u->ctx = os64_js_realm_context(u->dom->realm, OS64_JS_ABI_ID, &out);
+        u->ctx = os64_js_query_realm_context(&u->dom->query, u->dom->realm);
         if (u->ctx == NULL) return false;
         u->pending = JS_HasException(u->ctx);
     }
