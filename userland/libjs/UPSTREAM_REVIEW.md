@@ -249,3 +249,24 @@ be refused with the collector unasked (DEBTS.md). The counts gain the runs whose
 the limit itself; libjs's allocator counts each refusal. The public
 collector struct grew, so the ABI identifier is os64-js/6. Covered by the
 runtime host suite's limit case and `tools/test_collector_limit_mutants.py`.
+
+Patch 0050 lets an owned job carry a host payload inside its queue entry
+(`JS_EnqueueJobPayload`, `JSJobPayloadClass`): the entry is allocated with
+room after it for the class and the payload's bytes, its body is the
+engine's own `js_payload_job`, which calls the class's `run` and then its
+`finalize`, and the discard path, which the failed-code branch and the
+runtime's teardown both take, calls `finalize` for an entry that never ran.
+So a host's scheduled callback is one allocation, the entry, where it was
+the entry, a holder object for the capture and the holder's record. The
+payload's references are held from outside the object graph, as a job's
+arguments are, so the collector's cycle walk never lowers them and nothing
+marks a payload. An ordinary job is untouched: `JSJobEntry` keeps its size,
+the executed path asks nothing new (only discard compares the body against
+`js_payload_job`), and the entry helper that both enqueue forms share is
+`force_inline`, so an ordinary enqueue's zero `extra` folds away and no
+helper symbol is left in the object. It adds a function and a struct of the
+host's own and changes no structure the ABI shares, so the ABI identifier
+stays. Covered by the runtime host suite's job-payload cases (a payload
+runs and is finalized once; teardown finalizes a queued one once) and the
+DOM host suite's scheduled-settings cases (teardown with a payload job
+queued, and each enqueue allocation refused).

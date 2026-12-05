@@ -1,0 +1,145 @@
+# An owned job whose body is C and whose payload rides inside the queue entry,
+# so a host's scheduled callback is one allocation (the entry) instead of an
+# entry, a holder object and a record. The payload's finalize runs exactly
+# once: after its run, on discard (teardown included), or in place of a run
+# refused for failed code. Nothing marks a payload: a queued job's references
+# are roots, as its arguments are.
+# An ordinary job costs what it did: JSJobEntry is untouched (104 bytes on
+# x86-64, gdb's sizeof on the built core), the executed path gains no branch
+# (only the discard and failed-code paths ask whether an entry carries a
+# payload), and the entry helper is force_inline, so an ordinary enqueue's
+# zero `extra` folds away (nm: no js_enqueue_job_entry symbol is left).
+# tools/frames_cost.sh's off-mode parts (cb, micro1, evt1, then1, plain)
+# each moved under 2 per cent between builds without and with it.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -2579,20 +2579,30 @@
+ static JSValue promise_reaction_job(JSContext *ctx, int argc, JSValueConst *argv);
+ static JSContext *js_promise_function_realm(JSContext *ctx, JSValueConst function, BOOL job_owner);
+ 
+-static int JS_EnqueueJob2(JSContext *ctx, JSContext *owner, JSContext *activity,
++/* A payload job's entry: argc is 0, and the bytes after the entry are the
++   host's class and payload in place of arguments. */
++typedef struct JSJobPayload {
++    const JSJobPayloadClass *cls;
++    uint64_t data[];
++} JSJobPayload;
++
++/* `extra` bytes follow the arguments, for a payload. Inlined, so an
++   ordinary enqueue's constant zero folds away. */
++static force_inline JSJobEntry *js_enqueue_job_entry(JSContext *ctx, JSContext *owner, JSContext *activity,
+                           JSJobFunc *job_func, int argc, JSValueConst *argv,
+-                          BOOL no_exception, JSContext *incumbent, JSValueConst script, BOOL neutral_settings)
++                          BOOL no_exception, JSContext *incumbent, JSValueConst script, BOOL neutral_settings,
++                          size_t extra)
+ {
+     JSRuntime *rt = ctx->rt;
+     JSJobEntry *e;
+     int i;
+ 
+     if (no_exception)
+-        e = js_malloc_rt(ctx->rt, sizeof(*e) + argc * sizeof(JSValue));
++        e = js_malloc_rt(ctx->rt, sizeof(*e) + argc * sizeof(JSValue) + extra);
+     else
+-        e = js_malloc(ctx, sizeof(*e) + argc * sizeof(JSValue));
++        e = js_malloc(ctx, sizeof(*e) + argc * sizeof(JSValue) + extra);
+     if (!e)
+-        return -1;
++        return NULL;
+     e->realm = JS_DupContext(ctx);
+     e->owner = owner ? JS_DupContext(owner) : NULL;
+     e->activity = activity ? JS_DupContext(activity) : NULL;
+@@ -2617,6 +2627,46 @@
+         e->argv[i] = JS_DupValue(ctx, argv[i]);
+     }
+     list_add_tail(&e->link, job_func == js_finrec_task ? &rt->finalization_tasks : &rt->job_list);
++    return e;
++}
++
++static int JS_EnqueueJob2(JSContext *ctx, JSContext *owner, JSContext *activity,
++                          JSJobFunc *job_func, int argc, JSValueConst *argv,
++                          BOOL no_exception, JSContext *incumbent, JSValueConst script, BOOL neutral_settings)
++{
++    return js_enqueue_job_entry(ctx, owner, activity, job_func, argc, argv, no_exception,
++                                incumbent, script, neutral_settings, 0) ? 0 : -1;
++}
++
++/* The payload job's body: argc is 0 and argv is the payload's storage. The
++   payload is released here once its body has run; js_discard_job and the
++   failed-code refusal release the payloads whose bodies never run. */
++static JSValue js_payload_job(JSContext *ctx, int argc, JSValueConst *argv)
++{
++    JSJobPayload *p = (JSJobPayload *)argv;
++    JSValue result = p->cls->run(ctx, p->data);
++    p->cls->finalize(ctx->rt, p->data);
++    return result;
++}
++
++static void js_job_payload_finalize(JSRuntime *rt, JSJobEntry *e)
++{
++    JSJobPayload *p = (JSJobPayload *)e->argv;
++    p->cls->finalize(rt, p->data);
++}
++
++int JS_EnqueueJobPayload(JSContext *ctx, JSContext *owner, JSContext *activity,
++                         const JSJobPayloadClass *cls, const void *payload, size_t size)
++{
++    assert((!owner || owner->rt == ctx->rt) && (!activity || activity->rt == ctx->rt));
++    assert(cls && cls->run && cls->finalize);
++    JSJobEntry *e = js_enqueue_job_entry(ctx, owner, activity, js_payload_job, 0, NULL, FALSE,
++                                         NULL, JS_UNDEFINED, FALSE, sizeof(JSJobPayload) + size);
++    if (!e)
++        return -1;
++    JSJobPayload *p = (JSJobPayload *)e->argv;
++    p->cls = cls;
++    memcpy(p->data, payload, size);
+     return 0;
+ }
+ 
+@@ -2656,6 +2706,8 @@
+     js_job_unlink(e);
+     for (i = 0; i < e->argc; i++)
+         JS_FreeValueRT(rt, e->argv[i]);
++    if (e->job_func == js_payload_job)
++        js_job_payload_finalize(rt, e);
+     if (e->owner) JS_FreeContext(e->owner);
+     if (e->activity) JS_FreeContext(e->activity);
+     if (e->incumbent) JS_FreeContext(e->incumbent);
+@@ -2822,9 +2874,11 @@
+     rt->job_callback_script = e->script_or_module;
+     if (ctx->executable_failed || (e->owner && e->owner->executable_failed) ||
+         (e->activity && e->activity->executable_failed) ||
+-        (e->incumbent && e->incumbent->executable_failed))
++        (e->incumbent && e->incumbent->executable_failed)) {
+         res = js_throw_failed_code(ctx);
+-    else if (e->incumbent && e->owner) {
++        if (e->job_func == js_payload_job)
++            js_job_payload_finalize(rt, e);
++    } else if (e->incumbent && e->owner) {
+         /* The admitted job supplies a backup for engine continuation work
+            after HostCallJobCallback has popped the captured incumbent. */
+         if (!JS_RunWithSettings(e->owner, e->owner, js_job_settings_body, e, &res))
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1221,6 +1221,21 @@
+  * author callbacks reached by its algorithm. Raw Owned jobs are unchanged. */
+ int JS_EnqueueJobNeutralSettings(JSContext *ctx, JSJobFunc *job_func,
+                                  int argc, JSValueConst *argv);
++/* An owned job whose body is C: `size` bytes of the host's own payload ride
++ * inside the queue entry, so the job is one allocation. Enqueueing copies
++ * the payload and takes over every reference in it; a refusal (-1, with the
++ * engine's exception pending) leaves them the caller's. `run` is the body.
++ * `finalize` releases the payload's references exactly once: after `run`
++ * returns, when the body never runs (failed code), and when the entry is
++ * discarded, the runtime's teardown included. The queue's references are
++ * roots of the collector, as an ordinary job's arguments are, so nothing
++ * marks a payload. Entries without a payload are unchanged. */
++typedef struct JSJobPayloadClass {
++    JSValue (*run)(JSContext *ctx, void *payload);
++    void (*finalize)(JSRuntime *rt, void *payload);
++} JSJobPayloadClass;
++int JS_EnqueueJobPayload(JSContext *ctx, JSContext *owner, JSContext *activity,
++                         const JSJobPayloadClass *cls, const void *payload, size_t size);
+ /* Peek allocates nothing and borrows until a queue mutation. Discard
+  * releases the head's holds (including native finalizers), not its body. */
+ JS_BOOL JS_PeekPendingJob(JSRuntime *rt, JSJobInfo *info);
