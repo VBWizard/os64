@@ -7107,8 +7107,13 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     return __real_yonder_scripts_new(doc, state, &selected);
 }
 /* The frames switch's admission (frames_root_cases): the next N refused
- * BAD_ARGUMENT, unconsumed, as the door refuses an origin it will not take. */
+ * BAD_ARGUMENT, unconsumed, as the door refuses an origin it will not take.
+ * The two counts are the start's rows with no standalone twin, so the
+ * refusal sweep can show it reached each: an admission that consumed the
+ * document and state and made no binding, and a root context that consumed
+ * the binding and was discarded (the binding departed). */
 static int frames_refuse_admission;
+static unsigned frames_consumed_unbound, frames_consumed_discarded;
 os64_dom_admission_t __real_os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *,
     os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
     const way_origin_t *, const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
@@ -7122,8 +7127,21 @@ os64_dom_admission_t __wrap_os64_dom_create_in_realm_with_origin_and_audio(os64_
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return (os64_dom_admission_t){0};
     }
-    return __real_os64_dom_create_in_realm_with_origin_and_audio(cluster, realm, doc, state, options, origin,
-                                                                 provider, live, outcome);
+    os64_dom_admission_t a = __real_os64_dom_create_in_realm_with_origin_and_audio(cluster, realm, doc, state,
+                                                                                  options, origin, provider, live,
+                                                                                  outcome);
+    if (a.consumed && a.binding == NULL) frames_consumed_unbound++;
+    return a;
+}
+os64_dom_context_result_t __real_os64_dom_context_create(os64_dom_cluster_t *, os64_dom_context_t *, os64_dom_t *,
+    const os64_html_node_t *, const char *, os64_js_outcome_t *);
+os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
+    os64_dom_t *initial, const os64_html_node_t *frame_element, const char *name, os64_js_outcome_t *outcome)
+{
+    os64_dom_context_result_t r = __real_os64_dom_context_create(cluster, parent, initial, frame_element, name,
+                                                                 outcome);
+    if (r.consumed && r.context == NULL) frames_consumed_discarded++;
+    return r;
 }
 static os64_js_runtime_t *teardown_fixture_runtime;
 os64_js_status_t __wrap_os64_js_create_with_teardown(const os64_js_config_t *config,
@@ -14840,6 +14858,7 @@ static void frames_root_cases(void) {
      * makes): the page reads with or without its scripts, never in between,
      * and its drop frees the cluster whichever row failed. */
     unsigned rows = 0, without = 0;
+    frames_consumed_unbound = frames_consumed_discarded = 0;
     for (size_t cut = 1; cut <= 4000; cut++) {
         before = live;
         probe_host_cut = cut;
@@ -14857,8 +14876,12 @@ static void frames_root_cases(void) {
         if (!reached) break;
         rows++;
     }
-    printf("frames start: %u allocations refused in turn, %u left the page without scripts\n", rows, without);
+    printf("frames start: %u allocations refused in turn, %u left the page without scripts; "
+           "%u admissions consumed with no binding, %u root contexts consumed and discarded\n",
+           rows, without, frames_consumed_unbound, frames_consumed_discarded);
     check(rows > 0 && without > 0, "frames start: the sweep reached the start's allocations");
+    check(frames_consumed_unbound > 0, "frames start: the sweep reached an admission consumed with no binding");
+    check(frames_consumed_discarded > 0, "frames start: the sweep reached a root context consumed and discarded");
 }
 
 int main(void)
