@@ -388,9 +388,9 @@ raw global as the receiver only when it was given the proxy and the
 proxy is the global's identity, so script still sees the proxy as `this`
 and another receiver is kept. delete, define, own keys and descriptors
 keep the full path, and anything that fails the rule takes it unchanged.
-After this cure the host driver reads window 2.3x and dom 1.02x, from
-5.2x and 1.23x; what remains on `window.` is the bare `window` read and
-the forward itself (DEBTS.md, H).
+After this cure the host driver reads window 2.6x and dom 1.1x, from
+5.2x and 1.23x; what remains on `window.` is the bare `window` read, the
+admission checks and the forward itself (DEBTS.md, H).
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
