@@ -72,8 +72,181 @@ static void window_names_failure_cases(void)
     }
 }
 
+/* THE NAME INDEX (window_index.inc). The suite is built with the
+ * cross-check, so every lookup below is also answered by a walk and a
+ * disagreement stops the run; the asserts name what each step means. */
+/* indexRefusedInsert(node): `node` appended to the body by libhtml itself,
+ * so the only libdom allocation the insertion makes is upkeep's, and that
+ * one is refused. The engine's allocations are not cut: one refused fails
+ * the whole runtime, which is not upkeep's to survive. */
+static size_t window_index_cut_hit, window_index_cut_pending;
+static os64_dom_t *window_index_dom;
+static JSValue window_index_insert(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "indexRefusedInsert: a node");
+    const os64_html_node_t *node = d_node(window_index_dom, ctx, argv[0]);
+    if (node == NULL) return JS_EXCEPTION;
+    os64_html_document_t *doc = window_index_dom->document;
+    size_t before = dom_attempts;
+    dom_fail_at = dom_attempts + 1;
+    int64_t status = os64_html_insert(doc, doc->body, (os64_html_node_t *)node, NULL);
+    window_index_cut_hit += dom_attempts > before;
+    window_index_cut_pending += JS_HasException(ctx);
+    dom_fail_at = 0;
+    if (status != OS64_HTML_OK) return JS_ThrowInternalError(ctx, "indexRefusedInsert: refused");
+    return JS_UNDEFINED;
+}
+
+static uint32_t window_index_atoms(os64_dom_t *dom)
+{
+    JSMemoryUsage usage;
+    JS_ComputeMemoryUsage(dom->engine, &usage);
+    return (uint32_t)usage.atom_count;
+}
+
+static void window_index_cases(void)
+{
+    for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
+        CeFixture f;
+        /* The bindings alone: authority_open's setup assigns globals, and an
+         * assignment asks the named-properties object along the chain. */
+        if (!authority_bindings_open(&f, policy, 3)) { check(false, "name index: fixture"); ce_close(&f); continue; }
+        os64_dom_t *dom = f.bindings[0];
+        check(dom->window_index == NULL, "name index: installing a binding builds no index");
+        realm_script(ce_realms[0],
+            "let b=document.body;for(let i=0;i<200;i++){let e=document.createElement('span');e.id='zq'+i;b.append(e)}"
+            "b.insertAdjacentHTML('beforeend','<form name=early></form>');",
+            "name index: a page's DOM work without a named lookup");
+        check(dom->window_index == NULL, "name index: no named lookup, no index and no consumer");
+        uint32_t atoms_before = window_index_atoms(dom);
+        {
+            JSValue global = JS_GetGlobalObject(ce_contexts[0]);
+            check(JS_DefinePropertyValueStr(ce_contexts[0], global, "C", JS_GetGlobalObject(ce_contexts[2]),
+                                            JS_PROP_C_W_E) >= 0, "name index: the same-origin member's window");
+            JS_FreeValue(ce_contexts[0], global);
+        }
+        check(dom->window_index == NULL, "name index: defining a global asks no named lookup");
+        for (int r = 0; r <= 2; r += 2)
+            realm_script(ce_realms[r], "Object.defineProperty(globalThis,'assert',{value:function(x,m){if(!x)throw Error(m||'assertion')}});",
+                "name index: assert defined");
+        realm_script(ce_realms[0], "assert(typeof absentName==='undefined'&&early instanceof HTMLFormElement);",
+            "name index: the first named lookup");
+        check(dom->window_index && dom->window_index->slots && dom->window_index->listening &&
+              dom->window_index->builds == 1, "name index: built at the first named lookup, consumer registered");
+        check(window_index_atoms(dom) >= atoms_before + 200, "name index: an atom held for each name");
+        size_t names_bytes = os64_dom_memory(dom, OS64_DOM_MEM_NAMES).bytes;
+        check(names_bytes >= 201 * sizeof(DWindowNameSlot), "name index: charged to the binding's dom bytes");
+        /* The last lines give an element two `id` records, one in a
+         * namespace: named access reads the first of the qualified name, as
+         * its walk always has (DEBTS.md, "The Window's named properties read
+         * an id or a name in any namespace"), and the index must agree. */
+        realm_script(ce_realms[0],
+            "let e=document.createElement('div');b.append(e);assert(window.k1===undefined);"
+            "e.id='k1';assert(window.k1===e);e.id='k2';assert(window.k1===undefined&&window.k2===e);"
+            "e.removeAttribute('id');assert(window.k2===undefined);e.setAttribute('id','k3');assert(k3===e);"
+            "for(let t of ['embed','form','img','object']){let n=document.createElement(t);b.append(n);"
+            "n.setAttribute('name','n'+t);assert(window['n'+t]===n,t);n.setAttribute('name','m'+t);"
+            "assert(window['n'+t]===undefined&&window['m'+t]===n,t);n.removeAttribute('name');assert(window['m'+t]===undefined,t);}"
+            "let d=document.createElement('div');b.append(d);d.setAttribute('name','nodiv');assert(window.nodiv===undefined);"
+            "let im=document.createElement('img');im.id='same';im.name='same';b.append(im);assert(window.same===im);"
+            "im.name='other';assert(window.same===im&&window.other===im);im.id='other';"
+            "assert(window.same===undefined&&window.other===im);im.removeAttribute('name');assert(window.other===im);"
+            "im.removeAttribute('id');assert(window.other===undefined);"
+            "let ns=document.createElement('p');b.append(ns);ns.setAttributeNS('urn:x','id','nsid');assert(window.nsid===ns);"
+            "ns.setAttribute('id','renamed');assert(window.nsid===undefined&&window.renamed===ns);"
+            "ns.setAttributeNS(null,'id','plain');assert(window.renamed===ns&&window.plain===undefined);"
+            "ns.removeAttributeNS('urn:x','id');assert(window.renamed===undefined&&window.plain===ns);ns.remove();"
+            "assert(window.plain===undefined);",
+            "name index: id and name set, changed and removed on every tag that counts and one that does not");
+        realm_script(ce_realms[0],
+            "let s=document.createElement('section');s.innerHTML='<i id=s1></i><form name=s2></form><b><img name=s3></b>';"
+            "assert(window.s1===undefined);b.append(s);assert(s1===s.firstChild&&s2 instanceof HTMLFormElement&&s3.localName==='img');"
+            "let other=document.createElement('div');b.append(other);other.append(s);assert(window.s1===s.firstChild);"
+            "b.prepend(s);assert(window.s1===s.firstChild);s.remove();"
+            "assert(window.s1===undefined&&window.s2===undefined&&window.s3===undefined);"
+            "let fr=document.createDocumentFragment();fr.append(s);let f1=document.createElement('i');f1.id='f1';fr.append(f1);"
+            "b.append(fr);assert(window.s1===s.firstChild&&window.f1===f1);"
+            "b.replaceChildren(...b.childNodes);assert(window.f1===f1);s.replaceWith(f1);assert(window.s1===undefined&&window.f1===f1);"
+            "other.innerHTML='<u id=ih></u><u id=ih></u>';assert(window.ih.length===2);other.innerHTML='';assert(window.ih===undefined);"
+            "other.innerHTML='<u id=tc></u>';assert(window.tc===other.firstChild);other.textContent='x';assert(window.tc===undefined);",
+            "name index: inserted, removed, moved, a subtree and a fragment as one, innerHTML, textContent, replaceChildren");
+        realm_script(ce_realms[0],
+            "let a1=document.createElement('p');a1.id='dup';let a2=document.createElement('p');a2.id='dup';b.append(a1,a2);"
+            "let c=window.dup;assert(c instanceof HTMLCollection&&c.length===2&&c[0]===a1);"
+            "a2.remove();assert(window.dup===a1);b.append(a2);assert(window.dup.length===2);a1.remove();assert(window.dup===a2);"
+            "a2.remove();assert(window.dup===undefined);",
+            "name index: two elements with one name: the collection, and either removed");
+        /* A stale first element cannot be read: the cache holds the only
+         * element with the name, a second joins after it, the first is
+         * removed and collected, and the lookup answers the second. */
+        realm_script(ce_realms[0],
+            "b.insertAdjacentHTML('beforeend','<u id=stale>first</u>');assert(window.stale.textContent==='first');"
+            "b.insertAdjacentHTML('beforeend','<u id=stale>second</u>');assert(window.stale.length===2);",
+            "name index: the cached first element, then a second");
+        JS_RunGC(dom->engine);
+        realm_script(ce_realms[0],
+            "b.querySelector('u').remove();",
+            "name index: the cached first element removed");
+        JS_RunGC(dom->engine);
+        realm_script(ce_realms[0], "assert(window.stale.textContent==='second');",
+            "name index: a stale first element is never read; the second answers");
+        realm_script(ce_realms[0],
+            "let h=document.createElement('div');b.append(h);let sr=h.attachShadow({mode:'open'});"
+            "let mv=document.createElement('i');mv.id='mv';b.append(mv);assert(window.mv===mv);"
+            "sr.append(mv);assert(window.mv===undefined);mv.id='mv2';assert(window.mv2===undefined);b.append(mv);assert(window.mv2===mv);"
+            "let t=document.createElement('template');b.append(t);t.content.append(mv);assert(window.mv2===undefined);"
+            "t.innerHTML='<i id=tpl></i>';assert(window.tpl===undefined);"
+            "let dis=document.createElement('div');dis.innerHTML='<i id=dis></i>';assert(window.dis===undefined);"
+            "dis.firstChild.id='dis2';assert(window.dis2===undefined);b.append(dis);assert(window.dis2===dis.firstChild);",
+            "name index: a shadow tree, a template's contents and a disconnected subtree are not counted");
+        realm_script(ce_realms[2], "assert(typeof absentInC==='undefined');", "name index: a second member builds its own");
+        realm_script(ce_realms[0],
+            "let x=C.document.createElement('div');x.id='adopted';C.document.body.append(x);"
+            "assert(C.adopted===x&&window.adopted===undefined);b.append(x);assert(window.adopted===x&&C.adopted===undefined);"
+            "C.document.body.append(x);assert(C.adopted===x&&window.adopted===undefined);",
+            "name index: a node adopted between members; each index follows its own document");
+        JSContext *ctx = ce_contexts[0];
+        JSValue global = JS_GetGlobalObject(ctx);
+        check(JS_DefinePropertyValueStr(ctx, global, "indexRefusedInsert",
+                  JS_NewCFunction(ctx, window_index_insert, "indexRefusedInsert", 1), JS_PROP_C_W_E) >= 0,
+              "name index: allocation seam installed");
+        JS_FreeValue(ctx, global);
+        window_index_dom = dom;
+        window_index_cut_hit = 0;
+        window_index_cut_pending = 0;
+        /* A batch big enough that upkeep must grow the table, inserted with
+         * the index freshly built and the table's own allocation refused. */
+        uint32_t drops = dom->window_index->drops;
+        realm_script(ce_realms[0],
+            "let g=document.createElement('div');g.className='batch';assert(typeof absentG==='undefined');"
+            "for(let i=0;i<2048;i++){let e=document.createElement('i');e.id='g_'+i;g.append(e)}"
+            "indexRefusedInsert(g);"
+            "for(let i of [0,1,1000,2047])assert(window['g_'+i]===document.getElementById('g_'+i),'g_'+i);"
+            "assert(window.zq7.id==='zq7');",
+            "name index: upkeep refused its table; the next lookup answers rightly");
+        check(window_index_cut_hit == 1 && window_index_cut_pending == 0 && dom->window_index->drops == drops + 1,
+              "name index: a refused table dropped the index and left no exception");
+        check(dom->window_index->slots != NULL, "name index: the next lookup built it again");
+        memory_balanced(dom, "name index before drain");
+        uint32_t atoms_built = window_index_atoms(dom);
+        d_window_index_drain(dom);
+        check(dom->window_index->slots == NULL && dom->window_index->held == 0 &&
+              os64_dom_memory(dom, OS64_DOM_MEM_NAMES).blocks == 1,
+              "name index: the drain releases the table, the record waits for the free");
+        /* The zq names were never atoms but the table's. */
+        check(window_index_atoms(dom) + 200 <= atoms_built, "name index: its atoms released while the engine lives");
+        os64_dom_cluster_drain(f.cluster);
+        os64_js_destroy(ce_runtime);
+        os64_dom_cluster_free(f.cluster);
+        ce_runtime = NULL;
+        check(live == 0 && dom_live == 0 && !dom_allocations, "name index: cluster close with the index built frees it all");
+    }
+}
+
 static void dom_window_names_cases(void)
 {
+    window_index_cases();
     window_names_failure_cases();
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; policy++) {
         CeFixture f; DBrowsingContext *c[5]; os64_js_outcome_t out;
@@ -147,6 +320,8 @@ static void dom_window_names_cases(void)
             "globalThis.oldItem=PC.childItem;globalThis.oldList=PC.retainedList;"
             "assert(oldNames.childItem===oldItem&&oldList.length===2);",
             "Window names: first foreign duplicate, DOM-name support permits child precedence, and retained owner setup");
+        check(f.bindings[2]->window_index && f.bindings[2]->window_index->slots,
+            "Window names: the document about to be replaced has its name index built");
         check(d_browsing_context_discard(c[1], c[1]->generation, &out) == OS64_JS_OK,
             "Window names: discard first foreign duplicate");
         realm_script(ce_realms[0], "assert(window.identity===PC&&window[0]===PC)",
