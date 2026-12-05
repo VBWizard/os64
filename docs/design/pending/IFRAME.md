@@ -337,10 +337,8 @@ is. `tools/test_yonder_scripts_host.sh` runs every case off and then on,
 and `tools/pages/js-bench.html` prices the proxy and the policy on the
 P5 (its RESULT lines go to yonder's standard output, so `yonder
 --exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt`
-keeps them). With frames on, the job policy ends a module's body at its
-first top-level `await`, so nothing after it runs and a module that would
-fail later never reaches its failure (DEBTS.md, ES modules); a record made
-with frames on replays with the switch off (DEBTS.md, the replay corpus).
+keeps them). A record made with frames on replays with the switch off
+(DEBTS.md, the replay corpus).
 With frames on the window has named properties (an element's id, or a
 form's, image's, embed's or object's name, read as `window.x`, which the
 standalone binding does not offer), so a

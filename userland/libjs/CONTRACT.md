@@ -1409,7 +1409,13 @@ before a task or realm evaluation. It refuses active/queued work, private setup,
 late configuration and failed health. The opt-in is irreversible. Classic roots
 (including file and cached bytecode), module roots and `os64_js_realm_call`
 prepare checked ordinary entries under their existing guard and task budget.
-No implicit incumbent is supplied. Jobs do not inherit a completed root scope;
+No implicit incumbent is supplied, except that a module root's scope names
+its own realm as the backup incumbent. The engine does a module root's
+continuation work, such as an `await`'s reaction, after the root's script
+frame has left, and libjs watches a pending evaluation inside that scope, so
+the promise opt-in below finds an incumbent there: the realm whose settings
+HTML's script-having context, the module's own, names, since a realm runs
+only the modules it owns. Jobs do not inherit a completed root scope;
 Promise callback capture/preparation requires the additional opt-in below.
 Existing constructors and callers do not opt in implicitly.
 
