@@ -1,9 +1,9 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>JavaScript in a page, timed in four parts</title>
+<title>JavaScript in a page, timed in five parts</title>
 <!--
   IFRAME.md F.7.2's page: what yonder.conf's `frames = on` costs a page
-  with no frames, in four parts kept apart so the cost of the window's
+  with no frames, in five parts kept apart so the cost of the window's
   proxy and the cost of the browser-job policy can be told from each other.
 
   1. plain:    bare identifiers, calls, methods, closures and property loops,
@@ -18,13 +18,26 @@
   4. callbacks: setTimeout(0) chains, addEventListener dispatch,
                Promise.then chains and queueMicrotask: the paths the
                browser-job policy and its composed callback settings run.
+  5. misses:   names the window does not have, read as feature detection
+               reads them, on a document of NAMED elements with ids, made
+               when the part begins. With the switch on the window has
+               named properties (an element's id read as `window.id`),
+               so a name it lacks is looked for among the document's
+               elements and each lookup walks them all; with it off the
+               window has none, and a miss walks nothing. Three spellings,
+               a RESULT line each: `window.name` (misses-dot), which with
+               the switch on goes through the proxy, and when the page has
+               a record (the miss census) walks twice; `typeof name`
+               (misses-typeof), which reads the realm's global itself; and
+               `'name' in window` (misses-in), a has-check the census does
+               not hear.
 
   Each part is ROUNDS rounds of fixed work, a task each (a callbacks
   round's first task holds its events, promises and microtasks), sized so
-  a round stays far below the 5 s execution limit even where the proxy
-  makes the window part several times slower, as it does under QEMU's
-  emulated CPU: a round that passed the limit would end the page's
-  scripts and every part after it. It says `RESULT <part> <ms>` (the rounds' sum, in
+  a round stays below the 5 s execution limit with the switch on under
+  QEMU's emulated CPU, where the proxy makes the window part and the
+  misses many times slower: a round that passed the limit would end the
+  page's scripts and every part after it. It says `RESULT <part> <ms>` (the rounds' sum, in
   milliseconds) and the median round, into the <pre> and to console.log.
   console.log is yonder's standard output: `yonder --exit-when-loaded
   /tests/pages/js-bench.html > /tmp/js-bench.txt` keeps the lines in a
@@ -36,10 +49,11 @@
   pre { font: 14px monospace; background: #eee; padding: 8px; }
   #work { display: none; }
 </style>
-<h1>JavaScript in a page, timed in four parts</h1>
+<h1>JavaScript in a page, timed in five parts</h1>
 <p>Each part runs several rounds of fixed work; the times are the rounds' sums, in milliseconds.</p>
 <pre id="out"></pre>
 <div id="work"></div>
+<div id="named" style="display: none"></div>
 <script>
 var ROUNDS = 10;
 var out = document.getElementById('out');
@@ -117,6 +131,27 @@ function callbacksRound(done) {
   }
 }
 
+// Part 5: misses. The named elements are made once, before the part's
+// first round; each round asks MISSES times in one spelling.
+var NAMED = 3000, MISSES = 2000, missHeard = 0;
+function makeNamed() {
+  var named = document.getElementById('named');
+  for (var i = 0; i < NAMED; i++) {
+    var el = document.createElement('span');
+    el.id = 'named' + i;
+    named.appendChild(el);
+  }
+}
+function missDotRound() {
+  for (var i = 0; i < MISSES; i++) if (window.noSuchFeature === undefined) missHeard++;
+}
+function missTypeofRound() {
+  for (var i = 0; i < MISSES; i++) if (typeof noSuchFeature === 'undefined') missHeard++;
+}
+function missInRound() {
+  for (var i = 0; i < MISSES; i++) if (!('noSuchFeature' in window)) missHeard++;
+}
+
 function median(list) {
   var s = list.slice().sort(function (a, b) { return a - b; });
   return s[s.length >> 1];
@@ -155,7 +190,18 @@ addEventListener('load', function () {
   syncPart('plain', plainRound, function () {
     syncPart('window', windowRound, function () {
       syncPart('dom', domRound, function () {
-        callbacksPart(function () { say('RESULT done'); });
+        callbacksPart(function () {
+          makeNamed();
+          syncPart('misses-dot', missDotRound, function () {
+            syncPart('misses-typeof', missTypeofRound, function () {
+              syncPart('misses-in', missInRound, function () {
+                if (missHeard !== 3 * ROUNDS * MISSES)
+                  say('misses: ' + missHeard + ' of ' + 3 * ROUNDS * MISSES + ' lookups missed');
+                say('RESULT done');
+              });
+            });
+          });
+        });
       });
     });
   });
