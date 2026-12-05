@@ -154,8 +154,113 @@ static void ownership_source_form_repair(void)
     rebuild_expect("ownership source form: old source peer repaired", !os64_page_node_checked(f.sa,peer,&on) && !on);
     ownership_free(&f);
 }
+/* A FIRST member that joins with a model and a pin borrowing it, as yonder's
+ * root joins at its first need after layout; then a second member with no
+ * borrowers; a node adopted from the second into the first, a model listing
+ * it published again so its value bytes are shared, replaced while the
+ * models live, and every model freed in each order, the group's byte counts
+ * back to where they began. `first_out` picks which model goes first. */
+static void ownership_late_first_member(bool first_out)
+{
+    const char *order = first_out ? "first member's model freed first" : "second member's model freed first";
+    char what[160];
+    size_t heap = live;
+    os64_html_document_t *a = parse("<section id=s><input id=i value=markup><p id=p title=old>text</p></section>", "utf-8");
+    os64_html_document_t *b = parse("<div id=d><input id=m value=fromb></div>", "utf-8");
+    os64_page_state_t *sa = os64_page_state_create(a, 0), *sb = os64_page_state_create(b, 0);
+    rebuild_expect("late first member: fixture", a && b && sa && sb &&
+        !os64_page_node_set_value(sa, rebuild_id(a,"i"), "typed", 5));
+    // The model and a layout's pin borrow the first document before any group.
+    os64_page_t *model_a = os64_page_build(a, kPage, NULL, sa);
+    os64_html_pin_t layout = os64_html_pin(a);
+    const char *typed = NULL; size_t len = 0;
+    rebuild_expect("late first member: model and pin before the join", model_a && layout &&
+        !os64_page_node_value(sa, rebuild_id(a,"i"), &typed, &len) && len == 5);
+    os64_html_group_t *html = os64_html_group_create(4u << 20);
+    os64_page_state_group_t *states = os64_page_state_group_create(4u << 20);
+    size_t state_base = os64_page_state_group_bytes(states);
+    rebuild_expect("late first member: HTML takes it with its borrowers", html && states && !os64_html_group_add(html, a, 0));
+    rebuild_expect("late first member: the state joins with its model", os64_page_state_group_add(states, sa) &&
+        os64_page_state_group_bytes(states) == state_base + os64_page_state_bytes(sa));
+    rebuild_expect("late first member: the model still answers", os64_page_control_for(model_a, rebuild_id(a,"i")) >= 0);
+    rebuild_node_value("late first member: the borrowed value reads after the join", sa, rebuild_id(a,"i"), "typed");
+
+    // A later member with a model is refused, and so is a private owner,
+    // even as a group's first member.
+    os64_html_document_t *c = parse("<input id=c value=later>", "utf-8");
+    os64_page_state_t *sc = os64_page_state_create(c, 0);
+    os64_page_t *model_c = os64_page_build(c, kPage, NULL, sc);
+    rebuild_expect("late first member: a later member with a model is refused",
+        model_c && !os64_page_state_group_check(states, sc) && !os64_page_state_group_add(states, sc));
+    os64_page_free(model_c);
+    os64_page_t *private_model = os64_page_build(c, kPage, NULL, NULL);
+    os64_page_state_group_t *empty = os64_page_state_group_create(1u << 20);
+    rebuild_expect("late first member: a private owner is refused as a first member", private_model && empty &&
+        !os64_page_state_group_check(empty, os64_page_shared_state(private_model)));
+    os64_page_free(private_model);
+    os64_page_state_group_free(empty);
+    os64_page_state_free(sc);
+    os64_html_document_free(c);
+
+    // The second member joins with no borrowers, then its model is built.
+    rebuild_expect("late first member: a second member joins", !os64_html_group_add(html, b, 1) &&
+        os64_page_state_group_add(states, sb) && !os64_page_node_set_value(sb, rebuild_id(b,"m"), "dirty", 5));
+    os64_html_node_t *moved = rebuild_id(b,"m");
+    os64_page_t *model_b = os64_page_build(b, kPage, NULL, sb);
+    rebuild_expect("late first member: the second member's model", model_b && !os64_page_incomplete(model_b));
+    // Adopted from the second into the first: the record follows the node.
+    rebuild_expect("late first member: adopted into the first member",
+        !os64_page_node_insert(sa, rebuild_id(a,"s"), moved, NULL));
+    rebuild_node_value("late first member: the adopted value follows", sa, moved, "dirty");
+    // A value set on it publishes every model again; the second member's
+    // still lists the node, which is not its document's now, so the bytes it
+    // borrows are shared, and replacing them retires them while models live.
+    rebuild_expect("late first member: published again", !os64_page_node_set_value(sa, moved, "shared", 6));
+    const char *borrowed = NULL;
+    rebuild_expect("late first member: the shared value", !os64_page_node_value(sa, moved, &borrowed, &len) && len == 6);
+    size_t before_retire = os64_page_state_group_bytes(states);
+    rebuild_expect("late first member: replaced while the models live", !os64_page_node_set_value(sa, moved, "next", 4));
+    rebuild_expect("late first member: the shared bytes are retired, not freed",
+        os64_page_state_group_bytes(states) > before_retire && !memcmp(borrowed, "shared", 6));
+    // HTML bytes replaced while a pin older than the join stands are retired
+    // too. The first set gives the element records of its own (the parser's
+    // stay in its arena); the second replaces one of those.
+    rebuild_expect("late first member: an attribute replaced under the pin",
+        !os64_page_node_set_attr(sa, rebuild_id(a,"p"), "title", "new", 3, false) &&
+        !os64_page_node_set_attr(sa, rebuild_id(a,"p"), "title", "newer", 5, false) &&
+        os64_html_retired_bytes(a) > 0);
+    size_t retained = os64_page_state_group_bytes(states);
+    // The layout's pin goes last in one order and first in the other: the
+    // HTML bytes wait for the last pin older than them, the model's or the
+    // layout's.
+    if (!first_out) {
+        os64_html_unpin(a, layout);
+        rebuild_expect("late first member: the model's own pin still holds the HTML bytes",
+            os64_html_retired_bytes(a) > 0);
+    }
+    os64_page_t *first = first_out ? model_a : model_b, *second = first_out ? model_b : model_a;
+    os64_page_free(first);
+    snprintf(what, sizeof(what), "late first member (%s): a model left keeps the retired bytes", order);
+    rebuild_expect(what, os64_page_state_group_bytes(states) == retained);
+    os64_page_free(second);
+    snprintf(what, sizeof(what), "late first member (%s): the last model reclaims them, the books balanced", order);
+    rebuild_expect(what, os64_page_state_group_bytes(states) < retained &&
+        os64_page_state_group_bytes(states) == state_base + os64_page_state_bytes(sa) + os64_page_state_bytes(sb));
+    if (first_out) {
+        rebuild_expect("late first member: the layout's pin still holds the HTML bytes", os64_html_retired_bytes(a) > 0);
+        os64_html_unpin(a, layout);
+    }
+    snprintf(what, sizeof(what), "late first member (%s): the last pin's release reclaims the HTML bytes", order);
+    rebuild_expect(what, os64_html_retired_bytes(a) == 0);
+    os64_page_state_group_free(states);
+    os64_html_group_free(html);
+    snprintf(what, sizeof(what), "late first member (%s): every byte returned", order);
+    rebuild_expect(what, live == heap);
+}
 static void test_libpage_ownership(void)
 {
+    ownership_late_first_member(true);
+    ownership_late_first_member(false);
     ownership_state_move();
     ownership_failure_sweep();
     ownership_aggregate_cap();
