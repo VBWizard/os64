@@ -20803,7 +20803,8 @@ static bool frame_stop_due(const Page *c)
 
 // Whether a frame has a task due now: its stopped parse's script
 // (frame_stop_due), a ready script, its timer or its oldest message
-// (yonder_frame_task_next: one check of its context, one compare here).
+// (yonder_frame_task_next: one check of its context and of its member's
+// ready scripts, one compare here).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c);
