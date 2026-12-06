@@ -19293,9 +19293,11 @@ static uint64_t s_task_began;
 // The same moment on the clock, for the load's timeline while it runs
 // (0 while it does not).
 static int64_t s_lt_task_began;
-// The member host of the frame whose task is running, set by the turn that
-// runs it, NULL while the task is the root's own: task_said reads the
-// task's records and its name from it, and the page's from the root.
+// The member host of the frame whose task just ran, set once the frame's
+// task has run and before task_said, NULL for the root's own: task_said
+// reads the task's records and its name from it, and the page's from the
+// root, and clears it. task_begin clears it too, which is why it is set
+// after the fire and not before.
 static yonder_scripts_t *s_task_realm;
 
 // A task is about to run: the layouts it forces are counted from zero
@@ -19335,8 +19337,9 @@ static void task_cost(const char *what)
 // that writes its whole body shows as one. The load's timeline, while it
 // runs, hears of each task with its name, its time and what it forced. A
 // frame's task (s_task_realm) is said from its member's records, and the
-// record adds the frame's address to a name that does not begin with it (a
-// message's, say), so a frame's failure is never read as the root's. The
+// record adds the frame's address to a name that is not the frame's own
+// (a message's, say, or another script's address): the key is the name
+// alone when it is the frame's address or that and a fragment. The
 // record and the status line are the page's, and so is the count of
 // layouts forced, which is the root binding's: what a frame's script forces
 // in its own document is counted on the frame's binding, unread here.
@@ -19407,12 +19410,17 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // The record names a `src` script by its whole address, which the
     // engine's source name may cut short; the status line keeps the name.
     const char *address = yonder_scripts_task_address(realm);
+    // A name is the frame's own when it is the frame's address, or that and
+    // a fragment (`#timer-1`, `#animation-frame`): a script's address that
+    // merely begins with the frame's is another script's.
     const char *frame_url = realm != host ? yonder_scripts_url(realm) : NULL;
     size_t frame_len = frame_url != NULL ? os64_strlen(frame_url) : 0;
+    bool frames_own = frame_url != NULL && os64_strlen(name) >= frame_len &&
+                      os64_memcmp(name, frame_url, frame_len) == 0 && (name[frame_len] == '\0' || name[frame_len] == '#');
     char key[2 * OS64_DOM_URL_MAX + 16];
     if (address != NULL)
         os64_snprintf(key, sizeof(key), "script %s", address);
-    else if (frame_url != NULL && (os64_strlen(name) < frame_len || os64_memcmp(name, frame_url, frame_len) != 0))
+    else if (frame_url != NULL && !frames_own)
         os64_snprintf(key, sizeof(key), "script %s in %s", name, frame_url);
     else
         os64_snprintf(key, sizeof(key), "script %s", name);

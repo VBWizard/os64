@@ -338,9 +338,9 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_fra
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
-// Whether the frame's turns may run its work now: live, its root host
-// alive, its context active as admitted and not read removed (a removed
-// context reads active until its discard).
+// Whether the frame's turns may run its work now: live, its root host and
+// its member host alive, its context active as admitted and not read
+// removed (a removed context reads active until its discard).
 bool yonder_frame_serves(const yonder_frame_t *frame);
 // The root host the frame was admitted under, while the frame is held.
 yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
@@ -359,7 +359,9 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 // One task of the frame's, run through its member as the root host's fires
 // run its own: true when one ran, `out` its outcome, which is the root's
 // (one runtime): a sticky one retires the root, and its frames with it.
-// Nothing runs for a frame not served.
+// The member's per-task records and the root's start again first, since a
+// frame's task may report through the root's binding. Nothing runs for a
+// frame not served.
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
@@ -367,7 +369,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t f
 // document, whose per-task records (yonder_scripts_task_address,
 // yonder_scripts_task_us, yonder_scripts_written) are its tasks', whose
 // record is its root's, and which reads alive while it and its root are.
-// Its runtime, budget, blob store and task count are the root's. A door of the
+// It has no runtime or blob store of its own: the readers of the runtime's
+// facts (yonder_scripts_heap_bytes, yonder_scripts_collector, the ledger's
+// ...), of the blob store, the budget and the task count answer the root's
+// (once its root is freed, the runtime's facts and the blob store answer
+// none). A door of the
 // runtime's or of the page on screen's loop (yonder_scripts_census,
 // yonder_scripts_idle_before, yonder_scripts_view_step ...) refuses it.
 // NULL for NULL; a new one when a navigation replaces the frame's binding.
