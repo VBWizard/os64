@@ -27,6 +27,12 @@ static uint32_t *frames_shot_part(os64_gui_rect_t part) {
  * with a 4px black border, so the content box is 200 by 100 at 104,54. */
 #define FRAMES_PAINT_PARENT "<style>html,body{margin:0;background:#0000ff}" \
     "iframe{position:absolute;left:100px;top:50px;width:200px;height:100px;border:4px solid #000;padding:0}</style>"
+/* A child with a background, a red strip at its top, a fixed yellow square
+ * at (0,60), and more than its box holds. A drop forgets the fake answers,
+ * so a case loading it answers it. */
+#define FRAMES_PAINT_CHILD "<style>html{background:#00ff00}body{margin:0}#r{height:30px;background:#ff0000}" \
+    "#tall{height:500px}#f{position:fixed;left:0;top:60px;width:10px;height:10px;background:#ffff00}</style>" \
+    "<div id=r></div><div id=tall></div><div id=f></div>"
 static void frames_paint_settle(void) {
     (void)frames_load_settle(NULL);
     frames_resources();
@@ -41,11 +47,7 @@ static void frames_paint_cases(void) {
 }
 static void frames_paint_round(void) {
     const char *html_type="Content-Type: text/html\r\n";
-    /* A child with a background, a red strip at its top, and more than its
-     * box holds. */
-    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
-                "<style>html{background:#00ff00}body{margin:0}#r{height:30px;background:#ff0000}"
-                "#tall{height:500px}</style><div id=r></div><div id=tall></div>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
     if (!s_frames_switch) {
         /* Frames off: no Page, the stand-in. */
         frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
@@ -84,7 +86,7 @@ static void frames_paint_round(void) {
     os64_free(px);
     px=stand_in_shot();
     check(frames_px(px,106,56)==0xff0000u && frames_px(px,299,83)==0xff0000u && frames_px(px,150,120)==0x00ff00u &&
-          frames_px(px,303,153)==0x00ff00u,
+          frames_px(px,303,153)==0x00ff00u && frames_px(px,108,118)==0xffff00u,
           "frames paint: the frame's document fills its content box, from its own top");
     check(frames_px(px,102,80)==0x000000u && frames_px(px,150,52)==0x000000u && frames_px(px,150,156)==0x000000u &&
           frames_px(px,150,170)==0x0000ffu && frames_px(px,320,80)==0x0000ffu && frames_px(px,50,20)==0x0000ffu,
@@ -92,14 +94,16 @@ static void frames_paint_round(void) {
     check(a!=NULL && a->frame_paint_cache!=NULL,"frames paint: a frame's paint cache is its own, made at its first paint");
     os64_free(px);
 
-    /* A scroll of the parent moves the frame and lays out no frame. */
+    /* A scroll of the parent moves the frame and lays out no frame; the
+     * frame's own scroll stays 0,0, so its fixed square moves with it. */
     s_frames_layout_owed=false;
     uint64_t laid=s_frames_laid, walks=s_frames_layout_walks;
     scroll_to(0,20);
     (void)frames_lay_out();
     px=stand_in_shot();
     check(g.sy==20 && s_frames_laid==laid && s_frames_layout_walks==walks && frames_px(px,106,36)==0xff0000u &&
-          frames_px(px,106,59)==0xff0000u && frames_px(px,150,140)==0x0000ffu,
+          frames_px(px,106,59)==0xff0000u && frames_px(px,150,140)==0x0000ffu &&
+          frames_px(px,108,98)==0xffff00u && frames_px(px,108,118)==0x00ff00u,
           "frames paint: a scroll of the parent repaints the frame where it went and lays no frame out");
     os64_free(px);
     scroll_to(0,0);
@@ -170,6 +174,7 @@ static void frames_paint_round(void) {
 
     /* A turned frame box turns its document with it: the strip at its top
      * is drawn at the box's bottom. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style='transform:rotate(180deg)'></iframe>",
                      "https://fixture.test/page",true);
     frames_paint_settle();
