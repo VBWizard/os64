@@ -311,6 +311,19 @@ page's script can see them.
   says which in one FAILED line on the page's record (`frame: not
   admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
   browsers keep making frames past any such count.
+- **A frame runs its timers, messages and animation frames, and nothing
+  else of its loop.** With `frames = on` a frame's window takes turns with
+  the page's in yonder's loop, one task a pass across the page and its
+  frames in tree order (IFRAME.md F.7.5 as built), so a frame's due timer
+  can wait a pass for each realm with work ahead of it. What a frame's
+  script does not get: its `requestIdleCallback` is never called; its
+  Web Animations stay pending, its CSS animations never tick, and
+  its `ResizeObserver` and `IntersectionObserver` callbacks are never
+  called, until a frame has a layout (F.9); its window hears no `resize`,
+  `scroll`, media list change, `popstate` or `hashchange`; and no input
+  reaches it, since the pointer and the keys over its box are its
+  parent's (F.10). Each is a DEBTS.md row booked with F.7.5; other
+  browsers deliver all of them.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

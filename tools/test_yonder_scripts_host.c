@@ -403,7 +403,10 @@ int32_t os64_proc_read(uint64_t pid, os64_proc_info_t *out) {
  * the window's milliseconds are what a case sets. */
 static int64_t clock_us=10000000, clock_step, geometry_layout_delay;
 static bool geometry_refuse_layout;
-int64_t os64_micros(void) { return clock_us+=clock_step; }
+/* A case's hook at every read of the clock: what script cannot do itself
+ * (frames_turns_cases frees a frame between two callbacks). */
+static void (*micros_hook)(void);
+int64_t os64_micros(void) { if (micros_hook != NULL) micros_hook(); return clock_us+=clock_step; }
 /* A sleep is a fetch job's writer waiting for its pipe's reader (the
  * window, fetch_pipe.h), which on this host runs on the same thread and
  * so could never answer: no case may reach one. */
@@ -466,10 +469,12 @@ void os64_ui_theme_current(os64_ui_theme_t *theme, uint64_t *installed) {
 }
 int64_t os64_ticks(os64_ticks_t *ticks) { *ticks=(os64_ticks_t){.ticks=100,.per_second=1000}; return 0; }
 static uint64_t now_ms=100;
-uint64_t yonder_now_ms(void) { return now_ms; }
+/* Every read of yonder's clock, for the cases that count a pass's. */
+static uint64_t now_reads;
+uint64_t yonder_now_ms(void) { now_reads++; return now_ms; }
 /* yonder's clock in microseconds is the same clock (ticker.h): the window's
  * milliseconds a case sets. */
-uint64_t yonder_now_us(void) { return now_ms*1000; }
+uint64_t yonder_now_us(void) { now_reads++; return now_ms*1000; }
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
  * (frame_answered), for the case's next turn of frame work. */
@@ -15356,6 +15361,383 @@ static void frames_child_cases(void) {
     probe_drop();
 }
 
+/* THE TURNS (IFRAME.md F.7.5, F7B3_RULINGS.md): a frame's timers,
+ * intervals, messages, queued tasks and animation frames run in the page's
+ * loop, one task a pass across the root and its LIVE frames in rotation,
+ * the frames' callbacks after the root's in an open frame of the display. */
+static const char *turns_page =
+    "<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe><script>"
+    "var log=[];function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+    "var A=document.getElementById('a').contentWindow,B=document.getElementById('b').contentWindow;</script>";
+/* The page above, its frames admitted (LIVE). */
+static bool turns_open(void) {
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+    return a!=NULL && b!=NULL && a->frame_host!=NULL && b->frame_host!=NULL;
+}
+/* A pass of the loop that paints nothing: the shown page's turn, the
+ * frames' settle, the bell's question and the ticker's deadline. */
+static bool turns_pass(void) {
+    bool ready=script_turn();
+    frames_turn();
+    bool bell=script_followup(ready,false);
+    pictures_schedule();
+    return bell;
+}
+static bool turns_record_has(const char *line, int times) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    int n=0;
+    for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
+    return n==times;
+}
+/* The clock reads, allocations and host time of a pass, over `passes`
+ * passes; `script_reads` the reads of its script steps alone (the shown
+ * page's turn and the bell's question). */
+typedef struct { double reads, script_reads, allocations, ns; } turns_cost_t;
+static turns_cost_t turns_cost(int passes) {
+    turns_pass();
+    uint64_t reads=now_reads, script_reads=0; size_t made=attempts;
+    struct timespec t0,t1;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    for (int i=0;i<passes;i++) {
+        uint64_t at=now_reads;
+        bool ready=script_turn();
+        script_reads+=now_reads-at;
+        frames_turn();
+        at=now_reads;
+        (void)script_followup(ready,false);
+        script_reads+=now_reads-at;
+        pictures_schedule();
+    }
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    double ns=(double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec);
+    return (turns_cost_t){(double)(now_reads-reads)/passes,(double)script_reads/passes,
+                          (double)(attempts-made)/passes,ns/passes};
+}
+/* micros_hook's: frame b departed and freed once frame a's callback ran. */
+static void turns_free_b(void) {
+    Page *b=frames_of(&g.page,"b");
+    if (b!=NULL && probe_text_is("out","a") && frames_depart(b)) page_child_free(b);
+}
+static void frames_turns_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[200];
+    double idle_reads=0;
+
+    /* THE COUNTS: an idle pass with 0, 1 and 40 frames admitted and idle,
+     * and a pass with one task. A host's figures: ratios, never the P5's. */
+    for (int frames = 0; frames <= 40; frames = frames == 0 ? 1 : frames == 1 ? 40 : 41) {
+        char html[640];
+        snprintf(html,sizeof(html),"<p id=out>-</p><script>for(var i=0;i<%d;i++){var f=document.createElement('iframe');"
+                 "document.body.appendChild(f);f.contentWindow}</script>",frames);
+        probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+        probe_page(html,true);
+        probe_script_memory=0;
+        script_turn(); frames_turn();
+        int live_frames=0;
+        for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) live_frames+=c->frame_host!=NULL;
+        turns_cost_t idle=turns_cost(2000);
+        if (frames==0) idle_reads=idle.script_reads;
+        snprintf(name,sizeof(name),"turns (%s): an idle pass with %d frames admitted: its script steps read the clock "
+                 "as often as with none, and it allocates nothing",mode,live_frames);
+        check(live_frames==(s_frames_switch?frames:0) && idle.script_reads==idle_reads && idle.allocations==0.0,name);
+        printf("turns (%s): an idle pass with %d frames admitted: %.2f clock reads (%.2f by its script steps), "
+               "%.2f allocations, %.0f ns (host)\n",mode,live_frames,idle.reads,idle.script_reads,idle.allocations,idle.ns);
+        if (frames == 40 || frames == 0) {
+            /* The bell's walk: a frame's look a compare and no clock. */
+            uint64_t reads=now_reads;
+            struct timespec t0,t1;
+            clock_gettime(CLOCK_MONOTONIC,&t0);
+            bool owed=false;
+            for (int i=0;i<10000;i++) owed=scripts_owed_at(g.page.scripts,&g.page,now_ms) || owed;
+            clock_gettime(CLOCK_MONOTONIC,&t1);
+            double ns=((double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec))/10000;
+            snprintf(name,sizeof(name),"turns (%s): the bell's question over %d idle frames reads no clock",mode,live_frames);
+            check(!owed && now_reads==reads,name);
+            printf("turns (%s): the bell's question over %d idle frames: %.0f ns (host)\n",mode,live_frames,ns);
+        }
+        probe_drop();
+    }
+    /* A pass with a task: the clock read at the pass's start and once
+     * after the task. */
+    probe_page("<p id=out>-</p><script>var n=0;onmessage=function(){n++;postMessage(0,'*')};postMessage(0,'*')</script>",true);
+    script_turn(); script_turn();
+    turns_cost_t task=turns_cost(100);
+    printf("turns (%s): a pass running one message task: %.2f clock reads (%.2f by its script steps), "
+           "%.2f allocations (host)\n",mode,task.reads,task.script_reads,task.allocations);
+    snprintf(name,sizeof(name),"turns (%s): a pass with one task: its script steps read the clock no more than an idle "
+             "pass's and the task's own",mode);
+    check(task.script_reads<=idle_reads+3.0,name);
+    probe_drop();
+    if (!s_frames_switch)
+        return;
+
+    /* Each of a frame's sources runs, in its own turn: a message and a
+     * queued task (a port's) at once, then its timer and interval beside
+     * the root's timer as they fall due, the rotation taking them root,
+     * a, b; the frame's animation frame in the display's next frame. */
+    check(turns_open(),"turns: a page with two frames admitted");
+    check(frames_js("A.onmessage=function(){note('a message')};A.postMessage('m','*');"
+                    "var ch=new A.MessageChannel();ch.port1.onmessage=function(){note('a port')};ch.port2.postMessage(1);"
+                    "A.setTimeout(function(){note('a timer')},10);"
+                    "var n=0,i=A.setInterval(function(){note('a interval');if(++n==2)A.clearInterval(i)},10);"
+                    "setTimeout(function(){note('root timer')},10);"
+                    "A.requestAnimationFrame(function(){note('a frame')})"),
+          "turns: a frame's timer, interval, message, port and animation frame armed by the page");
+    for (int i=0;i<4;i++) turns_pass();
+    printf("turns: at once: %s\n",probe_text_of("out"));
+    check(probe_text_is("out","a message|a port"),"turns: a frame's message and its port's task run, one a pass, in its turns");
+    now_ms+=10;
+    for (int i=0;i<6;i++) turns_pass();
+    printf("turns: at 10 ms: %s\n",probe_text_of("out"));
+    check(probe_text_is("out","a message|a port|root timer|a timer|a interval"),
+          "turns: the root's timer and the frame's timer and interval as they fall due, the rotation taking them");
+    now_ms+=10;
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","a message|a port|root timer|a timer|a interval|a interval"),
+          "turns: the frame's interval again, then cleared");
+    check(frame_work_due()<=now_ms,"turns: the frame's animation frame asks for the display's frame");
+    host_frame();
+    script_turn();
+    check(probe_text_is("out","a message|a port|root timer|a timer|a interval|a interval|a frame"),
+          "turns: and runs in it");
+    probe_drop();
+
+    /* ROUND ROBIN: the root and both frames busy run root, a, b, root ...
+     * from the realm after the one that ran last (the arming task was the
+     * root's); a frame with nothing due is passed over without a turn. */
+    check(turns_open(),"turns: round robin's page");
+    check(frames_js("for(var i=0;i<3;i++){setTimeout(function(){note('r')},10);A.setTimeout(function(){note('a')},10);"
+                    "B.setTimeout(function(){note('b')},10)}"),"turns: three timers each, due together");
+    now_ms+=10;
+    for (int i=0;i<9;i++) turns_pass();
+    check(probe_text_is("out","a|b|r|a|b|r|a|b|r"),"turns: round robin from the realm after the last to run");
+    if (!probe_text_is("out","a|b|r|a|b|r|a|b|r")) printf("  saw %s\n",probe_text_of("out"));
+    probe_drop();
+    /* STARVATION: a root whose every message posts another, and a frame's
+     * three timers: the frame has every second pass; the idle frame b
+     * takes none. */
+    check(turns_open(),"turns: starvation's page");
+    check(frames_js("onmessage=function(){note('r');postMessage(0,'*')};postMessage(0,'*');"
+                    "for(var i=0;i<3;i++)A.setTimeout(function(){note('a')},0)"),"turns: a root that never stops");
+    now_ms+=1;
+    for (int i=0;i<8;i++) turns_pass();
+    check(probe_text_is("out","a|r|a|r|a|r|r|r"),"turns: a busy root and a frame alternate, an idle frame passed over");
+    if (!probe_text_is("out","a|r|a|r|a|r|r|r")) printf("  saw %s\n",probe_text_of("out"));
+    probe_drop();
+
+    /* A frame with no host (born and untouched, P; a refused one, R, is
+     * the same to the turns) takes no turn: the root's timers run one a
+     * pass as with no frame. */
+    probe_page("<p id=out>-</p><iframe id=p></iframe><script>var log=[];function note(n){log.push(n);"
+               "document.getElementById('out').textContent=log.join('|')}"
+               "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
+    script_turn(); frames_turn();
+    now_ms+=10;
+    check(frames_of(&g.page,"p")!=NULL && frames_of(&g.page,"p")->frame_host==NULL,"turns: a born frame (P)");
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","r|r|r") && g.page.turn_last==0,"turns: a frame with no host takes no turn");
+    probe_drop();
+
+    /* THE SLEEP: a frame's timer is the ticker's deadline; a removed
+     * frame's never shortens the wait. */
+    check(turns_open(),"turns: the sleep's page");
+    check(frames_js("A.setTimeout(function(){note('a')},500);setTimeout(function(){note('r')},900)"),"turns: timers armed");
+    turns_pass();
+    check(ticker_due==now_ms+500,"turns: a frame's timer is the ticker's deadline");
+    check(frames_js("document.getElementById('a').remove()"),"turns: the frame removed");
+    turns_pass();
+    check(ticker_due==now_ms+900,"turns: a removed frame's timer never shortens the wait");
+    now_ms+=900;
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","r"),"turns: and never runs");
+    probe_drop();
+
+    /* MESSAGES: queued at the target, drained in its turn; one posted to a
+     * removed frame never runs, and goes with the frame. Twice, the heap
+     * counted the second time: the window keeps what a page's first
+     * messages use (frames_child_cases' births). */
+    size_t before=live;
+    for (int round=0;round<2;round++) {
+        before=live;
+        check(turns_open(),"turns: the messages' page");
+        check(frames_js("A.onmessage=function(e){note('a '+e.data)};B.onmessage=function(e){note('b '+e.data)};"
+                        "A.postMessage(1,'*');B.postMessage(2,'*');A.postMessage(3,'*')"),"turns: messages posted to both frames");
+        for (int i=0;i<4;i++) turns_pass();
+        check(probe_text_is("out","a 1|b 2|a 3"),"turns: each frame's drained in its own turns");
+        check(frames_js("A.postMessage(4,'*');document.getElementById('a').remove()"),"turns: posted, then the frame removed");
+        for (int i=0;i<3;i++) turns_pass();
+        check(probe_text_is("out","a 1|b 2|a 3") && frames_of(&g.page,"a")==NULL,
+              "turns: a message to a removed frame never runs, and goes with it");
+        probe_drop();
+    }
+    check(live==before,"turns: the removed frame's message's memory returned");
+    before=live;
+    check(turns_open(),"turns: the queued message's page");
+    check(frames_js("B.onmessage=function(e){note('b '+e.data)};B.postMessage(5,'*')"),
+          "turns: a message left queued at the window's close");
+    probe_drop();
+    check(live==before,"turns: the queued message's memory returned");
+
+    /* THE ANIMATION-FRAME PHASE: the root's callback removes a later frame;
+     * a frame's removes itself (the next still runs); a frame's navigates
+     * the root; a frame's calls close(), which does nothing; a frame that
+     * asked is removed before the frame opens. */
+    for (int how=0;how<5;how++) {
+        before=live;
+        check(turns_open(),"turns: the animation frames' page");
+        const char *arm[]={
+            "requestAnimationFrame(function(){note('r');document.getElementById('b').remove()});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a');document.getElementById('a').remove()});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a');location.href='next.html'});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a');A.close();top.close()});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a')});document.getElementById('a').remove();"
+            "B.requestAnimationFrame(function(){note('b')})"};
+        const char *want[]={"r","a|b","a|b","a|b","b"};
+        const char *what[]={"the root's callback removes a later frame, whose callback never runs",
+            "a frame's callback removes its own frame, and the next frame's still runs",
+            "a frame's callback navigates the root, and the next frame's still runs",
+            "a frame's callback calls close(), which does nothing",
+            "a frame that asked and was removed before the frame opened is not called"};
+        check(frames_js(arm[how]),"turns: callbacks asked");
+        host_frame();
+        /* The root's callbacks, then the frames' (script_turn's order). */
+        os64_js_outcome_t out;
+        (void)yonder_scripts_animation_fire(g.page.scripts,now_ms,animation_time_us(),&out);
+        (void)frames_animation_frames(now_ms,animation_time_us());
+        snprintf(name,sizeof(name),"turns: %s",what[how]);
+        check(probe_text_is("out",want[how]),name);
+        if (!probe_text_is("out",want[how])) printf("  saw %s\n",probe_text_of("out"));
+        if (how==2) {
+            /* The navigation is the root's, owed for after the phase (the
+             * turn's asks_perform starts it). */
+            os64_dom_navigation_t ask;
+            check(yonder_scripts_take_navigation(g.page.scripts,&ask) && ask.kind==OS64_DOM_NAVIGATE_URL &&
+                  os64_streq(ask.url,"https://fixture.test/next.html"),
+                  "turns: the root's navigation waits for the phase's end");
+        }
+        frames_turn();
+        probe_drop();
+        check(live==before,"turns: the page's drop returns the heap");
+    }
+    /* The frees counter: a frame Page freed during the phase ends it, and
+     * the freed Page's entry is never read (ASan would say so). The free
+     * comes from the clock's hook at the first callback's audit line. */
+    check(turns_open(),"turns: the frees counter's page");
+    check(frames_js("A.requestAnimationFrame(function(){note('a')});B.requestAnimationFrame(function(){note('b')})"),
+          "turns: both frames ask");
+    host_frame();
+    s_script_audit=true; micros_hook=turns_free_b;
+    uint64_t freed=s_frames_freed;
+    bool phase=frames_animation_frames(now_ms,animation_time_us());
+    s_script_audit=false; micros_hook=NULL;
+    check(phase && probe_text_is("out","a") && s_frames_freed==freed+1 && frames_of(&g.page,"b")==NULL,
+          "turns: a frame Page freed after the first callback ends the phase before the next");
+    probe_drop();
+    /* An idle frame keeps no frame clock running. */
+    check(turns_open(),"turns: idle frames' page");
+    turns_pass();
+    uint64_t asks=s_cost.frame_asks;
+    for (int i=0;i<10;i++) { now_ms+=16; turns_pass(); }
+    check(frame_work_due()==YONDER_NEVER && s_cost.frame_asks==asks,
+          "turns: two idle frames ask for no frame of the display in ten passes");
+    probe_drop();
+
+    /* A FRAME'S TASK FAILS: its outcome is the root's. A throw is one
+     * FAILED line however often; an overrun and an exhausted heap retire
+     * the root, and no turn serves its frames after. */
+    probe_diag=true;
+    check(turns_open(),"turns: the throwing frame's page");
+    check(frames_js("var n=0,i=A.setInterval(A.Function('throw new Error(\"frame threw\")'),10);"
+                    "A.setTimeout(function(){note('a went on')},25)"),
+          "turns: a frame's interval that throws");
+    for (int i=0;i<3;i++) { now_ms+=10; turns_pass(); }
+    check(turns_record_has("frame threw",1) && turns_record_has("FAILED script about:blank#timer-1: Error: frame threw",1) &&
+          turns_record_has("(2)",1) && yonder_scripts_alive(g.page.scripts) && probe_text_is("out","a went on"),
+          "turns: a frame's throw is one FAILED line on the root's record, counted, the root and the frame going on");
+    if (!probe_text_is("out","a went on") || !turns_record_has("(2)",1)) {
+        static char record[16384];
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        printf("  record: %s\n  out: %s\n",record,probe_text_of("out"));
+    }
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag=false;
+    for (int how=0;how<2;how++) {
+        before=live;
+        if (how==1) probe_script_memory=(size_t)16<<20;
+        check(turns_open(),"turns: the failing frame's page");
+        probe_script_memory=0;
+        if (how==0) yonder_scripts_set_execution_ms(g.page.scripts,50);
+        check(frames_js(how==0 ? "A.setTimeout(A.Function('for(;;){}'),10);B.setTimeout(function(){note('b')},10)"
+                               : "A.setTimeout(A.Function('var k=[];for(;;)k.push(new Array(1<<20).fill(1))'),10);"
+                                 "B.setTimeout(function(){note('b')},10)"),
+              "turns: a frame's timer that never ends, or fills the heap");
+        now_ms+=10;
+        if (how==0) clock_step=1000;
+        turns_pass();
+        clock_step=0;
+        Page *b=frames_of(&g.page,"b");
+        snprintf(name,sizeof(name),"turns: a frame's task that %s retires the root, and no turn serves its frames after",
+                 how==0 ? "overruns its time" : "exhausts the heap");
+        check(!yonder_scripts_alive(g.page.scripts) && b!=NULL && !yonder_frame_serves(b->frame_host) &&
+              yonder_frame_timer_next(b->frame_host)==UINT64_MAX,name);
+        for (int i=0;i<3;i++) turns_pass();
+        check(probe_text_is("out","-"),"turns: the other frame's timer never runs");
+        probe_drop();
+        check(live==before && s_kept==NULL,"turns: the page's drop returns the heap");
+    }
+
+    /* TEARDOWN with a frame's timer pending, every order: the holder
+     * navigates, scripts turned off, the window closes; and the window
+     * closing with a frame's task on the stack is its root's retire
+     * (frames_child_cases' budget case). */
+    for (int how=0;how<3;how++) {
+        before=live;
+        check(turns_open(),"turns: teardown's page");
+        check(frames_js("A.setTimeout(function(){note('a')},100);A.requestAnimationFrame(function(){})"),
+              "turns: a frame's timer and animation frame pending");
+        if (how==0) page_departs();
+        else if (how==1) settings_use(YONDER_AGENT,false,5);
+        frames_turn();
+        probe_drop();
+        if (how==1) settings_use(YONDER_AGENT,true,5);
+        snprintf(name,sizeof(name),"turns: %s with a frame's timer pending returns the heap",
+                 how==0 ? "the holder navigating" : how==1 ? "scripts turned off" : "the window closing");
+        check(live==before && s_kept==NULL,name);
+    }
+
+    /* THE PAGE ARRIVING: an inline script arms a frame's timer, which
+     * fires before the stream ends. */
+    before=live;
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page("<p id=t>arriving</p><iframe id=f></iframe>"
+        "<script>document.getElementById('f').contentWindow.setTimeout(function(){"
+        "document.getElementById('t').textContent='fired'},10)</script>"
+        "<p>after</p>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for (int i=0;i<50 && stream_turn();i++) {}
+    frames_turn();
+    now_ms+=10;
+    for (int i=0;i<10;i++) { (void)stream_turn(); frames_turn(); }
+    const os64_html_node_t *t=probe_id_in(g.stream.parser!=NULL ? os64_html_parser_document(g.stream.parser) : NULL,"t");
+    check(g.stream.active && t!=NULL && t->first_child!=NULL && os64_streq(t->first_child->text,"fired"),"turns: a frame's timer armed while the page arrives fires before the stream ends");
+    stream_drop();
+    loop_drop();
+    check(live==before && s_kept==NULL,"turns: the stream dropped returns the heap");
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -15366,9 +15748,12 @@ int main(void)
      * (test_yonder_scripts_host.sh runs the binary both ways). */
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
-        /* YONDER_FRAMES_ONLY=child runs the frames' births and departures alone. */
-        if (!os64_streq(getenv("YONDER_FRAMES_ONLY"),"child")) frames_root_cases();
-        frames_child_cases();
+        /* YONDER_FRAMES_ONLY=child runs the frames' births, departures and
+         * turns alone; =turns the turns alone. */
+        if (!os64_streq(getenv("YONDER_FRAMES_ONLY"),"child") && !os64_streq(getenv("YONDER_FRAMES_ONLY"),"turns"))
+            frames_root_cases();
+        if (!os64_streq(getenv("YONDER_FRAMES_ONLY"),"turns")) frames_child_cases();
+        frames_turns_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
         check(live==0,"frames: heap empty");
@@ -15637,6 +16022,7 @@ int main(void)
     title_fit_cases();
     frames_root_cases();
     frames_child_cases();
+    frames_turns_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

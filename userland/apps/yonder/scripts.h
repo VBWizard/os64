@@ -320,6 +320,31 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
+// Whether the frame's turns may run its work now: live, its root host
+// alive, its context active as admitted and not read removed (a removed
+// context reads active until its discard).
+bool yonder_frame_serves(const yonder_frame_t *frame);
+// The root host the frame was admitted under, while the frame is held.
+yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
+// The frame's next timer, posted message and animation frame, as the
+// root's host reads its own (yonder_scripts_timer_next ...): UINT64_MAX
+// for none, and for a frame not served. A timer's 0 is custom element
+// reactions owed, run in a timer's place.
+uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
+uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
+uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
+// The earlier of the frame's next timer and oldest message, from one look
+// at whether it is served: when its turn has a task.
+uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
+// The source of the frame's last message task, by its kind.
+const char *yonder_frame_message_kind(const yonder_frame_t *frame);
+// One task of the frame's, as the root host's fires run its own: true when
+// one ran, `out` its outcome, which is the root's (one runtime): a sticky
+// one retires the root, and its frames with it. Nothing runs for a frame
+// not served.
+bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
+bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 // One step of the frame's departure: its context discarded (and with it
 // its frames' contexts), then its binding finished. True once its storage
 // may be freed; false asks again at a later safe moment. NULL is true.

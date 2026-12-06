@@ -940,7 +940,9 @@ typedef struct Page {
     bool frame_refused, frame_doc_cluster, frame_going, frame_seen;
     // frames_turn's: this Page's document's placement stamp when its frames
     // were last matched to it, and at a root its cluster's removal count.
-    uint64_t frames_placed, frames_removed;
+    // At a root, `turn_last` is the realm that ran the last task of its
+    // rotation (realms_task): a frame's Page `identity`, 0 for the root.
+    uint64_t frames_placed, frames_removed, turn_last;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -3604,6 +3606,22 @@ static void pictures_leave(Page *p);
 // Pages marked going and not yet freed (frames_going, page_child_free):
 // frames_settle runs while any is.
 static int32_t s_frames_going;
+// Frame Pages freed, since the program started: the animation-frame
+// phase's sign that a callback freed Pages its snapshot names
+// (frames_animation_frames).
+static uint64_t s_frames_freed;
+
+// The Page after `p` among `root`'s frames, depth first (`root` itself
+// gives its first frame); NULL past the last.
+static const Page *frames_next_in(const Page *root, const Page *p)
+{
+    if (p->first_child != NULL)
+        return p->first_child;
+    for (; p != root; p = p->parent)
+        if (p->next_sibling != NULL)
+            return p->next_sibling;
+    return NULL;
+}
 
 // A frame taken out of its parent's list and freed, its own frames first
 // (page_clear's): what it has out is cancelled, its host freed (its
@@ -3619,6 +3637,7 @@ static void page_child_free(Page *child)
     *at = child->next_sibling;
     if (child->frame_going)
         s_frames_going--;
+    s_frames_freed++;
     sheets_leave(child);
     pictures_leave(child);
     yonder_frame_free(child->frame_host);
@@ -3663,8 +3682,9 @@ static void page_children_free(Page *p)
 // frames' hosts departed first (discard, then finish; a BUSY waits for a
 // later pass), then the Page freed. One whose element is still connected
 // (it moved) is born again, unless it has since gained a `sandbox` or a
-// `srcdoc`. A child's own timers and tasks do not run yet
-// (F.7's B3). With the switch off none of this runs.
+// `srcdoc`. A LIVE frame's timers, messages and animation frames run in
+// the window's turns (realms_task, frames_animation_frames). With the
+// switch off none of this runs.
 
 // frames_match's walks, since the program started (the host's cases count
 // them: a page with no iframe makes none).
@@ -12357,7 +12377,8 @@ static uint64_t tick_next(void)
 // pages also use them to deliver state. Covered windows retain requests but
 // spend no frames. Rebuild retries and unfinished paints precede another batch.
 // Web Animations' update step is on the same rendering step, before the
-// frame callbacks (script_turn), and both wait for a frame of the display.
+// frame callbacks (script_turn), and both wait for a frame of the display;
+// so do the frame callbacks the page's frames asked for.
 static uint64_t animation_next(void)
 {
     if (!g.scripts_on || g.covered || g.page.tree == NULL ||
@@ -12365,7 +12386,15 @@ static uint64_t animation_next(void)
         return YONDER_NEVER;
     uint64_t due = yonder_scripts_animation_next(g.page.scripts);
     uint64_t step = yonder_scripts_web_animations_next(g.page.scripts);
-    return step < due ? step : due;
+    if (step < due)
+        due = step;
+    // The frames' callbacks, which run in the root's frames (script_turn).
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
+        uint64_t asked = c->frame_host != NULL ? yonder_frame_animation_next(c->frame_host) : YONDER_NEVER;
+        if (asked < due)
+            due = asked;
+    }
+    return due;
 }
 
 // pictures_schedule asks for the display's next frame when frame work is
@@ -12426,13 +12455,14 @@ static uint64_t frame_work_due(void)
 
 // The deadline an idle period is held to: the earliest frame work, and for
 // work already waiting on a frame, the display's next blank, which is when
-// that frame comes (frame_plan_next_blank_us).
-static uint64_t idle_render_due(void)
+// that frame comes (frame_plan_next_blank_us). `now_ms` and `now_us` are
+// the pass's time.
+static uint64_t idle_render_due(uint64_t now_ms, uint64_t now_us)
 {
-    uint64_t due = frame_work_due(), now = yonder_now_ms();
-    if (due > now)
+    uint64_t due = frame_work_due();
+    if (due > now_ms)
         return due;
-    return frame_plan_next_blank_us(&s_frames, yonder_now_us()) / 1000;
+    return frame_plan_next_blank_us(&s_frames, now_us) / 1000;
 }
 
 // The display's next frame asked for (frame_plan_step said to). A refusal
@@ -12546,9 +12576,12 @@ static void pictures_schedule(void)
         deadline_offer(&d, g.stream.sheets_due, PAST_STREAM);
     // Every page's timers, frames' included, covered or not: a page that
     // counts down keeps counting while another window is in front
-    // (DOM_D7.md § The clock).
+    // (DOM_D7.md § The clock). A frame's are offered while its turns serve
+    // it (yonder_frame_serves): a removed frame's never shorten the wait.
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p->frame_host != NULL)
+            deadline_offer(&d, yonder_frame_timer_next(p->frame_host), PAST_TIMERS);
         const yonder_scripts_t *host = page_scripts(p);
         deadline_offer(&d, yonder_scripts_timer_next(host), PAST_TIMERS);
         // Its storage's next commit, which the loop meets (storage_turn).
@@ -19417,6 +19450,47 @@ static void asks_perform(yonder_scripts_t *host, const os64_html_document_t *doc
 // whether its asks may reach the page on screen.
 static bool page_event_run(Page *p, bool shown);
 
+// Whether the shown page's turn just ran one of the view's events: more
+// may be owed (script_followup).
+static bool s_view_ran;
+
+// THE PASS'S CLOCK (F7B3_RULINGS.md § 1): the time a pass's script steps
+// take, read at the first step that needs it and again, at the next need,
+// after a task that ran (pass_after_task); every step between takes the
+// same reading. 0 is unread.
+typedef struct {
+    uint64_t us;
+} PassClock;
+
+static uint64_t pass_us(PassClock *c)
+{
+    if (c->us == 0)
+        c->us = yonder_now_us();
+    return c->us;
+}
+
+static uint64_t pass_ms(PassClock *c)
+{
+    return pass_us(c) / 1000;
+}
+
+static void pass_after_task(PassClock *c)
+{
+    c->us = 0;
+}
+
+// The shown page's pass's clock: started again at each script_turn, and
+// read by its followup (script_followup) after the paint.
+static PassClock s_pass_clock;
+
+// Whether a queue's next task is its oldest message rather than its timer
+// (queued_task's rule): the message was posted before the timer fell due.
+// A timer's 0 (custom element reactions owed) goes first.
+static bool queued_message_first(uint64_t message, uint64_t timer, uint64_t now)
+{
+    return message <= now && (timer > now || message < timer);
+}
+
 // A page's queued task (MODERN_WEB.md § P2b): the oldest on its message
 // queue (a posted message, or a task of the binding's own such as a
 // FileReader's read) or its next due timer, whichever was queued first —
@@ -19424,11 +19498,10 @@ static bool page_event_run(Page *p, bool shown);
 // when both were queued at once, so a page whose every message posts
 // another still has its timers run. `what` names the one tried, by the
 // source of the task that ran. True when one ran.
-static bool queued_task(yonder_scripts_t *host, const char **what, os64_js_outcome_t *out)
+static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
-    uint64_t now = yonder_now_ms(), timer = yonder_scripts_timer_next(host);
-    uint64_t message = yonder_scripts_message_next(host);
-    if (message <= now && (timer > now || message < timer)) {
+    uint64_t timer = yonder_scripts_timer_next(host), message = yonder_scripts_message_next(host);
+    if (queued_message_first(message, timer, now)) {
         *what = "message";
         if (yonder_scripts_message_fire(host, out)) {
             // Named after it ran: the queue may drop a message nobody
@@ -19441,54 +19514,181 @@ static bool queued_task(yonder_scripts_t *host, const char **what, os64_js_outco
     return yonder_scripts_timer_fire(host, now, out);
 }
 
-static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, const char **what,
-                          os64_js_outcome_t *out);
+// A frame's one task in its turn (realms_task): its queued task, by
+// queued_task's rule over its binding. What else a frame's loop would run
+// is not served (DEBTS.md, the rows booked with F.7.5).
+static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
+{
+    uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
+    if (queued_message_first(message, timer, now)) {
+        *what = "message";
+        if (yonder_frame_message_fire(f, out)) {
+            *what = yonder_frame_message_kind(f);
+            return true;
+        }
+    }
+    *what = "timer";
+    return yonder_frame_timer_fire(f, now, out);
+}
+
+static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, PassClock *clock,
+                          const char **what, os64_js_outcome_t *out);
 // The ages of a host no page holds (page_of_host): a page's are its own.
 static task_age_t s_hostless_ages[TS_COUNT];
 
-static bool scripts_task(yonder_scripts_t *host, const os64_html_document_t *doc, bool shown)
+// Whether a frame has a task due now: its timer or its oldest message
+// (yonder_frame_task_next: one check of its context, one compare here).
+static bool frame_task_due(const Page *c, uint64_t now)
 {
-    if (host == NULL || !yonder_scripts_alive(host))
-        return false;
-    os64_js_outcome_t cleanup;
-    int64_t cleanup_began = task_begin(host);
-    Page *p = page_of_host(host);
-    task_age_t *ages = p != NULL ? p->task_ages : s_hostless_ages;
-    if (yonder_scripts_finalization_fire(host, false, &cleanup)) {
-        // Cleanup's turn, as if ordinary_task had chosen it: its next head
-        // is aged from now.
-        task_age_ran(&ages[TS_CLEANUP], yonder_scripts_finalization_pending(host), yonder_now_ms());
-        task_said(host, true, "cleanup", &cleanup, cleanup_began);
-        asks_perform(host, doc, shown);
-        return true;
-    }
-    // History events retain their order within the ordinary task sources.
-    if (p != NULL && page_event_run(p, shown))
-        return true;
-    os64_js_outcome_t out;
-    int64_t began = task_begin(host);
-    const char *what = "script";
-    if (!ordinary_task(host, ages, false, &what, &out))
-        return false;
-    task_said(host, true, what, &out, began);
-    asks_perform(host, doc, shown);
-    return true;
+    return c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now;
 }
 
-// Whether a host has a task to run now: a history event owed its page, a
-// script ready, an image's, a media element's or a sheet's event owed, a
-// message posted, a timer due, or deferred engine cleanup. An idle callback is no
-// task owed: the shown page's turn runs one only when nothing else is
-// (script_turn).
-static bool scripts_owed(const yonder_scripts_t *host)
+// Whether a root's host has a task to run now: a history event owed its
+// page, a script ready, an image's, a media element's or a sheet's event
+// owed, a message posted, a timer due, or deferred engine cleanup. An
+// idle callback is no task owed: the shown page's turn runs one only when
+// nothing else is (script_turn).
+static bool root_owed(const yonder_scripts_t *host, const Page *p, uint64_t now)
 {
-    const Page *p = page_of_host(host);
-    uint64_t now = yonder_now_ms();
     return (p != NULL && p->nevents > 0 && yonder_scripts_alive(host)) || yonder_scripts_pending(host) ||
            yonder_scripts_images_pending(host) || yonder_scripts_media_pending(host) ||
            yonder_scripts_owed_pending(host) || yonder_scripts_finalization_pending(host) ||
            yonder_scripts_message_next(host) <= now || yonder_scripts_timer_next(host) <= now ||
            yonder_scripts_intersections_due(host);
+}
+
+// Whether a root or one of its frames has a task to run now (`p` the
+// root's Page, NULL for a host no page holds).
+static bool scripts_owed_at(const yonder_scripts_t *host, const Page *p, uint64_t now)
+{
+    if (root_owed(host, p, now))
+        return true;
+    for (const Page *c = p != NULL ? frames_next_in(p, p) : NULL; c != NULL; c = frames_next_in(p, c))
+        if (frame_task_due(c, now))
+            return true;
+    return false;
+}
+
+// scripts_owed_at for a host as page_of_host finds it, at the time now.
+static bool scripts_owed(const yonder_scripts_t *host)
+{
+    return scripts_owed_at(host, page_of_host(host), yonder_now_ms());
+}
+
+// THE ROTATION (F7B3_RULINGS.md § 1): the order a pass offers its one
+// task in, among `root` and its frames in tree order, taken cyclically from
+// the one after the realm that ran the last (`turn_last`): the frames after
+// it (`*after`, the first of them with a task due), then the root, then the
+// frames up to it (`*wrapped`, likewise). A realm the last runner was and
+// no longer is leaves the order to start at the root; a root with no frame
+// is offered the pass without a look at the clock.
+static void realms_order(const Page *root, PassClock *clock, Page **after, Page **wrapped)
+{
+    *after = *wrapped = NULL;
+    if (root == NULL || root->first_child == NULL)
+        return;
+    uint64_t now = pass_ms(clock);
+    bool past = root->turn_last == 0;       // the root ran last: its frames are next
+    for (const Page *c = frames_next_in(root, root); c != NULL; c = frames_next_in(root, c)) {
+        if (frame_task_due(c, now)) {
+            if (past) {
+                *after = (Page *)c;
+                return;
+            }
+            if (*wrapped == NULL)
+                *wrapped = (Page *)c;
+        }
+        if (c->identity == root->turn_last)
+            past = true;
+    }
+}
+
+// A frame's turn: its one queued task, and the rotation's mark that it ran.
+static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
+{
+    if (!frame_queued_task(frame->frame_host, pass_ms(clock), what, out))
+        return false;
+    root->turn_last = frame->identity;
+    pass_after_task(clock);
+    return true;
+}
+
+typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
+
+// A ROOT AND ITS FRAMES, ONE TASK (F7B3_RULINGS.md §§ 1 and 3): the pass's
+// one ordinary task for the page on screen (script_turn), the page
+// arriving (stream_task) and the page waiting for its sheets (coming_turn),
+// `root` the root's Page (NULL for a host no page holds), offered in the
+// rotation's order (realms_order) to the first with a task. A frame's turn
+// is its queued task; the root's is the sequence it always ran: cleanup, a
+// history event (which says itself: REALMS_SAID, its asks reaching the
+// page on screen when `shown`), and for the page on screen's turn (`view`)
+// the view's event, then ordinary_task. The order is taken before any
+// script runs, and a turn that runs nothing runs no script, so the realm
+// it hands on to is the one the order found. REALMS_RAN leaves `what` and
+// `out` for the caller to say.
+static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, bool shown, PassClock *clock,
+                                const char **what, os64_js_outcome_t *out)
+{
+    Page *after, *wrapped;
+    realms_order(root, clock, &after, &wrapped);
+    // Whether this turn ran one of the view's events; a history event's
+    // turn leaves the last turn's answer standing.
+    bool view_ran = s_view_ran;
+    if (view)
+        s_view_ran = false;
+    if (after != NULL && realms_frame(root, after, clock, what, out))
+        return REALMS_RAN;
+    task_age_t *ages = root != NULL ? root->task_ages : s_hostless_ages;
+    if (yonder_scripts_finalization_fire(host, false, out)) {
+        // Cleanup's turn, as if ordinary_task had chosen it: its next head
+        // is aged from now.
+        pass_after_task(clock);
+        task_age_ran(&ages[TS_CLEANUP], yonder_scripts_finalization_pending(host), pass_ms(clock));
+        *what = "cleanup";
+    } else if (root != NULL && page_event_run(root, shown)) {
+        // History events retain their order within the ordinary task
+        // sources.
+        s_view_ran = view_ran;
+        root->turn_last = 0;
+        return REALMS_SAID;
+    } else if (view && yonder_scripts_view_due(host) && (s_view_ran = yonder_scripts_view_step(host, out))) {
+        // The rendering step's events (MODERN_WEB.md § Slice 1b): the
+        // view's resize and scroll, and the media lists' changes, one a
+        // turn, after the page's tasks, and the loop comes back for the
+        // next while one ran (s_view_ran). While the tasks keep coming (a
+        // message that posts another) they still run once a rendering
+        // opportunity (yonder_scripts_view_due), ahead of ordinary queued
+        // work.
+        *what = "view";
+        pass_after_task(clock);
+    } else if (!ordinary_task(host, ages, view, clock, what, out)) {
+        // The rest of the root's ordinary tasks, the young by their
+        // sources' order and the old by age (ordinary_task); with none,
+        // the frames up to the last runner.
+        if (wrapped != NULL)
+            return realms_frame(root, wrapped, clock, what, out) ? REALMS_RAN : REALMS_NONE;
+        return REALMS_NONE;
+    }
+    if (root != NULL)
+        root->turn_last = 0;
+    return REALMS_RAN;
+}
+
+static bool scripts_task(yonder_scripts_t *host, const os64_html_document_t *doc, bool shown)
+{
+    if (host == NULL || !yonder_scripts_alive(host))
+        return false;
+    int64_t began = task_begin(host);
+    PassClock clock = {0};
+    os64_js_outcome_t out;
+    const char *what = "script";
+    realms_ran_t r = realms_task(page_of_host(host), host, false, shown, &clock, &what, &out);
+    if (r != REALMS_RAN)
+        return r == REALMS_SAID;
+    task_said(host, true, what, &out, began);
+    asks_perform(host, doc, shown);
+    return true;
 }
 
 // The measured layout of the page whose document is `doc`, when that page
@@ -20872,12 +21072,6 @@ static uint64_t css_animations_version(void *opaque)
     return s_trees_given;
 }
 
-// THE SHOWN PAGE'S TURN: at most one ordinary or cleanup task, then due
-// animation callbacks
-// and one rendering step. Each callback has its own microtask checkpoint.
-// Whether the turn just ran one of the view's events: more may be owed.
-static bool s_view_ran;
-
 // Whether source `k` of `host` has a task ready now, as far as the source
 // says; for the timed ones, ordinary_task reads the times instead.
 static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
@@ -20903,11 +21097,12 @@ static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
 // no older than their source's last run (task_age_stamped); the others are
 // aged here. Both are kept in `ages`. The view's events are never old: the
 // view's due events run ahead of every ordinary source at their own
-// cadence (script_turn). True when one ran; `what` names its source.
-static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, const char **what,
-                          os64_js_outcome_t *out)
+// cadence (script_turn). True when one ran; `what` names its source. The
+// time is the pass's (`clock`), read again after a task that ran.
+static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, PassClock *clock,
+                          const char **what, os64_js_outcome_t *out)
 {
-    uint64_t now = yonder_now_ms();
+    uint64_t now = pass_ms(clock);
     task_source_t src[TS_COUNT];
     for (int k = 0; k < TS_COUNT; k++)
         src[k] = task_age_observe(&ages[k], task_source_ready(host, (TaskSource)k, shown), now);
@@ -20934,21 +21129,64 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
         case TS_SHEET: *what = "sheet"; ran = yonder_scripts_owed_fire(host, out); break;
         // The delivery task the last rendering step queued (intersections_turn).
         case TS_INTERSECTION: *what = "intersection-observer"; ran = yonder_scripts_intersections_fire(host, out); break;
-        case TS_QUEUED: ran = queued_task(host, what, out); break;
+        case TS_QUEUED: ran = queued_task(host, now, what, out); break;
         case TS_VIEW: *what = "view"; ran = s_view_ran = yonder_scripts_view_step(host, out); break;
         case TS_CLEANUP: *what = "cleanup"; ran = yonder_scripts_finalization_fire(host, true, out); break;
         default: break;
         }
         if (ran) {
-            task_age_ran(&ages[k], task_source_ready(host, k, shown), yonder_now_ms());
+            pass_after_task(clock);
+            task_age_ran(&ages[k], task_source_ready(host, k, shown), pass_ms(clock));
             return true;
         }
     }
     return false;
 }
 
+// THE FRAMES' ANIMATION FRAMES (F7B3_RULINGS.md § 2): in an open frame
+// of the display, after the root's callbacks, each frame's in tree order,
+// one batch a frame, at the root's time. A callback can remove a frame,
+// navigate or close, so the frames to serve are taken before any runs
+// (at most FRAMES_SNAPSHOT of them; the rest wait for the next frame of
+// the display), and each is checked before its turn: its context active
+// as admitted and not removed, its host LIVE, its root the page on
+// screen's host and alive (yonder_frame_serves). A frame Page freed since
+// the snapshot (s_frames_freed) ends the phase, since an entry may name
+// it. True when a callback ran.
+#define FRAMES_SNAPSHOT 64
+static bool frames_animation_frames(uint64_t now, uint64_t frame_us)
+{
+    yonder_scripts_t *root = g.page.scripts;
+    yonder_frame_t *serve[FRAMES_SNAPSHOT];
+    int n = 0;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL && n < FRAMES_SNAPSHOT;
+         c = frames_next_in(&g.page, c))
+        if (c->frame_host != NULL && yonder_frame_animation_next(c->frame_host) <= now)
+            serve[n++] = c->frame_host;
+    uint64_t freed = s_frames_freed;
+    bool ran = false;
+    for (int i = 0; i < n && s_frames_freed == freed; i++) {
+        if (g.page.scripts != root || !yonder_frame_serves(serve[i]) || yonder_frame_root(serve[i]) != root)
+            continue;
+        os64_js_outcome_t out;
+        int64_t began = task_begin(root);
+        if (yonder_frame_animation_fire(serve[i], now, frame_us, &out)) {
+            g.raf_painting = true;
+            ran = true;
+            task_said(root, true, "animation-frame", &out, began);
+        }
+    }
+    return ran;
+}
+
+// THE SHOWN PAGE'S TURN: the pass's one ordinary task, the root's or one
+// of its frames' (realms_task), or an idle callback when none ran; then,
+// in an open frame of the display, the due animation callbacks, the root's
+// and then its frames'; then one rendering step. Each task and callback
+// has its own microtask checkpoint.
 static bool script_turn(void)
 {
+    s_pass_clock = (PassClock){0};
     // A font-capacity retry may have released the old tree. Keep retrying
     // its owed DOM version before allowing another task to run.
     if (g.page.tree == NULL && (page_doc(&g.page) == NULL ||
@@ -20966,29 +21204,13 @@ static bool script_turn(void)
     os64_js_outcome_t out;
     tr_call(YONDER_TR_TASK);
     int64_t began = task_begin(g.page.scripts);
-    bool ran = yonder_scripts_finalization_fire(g.page.scripts, false, &out);
-    if (ran)        // its next head aged from now, as ordinary_task would age it
-        task_age_ran(&g.page.task_ages[TS_CLEANUP], yonder_scripts_finalization_pending(g.page.scripts),
-                     yonder_now_ms());
-    // History precedes the other ordinary sources, preserving event order.
-    if (!ran && page_event_run(&g.page, true))
+    PassClock *clock = &s_pass_clock;
+    const char *what = "view";
+    realms_ran_t r = realms_task(&g.page, g.page.scripts, true, true, clock, &what, &out);
+    if (r == REALMS_SAID)
         return true;
-    // The rendering step's events (MODERN_WEB.md § Slice 1b): the view's
-    // resize and scroll, and the media lists' changes, one a turn, after
-    // the page's tasks, and the loop comes back for the next while one ran
-    // (s_view_ran). While the tasks keep coming (a message that posts
-    // another) they still run once a rendering opportunity
-    // (yonder_scripts_view_due), ahead of ordinary queued work. Cleanup
-    // selection still leaves the animation/rendering phase below available.
-    s_view_ran = false;
-    const char *what = ran ? "cleanup" : "view";
-    if (!ran) ran = yonder_scripts_view_due(g.page.scripts) &&
-                   (s_view_ran = yonder_scripts_view_step(g.page.scripts, &out));
-    // The rest of the page's ordinary tasks, the young by their sources'
-    // order and the old by age (ordinary_task).
-    if (!ran)
-        ran = ordinary_task(g.page.scripts, g.page.task_ages, true, &what, &out);
-    // And when the turn found nothing else, an idle callback (MODERN_WEB.md
+    bool ran = r == REALMS_RAN;
+    // And when no realm ran a task, an idle callback (MODERN_WEB.md
     // § P2b): the loop is idle. The loop comes back for the next while one
     // is due (main's bell), and the ticker wakes it for one that waits
     // (pictures_schedule). Tasks that keep coming leave none idle, which
@@ -20997,12 +21219,14 @@ static bool script_turn(void)
     // is the display's next blank (idle_render_due), and a callback that
     // asks for an animation frame ends it at that blank too; none starts in
     // an open frame whose work is due, which comes first.
-    if (!ran && !(s_frames.open && frame_work_due() <= yonder_now_ms())) {
-        uint64_t due = idle_render_due();
-        if (due > yonder_now_ms()) {
+    if (!ran && !(s_frames.open && frame_work_due() <= pass_ms(clock))) {
+        uint64_t due = idle_render_due(pass_ms(clock), pass_us(clock));
+        if (due > pass_ms(clock)) {
             what = "idle";
             ran = yonder_scripts_idle_before(g.page.scripts, due,
-                                             frame_plan_next_blank_us(&s_frames, yonder_now_us()) / 1000, &out);
+                                             frame_plan_next_blank_us(&s_frames, pass_us(clock)) / 1000, &out);
+            if (ran)
+                pass_after_task(clock);
         }
     }
     if (ran)
@@ -21010,23 +21234,22 @@ static bool script_turn(void)
     // The task may have changed the DOM; those changes and this batch share
     // the rebuild below. Only a failed rebuild from an earlier turn blocks
     // callbacks (the entry guard), not the task's fresh mutations.
-    uint64_t now = yonder_now_ms();
     // In an open frame of the display, at its time: HTML's "update
     // animations and send events", then the frame callbacks. The time is
     // read only for a frame: a sample is a time handed to the animations,
     // which a later frame may never go back past (frame_plan_sample).
     tr_call(YONDER_TR_FRAMES);
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
-    if (s_frames.open && !g.covered && !g.raf_painting &&
-        yonder_scripts_web_animations_next(g.page.scripts) <= now) {
+    bool framing = s_frames.open && !g.covered && !g.raf_painting;
+    uint64_t now = framing ? pass_ms(clock) : 0;
+    if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= now) {
         int64_t step_began = task_begin(g.page.scripts);
         if (yonder_scripts_web_animations_update(g.page.scripts, now, frame_us, &out)) {
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
     }
-    if (s_frames.open && !g.covered && !g.raf_painting &&
-        yonder_scripts_animation_next(g.page.scripts) <= now) {
+    if (framing && yonder_scripts_animation_next(g.page.scripts) <= now) {
         int64_t frame_began = task_begin(g.page.scripts);
         if (yonder_scripts_animation_fire(g.page.scripts, now, frame_us, &out)) {
             g.raf_painting = true;
@@ -21034,6 +21257,8 @@ static bool script_turn(void)
             task_said(g.page.scripts, true, "animation-frame", &out, frame_began);
         }
     }
+    if (framing && frames_animation_frames(now, frame_us))
+        ran = true;
     if (!ran) {
         tr_call(YONDER_TR_POINTER);
         return pointer_turn();
@@ -21058,13 +21283,15 @@ static bool script_turn(void)
 // A due CSS frame can refuse an idle grant without running a script task.
 // Once that frame paints, give runnable idle work another turn. Requiring
 // task or frame progress avoids polling when neither can make progress.
+// The time is the pass's (s_pass_clock): a task due since is the ticker's
+// to wake the loop for (pictures_schedule).
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
-    if (scripts_ready && (scripts_owed(g.page.scripts) || s_view_ran))
+    if (scripts_ready && (scripts_owed_at(g.page.scripts, &g.page, pass_ms(&s_pass_clock)) || s_view_ran))
         return true;
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&
                       g.page.tree != NULL && !page_rebuild_owed(&g.page));
-    return idle_ready && yonder_scripts_idle_next(g.page.scripts) <= yonder_now_ms();
+    return idle_ready && yonder_scripts_idle_next(g.page.scripts) <= pass_ms(&s_pass_clock);
 }
 
 // PAGE STORAGE'S TURN: each page's storage commits what is due when no task
@@ -21718,7 +21945,8 @@ static bool key_event(const os64_gui_event_t *ev)
 }
 
 // A page waiting for its sheets keeps running its async scripts and its
-// timers, one task a turn: it is the page arriving, not yet shown.
+// timers, and its frames' tasks, one task a turn (realms_task): it is the
+// page arriving, not yet shown.
 static bool coming_turn(void)
 {
     if (!g.coming.active || g.coming.page.scripts == NULL)
@@ -22393,8 +22621,9 @@ static bool stream_sheets_hold(void)
     return false;
 }
 
-// One task of the arriving page's own: a ready script or a due timer. The
-// task may navigate, which drops this stream; false then.
+// One task of the arriving page's: a ready script or a due timer, its own
+// or one of its frames' (realms_task). The task may navigate, which drops
+// this stream; false then.
 static bool stream_task(void)
 {
     uint64_t serial = g.stream.serial;
