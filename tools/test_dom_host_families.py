@@ -12,8 +12,10 @@ A FILTER BRANCH is an `if` whose condition reads argv, with its block; the
 whole run is main()'s body with every such branch taken out. The parse is
 by balanced brackets over the source with its strings and comments
 blanked, so a branch's spacing and line breaks do not matter. It fails
-closed: an `if` that reads argv and has no braced block, or argv read in
-an `if` it did not take out, is an error.
+closed: an `if` that reads argv and has no braced block is an error, and
+so is any other read of argv, since a flag set from argv could dispatch a
+family where this parse cannot see it. WHOLE_RUN_FLAGS names the flags
+allowed, each usable only as `if(!flag)`.
 """
 import re
 import sys
@@ -21,6 +23,12 @@ import sys
 # A family the whole run leaves out, and why.
 EXEMPT = {
     "dom_window_read_timing": "a timing readout with no checks",
+}
+
+# A flag main() sets from argv that is no filter, and why its `if(!flag)`
+# blocks are whole-run code.
+WHOLE_RUN_FLAGS = {
+    "mutation_mode": "--mutants is the whole run without its allocation sweeps",
 }
 
 SOURCE = "tools/test_dom_host.c"
@@ -106,8 +114,21 @@ def judge(source):
         return [f"{SOURCE}: {error}; has main() changed shape?"]
     if not filters:
         return [f"{SOURCE}: no filter branches found; has main() changed shape?"]
-    if re.search(r"\bif\s*\([^;{]*\bargv\b", whole):
-        return [f"{SOURCE}: an `if` reading argv was not taken as a filter branch"]
+    # What is left may read argv in one way: to set a flag WHOLE_RUN_FLAGS
+    # names, and such a flag may be used in one way, `if(!flag)`, whose block
+    # is whole-run code. Anything else could dispatch a family by its filter
+    # where this parse would count it as the whole run's.
+    rest = whole
+    for flag in WHOLE_RUN_FLAGS:
+        rest, declared = re.subn(rf"\bbool\s+{flag}\s*=[^;]*;", " ", rest)
+        if declared > 1:
+            return [f"{SOURCE}: {flag} is set from argv more than once"]
+        if re.search(rf"\b{flag}\b", re.sub(rf"\bif\s*\(\s*!\s*{flag}\s*\)", " ", rest)):
+            return [f"{SOURCE}: {flag} is used other than as `if(!{flag})`; a family could run only "
+                    f"under its filter"]
+    if re.search(r"\bargv\b", rest):
+        return [f"{SOURCE}: main() reads argv outside a filter branch's condition and the flags "
+                f"this checker knows ({', '.join(sorted(WHOLE_RUN_FLAGS))})"]
     run = set(CALL.findall(whole))
     complaints = []
     for names, block in filters:
@@ -135,13 +156,18 @@ def selftest():
                     '    if (argc == 2 && !strcmp(argv[1], "--b")) {\n        b_cases();\n        return 0;\n    }\n'
                     '    if(argc==2&&(!strcmp(argv[1],"--c")||!strcmp(argv[1],"--d"))){c_cases();return 0;}'
                     '    if(argc==2&&!strcmp(argv[1],"--e")){a_cases();return 0;}\n'
-                    '    bool m=argc==2&&!strcmp(argv[1],"--mutants");\n'
-                    '    a_cases();b_cases();c_cases();\n    if(!m){b_cases();}')
+                    '    bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");\n'
+                    '    a_cases();b_cases();c_cases();\n    if(!mutation_mode){b_cases();}')
     cases = [
         ("every family in the whole run", sound, 0),
         ("a one-line branch's family missing", sound.replace("    a_cases();b_cases();", "    b_cases();"), 1),
         ("a spaced, many-line branch's family missing",
-         sound.replace("b_cases();c_cases();\n    if(!m){b_cases();}", "c_cases();"), 1),
+         sound.replace("b_cases();c_cases();\n    if(!mutation_mode){b_cases();}", "c_cases();"), 1),
+        ("a family dispatched through a flag set from argv",
+         sound.replace("    a_cases();b_cases();", '    bool only=argc==2&&!strcmp(argv[1],"--a");\n'
+                       "    if(only){a_cases();return 0;}\n    b_cases();"), 1),
+        ("a family under the known flag used un-negated",
+         sound.replace("    a_cases();b_cases();", "    if(mutation_mode){a_cases();}\n    b_cases();"), 1),
         ("a two-name branch's family missing", sound.replace("b_cases();c_cases();\n", "b_cases();\n"), 1),
         ("a family named only in a comment or a string",
          sound.replace("    a_cases();b_cases();", '    /* a_cases(); */ puts("a_cases();"); b_cases();'), 1),
