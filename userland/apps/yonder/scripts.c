@@ -265,6 +265,22 @@ static yonder_scripts_t *top(const yonder_scripts_t *s)
     return (yonder_scripts_t *)(s->root != NULL ? s->root : s);
 }
 
+// THE RUNTIME AND THE BLOB STORE `s`'s tasks use: its top's. A member has
+// neither of its own, so every read of either for a task, a module map or
+// a request goes through these; only the root's own making and retirement
+// touch the fields themselves. NULL while the top has none (before its
+// first need of script, after its retire, and for a member whose root is
+// freed).
+static os64_js_runtime_t *runtime_of(const yonder_scripts_t *s)
+{
+    return top(s)->runtime;
+}
+
+static os64_dom_blob_store_t *blobs_of(const yonder_scripts_t *s)
+{
+    return top(s)->blobs;
+}
+
 // A DOOR ONLY A ROOT HOST IS ASKED THROUGH, asked of a member: true, and
 // the caller refuses. A door is root-only when what it acts on is the
 // page's and not one document's: what a member has none of (the runtime
@@ -580,7 +596,7 @@ static void drain_after_exception(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
     os64_js_outcome_t jobs = *out;
     while (jobs.jobs_pending) {
-        os64_js_status_t r = os64_js_drain_jobs(s->runtime, UINT64_MAX, &jobs);
+        os64_js_status_t r = os64_js_drain_jobs(runtime_of(s), UINT64_MAX, &jobs);
         if (sticky(r)) {
             *out = jobs;
             return;
@@ -595,14 +611,23 @@ static void drain_after_exception(yonder_scripts_t *s, os64_js_outcome_t *out)
 // store again, and what is due commits), and for the responses its bytes
 // could not be kept for (XHR_BYTES.md), which failed as a network error
 // the page heard; the record says so in one FAILED line counted once a
-// response, so a page that met its body bound is never a clean one.
+// response, so a page that met its body bound is never a clean one. The
+// record is the root's, so a member's line is keyed with its frame's
+// address (`response in <address>`).
 static void settled(yonder_scripts_t *s)
 {
     os64_dom_storage_settle(s->dom);
     uint64_t refused = 0;
     os64_dom_body_stats(s->dom, NULL, &refused);
+    if (s->refused_said >= refused)
+        return;
+    char key[OS64_DOM_URL_MAX + 16];
+    if (s->frame != NULL)
+        os64_snprintf(key, sizeof(key), "response in %s", s->url);
+    else
+        os64_strcopy(key, sizeof(key), "response");
     for (; s->refused_said < refused; s->refused_said++)
-        yonder_diag_failed(s->options.diag, "response",
+        yonder_diag_failed(s->options.diag, key,
                            "its bytes could not be kept (past the page's body bound, or no memory): "
                            "it failed as a network error");
 }
@@ -950,6 +975,106 @@ static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
     return root.context != NULL;
 }
 
+// THE PROVIDERS A BINDING IS MADE WITH, a root's or a member's: what `s`
+// answers for its own document, `s` the opaque of the ones this file keeps
+// and its options' providers given their own opaques. The surfaces of the
+// page on screen alone (its media, the fed source, full screen, the
+// session's history, CSS animations, audio) are a root's: a member's
+// binding has none of them, so a frame's document reads them as a document
+// with no host for them does (DEBTS.md § Frames). The options come first,
+// the providers set after the binding is made in two halves, the state the
+// session gave the document handed over between them (ensure_runtime).
+static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
+{
+    *options = os64_dom_default_options();
+    if (s->options.dom_bytes != 0)
+        options->max_bytes = s->options.dom_bytes;
+    options->modern = s->options.modern;
+    options->shadow_trees = s->options.shadow_trees;
+    options->ranges = s->options.ranges;
+    options->media_source = s->frame == NULL && s->options.media_source;
+    options->alert = s->options.alert;
+    options->alert_opaque = s->options.opaque;
+    options->url = s->url;
+    options->now_ms = now_ms;
+    options->script_connected = connected;
+    options->activate = activate;
+    options->write = write;
+    options->now_us = now_us;
+    options->timing = timing;
+    if (s->options.screen.width > 0 && s->options.screen.height > 0)
+        options->screen = s->options.screen;
+    options->zoom = zoom;
+    options->broken = broken;
+    options->failed = failed;
+    options->entropy = entropy;
+    options->readiness = s->readiness;
+    options->referrer = s->referrer;
+    options->last_modified = s->options.last_modified != 0 ? s->options.last_modified : OS64_DOM_NO_DATE;
+    options->focus = s->options.focus != NULL ? focus : NULL;
+    options->host_opaque = s;
+    options->blobs = blobs_of(s);
+}
+
+// The providers of the document's presentation: its layout's answers, its
+// canvases' sources, and a root's media, full screen, history and CSS
+// animations.
+static void binding_presenters(yonder_scripts_t *s)
+{
+    bool root = s->frame == NULL;
+    if (root) {
+        os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
+        os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
+    }
+    os64_dom_set_geometry(s->dom, s->options.geometry, s->options.opaque);
+    os64_dom_set_svg_hit(s->dom, s->options.svg_hit, s->options.opaque);
+    os64_dom_set_hit(s->dom, s->options.hit, s->options.opaque);
+    os64_dom_set_text_rects(s->dom, s->options.text_rects, s->options.opaque);
+    os64_dom_set_intersections(s->dom, s->options.intersections, s->options.opaque);
+    os64_dom_set_resizes(s->dom, s->options.resizes, s->options.opaque);
+    if (s->options.view.read != NULL)
+        os64_dom_set_view(s->dom, &s->options.view);
+    os64_dom_set_computed(s->dom, s->options.computed, s->options.opaque);
+    os64_dom_set_text_style(s->dom, s->options.text_style, s->options.opaque);
+    os64_dom_set_images(s->dom,&s->options.images);
+    os64_dom_set_draw_image_observer(s->dom,s->options.draw_image_observer,s->options.opaque);
+    if (root) {
+        os64_dom_set_media(s->dom, &s->options.media);
+        if (s->options.media_source)
+            os64_dom_set_fed(s->dom, &s->options.fed);
+        if (s->options.fullscreen.enter != NULL)
+            os64_dom_set_fullscreen(s->dom, &s->options.fullscreen);
+    }
+    os64_dom_set_text(s->dom,&s->options.canvas_text);
+    if (root && s->options.history.update != NULL)
+        os64_dom_set_history(s->dom, &s->options.history);
+    if (root && s->options.css_animations.count != NULL)
+        os64_dom_set_css_animations(s->dom, &s->options.css_animations);
+    if (s->options.timer_sites)
+        (void)os64_dom_timer_sites(s->dom, true);
+}
+
+// The providers of what the document asks of the network and the store:
+// its user agent, its cookies, its storage, its record's census of missing
+// globals, its requests.
+static void binding_services(yonder_scripts_t *s)
+{
+    os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
+    os64_dom_set_cookies(s->dom, &s->cookies);
+    if (s->options.storage != NULL) {
+        const os64_dom_storage_t local = {local_identity, local_load, local_commit, s};
+        const os64_dom_storage_t session = {session_identity, session_load, session_commit, s};
+        os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_LOCAL, &local);
+        os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_SESSION, &session);
+    }
+    if (s->options.diag != NULL)
+        os64_dom_set_global_miss(s->dom, global_missed, s);
+    if (s->options.request != NULL) {
+        const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};
+        os64_dom_set_network(s->dom, &network);
+    }
+}
+
 // The runtime and its binding, made at the page's first need of script;
 // with `frames` on, the binding in a cluster of its own and its root context
 // (frames_admit, frames_root). The document and its state join that cluster
@@ -1008,34 +1133,8 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
         (os64_js_install_output(s->runtime, 1, OS64_JS_OUTPUT_CONSOLE, out) != OS64_JS_OK ||
          (s->options.modern && os64_js_install_intl(s->runtime, OS64_JS_LOCALE, out) != OS64_JS_OK)))
         return false;
-    os64_dom_options_t options = os64_dom_default_options();
-    if (s->options.dom_bytes != 0)
-        options.max_bytes = s->options.dom_bytes;
-    options.modern = s->options.modern;
-    options.shadow_trees = s->options.shadow_trees;
-    options.ranges = s->options.ranges;
-    options.media_source = s->options.media_source;
-    options.alert = s->options.alert;
-    options.alert_opaque = s->options.opaque;
-    options.url = s->url;
-    options.now_ms = now_ms;
-    options.script_connected = connected;
-    options.activate = activate;
-    options.write = write;
-    options.now_us = now_us;
-    options.timing = timing;
-    if (s->options.screen.width > 0 && s->options.screen.height > 0)
-        options.screen = s->options.screen;
-    options.zoom = zoom;
-    options.broken = broken;
-    options.failed = failed;
-    options.entropy = entropy;
-    options.readiness = s->readiness;
-    options.referrer = s->referrer;
-    options.last_modified = s->options.last_modified != 0 ? s->options.last_modified : OS64_DOM_NO_DATE;
-    options.focus = s->options.focus != NULL ? focus : NULL;
-    options.host_opaque = s;
-    options.blobs = s->blobs;
+    os64_dom_options_t options;
+    binding_options(s, &options);
     if (s->options.frames) {
         if (!frames_admit(s, &options, out))
             return false;
@@ -1043,32 +1142,7 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
         s->dom = os64_dom_create_with_audio_renderer(s->runtime, s->doc, s->state, &options,
             s->options.browser_jobs, s->options.web_audio, s->options.audio_live, out);
     }
-    os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
-    os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
-    os64_dom_set_geometry(s->dom, s->options.geometry, s->options.opaque);
-    os64_dom_set_svg_hit(s->dom, s->options.svg_hit, s->options.opaque);
-    os64_dom_set_hit(s->dom, s->options.hit, s->options.opaque);
-    os64_dom_set_text_rects(s->dom, s->options.text_rects, s->options.opaque);
-    os64_dom_set_intersections(s->dom, s->options.intersections, s->options.opaque);
-    os64_dom_set_resizes(s->dom, s->options.resizes, s->options.opaque);
-    if (s->options.view.read != NULL)
-        os64_dom_set_view(s->dom, &s->options.view);
-    os64_dom_set_computed(s->dom, s->options.computed, s->options.opaque);
-    os64_dom_set_text_style(s->dom, s->options.text_style, s->options.opaque);
-    os64_dom_set_images(s->dom,&s->options.images);
-    os64_dom_set_draw_image_observer(s->dom,s->options.draw_image_observer,s->options.opaque);
-    os64_dom_set_media(s->dom, &s->options.media);
-    if (s->options.media_source)
-        os64_dom_set_fed(s->dom, &s->options.fed);
-    if (s->options.fullscreen.enter != NULL)
-        os64_dom_set_fullscreen(s->dom, &s->options.fullscreen);
-    os64_dom_set_text(s->dom,&s->options.canvas_text);
-    if (s->options.history.update != NULL)
-        os64_dom_set_history(s->dom, &s->options.history);
-    if (s->options.css_animations.count != NULL)
-        os64_dom_set_css_animations(s->dom, &s->options.css_animations);
-    if (s->options.timer_sites)
-        (void)os64_dom_timer_sites(s->dom, true);
+    binding_presenters(s);
     // The state the session gave the document before there was a binding
     // to tell (a traversal's or a reload's entry): a binding that cannot
     // take it is not built, so the page never reads a state the window
@@ -1080,20 +1154,7 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     }
     os64_free(s->entry_state);
     s->entry_state = NULL;
-    os64_dom_set_user_agent(s->dom, s->user_agent, s->user_agent_opaque);
-    os64_dom_set_cookies(s->dom, &s->cookies);
-    if (s->options.storage != NULL) {
-        const os64_dom_storage_t local = {local_identity, local_load, local_commit, s};
-        const os64_dom_storage_t session = {session_identity, session_load, session_commit, s};
-        os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_LOCAL, &local);
-        os64_dom_set_storage(s->dom, OS64_DOM_STORAGE_SESSION, &session);
-    }
-    if (s->options.diag != NULL)
-        os64_dom_set_global_miss(s->dom, global_missed, s);
-    if (s->options.request != NULL) {
-        const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, s, net_more};
-        os64_dom_set_network(s->dom, &network);
-    }
+    binding_services(s);
     if (s->dom == NULL || (!early &&
         os64_js_install_output(s->runtime, 1, OS64_JS_OUTPUT_CONSOLE, out) != OS64_JS_OK)) {
         // A runtime a binding could not be built in is not evaluated again.
@@ -1335,7 +1396,7 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, os64_html_document_t 
         // limit); the headroom is asked after, since the runtime says which.
         bool refused = !child.consumed && out.status == OS64_JS_ADMISSION_REFUSED;
         *why = out.status == OS64_JS_REALM_LIMIT ? YONDER_FRAME_LIMIT
-             : refused && os64_js_heap_headroom(s->runtime) < OS64_DOM_CHILD_ENGINE_HEADROOM ? YONDER_FRAME_MEMORY
+             : refused && os64_js_heap_headroom(runtime_of(s)) < OS64_DOM_CHILD_ENGINE_HEADROOM ? YONDER_FRAME_MEMORY
              : YONDER_FRAME_FAILED;
     }
     return child;
@@ -1625,7 +1686,7 @@ void yonder_frame_free(yonder_frame_t *f)
 
 os64_dom_blob_store_t *yonder_scripts_blobs(const yonder_scripts_t *s)
 {
-    return s != NULL ? top(s)->blobs : NULL;
+    return s != NULL ? blobs_of(s) : NULL;
 }
 
 // A copy of `text`, NULL for none or no memory: the address is for the
@@ -1778,7 +1839,7 @@ static uint64_t module_start(void *opaque, const char *url, uint32_t token)
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
     module_request(s, url, &q);
-    q.blob = os64_dom_blob_url_take(s->blobs, url);
+    q.blob = os64_dom_blob_url_take(blobs_of(s), url);
     uint64_t id = s->options.request != NULL ? s->options.request(s->options.opaque, s->options.serial, token, &q) : 0;
     os64_dom_blob_release(q.blob);
     return id;
@@ -1790,7 +1851,8 @@ static bool module_stop(void *opaque)
 {
     yonder_scripts_t *s = opaque;
     os64_js_outcome_t out;
-    return s->runtime == NULL || os64_js_check_budget(s->runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK;
+    os64_js_runtime_t *runtime = runtime_of(s);
+    return runtime == NULL || os64_js_check_budget(runtime, OS64_JS_ABI_ID, &out) != OS64_JS_OK;
 }
 
 static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *response)
@@ -1798,7 +1860,7 @@ static bool module_run_now(void *opaque, const char *url, os64_dom_response_t *r
     yonder_scripts_t *s = opaque;
     os64_dom_request_t q;
     module_request(s, url, &q);
-    q.blob = os64_dom_blob_url_take(s->blobs, url);
+    q.blob = os64_dom_blob_url_take(blobs_of(s), url);
     bool ran = s->options.run != NULL &&
                s->options.run(s->options.opaque, s->options.serial, &q, module_stop, s, response);
     os64_dom_blob_release(q.blob);
@@ -1845,7 +1907,7 @@ static yonder_modules_t *module_map_new(yonder_scripts_t *s)
                                       module_document_base, module_script_base,
                                       s->options.keep_bytecode != NULL ? module_keep : NULL,
                                       s->options.kept_module != NULL ? module_kept : NULL};
-    return yonder_modules_new(s->runtime, &net, s->options.diag);
+    return yonder_modules_new(runtime_of(s), &net, s->options.diag);
 }
 
 // The page's runtime and its module map, for a module script or an import
@@ -2166,10 +2228,10 @@ static void run_module(yonder_scripts_t *s, int32_t entry, const char *name, os6
     if (!os64_dom_script_name(s->dom, NULL, engine_name, sizeof(engine_name)))
         os64_strcopy(engine_name, sizeof(engine_name), "module");
     int64_t began = os64_micros();
-    if (os64_js_task_begin(s->runtime, OS64_JS_ABI_ID, engine_name, out) == OS64_JS_OK) {
+    if (os64_js_task_begin(runtime_of(s), OS64_JS_ABI_ID, engine_name, out) == OS64_JS_OK) {
         os64_js_outcome_t closing;
         yonder_modules_run(s->modules, entry, out);
-        os64_js_task_end(s->runtime, OS64_JS_ABI_ID, &closing);
+        os64_js_task_end(runtime_of(s), OS64_JS_ABI_ID, &closing);
         // The task's close drains its jobs: a failure there is the task's
         // when the run had none, and a sticky one always.
         if (sticky(closing.status) || (out->status == OS64_JS_OK && closing.status != OS64_JS_OK))
@@ -2295,9 +2357,9 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
             bc.blob = bytecode->blob;
             bc.blob_length = bytecode->length;
             bc.keep = s->options.keep_bytecode != NULL;
-            os64_js_run_bytecode(s->runtime, source, length, engine_name, &bc, out);
+            os64_js_run_bytecode(runtime_of(s), source, length, engine_name, &bc, out);
         } else {
-            os64_js_run(s->runtime, source, length, engine_name, out);
+            os64_js_run(runtime_of(s), source, length, engine_name, out);
         }
         int64_t ended = os64_micros();
         s->task_us = began >= 0 && ended >= began ? ended - began : -1;
@@ -3026,8 +3088,8 @@ void yonder_scripts_set_execution_ms(yonder_scripts_t *s, uint64_t ms)
         return;
     s->options.execution_ms = ms;
     os64_js_outcome_t out;
-    if (s->runtime != NULL)
-        (void)os64_js_set_execution_ms(s->runtime, ms, &out);
+    if (runtime_of(s) != NULL)
+        (void)os64_js_set_execution_ms(runtime_of(s), ms, &out);
 }
 
 uint64_t yonder_scripts_execution_ms(const yonder_scripts_t *s)
@@ -3045,13 +3107,12 @@ size_t yonder_scripts_memory_bytes(const yonder_scripts_t *s)
 size_t yonder_scripts_heap_peak(const yonder_scripts_t *s)
 {
     if (s == NULL) return 0;
-    s = top(s);
-    return s->runtime != NULL ? os64_js_heap_peak(s->runtime) : s->heap_peak;
+    return runtime_of(s) != NULL ? os64_js_heap_peak(runtime_of(s)) : top(s)->heap_peak;
 }
 
 size_t yonder_scripts_heap_bytes(const yonder_scripts_t *s)
 {
-    return s != NULL && top(s)->runtime != NULL ? os64_js_heap_bytes(top(s)->runtime) : 0;
+    return s != NULL && runtime_of(s) != NULL ? os64_js_heap_bytes(runtime_of(s)) : 0;
 }
 
 size_t yonder_scripts_wrappers(const yonder_scripts_t *s, const os64_html_node_t **out, size_t cap,
@@ -3063,16 +3124,16 @@ size_t yonder_scripts_wrappers(const yonder_scripts_t *s, const os64_html_node_t
 
 void yonder_scripts_census(yonder_scripts_t *s, yonder_census_sheet_t *sheet, bool detail)
 {
-    if (s == NULL || member_refused(s) || sheet == NULL || s->runtime == NULL || s->dom == NULL) return;
+    if (s == NULL || member_refused(s) || sheet == NULL || runtime_of(s) == NULL || s->dom == NULL) return;
     yonder_census_owner(sheet, "dom", os64_dom_bytes(s->dom), 0, NULL);
     yonder_census_owner(sheet, "canvas", os64_dom_canvas_bytes(s->dom), 0, NULL);
     size_t held = 0;
     os64_dom_body_stats(s->dom, &held, NULL);
     yonder_census_owner(sheet, "bodies", held, 0, NULL);
-    yonder_census_owner(sheet, "script", os64_js_heap_bytes(s->runtime), 0, NULL);
+    yonder_census_owner(sheet, "script", os64_js_heap_bytes(runtime_of(s)), 0, NULL);
     // The blob URL store's named bytes (BLOB_URLS.md § 1.6): bytes the page
     // copied out of its Blobs, outside the script heap.
-    os64_dom_blob_usage_t blobs = os64_dom_blob_store_usage(s->blobs);
+    os64_dom_blob_usage_t blobs = os64_dom_blob_store_usage(blobs_of(s));
     yonder_census_owner(sheet, "blob urls", blobs.bytes, blobs.entries, "entries");
     // Each createObjectURL refused at the bound gets its FAILED line: other
     // browsers do not throw there, so a page that does not catch it stops
@@ -3089,46 +3150,43 @@ void yonder_scripts_census(yonder_scripts_t *s, yonder_census_sheet_t *sheet, bo
         yonder_census_dom_kind(sheet, os64_dom_mem_kind_name((os64_dom_mem_kind_t)k), m.bytes, m.blocks);
     }
     int64_t began = os64_micros();
-    sheet->script_known = os64_js_heap_census(s->runtime, &sheet->script);
+    sheet->script_known = os64_js_heap_census(runtime_of(s), &sheet->script);
     sheet->cost_us += (uint64_t)(os64_micros() - began);
 }
 
 bool yonder_scripts_ledger_running(const yonder_scripts_t *s)
 {
     os64_js_ledger_totals_t totals;
-    return s != NULL && top(s)->runtime != NULL && os64_js_ledger_totals(top(s)->runtime, &totals) && totals.open != 0;
+    return s != NULL && runtime_of(s) != NULL && os64_js_ledger_totals(runtime_of(s), &totals) && totals.open != 0;
 }
 
 void yonder_scripts_ledger_layout(yonder_scripts_t *s, bool begin)
 {
-    if (s == NULL)
-        return;
-    s = top(s);
-    if (s->runtime == NULL)
+    os64_js_runtime_t *runtime = s != NULL ? runtime_of(s) : NULL;
+    if (runtime == NULL)
         return;
     if (begin)
-        os64_js_ledger_push(s->runtime, OS64_JS_LEDGER_LAYOUT);
+        os64_js_ledger_push(runtime, OS64_JS_LEDGER_LAYOUT);
     else
-        os64_js_ledger_pop(s->runtime);
+        os64_js_ledger_pop(runtime);
 }
 
 void yonder_scripts_ledger_reset(yonder_scripts_t *s)
 {
-    if (s != NULL && top(s)->runtime != NULL)
-        os64_js_ledger_reset(top(s)->runtime);
+    if (s != NULL && runtime_of(s) != NULL)
+        os64_js_ledger_reset(runtime_of(s));
 }
 
 const os64_js_runtime_t *yonder_scripts_ledger(const yonder_scripts_t *s)
 {
     os64_js_ledger_totals_t totals;
-    if (s == NULL) return NULL;
-    s = top(s);
-    return s->runtime != NULL && os64_js_ledger_totals(s->runtime, &totals) ? s->runtime : NULL;
+    os64_js_runtime_t *runtime = s != NULL ? runtime_of(s) : NULL;
+    return runtime != NULL && os64_js_ledger_totals(runtime, &totals) ? runtime : NULL;
 }
 
 void yonder_scripts_collector(const yonder_scripts_t *s, os64_js_collector_t *out)
 {
-    os64_js_collector(s != NULL ? top(s)->runtime : NULL, out);
+    os64_js_collector(s != NULL ? runtime_of(s) : NULL, out);
 }
 
 // A member is alive while it and its root are: it is ended when its frame
