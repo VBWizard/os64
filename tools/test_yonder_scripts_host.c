@@ -16945,6 +16945,7 @@ static void frames_layout_round(bool measure) {
         frames_load_drop();
     }
 }
+#include "test_yonder_frames_paint.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -17522,18 +17523,21 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads, subresources and layouts alone; =turns the turns
-         * alone; =load the loads, subresources and layouts alone; =layout
-         * the layouts alone. */
+         * turns, loads, subresources, layouts and paints alone; =turns the
+         * turns alone; =load the loads, subresources, layouts and paints
+         * alone; =layout the layouts alone; =paint the paints alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"layout")) {
             frames_layout_cases();
+        } else if (os64_streq(only,"paint")) {
+            frames_paint_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
             frames_load_base_cases();
             frames_resource_cases();
             frames_layout_cases();
+            frames_paint_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
@@ -17541,7 +17545,7 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
-                frames_layout_cases();
+                frames_layout_cases(); frames_paint_cases();
             }
         }
         os64_text_font_release(probe_font);
@@ -17818,6 +17822,7 @@ int main(void)
     frames_load_base_cases();
     frames_resource_cases();
     frames_layout_cases();
+    frames_paint_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

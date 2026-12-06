@@ -10906,8 +10906,9 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
             picture_resampled(job, product);
         return;
     }
-    // Shown, failed or refused, a frame's picture marks the frame
-    // (frame_owes), never the page on screen.
+    // Shown, failed or refused, a frame's picture marks the frame for its
+    // layout (frame_owes), never the page on screen's; one shown marks the
+    // whole view as well (frames_mark_whole, below).
     if (p->parent != NULL)
         frame_owes(p);
     p->waiting--;
@@ -25266,6 +25267,11 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
 {
     GlassPane *gp = ctx;
     if (is_video_node(b->node)) {
+        // The videos, their planes and their posters are the page on
+        // screen's: a frame's video box shows its background and border
+        // alone (DEBTS.md, a video in a frame).
+        if (gp->page != &g.page)
+            return;
         pane_video(gp, b, c, clip);
         video_mark(gp, b, c, clip);
         return;
