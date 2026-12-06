@@ -3676,7 +3676,7 @@ static void pictures_leave(Page *p);
 static void pictures_start(Page *p);
 static void preloads_start(Page *p);
 static bool sheet_add(void *page, const os64_page_sheet_t *one);
-static void sheets_adopted(Page *p);
+static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
@@ -4779,9 +4779,11 @@ static bool frame_sheet_add(void *page, const os64_page_sheet_t *one)
 }
 
 // THE FRAME'S MODEL, made at need: built the first time something asks for
-// it, over its document's fallback base (page_base_address), and rebuilt
-// when its document has changed since (page_model_refresh). False on no
-// memory, with no model or the old one.
+// it, over its document's fallback base as it reads then
+// (page_base_address), and rebuilt when its document has changed since
+// (page_model_refresh), keeping that base (DEBTS: HTML takes an about:blank
+// document's at its creation). False on no memory, with no model or the
+// old one.
 static bool frame_model(Page *c)
 {
     if (c->way.model != NULL)
@@ -4798,9 +4800,10 @@ static bool frame_model(Page *c)
 
 // What `c`'s document names, gathered when it has changed since the last
 // look: during its parse, the sheets revealed so far; once parsed, the
-// model, the sheets (the parse's table kept the first time, restaged from
-// the model after) and the pictures. A model refused for memory is said
-// once a document, and tried again at the next change.
+// model, the sheets (the parse's table kept the first time and the
+// model's list added to it, as the page's are at its arrival, sheets_start;
+// restaged from the model after) and the pictures. A model refused for
+// memory is said once a document, and tried again at the next change.
 static void frame_gather(Page *c)
 {
     const os64_html_document_t *doc = page_doc(c);
@@ -4825,9 +4828,7 @@ static void frame_gather(Page *c)
         return;
     }
     if (c->frame_gathered_at == 0) {
-        preloads_start(c);
-        (void)os64_page_sheets_in(doc, os64_page_base(page_model(c)), sheet_add, c);
-        sheets_adopted(c);
+        sheets_start(c);
     } else {
         sheets_restage(c);
     }
