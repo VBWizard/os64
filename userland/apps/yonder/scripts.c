@@ -197,8 +197,8 @@ struct yonder_scripts {
     // (Kept), made before the cluster is.
     os64_dom_context_t *context;
     struct Kept *kept;
-    // The binding's origin (`frames`), which a frame's about:blank document
-    // takes as its own (frames_admit, yonder_frame_admit).
+    // The binding's origin (`frames`), which an about:blank document of a
+    // frame of this page's inherits (frame_binding).
     way_origin_t origin;
     // Its frames' hosts (yonder_frame_t), in the order they were admitted:
     // ended by retire before anything else (children_end), detached from
@@ -227,7 +227,8 @@ struct yonder_frame {
     struct yonder_frame *next;  // on the root's list
     os64_dom_t *binding;
     os64_dom_context_t *context;
-    uint64_t generation;        // the context's, as admitted
+    uint64_t generation;        // the context's, as admitted or as its last navigation left it
+    way_origin_t origin;        // its binding's, which an about:blank frame of its document inherits
     FrameState state;
 };
 
@@ -1148,26 +1149,37 @@ bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
     return s != NULL && s->frames_failed && !s->dead;
 }
 
-yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t *holder, os64_html_document_t *doc,
-                                            os64_page_state_t *state, const os64_html_node_t *element)
+// The origin a frame's document is bound with: `origin` when it is a tuple;
+// a new opaque token of the cluster's when it is opaque (a refused or
+// failed load's empty document, a file:); and with no `origin`, the one an
+// about:blank document inherits, its holder's (the root's for a frame of
+// the root's document). False when the cluster gives no token.
+static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, const way_origin_t *origin,
+                         way_origin_t *out)
 {
-    yonder_frame_admission_t result = {NULL, YONDER_FRAME_FAILED, false};
-    if (s == NULL || s->dead || s->context == NULL || (holder != NULL && holder->state != FRAME_LIVE))
-        return result;
-    yonder_frame_t *f = os64_calloc(1, sizeof(*f));
-    if (f == NULL)
-        return result;
-    // An about:blank document of the page's: no providers, no script of its
-    // own (what runs in it is its timers, messages and animation frames, in
-    // the window's turns: yonder.c, realms_task), its clocks the window's,
-    // its origin the root's.
+    if (origin == NULL) {
+        *out = holder != NULL ? holder->origin : s->origin;
+        return true;
+    }
+    *out = *origin;
+    return !out->opaque || os64_dom_cluster_opaque_origin(s->kept->cluster, out);
+}
+
+// A binding for `doc` and `state`, a frame's document at `url` bound with
+// `origin` (frame_origin's): no providers, no script of its own (what runs
+// in it is its timers, messages and animation frames, in the window's
+// turns: yonder.c, realms_task), its clocks the window's. CHILD_ACTIVE,
+// shown in no context yet; `why` says what a refusal was.
+static os64_dom_child_t frame_binding(yonder_scripts_t *s, os64_html_document_t *doc, os64_page_state_t *state,
+                                      const char *url, const way_origin_t *origin, yonder_frame_why_t *why)
+{
     os64_dom_options_t options = os64_dom_default_options();
     if (s->options.dom_bytes != 0)
         options.max_bytes = s->options.dom_bytes;
     options.modern = s->options.modern;
     options.shadow_trees = s->options.shadow_trees;
     options.ranges = s->options.ranges;
-    options.url = "about:blank";
+    options.url = url;
     options.now_ms = now_ms;
     options.now_us = now_us;
     options.entropy = entropy;
@@ -1183,21 +1195,43 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
         installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
     os64_js_outcome_t out;
     os64_dom_child_t child = os64_dom_create_child_with_origin(s->kept->cluster, doc, state, &options, &installation,
-                                                               &s->origin, &out);
-    result.consumed = child.consumed;
+                                                               origin, &out);
+    *why = YONDER_FRAME_ADMITTED;
     if (child.state != OS64_DOM_CHILD_ACTIVE) {
-        os64_free(f);
         if (child.state == OS64_DOM_CHILD_RUNTIME_FAILED)
             s->frames_failed = true;
         // An unconsumed admission refusal is the engine's headroom or the
         // native memory for the binding (yonder's cluster sets no other
         // limit); the headroom is asked after, since the runtime says which.
         bool refused = !child.consumed && out.status == OS64_JS_ADMISSION_REFUSED;
-        result.why = out.status == OS64_JS_REALM_LIMIT ? YONDER_FRAME_LIMIT
-                   : refused && os64_js_heap_headroom(s->runtime) < OS64_DOM_CHILD_ENGINE_HEADROOM ? YONDER_FRAME_MEMORY
-                   : YONDER_FRAME_FAILED;
+        *why = out.status == OS64_JS_REALM_LIMIT ? YONDER_FRAME_LIMIT
+             : refused && os64_js_heap_headroom(s->runtime) < OS64_DOM_CHILD_ENGINE_HEADROOM ? YONDER_FRAME_MEMORY
+             : YONDER_FRAME_FAILED;
+    }
+    return child;
+}
+
+yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t *holder, os64_html_document_t *doc,
+                                            os64_page_state_t *state, const os64_html_node_t *element,
+                                            const char *url, const way_origin_t *origin)
+{
+    yonder_frame_admission_t result = {NULL, YONDER_FRAME_FAILED, false};
+    if (s == NULL || s->dead || s->context == NULL || (holder != NULL && holder->state != FRAME_LIVE))
+        return result;
+    yonder_frame_t *f = os64_calloc(1, sizeof(*f));
+    if (f == NULL)
+        return result;
+    if (!frame_origin(s, holder, origin, &f->origin)) {
+        os64_free(f);
         return result;
     }
+    os64_dom_child_t child = frame_binding(s, doc, state, url, &f->origin, &result.why);
+    result.consumed = child.consumed;
+    if (child.state != OS64_DOM_CHILD_ACTIVE) {
+        os64_free(f);
+        return result;
+    }
+    os64_js_outcome_t out;
     const os64_html_attr_t *name = os64_html_attr(element, "name");
     os64_dom_context_result_t made = os64_dom_context_create(s->kept->cluster, holder != NULL ? holder->context : s->context,
                                                              child.binding, element, name != NULL ? name->value : "", &out);
@@ -1226,6 +1260,51 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     *last = f;
     result.frame = f;
     result.why = YONDER_FRAME_ADMITTED;
+    return result;
+}
+
+yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t *holder, os64_html_document_t *doc,
+                                               os64_page_state_t *state, const char *url, const way_origin_t *origin)
+{
+    yonder_frame_admission_t result = {NULL, YONDER_FRAME_FAILED, false};
+    yonder_scripts_t *s = f != NULL ? f->root : NULL;
+    if (s == NULL || s->dead || f->state != FRAME_LIVE || (holder != NULL && holder->state != FRAME_LIVE))
+        return result;
+    way_origin_t bound;
+    os64_dom_child_t child = {0};
+    if (frame_origin(s, holder, origin, &bound))
+        child = frame_binding(s, doc, state, url, &bound, &result.why);
+    result.consumed = child.consumed;
+    os64_js_outcome_t out;
+    os64_dom_t *old = f->binding;
+    if (child.state == OS64_DOM_CHILD_ACTIVE &&
+        os64_dom_context_replace(f->context, f->generation, child.binding, &out) == OS64_JS_OK) {
+        // The outgoing binding was departed by the replace, and its frames'
+        // with their contexts; this host has no provider storage of its own
+        // to keep for it, so it is finished now, the engine idle.
+        f->binding = child.binding;
+        f->generation = os64_dom_context_generation(f->context);
+        f->origin = bound;
+        frames_departed_with(s);
+        if (os64_dom_depart_finish(old, &out) != OS64_JS_OK)
+            s->frames_failed = true;
+        result.frame = f;
+        result.why = YONDER_FRAME_ADMITTED;
+        return result;
+    }
+    // Refused: the candidate, if one was made, shows nothing and is
+    // departed; the frame's context is discarded, so its window reads
+    // closed, and the document goes on without a binding, as a frame
+    // refused its first window does.
+    if (child.state == OS64_DOM_CHILD_ACTIVE) {
+        if (result.why == YONDER_FRAME_ADMITTED)
+            result.why = out.status == OS64_JS_REALM_LIMIT ? YONDER_FRAME_LIMIT : YONDER_FRAME_FAILED;
+        os64_js_outcome_t gone;
+        if (os64_dom_depart(child.binding, &gone) == OS64_JS_OK)
+            (void)os64_dom_depart_finish(child.binding, &gone);
+    }
+    bool busy;
+    (void)frame_step(f, &busy);
     return result;
 }
 

@@ -14,6 +14,13 @@
  *     all inside open;
  *   - a request with a method_name follows no redirect: a 301, 302, 303,
  *     307 or 308 ends as REDIRECT_STOPPED with its head readable;
+ *   - one with an on_hop and no method_name is asked about each redirect
+ *     and follows it as libfetch does (fetch.h's verdicts: WHOLE by
+ *     default, a DOWNGRADE or a SELF only on FOLLOW, nothing past
+ *     max_hops), a Location taken whole (the cases spell it absolute);
+ *     a stopped one is REDIRECT_STOPPED, its hop in the detail;
+ *   - an answer may fail before any head (fake_answer_t's fail and
+ *     fail_reason: a TLS failure, say);
  *   - a HEAD's answer and a 204, 205 or 304 have no body;
  *   - max_body is refused on the read that would pass it, as LIMIT;
  *   - a body may arrive in pieces, or break part way (fake_answer_t's
@@ -42,6 +49,9 @@ typedef struct {
      * many as asked for), and, with `cut`, a connection that BROKE once
      * `cut` bytes were read. */
     size_t piece, cut;
+    /* Not OK: the fetch fails so before any head, its reason this. */
+    os64_fetch_status_t fail;
+    const char *fail_reason;
 } fake_answer_t;
 
 /* Called before each read that hands over bytes, with the bytes read so
@@ -127,6 +137,47 @@ struct os64_fetch {
 };
 
 static bool fake_redirect(int32_t s) { return s==301||s==302||s==303||s==307||s==308; }
+/* The redirects followed to reach the fetch being opened (os64_fetch_open
+ * follows one by opening its target). */
+static uint32_t fake_hops_in;
+static void fake_fetch_free(os64_fetch_t *f) { free(f->scratch); os64_free(f); }
+
+/* The redirect `f` answered `url` with, judged as libfetch judges a hop and
+ * put to the caller's on_hop: the fetch of its target, or `f` itself,
+ * stopped, when it is not followed. */
+static os64_fetch_t *fake_hop(os64_fetch_t *f, const char *url, const os64_fetch_options_t *opt) {
+    os64_fetch_hop_t *hop=&f->detail.hop;
+    memset(hop,0,sizeof(*hop));
+    hop->status=f->a.status;
+    hop->number=fake_hops_in+1;
+    os64_url_t from, to;
+    bool from_parsed=os64_url_parse(url,&from)==OS64_URL_OK;
+    if(!f->head.has_location || f->location[0]=='\0') hop->kind=OS64_FETCH_HOP_NONE;
+    else if(os64_url_parse(f->location,&to)!=OS64_URL_OK) hop->kind=OS64_FETCH_HOP_UNUSABLE;
+    else if(strcmp(to.scheme,"http") && strcmp(to.scheme,"https")) hop->kind=OS64_FETCH_HOP_SCHEME;
+    else if(from_parsed && !strcmp(from.scheme,"https") && !strcmp(to.scheme,"http")) hop->kind=OS64_FETCH_HOP_DOWNGRADE;
+    else if(!strcmp(f->location,url)) hop->kind=OS64_FETCH_HOP_SELF;
+    else hop->kind=OS64_FETCH_HOP_WHOLE;
+    if(hop->kind!=OS64_FETCH_HOP_NONE && hop->kind!=OS64_FETCH_HOP_UNUSABLE) {
+        snprintf(hop->whole,sizeof(hop->whole),"%s",f->location);
+        hop->target=to;
+        if(hop->target.port==0) hop->target.port=!strcmp(to.scheme,"https")?443:80;
+    }
+    os64_fetch_verdict_t verdict=opt->on_hop(opt->ctx,hop);
+    bool follow=verdict!=OS64_FETCH_HOP_STOP &&
+        (hop->kind==OS64_FETCH_HOP_WHOLE ||
+         ((hop->kind==OS64_FETCH_HOP_DOWNGRADE || hop->kind==OS64_FETCH_HOP_SELF) && verdict==OS64_FETCH_HOP_FOLLOW));
+    if(!follow) { f->status=OS64_FETCH_REDIRECT_STOPPED; return f; }
+    uint32_t most=opt->max_hops!=0 ? opt->max_hops : OS64_FETCH_HOPS_DEFAULT;
+    if(fake_hops_in+1>most) { f->status=OS64_FETCH_TOO_MANY_HOPS; return f; }
+    char next[sizeof(f->location)];
+    snprintf(next,sizeof(next),"%s",f->location);
+    fake_fetch_free(f);
+    fake_hops_in++;
+    os64_fetch_t *there=os64_fetch_open(next,opt);
+    fake_hops_in--;
+    return there;
+}
 
 os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) {
     os64_fetch_t *f=os64_calloc(1,sizeof(*f));
@@ -167,6 +218,11 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
         }
     if(!found && fake_resolve!=NULL) found=fake_resolve(method,url,&f->a,&f->scratch);
     if(!found) { f->status=OS64_FETCH_DIAL_FAILED; snprintf(f->reason,sizeof(f->reason),"fake: no answer for %s %s",method,url); return f; }
+    if(f->a.fail!=OS64_FETCH_OK) {
+        f->status=f->a.fail;
+        snprintf(f->reason,sizeof(f->reason),"%s",f->a.fail_reason?f->a.fail_reason:"fake: it failed");
+        return f;
+    }
     if(f->a.body && f->a.body_len==0) f->a.body_len=strlen(f->a.body);
     /* The head, line by line, as libfetch hands it over. */
     for(const char *p=f->a.headers?f->a.headers:"";*p;) {
@@ -206,11 +262,21 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt) 
     f->head.location=f->location;
     f->head.encrypted=encrypted;
     snprintf(f->head.url_text,sizeof(f->head.url_text),"%s",url);
+    f->head.hops=fake_hops_in;
     f->bodiless=!strcmp(method,"HEAD") || f->a.status==204 || f->a.status==205 || f->a.status==304;
     f->max_body=opt->max_body;
     f->body_len=f->bodiless?0:f->a.body_len;
     f->status=opt->method_name && fake_redirect(f->a.status) ? OS64_FETCH_REDIRECT_STOPPED : OS64_FETCH_OK;
+    if(opt->on_hop!=NULL && opt->method_name==NULL && fake_redirect(f->a.status)) return fake_hop(f,url,opt);
     return f;
+}
+/* What libfetch has counted of the body so far, as far as the fake knows:
+ * the bytes handed over. */
+const os64_fetch_progress_t *os64_fetch_progress(const os64_fetch_t *f) {
+    static os64_fetch_progress_t p;
+    memset(&p,0,sizeof(p));
+    p.produced=f->at;
+    return &p;
 }
 os64_fetch_status_t os64_fetch_status(const os64_fetch_t *f) { return f->status; }
 const os64_fetch_detail_t *os64_fetch_detail(const os64_fetch_t *f) { return &f->detail; }
