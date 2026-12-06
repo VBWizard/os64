@@ -240,7 +240,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
 #define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
 #define BELL_AUDIO_DECODE (1u << 10)
-#define BELL_FRAMES (1u << 11)    // a frame's load has mail, or more to parse than one slice: frames_load_turn
+#define BELL_FRAMES (1u << 11)    // a frame's load has mail or more to parse than one slice (frames_load_turn), or a frame is owed a layout past a pass's budget (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 
@@ -3689,6 +3689,8 @@ static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
+static uint64_t counter_per_ms(void);
+static uint64_t cost_layout_ticks(void);
 
 // Pages marked going and not yet freed (frames_going, page_child_free):
 // frames_settle runs while any is.
@@ -4941,11 +4943,13 @@ static void frame_document_leave(Page *c)
 //   and it keeps the tree it has while it has none. Its first layout waits
 //   for the sheets it found, SHEETS_WAIT_MS at most, as the page's does.
 // - THE PASS'S BUDGET: at least one owed frame is laid out a pass, and
-//   more while the pass has spent under FRAMES_LAYOUT_BUDGET_MS on them,
-//   the frames on screen first, then the rest, each in the tree's order,
-//   so a frame comes after the frame holding it. The clock is read before
-//   the first layout and after each, never in a pass that lays nothing
-//   out. What is left rings BELL_FRAMES for the next pass.
+//   more while their layouts have taken under FRAMES_LAYOUT_BUDGET_MS, the
+//   frames on screen first, then the rest, each in the tree's order, so a
+//   frame comes after the frame holding it. A layout's time is the one
+//   page_lay_out counts into its stage (PS_LAYOUTS, in the counter's
+//   ticks), and the clock is read after each layout, for the counter's
+//   rate (counter_per_ms): never before one, and never in a pass that lays
+//   nothing out. What is left rings BELL_FRAMES for the next pass.
 // A frame's layout is the page's record's: page_lay_out counts and times
 // it with every other layout, and the reading counts the frames' apart.
 #define FRAMES_LAYOUT_BUDGET_MS 8
@@ -5026,7 +5030,6 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
     s_frames_laid++;
-    s_cost.layouts_frames++;
 }
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
@@ -5043,7 +5046,7 @@ static bool frames_lay_out(void)
         return false;
     s_frames_layout_walks++;
     s_frames_sheets_due = 0;
-    int64_t began = -1;
+    uint64_t laid_ticks = 0;
     bool spent = false, left = false;
     for (int32_t sweep = 0; sweep < 2 && !left; sweep++) {
         PageWalk w;
@@ -5057,10 +5060,12 @@ static bool frames_lay_out(void)
                 left = true;
                 break;
             }
-            if (began < 0)
-                began = os64_micros();
+            uint64_t before = cost_layout_ticks();
             frame_lay_out(c, box);
-            spent = os64_micros() - began >= FRAMES_LAYOUT_BUDGET_MS * 1000;
+            if (cost_layout_ticks() > before)
+                laid_ticks += cost_layout_ticks() - before;
+            uint64_t per_ms = counter_per_ms();
+            spent = per_ms == 0 || laid_ticks >= FRAMES_LAYOUT_BUDGET_MS * per_ms;
         }
     }
     // A frame laid out here set the mark for the frames inside it, which
@@ -6365,6 +6370,7 @@ static struct {
     uint64_t layouts_motion;                // of `layouts`, those for the animations alone (LaidFor)
     uint64_t layouts_in_ticks;              // cycles of PS_LAYOUTS made inside a tick, no script forcing them
     uint64_t layouts_parts;                 // of those, the ones that marked only what they changed
+    uint64_t layouts_frames;                // of `layouts`, frames' (frame_lay_out)
     // The paints of the whole view, by what marked it (s_whole_by), and the
     // layouts for the animations that marked it, by why (s_parts.why), with
     // the last one's reason and what refused.
@@ -6602,6 +6608,13 @@ static void cost_end(PaintStage s)
 {
     if (s_cost.depth[s] > 0 && --s_cost.depth[s] == 0)
         s_cost.now[s] += cycles_since(s_cost.began[s]);
+}
+
+// The layouts' time in the counter's ticks since the stages were last folded
+// (frames_lay_out's budget).
+static uint64_t cost_layout_ticks(void)
+{
+    return s_cost.now[PS_LAYOUTS];
 }
 
 // The stages `from`..`to` of one paint or tick into the counts.
@@ -7098,6 +7111,7 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
         s_cost.layouts_in_ticks += cycles_since(layout_began);
     yonder_scripts_ledger_layout(forcing, false);
     s_cost.layouts++;
+    s_cost.layouts_frames += p->parent != NULL;
     cost_fold(PS_LAYOUTS, PS_LAYOUTS);
     return laid;
 }
@@ -12248,9 +12262,10 @@ static bool paint_lines(DiagText *t, DiagText *u)
     if (s_cost.backward != 0)
         dt_put(t, "; the counter stepped back %lu times (the cores' counters disagree: these times are suspect)",
                (unsigned long)s_cost.backward);
-    dt_put(t, "; %lu layouts, %lu of them for animations, %lu of those repainting only what they changed",
+    dt_put(t, "; %lu layouts, %lu of them for animations, %lu of those repainting only what they changed, "
+           "%lu of them frames'",
            (unsigned long)s_cost.layouts, (unsigned long)s_cost.layouts_motion,
-           (unsigned long)s_cost.layouts_parts);
+           (unsigned long)s_cost.layouts_parts, (unsigned long)s_cost.layouts_frames);
     dt_put(t, "; frames late at most %lu ms, %lu more than %d ms", (unsigned long)s_cost.late_most,
            (unsigned long)s_cost.late_frames, FRAME_LATE_MS);
     dt_put(t, "; the display's frames: %lu asked for, %lu answered, %lu refreshes skipped",
@@ -13764,9 +13779,19 @@ static void pictures_schedule(void)
     // The frame work (frame_work_due): due now, it asks for the display's
     // next frame and hands the ticker nothing, since the answer wakes the
     // loop; due later, the ticker wakes the loop then and that look asks.
-    frame_plan_step_t frame = frame_plan_step(&s_frames, frame_work_due(), yonder_now_ms());
+    uint64_t planned = yonder_now_ms();
+    frame_plan_step_t frame = frame_plan_step(&s_frames, frame_work_due(), planned);
     if (frame.ask)
         frame_ask();
+    // A frame's first layout waiting for its sheets (frame_layout_owes):
+    // its wait ended, the frames are owed a look, and the loop comes round
+    // for it; else the ticker wakes the loop at its end.
+    if (s_frames_sheets_due != 0 && planned >= s_frames_sheets_due) {
+        s_frames_sheets_due = 0;
+        s_frames_layout_owed = true;
+        (void)os64_gui_event_ring(g.win, BELL_FRAMES);
+    }
+    deadline_offer(&d, s_frames_sheets_due != 0 ? s_frames_sheets_due : YONDER_NEVER, PAST_FRAMES);
     deadline_offer(&d, frame.wake_ms, PAST_FRAMES);
     // A pointer cancel owed, which the loop's next turn runs (pointer_turn).
     deadline_offer(&d, pointer_cancel_due(), PAST_FRAMES);
@@ -30043,6 +30068,8 @@ int main(int argc, char **argv)
         tr_call(YONDER_TR_IFRAMES);
         frames_turn();
         frames_resources();
+        tr_call(YONDER_TR_FRAME_LAYOUTS);
+        bool frames_owed = frames_lay_out();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
         glass_paint();
@@ -30057,7 +30084,7 @@ int main(int argc, char **argv)
         tr_call(YONDER_TR_BELLS);
         if (stream_more)
             (void)os64_gui_event_ring(g.win, BELL_STREAM);
-        if (frames_load_bell(frames_more))
+        if (frames_load_bell(frames_more) || frames_owed)
             (void)os64_gui_event_ring(g.win, BELL_FRAMES);
         if (s_bodies_asked)
             (void)os64_gui_event_ring(g.win, BELL_BODY);
