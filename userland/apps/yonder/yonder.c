@@ -999,6 +999,10 @@ typedef struct Page {
     // Owed a layout and off screen: put off to the walk's second sweep
     // (frames_lay_out), set and cleared within one walk.
     bool frame_later;
+    // The viewport its sheets' media were last judged in (sheet_holds):
+    // its box's content box and its root's zoom, 0 before it was found.
+    int32_t frame_view_w, frame_view_h;
+    uint32_t frame_view_zoom;
     // A layout refused (no memory, the cascade's ceiling) and what it was
     // tried at, while `on`: the frame is tried again only when one of them
     // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
@@ -1701,6 +1705,7 @@ typedef struct {
 } SheetTable;
 static void sheets_restage(Page *p, SheetTable *kept);
 static SheetTable sheets_swap(Page *p, SheetTable t);
+static void sheets_rejudge(Page *p);
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out);
 static bool script_intersections(void *opaque, os64_dom_intersection_t *items, size_t count,
@@ -4885,6 +4890,7 @@ static bool frame_model(Page *c)
 // memory is said once a document, and tried again at the next change.
 // With its document unchanged, a laid-out frame whose form state or
 // settings moved (laid_view_moved) is owed a layout.
+static void frame_sheets_asked(Page *c);
 static void frame_gather(Page *c)
 {
     const os64_html_document_t *doc = page_doc(c);
@@ -4898,6 +4904,7 @@ static void frame_gather(Page *c)
         c->frame_sheets_at = version;
         preloads_start(c);
         (void)os64_page_sheets_in(doc, base, frame_sheet_add, c);
+        frame_sheets_asked(c);
         return;
     }
     if (version == c->frame_gathered_at) {
@@ -4919,9 +4926,24 @@ static void frame_gather(Page *c)
         sheets_restage(c, NULL);
     else
         c->frame_restage_owed = true;
+    frame_sheets_asked(c);
     c->frame_gathered_at = version;
     pictures_start(c);
     s_frames_layout_owed = true;
+}
+
+// The first layout's wait for its sheets ends SHEETS_WAIT_MS after the
+// first of them was asked for, however late the frame's box gains area:
+// set once a document, at the first gathering that finds one out.
+static void frame_sheets_asked(Page *c)
+{
+    if (c->frame_sheets_due != 0)
+        return;
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e].waiting) {
+            c->frame_sheets_due = yonder_now_ms() + SHEETS_WAIT_MS;
+            return;
+        }
 }
 
 // A sheet or a picture of the frame's own arrived: the frame is marked
@@ -5008,8 +5030,9 @@ static void frame_document_leave(Page *c)
 //   no box, or an empty content box, is never laid out (most frames on a
 //   page are 0 by 0 or display: none); it is when its box first has area,
 //   and it keeps the tree it has while it has none. Its first layout waits
-//   for the sheets it found, SHEETS_WAIT_MS at most, as the page's does,
-//   which reads the clock once a walk, at the first frame that waits.
+//   for the sheets it found whose media hold in its viewport, as the
+//   page's does, until SHEETS_WAIT_MS after they were asked for; the wait
+//   reads the clock once a walk, at the first frame that waits.
 // - THE PASS'S BUDGET: at least one owed frame is laid out a pass, and
 //   more while their layouts have taken under FRAMES_LAYOUT_BUDGET_MS, the
 //   frames on screen first, then the rest, each in the tree's order, so a
@@ -5082,11 +5105,18 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
         c->frame_parent_tree = c->parent->tree_given;
         return FRAME_LAYOUT_NONE;
     }
+    // Which sheets the first layout waits for is judged in the viewport it
+    // will be laid out in, and for as long as frame_gather's deadline,
+    // counted from when they were asked for, leaves.
+    if (c->tree == NULL && (box->w != c->frame_view_w || box->h != c->frame_view_h || zoom != c->frame_view_zoom)) {
+        c->frame_view_w = box->w;
+        c->frame_view_h = box->h;
+        c->frame_view_zoom = zoom;
+        sheets_rejudge(c);
+    }
     if (c->tree == NULL && c->sheets_waiting > 0) {
         if (*now == UINT64_MAX)
             *now = yonder_now_ms();
-        if (c->frame_sheets_due == 0)
-            c->frame_sheets_due = *now + SHEETS_WAIT_MS;
         if (*now < c->frame_sheets_due) {
             if (s_frames_sheets_due == 0 || c->frame_sheets_due < s_frames_sheets_due)
                 s_frames_sheets_due = c->frame_sheets_due;
@@ -9776,15 +9806,19 @@ static int32_t picture_for(Page *p,const char *url) { return picture_for_mode(p,
 #include "style_preload.inc"
 
 // Whether the first paint waits for a sheet: its media holds on this glass
-// as it is now, at its size and zoom — an import's own media list as well
-// as its importer's. An import's supports() is the cascade's to judge and
-// is not asked here, so one that fails is waited for all the same; rare,
-// and never wrong about what applies.
+// as it is now, at its size and zoom, or for a frame in its viewport
+// (frame_view_w and _h at frame_view_zoom, the view its layout is given)
+// — an import's own media list as well as its importer's. An import's
+// supports() is the cascade's to judge and is not asked here, so one that
+// fails is waited for all the same; rare, and never wrong about what
+// applies.
 static bool sheet_holds(const Page *p, const Sheet *sh)
 {
     if (sh->lapsed)
         return false;
-    garb_env_t view = css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
+    garb_env_t view = p->parent != NULL
+        ? css_view(p->frame_view_w, p->frame_view_h, p->frame_view_zoom != 0 ? p->frame_view_zoom : 1000)
+        : css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
     view.scripting = p->scripting;
     if (sh->importer >= 0) {
         const garb_import_t *im = &p->sheets[sh->importer].imports[sh->import_index];

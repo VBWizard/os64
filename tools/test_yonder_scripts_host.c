@@ -17035,6 +17035,46 @@ static void frames_layout_round(bool measure) {
         frames_load_drop();
     }
 
+    /* Which sheets a frame waits for is judged in its own viewport: in a
+     * 300px frame (the window 800) a (max-width:400px) sheet is waited for
+     * and a (min-width:600px) one is not. And the wait counts from when the
+     * sheets were asked for: a box gaining area past the deadline does not
+     * wait again. */
+    for (int k=0;k<2;k++) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                    k==0 ? "<link rel=stylesheet href=s.css media='(max-width:400px)'><p id=x>one</p>"
+                         : "<link rel=stylesheet href=s.css media='(min-width:600px)'><p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                         "https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        a=frames_of(&g.page,"a");
+        if (k==0)
+            check(a!=NULL && a->tree==NULL && a->sheets_waiting==1,
+                  "frames layout: a (max-width:400px) sheet is waited for in a 300px frame");
+        else
+            check(a!=NULL && a->tree!=NULL,"frames layout: a (min-width:600px) sheet is not waited for in a 300px frame");
+        (void)sheet_land("s.css","p{color:red}");
+        frames_load_drop();
+    }
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style=display:none></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree==NULL && a->frame_sheets_due!=0,"frames layout: a hidden frame's sheet asked for, its deadline set");
+    now_ms+=SHEETS_WAIT_MS;
+    check(frames_js("document.getElementById('a').style.cssText='display:block;width:300px;height:150px;border:0'"),
+          "frames layout: the box given area past the deadline");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->nsheets==1 && a->sheets[0].lapsed,
+          "frames layout: a box gaining area past the deadline is laid out without waiting again");
+    (void)sheet_land("s.css","p{color:red}");
+    frames_load_drop();
+
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */
     static char urls[40][48];
