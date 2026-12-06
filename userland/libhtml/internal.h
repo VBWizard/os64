@@ -400,6 +400,9 @@ void d_detached(HDoc *d, HNode *node);
 void d_collect(HDoc *d);
 #ifdef HTML_RECLAIM_TEST
 extern size_t h_reclaim_visits; /* host-only cost probe, absent from target builds */
+/* The highest pin or block stamp of an arena (host-only, for the cases that
+ * hold a group's stamps to its epoch). */
+uint64_t h_stamp_max(const HDoc *d);
 #endif
 void d_unpin_collect(HDoc *d);
 void d_ref(HDoc *d, const HNode *node, bool parser, bool add);

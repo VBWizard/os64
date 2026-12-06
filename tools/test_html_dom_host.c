@@ -2335,19 +2335,33 @@ static size_t r_live(void)
     for (int i = 0; i < nall; i++) n += all[i]->real != NULL;
     return n;
 }
+// Once the walked document has joined a group as a later member, the first
+// member's pin borrows its retirements too: held, it protects what the walk
+// retired after the walk's version at `walk_first_pin_version` (0 for a pin
+// held across the join, which the join puts below everything).
+static bool walk_first_pin_held;
+static uint64_t walk_first_pin_version;
 static void r_collect(Snapshot *snaps, size_t nsnaps, uint64_t version, const uint64_t *pin_versions)
 {
     for (int i = 0; i < nall; i++) {
         R *r = all[i];
         if (!r->real || !r->candidate || r->parent || r->host || r_held(r)) continue;
         if (!r->retired_at) r->retired_at = version + (r->deferred ? 1 : 0);
-        bool protected = false;
+        bool protected = walk_first_pin_held && walk_first_pin_version < r->retired_at;
         for (size_t j = 0; j < nsnaps; j++)
             protected |= snaps[j].pin && pin_versions[j] < r->retired_at;
         if (!protected) r_forget(r);
     }
 }
 static size_t oracle_success[14][2], oracle_freed[14];
+// No pin or block of a group is stamped past its epoch (a waiting unit's
+// node stamp may be one ahead: d_collect's delayed stamp).
+static bool group_stamps_in_epoch(const os64_html_group_t *g)
+{
+    for (const HDoc *m = g->first; m; m = m->group_next)
+        if (h_stamp_max(m) > g->epoch) return false;
+    return true;
+}
 static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t max_depth)
 {
     static const char *const names[] = {"div",  "span", "p",      "b",     "form",   "input", "select",
@@ -2370,7 +2384,37 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
     uint64_t pin_versions[3] = {0};
     size_t coverage[14][2] = {{0}}, reclaimed[14] = {0};
     size_t refused = 0, done = 0, by_name[11] = {0};
+    // Half the walks join a group as its LATER member halfway, holding what
+    // they hold then, behind a first member whose epoch is far above the
+    // walk's version or far below it (os64_html_group_add's translation).
+    unsigned join_step = (seed & 2) ? steps / 2 : 0;
+    os64_html_group_t *joined = NULL;
+    os64_html_document_t *first = NULL;
+    os64_html_pin_t first_pin = 0;
+    walk_first_pin_held = false;
     for (unsigned step = 1; step <= steps && !checks_failed; step++) {
+        if (step == join_step) {
+            joined = os64_html_group_create(256u << 20);
+            first = parse("<p>first</p>");
+            for (unsigned i = 0; (seed & 1) && i < 3 * steps; i++)
+                os64_html_set_text(first, first->body->first_child->first_child, i % 2 ? "a" : "b", 1);
+            check(joined && first && !os64_html_group_add(joined, first, 0), "step %u: the first member joins", step);
+            first_pin = os64_html_pin(first);
+            walk_first_pin_held = true;
+            walk_first_pin_version = 0;
+            check(!os64_html_group_add(joined, doc, 1), "step %u: the walked document joins as a later member", step);
+            // A pin held across the join holds every unit retired before it.
+            for (size_t i = 0; i < H_ARRAY(snaps); i++)
+                if (snaps[i].pin) pin_versions[i] = 0;
+        } else if (joined && !pick(16)) {
+            if (walk_first_pin_held) os64_html_unpin(first, first_pin);
+            else {
+                first_pin = os64_html_pin(first);
+                walk_first_pin_version = os64_html_version(doc);
+            }
+            walk_first_pin_held = !walk_first_pin_held;
+            r_collect(snaps, H_ARRAY(snaps), os64_html_version(doc), pin_versions);
+        }
         R *x = r_pick(), *y = r_pick();
         // Under a low limit, lean towards deep parents: left to chance a
         // random tree stays too shallow to meet the limit at all.
@@ -2649,8 +2693,14 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
                 pinned = true;
                 snapshot_check(&snaps[i], step);
             }
-        if (!pinned)
+        if (!pinned && !walk_first_pin_held)
             check(os64_html_retired_bytes(doc) == 0, "step %u: bytes retired with no pin held", step);
+        if (joined)
+            check(group_stamps_in_epoch(joined), "step %u (%s): a stamp past the group's epoch", step, did);
+    }
+    if (joined && walk_first_pin_held) {
+        os64_html_unpin(first, first_pin);
+        walk_first_pin_held = false;
     }
     for (size_t i = 0; i < H_ARRAY(snaps); i++)
         if (snaps[i].pin) {
@@ -2677,7 +2727,8 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
            seed, steps, done, refused, by_name[6], by_name[7], by_name[9], by_name[4], by_name[8], by_name[10],
            r_live(), (unsigned long long)os64_html_version(doc));
     r_free_all();
-    os64_html_document_free(doc);
+    if (joined) os64_html_group_free(joined);
+    else os64_html_document_free(doc);
     check(live == 0, "random walk freed");
 }
 
@@ -3322,6 +3373,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--ownership")) {
         t_ownership_groups();
         t_ownership_group_parsing();
+        t_ownership_later_borrowers();
         t_ownership_adoption();
         t_ownership_templates();
         printf("html ownership: %zu checks, %zu failed\n", checks_run, checks_failed);
@@ -3377,6 +3429,7 @@ int main(int argc, char **argv)
     if (!(argc == 2 && !strcmp(argv[1], "--random"))) {
         t_ownership_groups();
         t_ownership_group_parsing();
+        t_ownership_later_borrowers();
         t_ownership_adoption();
         t_ownership_templates();
         t_validity();
