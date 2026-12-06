@@ -95,12 +95,29 @@ typedef struct {
  *     a hold on its node, and the holder as its frame element, until it is
  *     discarded or the holder finishes departing. The child is placed among
  *     the parent's children AT CREATION, in its element's shadow-including
- *     tree order, which is what frames[i] counts, and is not moved after.
- *     By HTML a moved iframe is a removed one, and its discard and any new
- *     context are the host's: until the host discards it, a moved or removed
- *     frame keeps its record and its index, frames.length counts it though
- *     its contentWindow reads null, and an element put back meanwhile finds
- *     its old context.
+ *     tree order, and is not moved after (os64_dom_context_child reads that
+ *     order). What script's frames.length, frames[i] and named access count
+ *     depends on the hook (os64_dom_frames_wanted):
+ *     - With none, they count these children. By HTML a moved iframe is a
+ *       removed one, and its discard and any new context are the host's:
+ *       until the host discards it, a moved or removed frame keeps its record,
+ *       its index and its count, though its contentWindow reads null, and an
+ *       element put back meanwhile finds its old context.
+ *     - With one, they count what HTML counts, the iframes of the holder
+ *       document's tree in tree order, whether a context holds them yet or
+ *       not; an iframe in a shadow tree is none of them (its contentWindow
+ *       still answers). A frame whose iframe is removed from the holder's
+ *       document, or moved within it, is gone for script at once: its
+ *       window reads closed, it is counted no more, its iframe holds no live
+ *       context, and the iframe put back, in the same task or later, is a
+ *       new frame offered to the hook. Every frame inside it goes with it:
+ *       their windows read closed and the iframes of their documents are
+ *       offered to no hook. A frame whose iframe is out of the holder's
+ *       document when a hook is set reads so from then on (one moved within
+ *       the document while there was no hook is not seen). The discard is
+ *       still the host's, at the end of the task, since it needs the engine
+ *       idle; until then each record, its hold on the element and its place
+ *       in os64_dom_context_child stay.
  * `initial` is an active, origin-bearing member of this cluster, in no context.
  * That no author script has run in it is the HOST'S precondition: the one
  * symptom the call checks is a globalThis that is no longer the one installed
@@ -153,10 +170,16 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expecte
     os64_js_outcome_t *);
 
 /* THE HOST'S HOOK. A script asked an iframe for its contentWindow or
- * contentDocument, the element is connected (shadow-including) in a document
- * whose binding is a context's active one, and it holds no live context.
- * libdom calls `wanted` from that getter, with script on the stack, at most
- * once per getter call. Inside the call the host may make a child binding
+ * contentDocument, or read the frame that frames[i] or a name finds (with a
+ * hook those count iframes, os64_dom_context_create says how); the element
+ * is connected (shadow-including) in a document whose binding is the
+ * active one of a context not removed, and it holds no live context. libdom
+ * calls `wanted` from that read, with script on the stack, at most once per
+ * element per read. A has-check, a delete, a key listing and `length` ask
+ * nothing; but enumerating the window (for-in, Object.keys) reads each
+ * listed index back for its enumerable bit, and that read asks as a value
+ * read does, once for each frame no context holds (DEBTS.md).
+ * Inside the call the host may make a child binding
  * (os64_dom_create_child_with_origin) and its context (os64_dom_context_create)
  * for `element` or for any other connected iframe of an active document in
  * the cluster: whether a first touch brings one frame into being or several
@@ -166,10 +189,14 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expecte
  * refuse BUSY here. The
  * host runs no author script and mutates no document from inside the call:
  * nothing checks this, and a verb would bypass libdom's mutation records and
- * reactions while the script's own walks are under way. A creation that fails
- * after consuming its binding leaves the element with no live context, so the
- * next read asks again: a host that does not want to retry remembers the
- * element, since each failed child keeps its realm slot until root teardown.
+ * reactions while the script's own walks are under way. A call that returns
+ * with no live context for `element` (the host made none, or a creation
+ * failed, which may have consumed the binding, whose realm slot is then
+ * kept until root teardown) is a REFUSAL, and libdom remembers it on the
+ * element: no read asks for that iframe again until it is removed or moved,
+ * so the host keeps no list of its own. Meanwhile its contentWindow reads
+ * null and frames[i] reads nothing at its place, though frames.length
+ * counts it.
  * `holder` (the binding whose document holds the element) and `element` are
  * borrowed for the call. Set, or clear with NULL, with the engine idle;
  * refusal (BUSY) keeps the previous hook. The opaque storage lives until a
@@ -197,7 +224,8 @@ os64_dom_context_t *os64_dom_context_child(const os64_dom_context_t *, size_t in
  * whose document holds it. Both are NULL at a root and once the link is
  * released: at discard, at the holder's departure finish, and at cluster
  * teardown. Script's answers stop earlier, when the holder departs or the
- * element leaves the holder's document. */
+ * element leaves the holder's document (with a hook, for good: put back, it
+ * is a new frame). */
 const os64_html_node_t *os64_dom_context_frame_element(const os64_dom_context_t *,
     os64_dom_t **holder);
 

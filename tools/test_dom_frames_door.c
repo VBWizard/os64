@@ -150,6 +150,10 @@ static bool door_open_showing(DoorPage *page, bool modern, bool settings, const 
     return door_open_audio(page, modern, settings, html, NULL, NULL);
 }
 
+/* How many times the usual memory a page opened now gets: a case that
+ * fills the cluster's 65 contexts needs more than one page's worth. */
+static size_t door_memory_scale = 1;
+
 /* With a provider or a live table, the binding is made by the audio
  * constructor; with neither, by the plain one. */
 static bool door_open_audio(DoorPage *page, bool modern, bool settings, const char *html,
@@ -157,11 +161,13 @@ static bool door_open_audio(DoorPage *page, bool modern, bool settings, const ch
 {
     memset(page, 0, sizeof(*page));
     page->modern = modern;
-    os64_js_config_t config = {.limits = {64u << 20, 256 * 1024, 64 * 1024, 1000, 100}};
+    size_t scale = door_memory_scale;
+    os64_js_config_t config = {.limits = {scale * (64u << 20), 256 * 1024, 64 * 1024, 1000, 100}};
     os64_js_outcome_t out;
     if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_FATAL, OS64_JS_ABI_ID, &page->runtime, &out) != OS64_JS_OK)
         return false;
-    os64_dom_cluster_limits_t limits = {64u << 20, 16u << 20, 8u << 20, 256u << 20, 128u << 20};
+    os64_dom_cluster_limits_t limits = {scale * (64u << 20), scale * (16u << 20), scale * (8u << 20),
+        scale * (256u << 20), scale * (128u << 20)};
     page->cluster = settings ? os64_dom_cluster_create_with_browser_jobs(page->runtime, &limits, &out)
                              : os64_dom_cluster_create(page->runtime, &limits, &out);
     page->realm = os64_js_primary_realm(page->runtime, OS64_JS_ABI_ID, &out);
@@ -711,15 +717,21 @@ static void door_wanted_cases(door_settled_fn settled)
     w.calls = 0;
     door_run(page.realm,
         "const f=document.createElement('iframe');document.body.appendChild(f);"
-        "assert(f.contentWindow===null&&f.contentDocument===null,'the host made nothing');",
+        "assert(f.contentWindow===null&&f.contentDocument===null,'the host made nothing');"
+        "assert(frames[4]===undefined&&frames.length===5&&!(4 in frames),'counted, and read as nothing');",
         "frames door hook: a host that makes nothing answers null");
-    door_check(w.calls == 2, "frames door hook: each read asks again");
+    door_check(w.calls == 1, "frames door hook: a refused frame is not asked for again at each read");
+    door_run(page.realm,
+        "const f=document.body.lastChild;f.remove();assert(frames.length===4,'gone');"
+        "document.body.appendChild(f);assert(f.contentWindow===null,'asked again');",
+        "frames door hook: a refused iframe put back is offered again");
+    door_check(w.calls == 2, "frames door hook: asked once more, after it was put back");
 
     door_check(os64_dom_frames_wanted(page.cluster, NULL, NULL, &out) == OS64_JS_OK, "frames door hook: cleared");
     w.calls = 0;
     door_run(page.realm,
         "const f=document.createElement('iframe');document.body.appendChild(f);"
-        "assert(f.contentWindow===null&&frames.length===4,'no hook, nothing made');",
+        "assert(f.contentWindow===null&&frames.length===4&&frames[4]===undefined,'no hook, nothing made');",
         "frames door hook: with no hook the same script reads null");
     door_check(w.calls == 0, "frames door hook: a cleared hook is never called");
     door_close(&page);
@@ -1140,6 +1152,343 @@ static void door_audio_cases(door_settled_fn settled)
     door_check(settled(), "frames door audio: refusal teardown returns every allocation");
 }
 
+/* THE READERS WITH A HOOK (IFRAME.md, F.7.16 as built): a host that makes
+ * a frame's context only when script touches it, as B1's will, and names it
+ * by the iframe's name attribute at that moment. `length`, `frames[i]` and
+ * named access count the document tree's iframes, untouched ones included,
+ * and a touch through any of them asks the hook. */
+typedef struct {
+    DoorPage *page;
+    unsigned calls, made;
+    bool refuse;    /* make nothing: the frame is refused */
+} DoorReader;
+
+static void door_reader_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    DoorReader *r = opaque;
+    r->calls++;
+    if (holder != r->page->binding || r->refuse) return;
+    const os64_html_attr_t *name = os64_html_attr(element, "name");
+    os64_dom_child_t child = door_child(r->page, &r->page->a, "https://a.test/framed");
+    if (child.state != OS64_DOM_CHILD_ACTIVE) return;
+    os64_js_outcome_t out;
+    if (os64_dom_context_create(r->page->cluster, r->page->context, child.binding, element,
+            name ? name->value : "", &out).context)
+        r->made++;
+}
+
+static const char door_reader_names_html[] =
+    "<!doctype html><html><head><title>names</title></head><body>"
+    "<img name=f><iframe id=one name=f></iframe><iframe id=two name=second></iframe>"
+    "<iframe id=three></iframe><iframe id=four name=far></iframe></body></html>";
+
+static void door_reader_name_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_reader_names_html) && door_root(&page),
+        "frames door readers, names: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, names: the hook");
+    os64_dom_child_t foreign = door_child(&page, &page.b, "https://b.test/foreign");
+    door_check(os64_dom_context_create(page.cluster, page.context, foreign.binding,
+        door_find(page.document->document, "three"), "x", &out).context != NULL,
+        "frames door readers, names: the host makes a cross-origin frame itself");
+    door_run(page.realm,
+        "assert(frames.length===4&&window.length===4,'four frames, three untouched');"
+        "assert('f' in window&&'second' in window&&'far' in window,'untouched frames are named by their attribute');"
+        "assert(!('x' in window),'a cross-origin frame is not visible by name');",
+        "frames door readers, names: length and has-checks on untouched frames");
+    door_check(r.calls == 0, "frames door readers, names: counting and has-checks make nothing");
+    door_run(foreign.realm,
+        "assert('second' in parent,'a has-check sees an untouched frame');"
+        "const w=parent.far;assert(w!==undefined&&w===parent.frames[3],'reached by name');"
+        "denied(()=>parent.nosuch);",
+        "frames door readers, names: a cross-origin reader reaches an untouched frame by name");
+    door_check(r.calls == 1 && r.made == 1,
+        "frames door readers, names: the cross-origin read asked the hook once, its has-check not at all");
+    door_run(page.realm,
+        "const one=document.getElementById('one'),img=document.querySelector('img');"
+        "const w=window.f;"
+        "assert(w!==img&&w===frames[0]&&w===one.contentWindow&&w.name==='f','the frame comes before the image');",
+        "frames door readers, names: an untouched frame's name, on the own-realm path, asks the hook");
+    door_check(r.calls == 2 && r.made == 2, "frames door readers, names: asked once for the named frame");
+    door_run(page.realm,
+        "const two=document.getElementById('two');two.setAttribute('name','g');"
+        "assert(!('second' in window)&&'g' in window,'the attribute as it reads now');"
+        "const w=window.g;assert(w===frames[1]&&w.name==='g','made under the new name');"
+        "two.setAttribute('name','second');"
+        "assert(window.g===w&&!('second' in window),'a live frame answers by its context name');",
+        "frames door readers, names: an untouched frame's name follows its attribute");
+    door_check(r.calls == 3, "frames door readers, names: asked once for the renamed frame");
+    door_close(&page);
+    door_check(settled(), "frames door readers, names: teardown returns every allocation");
+}
+
+static const char door_reader_html[] =
+    "<!doctype html><html><head><title>readers</title></head><body>"
+    "<iframe id=one name=first></iframe><iframe id=two name=second></iframe><div id=host></div></body></html>";
+
+static void door_reader_removal_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_reader_html) && door_root(&page),
+        "frames door readers: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers: the hook");
+    door_run(page.realm,
+        "const list=document.querySelectorAll('iframe');"
+        "const w1=frames[1];assert(w1===list[1].contentWindow&&w1.name==='second','the second first');"
+        "const w0=window[0];assert(w0===list[0].contentWindow&&w0!==w1&&w0.name==='first','then the first');"
+        "assert(frames[2]===undefined&&!(2 in frames),'nothing past the end');",
+        "frames door readers: an index is tree order, whatever order the frames are made in");
+    door_check(r.calls == 2 && r.made == 2, "frames door readers: an own-realm index asks the hook");
+    door_run(page.realm,
+        "const ifr=document.getElementById('one'),w=frames[0];ifr.remove();"
+        "assert(frames.length===1,'counted no more');"
+        "assert(w.closed===true&&w.parent===null&&w.top===null&&w.length===0,'closed at once');"
+        "assert(ifr.contentWindow===null&&ifr.contentDocument===null,'the element holds no window');"
+        "assert(frames[0]===document.getElementById('two').contentWindow&&window.first===undefined,'the rest move up');",
+        "frames door readers: a removal is seen at once");
+    door_check(r.calls == 2, "frames door readers: a removed iframe asks nothing");
+    door_run(page.realm,
+        "const ifr=document.getElementById('two'),w=ifr.contentWindow;"
+        "ifr.remove();document.body.append(ifr);"
+        "const n=ifr.contentWindow;"
+        "assert(n!==null&&n!==w&&w.closed===true&&n.closed===false,'a new window; the old one stays closed');"
+        "assert(frames.length===1&&frames[0]===n&&window.second===n,'the new one is counted and named');",
+        "frames door readers: removed and put back in one task is a new frame");
+    door_check(r.calls == 3 && r.made == 3, "frames door readers: the iframe put back asked again");
+    door_run(page.realm,
+        "const s=document.getElementById('host').attachShadow({mode:'open'});"
+        "const f=document.createElement('iframe');f.name='shadowed';s.append(f);"
+        "assert(frames.length===1,'not counted');"
+        "const w=f.contentWindow;assert(w!==null&&w.parent===window,'a window through contentWindow');"
+        "assert(frames.length===1&&frames[0]!==w&&frames[1]===undefined,'not at an index');"
+        "assert(!('shadowed' in window)&&window.shadowed===undefined,'not named');",
+        "frames door readers: an iframe in a shadow tree is not one of the window's frames");
+    door_check(r.calls == 4 && r.made == 4, "frames door readers: the shadow tree's iframe was made on its touch");
+    door_close(&page);
+    door_check(settled(), "frames door readers: teardown returns every allocation");
+}
+
+/* FRAMES INSIDE A REMOVED FRAME are gone with it, as HTML destroys a removed
+ * navigable's children: the outer frame's document holds two iframes, the
+ * hook makes the first, and the outer iframe is removed. */
+typedef struct {
+    DoorPage *page;
+    unsigned calls;
+    os64_dom_t *outer;
+    os64_dom_context_t *outer_context;
+} DoorNested;
+
+static const char door_nested_child_html[] =
+    "<!doctype html><html><head><title>outer</title></head><body>"
+    "<iframe id=inner name=inner></iframe><iframe id=spare name=spare></iframe></body></html>";
+
+static void door_nested_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    DoorNested *n = opaque;
+    n->calls++;
+    os64_js_outcome_t out;
+    if (holder == n->page->binding) {
+        os64_dom_child_t child = door_child_showing(n->page, &n->page->a, "https://a.test/outer",
+            door_nested_child_html, NULL);
+        if (child.state != OS64_DOM_CHILD_ACTIVE) return;
+        os64_dom_context_t *made = os64_dom_context_create(n->page->cluster, n->page->context, child.binding,
+            element, "outer", &out).context;
+        if (made) { n->outer = child.binding; n->outer_context = made; }
+    } else if (holder == n->outer) {
+        os64_dom_child_t child = door_child(n->page, &n->page->a, "https://a.test/inner");
+        if (child.state == OS64_DOM_CHILD_ACTIVE)
+            os64_dom_context_create(n->page->cluster, n->outer_context, child.binding, element, "inner", &out);
+    }
+}
+
+static const char door_nested_html[] =
+    "<!doctype html><html><head><title>nested</title></head><body>"
+    "<div id=box><iframe id=outer name=outer></iframe></div><ul id=list></ul></body></html>";
+
+static void door_reader_nested_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_nested_html) && door_root(&page),
+        "frames door readers, nested: parent");
+    DoorNested n = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_nested_wanted, &n, &out) == OS64_JS_OK,
+        "frames door readers, nested: the hook");
+    door_run(page.realm,
+        "const outer=document.getElementById('outer'),wa=outer.contentWindow;globalThis.outer=outer;"
+        "globalThis.inner=wa.document.getElementById('inner');globalThis.spare=wa.document.getElementById('spare');"
+        "const wb=inner.contentWindow;globalThis.wa=wa;globalThis.wb=wb;"
+        "assert(wa!==null&&wb!==null&&wb.parent===wa&&wb.top===window&&wa.length===2,'a frame in a frame');",
+        "frames door readers, nested: the outer frame and its first inner frame are made");
+    door_check(n.calls == 2, "frames door readers, nested: one ask each");
+    door_run(page.realm,
+        "const list=document.getElementById('list');"
+        "list.innerHTML='<li>a</li><li>b</li>'+'<li>c</li>'.repeat(50);list.textContent='';"
+        "const d=document.createElement('div');d.innerHTML='<p><b>x</b></p>';d.firstChild.remove();"
+        "assert(!wa.closed&&!wb.closed&&frames.length===1&&frames[0]===wa,'removals elsewhere leave the frames');",
+        "frames door readers, nested: a drained fragment, an emptied list and a detached removal mark nothing");
+    door_run(page.realm,
+        "document.getElementById('box').remove();"
+        "assert(wa.closed===true&&wb.closed===true,'both windows close');"
+        "assert(wb.parent===null&&wb.top===null&&wb.length===0,'the inner window has no parent, top or frames');"
+        "assert(inner.contentWindow===null&&inner.contentDocument===null,'the inner iframe holds no window');"
+        "assert(spare.contentWindow===null,'an untouched iframe in the removed frame is offered to nobody');"
+        "assert(frames.length===0,'counted no more');",
+        "frames door readers, nested: removing the outer iframe removes the frames in it");
+    door_check(n.calls == 2, "frames door readers, nested: no iframe in the removed frame asked the hook");
+    door_run(page.realm,
+        "const box=document.createElement('div');document.body.append(box);"
+        "box.append(outer);"
+        "const na=outer.contentWindow;"
+        "assert(na!==null&&na!==wa&&wa.closed&&wb.closed&&frames[0]===na,'a new outer frame; the old inner stays closed');",
+        "frames door readers, nested: the outer iframe put back is a new frame");
+    door_check(n.calls == 3, "frames door readers, nested: the outer iframe put back asked again");
+    door_close(&page);
+    door_check(settled(), "frames door readers, nested: teardown returns every allocation");
+}
+
+/* A FRAME WHOSE IFRAME MOVES is removed, as HTML runs an iframe's removing
+ * steps at every move: one case per verb shape whose records libhtml tells
+ * after all of its changes, with the iframe deep in what moves. A replace
+ * that takes out the iframe's ancestor tells the iframe's removal with its
+ * old parent already detached, which is what the watch must not pass over.
+ * Each verb with a live frame (the old window closes, the iframe offers a
+ * new frame) and with a refused one (the refusal is cleared, so the iframe
+ * is offered to the hook again). */
+static const char door_move_html[] =
+    "<!doctype html><html><head><title>moves</title></head><body><div id=stage></div></body></html>";
+
+static const char door_move_script[] =
+    "globalThis.build=function(){const stage=document.getElementById('stage');stage.textContent='';"
+    "const wrap=document.createElement('div'),p=document.createElement('p'),f=document.createElement('iframe'),"
+    "sib=document.createElement('div');p.append(f);wrap.append(p);stage.append(wrap,sib);"
+    "return {stage,wrap,p,f,sib};};"
+    "globalThis.verbs={"
+    "replaceChild:t=>t.stage.replaceChild(t.f,t.wrap),"
+    "replaceWith:t=>t.wrap.replaceWith(t.f),"
+    "replaceChildren:t=>t.stage.replaceChildren(t.f),"
+    "append:t=>t.sib.append(t.f),"
+    "insertBefore:t=>t.stage.insertBefore(t.f,t.wrap),"
+    "replaceSelf:t=>t.p.replaceChild(t.f,t.f),"
+    "ancestorMoved:t=>t.sib.append(t.wrap)};";
+
+static void door_reader_move_cases(door_settled_fn settled)
+{
+    static const char *const verbs[] = {"replaceChild", "replaceWith", "replaceChildren", "append",
+                                        "insertBefore", "replaceSelf", "ancestorMoved"};
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_move_html) && door_root(&page),
+        "frames door readers, moves: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, moves: the hook");
+    door_run(page.realm, door_move_script, "frames door readers, moves: the verbs");
+    char script[768], name[128];
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); ++i) {
+        unsigned calls = r.calls;
+        snprintf(script, sizeof(script),
+            "const t=build(),w=t.f.contentWindow;assert(w!==null,'made');verbs.%s(t);"
+            "assert(t.f.isConnected,'the iframe is still in the document');"
+            "assert(w.closed===true,'the old window closes');"
+            "const n=t.f.contentWindow;assert(n!==null&&n!==w&&!n.closed&&frames[0]===n,'a new frame');",
+            verbs[i]);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s with a live frame", verbs[i]);
+        door_run(page.realm, script, name);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s asks once to make, once after", verbs[i]);
+        door_check(r.calls == calls + 2, name);
+
+        r.refuse = true;
+        snprintf(script, sizeof(script),
+            "globalThis.t=build();assert(t.f.contentWindow===null&&t.f.contentWindow===null,'refused');");
+        snprintf(name, sizeof(name), "frames door readers, moves: %s, the frame refused", verbs[i]);
+        door_run(page.realm, script, name);
+        snprintf(script, sizeof(script), "verbs.%s(t);", verbs[i]);
+        door_run(page.realm, script, name);
+        r.refuse = false;
+        door_run(page.realm, "const n=t.f.contentWindow;assert(n!==null&&!n.closed,'offered again and made');",
+            name);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s clears the refusal", verbs[i]);
+        door_check(r.calls == calls + 4, name);
+    }
+    door_close(&page);
+    door_check(settled(), "frames door readers, moves: teardown returns every allocation");
+}
+
+/* ENUMERATING THE WINDOW'S KEYS. The listing asks nothing, but `for (k in
+ * window)` reads each listed key's descriptor back for its enumerable bit
+ * (the engine's JS_GPN_ENUM_ONLY), and that read asks the hook for each
+ * untouched frame, as a value read does. Pinned here as it stands; DEBTS
+ * books it with its cure. */
+static const char door_enum_html[] =
+    "<!doctype html><html><head><title>keys</title></head><body>"
+    "<iframe name=a></iframe><iframe name=b></iframe><iframe name=c></iframe></body></html>";
+
+static void door_reader_enum_cases(door_settled_fn settled)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_enum_html) && door_root(&page),
+        "frames door readers, keys: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, keys: the hook");
+    door_run(page.realm,
+        "const keys=Reflect.ownKeys(window);assert(keys[0]==='0'&&keys[2]==='2'&&!keys.includes('3'),'three indices');",
+        "frames door readers, keys: the listing alone");
+    door_check(r.calls == 0, "frames door readers, keys: listing the keys asks nothing");
+    door_run(page.realm,
+        "const seen=[];for(const k in window)if(/^[0-9]+$/.test(k))seen.push(k);"
+        "assert(seen.join()==='0,1,2','the indices enumerate');",
+        "frames door readers, keys: for-in over the window");
+    door_check(r.calls == 3 && r.made == 3,
+        "frames door readers, keys: for-in's enumerability read asks the hook for each untouched frame (DEBTS)");
+    door_close(&page);
+    door_check(settled(), "frames door readers, keys: teardown returns every allocation");
+}
+
+/* The cluster's cap: the 65th touched frame holds no window, and reading it
+ * again does not ask again. */
+static void door_reader_cap_cases(door_settled_fn settled)
+{
+    static const char head[] = "<!doctype html><html><head><title>cap</title></head><body>";
+    static const char frame[] = "<iframe></iframe>";
+    char html[sizeof(head) + 66 * (sizeof(frame) - 1) + 32];
+    size_t at = (size_t)snprintf(html, sizeof(html), "%s", head);
+    for (unsigned i = 0; i < 66; ++i) at += (size_t)snprintf(html + at, sizeof(html) - at, "%s", frame);
+    snprintf(html + at, sizeof(html) - at, "</body></html>");
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_memory_scale = 8;
+    bool opened = door_open_showing(&page, true, true, html) && door_root(&page);
+    door_memory_scale = 1;
+    door_check(opened, "frames door readers, cap: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, cap: the hook");
+    door_run(page.realm,
+        "const list=document.querySelectorAll('iframe');let made=0;"
+        "for(const f of list)if(f.contentWindow)made++;"
+        "assert(frames.length===66&&made===64,'64 children and the root fill the cluster: '+made);"
+        "assert(list[64].contentWindow===null&&frames[64]===undefined,'the 65th has none');",
+        "frames door readers, cap: frames past the cluster's cap hold no window");
+    door_check(r.calls == 66 && r.made == 64, "frames door readers, cap: each refused frame was asked once");
+    door_run(page.realm,
+        "const list=document.querySelectorAll('iframe');"
+        "assert(list[64].contentWindow===null&&list[65].contentDocument===null&&frames[65]===undefined,'still none');",
+        "frames door readers, cap: reading a refused frame again");
+    door_check(r.calls == 66, "frames door readers, cap: a refused frame is not asked for again");
+    door_close(&page);
+    door_check(settled(), "frames door readers, cap: teardown returns every allocation");
+}
+
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
 {
     door_check = check;
@@ -1156,4 +1505,10 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_miss_cases(settled);
     door_own_realm_cases(settled);
     door_navigation_cases(settled);
+    door_reader_name_cases(settled);
+    door_reader_removal_cases(settled);
+    door_reader_nested_cases(settled);
+    door_reader_move_cases(settled);
+    door_reader_enum_cases(settled);
+    door_reader_cap_cases(settled);
 }

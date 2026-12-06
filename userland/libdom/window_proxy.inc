@@ -144,17 +144,111 @@ static bool window_same_origin(DWindowProxy *proxy, os64_dom_t *source)
     return way_origin_same(proxy->context->window->binding_origin, source->binding_origin);
 }
 
+/* The context whose window `dom` is, while it is: not discarded, `dom` its
+ * active document, and (a frame) its iframe still in its holder's document. */
 static DBrowsingContext *window_document_context(os64_dom_t *dom)
 {
     DBrowsingContext *context = dom->browsing_context;
-    return context && !context->discarded && context->active == dom ? context : NULL;
+    return context && !context->discarded && !context->frame_removed && context->active == dom ? context : NULL;
 }
 
-static size_t window_child_count(DBrowsingContext *context)
+/* The window's frame at `index` (d_frame_count's frames): 1 when there is
+ * one, with its live context in `child` (NULL for a frame no context holds
+ * yet), 0 when there is none or the hook refused it, -1 with an exception
+ * pending. With `make`, a frame no context holds is offered to the host's
+ * hook first; without it, nothing is made, so a has-check or a delete never
+ * brings a frame into being. */
+static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t index, bool make,
+    DBrowsingContext **child)
 {
-    size_t count = 0;
-    for (DBrowsingContext *at = context && !context->discarded ? context->first_child : NULL; at; at = at->next_sibling) ++count;
-    return count;
+    *child = NULL;
+    if (!d_frames_counted(context)) {
+        if (context && context->frame_removed) return 0;
+        *child = d_browsing_context_child(context, index);
+        return *child != NULL;
+    }
+    const os64_html_node_t *const *at;
+    size_t count;
+    if (d_frame_list(context->active, ctx, &at, &count) < 0) return -1;
+    if (index >= count) return 0;
+    const os64_html_node_t *element = at[index];
+    *child = d_frame_child(context, element);
+    if (!*child && make) {
+        if (d_frame_ask(context->active, element) < 0) return -1;
+        *child = d_frame_child(context, element);
+    }
+    /* A frame the hook refused has no window to give: its index reads as no
+     * property, though `length` counts it (DIVERGENCES.md, "A frame can be
+     * refused a window"). */
+    return *child || !(element->binding & D_BINDING_FRAME_REFUSED);
+}
+
+/* THE FRAME A NAME NAMES while the cluster has a hook (HTML's document-tree
+ * child navigable target name property set): the first iframe of the
+ * document tree, in tree order, whose frame is called `name`. A frame a
+ * context holds is called by the context's name; a frame none holds yet by
+ * its iframe's name attribute as it reads now; a frame the hook refused is
+ * called nothing. 1 found, with its live context in `child`, or NULL there
+ * and the iframe no context holds in `element`; 0 none; -1 with an
+ * exception pending. Nothing is made. */
+static int window_frame_by_name(JSContext *ctx, DBrowsingContext *context, const char *name, size_t length,
+    DBrowsingContext **child, const os64_html_node_t **element)
+{
+    *child = NULL;
+    *element = NULL;
+    const os64_html_node_t *const *at;
+    size_t count;
+    if (!length || d_frame_list(context->active, ctx, &at, &count) < 0) return length ? -1 : 0;
+    for (size_t i = 0; i < count; i++) {
+        DBrowsingContext *held = d_frame_child(context, at[i]);
+        if (held) {
+            if (held->name_length == length && !os64_memcmp(held->name, name, length)) {
+                *child = held;
+                return 1;
+            }
+            continue;
+        }
+        if (at[i]->binding & D_BINDING_FRAME_REFUSED) continue;
+        const os64_html_attr_t *attribute = os64_html_attr(at[i], "name");
+        if (attribute && attribute->value && os64_strlen(attribute->value) == length &&
+            !os64_memcmp(attribute->value, name, length)) {
+            *element = at[i];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The frame a cross-origin reader reaches by name while the cluster has a
+ * hook: window_frame_by_name's. With `make` an iframe no context holds is
+ * offered to the hook first, since whether it may be reached depends on the
+ * origin its context takes, so 1 comes with `child` set; without it, 1 with
+ * `child` NULL is such an iframe, made nothing for. Asking again after an
+ * offer is bounded: each offer leaves the iframe holding a context or
+ * refused, and an offer that does neither (a provider loan, say) ends the
+ * search with nothing. */
+static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom key, bool make,
+    DBrowsingContext **child)
+{
+    *child = NULL;
+    JSValue value = JS_AtomToValue(ctx, key);
+    if (JS_IsException(value)) return -1;
+    if (JS_IsSymbol(value)) { JS_FreeValue(ctx, value); return 0; }
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, value);
+    JS_FreeValue(ctx, value);
+    if (!text) return -1;
+    const os64_html_node_t *element, *offered = NULL;
+    int found;
+    while ((found = window_frame_by_name(ctx, context, text, length, child, &element)) > 0 && !*child && make) {
+        if (element == offered || d_frame_ask(context->active, element) < 0) {
+            found = element == offered ? 0 : -1;
+            break;
+        }
+        offered = element;
+    }
+    JS_FreeCString(ctx, text);
+    return found;
 }
 
 /* These functions perform the original IDL operation, not an author replacement
@@ -173,7 +267,11 @@ static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
     case 2: return JS_DupValue(ctx, dom->location->value);
     case 3: case 5: case 6: return JS_UNDEFINED; /* Existing no-close/no-focus policy. */
     case 4: return JS_NewBool(ctx, !context);
-    case 8: return JS_NewUint32(ctx, (uint32_t)window_child_count(context));
+    case 8: {
+        size_t count;
+        if (d_frame_count(context, ctx, &count) < 0) return JS_EXCEPTION;
+        return JS_NewUint32(ctx, (uint32_t)count);
+    }
     case 9: return context ? d_window_proxy(ctx, d_browsing_context_top(context)) : JS_NULL;
     case 10: return JS_NULL; /* No script-created windows/opener relation. */
     case 11: return context ? d_window_proxy(ctx, context->parent ? context->parent : context) : JS_NULL;
@@ -266,8 +364,11 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
     int numeric = d_index_key(ctx, key, &index);
     if (numeric < 0) return -1;
     if (numeric) {
-        DBrowsingContext *child = d_browsing_context_child(proxy->context, index);
+        DBrowsingContext *child;
+        int frame = window_frame_at(ctx, proxy->context, index, desc != NULL, &child);
+        if (frame < 0) return -1;
         if (child) return window_child_descriptor(ctx, desc, child, true);
+        if (frame && !desc) return 1;
         if (same) return 0;
         window_denied(ctx); return -1;
     }
@@ -275,8 +376,19 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
     for (unsigned i = 0; i < 13; ++i)
         if (proxy->keys[i] == key) return window_cross_descriptor(proxy, ctx, source, i, desc);
     /* A disallowed first duplicate suppresses later same-origin children.
-     * This compares target names only, never document IDs or arbitrary nodes. */
-    for (DBrowsingContext *child = proxy->context->first_child; child; child = child->next_sibling) {
+     * This compares target names only, never document IDs or arbitrary nodes.
+     * While the cluster has a hook the children are the document tree's
+     * frames (window_cross_frame); without one, the child contexts. */
+    if (d_frames_counted(proxy->context)) {
+        DBrowsingContext *child;
+        int found = window_cross_frame(ctx, proxy->context, key, desc != NULL, &child);
+        if (found < 0) return -1;
+        /* A has-check of a frame no context holds makes nothing, and
+         * answers as the same-origin path does for one (window_names.inc). */
+        if (found && !child) return 1;
+        if (found && way_origin_same(child->window->binding_origin, proxy->context->window->binding_origin))
+            return window_child_descriptor(ctx, desc, child, false);
+    } else for (DBrowsingContext *child = proxy->context->first_child; child; child = child->next_sibling) {
         if (!child->name_length) continue;
         JSAtom name = JS_NewAtomLen(ctx, child->name, child->name_length);
         if (name == JS_ATOM_NULL) return -1;
@@ -445,8 +557,10 @@ static int window_proxy_delete(JSContext *ctx, JSValueConst object, JSAtom key)
     uint32_t index;
     int numeric = d_index_key(ctx, key, &index);
     if (numeric < 0) return -1;
-    return numeric ? !d_browsing_context_child(proxy->context, index)
-        : JS_DeleteProperty(ctx, proxy->context->window->window->value, key, 0);
+    if (!numeric) return JS_DeleteProperty(ctx, proxy->context->window->window->value, key, 0);
+    DBrowsingContext *child;
+    int frame = window_frame_at(ctx, proxy->context, index, false, &child);
+    return frame < 0 ? -1 : !frame;
 }
 
 static JSValue window_proxy_prototype(JSContext *ctx, JSValueConst object)
@@ -484,7 +598,9 @@ static int window_proxy_keys(JSContext *ctx, JSPropertyEnum **out, uint32_t *cou
     bool same = window_same_origin(proxy, source);
     if (same && JS_GetOwnPropertyNames(ctx, &own, &own_count, proxy->context->window->window->value,
         JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK) < 0) return -1;
-    size_t children = window_child_count(proxy->context), total = children + (same ? own_count : 17);
+    size_t children;
+    if (d_frame_count(proxy->context, ctx, &children) < 0) goto fail;
+    size_t total = children + (same ? own_count : 17);
     JSPropertyEnum *keys = js_malloc(ctx, (total ? total : 1) * sizeof(*keys));
     if (!keys) goto fail;
     for (size_t i = 0; i < children; ++i) {

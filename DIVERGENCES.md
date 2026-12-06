@@ -294,6 +294,16 @@ page's script can see them.
   accept fallback; it cannot infer checked-settings recovery from F.16's
   completion. `IFRAME_F16_HOST_ACCEPTANCE.md` records the proof and exclusions.
   These foundations do not enable frame browsing or reclaim realm slots.
+- **A frame can be refused a window.** In HTML every connected iframe has
+  a navigable; here a frame's window is made when script first reads it,
+  and a page has room for 64 frame windows (the 65-context cap above,
+  which departed frames keep using) and a host may make none. A frame
+  refused one is still counted by `window.length`, but its
+  `contentWindow` and `contentDocument` read null, its index reads as no
+  property (`frames[i]` is undefined, `i in frames` false), and its name
+  names nothing; it is not asked for again until its iframe is moved, or
+  leaves the document and comes back (libdom `frames.h` § THE HOST'S HOOK,
+  IFRAME.md F.7.16 as built). Other browsers keep making frames past any such count.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The
