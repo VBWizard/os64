@@ -15051,6 +15051,15 @@ static Page *frames_of(Page *p, const char *id) {
     }
     return NULL;
 }
+// A model of a frame's about:blank document over its state, as layout will
+// build one (F.9), owned by its Page.
+static bool frames_model_for(Page *c)
+{
+    if (c == NULL || c->way.model != NULL || c->way.doc == NULL)
+        return false;
+    c->way.model = os64_page_build(c->way.doc, "about:blank", NULL, c->state);
+    return c->way.model != NULL;
+}
 static void frames_child_cases(void) {
     const char *mode = s_frames_switch ? "frames on" : "frames off";
     char name[200];
@@ -15262,31 +15271,58 @@ static void frames_child_cases(void) {
     check(live==budget_live && s_kept==NULL,"frames child: and the page's drop returns the heap");
     left = left_after;
 
-    /* A borrower: refused (R) with one line on the record, not asked again
-     * while the element stays, asked again once it is put back. */
-    probe_diag = true;
+    /* A borrower: a frame's document joins the cluster with what borrows it
+     * standing (a later member of the HTML group, os64_html_group_add's
+     * renumbering), here a model, which pins it, and a hold. A frame's Page
+     * has no model of its own until frames are laid out (F.9), so the case
+     * gives it one, which its Page frees as it would its own. */
     probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
     script_turn(); frames_turn();
     a = frames_of(&g.page,"a");
     const os64_html_node_t *held = a!=NULL ? a->way.doc->document->first_child : NULL;
+    bool modelled = frames_model_for(a);
     if (held != NULL) os64_html_hold(a->way.doc,held);
-    check(frames_js("document.getElementById('out').textContent=[document.getElementById('a').contentWindow===null,"
-                    "document.getElementById('a').contentWindow===null].join(',')") &&
-          probe_text_is("out","true,true") && a->frame_refused && a->frame_host==NULL && !a->frame_doc_cluster &&
-          frames_record_has("FAILED frame: not admitted: its document has a borrower (a hold, a pin or a range)"),
-          "frames child: a document with a borrower is refused (R), and the record says why");
+    check(modelled && frames_js("document.getElementById('out').textContent="
+                                "String(document.getElementById('a').contentWindow!==null)") &&
+          probe_text_is("out","true") && a->frame_host!=NULL && a->frame_doc_cluster,
+          "frames child: a document with its model and a hold standing is admitted with the hold standing");
     if (held != NULL) os64_html_release(a->way.doc,held);
-    check(frames_js("document.getElementById('out').textContent=String(document.getElementById('a').contentWindow)") &&
-          probe_text_is("out","null"),
-          "frames child: a refused frame is not asked again while its element stays");
-    check(frames_js("var f=document.getElementById('a');f.remove();document.body.append(f);"
-                    "document.getElementById('out').textContent=String(f.contentWindow!==null)") &&
-          probe_text_is("out","true"),
-          "frames child: put back, it is asked again and admitted");
     frames_turn();
     probe_drop();
-    yonder_diag_free(g.page.diag); g.page.diag=NULL;
-    probe_diag = false;
+    check(s_kept==NULL,"frames child: and the page's drop frees its cluster");
+
+    /* Every allocation of that admission refused in turn, the document
+     * borrowed by its model, its pin and a hold: refused before the join
+     * (the Page keeps its document) or after it (consumed, no window), and
+     * the root retired then frees the cluster with no borrower left standing
+     * and no fatal. */
+    unsigned child_rows = 0, child_consumed = 0;
+    for (size_t cut = 1; cut <= 4000; cut++) {
+        size_t cut_live = live;
+        probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
+        script_turn(); frames_turn();
+        a = frames_of(&g.page,"a");
+        held = a!=NULL ? a->way.doc->document->first_child : NULL;
+        modelled = frames_model_for(a);
+        if (held != NULL) os64_html_hold(a->way.doc,held);
+        fail_at = attempts + cut;
+        frames_js("document.getElementById('a').contentWindow");
+        bool reached = attempts >= fail_at;
+        fail_at = 0;
+        bool consumed_failure = a!=NULL && a->frame_doc_cluster && a->frame_host==NULL;
+        if (consumed_failure && modelled) child_consumed++;
+        if (held != NULL) os64_html_release(a->way.doc,held);
+        frames_turn();
+        probe_drop();
+        snprintf(name,sizeof(name),"frames child refusal %zu: the root retired frees the cluster and returns the heap",cut);
+        check(modelled && s_kept==NULL && live==cut_live,name);
+        if (!reached) break;
+        child_rows++;
+    }
+    printf("frames child: %u allocations of an admission refused in turn, %u consumed with the model standing\n",
+           child_rows, child_consumed);
+    check(child_rows > 0 && child_consumed > 0,
+          "frames child: the sweep reached an admission consumed and failed with the child's model standing");
 
     /* THE CAP: a page that makes, touches and removes a frame 70 times gets
      * 64 windows (the root is the 65th realm, discarded ones count); the

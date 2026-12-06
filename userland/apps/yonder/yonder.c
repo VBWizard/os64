@@ -3919,9 +3919,6 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
         ? "not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)"
         : a.why == YONDER_FRAME_MEMORY
         ? "not admitted: the page's script memory has no room for another window (yonder.conf's script_memory_mb)"
-        : a.why == YONDER_FRAME_BORROWED
-        ? (c->way.model != NULL ? "not admitted: its document has a borrower (its model)"
-                                : "not admitted: its document has a borrower (a hold, a pin or a range)")
         : "not admitted: its window could not be made";
     yonder_diag_failed(frames_diag(parent), "frame", why);
 }

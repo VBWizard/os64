@@ -299,8 +299,6 @@ typedef enum {
     YONDER_FRAME_ADMITTED,
     YONDER_FRAME_LIMIT,     // the cluster has made its 65 windows, discarded ones counted
     YONDER_FRAME_MEMORY,    // the page's script heap has less room than a window's admission asks
-    YONDER_FRAME_BORROWED,  // the document or its state has a borrower a later member may not have
-                            // (or libdom had no memory for the binding, which it answers alike)
     YONDER_FRAME_FAILED     // anything else: no memory, the runtime, the door
 } yonder_frame_why_t;
 typedef struct {
@@ -310,8 +308,8 @@ typedef struct {
     // not: never freed by their own frees nor yonder_scripts_document_free.
     bool consumed;
 } yonder_frame_admission_t;
-// Admits `doc` and `state` (an about:blank document and its state, no
-// borrower lent) as the frame of `element`, in the document of `holder`'s
+// Admits `doc` and `state` (an about:blank document and its state, with
+// whatever borrows them) as the frame of `element`, in the document of `holder`'s
 // binding (NULL: the root's own), with the root's origin. Made from the
 // host's hook (yonder_scripts_options_t.frame_wanted), with script on the
 // stack, as libdom allows a child to be.
