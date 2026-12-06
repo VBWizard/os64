@@ -2054,7 +2054,10 @@ static void iframe_src_mark(HDoc *d, HNode *e)
 /* Whether a batch for the iframe `e`, whose list was `had`, sets its `src`
  * in no namespace or removes the one it had. A change by qualified name
  * touches the record that name finds first, which may be in a namespace
- * (change_touches). */
+ * (change_touches), and every change is judged against `had`, not the list
+ * as the batch's earlier changes left it: so after a change that removes a
+ * namespaced `src`, a set by name still finds it here, and the `src` in no
+ * namespace that the set makes goes unmarked (DEBTS.md). */
 static bool iframe_src_touched(const HAttr *had, const os64_html_attr_change_t *changes, size_t count)
 {
     for (size_t i = 0; i < count; i++) {

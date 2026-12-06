@@ -460,7 +460,11 @@ uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
  * or removes the one it has, MARKS that iframe and raises the document's
  * src stamp. A set to the value it has counts, since HTML navigates the
  * frame again for it (a reload), and so does a removal, which navigates it
- * to about:blank. A refused verb marks nothing. The parser, a clone and a
+ * to about:blank. A refused verb marks nothing. In a batch
+ * (os64_html_set_attrs), a change by qualified name is judged against the
+ * element's attributes as they were before the batch, so a batch that
+ * removes a namespaced `src` and then sets `src` does not mark, though it
+ * leaves a `src` in no namespace (DEBTS.md). The parser, a clone and a
  * fragment set no mark: a host reads an iframe's `src` when it is placed.
  * The stamp says that some iframe was marked; the mark says which. A host
  * that saw the same stamp last time knows no `src` was set since; one that
