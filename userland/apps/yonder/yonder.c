@@ -962,7 +962,8 @@ typedef struct Page {
     // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
     // for none (FrameLoad); the origin of the document it shows, its
     // parent's when `frame_inherits` (an about:blank document, and the
-    // empty one of a frame past the bounds), its final address's for a
+    // empty one of a frame past the bounds, whose relative references
+    // resolve against the parent's base: page_base_address), its final address's for a
     // load, opaque for the empty document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
     // nothing of a frame that never has); and `frame_windowless`: a
@@ -4087,6 +4088,45 @@ static char *page_address(Page *p, size_t *cap)
     return p->way.url;
 }
 
+// WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
+// document's own `<base href>` (os64_page_resolve_in applies that): HTML's
+// fallback base URL, in `out`. A Page's own address, except a frame
+// showing an about:blank document of its parent's origin
+// (`frame_inherits`), whose fallback is its creator's document base URL:
+// the parent document's base (moved by a `<base href>` there, or itself
+// inherited when the parent shows such a document too), taken as the
+// parent's document stands now rather than when this one was made. An
+// empty document of an opaque origin (a refused or failed frame's)
+// inherits nothing: its "about:blank" resolves no relative reference. This
+// is a base and not the document's address: a frame's chain, its location
+// and the record name page_address's. False when the answer does not fit
+// `cap`, or there was no memory to read a base.
+static bool page_base_address(Page *p, char *out, size_t cap)
+{
+    // The inheriting levels above `p`, then down from the nearest Page
+    // that does not inherit, each level's base read in its parent's
+    // document against the fallback the level above left.
+    size_t up = 0, have;
+    Page *top = p;
+    for (; top->parent != NULL && top->frame_inherits; top = top->parent)
+        up++;
+    if (os64_strcopy(out, cap, page_address(top, &have)) >= cap)
+        return false;
+    char fallback[OS64_FETCH_URL_MAX];
+    for (; up > 0; up--) {
+        Page *level = p;
+        for (size_t k = 1; k < up; k++)
+            level = level->parent;
+        os64_html_document_t *doc = frames_doc(level->parent);
+        if (doc == NULL)
+            continue;
+        if (os64_strcopy(fallback, sizeof(fallback), out) >= sizeof(fallback) ||
+            !os64_page_base_in(doc, fallback, out, cap))
+            return false;
+    }
+    return true;
+}
+
 // The origin of `p`'s document: a root's from its address, a frame's as
 // its commit left it (Page.frame_origin).
 static void page_origin(Page *p, way_origin_t *out)
@@ -4245,8 +4285,9 @@ static void frames_loads_end(Page *p)
     }
 }
 
-// `c` NAVIGATES to its element's `src`, resolved against its parent's
-// document as it stands, the load in hand ending first (frame_load_end):
+// `c` NAVIGATES to its element's `src`, resolved in its parent's document
+// as it stands (that document's `<base href>`, else its fallback base,
+// page_base_address), the load in hand ending first (frame_load_end):
 // judged, then committed now or QUEUED (this section's head). Under a
 // page that has departed (page_departs) it does nothing more: its scripts
 // are retired, so no `src` changes, but the pass's frames' turn can still
@@ -4257,10 +4298,9 @@ static void frame_navigate(Page *c)
     if (page_root(c)->frames_departed)
         return;
     const os64_html_attr_t *src = os64_html_attr(c->frame, "src");
-    char url[OS64_FETCH_URL_MAX];
-    size_t cap;
-    bool resolved = src != NULL && src->value[0] != '\0' &&
-                    os64_page_resolve_in(c->frame_doc, page_address(c->parent, &cap), src->value, url, sizeof(url));
+    char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
+    bool resolved = src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
+                    os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
     const char *urls[WAY_FRAME_DEPTH_MAX];
     way_origin_t origins[WAY_FRAME_DEPTH_MAX];
     size_t depth = frame_chain(c, urls, origins);
@@ -4329,7 +4369,8 @@ static void frame_load_stops(Page *c, const char *why)
 // whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
 // of them in a pass); any other address is a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, the
-// parent as its initiator and its referrer.
+// parent as its initiator and its referrer (a parent showing about:blank
+// gives none, where other browsers give its creator's address: DEBTS).
 static void frame_load_start(Page *c)
 {
     FrameLoad *l = c->load;
