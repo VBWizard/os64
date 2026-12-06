@@ -15507,6 +15507,83 @@ static void followup_cases(void) {
     frame_close();
     probe_drop();
 }
+/* A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE (realms_task):
+ * a realm whose due messages nobody hears runs nothing, and the pass goes
+ * on to the next realm in the order. Three frames, a, b and c. */
+static const char *handon_page =
+    "<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe><iframe id=c></iframe><script>"
+    "var log=[];function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+    "var A=document.getElementById('a').contentWindow,B=document.getElementById('b').contentWindow,"
+    "C=document.getElementById('c').contentWindow;</script>";
+/* A message whose targetOrigin the frame's document does not have is
+ * dropped unheard at its task (libdom's target_matches). A listener
+ * anywhere in the frames' cluster counts as hearing a message whose
+ * origin matches (os64_dom_listens), so a mismatched origin is how a case
+ * makes a frame's due message one nobody hears. */
+#define ELSEWHERE "'https://elsewhere.test'"
+static bool handon_open(void) {
+    probe_page(handon_page,true);
+    script_turn(); frames_turn();
+    return frames_of(&g.page,"a")!=NULL && frames_of(&g.page,"c")!=NULL && frames_of(&g.page,"c")->frame_host!=NULL;
+}
+static void handon_cases(void) {
+    /* The review's case: a's message unheard (posted for another origin),
+     * b's heard, the root idle and the last to run (the arming task was
+     * the root's). */
+    check(handon_open(),"handon: a page with three frames");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.onmessage=function(){note('b')};B.postMessage('y','*')"),"handon: armed");
+    check(g.page.turn_last==0,"handon: the root ran last");
+    bool bell=turns_pass();
+    check(probe_text_is("out","b") && g.page.turn_last==frames_of(&g.page,"b")->identity,
+          "handon: a frame whose message nobody hears hands the pass to the next frame, whose message runs in it");
+    check(!bell && !scripts_owed_at(g.page.scripts,&g.page,now_ms),"handon: and nothing is left due");
+    probe_drop();
+    /* Three frames, the first two only dropping. */
+    check(handon_open(),"handon: three frames again");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.postMessage('y'," ELSEWHERE ");"
+                    "C.onmessage=function(){note('c')};C.postMessage('z','*')"),
+          "handon: armed");
+    (void)turns_pass();
+    check(probe_text_is("out","c"),"handon: two frames that only drop hand the pass to the third");
+    probe_drop();
+    /* The frame chosen drops and the root has a task: the root's runs, and
+     * the root is the last runner after it. */
+    check(handon_open(),"handon: a dropping frame and a root task");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");onmessage=function(){note('r')};postMessage('r','*')"),"handon: armed");
+    (void)turns_pass();
+    check(probe_text_is("out","r") && g.page.turn_last==0,
+          "handon: a frame that drops hands the pass to the root, whose task runs, and the root ran last");
+    probe_drop();
+    /* After the root: c ran last, so the order is the root, then a and b,
+     * and a drops. */
+    check(handon_open(),"handon: the frames up to the last runner");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.onmessage=function(){note('b')};B.postMessage('y','*')"),"handon: armed");
+    g.page.turn_last=frames_of(&g.page,"c")->identity;      /* c ran last */
+    (void)turns_pass();
+    check(probe_text_is("out","b"),"handon: past the root, a frame that drops hands the pass to the next frame up to the last runner");
+    probe_drop();
+    /* Every realm drops: the pass ends, nothing is due, no bell, and the
+     * loop does not come back. */
+    check(handon_open(),"handon: every realm drops");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.postMessage('y'," ELSEWHERE ");"
+                    "C.postMessage('z'," ELSEWHERE ");postMessage('q'," ELSEWHERE ")"),
+          "handon: armed");
+    int passes=0;
+    for (bool again=true;again && passes<10;passes++) again=turns_pass();
+    check(passes==1 && probe_text_is("out","-") && !scripts_owed_at(g.page.scripts,&g.page,now_ms),
+          "handon: when every realm only drops, one pass ends it, nothing is left due and no bell rings");
+    probe_drop();
+    /* A task in one realm queues one in a frame: the bell's question,
+     * asked after the pass, says it is owed. */
+    check(handon_open(),"handon: a root's task posts to a frame");
+    check(frames_js("B.onmessage=function(){note('b')};setTimeout(function(){note('r');B.postMessage('m','*')},0)"),
+          "handon: armed");
+    bell=turns_pass();
+    check(probe_text_is("out","r") && bell,"handon: a message a root's task posts to a frame rings the bell");
+    (void)turns_pass();
+    check(probe_text_is("out","r|b"),"handon: and runs in the next pass");
+    probe_drop();
+}
 static void frames_turns_cases(void) {
     const char *mode = s_frames_switch ? "frames on" : "frames off";
     char name[200];
@@ -15560,6 +15637,7 @@ static void frames_turns_cases(void) {
     followup_cases();
     if (!s_frames_switch)
         return;
+    handon_cases();
 
     /* Each of a frame's sources runs, in its own turn: a message and a
      * queued task (a port's) at once, then its timer and interval beside

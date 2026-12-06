@@ -19573,34 +19573,6 @@ static bool scripts_owed(const yonder_scripts_t *host)
     return scripts_owed_at(host, page_of_host(host), yonder_now_ms());
 }
 
-// THE ROTATION (F7B3_RULINGS.md § 1): the order a pass offers its one
-// task in, among `root` and its frames in tree order, taken cyclically from
-// the one after the realm that ran the last (`turn_last`): the frames after
-// it (`*after`, the first of them with a task due), then the root, then the
-// frames up to it (`*wrapped`, likewise). A realm the last runner was and
-// no longer is leaves the order to start at the root; a root with no frame
-// is offered the pass without a look at the clock.
-static void realms_order(const Page *root, PassClock *clock, Page **after, Page **wrapped)
-{
-    *after = *wrapped = NULL;
-    if (root == NULL || root->first_child == NULL)
-        return;
-    uint64_t now = pass_ms(clock);
-    bool past = root->turn_last == 0;       // the root ran last: its frames are next
-    for (const Page *c = frames_next_in(root, root); c != NULL; c = frames_next_in(root, c)) {
-        if (frame_task_due(c, now)) {
-            if (past) {
-                *after = (Page *)c;
-                return;
-            }
-            if (*wrapped == NULL)
-                *wrapped = (Page *)c;
-        }
-        if (c->identity == root->turn_last)
-            past = true;
-    }
-}
-
 // A frame's turn: its one queued task, and the rotation's mark that it ran.
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
@@ -19611,31 +19583,64 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
     return true;
 }
 
+// THE ROTATION (F7B3_RULINGS.md § 1): `root`'s frames in tree order,
+// offered the pass's task in two runs around the root's own turn: with
+// `after`, the frames after the realm that ran the last task
+// (`turn_last`), all of them when the root did; without, the frames up to
+// and including it, none when the root did. A last runner no longer among
+// them leaves every frame to the second run. Each frame with a task due
+// has its turn until one runs a task; true when one did. A root with no
+// frame is passed over without a look at the clock.
+static bool realms_frames(Page *root, bool after, PassClock *clock, const char **what, os64_js_outcome_t *out)
+{
+    if (root == NULL || root->first_child == NULL || (!after && root->turn_last == 0))
+        return false;
+    bool past = root->turn_last == 0;
+    for (Page *c = (Page *)frames_next_in(root, root); c != NULL; c = (Page *)frames_next_in(root, c)) {
+        if (past == after && frame_task_due(c, pass_ms(clock)) && realms_frame(root, c, clock, what, out))
+            return true;
+        if (c->identity == root->turn_last) {
+            if (!after)
+                return false;
+            past = true;
+        }
+    }
+    return false;
+}
+
 typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
 
 // A ROOT AND ITS FRAMES, ONE TASK (F7B3_RULINGS.md §§ 1 and 3): the pass's
 // one ordinary task for the page on screen (script_turn), the page
 // arriving (stream_task) and the page waiting for its sheets (coming_turn),
 // `root` the root's Page (NULL for a host no page holds), offered in the
-// rotation's order (realms_order) to the first with a task. A frame's turn
-// is its queued task; the root's is the sequence it always ran: cleanup, a
-// history event (which says itself: REALMS_SAID, its asks reaching the
-// page on screen when `shown`), and for the page on screen's turn (`view`)
-// the view's event, then ordinary_task. The order is taken before any
-// script runs, and a turn that runs nothing runs no script, so the realm
-// it hands on to is the one the order found. REALMS_RAN leaves `what` and
-// `out` for the caller to say.
+// rotation's order: the frames after the last runner, the root, the frames
+// up to the last runner (realms_frames). A frame's turn is its queued
+// task; the root's is the sequence it always ran: cleanup, a history event
+// (which says itself: REALMS_SAID, its asks reaching the page on screen
+// when `shown`), and for the page on screen's turn (`view`) the view's
+// event, then ordinary_task.
+//
+// A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE. A realm whose
+// work was due can still run nothing (a frame whose due messages nobody
+// hears is only rid of them), so a turn that runs nothing hands the pass
+// to the next realm in the order, and so on until one runs a task or each
+// has had its turn. Going on is sound because a turn that runs nothing
+// runs no script: the tree, the order and the pass's reading of the clock
+// are what they were when the walk began, so the choice is still made
+// before any script runs. Each realm is offered the pass at most once, so
+// the walk ends. Stopping at the first realm found due instead would leave
+// the realms after it waiting for an unrelated wake, since nothing ran to
+// ring the bell. REALMS_RAN leaves `what` and `out` for the caller to say.
 static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, bool shown, PassClock *clock,
                                 const char **what, os64_js_outcome_t *out)
 {
-    Page *after, *wrapped;
-    realms_order(root, clock, &after, &wrapped);
     // Whether this turn ran one of the view's events; a history event's
     // turn leaves the last turn's answer standing.
     bool view_ran = s_view_ran;
     if (view)
         s_view_ran = false;
-    if (after != NULL && realms_frame(root, after, clock, what, out))
+    if (realms_frames(root, true, clock, what, out))
         return REALMS_RAN;
     task_age_t *ages = root != NULL ? root->task_ages : s_hostless_ages;
     if (yonder_scripts_finalization_fire(host, false, out)) {
@@ -19665,9 +19670,7 @@ static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, b
         // The rest of the root's ordinary tasks, the young by their
         // sources' order and the old by age (ordinary_task); with none,
         // the frames up to the last runner.
-        if (wrapped != NULL)
-            return realms_frame(root, wrapped, clock, what, out) ? REALMS_RAN : REALMS_NONE;
-        return REALMS_NONE;
+        return realms_frames(root, false, clock, what, out) ? REALMS_RAN : REALMS_NONE;
     }
     if (root != NULL)
         root->turn_last = 0;
