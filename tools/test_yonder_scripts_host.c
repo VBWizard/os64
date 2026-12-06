@@ -16590,6 +16590,20 @@ static void frames_resource_cases(void) {
           "frames resources: a frame's departure cancels its sheet and its picture");
     frames_load_drop();
 
+    /* Its page departing mid-parse: the load ends keeping what came, and
+     * the frame asks for nothing more, its picture included. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    (void)frame_land("https://fixture.test/f.html");
+    (void)frames_load_turn();
+    page_departs();
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && frames_picture_out()==NULL && a->npics==0,
+          "frames resources: a frame of a departed page asks for no picture");
+    frames_load_drop();
+
     /* An about:blank frame of its parent's origin: what a script writes
      * into it is asked for from that origin, resolved against the
      * parent's base, with no referrer (about:blank sends none). */

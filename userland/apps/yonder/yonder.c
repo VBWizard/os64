@@ -4817,7 +4817,9 @@ static void frame_owes(Page *c)
 // one compare while nothing has set the frames' mark (s_frames_owed);
 // otherwise the mark is spent and every frame of every page tree gathers
 // what its document names now (frame_gather), a compare of versions for a
-// frame whose document has not changed.
+// frame whose document has not changed. A frame of a page that has
+// departed (page_departs) asks for nothing more: what it has out stays
+// until the page goes, as the page's own does.
 static void frames_resources(void)
 {
     if (!s_frames_owed)
@@ -4828,7 +4830,7 @@ static void frames_resources(void)
     s_frames_gather_walks++;
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
-        if (p->parent != NULL && !p->frame_going)
+        if (p->parent != NULL && !p->frame_going && !page_root(p)->frames_departed)
             frame_gather(p);
 }
 
