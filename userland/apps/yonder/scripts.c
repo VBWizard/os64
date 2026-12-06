@@ -221,9 +221,10 @@ struct yonder_scripts {
     // collector, the ledger), of the blob store, of the task count, of the
     // budget and of whether it is alive read the root's through top(), and
     // a member writes none of them. Its binding and context are its
-    // frame's, which the frame departs and finishes. `options` is a copy of
-    // the root's at making, with nothing of the root's page to act for
-    // (member_new).
+    // frame's, which the frame departs and finishes, and the binding's
+    // providers are the member's own (member_bound). `options` is a copy of
+    // the root's at making, acting for the frame's document in place of the
+    // page's (member_new).
     yonder_scripts_t *root;
     struct yonder_frame *frame;
 };
@@ -1188,6 +1189,19 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
 
 static char *keep(const char *text);
 
+// A navigation timing whose origin is now, with no milestone yet: a
+// document whose navigation did not say when it began.
+static void timing_begun(os64_dom_timing_t *t)
+{
+    t->origin_us = now_us(NULL);
+    os64_time_t wall;
+    if (os64_time(&wall) == 0 && wall.ticks_per_second != 0)
+        t->origin_epoch_us = wall.epoch * 1000000 +
+            (int64_t)((uint64_t)wall.ticks_into_second * 1000000 / wall.ticks_per_second);
+    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
+        t->at[i] = OS64_DOM_TIMING_NOT_YET;
+}
+
 yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_t *state,
                                      const yonder_scripts_options_t *options)
 {
@@ -1217,13 +1231,7 @@ yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_
         s->timing = *options->timing;
     } else {
         // No navigation said when it began: the host's making is the origin.
-        s->timing.origin_us = now_us(NULL);
-        os64_time_t wall;
-        if (os64_time(&wall) == 0 && wall.ticks_per_second != 0)
-            s->timing.origin_epoch_us = wall.epoch * 1000000 +
-                (int64_t)((uint64_t)wall.ticks_into_second * 1000000 / wall.ticks_per_second);
-        for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
-            s->timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+        timing_begun(&s->timing);
     }
     return s;
 }
@@ -1356,37 +1364,22 @@ static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, cons
     return !out->opaque || os64_dom_cluster_opaque_origin(s->kept->cluster, out);
 }
 
-// A binding for `doc` and `state`, a frame's document at `url` bound with
-// `origin` (frame_origin's): no providers, no script of its own (what runs
-// in it is its timers, messages and animation frames, in the window's
-// turns: yonder.c, realms_task), its clocks the window's. CHILD_ACTIVE,
-// shown in no context yet; `why` says what a refusal was.
-static os64_dom_child_t frame_binding(yonder_scripts_t *s, os64_html_document_t *doc, os64_page_state_t *state,
-                                      const char *url, const way_origin_t *origin, yonder_frame_why_t *why)
+// A binding for member `m`'s document, a frame of root `s`'s page, bound
+// with `origin` (frame_origin's), made with the member's options
+// (binding_options), its clocks the window's and its navigation timing the
+// member's. CHILD_ACTIVE, shown in no context yet and with none of the
+// member's providers (member_bound gives them once it is shown); `why`
+// says what a refusal was.
+static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, const way_origin_t *origin,
+                                      yonder_frame_why_t *why)
 {
-    os64_dom_options_t options = os64_dom_default_options();
-    if (s->options.dom_bytes != 0)
-        options.max_bytes = s->options.dom_bytes;
-    options.modern = s->options.modern;
-    options.shadow_trees = s->options.shadow_trees;
-    options.ranges = s->options.ranges;
-    options.url = url;
-    options.now_ms = now_ms;
-    options.now_us = now_us;
-    options.entropy = entropy;
-    options.host_opaque = s;
+    os64_dom_options_t options;
+    binding_options(m, &options);
     os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM,
-                                            .now_ms = now_ms(s), .now_us = yonder_now_us()};
-    installation.timing.origin_us = installation.now_us;
-    os64_time_t wall;
-    if (os64_time(&wall) == 0 && wall.ticks_per_second != 0)
-        installation.timing.origin_epoch_us = wall.epoch * 1000000 +
-            (int64_t)((uint64_t)wall.ticks_into_second * 1000000 / wall.ticks_per_second);
-    for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++)
-        installation.timing.at[i] = OS64_DOM_TIMING_NOT_YET;
+                                            .now_ms = now_ms(m), .now_us = yonder_now_us(), .timing = m->timing};
     os64_js_outcome_t out;
-    os64_dom_child_t child = os64_dom_create_child_with_origin(s->kept->cluster, doc, state, &options, &installation,
-                                                               origin, &out);
+    os64_dom_child_t child = os64_dom_create_child_with_origin(s->kept->cluster, m->doc, m->state, &options,
+                                                               &installation, origin, &out);
     *why = YONDER_FRAME_ADMITTED;
     if (child.state != OS64_DOM_CHILD_ACTIVE) {
         if (child.state == OS64_DOM_CHILD_RUNTIME_FAILED)
@@ -1403,21 +1396,41 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, os64_html_document_t 
 }
 
 // A MEMBER HOST for a frame of `root`'s page, its document `doc` at `url`
-// (F7C2's note § 1): the root's options, copied, with nothing of the
-// root's page to act for, since its binding is its frame's and has none of
-// the page's providers: no serial (no page is found by it), no opaque and
-// no writer. Its binding and context are given it when its frame's are
-// made. NULL on no memory, before anything is bound.
+// (F7C2's note § 1), acting for `document`: the root's options, copied,
+// with the frame's serial, referrer and encryption, and every provider the
+// root gives its page's document (`options.opaque`, and the view's, the
+// images' and the canvas text's when they are that document) given the
+// frame's; its cookies the root's door with the member in the root host's
+// place, so they are the frame's own address's; its navigation timing
+// begun now. Its binding is made by frame_binding and its context given it
+// when its frame's is made. NULL on no memory, before anything is bound.
 static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, os64_html_document_t *doc,
-                                    os64_page_state_t *state, const char *url)
+                                    os64_page_state_t *state, const char *url, const yonder_frame_document_t *document)
 {
     yonder_scripts_t *m = os64_calloc(1, sizeof(*m));
     if (m == NULL)
         return NULL;
+    m->referrer = keep(document != NULL ? document->referrer : NULL);
+    if (document != NULL && document->referrer != NULL && m->referrer == NULL) {
+        os64_free(m);
+        return NULL;
+    }
     m->options = root->options;
-    m->options.serial = 0;
-    m->options.opaque = NULL;
-    m->options.write = NULL;
+    m->options.serial = document != NULL ? document->serial : 0;
+    m->options.encrypted = document != NULL && document->encrypted;
+    void *page = root->options.opaque;
+    m->options.opaque = doc;
+    if (m->options.view.opaque == page)
+        m->options.view.opaque = doc;
+    if (m->options.images.opaque == page)
+        m->options.images.opaque = doc;
+    if (m->options.canvas_text.opaque == page)
+        m->options.canvas_text.opaque = doc;
+    m->cookies = root->cookies;
+    if (m->cookies.opaque == root)
+        m->cookies.opaque = m;
+    m->user_agent = root->user_agent;
+    m->user_agent_opaque = root->user_agent_opaque;
     m->root = root;
     m->frame = f;
     m->doc = doc;
@@ -1425,8 +1438,23 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->blocking = -1;
     m->task_us = -1;
     m->activated_us = -1;
+    timing_begun(&m->timing);
     m->url_cut = os64_strcopy(m->url, sizeof(m->url), url != NULL ? url : "about:blank") >= sizeof(m->url);
     return m;
+}
+
+// The member's binding, shown in `context`: its providers given it, the
+// member's to answer from now on. Only once the binding is shown, so a
+// binding refused a context, which stays departed and unfinished until the
+// cluster drains, holds no provider naming a member already freed; a
+// binding's finish commits its storage and cancels its requests through
+// them, so the member outlives every finish of a binding it was given.
+static void member_bound(yonder_scripts_t *m, os64_dom_t *binding, os64_dom_context_t *context)
+{
+    m->dom = binding;
+    m->context = context;
+    binding_presenters(m);
+    binding_services(m);
 }
 
 // A member ended and its storage freed (yonder_frame_free, a navigation's
@@ -1451,7 +1479,8 @@ static void member_free(yonder_scripts_t *m)
 
 yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t *holder, os64_html_document_t *doc,
                                             os64_page_state_t *state, const os64_html_node_t *element,
-                                            const char *url, const way_origin_t *origin)
+                                            const char *url, const way_origin_t *origin,
+                                            const yonder_frame_document_t *document)
 {
     yonder_frame_admission_t result = {NULL, YONDER_FRAME_FAILED, false};
     if (s == NULL || s->dead || s->context == NULL || (holder != NULL && holder->state != FRAME_LIVE))
@@ -1459,13 +1488,13 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     yonder_frame_t *f = os64_calloc(1, sizeof(*f));
     if (f == NULL)
         return result;
-    f->own = member_new(s, f, doc, state, url);
+    f->own = member_new(s, f, doc, state, url, document);
     if (f->own == NULL || !frame_origin(s, holder, origin, &f->origin)) {
         member_free(f->own);
         os64_free(f);
         return result;
     }
-    os64_dom_child_t child = frame_binding(s, doc, state, url, &f->origin, &result.why);
+    os64_dom_child_t child = frame_binding(s, f->own, &f->origin, &result.why);
     result.consumed = child.consumed;
     if (child.state != OS64_DOM_CHILD_ACTIVE) {
         member_free(f->own);
@@ -1496,8 +1525,7 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     f->context = made.context;
     f->generation = os64_dom_context_generation(made.context);
     f->state = FRAME_LIVE;
-    f->own->dom = f->binding;
-    f->own->context = f->context;
+    member_bound(f->own, f->binding, f->context);
     yonder_frame_t **last = &s->frames;
     while (*last != NULL)
         last = &(*last)->next;
@@ -1508,7 +1536,8 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
 }
 
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t *holder, os64_html_document_t *doc,
-                                               os64_page_state_t *state, const char *url, const way_origin_t *origin)
+                                               os64_page_state_t *state, const char *url, const way_origin_t *origin,
+                                               const yonder_frame_document_t *document)
 {
     yonder_frame_admission_t result = {NULL, YONDER_FRAME_FAILED, false};
     yonder_scripts_t *s = f != NULL ? f->root : NULL;
@@ -1518,9 +1547,9 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     // navigation before anything is bound.
     way_origin_t bound;
     os64_dom_child_t child = {0};
-    yonder_scripts_t *next = member_new(s, f, doc, state, url);
+    yonder_scripts_t *next = member_new(s, f, doc, state, url, document);
     if (next != NULL && frame_origin(s, holder, origin, &bound))
-        child = frame_binding(s, doc, state, url, &bound, &result.why);
+        child = frame_binding(s, next, &bound, &result.why);
     result.consumed = child.consumed;
     os64_js_outcome_t out;
     os64_dom_t *old = f->binding;
@@ -1529,22 +1558,23 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
         // The outgoing binding was departed by the replace, and its frames'
         // with their contexts; this host has no provider storage of its own
         // to keep for it, so it is finished now, the engine idle. The old
-        // document's member goes with it, before the finish.
-        member_free(f->own);
+        // document's member ends before the finish and is freed after it,
+        // since the finish reaches the providers it was given.
+        yonder_scripts_t *gone = f->own;
+        member_end(gone);
         f->own = next;
         f->binding = child.binding;
         f->generation = os64_dom_context_generation(f->context);
         f->origin = bound;
-        next->dom = f->binding;
-        next->context = f->context;
+        member_bound(next, f->binding, f->context);
         frames_departed_with(s);
         if (os64_dom_depart_finish(old, &out) != OS64_JS_OK)
             s->frames_failed = true;
+        member_free(gone);
         result.frame = f;
         result.why = YONDER_FRAME_ADMITTED;
         return result;
     }
-    member_free(next);
     // Refused: the candidate, if one was made, shows nothing and is
     // departed; the frame's context is discarded, so its window reads
     // closed, and the document goes on without a binding, as a frame
@@ -1556,6 +1586,7 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
         if (os64_dom_depart(child.binding, &gone) == OS64_JS_OK)
             (void)os64_dom_depart_finish(child.binding, &gone);
     }
+    member_free(next);
     bool busy;
     (void)frame_step(f, &busy);
     return result;

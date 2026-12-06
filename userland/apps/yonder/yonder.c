@@ -966,7 +966,9 @@ typedef struct Page {
     // resolve against the parent's base: page_base_address), its final address's for a
     // load, opaque for the empty document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
-    // nothing of a frame that never has); and `frame_windowless`: a
+    // nothing of a frame that never has); `frame_encrypted`, the document a
+    // load committed arrived encrypted (an inheriting one is its parent's:
+    // page_encrypted); and `frame_windowless`: a
     // commit's window was refused it, so the hook refuses it at once. At a
     // root, `frames_count` is the frame Pages in its tree (page_child_new,
     // page_child_free), which way_frame_bounds is given, and
@@ -974,7 +976,7 @@ typedef struct Page {
     // frames' loads ended then, and none of them navigates again.
     struct FrameLoad *load;
     way_origin_t frame_origin;
-    bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
+    bool frame_inherits, frame_navigated, frame_encrypted, frame_windowless, frames_departed;
     int32_t frames_count;
     // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
     // version its sheets were last looked for at, and the version its model
@@ -3680,6 +3682,7 @@ static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
+static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 
 // Pages marked going and not yet freed (frames_going, page_child_free):
 // frames_settle runs while any is.
@@ -4046,8 +4049,12 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
         return;
     // The document the frame shows now, of its own origin: the one being
     // parsed joins mid-parse, and one still fetching is the document it had.
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
-                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin);
+                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
+                                                    &document);
     c->frame_doc_cluster = a.consumed;
     c->frame_host = a.frame;
     c->frame_refused = a.frame == NULL;
@@ -4186,6 +4193,40 @@ static void page_origin(Page *p, way_origin_t *out)
         way_origin_of(page_address(p, &cap), 0, out);
 }
 
+// Whether `p`'s document arrived encrypted: a root's as its host was told
+// (none before it has one), a frame's as its load's head said
+// (frame_encrypted), an inheriting document's as the document it inherits
+// from.
+static bool page_encrypted(Page *p)
+{
+    while (p->parent != NULL && p->frame_inherits)
+        p = p->parent;
+    if (p->parent != NULL)
+        return p->frame_encrypted;
+    yonder_scripts_t *host = page_scripts(p);
+    return host != NULL && yonder_scripts_encrypted(host);
+}
+
+// What frame `c`'s document is to its member host: the Page's serial, its
+// encryption, and its referrer in `referrer` (`cap` bytes), the Referer
+// its parent's address gives a request for it by the default policy
+// (way_referrer; an inheriting document is its parent's own address), so
+// none under a parent that is no http or https page.
+static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap)
+{
+    size_t have;
+    const char *from = page_address(c->parent, &have);
+    os64_url_t *to = os64_malloc(sizeof(*to));
+    referrer[0] = '\0';
+    if (to == NULL || os64_url_parse(c->frame_inherits ? from : c->way.url, to) != OS64_URL_OK ||
+        !way_referrer(from, to, referrer, cap))
+        referrer[0] = '\0';
+    os64_free(to);
+    document->serial = c->serial;
+    document->referrer = referrer[0] != '\0' ? referrer : NULL;
+    document->encrypted = page_encrypted(c);
+}
+
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
 // of them in `urls` and `origins`; the answer is how many there are.
 static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
@@ -4217,14 +4258,15 @@ static bool frames_drop(Page *c)
 
 // `c` shows `doc` and `state` from now on (a parse's document, which may
 // still be growing, or an empty one), the document of `url`, of `origin`
-// (NULL: its parent's, an about:blank document's). The old document's
+// (NULL: its parent's, an about:blank document's), which arrived
+// `encrypted`. The old document's
 // frames go first, then what the Page gathered of it (frame_document_leave),
 // then the old document, unless it is the cluster's. A frame with a window
 // gets the new document through yonder_frame_navigate, the same window
 // object; one refused that window goes on without one (frame_windowless).
 // False, nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
-                         const way_origin_t *origin)
+                         const way_origin_t *origin, bool encrypted)
 {
     if (!frames_drop(c))
         return false;
@@ -4243,9 +4285,14 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     else
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
+    c->frame_encrypted = encrypted;
     c->frames_placed = c->frames_src = 0;
     if (yonder_frame_binding(c->frame_host) != NULL) {
-        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin);
+        yonder_frame_document_t document;
+        char referrer[OS64_FETCH_URL_MAX];
+        frame_document_of(c, &document, referrer, sizeof(referrer));
+        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin,
+                                                           &document);
         c->frame_doc_cluster = a.consumed;
         if (a.frame == NULL) {
             if (yonder_frame_depart(c->frame_host)) {
@@ -4266,7 +4313,7 @@ static void frame_blank(Page *c, const way_origin_t *origin)
 {
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
-    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin)) {
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, false)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
     }
@@ -4541,7 +4588,8 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
     const char *why = state == NULL ? "no memory to read it"
-                    : !frame_commit(c, doc, state, l->head.url, &origin) ? "the frames in its document could not leave"
+                    : !frame_commit(c, doc, state, l->head.url, &origin, l->head.encrypted)
+                    ? "the frames in its document could not leave"
                     : NULL;
     if (why != NULL) {
         os64_page_state_free(state);

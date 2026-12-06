@@ -309,19 +309,28 @@ typedef struct {
     // not: never freed by their own frees nor yonder_scripts_document_free.
     bool consumed;
 } yonder_frame_admission_t;
+// What a frame's document is to the window, which its member host acts
+// for: the window's providers are given the document as their opaque, as a
+// root's are given the page's.
+typedef struct {
+    uint64_t serial;        // names the document to a script's fetch and request (the frame Page's)
+    const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
+    bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
+} yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
 // the frame of `element`, in the document of `holder`'s binding (NULL: the
-// root's own). Its origin is `origin`, a new opaque one of the cluster's
-// for an opaque `origin`, and with NULL its holder's (an about:blank
-// document's). Made from the host's hook
-// (yonder_scripts_options_t.frame_wanted), with script on the stack, as
-// libdom allows a child to be.
+// root's own), its member host acting for `document`. Its origin is
+// `origin`, a new opaque one of the cluster's for an opaque `origin`, and
+// with NULL its holder's (an about:blank document's). Made from the host's
+// hook (yonder_scripts_options_t.frame_wanted), with script on the stack,
+// as libdom allows a child to be.
 yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame_t *holder, os64_html_document_t *doc,
                                             os64_page_state_t *state, const os64_html_node_t *element,
-                                            const char *url, const way_origin_t *origin);
-// The admitted frame navigates: `doc` and `state` (as admit's, `url` and
-// `origin` too) become its document, through a binding made for them that
+                                            const char *url, const way_origin_t *origin,
+                                            const yonder_frame_document_t *document);
+// The admitted frame navigates: `doc` and `state` (as admit's, `url`,
+// `origin` and `document` too) become its document, through a binding made for them that
 // replaces the frame's in its context (frames.h, os64_dom_context_replace),
 // the window object the same, the old binding finished. `frame` is the
 // frame itself when that worked. Refused by the cluster (its windows
@@ -334,7 +343,8 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 // are the cluster's even so. Called with the engine idle, never with
 // script on the stack.
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
-                                               os64_page_state_t *state, const char *url, const way_origin_t *origin);
+                                               os64_page_state_t *state, const char *url, const way_origin_t *origin,
+                                               const yonder_frame_document_t *document);
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
