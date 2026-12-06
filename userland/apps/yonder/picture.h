@@ -57,8 +57,9 @@ typedef struct {
     unsigned display_cors;          // 0 ordinary display; 2 anonymous; 3 use-credentials
     // The browser's cookies and the page's address for the Referer: a
     // picture is fetched as the page is (YONDER.md § Y3b); the agent's
-    // preset lines and the picture's Fetch Metadata; and the browser's
-    // cache, which may answer instead (CACHE.md).
+    // preset lines and the picture's Fetch Metadata, whose origin, the
+    // document's, is the request's; and the browser's cache, which may
+    // answer instead (CACHE.md).
     way_hooks_t hooks;
     bool svg_enabled, dark, reduced_motion;
     // The rectangle, in device pixels, the picture must cover where it is

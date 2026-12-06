@@ -973,6 +973,14 @@ typedef struct Page {
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_windowless;
     int32_t frames_count;
+    // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
+    // version its sheets were last looked for at, and the version its model
+    // and pictures were last gathered at, 0 for never; `frame_owed`, a sheet
+    // or a picture of its own arrived since it was last laid out.
+    // `frame_model_said`, its record has said its model was refused for
+    // memory.
+    uint64_t frame_sheets_at, frame_gathered_at;
+    bool frame_owed, frame_model_said;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -1433,6 +1441,39 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll);
 static bool fs_layer(void);
 static void page_children_free(Page *p);
 
+// The page's picture table and what indexes it, freed and left empty: what
+// a page's going and a frame's new document (frame_document_leave) both let
+// go. What it has in the pool is cancelled first (pictures_leave).
+static void pictures_free(Page *p)
+{
+    for (int32_t i = 0; i < p->npics; i++) {
+        yonder_svg_document_free(p->pics[i].svg);
+        if(!p->pics[i].full || p->pics[i].image.pixels!=p->pics[i].full->image.pixels)
+            os64_image_free(&p->pics[i].image);
+        yonder_picture_backing_free(p->pics[i].full);
+        yonder_picture_backing_free(p->pics[i].encoded);
+        os64_image_sequence_free(p->pics[i].moving);
+        if(p->pics[i].address)yonder_picture_backing_free(p->pics[i].address);
+        else os64_free((char *)p->pics[i].url);
+    }
+    os64_free(p->pics);
+    os64_free(p->pic_slot);
+    os64_free(p->unasked_seen);
+    os64_free(p->pic_of);
+    os64_free(p->bg_of);
+    p->pics = NULL;
+    p->npics = p->cap_pics = 0;
+    p->pic_slot = NULL;
+    p->pic_slot_cap = 0;
+    p->unasked_seen = NULL;
+    p->unasked = p->unasked_cap = 0;
+    p->pic_of = p->bg_of = NULL;
+    p->nimage_map = p->nbackground_map = 0;
+    p->waiting = p->in_flight = p->next_pic = p->not_kept = p->resample_owed = 0;
+    p->kept_bytes = p->picture_url_bytes = 0;
+    p->sizes_said = false;
+}
+
 static void page_clear(Page *p)
 {
     // Its frames first, each with its own, while its document still is;
@@ -1457,21 +1498,7 @@ static void page_clear(Page *p)
     diag_leave(p);
     yonder_svg_cache_free(p->svg_cache);
     p->svg_cache = NULL;
-    for (int32_t i = 0; i < p->npics; i++) {
-        yonder_svg_document_free(p->pics[i].svg);
-        if(!p->pics[i].full || p->pics[i].image.pixels!=p->pics[i].full->image.pixels)
-            os64_image_free(&p->pics[i].image);
-        yonder_picture_backing_free(p->pics[i].full);
-        yonder_picture_backing_free(p->pics[i].encoded);
-        os64_image_sequence_free(p->pics[i].moving);
-        if(p->pics[i].address)yonder_picture_backing_free(p->pics[i].address);
-        else os64_free((char *)p->pics[i].url);
-    }
-    os64_free(p->pics);
-    os64_free(p->pic_slot);
-    os64_free(p->unasked_seen);
-    os64_free(p->pic_of);
-    os64_free(p->bg_of);
+    pictures_free(p);
     for (int32_t i = 0; i < p->nbox_scrolls; i++)
         os64_html_release(page_doc(p), p->box_scrolls[i].node);
     for (int32_t i = 0; i < POSTERS_MAX; i++)
@@ -3643,6 +3670,12 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
 
 static void sheets_leave(Page *p);
 static void pictures_leave(Page *p);
+static void pictures_start(Page *p);
+static void preloads_start(Page *p);
+static bool sheet_add(void *page, const os64_page_sheet_t *one);
+static void sheets_adopted(Page *p);
+static void image_page(os64_html_parser_t *parser, const char *url);
+static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
 
 // Pages marked going and not yet freed (frames_going, page_child_free):
@@ -3666,9 +3699,11 @@ static const Page *frames_next_in(const Page *root, const Page *p)
 }
 
 // A frame taken out of its parent's list and freed, its own frames first
-// (they hold nodes of its document), then its load ended, which takes a
-// document still being parsed with it (frame_load_end): what it has out is
-// cancelled, its host freed (its departure has answered true:
+// (they hold nodes of its document), then what it gathered of that
+// document (frame_document_leave: its sheets and preloads hold nodes of it
+// too, and what it has out is cancelled), then its load ended, which takes
+// a document still being parsed with it (frame_load_end): its host freed
+// (its departure has answered true:
 // frames_depart, or its root's retire), its hold on its element released,
 // and its document freed unless it is the cluster's, which frees it with
 // the page. A going frame leaves the going count here, whichever path
@@ -3684,9 +3719,8 @@ static void page_child_free(Page *child)
         s_frames_going--;
     s_frames_freed++;
     page_children_free(child);
+    frame_document_leave(child);
     frame_load_end(child, false);
-    sheets_leave(child);
-    pictures_leave(child);
     yonder_frame_free(child->frame_host);
     child->frame_host = NULL;
     if (child->frame != NULL)
@@ -3737,6 +3771,16 @@ static void page_children_free(Page *p)
 // frames_match's walks, since the program started (the host's cases count
 // them: a page with no iframe makes none).
 static uint64_t s_frames_walks;
+
+// WHAT A FRAME MAY OWE (§ A frame's subresources): moved by whatever can
+// change what a frame's Page must gather: a commit (frame_document_leave),
+// a step of a frame's load, a script task (any task may write into a
+// same-origin frame's document), and a sheet or a picture of a frame's
+// arriving (frame_owes). frames_resources walks the frames only when it has
+// moved since `s_frames_gathered`, so an idle pass costs one compare
+// however many frames there are; `s_frames_gather_walks` counts its walks
+// (the host's cases do).
+static uint64_t s_frames_moved, s_frames_gathered, s_frames_gather_walks;
 
 // The document holding `p`'s frames: the parse's while the page arrives
 // (what stream_page gives its Page, read without its copies).
@@ -4123,15 +4167,17 @@ static bool frames_drop(Page *c)
 // `c` shows `doc` and `state` from now on (a parse's document, which may
 // still be growing, or an empty one), the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank document's). The old document's
-// frames go first, then the old document, unless it is the cluster's. A
-// frame with a window gets the new document through yonder_frame_navigate,
-// the same window object; one refused that window goes on without one
-// (frame_windowless). False, nothing changed, while its frames cannot go.
+// frames go first, then what the Page gathered of it (frame_document_leave),
+// then the old document, unless it is the cluster's. A frame with a window
+// gets the new document through yonder_frame_navigate, the same window
+// object; one refused that window goes on without one (frame_windowless).
+// False, nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
                          const way_origin_t *origin)
 {
     if (!frames_drop(c))
         return false;
+    frame_document_leave(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
     if (!c->frame_doc_cluster)
@@ -4484,9 +4530,11 @@ static void frame_load_done(Page *c)
 }
 
 // ONE STEP OF A RUNNING FRAME'S LOAD: its head, when it is in, commits the
-// frame (a picture's or a sound's body is not shown in a frame: an empty
-// document, and a MISSING line); then at most FRAME_SLICE bytes of its
-// body are parsed; and when the verdict is in and nothing is left to
+// frame (a picture's body is shown as the page on screen shows one, in the
+// document image_page writes, which asks for the picture as any document
+// does, and its load ends there; a sound's is not shown in a frame: an
+// empty document, and a MISSING line); then at most FRAME_SLICE bytes of
+// its body are parsed; and when the verdict is in and nothing is left to
 // take, the load is done.
 static void frame_load_step(Page *c)
 {
@@ -4494,9 +4542,18 @@ static void frame_load_step(Page *c)
     if (!l->has_head && (l->mail == NULL || yonder_mail_take_head(l->mail, &l->head))) {
         l->has_head = true;
         l->state = FRAME_LOAD_PARSING;
-        if (l->head.body == WAY_BODY_IMAGE || l->head.body == WAY_BODY_MEDIA) {
+        if (l->head.body == WAY_BODY_IMAGE) {
+            if (!frame_open(c, NULL, 0)) {
+                frame_load_fails(c, "no memory to read it");
+                return;
+            }
+            image_page(l->parser, l->head.url);
+            frame_load_end(c, true);
+            return;
+        }
+        if (l->head.body == WAY_BODY_MEDIA) {
             char line[16 + OS64_FETCH_URL_MAX];
-            os64_snprintf(line, sizeof(line), "%s: %s", l->head.body == WAY_BODY_IMAGE ? "image" : "media", l->head.url);
+            os64_snprintf(line, sizeof(line), "media: %s", l->head.url);
             yonder_diag_missing(frames_diag(c), "frame", line, 1);
             way_origin_t origin;
             way_origin_of(l->head.url, 0, &origin);
@@ -4564,10 +4621,164 @@ static bool frames_load_turn(void)
             continue;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
+        s_frames_moved++;
         frames_admit();
         return true;
     }
     return false;
+}
+
+// ── A frame's subresources (IFRAME.md § The Page tree, F.9.1) ───────────
+//
+// A frame's Page fetches and holds its own document's sheets and pictures
+// as the page on screen holds its own, under its own serial and identity,
+// so what arrives finds the frame (page_of_serial, page_of_identity) and
+// marks it (frame_owes), never its root. While the document is parsed, the
+// sheets the parse has revealed are sent for, as the stream's are
+// (stream_sheets); once it is parsed, its model is built (frame_model) and
+// its pictures gathered (pictures_start); a later change to the document
+// rebuilds the model and restages the sheet table from it (sheets_restage),
+// as a page not yet laid out does. A frame with no box, or an empty one,
+// gathers it all the same: a script may read it, and the box may grow. A
+// commit and a departure let it all go (frame_document_leave). Each
+// frame's pictures are kept under the one page's ceiling
+// (PICTURES_KEPT_MAX); what a whole tree of frames keeps is booked (DEBTS
+// § Frames).
+//
+// What a frame's subresource request carries:
+// - its origin (Sec-Fetch-Site, CORS, mixed content) is the frame
+//   document's (request_origin), which for an about:blank document is the
+//   origin it inherited, not about:blank's opaque one;
+// - its referrer is the frame document's address, and an about:blank
+//   document sends none (libway's strip_referrer);
+// - a relative address resolves against the document's base, which for an
+//   about:blank document is its parent's (frame_base);
+// - its cookies are the jar's, sent as for the page on screen (DEBTS
+//   § Frames, a frame's SameSite cookies);
+// - it is on no record: a frame's Page has none of its own (DEBTS § Frames).
+
+// The address a frame's document resolves against where it has no `base`
+// of its own: its address, or for an about:blank document of its parent's
+// origin, its parent's document's base (HTML's fallback base URL): the
+// parent's model's when it has one, else what the parent resolves against.
+static const char *frame_base(const Page *c)
+{
+    if (!os64_streq(c->way.url, "about:blank") || c->frame_origin.opaque)
+        return c->way.url;
+    const Page *parent = c->parent;
+    if (page_model(parent) != NULL)
+        return os64_page_base(page_model(parent));
+    return parent->parent != NULL ? frame_base(parent) : parent->way.url;
+}
+
+// A sheet a frame's parse has revealed, unless it is the `style` whose text
+// is still arriving (stream_sheet_add's rule, for the same reason).
+static bool frame_sheet_add(void *page, const os64_page_sheet_t *one)
+{
+    const Page *c = page;
+    if (c->load != NULL && c->load->parser != NULL && one->node == os64_html_parser_open_text(c->load->parser))
+        return true;
+    return sheet_add(page, one);
+}
+
+// THE FRAME'S MODEL, made at need: built the first time something asks for
+// it, rebuilt when its document has changed since (page_model_refresh).
+// False on no memory, with no model or the old one.
+static bool frame_model(Page *c)
+{
+    if (c->way.model != NULL)
+        return page_model_refresh(c);
+    if (c->way.doc == NULL)
+        return false;
+    c->way.model = os64_page_build(c->way.doc, frame_base(c), NULL, c->state);
+    if (c->way.model == NULL)
+        return false;
+    c->model_version = os64_html_version(c->way.doc);
+    return true;
+}
+
+// What `c`'s document names, gathered when it has changed since the last
+// look: during its parse, the sheets revealed so far; once parsed, the
+// model, the sheets (the parse's table kept the first time, restaged from
+// the model after) and the pictures. A model refused for memory is said
+// once a document, and tried again at the next change.
+static void frame_gather(Page *c)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    if (doc == NULL)
+        return;
+    uint64_t version = os64_html_version(doc);
+    if (c->load != NULL && c->load->parser != NULL) {
+        if (version == c->frame_sheets_at)
+            return;
+        c->frame_sheets_at = version;
+        preloads_start(c);
+        (void)os64_page_sheets_in(doc, frame_base(c), frame_sheet_add, c);
+        return;
+    }
+    if (version == c->frame_gathered_at)
+        return;
+    if (!frame_model(c)) {
+        if (!c->frame_model_said)
+            yonder_diag_failed(frames_diag(c), "frame", "no memory for its document's model");
+        c->frame_model_said = true;
+        return;
+    }
+    if (c->frame_gathered_at == 0) {
+        preloads_start(c);
+        (void)os64_page_sheets_in(doc, frame_base(c), sheet_add, c);
+        sheets_adopted(c);
+    } else {
+        sheets_restage(c);
+    }
+    c->frame_gathered_at = version;
+    pictures_start(c);
+}
+
+// A sheet or a picture of the frame's own arrived: the frame is marked
+// (`frame_owed`, what it must take in at its next layout), and the frames'
+// step looks at the frames again.
+static void frame_owes(Page *c)
+{
+    c->frame_owed = true;
+    s_frames_moved++;
+}
+
+// THE FRAMES' SUBRESOURCES, a step of the loop's after the frames' turn:
+// one compare while nothing has moved since its last walk; otherwise every
+// frame of every page tree gathers what its document names now
+// (frame_gather), a compare of versions for a frame whose document has not
+// changed.
+static void frames_resources(void)
+{
+    if (s_frames_moved == s_frames_gathered || !s_frames_switch)
+        return;
+    s_frames_gathered = s_frames_moved;
+    s_frames_gather_walks++;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (p->parent != NULL && !p->frame_going)
+            frame_gather(p);
+}
+
+// What `c` gathered of the document it is leaving, let go while that
+// document still is (its sheets and preloads hold nodes of it): what is out
+// is cancelled, the tables freed, and a new serial keeps a finished sheet
+// job of the old table out of the next (sheets_restage's reason). The next
+// document is gathered from nothing.
+static void frame_document_leave(Page *c)
+{
+    sheets_leave(c);
+    pictures_leave(c);
+    preloads_free(c);
+    image_sources_free(c);
+    pictures_free(c);
+    sheets_free(c);
+    c->serial = ++g.pages_made;
+    c->model_version = 0;
+    c->frame_sheets_at = c->frame_gathered_at = 0;
+    c->frame_model_said = c->frame_owed = false;
+    s_frames_moved++;
 }
 
 // A frame's trip the pool finished (reaped): everything it had to say went
@@ -8846,14 +9057,31 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
 
 // Who asks for a page's picture, sheet, script or font, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
-// from the page at `page_url`. This display-resource path uses no-cors;
-// Modern image requests use fetch_job's hop and CORS checks separately.
-static void hooks_ask(way_hooks_t *hooks, const char *page_url, way_dest_t dest)
+// from a document of origin `page` (hooks_ask: from the page at
+// `page_url`). This display-resource path uses no-cors; Modern image
+// requests use fetch_job's hop and CORS checks separately.
+static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_dest_t dest)
 {
     hooks->identity = g.way.identity;
+    way_metadata_request(&hooks->metadata, page, dest, WAY_MODE_NO_CORS);
+}
+static void hooks_ask(way_hooks_t *hooks, const char *page_url, way_dest_t dest)
+{
     way_origin_t page;
     way_origin_of(page_url, 0, &page);
-    way_metadata_request(&hooks->metadata, &page, dest, WAY_MODE_NO_CORS);
+    hooks_ask_from(hooks, &page, dest);
+}
+
+// The origin `p`'s own subresources are asked for from: a frame's
+// document's (an about:blank document's is the one it inherited, which its
+// address does not say), any other page's from its address, `document`
+// naming it when that origin is opaque.
+static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
+{
+    if (p->parent != NULL)
+        *out = p->frame_origin;
+    else
+        way_origin_of(p->way.url, document, out);
 }
 
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
@@ -8915,7 +9143,9 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
-    hooks_ask(&job->hooks, p->way.url, WAY_DEST_IMAGE);
+    way_origin_t from;
+    request_origin(p, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_IMAGE);
     os64_work_t work = {yonder_picture_run, yonder_picture_release, job, PICTURE_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -9614,6 +9844,8 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
         relayout(true);
         lt_why_end(why_was);
+    } else if (p->parent != NULL) {
+        frame_owes(p);
     }
 }
 
@@ -10331,6 +10563,10 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
             picture_resampled(job, product);
         return;
     }
+    // Shown, failed or refused, a frame's picture marks the frame
+    // (frame_owes), never the page on screen.
+    if (p->parent != NULL)
+        frame_owes(p);
     p->waiting--;
     p->in_flight--;
     if (product == NULL || product->status != OS64_IMAGE_OK) {
@@ -18949,8 +19185,11 @@ static int64_t s_lt_task_began;
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
 // and the timeline's. Every task kind begins here and ends at task_said.
+// A task may write into any same-origin frame's document, so the frames
+// may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
 {
+    s_frames_moved++;
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
     s_task_began = cycles();
@@ -29506,6 +29745,7 @@ int main(int argc, char **argv)
         observed = intersections_turn() || observed;
         tr_call(YONDER_TR_IFRAMES);
         frames_turn();
+        frames_resources();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
         glass_paint();
