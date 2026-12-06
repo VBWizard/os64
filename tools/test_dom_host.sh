@@ -25,6 +25,9 @@ fi
 # The [CEReactions] table's parser against a sample of every IDL shape it
 # reads (the table itself is held to the IDL by --check, which needs WPT).
 python3 tools/ce_reactions.py --selftest
+# A case family a filter can run is also in the whole run, or exempt by name
+# with its reason: one reachable only by its filter fails unseen.
+python3 -I tools/test_dom_host_families.py
 make -C userland -j8 js-runtime-test > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
 flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
     -fno-tree-loop-distribute-patterns -fno-stack-protector -DOS64_JS_TARGET

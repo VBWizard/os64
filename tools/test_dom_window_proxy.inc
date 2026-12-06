@@ -97,8 +97,16 @@ static void dom_window_proxy_cases(void)
         check(d_navigation_policy(f.cluster,&navigation,&out)==OS64_JS_OK,"WindowProxy: navigation policy");
         realm_script(ce_realms[0],"Reflect.apply(B.cachedSet,PC,['https://destination.test/window'])",
             "WindowProxy: cross-origin location setter ignores substituted receiver");
-        check(d_navigation_dispatch(c[0],navigation_consume,&nav,&out)&&nav.seen.target==f.bindings[0]&&
-            !d_navigation_dispatch(c[2],navigation_consume,&nav,&out),"WindowProxy: bound Window owns navigation target");
+        /* The root's own script navigating the root asks for itself, so the
+         * request is in the binding's own queue and not at the door
+         * (window.c, asks_for_itself); the substituted receiver's context
+         * has none either way. */
+        os64_dom_navigation_t own;
+        check(os64_dom_take_navigation(f.bindings[0],&own)&&own.kind==OS64_DOM_NAVIGATE_URL&&
+            !strcmp(own.url,"https://destination.test/window")&&
+            !d_navigation_dispatch(c[0],navigation_consume,&nav,&out)&&
+            !d_navigation_dispatch(c[2],navigation_consume,&nav,&out)&&
+            !os64_dom_take_navigation(f.bindings[2],&own),"WindowProxy: bound Window owns navigation target");
         realm_script(ce_realms[0],
             "D.close=17;assert(PD.close===17);D.close=18;assert(PD.close===17);"
             "E.close=()=>{throw Error('author replacement')};PE.close();",
