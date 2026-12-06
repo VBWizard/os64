@@ -308,13 +308,32 @@ typedef struct {
     // not: never freed by their own frees nor yonder_scripts_document_free.
     bool consumed;
 } yonder_frame_admission_t;
-// Admits `doc` and `state` (an about:blank document and its state, with
-// whatever borrows them) as the frame of `element`, in the document of `holder`'s
-// binding (NULL: the root's own), with the root's origin. Made from the
-// host's hook (yonder_scripts_options_t.frame_wanted), with script on the
-// stack, as libdom allows a child to be.
+// Admits `doc` and `state` (the frame's document, at `url`, and its state,
+// with whatever borrows them; a document still being parsed may be one) as
+// the frame of `element`, in the document of `holder`'s binding (NULL: the
+// root's own). Its origin is `origin`, a new opaque one of the cluster's
+// for an opaque `origin`, and with NULL its holder's (an about:blank
+// document's). Made from the host's hook
+// (yonder_scripts_options_t.frame_wanted), with script on the stack, as
+// libdom allows a child to be.
 yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame_t *holder, os64_html_document_t *doc,
-                                            os64_page_state_t *state, const os64_html_node_t *element);
+                                            os64_page_state_t *state, const os64_html_node_t *element,
+                                            const char *url, const way_origin_t *origin);
+// The admitted frame navigates: `doc` and `state` (as admit's, `url` and
+// `origin` too) become its document, through a binding made for them that
+// replaces the frame's in its context (frames.h, os64_dom_context_replace),
+// the window object the same, the old binding finished. `frame` is the
+// frame itself when that worked. Refused by the cluster (its windows
+// spent, no memory, the runtime), the candidate binding, if one was made,
+// is departed and the frame's context discarded and its binding finished as far as the
+// runtime allows; refused before anything is made (a dead root, or the
+// frame or its holder no longer LIVE), nothing is touched. Either way the
+// caller's yonder_frame_depart does what is left and says whether the
+// host may be freed, and `consumed` says whether the document and state
+// are the cluster's even so. Called with the engine idle, never with
+// script on the stack.
+yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
+                                               os64_page_state_t *state, const char *url, const way_origin_t *origin);
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);

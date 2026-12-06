@@ -190,6 +190,14 @@ static yonder_cookies_mode_t s_cookies_asked;
 // the as-built section records what one costs in the guest.
 #define STREAM_SLICE_BYTES (64u * 1024u)
 
+// A FRAME'S LOAD (§ A frame's load, frames_load_turn): how many frames'
+// loads hold a trip and a parser at once (each trip holds a worker for its
+// body, and the pool admits in the order it is given work), and how much
+// of one frame's body is parsed in a pass, one frame a pass. The rest wait
+// their turn, in the order the frames were born (frames_admit).
+#define FRAMES_AT_ONCE 4
+#define FRAME_SLICE YONDER_STREAM_CHUNK
+
 // What a page's pictures may cost to keep — a still one's pixels, a moving
 // one's whole sequence, or an SVG's document/styles; past it a picture draws as its frame.
 // Display rasters can be reduced; immutable encoded reconstruction and
@@ -232,6 +240,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
 #define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
 #define BELL_AUDIO_DECODE (1u << 10)
+#define BELL_FRAMES (1u << 11)    // a frame's load has mail, or more to parse than one slice: frames_load_turn
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 
@@ -628,8 +637,9 @@ static os64_html_options_t page_html_options(void)
 // detector's answer, not a rule the standard makes. It is handed to
 // libhtml as the transport's label, which outranks the page: when it fires,
 // the page's <meta> is not read at all. A page that declares
-// windows-1252 and is UTF-8 is the case it exists for.
-static os64_html_document_t *parse_file(const uint8_t *bytes, size_t len, bool scripting)
+// windows-1252 and is UTF-8 is the case it exists for. A frame's file is
+// read by the same rule (frame_load_start).
+static bool file_is_utf8(const uint8_t *bytes, size_t len)
 {
     bool wide = false, valid = true;
     for (size_t i = 0; i < len && valid;) {
@@ -639,8 +649,13 @@ static os64_html_document_t *parse_file(const uint8_t *bytes, size_t len, bool s
         wide |= took > 1;
         i += took;
     }
+    return wide && valid;
+}
+
+static os64_html_document_t *parse_file(const uint8_t *bytes, size_t len, bool scripting)
+{
     os64_html_options_t opt = page_html_options();
-    opt.charset = wide && valid ? "utf-8" : NULL;
+    opt.charset = file_is_utf8(bytes, len) ? "utf-8" : NULL;
     opt.scripting = scripting;
     os64_html_parser_t *p = os64_html_parser_new(&opt);
     if (p == NULL)
@@ -939,10 +954,28 @@ typedef struct Page {
     yonder_frame_t *frame_host;
     bool frame_refused, frame_doc_cluster, frame_going, frame_seen;
     // frames_turn's: this Page's document's placement stamp when its frames
-    // were last matched to it, and at a root its cluster's removal count.
-    // At a root, `turn_last` is the realm that ran the last task of its
-    // rotation (realms_task): a frame's Page `identity`, 0 for the root.
-    uint64_t frames_placed, frames_removed, turn_last;
+    // were last matched to it, its src stamp when its frames' marks were
+    // last looked at (frames_follow), and at a root its cluster's removal
+    // count. At a root, `turn_last` is the realm that ran the last task of
+    // its rotation (realms_task): a frame's Page `identity`, 0 for the root.
+    uint64_t frames_placed, frames_src, frames_removed, turn_last;
+    // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
+    // for none (FrameLoad); the origin of the document it shows, its
+    // parent's when `frame_inherits` (an about:blank document, and the
+    // empty one of a frame past the bounds, whose relative references
+    // resolve against the parent's base: page_base_address), its final address's for a
+    // load, opaque for the empty document of a refused or failed one;
+    // whether it has ever navigated (an about:blank `src` at birth asks
+    // nothing of a frame that never has); and `frame_windowless`: a
+    // commit's window was refused it, so the hook refuses it at once. At a
+    // root, `frames_count` is the frame Pages in its tree (page_child_new,
+    // page_child_free), which way_frame_bounds is given, and
+    // `frames_departed` says its page has departed (page_departs): its
+    // frames' loads ended then, and none of them navigates again.
+    struct FrameLoad *load;
+    way_origin_t frame_origin;
+    bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
+    int32_t frames_count;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -3559,12 +3592,14 @@ static Page *page_of_identity(uint64_t identity)
     return NULL;
 }
 
-// `to` takes `from`'s frames, which name it as their parent from now on;
-// `from` holds none.
+// `to` takes `from`'s frames, which name it as their parent from now on,
+// and their count; `from` holds none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
+    to->frames_count = from->frames_count;
     from->first_child = NULL;
+    from->frames_count = 0;
     for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
         c->parent = to;
 }
@@ -3576,6 +3611,14 @@ static void page_move(Page *to, Page *from)
     *to = *from;
     page_children_move(to, from);
     os64_memset(from, 0, sizeof(*from));
+}
+
+// The root of the tree `p` is in.
+static Page *page_root(Page *p)
+{
+    while (p->parent != NULL)
+        p = p->parent;
+    return p;
 }
 
 // A new frame of `parent`'s, last among its frames, filling `frame`, a
@@ -3597,11 +3640,13 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
     while (*last != NULL)
         last = &(*last)->next_sibling;
     *last = child;
+    page_root(parent)->frames_count++;
     return child;
 }
 
 static void sheets_leave(Page *p);
 static void pictures_leave(Page *p);
+static void frame_load_end(Page *c, bool keep);
 
 // Pages marked going and not yet freed (frames_going, page_child_free):
 // frames_settle runs while any is.
@@ -3624,13 +3669,16 @@ static const Page *frames_next_in(const Page *root, const Page *p)
 }
 
 // A frame taken out of its parent's list and freed, its own frames first
-// (page_clear's): what it has out is cancelled, its host freed (its
-// departure has answered true: frames_depart, or its root's retire), its
-// hold on its element released, and its document freed unless it is the
-// cluster's, which frees it with the page. A going frame leaves the going
-// count here, whichever path frees it.
+// (they hold nodes of its document), then its load ended, which takes a
+// document still being parsed with it (frame_load_end): what it has out is
+// cancelled, its host freed (its departure has answered true:
+// frames_depart, or its root's retire), its hold on its element released,
+// and its document freed unless it is the cluster's, which frees it with
+// the page. A going frame leaves the going count here, whichever path
+// frees it.
 static void page_child_free(Page *child)
 {
+    page_root(child)->frames_count--;
     Page **at = &child->parent->first_child;
     while (*at != child)
         at = &(*at)->next_sibling;
@@ -3638,6 +3686,8 @@ static void page_child_free(Page *child)
     if (child->frame_going)
         s_frames_going--;
     s_frames_freed++;
+    page_children_free(child);
+    frame_load_end(child, false);
     sheets_leave(child);
     pictures_leave(child);
     yonder_frame_free(child->frame_host);
@@ -3663,7 +3713,8 @@ static void page_children_free(Page *p)
 // With `frames` on, every connected iframe of a Page's document has a child
 // Page by the end of the pass that connected it, whether or not anything is
 // laid out (all but a sandboxed or srcdoc one: frames_iframe): born (P)
-// with an about:blank document and state and no host.
+// with an about:blank document and state and no host, and navigating at
+// once to its `src` (§ A frame's load, below).
 // frames_turn, once a pass after the last step that can run script,
 // compares each Page's document's placement stamp (os64_html_iframe_placed)
 // with the one its frames were last matched at, and only when it moved
@@ -3732,8 +3783,14 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
     return NULL;
 }
 
-// A P frame of `p`'s for `element`, a node of `doc`. NULL with no memory:
-// the next walk, or the next touch, tries again.
+static void frame_navigate(Page *c);
+static void page_origin(Page *p, way_origin_t *out);
+
+// A P frame of `p`'s for `element`, a node of `doc`, its about:blank
+// document of `p`'s origin, which then navigates to the element's `src` as
+// it reads now (frame_navigate): the birth is what reads it, so the
+// element's src mark is cleared. NULL with no memory: the next walk, or the
+// next touch, tries again.
 static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
 {
     os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
@@ -3750,6 +3807,10 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     child->modern = p->modern;
     os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
     child->frame_seen = true;
+    page_origin(p, &child->frame_origin);
+    child->frame_inherits = true;
+    os64_html_iframe_src_clear(element);
+    frame_navigate(child);
     return child;
 }
 
@@ -3793,7 +3854,10 @@ static void frames_mark_removed(Page *p)
     }
 }
 
-// Each Page's frames matched to its document when its stamp moved.
+// Each Page's frames matched to its document when its placement stamp
+// moved; then, when its src stamp moved, each frame whose element is
+// marked navigates (a `src` set, to any value, or removed), its mark
+// cleared.
 static void frames_follow(Page *p)
 {
     os64_html_document_t *doc = p->frame_going ? NULL : frames_doc(p);
@@ -3802,6 +3866,15 @@ static void frames_follow(Page *p)
         if (placed != p->frames_placed) {
             p->frames_placed = placed;
             frames_match(p, doc);
+        }
+        uint64_t src = os64_html_iframe_src_stamp(doc);
+        if (src != p->frames_src) {
+            p->frames_src = src;
+            for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+                if (!c->frame_going && os64_html_iframe_src_marked(c->frame)) {
+                    os64_html_iframe_src_clear(c->frame);
+                    frame_navigate(c);
+                }
         }
     }
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
@@ -3872,6 +3945,17 @@ static void frames_turn(void)
     }
 }
 
+// Why a frame of `parent`'s was refused a window, on the root's record.
+static void frame_refusal_said(Page *parent, yonder_frame_why_t why)
+{
+    const char *said = why == YONDER_FRAME_LIMIT
+        ? "not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)"
+        : why == YONDER_FRAME_MEMORY
+        ? "not admitted: the page's script memory has no room for another window (yonder.conf's script_memory_mb)"
+        : "not admitted: its window could not be made";
+    yonder_diag_failed(frames_diag(parent), "frame", said);
+}
+
 // THE HOST'S HOOK (frames.h, os64_dom_frames_wanted): script read a frame
 // no context holds. `opaque` is the root's document (scripts_host's
 // options). The frame's Page is found, or born now, under the Page whose
@@ -3899,8 +3983,11 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
     // a host, or with a document an earlier admission spent, belongs to the
     // frame the element was before it was taken out and put back in this
     // task (its context reads removed): that one goes at the end of the
-    // pass, and the element is a new frame now.
+    // pass, and the element is a new frame now. One whose commit was
+    // refused a window is refused at once.
     Page *c = frames_child_of(parent, element);
+    if (c != NULL && c->frame_windowless)
+        return;
     if (c != NULL && (c->frame_host != NULL || c->frame_doc_cluster)) {
         frames_going(c);
         c = NULL;
@@ -3909,18 +3996,710 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
         c = frames_birth(parent, frames_doc(parent), element);
     if (c == NULL)
         return;
-    yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element);
+    // The document the frame shows now, of its own origin: the one being
+    // parsed joins mid-parse, and one still fetching is the document it had.
+    yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
+                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin);
     c->frame_doc_cluster = a.consumed;
     c->frame_host = a.frame;
     c->frame_refused = a.frame == NULL;
-    if (a.frame != NULL)
+    if (a.frame == NULL)
+        frame_refusal_said(parent, a.why);
+}
+
+// ── A frame's load (IFRAME.md § The Page tree; F.7 PR C) ────────────────
+//
+// A FRAME NAVIGATES when it is born and whenever its `src` is set or
+// removed (frames_follow's marks), judged before anything is fetched: the
+// bounds (way_frame_bounds, against the frames its tree holds), then its
+// address against the documents it sits in, each by the final address of
+// its own load (way_frame_address: about:blank, javascript:, recursion,
+// the schemes, a file under a web page). An address that asks for nothing
+// commits now: about:blank of its parent's origin for one that has ever
+// navigated, nothing for javascript:, and for a refusal an empty document
+// of an opaque origin (of the parent's for the bounds, which loaded
+// nothing) and a FAILED line on the root's record. One that asks for a
+// fetch, or a local file under a local page, is a FrameLoad, QUEUED; the
+// QUEUED start in the order the frames were born (frames_admit).
+// FRAMES_AT_ONCE of them run: a trip each (a worker and a mailbox, rung on
+// BELL_FRAMES), whose libway judges every hop and the final head on the
+// worker, so a refused frame reads no byte of its body, and asks nobody
+// anything. At the head the frame COMMITS (frame_commit): a new parser's
+// document is the frame's from then on, of the final address's origin, a
+// frame with a window keeping its window object (yonder_frame_navigate).
+// The body is parsed a slice at a time, one frame's slice a pass
+// (frames_load_turn); at its end the load is done and its slot goes to the
+// next QUEUED. No script runs in a frame's document, and no `load` fires.
+//
+// A load ends at every state (frame_load_end): superseded by a new
+// navigation, or its page departing (page_departs) — its job cancelled,
+// its mail dropped, its parse finished on what came, so the frame keeps
+// that document until the next commit — or with its Page (page_child_free:
+// its parse destroyed, or abandoned when its document joined the cluster,
+// which frees it). A frame of a departed page starts no navigation.
+
+typedef enum { FRAME_LOAD_QUEUED, FRAME_LOAD_FETCHING, FRAME_LOAD_PARSING } FrameLoadState;
+
+// A frame's navigation in hand, its Page's (Page.load): made when it
+// starts, freed when it ends, so one allocation a navigation.
+typedef struct FrameLoad {
+    FrameLoadState state;
+    bool local;                         // a file read here (way_frame_address's LOCAL), no trip
+    int32_t slot;                       // its place in s_frame_running from FETCHING on
+    char url[OS64_FETCH_URL_MAX];       // asked
+    yonder_mail_t *mail;                // the window's reference; NULL for a local file
+    os64_work_id_t job;                 // 0 once reaped
+    os64_html_parser_t *parser;         // from the commit to the parse's end
+    uint8_t *bytes;                     // a local file's, with how far it has been parsed
+    size_t bytes_len, bytes_at;
+    way_head_t head;
+    bool has_head, has_verdict, text_utf8;
+    uint8_t sniff[3];                   // a text body's first bytes, when they decide its encoding
+    size_t sniff_len;
+    yonder_verdict_t verdict;
+} FrameLoad;
+
+// The Pages with a load, those of them QUEUED, and the running ones by
+// slot, with the slot whose turn is next (frames_load_turn). `owed`: a
+// QUEUED load could start and the loads' turn has not seen it (it became
+// QUEUED, or a slot freed, after that turn ran this pass), so the pass's
+// close rings BELL_FRAMES (frames_load_bell).
+static int32_t s_frame_loads, s_frame_queued, s_frame_running_n, s_frame_turn;
+static Page *s_frame_running[FRAMES_AT_ONCE];
+static bool s_frame_loads_owed;
+
+static const char *trim(const char *s);
+static size_t before_fragment(const char *url);
+static const char *file_path(const char *after);
+static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                       bool *text_utf8);
+
+// Where a page keeps its address: the head's while it streams, which
+// stream_page and the page's arrival read it from; the page's own after,
+// which is the final address of its load (a frame's "about:blank" while it
+// shows an about:blank or empty document).
+static char *page_address(Page *p, size_t *cap)
+{
+    if (p == &g.stream.page) {
+        *cap = sizeof(g.stream.head.url);
+        return g.stream.head.url;
+    }
+    *cap = sizeof(p->way.url);
+    return p->way.url;
+}
+
+// WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
+// document's own `<base href>` (os64_page_resolve_in applies that): HTML's
+// fallback base URL, in `out`. A Page's own address, except a frame
+// showing an about:blank document of its parent's origin
+// (`frame_inherits`), whose fallback is its creator's document base URL:
+// the parent document's base (moved by a `<base href>` there, or itself
+// inherited when the parent shows such a document too), taken as the
+// parent's document stands now rather than when this one was made. An
+// empty document of an opaque origin (a refused or failed frame's)
+// inherits nothing: its "about:blank" resolves no relative reference. This
+// is a base and not the document's address: a frame's chain, its location
+// and the record name page_address's. False when the answer does not fit
+// `cap`, or there was no memory to read a base.
+static bool page_base_address(Page *p, char *out, size_t cap)
+{
+    // The inheriting levels above `p`, then down from the nearest Page
+    // that does not inherit, each level's base read in its parent's
+    // document against the fallback the level above left.
+    size_t up = 0, have;
+    Page *top = p;
+    for (; top->parent != NULL && top->frame_inherits; top = top->parent)
+        up++;
+    if (os64_strcopy(out, cap, page_address(top, &have)) >= cap)
+        return false;
+    char fallback[OS64_FETCH_URL_MAX];
+    for (; up > 0; up--) {
+        Page *level = p;
+        for (size_t k = 1; k < up; k++)
+            level = level->parent;
+        os64_html_document_t *doc = frames_doc(level->parent);
+        if (doc == NULL)
+            continue;
+        if (os64_strcopy(fallback, sizeof(fallback), out) >= sizeof(fallback) ||
+            !os64_page_base_in(doc, fallback, out, cap))
+            return false;
+    }
+    return true;
+}
+
+// The origin of `p`'s document: a root's from its address, a frame's as
+// its commit left it (Page.frame_origin).
+static void page_origin(Page *p, way_origin_t *out)
+{
+    size_t cap;
+    if (p->parent != NULL)
+        *out = p->frame_origin;
+    else
+        way_origin_of(page_address(p, &cap), 0, out);
+}
+
+// The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
+// of them in `urls` and `origins`; the answer is how many there are.
+static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
+                          way_origin_t origins[WAY_FRAME_DEPTH_MAX])
+{
+    size_t n = 0, cap;
+    for (Page *p = c->parent; p != NULL; p = p->parent, n++)
+        if (n < WAY_FRAME_DEPTH_MAX) {
+            urls[n] = page_address(p, &cap);
+            page_origin(p, &origins[n]);
+        }
+    return n;
+}
+
+// `c`'s frames go with the document they are in: each departed and freed
+// now. False, each kept and marked going, while a host cannot depart yet
+// (a runtime that failed: its root retires first, frames_turn).
+static bool frames_drop(Page *c)
+{
+    bool done = true;
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling) {
+        frames_going(k);
+        done = frames_depart(k) && done;
+    }
+    if (done)
+        page_children_free(c);
+    return done;
+}
+
+// `c` shows `doc` and `state` from now on (a parse's document, which may
+// still be growing, or an empty one), the document of `url`, of `origin`
+// (NULL: its parent's, an about:blank document's). The old document's
+// frames go first, then the old document, unless it is the cluster's. A
+// frame with a window gets the new document through yonder_frame_navigate,
+// the same window object; one refused that window goes on without one
+// (frame_windowless). False, nothing changed, while its frames cannot go.
+static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
+                         const way_origin_t *origin)
+{
+    if (!frames_drop(c))
+        return false;
+    os64_page_free(c->way.model);
+    c->way.model = NULL;
+    if (!c->frame_doc_cluster)
+        yonder_scripts_document_free(c->way.doc, c->state);
+    c->way.doc = doc;
+    c->state = state;
+    c->frame_doc_cluster = false;
+    os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    c->frame_inherits = origin == NULL;
+    if (origin != NULL)
+        c->frame_origin = *origin;
+    else
+        page_origin(c->parent, &c->frame_origin);
+    c->frame_navigated = true;
+    c->frames_placed = c->frames_src = 0;
+    if (yonder_frame_binding(c->frame_host) != NULL) {
+        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin);
+        c->frame_doc_cluster = a.consumed;
+        if (a.frame == NULL) {
+            if (yonder_frame_depart(c->frame_host)) {
+                yonder_frame_free(c->frame_host);
+                c->frame_host = NULL;
+            }
+            c->frame_refused = c->frame_windowless = true;
+            frame_refusal_said(c->parent, a.why);
+        }
+    }
+    return true;
+}
+
+// An empty document committed (frame_commit) at about:blank, of `origin`
+// (NULL: the parent's); with no memory, or while its frames cannot go, the
+// frame keeps the one it has.
+static void frame_blank(Page *c, const way_origin_t *origin)
+{
+    os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
+    os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin)) {
+        os64_page_state_free(state);
+        os64_html_document_free(doc);
+    }
+}
+
+// A navigation of `c`'s that ends with no document of its own: `why` as a
+// FAILED line on the root's record, and an empty document, of an opaque
+// origin as an error page's, or of the parent's (`inherit`: the bounds,
+// which loaded nothing). When the empty document cannot be committed
+// either (no memory, or the frame's own frames cannot leave), the frame
+// goes on showing the document it had.
+static void frame_fails(Page *c, const char *why, bool inherit)
+{
+    static const way_origin_t opaque = {.opaque = true};
+    yonder_diag_failed(frames_diag(c), "frame", why);
+    frame_blank(c, inherit ? NULL : &opaque);
+}
+
+// The load in hand ends, at whatever state it is in: its job cancelled,
+// its mail dropped, its parse finished on what came (`keep`: the frame
+// keeps that document until its next commit) or, the Page going, destroyed
+// with its document, or abandoned to the cluster when that document joined
+// it. Its slot, or its place in the queue, is given up, and a slot freed
+// while a load waits owes the loads' turn a pass (s_frame_loads_owed).
+static void frame_load_end(Page *c, bool keep)
+{
+    FrameLoad *l = c->load;
+    if (l == NULL)
         return;
-    const char *why = a.why == YONDER_FRAME_LIMIT
-        ? "not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)"
-        : a.why == YONDER_FRAME_MEMORY
-        ? "not admitted: the page's script memory has no room for another window (yonder.conf's script_memory_mb)"
-        : "not admitted: its window could not be made";
-    yonder_diag_failed(frames_diag(parent), "frame", why);
+    if (l->job != 0 && g.pool != NULL)
+        os64_work_cancel(g.pool, l->job);
+    yonder_mail_drop(l->mail);
+    os64_free(l->bytes);
+    if (l->parser != NULL && keep) {
+        c->way.doc = os64_html_parser_finish(l->parser);
+    } else if (l->parser != NULL && c->frame_doc_cluster) {
+        (void)os64_html_parser_abandon(l->parser);
+        c->way.doc = NULL;
+        c->state = NULL;
+    } else if (l->parser != NULL) {
+        os64_page_free(c->way.model);
+        c->way.model = NULL;
+        os64_page_state_free(c->state);
+        c->state = NULL;
+        os64_html_parser_destroy(l->parser);
+        c->way.doc = NULL;
+    }
+    if (l->state == FRAME_LOAD_QUEUED) {
+        s_frame_queued--;
+    } else {
+        s_frame_running[l->slot] = NULL;
+        s_frame_running_n--;
+        s_frame_loads_owed |= s_frame_queued > 0;
+    }
+    s_frame_loads--;
+    os64_free(l);
+    c->load = NULL;
+}
+
+// Every load in `p`'s tree ends, keeping what came (frame_load_end).
+static void frames_loads_end(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        frame_load_end(c, true);
+        frames_loads_end(c);
+    }
+}
+
+// `c` NAVIGATES to its element's `src`, resolved in its parent's document
+// as it stands (that document's `<base href>`, else its fallback base,
+// page_base_address), the load in hand ending first (frame_load_end):
+// judged, then committed now or QUEUED (this section's head). Under a
+// page that has departed (page_departs) it does nothing more: its scripts
+// are retired, so no `src` changes, but the pass's frames' turn can still
+// birth a frame of it before it goes, and that birth asks for nothing.
+static void frame_navigate(Page *c)
+{
+    frame_load_end(c, true);
+    if (page_root(c)->frames_departed)
+        return;
+    const os64_html_attr_t *src = os64_html_attr(c->frame, "src");
+    char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
+    bool resolved = src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
+                    os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    way_origin_t origins[WAY_FRAME_DEPTH_MAX];
+    size_t depth = frame_chain(c, urls, origins);
+    way_frame_verdict_t verdict = way_frame_bounds(depth, (size_t)(page_root(c)->frames_count - 1));
+    if (verdict == WAY_FRAME_ALLOWED)
+        verdict = way_frame_address(resolved ? url : NULL, urls, origins, depth);
+    const char *asked = resolved ? url : src != NULL ? src->value : "about:blank";
+    char line[64 + OS64_FETCH_URL_MAX];
+    switch (verdict) {
+    case WAY_FRAME_BLANK:
+        if (c->frame_navigated)
+            frame_blank(c, NULL);
+        return;
+    case WAY_FRAME_JAVASCRIPT:
+        return;
+    case WAY_FRAME_ALLOWED:
+    case WAY_FRAME_LOCAL:
+        break;
+    default:
+        os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(verdict), asked);
+        frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY);
+        return;
+    }
+    FrameLoad *l = os64_calloc(1, sizeof(*l));
+    if (l == NULL) {
+        os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
+        frame_fails(c, line, false);
+        return;
+    }
+    l->state = FRAME_LOAD_QUEUED;
+    l->local = verdict == WAY_FRAME_LOCAL;
+    l->slot = -1;
+    os64_strcopy(l->url, sizeof(l->url), url);
+    c->load = l;
+    s_frame_loads++;
+    s_frame_queued++;
+    s_frame_loads_owed |= s_frame_running_n < FRAMES_AT_ONCE;
+}
+
+// The load in hand failed with `why`, an address after it: it ends, and
+// the frame fails (frame_fails).
+static void frame_load_fails(Page *c, const char *why)
+{
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->url);
+    frame_load_end(c, true);
+    frame_fails(c, line, false);
+}
+
+// The load in hand stops part way with `why`: once its document is the
+// frame's, what was read stays shown and the record says why the rest is
+// not; before, the frame fails (frame_load_fails).
+static void frame_load_stops(Page *c, const char *why)
+{
+    if (c->load->parser == NULL) {
+        frame_load_fails(c, why);
+        return;
+    }
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->head.url);
+    yonder_diag_failed(frames_diag(c), "frame", line);
+    frame_load_end(c, true);
+}
+
+// A QUEUED load takes a free slot and starts: a local file is read now,
+// whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
+// of them in a pass); any other address is a trip for the pool,
+// with the documents the frame sits in for libway to judge it against, the
+// parent as its initiator and its referrer (a parent showing about:blank
+// gives none, where other browsers give its creator's address: DEBTS).
+static void frame_load_start(Page *c)
+{
+    FrameLoad *l = c->load;
+    int32_t slot = 0;
+    while (s_frame_running[slot] != NULL)
+        slot++;
+    s_frame_running[slot] = c;
+    s_frame_running_n++;
+    s_frame_queued--;
+    l->slot = slot;
+    l->state = FRAME_LOAD_FETCHING;
+    if (l->local) {
+        char path[OS64_FETCH_URL_MAX];
+        os64_strcopy(path, sizeof(path), file_path(l->url + 7));
+        path[before_fragment(path)] = '\0';
+        os64_slurp_status_t read = os64_slurp(path, YONDER_FILE_MAX, &l->bytes, &l->bytes_len);
+        if (read != OS64_SLURP_OK) {
+            frame_load_fails(c, read == OS64_SLURP_NO_FILE ? "no such file" : read == OS64_SLURP_TOO_BIG
+                                ? "too big to open" : "the file could not be read");
+            return;
+        }
+        l->head.body = WAY_BODY_HTML;
+        if (file_is_utf8(l->bytes, l->bytes_len))
+            os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
+        os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s", path);
+        l->verdict.page = true;
+        l->verdict.fetch = OS64_FETCH_OK;
+        l->has_verdict = true;
+        return;
+    }
+    if (g.pool == NULL) {
+        frame_load_fails(c, "the background workers stopped");
+        return;
+    }
+    yonder_mail_t *mail = yonder_mail_new(0);
+    yonder_trip_t *trip = mail != NULL ? os64_calloc(1, sizeof(*trip)) : NULL;
+    way_frame_load_t *frame = trip != NULL ? os64_calloc(1, sizeof(*frame)) : NULL;
+    if (frame == NULL) {
+        os64_free(trip);
+        yonder_mail_drop(mail);
+        frame_load_fails(c, "no memory to load it");
+        return;
+    }
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    size_t depth = frame_chain(c, urls, frame->chain);
+    frame->n = depth < WAY_FRAME_DEPTH_MAX ? depth : WAY_FRAME_DEPTH_MAX;
+    way_origin_t initiator;
+    page_origin(c->parent, &initiator);
+    yonder_mail_hold(mail);                 // the job's reference
+    trip->kind = YONDER_JOB_FRAME;
+    trip->mail = mail;
+    trip->session = &g.way;
+    trip->agent = g.way.agent;
+    trip->identity = g.way.identity;
+    way_metadata_frame(&trip->metadata, &initiator);
+    // A sound in a frame is a sound whatever the settings (a MISSING line:
+    // not shown in a frame), never a body that is no page. The list decides
+    // only what kind of body a head names, not what the request asks for.
+    trip->sounds = true;
+    trip->window = g.win;
+    trip->mail_bell = BELL_FRAMES;
+    os64_strcopy(trip->url, sizeof(trip->url), l->url);
+    size_t cap;
+    os64_strcopy(trip->referrer, sizeof(trip->referrer), page_address(c->parent, &cap));
+    trip->frame = frame;
+    os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
+    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    if (id == 0) {
+        yonder_trip_release(trip, NULL);    // the job's reference, and its chain
+        yonder_mail_drop(mail);
+        frame_load_fails(c, "the background workers refused it");
+        return;
+    }
+    l->mail = mail;
+    l->job = id;
+}
+
+// While a slot is free and a load waits, the first QUEUED in the walk's
+// order starts: the page on screen's tree before a page arriving, each
+// Page's frames in the order they were born (document order for those its
+// parser made, as other browsers start a frame's navigation when it is
+// inserted), a frame's own frames after it. The walk runs only then.
+static void frames_admit(void)
+{
+    while (s_frame_queued > 0 && s_frame_running_n < FRAMES_AT_ONCE) {
+        Page *next = NULL;
+        PageWalk w;
+        for (Page *p = page_walk_first(&w); p != NULL && next == NULL; p = page_walk_next(&w))
+            if (p->load != NULL && p->load->state == FRAME_LOAD_QUEUED && !p->frame_going)
+                next = p;
+        if (next == NULL)
+            return;
+        frame_load_start(next);
+    }
+}
+
+// A parser call's answer: a stop at a script is resumed at once, since no
+// script runs in a frame's document. False when the parser refused.
+static bool frame_parsed(os64_html_parser_t *parser, int64_t r)
+{
+    while (r == OS64_HTML_SCRIPT)
+        r = os64_html_parser_resume(parser);
+    return r == OS64_HTML_OK;
+}
+
+// The frame's head is in: a parser for its body (body_parser, the page's
+// own rules; `first` the sniffed bytes of a text body, which it is then
+// fed), whose document the frame commits, of the final address's origin.
+// NULL when it did; otherwise nothing is committed and the answer says
+// why, for the record: no memory, or the frame's own frames cannot leave
+// (frames_drop: a runtime that failed).
+static const char *frame_open(Page *c, const void *first, size_t n)
+{
+    FrameLoad *l = c->load;
+    os64_html_parser_t *parser = body_parser(&l->head, c->scripting, first, n, &l->text_utf8);
+    os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
+    os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+    way_origin_t origin;
+    way_origin_of(l->head.url, 0, &origin);
+    const char *why = state == NULL ? "no memory to read it"
+                    : !frame_commit(c, doc, state, l->head.url, &origin) ? "the frames in its document could not leave"
+                    : NULL;
+    if (why != NULL) {
+        os64_page_state_free(state);
+        if (parser != NULL)
+            os64_html_parser_destroy(parser);
+        return why;
+    }
+    l->parser = parser;
+    // Three bytes after <plaintext> cannot stop at a script or refuse.
+    if (n != 0)
+        (void)frame_parsed(parser, os64_html_parser_feed(parser, first, n));
+    return NULL;
+}
+
+// The next bytes of the frame's body: a chunk of its mail, or of its file.
+static size_t frame_take(FrameLoad *l, uint8_t *chunk, size_t cap)
+{
+    if (l->mail != NULL)
+        return yonder_mail_take(l->mail, chunk, cap);
+    size_t n = l->bytes_len - l->bytes_at;
+    if (n > cap)
+        n = cap;
+    if (n != 0)
+        os64_memcpy(chunk, l->bytes + l->bytes_at, n);
+    l->bytes_at += n;
+    return n;
+}
+
+// Whether the frame's load has anything left to take: its mail's head, a
+// chunk or its verdict; a file's bytes.
+static bool frame_left(const FrameLoad *l)
+{
+    return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
+}
+
+// The body has been parsed to its end, or there was none: the frame's
+// record says what went wrong, if anything did, and the load ends, its
+// parse finished.
+static void frame_load_done(Page *c)
+{
+    FrameLoad *l = c->load;
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    if (!l->has_head) {
+        // No page: refused on the worker (the rule, and the address that
+        // drew it), or libway's sentence for what came instead.
+        if (l->verdict.frame != WAY_FRAME_ALLOWED) {
+            os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(l->verdict.frame), l->verdict.frame_at);
+            frame_load_end(c, true);
+            frame_fails(c, line, false);
+        } else {
+            frame_load_fails(c, trim(l->verdict.reason));
+        }
+        return;
+    }
+    // A text body too short to have filled the sniff is judged on what
+    // there is.
+    const char *why = l->parser == NULL ? frame_open(c, l->sniff, l->sniff_len) : NULL;
+    if (why != NULL) {
+        frame_load_fails(c, why);
+        return;
+    }
+    (void)frame_parsed(l->parser, os64_html_parser_end(l->parser));
+    if (l->verdict.fetch != OS64_FETCH_OK) {
+        os64_snprintf(line, sizeof(line), "failed (%s): %s", trim(l->verdict.reason), l->head.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    } else if (l->head.status >= 400) {
+        os64_snprintf(line, sizeof(line), "HTTP %d %s: %s", (int)l->head.status, l->head.reason, l->head.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    }
+    frame_load_end(c, true);
+}
+
+// ONE STEP OF A RUNNING FRAME'S LOAD: its head, when it is in, commits the
+// frame (a picture's or a sound's body is not shown in a frame: an empty
+// document of the final address's origin, and a MISSING line); then at
+// most FRAME_SLICE bytes of its body are parsed; and when the verdict is
+// in and nothing is left to take, the load is done.
+static void frame_load_step(Page *c)
+{
+    FrameLoad *l = c->load;
+    if (!l->has_head && (l->mail == NULL || yonder_mail_take_head(l->mail, &l->head))) {
+        l->has_head = true;
+        l->state = FRAME_LOAD_PARSING;
+        if (l->head.body == WAY_BODY_IMAGE || l->head.body == WAY_BODY_MEDIA) {
+            char line[16 + OS64_FETCH_URL_MAX];
+            os64_snprintf(line, sizeof(line), "%s: %s", l->head.body == WAY_BODY_IMAGE ? "image" : "media", l->head.url);
+            yonder_diag_missing(frames_diag(c), "frame", line, 1);
+            way_origin_t origin;
+            way_origin_of(l->head.url, 0, &origin);
+            frame_load_end(c, true);
+            frame_blank(c, &origin);
+            return;
+        }
+        const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
+        if (why != NULL) {
+            frame_load_fails(c, why);
+            return;
+        }
+    }
+    if (!l->has_verdict && l->mail != NULL && yonder_mail_take_verdict(l->mail, &l->verdict))
+        l->has_verdict = true;
+    uint8_t chunk[YONDER_STREAM_CHUNK];
+    size_t fed = 0;
+    while (l->has_head && fed < FRAME_SLICE) {
+        size_t n = frame_take(l, chunk, sizeof(chunk));
+        if (n == 0)
+            break;
+        fed += n;
+        size_t at = 0;
+        if (l->parser == NULL) {
+            // A text body's encoding is read off its first three bytes when
+            // the head left it to them, gathered whole however the wire cut
+            // them (the stream's rule, stream_turn).
+            if (way_text_sniffs(&l->head)) {
+                while (l->sniff_len < sizeof(l->sniff) && at < n)
+                    l->sniff[l->sniff_len++] = chunk[at++];
+                if (l->sniff_len < sizeof(l->sniff))
+                    continue;
+            }
+            const char *why = frame_open(c, l->sniff, l->sniff_len);
+            if (why != NULL) {
+                frame_load_fails(c, why);
+                return;
+            }
+        }
+        if (!frame_parsed(l->parser, os64_html_parser_feed(l->parser, chunk + at, n - at))) {
+            // Bigger or deeper than this browser parses: what was read is
+            // the frame's document, and the rest is not wanted.
+            frame_load_stops(c, "bigger or deeper than this browser reads; what was read is shown");
+            return;
+        }
+    }
+    if (l->has_verdict && !frame_left(l))
+        frame_load_done(c);
+}
+
+// THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
+// QUEUED start while a slot is free, then one running frame, the next in
+// turn with something to take (a file's load always has, until it is
+// done), takes its step. With no frame loading it costs one compare; a
+// QUEUED frame costs a pass nothing, and an idle running one a look at its
+// mailbox (a lock and three loads). True when a step ran.
+//
+// THE WAKE: the loop comes back for the turn when a step ran (the answer),
+// when a trip's mail arrives (it rings BELL_FRAMES itself), and when a
+// load could start that this turn did not see: one became QUEUED, or a
+// slot freed with one waiting, later in the pass (a birth, a `src` set by
+// script, a removal at the settle), which leaves s_frame_loads_owed set
+// for the pass's close (frames_load_bell). The turn admits all it can
+// before it returns, so it clears that.
+static bool frames_load_turn(void)
+{
+    if (s_frame_loads == 0) {
+        s_frame_loads_owed = false;
+        return false;
+    }
+    frames_admit();
+    bool stepped = false;
+    for (int32_t i = 0; i < FRAMES_AT_ONCE && !stepped; i++) {
+        int32_t at = (s_frame_turn + i) % FRAMES_AT_ONCE;
+        Page *c = s_frame_running[at];
+        if (c == NULL || c->frame_going || (c->load->mail != NULL && !frame_left(c->load)))
+            continue;
+        s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
+        frame_load_step(c);
+        frames_admit();
+        stepped = true;
+    }
+    s_frame_loads_owed = false;
+    return stepped;
+}
+
+// Whether the pass's close rings BELL_FRAMES: the loads' turn stepped
+// (`stepped`, its answer), or a load could start that it has not seen
+// (frames_load_turn § THE WAKE). The owed mark is spent here, so a pass
+// that owes nothing makes no system call.
+static bool frames_load_bell(bool stepped)
+{
+    bool ring = stepped || s_frame_loads_owed;
+    s_frame_loads_owed = false;
+    return ring;
+}
+
+// A frame's trip the pool finished (reaped): everything it had to say went
+// down its mail, which the load reads at its own pace.
+static void frames_load_reaped(os64_work_id_t id)
+{
+    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++)
+        if (s_frame_running[i] != NULL && s_frame_running[i]->load->job == id)
+            s_frame_running[i]->load->job = 0;
+}
+
+// The pool broke and was destroyed, which released every trip: each load
+// whose verdict never came stops (frame_load_stops), and those QUEUED fail
+// as they start.
+static void frames_orphaned(void)
+{
+    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++) {
+        Page *c = s_frame_running[i];
+        if (c == NULL || c->load->mail == NULL)
+            continue;
+        FrameLoad *l = c->load;
+        l->job = 0;
+        if (!l->has_verdict && yonder_mail_take_verdict(l->mail, &l->verdict))
+            l->has_verdict = true;
+        if (!l->has_verdict)
+            frame_load_stops(c, "the background workers stopped");
+    }
 }
 
 // What marked the whole view for a paint (mark_whole), counted by the
@@ -7204,7 +7983,7 @@ static void refresh_if_declared(void)
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
 // memory). The requests its scripts have out go with the runtime:
-// draining it cancels each one.
+// draining it cancels each one; its frames' loads end here too.
 static void page_departs(void)
 {
     // The compositor keeps a pressed window's grab across navigation.
@@ -7214,6 +7993,13 @@ static void page_departs(void)
     // Its frames' hosts first: the root's retire ends them (scripts.c,
     // children_end).
     yonder_scripts_depart(g.page.scripts);
+    // And its frames' navigations, as a document's unloading aborts its
+    // children's: each load ends keeping what came (the page stays on
+    // screen until the next arrives), so no trip of its takes a worker or
+    // a slot ahead of the arriving page's frames, and none starts again
+    // (frame_navigate).
+    g.page.frames_departed = true;
+    frames_loads_end(&g.page);
 }
 
 // A milestone of a page's navigation timing (stream_mark's, for a page
@@ -20189,18 +20975,6 @@ static Page *page_of_host(const yonder_scripts_t *host)
     return NULL;
 }
 
-// Where a page keeps its address: the head's while it streams, which
-// stream_page and the page's arrival read it from; the page's own after.
-static char *page_address(Page *p, size_t *cap)
-{
-    if (p == &g.stream.page) {
-        *cap = sizeof(g.stream.head.url);
-        return g.stream.head.url;
-    }
-    *cap = sizeof(p->way.url);
-    return p->way.url;
-}
-
 // Where a page not yet shown keeps the fragment its arrival scrolls to.
 static bool page_fragment_slot(Page *p, char **fragment, size_t *cap, bool **has)
 {
@@ -22032,6 +22806,11 @@ static void reaped(os64_work_id_t id, void *job, void *product)
         yonder_bytecode_keep_release(job, product);
         return;
     }
+    if (*(const uint32_t *)job == YONDER_JOB_FRAME) {
+        frames_load_reaped(id);
+        yonder_trip_release(job, product);
+        return;
+    }
     // A fetch is done. Everything it had to say went down the mailbox
     // before it returned, and the stream reads that at its own pace; here
     // the job is let go.
@@ -22109,35 +22888,47 @@ static void media_page(os64_html_parser_t *parser, const char *url)
     os64_html_parser_feed(parser, kEnd, sizeof(kEnd) - 1);
 }
 
-// The parser for the page whose head has arrived. HTML takes the head's
-// charset; text is laid out by handing libhtml `<plaintext>` and then the
-// bytes — the standard's own element for "everything after this is text",
-// so libflow sees preformatted text and needs nothing new — in the
-// encoding libway's rule chooses from the head and the body's first bytes.
-// A picture's page and a sound's are yonder's own (image_page,
-// media_page), in UTF-8. Every navigation's page is first parsed here, so
-// this is where the page on screen departs (page_departs).
+// The parser for a body whose head has arrived, a page's or a frame's, with
+// the page's budgets. HTML takes the head's charset; text is laid out by
+// handing libhtml `<plaintext>` and then the bytes — the standard's own
+// element for "everything after this is text", so libflow sees
+// preformatted text and needs nothing new — in the encoding libway's rule
+// chooses from the head and the body's first bytes (`first`, `n`; the
+// answer in `*text_utf8`). A picture's and a sound's are read in UTF-8.
+// NULL on no memory.
+static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                       bool *text_utf8)
+{
+    os64_html_options_t opt = page_html_options();
+    opt.scripting = scripting;
+    if (head->body == WAY_BODY_HTML) {
+        opt.charset = head->charset[0] ? head->charset : NULL;
+    } else if (head->body == WAY_BODY_IMAGE || head->body == WAY_BODY_MEDIA) {
+        opt.charset = "utf-8";
+    } else {
+        *text_utf8 = way_text_utf8(head, first, n);
+        opt.charset = *text_utf8 ? "utf-8" : "windows-1252";
+    }
+    os64_html_parser_t *parser = os64_html_parser_new(&opt);
+    if (parser != NULL && head->body == WAY_BODY_TEXT) {
+        static const char kOpen[] = "<!doctype html><plaintext>";
+        os64_html_parser_feed(parser, kOpen, sizeof(kOpen) - 1);
+    }
+    return parser;
+}
+
+// The parser for the page whose head has arrived (body_parser). A
+// picture's page and a sound's are yonder's own (image_page, media_page).
+// Every navigation's page is first parsed here, so this is where the page
+// on screen departs (page_departs).
 static bool stream_parser(const void *first, size_t n)
 {
     page_departs();
-    os64_html_options_t opt = page_html_options();
-    opt.scripting = g.stream.scripting;
-    if (g.stream.head.body == WAY_BODY_HTML) {
-        opt.charset = g.stream.head.charset[0] ? g.stream.head.charset : NULL;
-    } else if (g.stream.head.body == WAY_BODY_IMAGE || g.stream.head.body == WAY_BODY_MEDIA) {
-        opt.charset = "utf-8";
-    } else {
-        g.stream.text_utf8 = way_text_utf8(&g.stream.head, first, n);
-        opt.charset = g.stream.text_utf8 ? "utf-8" : "windows-1252";
-    }
-    g.stream.parser = os64_html_parser_new(&opt);
+    g.stream.parser = body_parser(&g.stream.head, g.stream.scripting, first, n, &g.stream.text_utf8);
     if (g.stream.parser == NULL)
         return false;
     stream_mark(OS64_DOM_TIMING_DOM_LOADING);
-    if (g.stream.head.body == WAY_BODY_TEXT) {
-        static const char kOpen[] = "<!doctype html><plaintext>";
-        os64_html_parser_feed(g.stream.parser, kOpen, sizeof(kOpen) - 1);
-    } else if (g.stream.head.body == WAY_BODY_IMAGE) {
+    if (g.stream.head.body == WAY_BODY_IMAGE) {
         image_page(g.stream.parser, g.stream.head.url);
     } else if (g.stream.head.body == WAY_BODY_MEDIA) {
         media_page(g.stream.parser, g.stream.head.url);
@@ -22922,6 +23713,7 @@ static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
             os64_work_pool_destroy(g.pool);
             g.pool = NULL;
             streamed_orphaned();
+            frames_orphaned();
             pictures_orphaned(&g.page);
             webfonts_orphaned();
             downloads_orphaned();
@@ -28772,6 +29564,7 @@ int main(int argc, char **argv)
         lt_step(YONDER_LT_STREAM);
         tr_call(YONDER_TR_STREAM);
         bool stream_more = stream_turn();
+        bool frames_more = frames_load_turn();
         lt_step(YONDER_LT_COMING);
         tr_call(YONDER_TR_COMING);
         bool coming_more = coming_turn();
@@ -28839,6 +29632,8 @@ int main(int argc, char **argv)
         tr_call(YONDER_TR_BELLS);
         if (stream_more)
             (void)os64_gui_event_ring(g.win, BELL_STREAM);
+        if (frames_load_bell(frames_more))
+            (void)os64_gui_event_ring(g.win, BELL_FRAMES);
         if (s_bodies_asked)
             (void)os64_gui_event_ring(g.win, BELL_BODY);
         if (coming_more || observed || media_more || script_followup(scripts_ready, painted_frame))

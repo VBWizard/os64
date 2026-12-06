@@ -69,6 +69,7 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         userland/libflow/{store,attrs,style,motion,dump,boxes,layout,flow,computed}.c \
         userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing}.c \
         userland/libway/session.c userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c \
+        userland/libway/load.c userland/libway/frame_policy.c userland/apps/yonder/trip.c \
         userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
         userland/apps/yonder/media_bytes.c \
         tools/yonder_host_menus.c tools/yonder_host_console.c \
@@ -77,6 +78,13 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         object="$work/${source//\//_}.o"
         private=()
         if [[ "$source" == userland/libdom/* ]]; then private=(-Dd_alloc=dom_fixture_private_alloc); fi
+        # A frame's trip runs libway's way_open against the fake libfetch;
+        # the unit fakes a picture's whole fetch and a script's cookies
+        # itself, so load.c's own of those are linked under other names.
+        if [ "$source" = userland/libway/load.c ]; then
+            private=(-Dway_fetch_whole=way_fetch_whole_load -Dway_fetch_hooks=way_fetch_hooks_load
+                     -Dway_script_cookies=way_script_cookies_load -Dway_script_cookie=way_script_cookie_load)
+        fi
         # The kernel's blend, which includes its own header (userland/GNUmakefile's rule for it).
         if [ "$source" = userland/apps/yonder/plane_blend.c ]; then private=(-Ikernel/include); fi
         if [ "$source" = "$unit" ]; then private=("$@"); fi

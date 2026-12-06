@@ -533,6 +533,11 @@ static unsigned request_cancels;
 static struct { os64_work_id_t id; yonder_webfont_job_t *job; } font_jobs[32];
 static int nfont_jobs;
 static unsigned font_cancels;
+/* A frame's trip too: held until a case runs it (frame_land), counted
+ * when the window cancels one. */
+static struct { os64_work_id_t id; yonder_trip_t *job; } frame_jobs[16];
+static int nframe_jobs;
+static unsigned frame_cancels, frame_submits;
 static bool font_refuse;            /* the pool will not take a font job */
 /* The next opens of a font refused for room, as a full budget does. */
 static int font_open_refusals;
@@ -577,6 +582,10 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
         yonder_fetch_release(request_jobs[i].job,NULL); request_jobs[i]=request_jobs[--nrequest_jobs];
         request_cancels++; return;
     }
+    for(int i=0;i<nframe_jobs;i++) if(frame_jobs[i].id==id) {
+        yonder_trip_release(frame_jobs[i].job,NULL); frame_jobs[i]=frame_jobs[--nframe_jobs];
+        frame_cancels++; return;
+    }
     pool_cancelled=id;
     if(id==pool_work_id && pool_work.job!=NULL) {
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
@@ -602,6 +611,12 @@ os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work)
         request_jobs[nrequest_jobs].id=++pool_ids; request_jobs[nrequest_jobs].job=work->job;
         return request_jobs[nrequest_jobs++].id;
     }
+    if(*(const uint32_t *)work->job==YONDER_JOB_FRAME) {
+        if(nframe_jobs==16) return 0;
+        frame_submits++;
+        frame_jobs[nframe_jobs].id=++pool_ids; frame_jobs[nframe_jobs].job=work->job;
+        return frame_jobs[nframe_jobs++].id;
+    }
     if(*(const uint32_t *)work->job==YONDER_JOB_BYTECODE) {
         if(nbytecode_jobs==8) return 0;
         bytecode_jobs[nbytecode_jobs].id=++pool_ids; bytecode_jobs[nbytecode_jobs].job=work->job;
@@ -625,20 +640,11 @@ bool os64_work_reap(os64_work_pool_t *pool, os64_work_id_t *id, int64_t *verdict
 }
 int64_t os64_work_pool_error(os64_work_pool_t *pool) { (void)pool; return pool_error; }
 void os64_work_pool_destroy(os64_work_pool_t *pool) { (void)pool; }
-/* The trip's release, as trip.c spells it: the job's request, its mailbox
- * reference, the job. trip.c itself is not linked (its run is a fetch). */
-int64_t yonder_trip_run(void *job, bool (*cancelled)(void *), void *ctx, void **out) {
-    (void)job; (void)cancelled; (void)ctx; (void)out;
-    check(false,"unexpected worker execution"); return -1;
-}
-void yonder_trip_release(void *job, void *product) {
-    (void)product;
-    yonder_trip_t *trip=job;
-    if(trip==NULL) return;
-    os64_page_request_free(&trip->request);
-    yonder_mail_drop(trip->mail);
-    os64_free(trip);
-}
+/* trip.c is linked: a page's trip is played by the cases themselves (they
+ * post into its mail), and a frame's runs for real, libway's way_open
+ * against the fake libfetch, when a case lands it (frame_land). The sounds
+ * a page may be: a type the fake fetch can answer with. */
+const char *yonder_media_sounds(void) { return "audio/mpeg"; }
 /* THE MAILBOX, FAKED, single-threaded: the ring's own two-thread proof is
  * tools/test_yonder_stream_host.sh; here the test is the worker and posts
  * straight into what the window takes from, in order. */
@@ -15941,6 +15947,1083 @@ static void frames_turns_cases(void) {
     check(live==before && s_kept==NULL,"turns: the stream dropped returns the heap");
 }
 
+/* A FRAME'S LOAD (F.7 PR C; yonder.c § A frame's load): the trip run for
+ * real when a case lands it, libway's way_open against the fake libfetch;
+ * the frame's queue, its commits and refusals, its supersessions and its
+ * teardowns at every state. No script runs in a frame's document and no
+ * `load` fires. */
+static bool frames_never_cancelled(void *ctx) { (void)ctx; return false; }
+static size_t frame_land_chain_most, frame_land_chain_least;    /* the chains the landed trips carried */
+/* The worker's part for the frame trip that asked for `url`: run, then
+ * reaped as the pool would. False when no such trip is out. */
+static bool frame_land(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) {
+        if (strcmp(frame_jobs[i].job->url,url)!=0) continue;
+        os64_work_id_t id=frame_jobs[i].id; yonder_trip_t *job=frame_jobs[i].job;
+        frame_jobs[i]=frame_jobs[--nframe_jobs];
+        if (job->frame->n>frame_land_chain_most) frame_land_chain_most=job->frame->n;
+        if (job->frame->n<frame_land_chain_least) frame_land_chain_least=job->frame->n;
+        void *got=NULL;
+        (void)yonder_trip_run(job,frames_never_cancelled,NULL,&got);
+        reaped(id,job,got);
+        return true;
+    }
+    return false;
+}
+/* Every trip out landed as it goes, the frames' turn taken (it births a
+ * loaded document's own frames) and the loads' turn, until nothing is out
+ * and no step runs; the passes whose loads' turn ran a step, counted in
+ * `*steps`, the passes in the answer. */
+static int frames_load_settle(int *steps) {
+    int passes=0, stepped_n=0;
+    for (int round=0;round<4000;round++) {
+        passes++;
+        frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        bool stepped=frames_load_turn();
+        stepped_n+=stepped;
+        if (!stepped && nframe_jobs==0 && s_frame_queued==0) break;
+    }
+    if (steps!=NULL) *steps=stepped_n;
+    return passes;
+}
+static void frames_load_page(const char *html, const char *url, bool scripts) {
+    probe_url=url; probe_diag=true;
+    probe_page(html,scripts);
+    probe_url=NULL; probe_diag=false;
+    if (!scripts) {
+        /* probe_page reads the address and the record for a scripted page
+         * alone. */
+        os64_strcopy(g.page.way.url,sizeof(g.page.way.url),url);
+        g.page.diag=diag_new_claimed(g.page.way.url,1);
+    }
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+}
+static void frames_load_drop(void) {
+    probe_drop();
+    check(nframe_jobs==0,"frames load: the page's drop leaves no trip out");
+    while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+}
+static bool frames_requested(const char *url) {
+    for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
+    return false;
+}
+static int frames_request_of(const char *url) {
+    for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return i;
+    return -1;
+}
+static const char *frames_text_in(const Page *c, const char *id) {
+    const os64_html_node_t *n=c!=NULL ? probe_id_in(c->way.doc,id) : NULL;
+    return n!=NULL && n->first_child!=NULL && n->first_child->kind==OS64_HTML_TEXT ? n->first_child->text : "";
+}
+/* A body of about `bytes`, an element `x` saying `said` first. */
+static char *frames_long_body(const char *said, size_t bytes) {
+    char *b=malloc(bytes+64);
+    size_t n=(size_t)snprintf(b,bytes+64,"<p id=x>%s</p>",said);
+    while (n+16<bytes) n+=(size_t)snprintf(b+n,bytes+64-n,"<p>padding.</p>");
+    return b;
+}
+
+static void frames_load_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    char name[240];
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_turn();
+        check(!frames_load_turn() && nframe_jobs==0 && nfake_requests==0 && g.page.first_child==NULL,
+              "frames load (frames off): an iframe's src asks for nothing");
+        frames_load_drop();
+        return;
+    }
+    uint64_t questions=yonder_trip_frame_questions();
+
+    /* Served, scripts on and off: QUEUED at birth, asked by the loads' turn,
+     * about:blank until the head commits the frame, the final address's. */
+    for (int scripts=0;scripts<2;scripts++) {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",scripts==1);
+        frames_turn();
+        Page *a=frames_of(&g.page,"a");
+        snprintf(name,sizeof(name),"frames load (scripts %s): a frame with a src is QUEUED at its birth and asks for nothing yet",
+                 scripts?"on":"off");
+        check(a!=NULL && a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED && nframe_jobs==0 && s_frame_loads==1,name);
+        check(!frames_load_turn() && a->load->state==FRAME_LOAD_FETCHING && nframe_jobs==1 &&
+              os64_streq(frame_jobs[0].job->url,"https://fixture.test/f.html") &&
+              frame_jobs[0].job->kind==YONDER_JOB_FRAME && frame_jobs[0].job->frame!=NULL &&
+              frame_jobs[0].job->frame->n==1 && os64_streq(frame_jobs[0].job->referrer,"https://fixture.test/page") &&
+              frame_jobs[0].job->mail_bell==BELL_FRAMES,
+              "frames load: the loads' turn starts it, a frame trip with the chain, the parent as referrer, rung on BELL_FRAMES");
+        check(os64_streq(a->way.url,"about:blank"),"frames load: the frame shows about:blank until its head commits it");
+        int steps=0;
+        (void)frames_load_settle(&steps);
+        snprintf(name,sizeof(name),"frames load (scripts %s): the head commits the frame, its document the body's, of its origin",
+                 scripts?"on":"off");
+        check(a->load==NULL && s_frame_loads==0 && os64_streq(a->way.url,"https://fixture.test/f.html") &&
+              os64_streq(frames_text_in(a,"x"),"framed") && !a->frame_origin.opaque &&
+              os64_streq(a->frame_origin.host,"fixture.test") && a->state!=NULL,name);
+        char field[256];
+        int r=frames_request_of("https://fixture.test/f.html");
+        check(r>=0 && os64_streq(fake_field(r,"Sec-Fetch-Dest",field,sizeof(field)),"iframe") &&
+              os64_streq(fake_field(r,"Sec-Fetch-Site",field,sizeof(field)),"same-origin") &&
+              os64_streq(fake_field(r,"Sec-Fetch-Mode",field,sizeof(field)),"navigate"),
+              "frames load: the request says it is a frame's navigation, same-origin with its parent");
+        frames_load_drop();
+        snprintf(name,sizeof(name),"frames load (scripts %s): the page's drop returns the heap",scripts?"on":"off");
+        if (scripts==1) check(live==before,name);
+    }
+    check(yonder_trip_frame_questions()==questions,"frames load: a served frame asked nobody anything");
+
+    /* Origins, as script sees them once the frames have loaded. */
+    fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+    fake_answer(NULL,"https://a.test/other.html",200,html_type,"<p id=x>other</p>");
+    fake_answer(NULL,"https://fixture.test/r",302,"Location: https://a.test/landed\r\n","");
+    fake_answer(NULL,"https://a.test/landed",200,html_type,"<p id=x>landed</p>");
+    frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe><iframe id=o src=https://a.test/other.html></iframe>"
+                     "<iframe id=r src=r></iframe><iframe id=n></iframe><iframe id=b src=about:blank></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    Page *r=frames_of(&g.page,"r"), *o=frames_of(&g.page,"o"), *n=frames_of(&g.page,"n"), *bl=frames_of(&g.page,"b");
+    check(r!=NULL && os64_streq(r->way.url,"https://a.test/landed") && os64_streq(r->frame_origin.host,"a.test") &&
+          os64_streq(frames_text_in(r,"x"),"landed"),
+          "frames load: a redirected frame is of its final address's origin");
+    check(o!=NULL && os64_streq(o->frame_origin.host,"a.test") && n!=NULL && n->load==NULL &&
+          os64_streq(n->frame_origin.host,"fixture.test") && bl!=NULL && bl->load==NULL &&
+          os64_streq(bl->way.url,"about:blank") && os64_streq(bl->frame_origin.host,"fixture.test") &&
+          !frames_requested("about:blank"),
+          "frames load: a frame with no src or about:blank asks for nothing and keeps its parent's origin");
+    check(frames_js("var d=function(i){return document.getElementById(i)};"
+                    "document.getElementById('out').textContent=[d('s').contentDocument.getElementById('x').textContent,"
+                    "d('s').contentDocument.URL,d('o').contentDocument===null,d('o').contentWindow!==null,"
+                    "d('r').contentDocument===null,d('n').contentDocument!==null,d('b').contentDocument!==null].join(',')") &&
+          probe_text_is("out","same,https://fixture.test/same.html,true,true,true,true,true"),
+          "frames load: same-origin, its document is the parent's to read; another origin's is null behind a window");
+    /* readyState is moved by the host's DOMContentLoaded and load, which a
+     * frame's document does not have yet (C2 and C3; DEBTS § Frames). */
+    check(frames_js("document.getElementById('out').textContent=document.getElementById('s').contentDocument.readyState") &&
+          probe_text_is("out","loading"),
+          "frames load: a same-origin frame's readyState reads loading after its parse, until its own events move it");
+    frames_load_drop();
+
+    /* A file under a local page is read here, no trip; under a web page it
+     * is refused before anything is read. */
+    unsigned frame_submits_before_local=frame_submits;
+    slurp_path="/pages/frame.html"; slurp_bytes="<p id=x>local</p>";
+    frames_load_page("<p id=out>-</p><iframe id=a src=frame.html></iframe>","file:///pages/root.html",true);
+    (void)frames_load_settle(NULL);
+    check(frame_submits_before_local==frame_submits && os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"local") &&
+          os64_streq(frames_of(&g.page,"a")->way.url,"file:///pages/frame.html"),
+          "frames load: a file under a local page is read here, with no trip");
+    frames_load_drop();
+    /* The file's encoding by the page's rule (parse_file): valid UTF-8 that
+     * is not plain ASCII is read as UTF-8, not windows-1252. */
+    slurp_bytes="<p id=x>caf\xc3\xa9</p>";
+    frames_load_page("<p id=out>-</p><iframe id=a src=frame.html></iframe>","file:///pages/root.html",true);
+    (void)frames_load_settle(NULL);
+    check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"caf\xc3\xa9"),
+          "frames load: a UTF-8 file in a frame reads as UTF-8, as a local page does");
+    frames_load_drop();
+    slurp_bytes="<p id=x>local</p>";
+    frames_load_page("<p id=out>-</p><iframe id=a src=file:///pages/frame.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    snprintf(name,sizeof(name),"%s: file:///pages/frame.html",way_frame_verdict_name(WAY_FRAME_LOCAL_REFUSED));
+    check(probe_id_in(frames_of(&g.page,"a")->way.doc,"x")==NULL && frames_record_has(name),
+          "frames load: a file under a web page is refused before it is read");
+    frames_load_drop();
+    slurp_path=slurp_bytes=NULL;
+
+    /* Refused on the worker by the final head's framing: no byte of the
+     * body is the frame's, which shows an empty document of an opaque
+     * origin, and the record says which rule. */
+    const struct { const char *headers; way_frame_verdict_t verdict; } refusals[]={
+        {"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n",WAY_FRAME_XFO_DENY},
+        {"Content-Type: text/html\r\nContent-Security-Policy: frame-ancestors 'none'\r\n",WAY_FRAME_ANCESTORS},
+    };
+    for (size_t i=0;i<sizeof(refusals)/sizeof(refusals[0]);i++) {
+        fake_answer(NULL,"https://a.test/no.html",200,refusals[i].headers,"<p id=x>secret</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/no.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        Page *a=frames_of(&g.page,"a");
+        char said[160];
+        snprintf(said,sizeof(said),"%s: https://a.test/no.html",way_frame_verdict_name(refusals[i].verdict));
+        snprintf(name,sizeof(name),"frames load: a frame refused by %s shows an empty document of an opaque origin, "
+                 "the record says so",way_frame_verdict_name(refusals[i].verdict));
+        check(a!=NULL && a->load==NULL && os64_streq(a->way.url,"about:blank") && a->frame_origin.opaque &&
+              probe_id_in(a->way.doc,"x")==NULL && frames_record_has(said),name);
+        frames_load_drop();
+    }
+
+    /* Mixed content: refused before anything is asked, or at the hop. */
+    frames_load_page("<p id=out>-</p><iframe id=a src=http://a.test/x></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    snprintf(name,sizeof(name),"%s: http://a.test/x",way_frame_verdict_name(WAY_FRAME_MIXED));
+    check(nfake_requests==0 && frames_record_has(name) && frames_of(&g.page,"a")->frame_origin.opaque,
+          "frames load: an http frame on an https page is refused before anything is asked");
+    frames_load_drop();
+    fake_answer(NULL,"https://a.test/r",302,"Location: http://a.test/x\r\n","");
+    fake_answer(NULL,"http://a.test/x",200,html_type,"<p id=x>plain</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/r></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    check(!frames_requested("http://a.test/x") && frames_record_has(name) &&
+          frames_of(&g.page,"a")->frame_origin.opaque && yonder_trip_frame_questions()==questions,
+          "frames load: a hop to http under an https page is refused, asking nobody");
+    frames_load_drop();
+    /* The downgrade C1a could not case: an http page, its frame's https
+     * address redirecting to http, declined without a question. */
+    fake_answer(NULL,"https://a.test/r",302,"Location: http://a.test/x\r\n","");
+    fake_answer(NULL,"http://a.test/x",200,html_type,"<p id=x>plain</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/r></iframe>","http://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    check(!frames_requested("http://a.test/x") && frames_record_has("a frame does not follow a hop to unencrypted") &&
+          yonder_trip_frame_questions()==questions && frames_of(&g.page,"a")->frame_origin.opaque,
+          "frames load: a frame declines an https-to-http downgrade without asking (the face's confirm never called)");
+    frames_load_drop();
+
+    /* A 401 is a page: the frame shows its body, the record says so, and
+     * nobody is asked for a name and a password. A bad certificate is no
+     * page. A picture is not shown in a frame. */
+    fake_answer(NULL,"https://a.test/locked",401,"Content-Type: text/html\r\nWWW-Authenticate: Basic realm=\"x\"\r\n",
+                "<p id=x>denied</p>")->reason="Unauthorized";
+    fake_answer_t *bad=fake_answer(NULL,"https://b.test/bad",200,html_type,"<p id=x>never</p>");
+    bad->fail=OS64_FETCH_TLS_FAILED; bad->fail_reason="the certificate is not trusted";
+    fake_answer(NULL,"https://fixture.test/pic.png",200,"Content-Type: image/png\r\n","\x89PNG");
+    fake_answer(NULL,"https://fixture.test/file.zip",200,"Content-Type: application/zip\r\n","PK");
+    frames_load_page("<p id=out>-</p><iframe id=l src=https://a.test/locked></iframe><iframe id=c src=https://b.test/bad></iframe>"
+                     "<iframe id=p src=pic.png></iframe><iframe id=z src=file.zip></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    Page *l=frames_of(&g.page,"l"), *c=frames_of(&g.page,"c"), *p=frames_of(&g.page,"p"), *z=frames_of(&g.page,"z");
+    check(z!=NULL && z->frame_origin.opaque && os64_streq(z->way.url,"about:blank") && !frames_record_has("save it") &&
+          frames_record_has("application/zip, not a page") && frames_record_has("https://fixture.test/file.zip"),
+          "frames load: a body that is no page fails the frame, never a save offer");
+    check(l!=NULL && os64_streq(frames_text_in(l,"x"),"denied") && frames_record_has("HTTP 401 Unauthorized: https://a.test/locked") &&
+          yonder_trip_frame_questions()==questions,
+          "frames load: a 401 shows its body in the frame, says so on the record, and asks nobody");
+    check(c!=NULL && c->frame_origin.opaque && probe_id_in(c->way.doc,"x")==NULL &&
+          frames_record_has("the certificate is not trusted") && frames_record_has("https://b.test/bad"),
+          "frames load: a bad certificate leaves the frame empty, its reason on the record");
+    check(p!=NULL && os64_streq(p->way.url,"about:blank") && frames_record_has("image: https://fixture.test/pic.png"),
+          "frames load: a picture is not shown in a frame: an empty document, and a MISSING line");
+    frames_load_drop();
+
+    /* THE BOUNDS. A chain of frames each framing the next: the eighth
+     * deep is fetched, its leg's chain at the bound, the ninth refused
+     * before it asks; and a tree past 64 frames. The eighth is of another
+     * origin, so the refused ninth, which keeps its PARENT's, shows which
+     * one it kept. */
+    static char depth_urls[10][48], depth_bodies[10][96];
+    for (int d=1;d<=9;d++) {
+        snprintf(depth_urls[d],sizeof(depth_urls[d]),d>=8 ? "https://a.test/d%d" : "https://fixture.test/d%d",d);
+        snprintf(depth_bodies[d],sizeof(depth_bodies[d]),
+                 d==7 ? "<p id=x>%d</p><iframe id=k src=https://a.test/d%d></iframe>" : "<p id=x>%d</p><iframe id=k src=d%d></iframe>",
+                 d,d+1);
+        fake_answer(NULL,depth_urls[d],200,html_type,depth_bodies[d]);
+    }
+    frame_land_chain_most=0; frame_land_chain_least=SIZE_MAX;
+    frames_load_page("<p id=out>-</p><iframe id=k src=d1></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    int deepest=0;
+    Page *ninth=NULL;
+    for (Page *k=frames_of(&g.page,"k");k!=NULL;k=frames_of(k,"k")) { deepest++; ninth=k; }
+    snprintf(name,sizeof(name),"%s: https://a.test/d9",way_frame_verdict_name(WAY_FRAME_TOO_DEEP));
+    check(frames_requested("https://fixture.test/d1") && frames_requested("https://a.test/d8") &&
+          !frames_requested("https://a.test/d9") && frames_record_has(name) && deepest==9,
+          "frames load: a frame eight deep is fetched and the ninth is refused before it asks");
+    check(ninth!=NULL && ninth->load==NULL && !ninth->frame_origin.opaque && os64_streq(ninth->frame_origin.host,"a.test") &&
+          os64_streq(ninth->way.url,"about:blank"),
+          "frames load: the frame refused for its depth shows about:blank of its parent's origin, not an opaque one");
+    check(frame_land_chain_least==1 && frame_land_chain_most==WAY_FRAME_DEPTH_MAX,
+          "frames load: way_open's guard passes yonder's leg at depth 1 and at the depth bound");
+    frames_load_drop();
+    {
+        char big[65*48+64];
+        size_t at=(size_t)snprintf(big,sizeof(big),"<p id=out>-</p>");
+        for (int i=0;i<65;i++) at+=(size_t)snprintf(big+at,sizeof(big)-at,"<iframe src=f.html></iframe>");
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page(big,"https://fixture.test/page",false);
+        (void)frames_load_settle(NULL);
+        snprintf(name,sizeof(name),"%s: https://fixture.test/f.html",way_frame_verdict_name(WAY_FRAME_TOO_MANY));
+        Page *last=g.page.first_child;
+        while (last!=NULL && last->next_sibling!=NULL) last=last->next_sibling;
+        check(frames_children(&g.page)==65 && nfake_requests==64 && frames_record_has(name),
+              "frames load: a tree of 64 frames is full: the 65th is refused before it asks");
+        check(last!=NULL && last->load==NULL && os64_streq(last->way.url,"about:blank") && !last->frame_origin.opaque &&
+              os64_streq(last->frame_origin.host,"fixture.test"),
+              "frames load: the 65th shows about:blank of its parent's origin, not an opaque one");
+        frames_load_drop();
+    }
+
+    /* SUPERSEDED: a src set or removed mid-fetch cancels the trip; mid-parse
+     * the frame keeps what was read until the next commit. */
+    unsigned cancels=frame_cancels;
+    fake_answer(NULL,"https://fixture.test/one.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    check(frames_js("document.getElementById('a').src='two.html'"),"frames load: src set mid-fetch");
+    frames_turn();
+    Page *a=frames_of(&g.page,"a");
+    check(frame_cancels==cancels+1 && a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED &&
+          os64_streq(a->load->url,"https://fixture.test/two.html") && !os64_html_iframe_src_marked(a->frame),
+          "frames load: a src set mid-fetch cancels the trip and queues the new address, the mark cleared");
+    (void)frames_load_settle(NULL);
+    check(os64_streq(frames_text_in(a,"x"),"two") && !frames_requested("https://fixture.test/one.html"),
+          "frames load: and the new address is the frame's");
+    frames_load_drop();
+    cancels=frame_cancels;
+    frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    check(frames_js("document.getElementById('a').removeAttribute('src')"),"frames load: src removed mid-fetch");
+    frames_turn();
+    a=frames_of(&g.page,"a");
+    check(frame_cancels==cancels+1 && a->load==NULL && s_frame_loads==0 && os64_streq(a->way.url,"about:blank") &&
+          !a->frame_origin.opaque,
+          "frames load: a src removed mid-fetch cancels the trip; the frame stays about:blank of its parent's origin");
+    frames_load_drop();
+    char *one=frames_long_body("one",64*1024);
+    for (int how=0;how<2;how++) {
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,one);
+        fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        (void)frame_land("https://fixture.test/one.html");
+        check(frames_load_turn(),"frames load: one slice of a long body");
+        a=frames_of(&g.page,"a");
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_PARSING && os64_streq(a->way.url,"https://fixture.test/one.html") &&
+              os64_streq(frames_text_in(a,"x"),"one"),
+              "frames load: a slice in, the frame is committed and parsing");
+        check(frames_js(how==0 ? "document.getElementById('a').src='two.html'"
+                               : "document.getElementById('a').removeAttribute('src')"),"frames load: src changed mid-parse");
+        frames_turn();
+        if (how==0) {
+            check(a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED && os64_streq(a->way.url,"https://fixture.test/one.html") &&
+                  os64_streq(frames_text_in(a,"x"),"one"),
+                  "frames load: a src set mid-parse keeps what was read until the next commit");
+            (void)frames_load_settle(NULL);
+            check(os64_streq(frames_text_in(a,"x"),"two"),"frames load: whose commit replaces it");
+        } else {
+            check(a->load==NULL && os64_streq(a->way.url,"about:blank") && probe_id_in(a->way.doc,"x")==NULL &&
+                  os64_streq(a->frame_origin.host,"fixture.test"),
+                  "frames load: a src removed after a commit navigates to about:blank of the parent's origin");
+        }
+        frames_load_drop();
+    }
+
+    /* TOUCHED: before the commit, the window is made on about:blank and the
+     * commit gives it the new document; after, the window is made on it. */
+    fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+    fake_answer(NULL,"https://a.test/other.html",200,html_type,"<p id=x>other</p>");
+    frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe><iframe id=o src=https://a.test/other.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_turn();
+    check(frames_js("window.S=document.getElementById('s').contentWindow;window.O=document.getElementById('o').contentWindow;"
+                    "document.getElementById('out').textContent=S.document.URL"),"frames load: touched before the commit");
+    check(probe_text_is("out","about:blank") && frames_of(&g.page,"s")->frame_host!=NULL,
+          "frames load: a frame touched before its commit is admitted on about:blank");
+    (void)frames_load_settle(NULL);
+    check(frames_js("var s=document.getElementById('s'),o=document.getElementById('o');"
+                    "document.getElementById('out').textContent=[S===s.contentWindow,S.document.URL,"
+                    "S.document.getElementById('x').textContent,O===o.contentWindow,o.contentDocument===null].join(',')") &&
+          probe_text_is("out","true,https://fixture.test/same.html,same,true,true"),
+          "frames load: its commit keeps the window and gives it the new document, of the frame's own origin");
+    check(frames_of(&g.page,"s")->frame_doc_cluster,"frames load: and the committed document joined the cluster");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+    frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    check(frames_js("document.getElementById('out').textContent=document.getElementById('s').contentWindow.document."
+                    "getElementById('x').textContent") && probe_text_is("out","same"),
+          "frames load: a frame touched after its commit is admitted on its document");
+    frames_load_drop();
+
+    /* TEARDOWN at every state, the heap returned: an element removed
+     * mid-fetch and mid-parse, touched or not, and a root dropped with
+     * parsers open. */
+    for (int how=0;how<3;how++) {
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,one);
+        size_t before=live;
+        cancels=frame_cancels;
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        if (how==2) check(frames_js("window.W=document.getElementById('a').contentWindow"),"frames load: touched");
+        if (how>=1) { (void)frame_land("https://fixture.test/one.html"); (void)frames_load_turn(); }
+        a=frames_of(&g.page,"a");
+        bool joined=a->frame_doc_cluster;
+        check(frames_js("document.getElementById('a').remove()"),"frames load: removed");
+        for (int i=0;i<4;i++) frames_turn();
+        snprintf(name,sizeof(name),"frames load: a frame removed %s goes with its load",
+                 how==0 ? "mid-fetch" : how==1 ? "mid-parse" : "mid-parse, its document joined");
+        check(g.page.first_child==NULL && s_frame_loads==0 && s_frame_running_n==0 && (how!=0 || frame_cancels==cancels+1) &&
+              (how!=2 || joined),name);
+        frames_load_drop();
+        if (how>0) check(live==before,"frames load: and the drop returns the heap");
+    }
+    {
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,one);
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        size_t before=live;
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe><iframe id=b src=one.html></iframe>"
+                         "<iframe id=c src=f.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frames_js("window.W=document.getElementById('b').contentWindow"),"frames load: one touched");
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        /* The turn starts where the last page's left it: three steps
+         * reach both long bodies whichever slot is first. */
+        for (int i=0;i<3;i++) (void)frames_load_turn();
+        int parsing=0;
+        for (Page *k=g.page.first_child;k!=NULL;k=k->next_sibling) parsing+=k->load!=NULL && k->load->state==FRAME_LOAD_PARSING;
+        check(parsing==2 && frames_of(&g.page,"b")->frame_doc_cluster,"frames load: two parsers open, one document joined");
+        frames_load_drop();
+        check(s_frame_loads==0 && s_frame_running_n==0 && live==before,
+              "frames load: a root dropped with frames parsing ends every load and returns the heap");
+    }
+    free(one);
+
+    /* A FRAME IN A REDIRECTED PARENT: the parent's address is the final
+     * address of its load, which resolves the src and heads the chain. */
+    loop_asked="https://fixture.test/start"; loop_final="https://b.test/landing"; loop_encrypted=true;
+    loop_page("<iframe id=f src=f.html></iframe>");
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,"<p id=x>framed</p>");
+    (void)loop_settle();
+    frames_turn(); (void)frames_load_turn();
+    bool asked=nframe_jobs==1 && os64_streq(frame_jobs[0].job->url,"https://b.test/f.html") &&
+               os64_streq(frame_jobs[0].job->referrer,"https://b.test/landing");
+    (void)frames_load_settle(NULL);
+    Page *root=g.stream.active ? &g.stream.page : &g.page;
+    Page *f=frames_of(root,"f");
+    check(asked && f!=NULL && os64_streq(frames_text_in(f,"x"),"framed") && os64_streq(f->frame_origin.host,"b.test"),
+          "frames load: a frame in a redirected parent is resolved against, and judged under, the parent's final address");
+    loop_drop();
+    fake_fetch_reset();
+
+    /* THE PASSES: 4 and 40 frames, never more than FRAMES_AT_ONCE trips
+     * out, started in the order they were born; what a pass costs with none
+     * loading, with QUEUED ones and with FETCHING ones. */
+    static char many_urls[40][48];
+    for (int i=0;i<40;i++) snprintf(many_urls[i],sizeof(many_urls[i]),"https://fixture.test/m%d",i);
+    for (int count=4;count<=40;count+=36) {
+        for (int i=0;i<40;i++) fake_answer(NULL,many_urls[i],200,html_type,"<p id=x>m</p>");
+        char html[40*40+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<count;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=m%d></iframe>",i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        bool order=nframe_jobs==FRAMES_AT_ONCE;
+        for (int i=0;i<nframe_jobs && order;i++) order=os64_streq(frame_jobs[i].job->url,many_urls[i]);
+        int most=0, steps=0, passes=0;
+        for (int round=0;round<4000;round++) {
+            passes++;
+            if (nframe_jobs>most) most=nframe_jobs;
+            if (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+            bool stepped=frames_load_turn();
+            steps+=stepped;
+            if (!stepped && nframe_jobs==0 && s_frame_loads==0) break;
+        }
+        int done=0;
+        for (Page *k=g.page.first_child;k!=NULL;k=k->next_sibling) done+=os64_streq(frames_text_in(k,"x"),"m");
+        snprintf(name,sizeof(name),"frames load: %d frames load, at most %d at once, started in the order they were born",
+                 count,FRAMES_AT_ONCE);
+        check(order && most<=FRAMES_AT_ONCE && done==count,name);
+        printf("frames load: %d frames, each a small page landed at once: %d passes, %d of them a load's step\n",
+               count,passes,steps);
+        frames_load_drop();
+    }
+    {
+        frames_load_page("<p id=out>-</p><iframe src=m0></iframe><iframe src=m1></iframe><iframe src=m2></iframe>"
+                         "<iframe src=m3></iframe><iframe src=m4></iframe>","https://fixture.test/page",true);
+        size_t made=attempts; uint64_t reads=now_reads;
+        struct timespec t0,t1;
+        bool any=false;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<100000;i++) any=frames_load_turn() || any;
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double none_ns=((double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec))/100000;
+        check(!any && attempts==made && now_reads==reads && s_frame_loads==0,
+              "frames load: a pass with no frame loading steps nothing, allocates nothing and reads no clock");
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_running_n==FRAMES_AT_ONCE && s_frame_queued==1,"frames load: four FETCHING, one QUEUED");
+        made=attempts; reads=now_reads;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<100000;i++) any=frames_load_turn() || any;
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double idle_ns=((double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec))/100000;
+        check(!any && attempts==made && now_reads==reads,
+              "frames load: a pass with idle FETCHING and QUEUED frames steps nothing, allocates nothing and reads no clock");
+        printf("frames load: a pass's loads' turn: %.1f ns with none loading, %.1f ns with four FETCHING idle and one "
+               "QUEUED (host)\n",none_ns,idle_ns);
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_settle(NULL);
+        frames_load_drop();
+    }
+    check(yonder_trip_frame_questions()==questions,"frames load: no frame's load asked anybody anything");
+}
+
+/* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
+ * page departing, the pool breaking, and the ends a load meets at every
+ * state, each case failing if its rule is broken. */
+static int frames_record_count(const char *line) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    int n=0;
+    for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
+    return n;
+}
+static bool frames_doc_text_has(const os64_html_document_t *doc, const char *needle) {
+    if (doc==NULL) return false;
+    for (os64_html_node_t *n=doc->document;n;n=(os64_html_node_t *)next_within(n,doc->document))
+        if (n->kind==OS64_HTML_TEXT && strstr(n->text,needle)!=NULL) return true;
+    return false;
+}
+static bool frames_job_for(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) if (os64_streq(frame_jobs[i].job->url,url)) return true;
+    return false;
+}
+/* The worker's part for the trip of `url`, part way: an HTML head and the
+ * first `n` bytes of `body` posted, no verdict, the trip still out. */
+static bool frame_land_part(const char *url, const char *body, size_t n) {
+    for (int i=0;i<nframe_jobs;i++) {
+        if (!os64_streq(frame_jobs[i].job->url,url)) continue;
+        way_head_t head;
+        memset(&head,0,sizeof(head));
+        head.status=200;
+        os64_strcopy(head.reason,sizeof(head.reason),"OK");
+        os64_strcopy(head.content_type,sizeof(head.content_type),"text/html");
+        os64_strcopy(head.charset,sizeof(head.charset),"utf-8");
+        os64_strcopy(head.url,sizeof(head.url),url);
+        head.body=WAY_BODY_HTML;
+        yonder_mail_post_head(frame_jobs[i].job->mail,&head);
+        return yonder_mail_post(frame_jobs[i].job->mail,body,n,frames_never_cancelled,NULL);
+    }
+    return false;
+}
+/* The pool broken and destroyed, as the window meets it: every trip it
+ * held released, and nothing more may be submitted. */
+static void frames_pool_breaks(void) {
+    while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
+    pool_open=false; g.pool=NULL;
+}
+static void frames_load_rules_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    const char *hung="<p id=out>-</p><iframe id=h0 src=h0></iframe><iframe id=h1 src=h1></iframe>"
+                     "<iframe id=h2 src=h2></iframe><iframe id=h3 src=h3></iframe><iframe id=w src=w></iframe>";
+    char name[240];
+    unsigned cancels, submits;
+
+    /* THE WAKE (frames_load_turn § THE WAKE), the loop's order in a pass:
+     * the loads' turn, the scripts' turn, the frames' turn, the bells. A
+     * timer sets an idle page's iframe.src: the pass that queued it rings,
+     * and the next starts it, with no input. */
+    {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a></iframe><script>setTimeout(function(){"
+                         "document.getElementById('a').src='f.html'},50)</script>","https://fixture.test/page",true);
+        script_turn(); frames_turn();
+        bool more=frames_load_turn();
+        script_turn(); frames_turn();
+        bool idle_rang=frames_load_bell(more);
+        Page *a=frames_of(&g.page,"a");
+        check(a!=NULL && a->load==NULL && !idle_rang,"frames wake: an idle page's pass owes the loads nothing and rings nothing");
+        now_ms+=100;
+        more=frames_load_turn();
+        script_turn(); frames_turn();
+        bool rang=frames_load_bell(more);
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED && nframe_jobs==0 && rang,
+              "frames wake: a timer's src QUEUES the frame after the loads' turn, and the pass's close rings BELL_FRAMES");
+        more=frames_load_turn();
+        check(nframe_jobs==1 && frames_job_for("https://fixture.test/f.html") && !frames_load_bell(more),
+              "frames wake: the next pass starts it, and owes nothing more (its mail rings for itself)");
+        (void)frames_load_settle(NULL);
+        check(os64_streq(frames_text_in(a,"x"),"framed"),"frames wake: and the frame loads with no input");
+        frames_load_drop();
+        check(live==before,"frames wake: the drop returns the heap");
+    }
+    /* Four frames hang and a fifth waits; script removes a hung one after
+     * the loads' turn ran: its slot frees, so the pass rings, and the next
+     * pass starts the fifth. */
+    {
+        frames_load_page(hung,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_running_n==4 && s_frame_queued==1 && !frames_load_bell(false),
+              "frames wake: four hung, one QUEUED, no slot free: a pass owes nothing");
+        bool more=frames_load_turn();
+        check(frames_js("document.getElementById('h1').remove()"),"frames wake: a hung frame removed");
+        for (int i=0;i<4;i++) frames_turn();
+        bool rang=frames_load_bell(more);
+        check(frames_of(&g.page,"h1")==NULL && s_frame_running_n==3 && s_frame_queued==1 && rang,
+              "frames wake: the freed slot, with a load waiting, rings BELL_FRAMES");
+        (void)frames_load_turn();
+        check(s_frame_running_n==4 && s_frame_queued==0 && frames_job_for("https://fixture.test/w"),
+              "frames wake: the next pass starts the waiting frame");
+        frames_load_drop();
+    }
+
+    /* THE QUEUE IS BIRTH ORDER: four running, A and B QUEUED, script
+     * prepends C; C was born last, so it starts last. */
+    {
+        static const char *const names[]={"m0","m1","m2","m3","qa","qb","qc"};
+        static char urls[7][48];
+        for (int i=0;i<7;i++) {
+            snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/%s",names[i]);
+            fake_answer(NULL,urls[i],200,html_type,"<p id=x>m</p>");
+        }
+        frames_load_page("<p id=out>-</p><iframe src=m0></iframe><iframe src=m1></iframe><iframe src=m2></iframe>"
+                         "<iframe src=m3></iframe><iframe id=A src=qa></iframe><iframe id=B src=qb></iframe>",
+                         "https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frames_js("var c=document.createElement('iframe');c.id='C';c.src='qc';"
+                        "document.body.insertBefore(c,document.body.firstChild)"),"frames order: C prepended");
+        frames_turn();
+        check(s_frame_running_n==4 && s_frame_queued==3,"frames order: four running, A, B and C QUEUED");
+        char order[32]="";
+        for (int round=0;round<40 && s_frame_loads>0;round++) {
+            if (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+            (void)frames_load_turn();
+            for (int i=0;i<nframe_jobs;i++) {
+                const char *u=frame_jobs[i].job->url;
+                if (strncmp(u,"https://fixture.test/q",22)==0 && strstr(order,u+21)==NULL) {
+                    strcat(order,u+21); strcat(order," ");
+                }
+            }
+        }
+        check(os64_streq(order,"qa qb qc "),"frames order: the QUEUED start in the order they were born: A, B, then C");
+        frames_load_drop();
+    }
+
+    /* TEARDOWN WHILE QUEUED, with the fifth frame waiting: its element
+     * removed, its src changed, and the root dropped. */
+    for (int how=0;how<3;how++) {
+        size_t before=live;
+        cancels=frame_cancels; submits=frame_submits;
+        frames_load_page(hung,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        if (how==0) {
+            check(frames_js("document.getElementById('w').remove()"),"frames queued: the waiting frame removed");
+            for (int i=0;i<4;i++) frames_turn();
+            check(frames_of(&g.page,"w")==NULL && s_frame_loads==4 && s_frame_queued==0 && s_frame_running_n==4 &&
+                  frame_cancels==cancels,"frames queued: a QUEUED frame removed leaves the queue, cancelling nothing");
+        } else if (how==1) {
+            check(frames_js("document.getElementById('w').src='w2'"),"frames queued: the waiting frame's src changed");
+            frames_turn();
+            Page *w=frames_of(&g.page,"w");
+            check(w!=NULL && w->load!=NULL && w->load->state==FRAME_LOAD_QUEUED &&
+                  os64_streq(w->load->url,"https://fixture.test/w2") && s_frame_loads==5 && s_frame_queued==1 &&
+                  s_frame_running_n==4 && frame_cancels==cancels && frame_submits==submits+4,
+                  "frames queued: a QUEUED frame's src changed keeps its one place in the queue, at the new address");
+        }
+        frames_load_drop();
+        snprintf(name,sizeof(name),"frames queued: %s, the root dropped: no load counted, the four trips cancelled, the heap back",
+                 how==0 ? "removed" : how==1 ? "src changed" : "nothing else");
+        check(s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0 && frame_cancels==cancels+4 && live==before,name);
+    }
+
+    /* THE POOL BREAKS (frames_orphaned) with one frame mid-body, three
+     * whose heads never came, and one QUEUED. */
+    {
+        char *longb=frames_long_body("one",64*1024);
+        size_t before=live;
+        frames_load_page("<p id=out>-</p><iframe id=a src=long></iframe><iframe id=b src=h1></iframe>"
+                         "<iframe id=c src=h2></iframe><iframe id=d src=h3></iframe><iframe id=e src=w></iframe>",
+                         "https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frame_land_part("https://fixture.test/long",longb,20000),"frames orphaned: part of a body posted");
+        (void)frames_load_turn();
+        Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_PARSING && os64_streq(frames_text_in(a,"x"),"one"),
+              "frames orphaned: one frame committed and parsing, its verdict not in");
+        frames_pool_breaks();
+        frames_orphaned();
+        check(a->load==NULL && os64_streq(a->way.url,"https://fixture.test/long") && os64_streq(frames_text_in(a,"x"),"one") &&
+              frames_record_has("failed (the background workers stopped): https://fixture.test/long"),
+              "frames orphaned: a frame mid-body keeps what was read, and the record says why the rest is not");
+        check(b->load==NULL && b->frame_origin.opaque && os64_streq(b->way.url,"about:blank") &&
+              frames_record_has("failed (the background workers stopped): https://fixture.test/h1") &&
+              s_frame_queued==1 && s_frame_running_n==0,
+              "frames orphaned: a frame with no head fails, and the QUEUED one still waits");
+        (void)frames_load_turn();
+        check(s_frame_loads==0 && frames_of(&g.page,"e")->load==NULL &&
+              frames_record_has("failed (the background workers stopped): https://fixture.test/w"),
+              "frames orphaned: the QUEUED one fails as it starts, nothing submitted");
+        frames_load_drop();
+        check(live==before,"frames orphaned: the drop returns the heap");
+        free(longb);
+    }
+
+    /* THE PAGE DEPARTS (page_departs) with four loading and six QUEUED:
+     * every load ends, and no frame of it navigates again, a birth's
+     * included. */
+    {
+        size_t before=live;
+        char html[1024];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<10;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe id=h%d src=h%d></iframe>",i,i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_running_n==4 && s_frame_queued==6,"frames depart: four loading, six QUEUED");
+        cancels=frame_cancels; submits=frame_submits;
+        page_departs();
+        check(s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0 && nframe_jobs==0 &&
+              frame_cancels==cancels+4 && g.page.frames_departed,
+              "frames depart: the page departing ends every load of its frames, cancelling the four trips");
+        Page *h5=frames_of(&g.page,"h5");
+        frame_navigate(h5);
+        for (int i=0;i<4;i++) frames_turn();
+        bool more=frames_load_turn();
+        check(h5->load==NULL && frame_submits==submits && s_frame_loads==0 && !frames_load_bell(more),
+              "frames depart: no frame of a departed page navigates again, and nothing is asked");
+        frames_load_drop();
+        check(live==before,"frames depart: the drop returns the heap");
+    }
+    /* Through the loop: the arriving page's parse begins (its verdict not
+     * in, so the first page stays on screen), and its frames start, none
+     * of the departed page's ahead of them. */
+    {
+        char html[1024];
+        size_t at=0;
+        for (int i=0;i<10;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=o%d></iframe>",i);
+        loop_page(html);
+        check(loop_settle(),"frames depart: the first page loads");
+        frames_turn(); (void)frames_load_turn();
+        check(g.page.tree!=NULL && s_frame_running_n==4 && s_frame_queued==6,
+              "frames depart: the first page shown, four of its ten frames loading");
+        cancels=frame_cancels; submits=frame_submits;
+        check(frames_js("location.href='next.html'") && g.stream.active && s_frame_running_n==4,
+              "frames depart: a navigation asked for, the frames still loading");
+        way_head_t h=stream_head("text/html","",false);
+        os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/next.html");
+        char *next=pad_page("<p>next</p><iframe src=n0></iframe><iframe src=n1></iframe><iframe src=n2></iframe>"
+                            "<iframe src=n3></iframe><iframe src=n4></iframe>");
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)next,strlen(next),YONDER_STREAM_CHUNK);
+        free(next);
+        (void)stream_turn();
+        check(g.stream.active && g.page.frames_departed && frame_cancels==cancels+4 && s_frame_loads==0,
+              "frames depart: the arriving page's parse ends the loads of the page still on screen");
+        for (int i=0;i<6;i++) { frames_turn(); (void)frames_load_turn(); (void)stream_turn(); }
+        bool theirs=nframe_jobs==4;
+        for (int i=0;i<nframe_jobs;i++) theirs=theirs && strncmp(frame_jobs[i].job->url,"http://fixture.test/n",21)==0;
+        check(g.page.frames_departed && theirs && frame_submits==submits+4,
+              "frames depart: the arriving page's frames start first, none of the first page's");
+        loop_drop();
+        check(nframe_jobs==0,"frames depart: the window's drop leaves no trip out");
+        while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
+        fake_fetch_reset();
+    }
+
+    /* A GRANDCHILD'S LOAD ends with its parent frame's document: the parent
+     * superseded (its commit drops its frames) and removed. */
+    for (int how=0;how<2;how++) {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/p.html",200,html_type,"<p id=x>parent</p><iframe id=g src=g.html></iframe>");
+        fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=p.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        (void)frame_land("https://fixture.test/p.html");
+        Page *a=frames_of(&g.page,"a");
+        for (int i=0;i<4 && a->load!=NULL;i++) (void)frames_load_turn();
+        frames_turn(); (void)frames_load_turn();
+        Page *gc=frames_of(a,"g");
+        check(a->load==NULL && gc!=NULL && gc->load!=NULL && gc->load->state==FRAME_LOAD_FETCHING && nframe_jobs==1,
+              "frames grandchild: a frame's own frame is fetching");
+        cancels=frame_cancels;
+        if (how==0) {
+            check(frames_js("document.getElementById('a').src='two.html'"),"frames grandchild: its parent superseded");
+            frames_turn(); (void)frames_load_turn();
+            (void)frame_land("https://fixture.test/two.html");
+            for (int i=0;i<4 && a->load!=NULL;i++) (void)frames_load_turn();
+            check(os64_streq(frames_text_in(a,"x"),"two") && frames_children(a)==0,
+                  "frames grandchild: the parent's commit drops its old document's frames");
+        } else {
+            check(frames_js("document.getElementById('a').remove()"),"frames grandchild: its parent removed");
+            for (int i=0;i<4;i++) frames_turn();
+            check(g.page.first_child==NULL,"frames grandchild: the parent goes");
+        }
+        snprintf(name,sizeof(name),"frames grandchild: its parent %s mid-load, its trip is cancelled and no load is counted",
+                 how==0 ? "superseded" : "removed");
+        check(nframe_jobs==0 && frame_cancels==cancels+1 && s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0,name);
+        frames_load_drop();
+        check(live==before,"frames grandchild: the drop returns the heap");
+    }
+
+    /* A REFUSED FRAME AND A FAILED ONE, same-origin, each touched before
+     * its end and not: script reads contentDocument null after. */
+    {
+        fake_answer(NULL,"https://fixture.test/no1",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n","<p id=x>no</p>");
+        fake_answer(NULL,"https://fixture.test/no2",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n","<p id=x>no</p>");
+        fake_answer_t *g1=fake_answer(NULL,"https://fixture.test/gone1",200,html_type,"<p id=x>never</p>");
+        g1->fail=OS64_FETCH_TLS_FAILED; g1->fail_reason="the certificate is not trusted";
+        fake_answer_t *g2=fake_answer(NULL,"https://fixture.test/gone2",200,html_type,"<p id=x>never</p>");
+        g2->fail=OS64_FETCH_TLS_FAILED; g2->fail_reason="the certificate is not trusted";
+        frames_load_page("<p id=out>-</p><iframe id=r1 src=no1></iframe><iframe id=r2 src=no2></iframe>"
+                         "<iframe id=f1 src=gone1></iframe><iframe id=f2 src=gone2></iframe>","https://fixture.test/page",true);
+        frames_turn();
+        check(frames_js("var d=function(i){return document.getElementById(i)};window.R=d('r1').contentWindow;"
+                        "window.F=d('f1').contentWindow;document.getElementById('out').textContent="
+                        "[d('r1').contentDocument!==null,d('f1').contentDocument!==null].join(',')") &&
+              probe_text_is("out","true,true"),
+              "frames ended: touched before its end, a frame's about:blank is its parent's to read");
+        (void)frames_load_settle(NULL);
+        check(frames_js("var d=function(i){return document.getElementById(i)};document.getElementById('out').textContent="
+                        "[d('r1').contentDocument===null,d('r2').contentDocument===null,d('f1').contentDocument===null,"
+                        "d('f2').contentDocument===null,R===d('r1').contentWindow].join(',')") &&
+              probe_text_is("out","true,true,true,true,true"),
+              "frames ended: refused or failed, touched before or after, its contentDocument reads null, the window the same");
+        frames_load_drop();
+    }
+
+    /* CUT MID-BODY after the commit, and a body bigger than the frame's
+     * parser takes: what was read stays, and the record says why. */
+    {
+        char *longb=frames_long_body("one",64*1024);
+        fake_answer(NULL,"https://fixture.test/cut.html",200,html_type,longb)->cut=24000;
+        frames_load_page("<p id=out>-</p><iframe id=a src=cut.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        Page *a=frames_of(&g.page,"a");
+        check(a->load==NULL && os64_streq(a->way.url,"https://fixture.test/cut.html") && os64_streq(frames_text_in(a,"x"),"one") &&
+              frames_record_count("): https://fixture.test/cut.html")==1 && frames_record_has("FAILED frame: failed ("),
+              "frames cut: a stream cut mid-body keeps what was read, and the record says so");
+        frames_load_drop();
+        fake_answer(NULL,"https://fixture.test/big.html",200,html_type,longb);
+        frames_load_page("<p id=out>-</p><iframe id=a src=big.html></iframe>","https://fixture.test/page",true);
+        page_memory_set((yonder_page_memory_t){.tree=(size_t)16<<10});     /* the frame's parser's alone */
+        (void)frames_load_settle(NULL);
+        page_memory_set((yonder_page_memory_t){0});
+        a=frames_of(&g.page,"a");
+        check(a->load==NULL && os64_streq(frames_text_in(a,"x"),"one") &&
+              frames_record_has("failed (bigger or deeper than this browser reads; what was read is shown): https://fixture.test/big.html"),
+              "frames cut: a body bigger than the parser takes keeps what was read, and the record says so");
+        frames_load_drop();
+        free(longb);
+    }
+
+    /* TEXT: a text/plain frame, and a body shorter than the sniff (judged
+     * at its end, frame_load_done). */
+    {
+        fake_answer(NULL,"https://fixture.test/t.txt",200,"Content-Type: text/plain\r\n","plain <b>words</b>");
+        fake_answer(NULL,"https://fixture.test/s.txt",200,"Content-Type: text/plain\r\n","hi");
+        frames_load_page("<p id=out>-</p><iframe id=t src=t.txt></iframe><iframe id=s src=s.txt></iframe>",
+                         "https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        Page *t=frames_of(&g.page,"t"), *s=frames_of(&g.page,"s");
+        check(t!=NULL && os64_streq(t->way.url,"https://fixture.test/t.txt") && frames_doc_text_has(t->way.doc,"plain <b>words</b>"),
+              "frames text: a text/plain frame shows its text as text");
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/s.txt") && frames_doc_text_has(s->way.doc,"hi"),
+              "frames text: a body shorter than the sniff is committed at its end and shown");
+        frames_load_drop();
+    }
+
+    /* A PICTURE AND A SOUND are not shown in a frame, scripts on and off:
+     * a MISSING line, and an empty document of the final address's origin. */
+    for (int scripts=0;scripts<2;scripts++) {
+        fake_answer(NULL,"https://fixture.test/pr",302,"Location: https://a.test/pic.png\r\n","");
+        fake_answer(NULL,"https://a.test/pic.png",200,"Content-Type: image/png\r\n","\x89PNG");
+        fake_answer(NULL,"https://fixture.test/sr",302,"Location: https://b.test/s.mp3\r\n","");
+        fake_answer(NULL,"https://b.test/s.mp3",200,"Content-Type: audio/mpeg\r\n","ID3");
+        frames_load_page("<p id=out>-</p><iframe id=p src=pr></iframe><iframe id=s src=sr></iframe>",
+                         "https://fixture.test/page",scripts==1);
+        (void)frames_load_settle(NULL);
+        Page *p=frames_of(&g.page,"p"), *s=frames_of(&g.page,"s");
+        snprintf(name,sizeof(name),"frames media (scripts %s): a picture is MISSING, its empty document of the final address's origin",
+                 scripts?"on":"off");
+        check(p!=NULL && p->load==NULL && os64_streq(p->way.url,"about:blank") && !p->frame_origin.opaque &&
+              os64_streq(p->frame_origin.host,"a.test") && frames_record_has("image: https://a.test/pic.png"),name);
+        snprintf(name,sizeof(name),"frames media (scripts %s): a sound is MISSING, never a body that is no page, of its final origin",
+                 scripts?"on":"off");
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"about:blank") && !s->frame_origin.opaque &&
+              os64_streq(s->frame_origin.host,"b.test") && frames_record_has("media: https://b.test/s.mp3") &&
+              !frames_record_has("not a page"),name);
+        frames_load_drop();
+    }
+
+    /* THE COMMIT REFUSED A WINDOW: the frame's window on about:blank holds
+     * the last the cluster gives, so its commit's new binding is refused;
+     * it goes on windowless, showing its document, with one FAILED line,
+     * and the hook refuses at once after. Twice, the heap counted after the
+     * first: the window keeps what the first refusal uses. */
+    for (int pass=0;pass<2;pass++) {
+        size_t before=live;
+        probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+        fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+        frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+        probe_script_memory=0;
+        script_turn(); frames_turn();
+        check(frames_js("window.S=document.getElementById('s').contentWindow;var got=1;"
+                        "for(var i=0;i<80;i++){var f=document.createElement('iframe');document.body.appendChild(f);"
+                        "if(f.contentWindow===null)break;got++;f.remove();}"
+                        "document.getElementById('out').textContent=String(got)") && atoi(probe_text_of("out"))>1,
+              "frames windowless: the cluster's windows spent, one of them the frame's on about:blank");
+        (void)frames_load_settle(NULL);
+        Page *s=frames_of(&g.page,"s");
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/same.html") &&
+              os64_streq(frames_text_in(s,"x"),"same") && s->frame_windowless && s->frame_host==NULL &&
+              frames_record_count("not admitted")==1,
+              "frames windowless: a commit refused its window goes on without one, its document shown, one FAILED line");
+        check(frames_js("document.getElementById('out').textContent=String(document.getElementById('s').contentWindow===null)") &&
+              probe_text_is("out","true") && s->frame_host==NULL && frames_record_count("not admitted")==1,
+              "frames windowless: and the hook refuses it at once after, saying nothing more");
+        frames_load_drop();
+        if (pass==1) check(live==before,"frames windowless: the drop returns the heap");
+    }
+
+    /* SCRIPTS TURNED OFF in the middle of a joined frame's parse: the root
+     * host goes and the page reloads; the frame's load goes on or ends,
+     * and nothing is read after it is freed. */
+    {
+        char *longb=frames_long_body("one",64*1024);
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,longb);
+        size_t before=live;
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frames_js("window.W=document.getElementById('a').contentWindow"),"frames scripts off: the frame touched");
+        (void)frame_land("https://fixture.test/one.html");
+        (void)frames_load_turn();
+        Page *a=frames_of(&g.page,"a");
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_PARSING && a->frame_doc_cluster,
+              "frames scripts off: the frame parsing into a document the cluster holds");
+        settings_use(YONDER_AGENT,false,5);
+        for (int i=0;i<40;i++) { frames_turn(); (void)frames_load_turn(); }
+        check(s_frame_loads==0 && s_frame_running_n==0,"frames scripts off: the load comes to its end, no state left");
+        if (g.stream.active) stream_drop();
+        if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+        frames_load_drop();
+        settings_use(YONDER_AGENT,true,5);
+        check(live==before,"frames scripts off: the drop returns the heap");
+        free(longb);
+    }
+
+    /* THE WINDOW CLOSING: its pool destroyed first, then the page departs
+     * with g.pool NULL, ending every load and cancelling nothing. */
+    {
+        size_t before=live;
+        frames_load_page(hung,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        cancels=frame_cancels;
+        frames_pool_breaks();
+        page_departs();
+        check(s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0 && frame_cancels==cancels,
+              "frames close: the page departing with the pool gone ends every load and cancels nothing");
+        frames_load_drop();
+        check(live==before,"frames close: the drop returns the heap");
+    }
+}
+
+/* A FRAME INSIDE AN ABOUT:BLANK FRAME (yonder.c page_base_address): its
+ * relative src resolves against the creator's document base, a `<base>` in
+ * the blank document itself winning, while the document's own address
+ * stays "about:blank" for the chain the address is judged against. */
+static const char *frames_base_make(const char *where, const char *id, const char *src) {
+    static char code[1024];
+    snprintf(code,sizeof(code),"var d=%s;var f=d.createElement('iframe');f.id='%s';%s%s%sd.body.appendChild(f)",
+             where,id,src!=NULL ? "f.src='" : "",src!=NULL ? src : "",src!=NULL ? "';" : "");
+    return code;
+}
+static void frames_load_base_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    const char *n_doc="document.getElementById('n').contentDocument";
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    way_origin_t origins[WAY_FRAME_DEPTH_MAX];
+    char base[OS64_FETCH_URL_MAX], url[OS64_FETCH_URL_MAX];
+
+    /* One blank level: the parent's sibling address; the chain names the
+     * blank document "about:blank". */
+    {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/dir/child.html",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"g","child.html")),"frames base: a frame with a relative src inserted in a blank frame");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *gc=n!=NULL ? frames_of(n,"g") : NULL;
+        size_t depth=gc!=NULL ? frame_chain(gc,urls,origins) : 0;
+        check(gc!=NULL && gc->load!=NULL && os64_streq(gc->load->url,"https://fixture.test/dir/child.html"),
+              "frames base: its relative src resolves against the creator's address, not about:blank");
+        check(depth==2 && os64_streq(urls[0],"about:blank") && os64_streq(urls[1],"https://fixture.test/dir/page") &&
+              os64_streq(n->way.url,"about:blank"),
+              "frames base: the chain it is judged against names the blank document about:blank");
+        (void)frames_load_settle(NULL);
+        check(frames_requested("https://fixture.test/dir/child.html") && os64_streq(frames_text_in(gc,"x"),"child"),
+              "frames base: and it loads that address");
+        frames_load_drop();
+        check(live==before,"frames base: the drop returns the heap");
+    }
+    /* Two blank levels deep. */
+    {
+        fake_answer(NULL,"https://fixture.test/dir/deep.html",200,html_type,"<p id=x>deep</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"m",NULL)),"frames base: a blank frame in a blank frame");
+        frames_turn();
+        check(frames_js(frames_base_make("document.getElementById('n').contentDocument.getElementById('m').contentDocument",
+                                         "g","deep.html")),
+              "frames base: a frame with a relative src two blank levels deep");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *m=n!=NULL ? frames_of(n,"m") : NULL, *gc=m!=NULL ? frames_of(m,"g") : NULL;
+        size_t depth=gc!=NULL ? frame_chain(gc,urls,origins) : 0;
+        check(gc!=NULL && gc->load!=NULL && os64_streq(gc->load->url,"https://fixture.test/dir/deep.html") && depth==3 &&
+              os64_streq(urls[0],"about:blank") && os64_streq(urls[1],"about:blank"),
+              "frames base: two blank levels deep it resolves against the first document that is not blank");
+        (void)frames_load_settle(NULL);
+        check(os64_streq(frames_text_in(gc,"x"),"deep"),"frames base: and loads it");
+        frames_load_drop();
+    }
+    /* A `<base href>` in the blank document itself wins; one in the
+     * creator's document moves what the blank one inherits. */
+    {
+        fake_answer(NULL,"https://a.test/elsewhere/x.html",200,html_type,"<p id=x>based</p>");
+        fake_answer(NULL,"https://fixture.test/based/y.html",200,html_type,"<p id=x>creator</p>");
+        frames_load_page("<head><base href='https://fixture.test/based/'></head><p id=out>-</p><iframe id=n></iframe>"
+                         "<iframe id=k></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("var d=document.getElementById('n').contentDocument;var b=d.createElement('base');"
+                        "b.href='https://a.test/elsewhere/';d.head.appendChild(b)") &&
+              frames_js(frames_base_make(n_doc,"g","x.html")) &&
+              frames_js(frames_base_make("document.getElementById('k').contentDocument","g","y.html")),
+              "frames base: a base in one blank frame, none in the other, a relative src in each");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *k=frames_of(&g.page,"k");
+        Page *gn=n!=NULL ? frames_of(n,"g") : NULL, *gk=k!=NULL ? frames_of(k,"g") : NULL;
+        check(gn!=NULL && gn->load!=NULL && os64_streq(gn->load->url,"https://a.test/elsewhere/x.html"),
+              "frames base: a <base href> in the blank document itself wins");
+        check(gk!=NULL && gk->load!=NULL && os64_streq(gk->load->url,"https://fixture.test/based/y.html"),
+              "frames base: with none, it inherits the creator's document base, the creator's <base> included");
+        (void)frames_load_settle(NULL);
+        frames_load_drop();
+    }
+    /* A refused frame's empty document is of an opaque origin and inherits
+     * nothing: no script can reach it to insert a frame (it is opaque to
+     * every other document), and a relative reference in it resolves to
+     * nothing, as its "about:blank" has no creator to take a base from. */
+    {
+        fake_answer(NULL,"https://fixture.test/no.html",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n",
+                    "<p id=x>no</p>");
+        frames_load_page("<p id=out>-</p><iframe id=r src=no.html></iframe>","https://fixture.test/dir/page",true);
+        (void)frames_load_settle(NULL);
+        Page *r=frames_of(&g.page,"r");
+        check(r!=NULL && r->frame_origin.opaque && !r->frame_inherits && page_base_address(r,base,sizeof(base)) &&
+              os64_streq(base,"about:blank") && !os64_page_resolve_in(r->way.doc,base,"x.html",url,sizeof(url)),
+              "frames base: a refused frame's opaque empty document inherits no base, so a relative reference resolves to nothing");
+        frames_load_drop();
+    }
+    /* The recursion check still judges the addresses: a relative src in a
+     * blank frame naming the page itself is refused before any fetch. */
+    {
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"g","page")),"frames base: a blank frame's frame naming the page");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *gc=n!=NULL ? frames_of(n,"g") : NULL;
+        check(gc!=NULL && gc->load==NULL && nframe_jobs==0 && !frames_requested("https://fixture.test/dir/page") &&
+              frames_record_has("FAILED frame: recursion: https://fixture.test/dir/page"),
+              "frames base: resolved against the creator, it is the page's own address, refused as recursion");
+        frames_load_drop();
+    }
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -15951,12 +17034,21 @@ int main(void)
      * (test_yonder_scripts_host.sh runs the binary both ways). */
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
-        /* YONDER_FRAMES_ONLY=child runs the frames' births, departures and
-         * turns alone; =turns the turns alone. */
-        if (!os64_streq(getenv("YONDER_FRAMES_ONLY"),"child") && !os64_streq(getenv("YONDER_FRAMES_ONLY"),"turns"))
-            frames_root_cases();
-        if (!os64_streq(getenv("YONDER_FRAMES_ONLY"),"turns")) frames_child_cases();
-        frames_turns_cases();
+        /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
+         * turns and loads alone; =turns the turns alone; =load the loads
+         * alone. */
+        const char *only = getenv("YONDER_FRAMES_ONLY");
+        if (os64_streq(only,"load")) {
+            frames_load_cases();
+            frames_load_rules_cases();
+            frames_load_base_cases();
+        } else {
+            if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
+                frames_root_cases();
+            if (!os64_streq(only,"turns")) frames_child_cases();
+            frames_turns_cases();
+            if (!os64_streq(only,"turns")) { frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); }
+        }
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
         check(live==0,"frames: heap empty");
@@ -16226,6 +17318,9 @@ int main(void)
     frames_root_cases();
     frames_child_cases();
     frames_turns_cases();
+    frames_load_cases();
+    frames_load_rules_cases();
+    frames_load_base_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
