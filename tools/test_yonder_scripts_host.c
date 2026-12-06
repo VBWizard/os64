@@ -17080,6 +17080,119 @@ static void frames_load_rules_cases(void) {
     }
 }
 
+/* A FRAME INSIDE AN ABOUT:BLANK FRAME (yonder.c page_base_address): its
+ * relative src resolves against the creator's document base, a `<base>` in
+ * the blank document itself winning, while the document's own address
+ * stays "about:blank" for the chain the address is judged against. */
+static const char *frames_base_make(const char *where, const char *id, const char *src) {
+    static char code[1024];
+    snprintf(code,sizeof(code),"var d=%s;var f=d.createElement('iframe');f.id='%s';%s%s%sd.body.appendChild(f)",
+             where,id,src!=NULL ? "f.src='" : "",src!=NULL ? src : "",src!=NULL ? "';" : "");
+    return code;
+}
+static void frames_load_base_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    const char *n_doc="document.getElementById('n').contentDocument";
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    way_origin_t origins[WAY_FRAME_DEPTH_MAX];
+    char base[OS64_FETCH_URL_MAX], url[OS64_FETCH_URL_MAX];
+
+    /* One blank level: the parent's sibling address; the chain names the
+     * blank document "about:blank". */
+    {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/dir/child.html",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"g","child.html")),"frames base: a frame with a relative src inserted in a blank frame");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *gc=n!=NULL ? frames_of(n,"g") : NULL;
+        size_t depth=gc!=NULL ? frame_chain(gc,urls,origins) : 0;
+        check(gc!=NULL && gc->load!=NULL && os64_streq(gc->load->url,"https://fixture.test/dir/child.html"),
+              "frames base: its relative src resolves against the creator's address, not about:blank");
+        check(depth==2 && os64_streq(urls[0],"about:blank") && os64_streq(urls[1],"https://fixture.test/dir/page") &&
+              os64_streq(n->way.url,"about:blank"),
+              "frames base: the chain it is judged against names the blank document about:blank");
+        (void)frames_load_settle(NULL);
+        check(frames_requested("https://fixture.test/dir/child.html") && os64_streq(frames_text_in(gc,"x"),"child"),
+              "frames base: and it loads that address");
+        frames_load_drop();
+        check(live==before,"frames base: the drop returns the heap");
+    }
+    /* Two blank levels deep. */
+    {
+        fake_answer(NULL,"https://fixture.test/dir/deep.html",200,html_type,"<p id=x>deep</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"m",NULL)),"frames base: a blank frame in a blank frame");
+        frames_turn();
+        check(frames_js(frames_base_make("document.getElementById('n').contentDocument.getElementById('m').contentDocument",
+                                         "g","deep.html")),
+              "frames base: a frame with a relative src two blank levels deep");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *m=n!=NULL ? frames_of(n,"m") : NULL, *gc=m!=NULL ? frames_of(m,"g") : NULL;
+        size_t depth=gc!=NULL ? frame_chain(gc,urls,origins) : 0;
+        check(gc!=NULL && gc->load!=NULL && os64_streq(gc->load->url,"https://fixture.test/dir/deep.html") && depth==3 &&
+              os64_streq(urls[0],"about:blank") && os64_streq(urls[1],"about:blank"),
+              "frames base: two blank levels deep it resolves against the first document that is not blank");
+        (void)frames_load_settle(NULL);
+        check(os64_streq(frames_text_in(gc,"x"),"deep"),"frames base: and loads it");
+        frames_load_drop();
+    }
+    /* A `<base href>` in the blank document itself wins; one in the
+     * creator's document moves what the blank one inherits. */
+    {
+        fake_answer(NULL,"https://a.test/elsewhere/x.html",200,html_type,"<p id=x>based</p>");
+        fake_answer(NULL,"https://fixture.test/based/y.html",200,html_type,"<p id=x>creator</p>");
+        frames_load_page("<head><base href='https://fixture.test/based/'></head><p id=out>-</p><iframe id=n></iframe>"
+                         "<iframe id=k></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("var d=document.getElementById('n').contentDocument;var b=d.createElement('base');"
+                        "b.href='https://a.test/elsewhere/';d.head.appendChild(b)") &&
+              frames_js(frames_base_make(n_doc,"g","x.html")) &&
+              frames_js(frames_base_make("document.getElementById('k').contentDocument","g","y.html")),
+              "frames base: a base in one blank frame, none in the other, a relative src in each");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *k=frames_of(&g.page,"k");
+        Page *gn=n!=NULL ? frames_of(n,"g") : NULL, *gk=k!=NULL ? frames_of(k,"g") : NULL;
+        check(gn!=NULL && gn->load!=NULL && os64_streq(gn->load->url,"https://a.test/elsewhere/x.html"),
+              "frames base: a <base href> in the blank document itself wins");
+        check(gk!=NULL && gk->load!=NULL && os64_streq(gk->load->url,"https://fixture.test/based/y.html"),
+              "frames base: with none, it inherits the creator's document base, the creator's <base> included");
+        (void)frames_load_settle(NULL);
+        frames_load_drop();
+    }
+    /* A refused frame's empty document is of an opaque origin and inherits
+     * nothing: no script can reach it to insert a frame (it is opaque to
+     * every other document), and a relative reference in it resolves to
+     * nothing, as its "about:blank" has no creator to take a base from. */
+    {
+        fake_answer(NULL,"https://fixture.test/no.html",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n",
+                    "<p id=x>no</p>");
+        frames_load_page("<p id=out>-</p><iframe id=r src=no.html></iframe>","https://fixture.test/dir/page",true);
+        (void)frames_load_settle(NULL);
+        Page *r=frames_of(&g.page,"r");
+        check(r!=NULL && r->frame_origin.opaque && !r->frame_inherits && page_base_address(r,base,sizeof(base)) &&
+              os64_streq(base,"about:blank") && !os64_page_resolve_in(r->way.doc,base,"x.html",url,sizeof(url)),
+              "frames base: a refused frame's opaque empty document inherits no base, so a relative reference resolves to nothing");
+        frames_load_drop();
+    }
+    /* The recursion check still judges the addresses: a relative src in a
+     * blank frame naming the page itself is refused before any fetch. */
+    {
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"g","page")),"frames base: a blank frame's frame naming the page");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *gc=n!=NULL ? frames_of(n,"g") : NULL;
+        check(gc!=NULL && gc->load==NULL && nframe_jobs==0 && !frames_requested("https://fixture.test/dir/page") &&
+              frames_record_has("FAILED frame: recursion: https://fixture.test/dir/page"),
+              "frames base: resolved against the creator, it is the page's own address, refused as recursion");
+        frames_load_drop();
+    }
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -17097,13 +17210,16 @@ int main(void)
         if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
+            frames_load_base_cases();
             frames_resource_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
             if (!os64_streq(only,"turns")) frames_child_cases();
             frames_turns_cases();
-            if (!os64_streq(only,"turns")) { frames_load_cases(); frames_load_rules_cases(); frames_resource_cases(); }
+            if (!os64_streq(only,"turns")) {
+                frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
+            }
         }
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
@@ -17376,6 +17492,7 @@ int main(void)
     frames_turns_cases();
     frames_load_cases();
     frames_load_rules_cases();
+    frames_load_base_cases();
     frames_resource_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");

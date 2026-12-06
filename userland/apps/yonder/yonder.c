@@ -962,7 +962,8 @@ typedef struct Page {
     // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
     // for none (FrameLoad); the origin of the document it shows, its
     // parent's when `frame_inherits` (an about:blank document, and the
-    // empty one of a frame past the bounds), its final address's for a
+    // empty one of a frame past the bounds, whose relative references
+    // resolve against the parent's base: page_base_address), its final address's for a
     // load, opaque for the empty document of a refused or failed one;
     // whether it has ever navigated (an about:blank `src` at birth asks
     // nothing of a frame that never has); and `frame_windowless`: a
@@ -4135,6 +4136,45 @@ static char *page_address(Page *p, size_t *cap)
     return p->way.url;
 }
 
+// WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
+// document's own `<base href>` (os64_page_resolve_in applies that): HTML's
+// fallback base URL, in `out`. A Page's own address, except a frame
+// showing an about:blank document of its parent's origin
+// (`frame_inherits`), whose fallback is its creator's document base URL:
+// the parent document's base (moved by a `<base href>` there, or itself
+// inherited when the parent shows such a document too), taken as the
+// parent's document stands now rather than when this one was made. An
+// empty document of an opaque origin (a refused or failed frame's)
+// inherits nothing: its "about:blank" resolves no relative reference. This
+// is a base and not the document's address: a frame's chain, its location
+// and the record name page_address's. False when the answer does not fit
+// `cap`, or there was no memory to read a base.
+static bool page_base_address(Page *p, char *out, size_t cap)
+{
+    // The inheriting levels above `p`, then down from the nearest Page
+    // that does not inherit, each level's base read in its parent's
+    // document against the fallback the level above left.
+    size_t up = 0, have;
+    Page *top = p;
+    for (; top->parent != NULL && top->frame_inherits; top = top->parent)
+        up++;
+    if (os64_strcopy(out, cap, page_address(top, &have)) >= cap)
+        return false;
+    char fallback[OS64_FETCH_URL_MAX];
+    for (; up > 0; up--) {
+        Page *level = p;
+        for (size_t k = 1; k < up; k++)
+            level = level->parent;
+        os64_html_document_t *doc = frames_doc(level->parent);
+        if (doc == NULL)
+            continue;
+        if (os64_strcopy(fallback, sizeof(fallback), out) >= sizeof(fallback) ||
+            !os64_page_base_in(doc, fallback, out, cap))
+            return false;
+    }
+    return true;
+}
+
 // The origin of `p`'s document: a root's from its address, a frame's as
 // its commit left it (Page.frame_origin).
 static void page_origin(Page *p, way_origin_t *out)
@@ -4295,8 +4335,9 @@ static void frames_loads_end(Page *p)
     }
 }
 
-// `c` NAVIGATES to its element's `src`, resolved against its parent's
-// document as it stands, the load in hand ending first (frame_load_end):
+// `c` NAVIGATES to its element's `src`, resolved in its parent's document
+// as it stands (that document's `<base href>`, else its fallback base,
+// page_base_address), the load in hand ending first (frame_load_end):
 // judged, then committed now or QUEUED (this section's head). Under a
 // page that has departed (page_departs) it does nothing more: its scripts
 // are retired, so no `src` changes, but the pass's frames' turn can still
@@ -4307,10 +4348,9 @@ static void frame_navigate(Page *c)
     if (page_root(c)->frames_departed)
         return;
     const os64_html_attr_t *src = os64_html_attr(c->frame, "src");
-    char url[OS64_FETCH_URL_MAX];
-    size_t cap;
-    bool resolved = src != NULL && src->value[0] != '\0' &&
-                    os64_page_resolve_in(c->frame_doc, page_address(c->parent, &cap), src->value, url, sizeof(url));
+    char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
+    bool resolved = src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
+                    os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
     const char *urls[WAY_FRAME_DEPTH_MAX];
     way_origin_t origins[WAY_FRAME_DEPTH_MAX];
     size_t depth = frame_chain(c, urls, origins);
@@ -4379,7 +4419,8 @@ static void frame_load_stops(Page *c, const char *why)
 // whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
 // of them in a pass); any other address is a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, the
-// parent as its initiator and its referrer.
+// parent as its initiator and its referrer (a parent showing about:blank
+// gives none, where other browsers give its creator's address: DEBTS).
 static void frame_load_start(Page *c)
 {
     FrameLoad *l = c->load;
@@ -4721,24 +4762,11 @@ static bool frames_load_bell(bool stepped)
 // - its referrer is the frame document's address, and an about:blank
 //   document sends none (libway's strip_referrer);
 // - a relative address resolves against the document's base, which for an
-//   about:blank document is its parent's (frame_base);
+//   about:blank document of its parent's origin is its creator's
+//   (page_base_address, the model's and the sheet scan's fallback);
 // - its cookies are the jar's, sent as for the page on screen (DEBTS
 //   § Frames, a frame's SameSite cookies);
 // - it is on no record: a frame's Page has none of its own (DEBTS § Frames).
-
-// The address a frame's document resolves against where it has no `base`
-// of its own: its address, or for an about:blank document of its parent's
-// origin, its parent's document's base (HTML's fallback base URL): the
-// parent's model's when it has one, else what the parent resolves against.
-static const char *frame_base(const Page *c)
-{
-    if (!os64_streq(c->way.url, "about:blank") || c->frame_origin.opaque)
-        return c->way.url;
-    const Page *parent = c->parent;
-    if (page_model(parent) != NULL)
-        return os64_page_base(page_model(parent));
-    return parent->parent != NULL ? frame_base(parent) : parent->way.url;
-}
 
 // A sheet a frame's parse has revealed, unless it is the `style` whose text
 // is still arriving (stream_sheet_add's rule, for the same reason).
@@ -4751,15 +4779,17 @@ static bool frame_sheet_add(void *page, const os64_page_sheet_t *one)
 }
 
 // THE FRAME'S MODEL, made at need: built the first time something asks for
-// it, rebuilt when its document has changed since (page_model_refresh).
-// False on no memory, with no model or the old one.
+// it, over its document's fallback base (page_base_address), and rebuilt
+// when its document has changed since (page_model_refresh). False on no
+// memory, with no model or the old one.
 static bool frame_model(Page *c)
 {
     if (c->way.model != NULL)
         return page_model_refresh(c);
-    if (c->way.doc == NULL)
+    char base[OS64_FETCH_URL_MAX];
+    if (c->way.doc == NULL || !page_base_address(c, base, sizeof(base)))
         return false;
-    c->way.model = os64_page_build(c->way.doc, frame_base(c), NULL, c->state);
+    c->way.model = os64_page_build(c->way.doc, base, NULL, c->state);
     if (c->way.model == NULL)
         return false;
     c->model_version = os64_html_version(c->way.doc);
@@ -4777,12 +4807,13 @@ static void frame_gather(Page *c)
     if (doc == NULL)
         return;
     uint64_t version = os64_html_version(doc);
+    char base[OS64_FETCH_URL_MAX];
     if (c->load != NULL && c->load->parser != NULL) {
-        if (version == c->frame_sheets_at)
+        if (version == c->frame_sheets_at || !page_base_address(c, base, sizeof(base)))
             return;
         c->frame_sheets_at = version;
         preloads_start(c);
-        (void)os64_page_sheets_in(doc, frame_base(c), frame_sheet_add, c);
+        (void)os64_page_sheets_in(doc, base, frame_sheet_add, c);
         return;
     }
     if (version == c->frame_gathered_at)
@@ -4795,7 +4826,7 @@ static void frame_gather(Page *c)
     }
     if (c->frame_gathered_at == 0) {
         preloads_start(c);
-        (void)os64_page_sheets_in(doc, frame_base(c), sheet_add, c);
+        (void)os64_page_sheets_in(doc, os64_page_base(page_model(c)), sheet_add, c);
         sheets_adopted(c);
     } else {
         sheets_restage(c);
