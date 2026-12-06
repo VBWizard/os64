@@ -15,18 +15,22 @@ and counts the windows it got. With <code>frames = on</code> a page has
 room for 64 frame windows, departed ones included (DEBTS.md, "a frame that
 was touched keeps its window's slot"), so this reads <code>64 of 70</code>;
 the page's record says why the rest got none. With the switch off it
-reads <code>0 of 70</code>. The count goes to the console too.</p>
+reads <code>0 of 70</code>. The count, and how long the loop took, go to
+the console too. Each window costs a page's script start, so a slow
+machine can spend yonder's script budget (<code>script_seconds</code>)
+before the 64th.</p>
 <p id="got">-</p>
 <script>
-var got = 0;
+var got = 0, began = performance.now();
 for (var i = 0; i < 70; i++) {
     var f = document.createElement('iframe');
     document.body.appendChild(f);
     if (f.contentWindow !== null) got++;
     f.remove();
 }
+var took = Math.round(performance.now() - began);
 document.getElementById('got').textContent = got + ' of 70';
 document.title = 'frames loop ' + got + ' of 70';
-console.log('RESULT ' + document.title);
+console.log('RESULT ' + document.title + ' in ' + took + ' ms');
 </script>
 </main>

@@ -3898,7 +3898,7 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
     if (a.frame != NULL)
         return;
     const char *why = a.why == YONDER_FRAME_LIMIT
-        ? "not admitted: the page has made 65 windows, its limit (discarded ones count)"
+        ? "not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)"
         : a.why == YONDER_FRAME_MEMORY
         ? "not admitted: the page's script memory has no room for another window (yonder.conf's script_memory_mb)"
         : a.why == YONDER_FRAME_BORROWED
