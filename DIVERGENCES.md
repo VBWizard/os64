@@ -322,6 +322,14 @@ page's script can see them.
   reaches it, since the pointer and the keys over its box are its
   parent's (F.10). Each is a DEBTS.md row booked with F.7.5; other
   browsers deliver all of them.
+- **A frame never offers to save what it was sent.** A frame's address
+  that answers with something no page is made of (a download, an archive)
+  fails the frame: an empty document, and a FAILED line on the page's
+  record with libway's sentence for what came instead. A picture or a
+  sound is not shown in a frame yet: an empty document and a MISSING line
+  (F.9 lays a frame out). Other browsers start a download from a frame,
+  which is how a page can push a file at someone who never asked for it
+  (yonder.c § A frame's load).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The
