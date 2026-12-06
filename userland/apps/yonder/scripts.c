@@ -1203,14 +1203,16 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
                                                              child.binding, element, name != NULL ? name->value : "", &out);
     if (made.context == NULL) {
         // The binding shows nothing and never will: departed, unless the
-        // door did that with the context it consumed, and finished. Its
-        // realm slot stays the cluster's until the page goes.
+        // door did that with the context it consumed. Admission runs with
+        // script on the stack, where a finish answers BUSY (frames.h), so
+        // the binding stays departed and unfinished, its realm slot the
+        // cluster's, until the cluster drains at the root's retire.
         os64_free(f);
         result.why = out.status == OS64_JS_REALM_LIMIT ? YONDER_FRAME_LIMIT : YONDER_FRAME_FAILED;
-        os64_js_outcome_t gone;
-        if (!made.consumed)
+        if (!made.consumed) {
+            os64_js_outcome_t gone;
             (void)os64_dom_depart(child.binding, &gone);
-        (void)os64_dom_depart_finish(child.binding, &gone);
+        }
         return result;
     }
     f->root = s;

@@ -3601,17 +3601,24 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
 static void sheets_leave(Page *p);
 static void pictures_leave(Page *p);
 
+// Pages marked going and not yet freed (frames_going, page_child_free):
+// frames_settle runs while any is.
+static int32_t s_frames_going;
+
 // A frame taken out of its parent's list and freed, its own frames first
 // (page_clear's): what it has out is cancelled, its host freed (its
 // departure has answered true: frames_depart, or its root's retire), its
 // hold on its element released, and its document freed unless it is the
-// cluster's, which frees it with the page.
+// cluster's, which frees it with the page. A going frame leaves the going
+// count here, whichever path frees it.
 static void page_child_free(Page *child)
 {
     Page **at = &child->parent->first_child;
     while (*at != child)
         at = &(*at)->next_sibling;
     *at = child->next_sibling;
+    if (child->frame_going)
+        s_frames_going--;
     sheets_leave(child);
     pictures_leave(child);
     yonder_frame_free(child->frame_host);
@@ -3655,21 +3662,21 @@ static void page_children_free(Page *p)
 // and settled at the end of the pass (frames_settle), its host and its
 // frames' hosts departed first (discard, then finish; a BUSY waits for a
 // later pass), then the Page freed. One whose element is still connected
-// (it moved) is born again. A child's own timers and tasks do not run yet
+// (it moved) is born again, unless it has since gained a `sandbox` or a
+// `srcdoc`. A child's own timers and tasks do not run yet
 // (F.7's B3). With the switch off none of this runs.
 
-static Page *stream_page(void);
-
-// Pages marked going and not yet freed: frames_settle runs while any is.
-static int32_t s_frames_going;
 // frames_match's walks, since the program started (the host's cases count
 // them: a page with no iframe makes none).
 static uint64_t s_frames_walks;
 
-// The document holding `p`'s frames: the parse's while the page arrives.
+// The document holding `p`'s frames: the parse's while the page arrives
+// (what stream_page gives its Page, read without its copies).
 static os64_html_document_t *frames_doc(Page *p)
 {
-    return p == &g.stream.page ? stream_page()->way.doc : p->way.doc;
+    if (p != &g.stream.page)
+        return p->way.doc;
+    return g.stream.parser != NULL ? os64_html_parser_document(g.stream.parser) : NULL;
 }
 
 // The record of the root `p` belongs to.
@@ -3791,17 +3798,9 @@ static bool frames_depart(Page *c)
     return done;
 }
 
-// The going Pages under `c`, `c` included.
-static int32_t frames_going_in(const Page *c)
-{
-    int32_t n = c->frame_going;
-    for (const Page *k = c->first_child; k != NULL; k = k->next_sibling)
-        n += frames_going_in(k);
-    return n;
-}
-
 // The going frames of `p`, and of its frames, freed once their hosts have
-// departed; one whose element is still connected is born again.
+// departed; one whose element is still connected, and still an iframe
+// that gets a Page (frames_iframe), is born again.
 static void frames_settle(Page *p)
 {
     for (Page *c = p->first_child, *next; c != NULL; c = next) {
@@ -3814,8 +3813,7 @@ static void frames_settle(Page *p)
             continue;
         const os64_html_node_t *element = c->frame;
         const os64_html_document_t *doc = c->frame_doc;
-        bool again = element != NULL && frames_connected(doc, element);
-        s_frames_going -= frames_going_in(c);
+        bool again = element != NULL && frames_iframe(element) && frames_connected(doc, element);
         if (again)
             os64_html_hold(doc, element);       // past the Page's release, for the birth
         page_child_free(c);

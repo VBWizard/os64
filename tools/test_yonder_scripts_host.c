@@ -15173,6 +15173,42 @@ static void frames_child_cases(void) {
     probe_drop();
     check(yonder_scripts_frames_left(NULL)==left,"frames child: no root retired with a frame unfinished");
 
+    /* A touched iframe that gains `sandbox` departs at the next placement
+     * and is not born again, then or at any later placement. */
+    probe_page("<p id=out>-</p><iframe id=x></iframe>",true);
+    script_turn(); frames_turn();
+    check(frames_js("var x=document.getElementById('x');x.contentWindow;x.setAttribute('sandbox','');"
+                    "var p=document.createElement('iframe');p.id='p1';document.body.appendChild(p)") &&
+          frames_of(&g.page,"x")!=NULL && frames_of(&g.page,"x")->frame_host!=NULL,
+          "frames child: a touched iframe gains sandbox, and something is placed");
+    Page *xp = frames_of(&g.page,"x");
+    const os64_html_node_t *sandboxed = xp!=NULL ? xp->frame : NULL;
+    frames_turn();
+    bool x_page = false;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
+    check(!x_page && frames_children(&g.page)==1 && frames_of(&g.page,"p1")!=NULL && s_frames_going==0,
+          "frames child: it departs at the end of the pass and is not born again");
+    check(frames_js("var p=document.createElement('iframe');p.id='p2';document.body.appendChild(p)"),
+          "frames child: something placed again");
+    frames_turn();
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
+    check(!x_page && frames_children(&g.page)==2 && frames_of(&g.page,"p2")!=NULL,
+          "frames child: and the next placement births only what it placed");
+    probe_drop();
+
+    /* Going Pages freed by a teardown before their settle (page_clear's
+     * path) leave the going count: the turn has no Page left to settle. */
+    size_t going_live = live;
+    probe_page("<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe>",true);
+    script_turn(); frames_turn();
+    check(frames_js("var a=document.getElementById('a');a.contentWindow;a.remove();document.getElementById('b').remove()"),
+          "frames child: a touched frame and an untouched one removed");
+    frames_follow(&g.page);                     /* the turn's marking, without its settle */
+    check(s_frames_going==2,"frames child: both are marked going");
+    probe_drop();
+    check(s_frames_going==0 && live==going_live && s_kept==NULL,
+          "frames child: freed by the page's drop before their settle, they leave the going count");
+
     /* The holder navigates, the setting changes, the window closes, each
      * with a touched frame: its host ended by the root's retire. */
     const char *touched = "<p id=out>-</p><iframe id=a></iframe>"
