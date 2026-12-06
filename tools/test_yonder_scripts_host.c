@@ -16714,6 +16714,7 @@ static const flow_box_t *frames_box_in(const Page *c, const char *id) {
     return n!=NULL ? flow_box_for(c->tree,n) : NULL;
 }
 static void frames_layout_round(bool measure);
+static int frames_record_count(const char *line);
 static void frames_layout_cases(void) {
     uint64_t started_cycles=s_started_cycles;
     int64_t started_us=s_started_us, step_was=clock_step;
@@ -16904,6 +16905,52 @@ static void frames_layout_round(bool measure) {
     check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,
           "frames layout: a control's value written, the document unchanged, lays the frame out again");
     frames_load_drop();
+
+    /* A layout refused (an allocation failed): the frame is passed over
+     * until what it was tried at moves, the frame after it is laid out,
+     * and the record says so once; its box given another size, it is
+     * tried again. */
+    {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+        fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>two</p>");
+        bool found=false;
+        for (int cut=1;cut<600 && !found;cut++) {
+            frames_load_page("<p id=out>-</p>"
+                             "<iframe id=a src=f.html style='display:block;width:200px;height:100px;border:0'></iframe>"
+                             "<iframe id=b src=g.html style='display:block;width:200px;height:100px;border:0'></iframe>",
+                             "https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            a=frames_of(&g.page,"a");
+            b=frames_of(&g.page,"b");
+            frames_budget(true);
+            laid=s_frames_laid;
+            fail_at=attempts+cut;
+            (void)frames_lay_out();
+            fail_at=0;
+            frames_budget(false);
+            if (a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid) {
+                found=true;
+                laid=s_frames_laid;
+                int passes=frames_lay_all();
+                check(a->tree==NULL && b!=NULL && b->tree!=NULL && s_frames_laid==laid+1 && passes==1 &&
+                      !s_frames_layout_owed,
+                      "frames layout: a refused frame is passed over and the frame after it laid out");
+                s_frames_layout_owed=true;
+                (void)frames_lay_all();
+                check(a->tree==NULL && s_frames_laid==laid+1 &&
+                      frames_record_count("its layout was refused (no memory, or the cascade's ceiling)")==1,
+                      "frames layout: nothing it was tried at moved, it is not tried again; the record says it once");
+                check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: its box widened");
+                (void)script_rebuild();
+                (void)frames_lay_all();
+                check(a->tree!=NULL && !a->frame_tried.on && a->laid_width==(int32_t)zoomed_px(300,g.page.laid_zoom),
+                      "frames layout: its box given another size, the refused frame is laid out");
+            }
+            frames_load_drop();
+        }
+        check(found,"frames layout: an allocation failure refuses a frame's layout");
+    }
 
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */

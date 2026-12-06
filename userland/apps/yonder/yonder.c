@@ -989,6 +989,15 @@ typedef struct Page {
     // at its box; and when its first layout stops waiting for its sheets,
     // 0 while no wait has begun.
     uint64_t frame_laid_at, frame_parent_tree, frame_sheets_due;
+    // A layout refused (no memory, the cascade's ceiling) and what it was
+    // tried at, while `on`: the frame is tried again only when one of them
+    // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
+    struct {
+        bool on, dark, reduced_motion;
+        uint64_t doc, state;
+        uint32_t zoom;
+        int32_t w, h;
+    } frame_tried;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -4947,6 +4956,7 @@ static void frame_document_leave(Page *c)
     c->laid_zoom = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
     c->frame_model_said = c->frame_owed = false;
+    os64_memset(&c->frame_tried, 0, sizeof(c->frame_tried));
     s_frames_owed = true;
 }
 
@@ -5012,15 +5022,22 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
     uint32_t zoom = page_root(c)->laid_zoom;
     if (doc == NULL || c->frame_gathered_at == 0 || c->frame_gathered_at != os64_html_version(doc) || zoom == 0)
         return FRAME_LAYOUT_NONE;
-    bool changed = c->frame_owed || c->frame_laid_at != c->frame_gathered_at || c->laid_zoom != zoom ||
-                   laid_view_moved(c) != NULL;
+    // A refused frame is judged against what it was tried at, a laid-out
+    // one against what it was laid out from.
+    bool refused = c->frame_tried.on && !c->frame_owed && c->frame_tried.doc == c->frame_gathered_at &&
+                   c->frame_tried.zoom == zoom && c->frame_tried.dark == s_dark &&
+                   c->frame_tried.reduced_motion == s_reduce_motion &&
+                   c->frame_tried.state == os64_page_state_version(os64_page_shared_state(page_model(c)));
+    bool changed = !refused && (c->frame_owed || c->frame_laid_at != c->frame_gathered_at ||
+                                c->laid_zoom != zoom || laid_view_moved(c) != NULL);
+    int32_t seen_w = refused ? c->frame_tried.w : c->laid_width;
+    int32_t seen_h = refused ? c->frame_tried.h : c->laid_height;
     if (!changed && c->frame_parent_tree == c->parent->tree_given)
         return FRAME_LAYOUT_NONE;
     const flow_box_t *b = c->parent->tree != NULL ? flow_box_for(c->parent->tree, c->frame) : NULL;
     if (b != NULL)
         *box = yonder_content_rect(b);
-    if (b == NULL || box->w <= 0 || box->h <= 0 ||
-        (!changed && box->w == c->laid_width && box->h == c->laid_height)) {
+    if (b == NULL || box->w <= 0 || box->h <= 0 || (!changed && box->w == seen_w && box->h == seen_h)) {
         // An empty box keeps a changed frame owed: its parent's next tree
         // is looked at again.
         if (!changed)
@@ -5049,12 +5066,35 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
 }
 
 // `c` laid out in `box`, its marks brought level with what it was laid out
-// from. A layout refused for memory leaves them, so the next walk the mark
-// brings tries again.
+// from. A layout refused (no memory, the cascade's ceiling) keeps the tree
+// it has, as the page on screen's does, and marks what it was tried at
+// (frame_tried), so the walks that follow pass it over until one of those
+// moves and the frames after it are laid out; its record says so once
+// until a layout of it succeeds.
 static void frame_lay_out(Page *c, os64_gui_rect_t box)
 {
-    if (!page_lay_out(c, box.w, box.h, page_root(c)->laid_zoom, c))
+    uint32_t zoom = page_root(c)->laid_zoom;
+    if (!page_lay_out(c, box.w, box.h, zoom, c)) {
+        if (!c->frame_tried.on) {
+            size_t have;
+            char line[OS64_FETCH_URL_MAX + 96];
+            os64_snprintf(line, sizeof(line), "its layout was refused (no memory, or the cascade's ceiling): %s",
+                          page_address(c, &have));
+            yonder_diag_failed(frames_diag(c), "frame", line);
+        }
+        c->frame_tried.on = true;
+        c->frame_tried.doc = c->frame_gathered_at;
+        c->frame_tried.state = os64_page_state_version(os64_page_shared_state(page_model(c)));
+        c->frame_tried.zoom = zoom;
+        c->frame_tried.dark = s_dark;
+        c->frame_tried.reduced_motion = s_reduce_motion;
+        c->frame_tried.w = box.w;
+        c->frame_tried.h = box.h;
+        c->frame_parent_tree = c->parent->tree_given;
+        c->frame_owed = false;
         return;
+    }
+    c->frame_tried.on = false;
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
