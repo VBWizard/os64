@@ -200,8 +200,9 @@ function detachedRound() { var d = document.createElement('ul'); d.innerHTML = L
 var detached40Round = detachedRound, prepare_detached = prepare_churn, prepare_detached40 = prepare_churn40;
 // churnu1, listsetu1: the churn and listset shapes beside ONE iframe nobody
 // touches, so it holds no context in any mode: what a page that owns an
-// iframe pays for the host's frame reader (frames_cost.c's frames_follow),
-// which the on mode keeps exactly while the document owns one.
+// iframe pays for keeping libhtml's placement stamp (each placement walks
+// the subtree it moves while the document owns an iframe) and for the
+// host's frame turn (frames_cost.c's frames_follow).
 function makeUntouched(n) {
   for (var i = 0; i < n; i++) { var f = document.createElement('iframe'); f.name = 'frame' + i; document.body.appendChild(f); }
   prepare_churn();

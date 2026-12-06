@@ -94,8 +94,14 @@ struct HDoc {
     /* Owned HTML iframe elements, connected or not, template contents
      * included (os64_html_iframe_count). A tag never changes, so the count
      * moves where a node is made, adopted, merged or reclaimed, and only
-     * there: inserting or removing one costs nothing. */
+     * there. A placement reads it to decide whether to walk for the stamp
+     * below. */
     size_t iframes;
+    /* THE PLACEMENT STAMP (os64_html_iframe_placed): rises when a subtree
+     * holding an HTML iframe is linked into or unlinked from a tree of this
+     * document (h_link, h_detach). The subtree is walked only while a count
+     * says an iframe exists, and nothing allocates. */
+    uint64_t iframe_placed;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;

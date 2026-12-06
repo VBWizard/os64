@@ -17,8 +17,9 @@
  *             window proxy: the origin's own costs)
  *   on        the switch on: cluster, origin, root context and its proxy,
  *             the host's hook (`wanted`), so a frame script touches gets a
- *             context, and the host's frame reader while the document owns
- *             an iframe (frames_follow)
+ *             context, and the host's frame turn after each round: the
+ *             placement stamp compared, the document walked when it moved
+ *             (frames_follow)
  *
  * --start opens a page as yonder starts one: its document, state and model,
  * then the runtime in MODE only at the first need, which for a file is a
@@ -193,39 +194,23 @@ static void wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *ele
     if (os64_dom_context_create(p->cluster, p->context, child.binding, element, name ? name->value : "", &out).context)
         frames_made++;
 }
-/* THE HOST'S FRAME READER in `on` mode, as yonder's frames switch keeps one
- * (yonder.c § Frames): while the document owns an iframe it has a change
- * reader, read once a round (yonder reads it once a pass), whose added and
- * removed runs are walked for iframes; the first look, and a lost log, walk
- * the whole document. NOREADER=1 leaves it out, so its share of a round can
- * be put on it. */
-static os64_html_reader_t *frames_reader;
-static size_t frames_found, frames_log_peak;  /* the log's bytes at the fullest read */
-static void frames_walk(const os64_html_node_t *root)
-{
-    for (const os64_html_node_t *n = root; n; n = os64_html_shadow_including_next(root, n))
-        frames_found += n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME;
-}
+/* THE HOST'S FRAME TURN in `on` mode, as yonder's frames switch keeps one
+ * (yonder.c, frames_turn): once a round (yonder turns once a pass) it
+ * compares the document's placement stamp (os64_html_iframe_placed) with
+ * the one it saw last, and only when it moved walks the document for its
+ * connected iframes. */
+static uint64_t frames_stamp;
+static size_t frames_walks, frames_found;
 static void frames_follow(Page *p, const char *mode)
 {
-    if ((strcmp(mode, "on") && strcmp(mode, "eager")) || getenv("NOREADER") || !os64_html_iframe_count(p->doc))
-        return;
-    const os64_html_change_entry_t *c = NULL;
-    if (!frames_reader) {
-        frames_reader = os64_html_reader_new(p->doc, os64_html_version(p->doc));
-        frames_walk(p->doc->document);
-        return;
-    }
-    if (os64_html_changes_bytes(p->doc) > frames_log_peak) frames_log_peak = os64_html_changes_bytes(p->doc);
-    if (os64_html_changes(frames_reader, &c) < 0) {
-        frames_walk(p->doc->document);
-        return;
-    }
-    for (; c; c = c->next)
-        if (c->kind == OS64_HTML_CHANGE_CHILDREN) {
-            for (size_t i = 0; i < c->nadded; i++) frames_walk(c->added[i]);
-            for (size_t i = 0; i < c->nremoved; i++) frames_walk(c->removed[i]);
-        }
+    if (strcmp(mode, "on") && strcmp(mode, "eager")) return;
+    uint64_t stamp = os64_html_iframe_placed(p->doc);
+    if (stamp == frames_stamp) return;
+    frames_stamp = stamp;
+    frames_walks++;
+    const os64_html_node_t *root = p->doc->document;
+    for (const os64_html_node_t *n = root; n; n = os64_html_shadow_including_next(root, n))
+        frames_found += n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME;
 }
 /* --start's steps, summed over the pages opened. */
 static double t_runtime, t_output, t_intl, t_cluster, t_dom, t_context;
@@ -475,13 +460,12 @@ int main(int argc, char **argv)
         sum += t[r];
     }
     qsort(t, (size_t)rounds, sizeof(double), compare);
-    printf("RESULT %s %s %.2f (median round %.3f) heard %zu frames %zu reader %s (log %zu bytes at most); a round: allocations %llu, "
+    printf("RESULT %s %s %.2f (median round %.3f) heard %zu frames %zu walks %zu (iframes seen %zu); a round: allocations %llu, "
            "clock reads %llu\n", mode, part, sum, t[rounds / 2], misses_heard, frames_made,
-           frames_reader ? "kept" : "none", frames_log_peak,
+           frames_walks, frames_found,
            (unsigned long long)((allocations - allocations_before) / (uint64_t)rounds),
            (unsigned long long)((clock_reads - clock_reads_before) / (uint64_t)rounds));
     free(t);
-    os64_html_reader_free(frames_reader);
     close_page(&p);
     free(setup);
     return 0;
