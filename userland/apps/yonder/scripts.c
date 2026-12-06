@@ -211,8 +211,9 @@ struct yonder_scripts {
     // retired at the window's next safe moment (yonder.c's frames_turn).
     struct yonder_frame *frames;
     bool frames_failed;
-    // The members of frame bindings an admission or a navigation refused
-    // and could not finish: such a binding stays departed and unfinished,
+    // The members of frame bindings that could not be finished, one an
+    // admission or a navigation refused or one a navigation replaced: such
+    // a binding stays departed and unfinished,
     // made with its member as its host, until the cluster drains at this
     // host's retire, so its member is freed when this host is, after
     // retire, chained through `orphan_next`.
@@ -1584,7 +1585,10 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
         // with their contexts; this host has no provider storage of its own
         // to keep for it, so it is finished now, the engine idle. The old
         // document's member ends before the finish and is freed after it,
-        // since the finish reaches the providers it was given.
+        // since the finish reaches the providers it was given; a finish
+        // that did not answer OK leaves the binding unfinished, holding
+        // them, so its member waits for the root's retire (orphans), as a
+        // refused candidate's does below.
         yonder_scripts_t *gone = f->own;
         member_end(gone);
         f->own = next;
@@ -1593,9 +1597,13 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
         f->origin = bound;
         member_bound(next, &child, f->context);
         frames_departed_with(s);
-        if (os64_dom_depart_finish(old, &out) != OS64_JS_OK)
+        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {
+            member_free(gone);
+        } else {
             s->frames_failed = true;
-        member_free(gone);
+            gone->orphan_next = s->orphans;
+            s->orphans = gone;
+        }
         result.frame = f;
         result.why = YONDER_FRAME_ADMITTED;
         return result;

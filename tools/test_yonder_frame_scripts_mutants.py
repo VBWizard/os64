@@ -66,6 +66,10 @@ mutants = [
     ('frame-member-releases-its-items', SCRIPTS,
      '    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
      '    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
+    # A navigation's old member outlives an old binding it could not finish.
+    ('frame-navigate-unfinished-orphaned', SCRIPTS,
+     '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {',
+     '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK || gone != NULL) {', CASES),
     # A member has no module map by any door.
     ('frame-module-not-prepared', SCRIPTS,
      '    if (modular && s->options.modern && s->frame != NULL) {',

@@ -7175,6 +7175,20 @@ os64_dom_admission_t __wrap_os64_dom_create_in_realm_with_origin_and_audio(os64_
     if (a.consumed && a.binding == NULL) frames_consumed_unbound++;
     return a;
 }
+/* The next finishes of a departed binding refused, as a runtime that will
+ * not go quiet refuses one: the binding stays departed and unfinished,
+ * for the cluster's drain. */
+static int frames_refuse_finish;
+os64_js_status_t __real_os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
+os64_js_status_t __wrap_os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_finish > 0) {
+        frames_refuse_finish--;
+        outcome->status = OS64_JS_BUSY;
+        return OS64_JS_BUSY;
+    }
+    return __real_os64_dom_depart_finish(dom, outcome);
+}
 os64_dom_context_result_t __real_os64_dom_context_create(os64_dom_cluster_t *, os64_dom_context_t *, os64_dom_t *,
     const os64_html_node_t *, const char *, os64_js_outcome_t *);
 os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
@@ -16600,6 +16614,30 @@ static void frames_script_cases(void) {
           "frame scripts: a frame's blocking src fails while its parse waits");
     frames_load_drop();
     check(live==before_failed,"frame scripts: a frame freed holding a failed script it has not reported returns the heap");
+    }
+
+    /* A scripted frame navigated, the old binding's finish refused: the
+     * new document is the frame's, the old member waits for the root's
+     * retire (the drain finishes the old binding through it), and the
+     * page's drop returns the heap. */
+    {
+    size_t before_unfinished=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='old'</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_host!=NULL && os64_streq(frames_text_in(a,"x"),"old"),
+          "frame scripts: the frame's first document ran its script");
+    check(frames_js("document.getElementById('a').src='g.html'"),"frame scripts: the scripted frame is navigated");
+    frames_refuse_finish=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(frames_refuse_finish==0 && a!=NULL && a->load==NULL && os64_streq(a->way.url,"https://fixture.test/g.html"),
+          "frame scripts: a navigation whose old binding's finish was refused still commits the new document");
+    frames_load_drop();
+    check(live==before_unfinished,
+          "frame scripts: the unfinished old binding's member waits for the root's retire, and the drop returns the heap");
     }
 
     /* A failure is on the root's record under the frame's address. */
