@@ -403,6 +403,12 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
 static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
 {
     way_leg_t *s = ctx;
+    // A hop that names nowhere is never followed. Without a Location field
+    // at all it is no redirect to Fetch but the final response, which a
+    // frame is judged by and shows (way_open), so what was heard of its
+    // head stays: its framing lines and its disposition.
+    if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE)
+        return OS64_FETCH_HOP_STOP;
     s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
     if (s->frame != NULL)
         s->frame->lines_len = s->frame->omitted_len = 0;
@@ -509,6 +515,18 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         frame->verdict = WAY_FRAME_ALLOWED;
         frame->at[0] = '\0';
         frame->lines_len = frame->omitted_len = 0;
+        // A chain the judgements cannot index, or none, which they would
+        // answer ALLOWED, and a request that is not a frame's (a page's
+        // metadata would send Sec-Fetch-Dest: document and a person's
+        // Sec-Fetch-User) are a caller's mistake, and load nothing.
+        if (frame->n < 1 || frame->n > WAY_FRAME_DEPTH_MAX || s->metadata.dest != WAY_DEST_IFRAME) {
+            if (why)
+                *why = OS64_FETCH_REQUEST_FAILED;
+            leg_say(s, " nothing fetched: a frame's load needs 1 to %d documents above it and a frame's metadata"
+                       " (it had %zu, and %s metadata)", WAY_FRAME_DEPTH_MAX, frame->n,
+                    s->metadata.dest == WAY_DEST_IFRAME ? "a frame's" : "another request's");
+            return false;
+        }
         // The first request is a hop as each redirect is (hop_ask).
         if (way_frame_mixed(url, frame->chain, frame->n) != WAY_FRAME_ALLOWED) {
             frame->verdict = WAY_FRAME_MIXED;
@@ -566,15 +584,24 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         return false;
     }
     const os64_fetch_head_t *head = os64_fetch_head(f);
-    // A FRAME SHOWS ONLY A FINAL RESPONSE: a redirect stopped (mixed, or a
-    // downgrade declined, each said by hop_ask) or one past the limit is a
-    // failure, where a page shows the redirect's own body.
+    // A FRAME SHOWS ONLY A FINAL RESPONSE, where a page shows a redirect's
+    // own body: a redirect that was not followed, or one past the limit, is
+    // a failure. hop_ask has said why for mixed content and a declined
+    // downgrade; every other stop says libfetch's reason. A redirect status
+    // with no Location at all is the final response (Fetch's), and is
+    // judged and shown as one.
     os64_fetch_status_t ended = os64_fetch_status(f);
-    if (frame != NULL && (frame->verdict != WAY_FRAME_ALLOWED || ended == OS64_FETCH_REDIRECT_STOPPED ||
+    const os64_fetch_hop_t *stop = &os64_fetch_detail(f)->hop;
+    bool final_redirect = ended == OS64_FETCH_REDIRECT_STOPPED && stop->kind == OS64_FETCH_HOP_NONE &&
+                          head != NULL && !head->has_location;
+    if (frame != NULL && (frame->verdict != WAY_FRAME_ALLOWED ||
+                          (ended == OS64_FETCH_REDIRECT_STOPPED && !final_redirect) ||
                           ended == OS64_FETCH_TOO_MANY_HOPS)) {
         if (why)
             *why = ended;
-        if (ended == OS64_FETCH_TOO_MANY_HOPS)
+        bool said = frame->verdict != WAY_FRAME_ALLOWED ||
+                    (ended == OS64_FETCH_REDIRECT_STOPPED && stop->kind == OS64_FETCH_HOP_DOWNGRADE);
+        if (!said)
             leg_say(s, " %s", os64_fetch_reason(f));
         os64_fetch_close(f);
         return false;

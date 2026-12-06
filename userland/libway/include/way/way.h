@@ -188,9 +188,10 @@ typedef struct {
 
 // A FRAME'S LOAD: what way_open judges an iframe's navigation against, on
 // the thread that runs the load, and what it found. The caller owns it,
-// keeps it alive through way_open, and fills the chain; way_open writes the
-// rest. The address itself is judged before the load (way_frame_address);
-// only an ALLOWED one is way_open's.
+// fills the chain, and keeps it alive through way_open; way_open writes the
+// rest, and while way_open runs the caller neither reads nor writes any of
+// it, the chain included. The address itself is judged before the load
+// (way_frame_address); only an ALLOWED one is way_open's.
 typedef struct {
     // The origins of the documents the frame sits in, nearest first
     // (way/frame_policy.h's chain), `n` of them.
@@ -216,10 +217,11 @@ typedef struct {
 // ONE LOAD'S WORTH OF THE SESSION. A load reads the browser's name and
 // accept list (set before the first load and never changed while one
 // runs), sends the agent its leg carries, writes only to its own leg (its
-// sentence, and what it notes of its hops) and to the browser's jar, and
+// sentence, and what it notes of its hops), to the frame's load the leg
+// points at (a frame's leg, way_frame_load_t) and to the browser's jar, and
 // reaches the person only through its own face. So a face may run
-// way_load on a thread other than the session's: the leg, and the jar
-// behind its own lock, are the whole of what the two share.
+// way_load on a thread other than the session's: the leg, a frame's load,
+// and the jar behind its own lock, are the whole of what the two share.
 typedef struct {
     const way_session_t *session;
     // The User-Agent this load sends: the session's when way_leg made the
@@ -280,8 +282,8 @@ typedef struct {
     // NULL). Set, way_open judges each hop and the final head against its
     // chain and stops the load at a refusal before any body is read; the
     // load asks its face to confirm nothing (a downgrade is declined, not
-    // asked); and
-    // the leg's metadata is the caller's way_metadata_frame.
+    // asked); and the leg's metadata must be way_metadata_frame's, which
+    // way_open checks.
     way_frame_load_t *frame;
 } way_leg_t;
 
@@ -383,8 +385,12 @@ typedef struct {
 // it is and how to keep it in `leg->status`. For a frame's leg
 // (way_leg_t.frame) false is also a refusal, `leg->frame->verdict` saying
 // which (mixed at a hop, or the final head's framing), or a redirect that
-// was stopped or past the limit (`why` says which); no body is read for
-// either, and the sentence offers no save.
+// was stopped or past the limit (`why` says which, and the sentence why);
+// no body is read for either, and the sentence offers no save. A redirect
+// status with no Location is no redirect but the frame's final response,
+// judged and opened as one. A frame's load with a chain outside 1 to
+// WAY_FRAME_DEPTH_MAX or metadata that is not way_metadata_frame's fails
+// before anything is dialled, `why` REQUEST_FAILED.
 bool way_open(way_leg_t *leg, const char *url, const os64_page_request_t *request,
               way_opening_t *out, os64_fetch_status_t *why);
 

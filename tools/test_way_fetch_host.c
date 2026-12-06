@@ -1529,6 +1529,117 @@ static void frames_judged(void)
     expect("frame: a page's own load is no frame's", frame_open(&leg, "http://b.test/f"), leg.status);
 }
 
+// way_open on a frame's leg, its `why` kept; a fetch it opens is closed.
+static bool frame_open_why(way_leg_t *leg, const char *url, os64_fetch_status_t *why)
+{
+    way_opening_t o;
+    bool opened = way_open(leg, url, NULL, &o, why);
+    if (opened)
+        os64_fetch_close(o.fetch);
+    return opened;
+}
+
+#define REDIRECT(where) "HTTP/1.1 302 Found\r\nLocation: " where "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+
+// A frame's redirects that end it, each saying why; a redirect status with
+// no Location, which is the final response; a leg that is no frame's load
+// as way_open checks it; and an X-Frame-Options line too long to read.
+static void frames_redirects_and_guards(void)
+{
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    static const struct {
+        const char *name, *reply;
+        os64_fetch_status_t want;
+        const char *says;
+    } kStops[] = {
+        {"a Location of another scheme", REDIRECT("gopher://b.test/1"), OS64_FETCH_REDIRECT_STOPPED, "it points at"},
+        {"an unusable Location", REDIRECT("http://b.test:99999/"), OS64_FETCH_REDIRECT_STOPPED, "not a usable address"},
+        {"a Location that is the frame's own address", REDIRECT("http://b.test/f"), OS64_FETCH_REDIRECT_STOPPED, NULL},
+        {"an empty Location", "HTTP/1.1 302 Found\r\nLocation: \r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+         OS64_FETCH_REDIRECT_STOPPED, "does not say where to"},
+    };
+    for (size_t i = 0; i < sizeof(kStops) / sizeof(kStops[0]); i++) {
+        fresh();
+        script("b.test", kStops[i].reply);
+        way_leg_t leg = frame_leg(&session, "http://a.test/p");
+        os64_fetch_status_t why = OS64_FETCH_OK;
+        bool opened = frame_open_why(&leg, "http://b.test/f", &why);
+        char name[160];
+        snprintf(name, sizeof(name), "frame: %s fails it and says why", kStops[i].name);
+        expect(name, !opened && why == kStops[i].want && s_frame.verdict == WAY_FRAME_ALLOWED &&
+                         strstr(leg.status, "fetching") == NULL && leg.status[0] != '\0' &&
+                         (kStops[i].says == NULL || strstr(leg.status, kStops[i].says) != NULL),
+               leg.status);
+    }
+    // Past the limit (libfetch's five hops): each hop a new address.
+    fresh();
+    script("b.test", REDIRECT("http://b.test/1"));
+    script("b.test", REDIRECT("http://b.test/2"));
+    script("b.test", REDIRECT("http://b.test/3"));
+    script("b.test", REDIRECT("http://b.test/4"));
+    script("b.test", REDIRECT("http://b.test/5"));
+    script("b.test", REDIRECT("http://b.test/6"));
+    script("b.test", PAGE_REPLY(""));
+    way_leg_t leg = frame_leg(&session, "http://a.test/p");
+    os64_fetch_status_t why = OS64_FETCH_OK;
+    expect("frame: past the hop limit fails it and says why",
+           !frame_open_why(&leg, "http://b.test/f", &why) && why == OS64_FETCH_TOO_MANY_HOPS &&
+               strstr(leg.status, "fetching") == NULL && leg.status[0] != '\0', leg.status);
+
+    // A redirect status with no Location is the final response: judged,
+    // and opened when it may be framed.
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    why = OS64_FETCH_OK;
+    expect("frame: a 302 with no Location is the frame's final response",
+           frame_open_why(&leg, "http://b.test/f", &why) && s_frame.verdict == WAY_FRAME_ALLOWED, leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\nX-Frame-Options: DENY\r\n"
+                     "Content-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a 302 with no Location is judged by its own lines",
+           !frame_open_why(&leg, "http://b.test/f", &why) && s_frame.verdict == WAY_FRAME_XFO_DENY &&
+               strcmp(s_frame.at, "http://b.test/f") == 0, leg.status);
+
+    // A leg that is no frame's load fails before any dial.
+    static const struct {
+        const char *name;
+        size_t n;
+        bool page_metadata;
+    } kGuards[] = {
+        {"no chain", 0, false},
+        {"a chain past the depth bound", WAY_FRAME_DEPTH_MAX + 1, false},
+        {"a page's metadata", 1, true},
+    };
+    for (size_t i = 0; i < sizeof(kGuards) / sizeof(kGuards[0]); i++) {
+        fresh();
+        script("b.test", PAGE_REPLY(""));
+        leg = frame_leg(&session, "http://a.test/p");
+        s_frame.n = kGuards[i].n;
+        if (kGuards[i].page_metadata)
+            way_metadata_navigation(&leg.metadata, WAY_BY_PAGE, &s_frame.chain[0]);
+        int dials = s_dials;
+        why = OS64_FETCH_OK;
+        char name[160];
+        snprintf(name, sizeof(name), "frame: %s loads nothing", kGuards[i].name);
+        expect(name, !frame_open_why(&leg, "http://b.test/f", &why) && why == OS64_FETCH_REQUEST_FAILED &&
+                         s_dials == dials && strstr(leg.status, "nothing fetched") != NULL, leg.status);
+    }
+
+    // An X-Frame-Options line too long to read is unread.
+    static char long_xfo[12000], xfo[9000];
+    memset(xfo, 'x', sizeof(xfo) - 1);
+    xfo[sizeof(xfo) - 1] = '\0';
+    snprintf(long_xfo, sizeof(long_xfo), PAGE_REPLY("X-Frame-Options: %s\r\n"), xfo);
+    fresh();
+    script("b.test", long_xfo);
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: an X-Frame-Options line too long to read is unreadable",
+           !frame_open_why(&leg, "http://b.test/f", &why) && s_frame.verdict == WAY_FRAME_UNREADABLE &&
+               s_frame.omitted_len == strlen("X-Frame-Options\r\n"), leg.status);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1555,6 +1666,7 @@ int main(void)
     how_it_asks();
     cookies_left_out();
     frames_judged();
+    frames_redirects_and_guards();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);
