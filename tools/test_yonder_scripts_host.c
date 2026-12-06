@@ -16625,6 +16625,21 @@ static void frames_resource_cases(void) {
           frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test"),
           "frames resources: an about:blank frame's subresources are of its inherited origin, against its parent's base");
     frames_load_drop();
+
+    /* A relative <base> in such a document is applied once: the sheet the
+     * model lists is resolved against it over the parent's base, and the
+     * gathering after the parse asks for that address, not one with the
+     * <base> applied twice. */
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML="
+                    "'<base href=assets/><link rel=stylesheet href=b.css>'"),
+          "frames resources: a script writes a relative base and a sheet into the frame");
+    frames_resources();
+    sj=frames_sheet_job("b.css");
+    check(sj!=NULL && os64_streq(sj->url,"https://fixture.test/dir/assets/b.css"),
+          "frames resources: a relative base in an about:blank frame is applied once to its sheet");
+    frames_load_drop();
     free(with_img);
 }
 
