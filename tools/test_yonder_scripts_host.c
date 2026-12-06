@@ -16820,6 +16820,29 @@ static void frames_script_cases(void) {
           "frame scripts: the root's import() still loads once the frame is gone");
     frames_load_drop();
 
+    /* A frame's document.lastModified is its own response's, and its
+     * document.referrer the parent's address. */
+    fake_answer(NULL,"https://b.test/f.html",200,"Content-Type: text/html\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\n",
+                "<p id=x>-</p><p id=r>-</p><script>x.textContent=document.lastModified;"
+                "document.getElementById('r').textContent=document.referrer</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    /* The time of day is the zone's: the date is enough to tell it from
+     * the parent's, which is undated and so reads now. */
+    check(a!=NULL && strncmp(frames_text_in(a,"x"),"10/21/2015 ",11)==0,
+          "frame scripts: a frame's document.lastModified is its own response's");
+    check(a!=NULL && os64_streq(frames_text_in(a,"r"),"https://fixture.test/"),
+          "frame scripts: a cross-origin frame's document.referrer is its parent's origin, by the default policy");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.referrer") &&
+          probe_text_is("out","https://fixture.test/page"),
+          "frame scripts: the page reads a same-origin frame's document.referrer as its own address");
+    frames_load_drop();
+
     /* Scripts off: the frame parses without them. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",false);

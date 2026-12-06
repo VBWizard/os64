@@ -980,6 +980,9 @@ typedef struct Page {
     // (a root's stream, a frame's FrameLoad); an inheriting frame
     // document's is its parent's (page_encrypted).
     bool encrypted;
+    // A frame's document's Last-Modified, epoch seconds, as its load's
+    // head said it (frame_commit); 0 for none, and for an empty document.
+    int64_t frame_modified;
     // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
     // version its sheets were last looked for at, and the version its model
     // and pictures were last gathered at, 0 for never; `frame_owed`, a sheet
@@ -4217,7 +4220,7 @@ static bool page_encrypted(Page *p)
 }
 
 // What frame `c`'s document is to its member host: the Page's serial, its
-// encryption, and its referrer in `referrer` (`cap` bytes), the Referer
+// encryption, its Last-Modified, and its referrer in `referrer` (`cap` bytes), the Referer
 // its parent's address gives a request for it by the default policy
 // (way_referrer; an inheriting document is its parent's own address), so
 // none under a parent that is no http or https page.
@@ -4234,6 +4237,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, char *
     document->serial = c->serial;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     document->encrypted = page_encrypted(c);
+    document->last_modified = c->frame_modified;
 }
 
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
@@ -4267,15 +4271,16 @@ static bool frames_drop(Page *c)
 
 // `c` shows `doc` and `state` from now on (a parse's document, which may
 // still be growing, or an empty one), the document of `url`, of `origin`
-// (NULL: its parent's, an about:blank document's), which arrived
-// `encrypted`. The old document's
+// (NULL: its parent's, an about:blank document's), which arrived as `head`
+// says (its encryption and its Last-Modified; NULL for an empty document,
+// neither). The old document's
 // frames go first, then what the Page gathered of it (frame_document_leave),
 // then the old document, unless it is the cluster's. A frame with a window
 // gets the new document through yonder_frame_navigate, the same window
 // object; one refused that window goes on without one (frame_windowless).
 // False, nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
-                         const way_origin_t *origin, bool encrypted)
+                         const way_origin_t *origin, const way_head_t *head)
 {
     if (!frames_drop(c))
         return false;
@@ -4294,7 +4299,10 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     else
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
-    c->encrypted = encrypted;
+    c->encrypted = head != NULL && head->encrypted;
+    if (head == NULL ||
+        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
+        c->frame_modified = 0;
     c->frames_placed = c->frames_src = 0;
     if (yonder_frame_binding(c->frame_host) != NULL) {
         yonder_frame_document_t document;
@@ -4322,7 +4330,7 @@ static void frame_blank(Page *c, const way_origin_t *origin)
 {
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
-    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, false)) {
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
     }
@@ -4687,7 +4695,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
     const char *why = state == NULL ? "no memory to read it"
-                    : !frame_commit(c, doc, state, l->head.url, &origin, l->head.encrypted)
+                    : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
                     ? "the frames in its document could not leave"
                     : NULL;
     if (why != NULL) {

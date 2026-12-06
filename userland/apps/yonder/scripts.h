@@ -316,6 +316,7 @@ typedef struct {
     uint64_t serial;        // names the document to a script's fetch and request (the frame Page's)
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
+    int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
