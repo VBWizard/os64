@@ -16634,60 +16634,96 @@ static void frames_script_cases(void) {
           "frame scripts: the windows run out at a first script: the frame parses scriptless, one line, nothing asked again");
     frames_load_drop();
 
-    /* document.write from a frame's script during its parse is refused:
-     * the member's writer finds no parse of the frame's document
-     * (yonder.c script_write), so the call throws and neither document
-     * takes the markup. DEBTS.md § Frames, the row naming C2b-2. */
+    /* document.write from the script a frame's parse is stopped at goes
+     * into the frame's document at the script, and a script it writes runs
+     * there too; the page's document takes nothing. A timer's write, with
+     * no insertion point, throws as the page's does. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
-                "<p id=x>-</p><script>try{document.write('<p id=w>written</p>');x.textContent='wrote'}"
-                "catch(e){x.textContent=e.name}</script><p id=y>after</p>");
-    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
-    frames_scripts_settle();
-    a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"InvalidStateError") &&
-          probe_id_in(a->way.doc,"w")==NULL && probe_id_in(page_doc(&g.page),"w")==NULL &&
-          os64_streq(frames_text_in(a,"y"),"after"),
-          "frame scripts: document.write during a frame's parse throws InvalidStateError and writes into neither document");
-    frames_load_drop();
-
-    /* A frame's document fires no DOMContentLoaded or readystatechange and
-     * reads "loading" after its parse (DEBTS.md § Frames, the readyState
-     * row, which C2b-2 pays). */
-    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
-                "<p id=x>-</p><script>var heard='';document.addEventListener('DOMContentLoaded',function(){heard+='d'});"
-                "document.addEventListener('readystatechange',function(){heard+='r'});"
-                "setTimeout(function(){x.textContent=heard+document.readyState},0)</script>");
+                "<p id=x>-</p><script>document.write('<p id=w>written</p><script>x.textContent=\"nested\"<\\/script>')"
+                "</script><p id=y>after</p><script>setTimeout(function(){try{document.write('late')}"
+                "catch(e){document.getElementById('y').textContent=e.name}},0)</script>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
     now_ms+=1;
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"loading"),
-          "frame scripts: a frame's document hears no DOMContentLoaded or readystatechange and reads loading");
+    {
+    const os64_html_node_t *w=a!=NULL ? probe_id_in(a->way.doc,"w") : NULL;
+    const os64_html_node_t *y=a!=NULL ? probe_id_in(a->way.doc,"y") : NULL;
+    check(a!=NULL && a->load==NULL && w!=NULL && y!=NULL && os64_streq(frames_text_in(a,"w"),"written") &&
+          os64_streq(frames_text_in(a,"x"),"nested") && probe_id_in(page_doc(&g.page),"w")==NULL,
+          "frame scripts: document.write during a frame's parse writes into the frame's document, and its script runs");
+    check(a!=NULL && os64_streq(frames_text_in(a,"y"),"InvalidStateError"),
+          "frame scripts: a frame's timer has no insertion point: its document.write throws");
+    }
     frames_load_drop();
 
-    /* A frame navigated while its parse waits for a script's source: the
-     * old parse's script runs in neither document, whether its source
-     * lands before the new document commits or after. */
-    for (int order=0;order<2;order++) {
-        fake_answer(NULL,"https://a.test/f.html",200,html_type,"<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    /* A frame's document: "loading" while it is parsed, its deferred
+     * script after the parse, then readystatechange and DOMContentLoaded,
+     * reading "interactive" (no load: C3); the page's DOMContentLoaded
+     * waits for no frame. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard=document.readyState+',';"
+                "document.addEventListener('DOMContentLoaded',function(){heard+='d'+document.readyState+','});"
+                "document.addEventListener('readystatechange',function(){heard+='r'+document.readyState+','});"
+                "setTimeout(function(){x.textContent=heard+document.readyState},5)</script>"
+                "<script defer src=d.js></script>");
+    frames_load_page("<p id=out>-</p><script>var pageheard='';document.addEventListener('DOMContentLoaded',"
+                     "function(){pageheard='page'})</script><iframe id=a src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && a->frame_loaded_owed,
+          "frame scripts: a frame's DOMContentLoaded waits for its deferred script");
+    check(frames_js("out.textContent=pageheard") && probe_text_is("out","page"),
+          "frame scripts: the page's DOMContentLoaded waits for no frame");
+    check(script_land("/d.js","heard+='defer'+document.readyState+','"),"frame scripts: the frame's deferred script lands");
+    frames_scripts_settle();
+    now_ms+=10;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && !a->frame_loaded_owed &&
+          os64_streq(frames_text_in(a,"x"),"loading,deferloading,rinteractive,dinteractive,interactive"),
+          "frame scripts: a frame's deferred script runs, then readystatechange and DOMContentLoaded, reading interactive");
+    frames_load_drop();
+
+    /* A frame whose window is made after its parse reads "interactive",
+     * and is owed no DOMContentLoaded. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","interactive"),
+          "frame scripts: a frame admitted after its parse reads interactive");
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && !a->frame_loaded_owed,"frame scripts: a frame admitted after its parse is owed no DOMContentLoaded");
+    frames_load_drop();
+
+    /* THE SUPERSEDE: a frame navigated while its parse waits for a
+     * script's source, an async one out beside it. The navigation cancels
+     * both fetches, so neither runs in either document, and the new
+     * document is the frame's. */
+    {
+        fake_answer(NULL,"https://a.test/f.html",200,html_type,
+                    "<p id=x>-</p><script async src=as.js></script><script src=s.js></script><p id=y>after</p>");
         fake_answer(NULL,"https://a.test/g.html",200,html_type,"<p id=x>new</p>");
         frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data}</script>"
                          "<iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
         frames_scripts_settle();
         a=frames_of(&g.page,"a");
         check(a!=NULL && a->load!=NULL && a->load->stopped,"frame scripts: the parse waits for its script's source");
-        check(frames_js("document.getElementById('a').src='https://a.test/g.html'"),
-              "frame scripts: the frame navigated while its script is fetched");
+        unsigned cancels=script_cancels;
+        bool set=frames_js("document.getElementById('a').src='https://a.test/g.html'");
+        frames_turn();
+        check(set && script_cancels==cancels+2,
+              "frame scripts: a frame's navigation cancels the scripts its document is fetching, the async one too");
         const char *old="document.getElementById('x').textContent='old';parent.postMessage('old','*')";
-        if (order==0) (void)script_land("/s.js",old);
-        frames_scripts_settle();
-        if (order==1) (void)script_land("/s.js",old);
+        check(!script_land("/s.js",old) && !script_land("/as.js",old),
+              "frame scripts: a superseded document's scripts have nothing out to land");
         frames_scripts_settle();
         a=frames_of(&g.page,"a");
         check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"new") && probe_text_is("out","-"),
-              order==0 ? "frame scripts: a superseded parse's script that lands before the new document runs nowhere"
-                       : "frame scripts: a superseded parse's script that lands after the new document runs nowhere");
+              "frame scripts: a superseded parse's scripts run nowhere, and the new document is the frame's");
         frames_load_drop();
     }
 

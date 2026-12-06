@@ -976,6 +976,12 @@ typedef struct Page {
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
     int32_t frames_count;
+    // A FRAME'S DOMContentLoaded (frame_parse_over): owed its member since
+    // its document's parse ended, until its turn dispatches it or a commit
+    // replaces the document; `frame_ended_ms`, when that parse ended, so a
+    // timer due by then runs before it, as the root's do.
+    bool frame_loaded_owed;
+    uint64_t frame_ended_ms;
     // The page's document arrived encrypted, as the head of its load said
     // (a root's stream, a frame's FrameLoad); an inheriting frame
     // document's is its parent's (page_encrypted).
@@ -3685,6 +3691,8 @@ static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
+static void frame_parse_over(Page *c);
+static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 
 // Pages marked going and not yet freed (frames_going, page_child_free):
@@ -4217,7 +4225,9 @@ static bool page_encrypted(Page *p)
 }
 
 // What frame `c`'s document is to its member host: the Page's serial, its
-// encryption, and its referrer in `referrer` (`cap` bytes), the Referer
+// encryption, whether its parse is over (no load is parsing it: a load
+// commits the document it parses at its head), and its referrer in
+// `referrer` (`cap` bytes), the Referer
 // its parent's address gives a request for it by the default policy
 // (way_referrer; an inheriting document is its parent's own address), so
 // none under a parent that is no http or https page.
@@ -4234,6 +4244,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, char *
     document->serial = c->serial;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     document->encrypted = page_encrypted(c);
+    document->parsed = c->load == NULL || c->load->state != FRAME_LOAD_PARSING;
 }
 
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
@@ -4270,7 +4281,8 @@ static bool frames_drop(Page *c)
 // (NULL: its parent's, an about:blank document's), which arrived
 // `encrypted`. The old document's
 // frames go first, then what the Page gathered of it (frame_document_leave),
-// then the old document, unless it is the cluster's. A frame with a window
+// then the old document, unless it is the cluster's, and the DOMContentLoaded
+// it was owed goes with it. A frame with a window
 // gets the new document through yonder_frame_navigate, the same window
 // object; one refused that window goes on without one (frame_windowless).
 // False, nothing changed, while its frames cannot go.
@@ -4294,6 +4306,7 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     else
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
+    c->frame_loaded_owed = false;
     c->encrypted = encrypted;
     c->frames_placed = c->frames_src = 0;
     if (yonder_frame_binding(c->frame_host) != NULL) {
@@ -4394,7 +4407,8 @@ static void frames_loads_end(Page *p)
 // `c` NAVIGATES to its element's `src`, resolved in its parent's document
 // as it stands (that document's `<base href>`, else its fallback base,
 // page_base_address), the load in hand ending first (frame_load_end):
-// judged, then committed now or QUEUED (this section's head). Under a
+// judged, then committed now or QUEUED (this section's head), a QUEUED
+// load superseding the document shown meanwhile. Under a
 // page that has departed (page_departs) it does nothing more: its scripts
 // are retired, so no `src` changes, but the pass's frames' turn can still
 // birth a frame of it before it goes, and that birth asks for nothing.
@@ -4430,6 +4444,12 @@ static void frame_navigate(Page *c)
         frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY);
         return;
     }
+    // THE SUPERSEDE: the document shown until the load commits fetches no
+    // script more and is owed no DOMContentLoaded; what it has ready, its
+    // timers and its messages run until then (DIVERGENCES.md: other
+    // browsers let a script already on its way land until the commit).
+    yonder_scripts_supersede(yonder_frame_member(c->frame_host));
+    c->frame_loaded_owed = false;
     FrameLoad *l = os64_calloc(1, sizeof(*l));
     if (l == NULL) {
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
@@ -4457,8 +4477,9 @@ static void frame_load_fails(Page *c, const char *why)
 }
 
 // The load in hand stops part way with `why`: once its document is the
-// frame's, what was read stays shown and the record says why the rest is
-// not; before, the frame fails (frame_load_fails).
+// frame's, what was read stays shown, as a parsed document
+// (frame_parse_over), and the record says why the rest is not; before, the
+// frame fails (frame_load_fails).
 static void frame_load_stops(Page *c, const char *why)
 {
     if (c->load->parser == NULL) {
@@ -4468,6 +4489,7 @@ static void frame_load_stops(Page *c, const char *why)
     char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
     os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->head.url);
     yonder_diag_failed(frames_diag(c), "frame", line);
+    frame_parse_over(c);
     frame_load_end(c, true);
 }
 
@@ -4724,8 +4746,24 @@ static bool frame_left(const FrameLoad *l)
     return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
 }
 
+// The frame's document is parsed, to its end or as far as it could be:
+// its member's deferred scripts may run, and DOMContentLoaded is owed it
+// (frame_loaded_task). A frame with no member owes nothing; one admitted
+// later is made "interactive" (frame_document_of).
+static void frame_parse_over(Page *c)
+{
+    yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    if (m == NULL)
+        return;
+    page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
+    yonder_scripts_parse_ended(m);
+    c->frame_loaded_owed = true;
+    c->frame_ended_ms = yonder_now_ms();
+}
+
 // The frame's parse is over: the record says what went wrong with its
-// load, if anything did, and the load ends.
+// load, if anything did, the document is parsed (frame_parse_over), and
+// the load ends.
 static void frame_load_finish(Page *c)
 {
     FrameLoad *l = c->load;
@@ -4737,6 +4775,7 @@ static void frame_load_finish(Page *c)
         os64_snprintf(line, sizeof(line), "HTTP %d %s: %s", (int)l->head.status, l->head.reason, l->head.url);
         yonder_diag_failed(frames_diag(c), "frame", line);
     }
+    frame_parse_over(c);
     frame_load_end(c, true);
 }
 
@@ -4831,6 +4870,7 @@ static void frame_load_step(Page *c)
                 return;
             }
             image_page(l->parser, l->head.url);
+            frame_parse_over(c);
             frame_load_end(c, true);
             return;
         }
@@ -18959,14 +18999,30 @@ static void script_activate(void *opaque, const os64_html_node_t *node, os64_dom
     g.nasks++;
 }
 
-// document.write, from the script the arriving page's parse is stopped at:
-// the stream's parser takes it at its insertion point. A host whose
-// document is not the one being parsed has no parser to write into.
+// The parser of the running frame load that builds `doc`, NULL for none: a
+// look at each of the FRAMES_AT_ONCE slots.
+static os64_html_parser_t *frame_parser_of(const void *doc)
+{
+    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++) {
+        Page *c = s_frame_running[i];
+        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)
+            return c->load->parser;
+    }
+    return NULL;
+}
+
+// document.write, from the script a parse is stopped at, the arriving
+// page's or a frame's: the parser building the writer's document (`opaque`)
+// takes it at its insertion point. A host whose document is not one being
+// parsed has no parser to write into.
 static int64_t script_write(void *opaque, const char *utf8, size_t length)
 {
-    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)
+    os64_html_parser_t *parser = g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == opaque
+                                 ? g.stream.parser
+                                 : frame_parser_of(opaque);
+    if (parser == NULL)
         return OS64_HTML_BAD_ARGUMENT;
-    return os64_html_parser_write(g.stream.parser, utf8, length);
+    return os64_html_parser_write(parser, utf8, length);
 }
 
 static const char *script_user_agent(void *opaque)
@@ -19710,10 +19766,16 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     yonder_scripts_t *host = scripts_for(serial);
     if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
         return NULL;
-    // The page's origin, from the address its scripts run at; an opaque
-    // one is this page's own, named by its serial.
+    // The document's origin: a frame's as its commit left it (an
+    // about:blank document's is the one it inherited, which its address
+    // does not say: request_origin); a page's from the address its scripts
+    // run at, an opaque one this page's own, named by its serial.
     way_origin_t origin;
-    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);
+    const Page *from = page_of_serial(serial);
+    if (from != NULL && from->parent != NULL)
+        request_origin(from, serial, &origin);
+    else
+        way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);
     yonder_fetch_job_t *job = os64_calloc(1, sizeof(*job));
     if (job == NULL)
         return NULL;
@@ -20801,13 +20863,47 @@ static bool frame_stop_due(const Page *c)
            yonder_scripts_connected_pending(m);
 }
 
+// Whether `c`'s DOMContentLoaded can be dispatched now: it is owed
+// (Page.frame_loaded_owed) and its document's deferred scripts have all
+// run. A frame owed none costs one compare.
+static bool frame_loaded_due(const Page *c)
+{
+    return c->frame_loaded_owed && !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
+}
+
 // Whether a frame has a task due now: its stopped parse's script
 // (frame_stop_due), a ready script, its timer or its oldest message
 // (yonder_frame_task_next: one check of its context and of its member's
-// ready scripts, one compare here).
+// ready scripts, one compare here), or its DOMContentLoaded
+// (frame_loaded_due).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
-    return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c);
+    return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
+           frame_loaded_due(c);
+}
+
+// A frame's turn while its DOMContentLoaded is owed (stream_turn's end of
+// the parse, for a frame): its deferred scripts, a ready script and a
+// timer due by the time its parse ended run first, as its queued task, and
+// so does whatever falls due while a deferred script's source is out;
+// then DOMContentLoaded, dispatched at its document, which moves its
+// readiness to "interactive" and fires readystatechange as a root's does
+// (yonder_frame_dispatch_fire). True when a task ran.
+static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
+{
+    yonder_frame_t *f = c->frame_host;
+    yonder_scripts_t *m = yonder_frame_member(f);
+    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)
+        return frame_queued_task(f, now, what, out);
+    c->frame_loaded_owed = false;
+    *what = "DOMContentLoaded";
+    if (c->way.doc == NULL)
+        return false;
+    os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
+    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+    bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
+    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
+    return ran;
 }
 
 // Whether a root's host has a task to run now: a history event owed its
@@ -20845,12 +20941,16 @@ static bool scripts_owed(const yonder_scripts_t *host)
 static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
 
 // A frame's turn: the script its parse waits for and the parse going on
-// (frame_resume), or else its one queued task; the rotation's mark that it
-// ran, and its member named as the realm the task ran in (task_said).
+// (frame_resume), its parse's end while DOMContentLoaded is owed
+// (frame_loaded_task), or else its one queued task; the rotation's mark
+// that it ran, and its member named as the realm the task ran in
+// (task_said).
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
-    if (frame_stop_due(frame) ? !frame_resume(frame, what, out)
-                              : !frame_queued_task(frame->frame_host, pass_ms(clock), what, out))
+    bool ran = frame_stop_due(frame)       ? frame_resume(frame, what, out)
+             : frame->frame_loaded_owed ? frame_loaded_task(frame, pass_ms(clock), what, out)
+                                        : frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
+    if (!ran)
         return false;
     s_task_realm = yonder_frame_member(frame->frame_host);
     root->turn_last = frame->identity;

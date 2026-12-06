@@ -316,6 +316,7 @@ typedef struct {
     uint64_t serial;        // names the document to a script's fetch and request (the frame Page's)
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
+    bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
@@ -382,6 +383,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t f
 bool yonder_frame_script_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_connected_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+// `event` dispatched at `node` of the frame's document as a task of the
+// frame's, moving its readiness as yonder_scripts_dispatch moves a root's:
+// true when the frame heard it, which is when it is counted and judged.
+bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
+                                os64_js_outcome_t *out);
 // The frame's MEMBER HOST: a yonder_scripts_t for the frame's current
 // document, whose per-task records (yonder_scripts_task_address,
 // yonder_scripts_task_us, yonder_scripts_written) are its tasks', whose
@@ -456,6 +462,11 @@ bool yonder_scripts_run_blocking(yonder_scripts_t *scripts, os64_js_outcome_t *o
 // The parse has ended (`os64_html_parser_end` answered OK): the `defer`
 // scripts may run, in order.
 void yonder_scripts_parse_ended(yonder_scripts_t *scripts);
+// A navigation will replace the host's document: every script it is
+// fetching is cancelled and never runs, a parser-blocking or a deferred
+// one among them. What is ready, and the timers and messages, still run
+// until the new document commits.
+void yonder_scripts_supersede(yonder_scripts_t *scripts);
 // Whether a `defer` script has yet to run (DOMContentLoaded waits for it).
 bool yonder_scripts_deferring(const yonder_scripts_t *scripts);
 

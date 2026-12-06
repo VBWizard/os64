@@ -1416,7 +1416,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 
 // A MEMBER HOST for a frame of `root`'s page, its document `doc` at `url`
 // (F7C2's note § 1), acting for `document`: the root's options, copied,
-// with the frame's serial, referrer and encryption, and every provider the
+// with the frame's serial, referrer and encryption, its readiness
+// "interactive" for a document already parsed, and every provider the
 // root gives its page's document (`options.opaque`, and the view's, the
 // images' and the canvas text's when they are that document) given the
 // frame's; its cookies the root's door with the member in the root host's
@@ -1437,6 +1438,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options = root->options;
     m->options.serial = document != NULL ? document->serial : 0;
     m->options.encrypted = document != NULL && document->encrypted;
+    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;
     void *page = root->options.opaque;
     m->options.opaque = doc;
     if (m->options.view.opaque == page)
@@ -1678,6 +1680,9 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *f)
     return yonder_frame_serves(f) ? os64_dom_animation_next(f->binding) : UINT64_MAX;
 }
 
+static bool dispatch_event(yonder_scripts_t *s, const os64_html_node_t *node, const os64_dom_event_t *event,
+                           bool *prevented, os64_js_outcome_t *out);
+
 // A frame's tasks run through its member, as a root's run through the
 // root: the member's per-task records start again, the task runs in the
 // frame's binding, and judged counts it at the root, settles both
@@ -1727,6 +1732,22 @@ bool yonder_frame_connected_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 bool yonder_frame_blocking_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_run_blocking(f->own, out);
+}
+
+bool yonder_frame_dispatch_fire(yonder_frame_t *f, const os64_html_node_t *node, const os64_dom_event_t *event,
+                                os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out))
+        return false;
+    yonder_scripts_t *m = f->own;
+    m->task_address = NULL;
+    m->task_us = -1;
+    m->written = 0;
+    // A move nothing heard ran no task, and is not counted as one.
+    if (!dispatch_event(m, node, event, NULL, out))
+        return false;
+    judged(m, out);
+    return true;
 }
 
 yonder_scripts_t *yonder_frame_member(const yonder_frame_t *f)
@@ -2341,9 +2362,6 @@ static void run_module(yonder_scripts_t *s, int32_t entry, const char *name, os6
     os64_dom_script_ended(s->dom, name, out);
 }
 
-static bool dispatch_event(yonder_scripts_t *s, const os64_html_node_t *node, const os64_dom_event_t *event,
-                           bool *prevented, os64_js_outcome_t *out);
-
 // HTML's "execute the script element" ends with the element's own event:
 // `error` when there was no script to run (its fetch failed, its module
 // graph did not settle, an import map with `src`), else `load` once a
@@ -2507,6 +2525,15 @@ void yonder_scripts_parse_ended(yonder_scripts_t *s)
 {
     if (s != NULL)
         s->parse_ended = true;
+}
+
+void yonder_scripts_supersede(yonder_scripts_t *s)
+{
+    if (s == NULL || s->dead)
+        return;
+    for (uint32_t i = 0; i < s->count; i++)
+        if (s->items[i].state == STATE_FETCHING)
+            release_item(s, &s->items[i]);
 }
 
 // The next `defer` item that has not run, or NULL.
