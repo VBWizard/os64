@@ -16952,6 +16952,40 @@ static void frames_layout_round(bool measure) {
         check(found,"frames layout: an allocation failure refuses a frame's layout");
     }
 
+    /* No cascade outlives a sheet it names (under ASan): a laid-out frame's
+     * box made empty, a parent script removes its <link>, the gathering
+     * runs, the tree is read, then the box regains area and the frame is
+     * laid out without the sheet. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    (void)sheet_land("s.css","#x{height:40px;margin:0}");
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),"frames layout: the frame styled by its sheet");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(frames_js("document.getElementById('a').contentDocument.querySelector('link').remove()"),
+          "frames layout: a parent script removes the frame's link");
+    s_frames_owed=true;
+    frames_resources();
+    check(a->frame_restage_owed && a->nsheets==1 && a->cascade!=NULL,
+          "frames layout: with a cascade, the restage waits for the layout and the old table stays");
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom) && x->style!=NULL,
+          "frames layout: the kept tree is read with its sheets alive");
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(!a->frame_restage_owed && a->nsheets==0 && x!=NULL && x->rect.h!=(int32_t)zoomed_px(40,g.page.laid_zoom),
+          "frames layout: laid out again, restaged, without the sheet");
+    frames_load_drop();
+
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */
     static char urls[40][48];

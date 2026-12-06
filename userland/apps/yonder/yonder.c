@@ -989,6 +989,10 @@ typedef struct Page {
     // at its box; and when its first layout stops waiting for its sheets,
     // 0 while no wait has begun.
     uint64_t frame_laid_at, frame_parent_tree, frame_sheets_due;
+    // Its sheet table is restaged from a model gathered since its cascade
+    // was built, at its next layout (frame_lay_out): until a new cascade
+    // replaces it, that cascade names the old table's sheets.
+    bool frame_restage_owed;
     // A layout refused (no memory, the cascade's ceiling) and what it was
     // tried at, while `on`: the frame is tried again only when one of them
     // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
@@ -1682,7 +1686,15 @@ static int32_t scale_zoom(int32_t v, uint32_t to, uint32_t from)
 }
 
 static bool page_model_refresh(Page *p);
-static void sheets_restage(Page *p);
+// A Page's sheet table, and what is counted and named with it.
+typedef struct {
+    Sheet *sheets;
+    int32_t nsheets, sheets_waiting, sheets_ready;
+    bool sheets_changed;
+    uint64_t serial;
+} SheetTable;
+static void sheets_restage(Page *p, SheetTable *kept);
+static SheetTable sheets_swap(Page *p, SheetTable t);
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out);
 static bool script_intersections(void *opaque, os64_dom_intersection_t *items, size_t count,
@@ -4800,8 +4812,10 @@ static bool frames_load_bell(bool stepped)
 // sheets the parse has revealed are sent for, as the stream's are
 // (stream_sheets); once it is parsed, its model is built (frame_model) and
 // its pictures gathered (pictures_start); a later change to the document
-// rebuilds the model and restages the sheet table from it (sheets_restage),
-// as a page not yet laid out does. A frame with no box, or an empty one,
+// rebuilds the model and restages the sheet table from it (sheets_restage):
+// at once for a frame with no cascade, as for a page not yet laid out;
+// otherwise at its next layout, since its cascade names the old table's
+// sheets until a new one is built. A frame with no box, or an empty one,
 // gathers it all the same: a script may read it, and the box may grow. A
 // commit and a departure let it all go (frame_document_leave). Each
 // frame's pictures are kept under the one page's ceiling
@@ -4855,7 +4869,8 @@ static bool frame_model(Page *c)
 // look: during its parse, the sheets revealed so far; once parsed, the
 // model, the sheets (the parse's table kept the first time and the
 // model's list added to it, as the page's are at its arrival, sheets_start;
-// restaged from the model after) and the pictures. A model refused for
+// restaged from the model after, at once or at its next layout) and the
+// pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
 // With its document unchanged, a laid-out frame whose form state or
 // settings moved (laid_view_moved) is owed a layout.
@@ -4887,11 +4902,12 @@ static void frame_gather(Page *c)
         c->frame_model_said = true;
         return;
     }
-    if (c->frame_gathered_at == 0) {
+    if (c->frame_gathered_at == 0)
         sheets_start(c);
-    } else {
-        sheets_restage(c);
-    }
+    else if (c->cascade == NULL)
+        sheets_restage(c, NULL);
+    else
+        c->frame_restage_owed = true;
     c->frame_gathered_at = version;
     pictures_start(c);
     s_frames_layout_owed = true;
@@ -4955,7 +4971,7 @@ static void frame_document_leave(Page *c)
     c->laid_width = c->laid_height = 0;
     c->laid_zoom = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
-    c->frame_model_said = c->frame_owed = false;
+    c->frame_model_said = c->frame_owed = c->frame_restage_owed = false;
     os64_memset(&c->frame_tried, 0, sizeof(c->frame_tried));
     s_frames_owed = true;
 }
@@ -5074,7 +5090,23 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
 static void frame_lay_out(Page *c, os64_gui_rect_t box)
 {
     uint32_t zoom = page_root(c)->laid_zoom;
-    if (!page_lay_out(c, box.w, box.h, zoom, c)) {
+    // A restage owed is made here, the old table kept until the layout has
+    // replaced the cascade naming its sheets; refused, the old table is put
+    // back with the cascade and tree that index it, and the restage stays
+    // owed.
+    SheetTable kept = {0};
+    bool restaged = c->frame_restage_owed;
+    if (restaged)
+        sheets_restage(c, &kept);
+    bool laid = page_lay_out(c, box.w, box.h, zoom, c);
+    if (restaged) {
+        if (!laid)
+            sheets_leave(c);
+        SheetTable gone = laid ? kept : sheets_swap(c, kept);
+        sheet_table_free(page_doc(c), gone.sheets, gone.nsheets);
+        c->frame_restage_owed = !laid;
+    }
+    if (!laid) {
         if (!c->frame_tried.on) {
             size_t have;
             char line[OS64_FETCH_URL_MAX + 96];
@@ -8518,7 +8550,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     uint64_t built = fresh->model_version;
     bool laid = page_model_refresh(fresh);
     if (laid && fresh->model_version != built)
-        sheets_restage(fresh);
+        sheets_restage(fresh, NULL);
     page_timeline(fresh);
     yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_ARRIVAL);
     laid = laid && lay_out_page(fresh, width, height);
@@ -17979,13 +18011,30 @@ static bool page_model_refresh(Page *p)
     return true;
 }
 
-// A page not yet laid out whose model was just refreshed takes its sheet
-// table from that model, as script_rebuild's staged page does: parses
-// already in are shared, waits on the old table are cancelled, and a new
-// serial keeps an old table's job out of the new one. Sheets the scripts
-// linked are fetched and join when they arrive; the first paint does not
-// wait for them.
-static void sheets_restage(Page *p)
+// `p`'s sheet table, `t` in its place.
+static SheetTable sheets_swap(Page *p, SheetTable t)
+{
+    SheetTable was = {p->sheets, p->nsheets, p->sheets_waiting, p->sheets_ready, p->sheets_changed, p->serial};
+    p->sheets = t.sheets;
+    p->nsheets = t.nsheets;
+    p->sheets_waiting = t.sheets_waiting;
+    p->sheets_ready = t.sheets_ready;
+    p->sheets_changed = t.sheets_changed;
+    p->serial = t.serial;
+    return was;
+}
+
+// A Page whose model was just refreshed takes its sheet table from that
+// model, as script_rebuild's staged page does: parses already in are
+// shared, waits on the old table are cancelled, and a new serial keeps an
+// old table's job out of the new one. Sheets the scripts linked are fetched
+// and join when they arrive; the first paint does not wait for them. With
+// no `kept` the old table is freed, which only a Page with no cascade may
+// ask: a cascade names its sheets' objects, and its tree and the entries
+// (cascade_entry) index the table. Given `kept`, the old table is handed
+// back there, still whole, for the caller to free once a new cascade has
+// replaced the one built from it (frame_lay_out).
+static void sheets_restage(Page *p, SheetTable *kept)
 {
     Page next = *p;
     next.reuse_sheets = p;
@@ -17995,13 +18044,14 @@ static void sheets_restage(Page *p)
     next.serial = ++g.pages_made;
     sheets_start(&next);
     sheets_leave(p);
-    sheets_free(p);
-    p->sheets = next.sheets;
-    p->nsheets = next.nsheets;
-    p->sheets_waiting = next.sheets_waiting;
-    p->sheets_ready = next.sheets_ready;
-    p->sheets_changed = next.sheets_changed;
-    p->serial = next.serial;
+    SheetTable was = sheets_swap(p, (SheetTable){next.sheets, next.nsheets, next.sheets_waiting, next.sheets_ready,
+                                                 next.sheets_changed, next.serial});
+    if (kept != NULL) {
+        *kept = was;
+    } else {
+        measured_forget(page_doc(p));
+        sheet_table_free(page_doc(p), was.sheets, was.nsheets);
+    }
     p->reuse_sheets = NULL;
 }
 
