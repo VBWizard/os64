@@ -303,8 +303,10 @@ static os64_dom_blob_store_t *blobs_of(const yonder_scripts_t *s)
 // does not run. In the host build
 // (YONDER_SCRIPTS_TRIPWIRES) it ends the run, so the scripted-page suite
 // proves no member reaches one. In yonder the refusal is never taken: the
-// window holds its Pages' root hosts, and reaches a member only through its
-// frame (yonder_frame_member), to say a task its frame ran.
+// window asks a root-only door of a Page's own host (yonder.c
+// page_scripts), which a frame's Page does not have, and hands a member
+// only to the doors one document has, through its frame Page (page_host)
+// or its frame (yonder_frame_member).
 static bool member_refused(const yonder_scripts_t *s)
 {
     if (s == NULL || s->frame == NULL)
@@ -1480,8 +1482,7 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
     binding_services(m);
 }
 
-// A member ended and its storage freed (yonder_frame_free, a navigation's
-// replace).
+// A member ended and its storage freed.
 static void member_free(yonder_scripts_t *m)
 {
     if (m == NULL)

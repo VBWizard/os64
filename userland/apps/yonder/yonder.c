@@ -10014,8 +10014,9 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
 }
 
 // The script host whose binding holds `p`'s adoptions: its own (page_scripts),
-// or for a copy of a page laid out beside it (a measurement), the host its
-// serial names. NULL with none.
+// or else the host its serial names (scripts_for): for a copy of a page
+// laid out beside it (a measurement), that page's, and for a frame's Page,
+// its frame's member. NULL with none.
 static const yonder_scripts_t *adoptions_host(const Page *p)
 {
     const yonder_scripts_t *own = page_scripts(p);

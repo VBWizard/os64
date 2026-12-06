@@ -16625,6 +16625,23 @@ static void frames_script_cases(void) {
     check(live==before_failed,"frame scripts: a frame freed holding a failed script it has not reported returns the heap");
     }
 
+    /* A frame removed while its parse waits at a script's source: its load
+     * and its fetch go with it, and the drop returns the heap. */
+    {
+    size_t before_removed=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped,"frame scripts: the parse waits at its script's source");
+    check(frames_js("document.getElementById('a').remove()"),"frame scripts: the stopped frame's element is removed");
+    frames_scripts_settle();
+    check(frames_of(&g.page,"a")==NULL && s_frame_loads==0 && !script_land("/s.js","x.textContent='late'"),
+          "frame scripts: a frame removed while stopped at a script takes its load and its fetch with it");
+    frames_load_drop();
+    check(live==before_removed,"frame scripts: and the drop returns the heap");
+    }
+
     /* A scripted frame navigated, the old binding's finish refused: the
      * new document is the frame's, the old member waits for the root's
      * retire (the drain finishes the old binding through it), and the
