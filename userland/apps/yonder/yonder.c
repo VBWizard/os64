@@ -1025,8 +1025,11 @@ typedef struct Page {
     int32_t laid_width, laid_height;    // device pixels
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
     // The form state's version the tree was laid out with (layout_inputs):
-    // a control's state moves without the document's version.
+    // a control's state moves without the document's version. And the
+    // settings its media queries answered (css_view). laid_view_moved
+    // reads all three.
     uint64_t laid_state;
+    bool laid_dark, laid_reduced_motion;
     // The page's sheets, and their cascade at the size the tree was laid
     // out at; it is judged again when the size or the sheets change. The
     // tree points into both. `serial` names the page to a sheet's job.
@@ -3028,8 +3031,25 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     p->laid_height = height;
     p->laid_zoom = zoom;
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
+    p->laid_dark = s_dark;
+    p->laid_reduced_motion = s_reduce_motion;
     p->sheets_changed = false;
     return true;
+}
+
+// What `p`'s tree was laid out from that moves with no change to its
+// document, sheets, size or zoom: the form state, and the settings its
+// media queries answer (dark pages, reduce motion). Why, for the record;
+// NULL when neither moved. The page on screen's restyle and a frame's
+// layout ask it alike.
+static const char *laid_view_moved(const Page *p)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(p));
+    if (state == NULL || os64_page_state_version(state) != p->laid_state)
+        return "restyle: the form state";
+    if (p->laid_dark != s_dark || p->laid_reduced_motion != s_reduce_motion)
+        return "restyle: the settings";
+    return NULL;
 }
 
 // Connected to `doc`: a node in a shadow tree is when its host is.
@@ -4828,6 +4848,8 @@ static bool frame_model(Page *c)
 // model's list added to it, as the page's are at its arrival, sheets_start;
 // restaged from the model after) and the pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
+// With its document unchanged, a laid-out frame whose form state or
+// settings moved (laid_view_moved) is owed a layout.
 static void frame_gather(Page *c)
 {
     const os64_html_document_t *doc = page_doc(c);
@@ -4843,8 +4865,13 @@ static void frame_gather(Page *c)
         (void)os64_page_sheets_in(doc, base, frame_sheet_add, c);
         return;
     }
-    if (version == c->frame_gathered_at)
+    if (version == c->frame_gathered_at) {
+        // What moves with the document unchanged (a script writing a
+        // control's value) owes its tree a layout.
+        if (c->tree != NULL && laid_view_moved(c) != NULL)
+            s_frames_layout_owed = true;
         return;
+    }
     if (!frame_model(c)) {
         if (!c->frame_model_said)
             yonder_diag_failed(frames_diag(c), "frame", "no memory for its document's model");
@@ -4933,9 +4960,10 @@ static void frame_document_leave(Page *c)
 // rules keep the cost where the work is:
 // - THE IDLE PASS IS ONE COMPARE: frames_lay_out walks the frames only
 //   when s_frames_layout_owed was set, and in that walk a frame whose
-//   document, sheets, pictures, zoom and parent's tree are all as it last
-//   saw them costs field compares; only one whose parent was laid out
-//   again looks its box up.
+//   document, sheets, pictures, zoom, settings, form state
+//   (laid_view_moved) and parent's tree are all as it last saw them costs
+//   field compares; only one whose parent was laid out again looks its box
+//   up.
 // - A frame is laid out once its document is parsed and gathered
 //   (frame_gather): before that it has no model to lay out. A frame with
 //   no box, or an empty content box, is never laid out (most frames on a
@@ -4984,7 +5012,8 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
     uint32_t zoom = page_root(c)->laid_zoom;
     if (doc == NULL || c->frame_gathered_at == 0 || c->frame_gathered_at != os64_html_version(doc) || zoom == 0)
         return FRAME_LAYOUT_NONE;
-    bool changed = c->frame_owed || c->frame_laid_at != c->frame_gathered_at || c->laid_zoom != zoom;
+    bool changed = c->frame_owed || c->frame_laid_at != c->frame_gathered_at || c->laid_zoom != zoom ||
+                   laid_view_moved(c) != NULL;
     if (!changed && c->frame_parent_tree == c->parent->tree_given)
         return FRAME_LAYOUT_NONE;
     const flow_box_t *b = c->parent->tree != NULL ? flow_box_for(c->parent->tree, c->frame) : NULL;
@@ -6638,9 +6667,10 @@ static bool page_records_shown(const Page *p)
 // What a layout of the page on screen would read besides the document and
 // has moved since its tree was laid out: the view's size and zoom, the
 // sheets, the pictures and the fonts (script_geometry's own conditions for
-// a relayout), and the form state the graft's inputs carry, which moves
-// without the document's version: the tree's must be the state's now. Each
-// says why, for the record; NULL when none has.
+// a relayout), and what laid_view_moved compares: the form state the
+// graft's inputs carry, which moves without the document's version (the
+// tree's must be the state's now), and the settings. Each says why, for
+// the record; NULL when none has.
 static const char *shown_moved(void)
 {
     Page *p = &g.page;
@@ -6653,10 +6683,7 @@ static const char *shown_moved(void)
                       : p->sheets_changed  ? "restyle: the sheets"
                       : g.pictures_moved   ? "restyle: the pictures"
                       : s_web.moved        ? "restyle: the fonts"
-                                           : NULL;
-    os64_page_state_t *state = why == NULL ? os64_page_shared_state(page_model(p)) : NULL;
-    if (why == NULL && (state == NULL || os64_page_state_version(state) != p->laid_state))
-        why = "restyle: the form state";
+                                           : laid_view_moved(p);
     return why;
 }
 // A verdict of the page on screen, noted for the record.
@@ -18763,6 +18790,8 @@ static bool script_rebuild(void)
         p->laid_height = next.laid_height;
         p->laid_zoom = next.laid_zoom;
         p->laid_state = next.laid_state;
+        p->laid_dark = next.laid_dark;
+        p->laid_reduced_motion = next.laid_reduced_motion;
         p->cascade = next.cascade;
         p->sheets = next.sheets;
         p->nsheets = next.nsheets;

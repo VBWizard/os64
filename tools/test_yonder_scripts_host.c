@@ -16873,6 +16873,38 @@ static void frames_layout_round(bool measure) {
           "frames layout: a nested frame is laid out in its box in its parent frame's tree");
     frames_load_drop();
 
+    /* What a layout reads besides its document and its box
+     * (laid_view_moved): dark pages switched on lay the frame out again in
+     * its unmoved box, and so does a control's value written with the
+     * document unchanged. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{height:10px} @media (prefers-color-scheme:dark){#x{height:20px}}</style>"
+                "<div id=x></div><input id=i>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames layout: light, the frame's rule");
+    dark_use(true);
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(20,g.page.laid_zoom),
+          "frames layout: dark pages switched on lay the frame out again, its box unmoved");
+    dark_use(false);
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames layout: and off again");
+    laid=s_frames_laid;
+    check(os64_page_set_text(page_model(a),0,"hi",2)==0,"frames layout: a control's value written in the frame");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,
+          "frames layout: a control's value written, the document unchanged, lays the frame out again");
+    frames_load_drop();
+
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */
     static char urls[40][48];
