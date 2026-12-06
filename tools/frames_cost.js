@@ -231,3 +231,20 @@ function touchedRound() {
 }
 var prepare_touched = prepare_churn, touched30Round = touchedRound;
 var prepare_touched30 = function () { makeNamed30(); if (window.noSuchFeature === undefined) missHeard++; };
+// attr: an element's attributes set, a new value and the value it has, a
+// round of each, on a div: what the attribute verb's iframe `src` test
+// costs every other element (libhtml tests the tag before any name).
+// attrsrc: the same on an untouched iframe's `src`, each set marking it
+// (os64_html_iframe_src_marked): what a mark costs.
+var ATTRS = 3000, ATTR_VALUES = ['v0', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'];
+var attrTarget = null;
+function attrRound() {
+  var el = attrTarget, i;
+  for (i = 0; i < ATTRS; i++) { el.setAttribute('data-n', ATTR_VALUES[i & 7]); el.setAttribute('title', 't'); }
+}
+function attrsrcRound() {
+  var el = attrTarget, i;
+  for (i = 0; i < ATTRS; i++) { el.setAttribute('src', ATTR_VALUES[i & 7]); el.setAttribute('src', ATTR_VALUES[i & 7]); }
+}
+var prepare_attr = function () { attrTarget = document.createElement('div'); work.appendChild(attrTarget); };
+var prepare_attrsrc = function () { attrTarget = document.createElement('iframe'); document.body.appendChild(attrTarget); };

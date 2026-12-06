@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to libway's framing policy
-(userland/libway/frame_policy.c: the bounds, mixed content, X-Frame-Options'
-split and set, CSP's parse, every source-matching rule, and the unreadable
-lines and blocks), against tools/test_frame_policy_host.sh: a mutant is CAUGHT when the
+(userland/libway/frame_policy.c: the bounds, the address, mixed content,
+X-Frame-Options' split and set, CSP's parse, every source-matching rule, and
+the unreadable lines and blocks), against tools/test_frame_policy_host.sh: a mutant is CAUGHT when the
 suite fails, MISSED when it passes, which means a test is missing and gets
 written. A build failure is neither. A mutant that loops forever is caught
 by the timeout.
@@ -149,6 +149,35 @@ mutants = [
     ('omitted-names-case-significant', '        if (span_is(s + start, at - start, word))', '        if (at - start == os64_strlen(word) && os64_memcmp(s + start, word, at - start) == 0)'),
     ('omitted-reads-the-first-name-only', '        while (at < len && (s[at] == \'\\r\' || s[at] == \'\\n\'))\n            at++;', '        break;'),
     ('omitted-name-is-a-prefix', '        if (span_is(s + start, at - start, word))', '        if (at - start >= os64_strlen(word) && span_is(s + start, os64_strlen(word), word))'),
+    # The address (HTML § 4.8.5's shared attribute processing steps).
+    ('empty-is-not-blank', "    if (url == NULL || url[0] == '\\0')\n        return WAY_FRAME_BLANK;", "    if (url == NULL)\n        return WAY_FRAME_BLANK;"),
+    ('blank-ignores-its-path', "    for (size_t i = 0; i < sizeof(kBlank) - 1; i++)\n        if (rest[i] != kBlank[i])\n            return false;\n", ''),
+    ('blank-takes-a-longer-path', "    return after == '\\0' || after == '?' || after == '#';", "    (void)after;\n    return true;"),
+    ('blank-refuses-a-query', "    return after == '\\0' || after == '?' || after == '#';", "    return after == '\\0' || after == '#';"),
+    ('blank-not-recognized', '    if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))', '    if (false && blank_path(url + os64_strlen(scheme) + 1))'),
+    ('recursion-before-blank', '    if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))\n        return WAY_FRAME_BLANK;\n',
+     '    for (size_t i = 0; i < n; i++)\n        if (urls != NULL && urls[i] != NULL && same_but_fragment(url, urls[i]))\n            return WAY_FRAME_RECURSION;\n    if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))\n        return WAY_FRAME_BLANK;\n'),
+    ('recursion-not-checked', '        if (urls != NULL && urls[i] != NULL && same_address(url, &mine, parsed, urls[i], &theirs))', '        if (false && same_address(url, &mine, parsed, urls[i], &theirs))'),
+    ('recursion-asks-the-parent-only', '        if (urls != NULL && urls[i] != NULL && same_address(url, &mine, parsed, urls[i], &theirs))', '        if (i == 0 && urls != NULL && urls[i] != NULL && same_address(url, &mine, parsed, urls[i], &theirs))'),
+    ('recursion-as-spelled-only', '    if (!a_parsed || os64_url_parse(b, pb) != OS64_URL_OK)', '    if (a_parsed || !a_parsed || os64_url_parse(b, pb) != OS64_URL_OK)'),
+    ('recursion-ignores-the-scheme', 'return os64_streq(pa->scheme, pb->scheme) && os64_streq(pa->host, pb->host) &&', 'return os64_streq(pa->host, pb->host) &&'),
+    ('recursion-ignores-the-host', 'return os64_streq(pa->scheme, pb->scheme) && os64_streq(pa->host, pb->host) &&', 'return os64_streq(pa->scheme, pb->scheme) &&'),
+    ('recursion-ignores-the-port', 'effective_port(pa) == effective_port(pb) && os64_streq(pa->path, pb->path);', '(effective_port(pa) != 0 || effective_port(pb) != 0) && os64_streq(pa->path, pb->path);'),
+    ('recursion-ignores-the-path', 'effective_port(pa) == effective_port(pb) && os64_streq(pa->path, pb->path);', 'effective_port(pa) == effective_port(pb);'),
+    ('recursion-port-as-spelled', '    return u->port != 0 ? u->port : way_scheme_default_port(u->scheme);', '    return u->port;'),
+    ('recursion-counts-the-fragment', "    while (url[n] != '\\0' && url[n] != '#')", "    while (url[n] != '\\0')"),
+    ('recursion-a-prefix-is-enough', '    if (na != nb)\n        return false;\n    for (size_t i = 0; i < na; i++)', '    if (na > nb)\n        return false;\n    for (size_t i = 0; i < na; i++)'),
+    ('recursion-compares-lengths-only', '        if (a[i] != b[i])\n            return false;\n    return true;', '        (void)0;\n    return true;'),
+    ('javascript-fetched', '    if (os64_streq(scheme, "javascript"))\n        return WAY_FRAME_JAVASCRIPT;\n', ''),
+    ('file-always-local', '            if (urls == NULL || !local_address(urls[i]) || web_origin)\n                return WAY_FRAME_LOCAL_REFUSED;', '            (void)web_origin;\n            (void)local_address;'),
+    ('file-ignores-the-origin', '            if (urls == NULL || !local_address(urls[i]) || web_origin)', '            if (urls == NULL || !local_address(urls[i]) || (web_origin && false))'),
+    ('file-ignores-the-address', '            if (urls == NULL || !local_address(urls[i]) || web_origin)', '            if (urls == NULL || (!local_address(urls[i]) && false) || web_origin)'),
+    ('file-local-without-addresses', '            if (urls == NULL || !local_address(urls[i]) || web_origin)', '            if ((urls != NULL && !local_address(urls[i])) || web_origin)'),
+    ('file-null-address-is-local', '    return url != NULL && os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file");', '    return url == NULL || (os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file"));'),
+    ('file-asks-the-parent-only', '        for (size_t i = 0; i < n; i++) {\n            bool web_origin', '        for (size_t i = 0; i < n && i < 1; i++) {\n            bool web_origin'),
+    ('file-under-http-is-local', 'return os64_streq(scheme, "http") || os64_streq(scheme, "https");', 'return os64_streq(scheme, "https");'),
+    ('every-scheme-fetched', '    if (web_scheme(scheme))\n        return WAY_FRAME_ALLOWED;\n    return WAY_FRAME_UNSUPPORTED;', '    return WAY_FRAME_ALLOWED;'),
+    ('no-scheme-fetched', '    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)))\n        return WAY_FRAME_UNSUPPORTED;', '    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)))\n        return WAY_FRAME_ALLOWED;'),
     # The names.
     ('a-name-repeats', '    case WAY_FRAME_XFO_CONFLICT:    return "x-frame-options-conflict";', '    case WAY_FRAME_XFO_CONFLICT:    return "x-frame-options-deny";'),
 ]

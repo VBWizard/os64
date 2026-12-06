@@ -1174,7 +1174,7 @@ static void metadata(void)
     static const struct { way_dest_t dest; const char *token; } dests[] = {
         {WAY_DEST_EMPTY, "empty"}, {WAY_DEST_DOCUMENT, "document"}, {WAY_DEST_SCRIPT, "script"},
         {WAY_DEST_STYLE, "style"}, {WAY_DEST_IMAGE, "image"}, {WAY_DEST_FONT, "font"},
-        {WAY_DEST_AUDIO, "audio"},
+        {WAY_DEST_AUDIO, "audio"}, {WAY_DEST_IFRAME, "iframe"},
     };
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = request_from("https://a.test/p", dests[i].dest, WAY_MODE_NO_CORS);
@@ -1225,7 +1225,7 @@ static void metadata(void)
     expect_text("uir: a navigation to plain http still asks",
                 hop_lines(&m, NULL, "http://b.test/", false), "Upgrade-Insecure-Requests: 1\r\n");
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
-        if (dests[i].dest == WAY_DEST_DOCUMENT)
+        if (way_dest_navigates(dests[i].dest))
             continue;
         m = request_from("https://a.test/p", dests[i].dest, WAY_MODE_NO_CORS);
         char name[64];
@@ -1233,6 +1233,37 @@ static void metadata(void)
         expect_text(name, line_value(hop_lines(&m, NULL, "https://a.test/x", false), "Upgrade-Insecure-Requests"),
                     "<absent>");
     }
+
+    // A frame's navigation (way_metadata_frame): navigate, iframe, its site
+    // against the initiator and tainted by a redirect as a page
+    // navigation's, an upgrade asked, and no person's activation.
+    way_origin_t parent;
+    way_origin_of("https://a.test/p", 7, &parent);
+    way_metadata_frame(&m, &parent);
+    expect_text("frame: the whole of a same-origin frame's lines", hop_lines(&m, NULL, "https://a.test/f", false),
+                "Upgrade-Insecure-Requests: 1\r\nSec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\n"
+                "Sec-Fetch-Dest: iframe\r\n");
+    expect("frame: written in a navigation's order", way_order_of(&m) == WAY_ORDER_NAVIGATE, NULL);
+    expect_text("frame: a redirect across sites taints it", line_value(hop_lines(&m, NULL, "https://b.test/f", false),
+                "Sec-Fetch-Site"), "cross-site");
+    expect_text("frame: ...and coming back does not untaint it",
+                line_value(hop_lines(&m, NULL, "https://a.test/g", false), "Sec-Fetch-Site"), "cross-site");
+    way_metadata_frame(&m, &parent);
+    m.activation = true;            // set by hand: way_metadata_frame never sets it (below)
+    expect_text("frame: cross-site, and an activation said as a page navigation says one",
+                hop_lines(&m, NULL, "https://b.test/f", false),
+                "Upgrade-Insecure-Requests: 1\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n"
+                "Sec-Fetch-User: ?1\r\nSec-Fetch-Dest: iframe\r\n");
+    way_metadata_frame(&m, &parent);
+    expect("frame: way_metadata_frame gives no activation", !m.activation && !m.reload && !m.preflight, NULL);
+    way_origin_t local;
+    way_origin_of("file:///a.html", 0, &local);
+    way_metadata_frame(&m, &local);
+    expect_text("frame: a local page's frame is cross-site to the web",
+                line_value(hop_lines(&m, NULL, "https://b.test/f", false), "Sec-Fetch-Site"), "cross-site");
+    way_metadata_frame(&m, &parent);
+    expect_text("frame: to plain http, the upgrade alone", hop_lines(&m, NULL, "http://b.test/f", false),
+                "Upgrade-Insecure-Requests: 1\r\n");
 
     // Only a potentially trustworthy URL hears Fetch Metadata or the hints.
     m = request_from("https://a.test/p", WAY_DEST_IMAGE, WAY_MODE_NO_CORS);
@@ -1268,8 +1299,8 @@ static void metadata(void)
     static const way_identity_t prioritised = {
         .language = "en",
         .priority = {[WAY_DEST_EMPTY] = "u=4", [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_SCRIPT] = "u=2",
-                     [WAY_DEST_STYLE] = "u=3", [WAY_DEST_IMAGE] = "u=5, i"}};
-    static const char *const rows[] = {"u=4", "u=0, i", "u=2", "u=3", "u=5, i", "<absent>", "<absent>"};
+                     [WAY_DEST_STYLE] = "u=3", [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_IFRAME] = "u=1, i"}};
+    static const char *const rows[] = {"u=4", "u=0, i", "u=2", "u=3", "u=5, i", "<absent>", "<absent>", "u=1, i"};
     _Static_assert(sizeof(rows) / sizeof(rows[0]) == WAY_DESTS, "a row's answer for each destination");
     for (size_t i = 0; i < sizeof(dests) / sizeof(dests[0]); i++) {
         m = dests[i].dest == WAY_DEST_DOCUMENT ? navigation_from(WAY_BY_PERSON, "https://a.test/p")
@@ -1422,6 +1453,7 @@ static void orders(void)
     expect("order: none named, none given", way_identity_order(&some, &m) == NULL, NULL);
     expect("order: no preset, no order", way_identity_order(NULL, &m) == NULL, NULL);
     expect_text("accept: the preset's for the destination", way_identity_accept(&some, WAY_DEST_IMAGE), "image/png");
+    expect("accept: a frame's row is its own", way_identity_accept(&some, WAY_DEST_IFRAME) == NULL, NULL);
     expect("accept: none named, none given", way_identity_accept(&some, WAY_DEST_STYLE) == NULL, NULL);
     expect("accept: no preset, none", way_identity_accept(NULL, WAY_DEST_IMAGE) == NULL, NULL);
     expect("accept: past the destinations, none", way_identity_accept(&some, WAY_DESTS) == NULL, NULL);

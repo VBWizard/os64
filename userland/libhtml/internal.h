@@ -141,6 +141,10 @@ struct HDoc {
      * document (h_link, h_detach). The subtree is walked only while a count
      * says an iframe exists, and nothing allocates. */
     uint64_t iframe_placed;
+    /* THE SRC STAMP (os64_html_iframe_src_stamp): rises with each src mark
+     * an attribute verb sets on an iframe of this document (dom.c,
+     * iframe_src_mark). */
+    uint64_t iframe_src;
 };
 /* A group coordinates retention, not document mutation notifications. The
  * first member owns the detached-unit queues; physical ledgers stay separate. */
@@ -182,6 +186,7 @@ static inline size_t *h_word(const HNode *n)
 }
 #define H_ATTRS_INLINE ((size_t)2) /* ELEMENT: attributes lie in its reclaimable node block */
 #define H_ATTRS_PRIVATE ((size_t)1)   /* ELEMENT: its attribute records are its own blocks */
+#define H_IFRAME_SRC ((size_t)4)      /* ELEMENT, an HTML iframe: its src mark (os64_html_iframe_src_marked) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.

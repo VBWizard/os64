@@ -2662,17 +2662,33 @@ static void agent_identity_cases(void)
     // run1-overwritten/capture-09 and -17 (navigations), -02 (style), -03
     // (script), -04 (image), -05 to -08 (fetch, the cross-site fetch, the
     // preflight and its PUT). No font was asked for, so a font goes without.
+    // No frame was either: a frame's is one step below the navigation's
+    // (agent.c says why).
     static const char *const firefox_rows[WAY_DESTS] = {
         [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
-        [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4",
+        [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
     };
     for (int d = 0; d < WAY_DESTS; d++) {
         const char *got = firefox->identity.priority[d], *want = firefox_rows[d];
         char name[96];
-        snprintf(name, sizeof(name), "identity: Firefox's Priority for destination %d, captured", d);
+        snprintf(name, sizeof(name), "identity: Firefox's Priority for destination %d", d);
         expect(name, (got == NULL && want == NULL) || (got != NULL && want != NULL && strcmp(got, want) == 0),
                got != NULL ? got : "(none)");
     }
+    // A frame's navigation asks as a page's does, by each preset that names
+    // a navigation list; its HTTP/2 weight (and Chrome's line) are one step
+    // below the navigation's.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const way_identity_t *id = &yonder_agent_preset(i)->identity;
+        const char *page = id->accept[WAY_DEST_DOCUMENT], *frame = id->accept[WAY_DEST_IFRAME];
+        expect("identity: a frame's Accept is the navigation's",
+               (page == NULL && frame == NULL) || (page != NULL && frame != NULL && strcmp(page, frame) == 0),
+               yonder_agent_preset(i)->name);
+    }
+    expect("identity: Chrome's and Firefox's frame weights, and Chrome's line, one step below the navigation's",
+           chrome->identity.h2_weight[WAY_DEST_IFRAME] == 220 &&
+               strcmp(chrome->identity.h2_priority[WAY_DEST_IFRAME], "u=1, i") == 0 &&
+               firefox->identity.h2_weight[WAY_DEST_IFRAME] == 22, NULL);
     expect("identity: Safari sends no client hints", safari->identity.hints == NULL, NULL);
     expect_text("identity: Safari's language, cited", safari->identity.language, "en-US,en;q=0.9");
     const yonder_agent_preset_t *own = yonder_agent_preset(0);

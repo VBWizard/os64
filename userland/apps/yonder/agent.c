@@ -42,6 +42,14 @@
 // did not send in the captures, a page's own or a Cookie, goes after them
 // in libfetch's order); Safari's is not captured, and yonder's is
 // libfetch's own.
+//
+// A FRAME'S NAVIGATION (WAY_DEST_IFRAME) was captured from no browser. It
+// is a navigation, so it asks with the navigation's Accept and is written
+// in the navigation's order; its priority is one step below the
+// navigation's, since a frame is less urgent than the page it sits in.
+static const char *const kYonderNavigationAccept = "text/html,application/xhtml+xml,text/*;q=0.9,*/*;q=0.8";
+static const char *const kBrowserNavigationAccept =
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 static const char *const kChromeNavigate =
     "Connection, Cache-Control, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, "
     "Upgrade-Insecure-Requests, User-Agent, Accept, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-User, "
@@ -99,7 +107,7 @@ static const os64_fetch_h2_t kFirefoxH2 = {
 static const yonder_agent_preset_t kPresets[] = {
     {"yonder", YONDER_AGENT,
      {.language = "en-US,en;q=0.9", .keep_alive = true,
-      .accept = {[WAY_DEST_DOCUMENT] = "text/html,application/xhtml+xml,text/*;q=0.9,*/*;q=0.8"}}},
+      .accept = {[WAY_DEST_DOCUMENT] = kYonderNavigationAccept, [WAY_DEST_IFRAME] = kYonderNavigationAccept}}},
     {"Chrome on Windows",
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
      "Chrome/157.0.0.0 Safari/537.36",
@@ -109,36 +117,37 @@ static const yonder_agent_preset_t kPresets[] = {
       .language = "en-US,en;q=0.9", .reload_cache_control = "max-age=0", .keep_alive = true,
       // capture-01 (a navigation), -02 (style), -03 (script), -04 (image),
       // -05 (fetch).
-      .accept = {[WAY_DEST_DOCUMENT] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
                  [WAY_DEST_IMAGE] = "image/*,*/*;q=0.8", [WAY_DEST_EMPTY] = "*/*"},
       .order = {[WAY_ORDER_NAVIGATE] = kChromeNavigate, [WAY_ORDER_NO_CORS] = kChromeRequest,
                 [WAY_ORDER_CORS] = kChromeRequest, [WAY_ORDER_PREFLIGHT] = kChromePreflight},
       .h2 = &kChromeH2,
       .h2_weight = {[WAY_DEST_DOCUMENT] = 256, [WAY_DEST_STYLE] = 256, [WAY_DEST_SCRIPT] = 220,
-                    [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220},
+                    [WAY_DEST_IMAGE] = 183, [WAY_DEST_EMPTY] = 220, [WAY_DEST_IFRAME] = 220},
       .h2_priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=0", [WAY_DEST_SCRIPT] = "u=1",
-                      [WAY_DEST_IMAGE] = "u=2, i", [WAY_DEST_EMPTY] = "u=1, i"}}},
+                      [WAY_DEST_IMAGE] = "u=2, i", [WAY_DEST_EMPTY] = "u=1, i",
+                      [WAY_DEST_IFRAME] = "u=1, i"}}},
     {"Firefox on Windows",
      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 Firefox/158.0",
      {.language = "en-US,en;q=0.9", .keep_alive = true,
       .priority = {[WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
-                   [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4"},
+                   [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i"},
       // run1-overwritten/capture-09 (a navigation), -02 (style), -03
       // (script), -04 (image), -05 (fetch).
-      .accept = {[WAY_DEST_DOCUMENT] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept,
                  [WAY_DEST_STYLE] = "text/css,*/*;q=0.1", [WAY_DEST_SCRIPT] = "*/*",
                  [WAY_DEST_IMAGE] = "image/png,image/*;q=0.8,*/*;q=0.5", [WAY_DEST_EMPTY] = "*/*"},
       .order = {[WAY_ORDER_NAVIGATE] = kFirefoxNavigate, [WAY_ORDER_NO_CORS] = kFirefoxNoCors,
                 [WAY_ORDER_CORS] = kFirefoxCors, [WAY_ORDER_PREFLIGHT] = kFirefoxPreflight},
       .h2 = &kFirefoxH2,
       .h2_weight = {[WAY_DEST_DOCUMENT] = 42, [WAY_DEST_STYLE] = 22, [WAY_DEST_SCRIPT] = 22,
-                    [WAY_DEST_IMAGE] = 12, [WAY_DEST_EMPTY] = 22}}},
+                    [WAY_DEST_IMAGE] = 12, [WAY_DEST_EMPTY] = 22, [WAY_DEST_IFRAME] = 22}}},
     {"Safari on iPhone",
      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 "
      "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
      {.language = "en-US,en;q=0.9", .keep_alive = true,
-      .accept = {[WAY_DEST_DOCUMENT] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}}},
+      .accept = {[WAY_DEST_DOCUMENT] = kBrowserNavigationAccept, [WAY_DEST_IFRAME] = kBrowserNavigationAccept}}},
     {"Netscape 4 on Windows 98", "Mozilla/4.08 [en] (Win98; U)", {.http1 = true}},
     {"Lynx", "Lynx/2.9.2 libwww-FM/2.14 SSL-MM/1.4.1 OpenSSL/3.0.13", {.http1 = true}},
 };

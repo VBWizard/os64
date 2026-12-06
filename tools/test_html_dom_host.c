@@ -2816,6 +2816,121 @@ static void t_form_input_count(void)
 // createElement, clone, a fragment's publication (its staged ledger handed
 // over whole), adoption both ways and between a group's members, and
 // reclamation back to zero. Insertion and removal leave it alone.
+// The src stamp and mark: a verb that sets an HTML iframe's `src` in no
+// namespace, to any value, or removes the one it has, marks that iframe and
+// raises the stamp; nothing else does, and marking allocates nothing.
+static void t_iframe_src(void)
+{
+    os64_html_document_t *doc = parse("<iframe id=f src=a.html></iframe><iframe id=g></iframe>"
+                                      "<div id=d src=x></div><svg><iframe id=s></iframe></svg>");
+    check(doc && !doc->refusal, "iframe src: parsed fixture");
+    HNode *f = id_in(doc, "f"), *g = id_in(doc, "g"), *d = id_in(doc, "d"), *s = id_in(doc, "s");
+    check(os64_html_iframe_src_stamp(doc) == 0 && !os64_html_iframe_src_marked(f) && !os64_html_iframe_src_marked(g),
+          "iframe src: the parser marks nothing");
+    check(os64_html_iframe_src_stamp(NULL) == 0 && !os64_html_iframe_src_marked(NULL) &&
+          !os64_html_iframe_src_marked(f->first_child), "iframe src: NULL and a non-element answer nothing");
+    os64_html_iframe_src_clear(NULL);
+#define MARKS(what, node, call) do { os64_html_iframe_src_clear(node); uint64_t was = os64_html_iframe_src_stamp(doc); \
+        bool ok = (call); check(ok && os64_html_iframe_src_marked(node) && os64_html_iframe_src_stamp(doc) == was + 1, \
+                                "iframe src: %s marks it", what); } while (0)
+#define LEAVES(what, node, call) do { os64_html_iframe_src_clear(node); uint64_t was = os64_html_iframe_src_stamp(doc); \
+        bool ok = (call); check(ok && !os64_html_iframe_src_marked(node) && os64_html_iframe_src_stamp(doc) == was, \
+                                "iframe src: %s leaves it", what); } while (0)
+    MARKS("a new value", f, !os64_html_set_attr(doc, f, "src", "b.html", 6));
+    check(!os64_html_iframe_src_marked(g), "iframe src: the mark is that iframe's alone");
+    os64_html_iframe_src_clear(f);
+    check(!os64_html_iframe_src_marked(f), "iframe src: clearing it");
+    size_t before = allocations;
+    MARKS("the value it has (a reload)", f, !os64_html_set_attr(doc, f, "src", "b.html", 6));
+    check(allocations == before, "iframe src: marking allocates nothing");
+    MARKS("removing it", f, !os64_html_remove_attr(doc, f, "src"));
+    LEAVES("removing it when it is not there", f, !os64_html_remove_attr(doc, f, "src"));
+    MARKS("setting it again", f, !os64_html_set_attr(doc, f, "src", "", 0));
+    LEAVES("another attribute", f, !os64_html_set_attr(doc, f, "title", "x", 1));
+    LEAVES("a div's src", d, !os64_html_set_attr(doc, d, "src", "y", 1));
+    LEAVES("a foreign iframe's src", s, !os64_html_set_attr(doc, s, "src", "y", 1));
+    LEAVES("a refused value", f, os64_html_set_attr(doc, f, "src", "\xff", 1) != OS64_HTML_OK);
+    fail_at = allocations + 1;
+    LEAVES("a set that runs out of memory", f, os64_html_set_attr(doc, f, "src", "c.html", 6) != OS64_HTML_OK);
+    fail_at = 0;
+
+    // The batch verb, which every setAttribute takes.
+    os64_html_attr_change_t set = {"src", "c.html", 6, false, false, NULL};
+    MARKS("a batch's set", g, !os64_html_set_attrs(doc, g, &set, 1));
+    MARKS("a batch's set to the value it has", g, !os64_html_set_attrs(doc, g, &set, 1));
+    os64_html_attr_change_t mixed[2] = {{"title", "t", 1, false, false, NULL}, {"src", "d.html", 6, false, false, NULL}};
+    MARKS("a batch whose second change is the src", g, !os64_html_set_attrs(doc, g, mixed, 2));
+    os64_html_attr_change_t gone = {"src", NULL, 0, true, false, NULL};
+    MARKS("a batch's removal", g, !os64_html_set_attrs(doc, g, &gone, 1));
+    LEAVES("a batch's removal of what is not there", g, !os64_html_set_attrs(doc, g, &gone, 1));
+    os64_html_attr_change_t in_none = {"src", "e.html", 6, false, true, NULL};
+    MARKS("a set by namespace, in none", g, !os64_html_set_attrs(doc, g, &in_none, 1));
+    os64_html_attr_change_t bad = {"src", "\xff", 1, false, false, NULL};
+    LEAVES("a refused batch", g, os64_html_set_attrs(doc, g, &bad, 1) != OS64_HTML_OK);
+    fail_at = allocations + 1;
+    os64_html_attr_change_t fresh = {"src", "f.html", 6, false, false, NULL};
+    LEAVES("a batch that runs out of memory", g, os64_html_set_attrs(doc, g, &fresh, 1) != OS64_HTML_OK);
+    fail_at = 0;
+    // A batch that sets the src and then sets it back changes nothing, and
+    // marks all the same, as the two sets would.
+    os64_html_attr_change_t back[2] = {{"src", "x.html", 6, false, false, NULL}, {"src", "e.html", 6, false, false, NULL}};
+    MARKS("a batch that sets it and sets it back", g, !os64_html_set_attrs(doc, g, back, 2));
+    os64_html_attr_change_t gone_in_none = {"src", NULL, 0, true, true, NULL};
+    MARKS("a batch's removal by namespace, in none", g, !os64_html_set_attrs(doc, g, &gone_in_none, 1));
+    MARKS("and setting it again", g, !os64_html_set_attr(doc, g, "src", "e.html", 6));
+    // Clearing a node that is no iframe changes nothing, the iframe's mark
+    // and the stamp included.
+    uint64_t stamp = os64_html_iframe_src_stamp(doc);
+    HNode *text = os64_html_create_text(doc, "t", 1, NULL);
+    os64_html_iframe_src_clear(d);
+    os64_html_iframe_src_clear(text);
+    os64_html_iframe_src_clear(doc->document);
+    check(text && !os64_html_iframe_src_marked(d) && !os64_html_iframe_src_marked(text) &&
+              os64_html_iframe_src_marked(g) && os64_html_iframe_src_stamp(doc) == stamp,
+          "iframe src: clearing a div, a text node or the document changes nothing");
+    // A parsed fragment (innerHTML) is the parser's: no mark.
+    const char *inner = "<iframe id=inner src=a.html></iframe>";
+    int64_t parsed_as = 0;
+    HNode *frag = os64_html_parse_fragment(doc, d, inner, strlen(inner), false, &parsed_as);
+    check(frag && frag->first_child && !os64_html_iframe_src_marked(frag->first_child) &&
+              os64_html_iframe_src_stamp(doc) == stamp,
+          "iframe src: a parsed fragment marks nothing");
+
+    // A namespaced `src` is not the iframe's, and a set by qualified name
+    // touches the record that name finds first.
+    int64_t why = 0;
+    HNode *made = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    os64_html_attr_change_t spaced = {"src", "g.html", 6, false, true, "urn:x"};
+    LEAVES("a namespaced src", made, made && !os64_html_set_attrs(doc, made, &spaced, 1));
+    LEAVES("a set by name that finds the namespaced one", made, !os64_html_set_attr(doc, made, "src", "h.html", 6));
+    LEAVES("a batch by name that finds it", made, !os64_html_set_attrs(doc, made, &fresh, 1));
+    LEAVES("a removal by name that finds it", made, !os64_html_remove_attr(doc, made, "src"));
+    MARKS("then a set by name, in none", made, !os64_html_set_attr(doc, made, "src", "i.html", 6));
+    // A clone is not marked: a host reads its src when it is placed.
+    HNode *copy = os64_html_clone(doc, made, false, &why);
+    check(copy && os64_html_iframe_src_marked(made) && !os64_html_iframe_src_marked(copy),
+          "iframe src: a clone carries no mark");
+#undef MARKS
+#undef LEAVES
+    os64_html_document_free(doc);
+
+    // Adoption moves the iframe with its mark, and raises nothing in the
+    // document it joins: the mark is the node's, the stamp a change's.
+    os64_html_group_t *group = os64_html_group_create(2u * 1024u * 1024u);
+    os64_html_document_t *first = parse("<body>"), *second = parse("<body><iframe id=m></iframe>");
+    check(!os64_html_group_add(group, first, 0) && !os64_html_group_add(group, second, 1), "iframe src: group made");
+    HNode *m = id_in(second, "m");
+    os64_html_hold(second, m);
+    check(!os64_html_set_attr(second, m, "src", "a.html", 6) && os64_html_iframe_src_marked(m), "iframe src: marked");
+    uint64_t joined = os64_html_iframe_src_stamp(first);
+    check(!os64_html_adopt(first, first->document, m) && os64_html_iframe_src_marked(m) &&
+              os64_html_iframe_src_stamp(first) == joined,
+          "iframe src: adoption keeps the mark and raises nothing in the new document");
+    os64_html_release(first, m);
+    os64_html_group_free(group);
+    check(live == 0, "iframe src: teardown");
+}
+
 static void t_iframe_count(void)
 {
     os64_html_document_t *doc = parse("<div id=host></div><iframe id=a></iframe>"
@@ -3401,6 +3516,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "--iframe-count") == 0) {
         t_iframe_count();
+        t_iframe_src();
         printf("html iframe count: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
@@ -3440,6 +3556,7 @@ int main(int argc, char **argv)
         t_form_owners();
         t_form_input_count();
         t_iframe_count();
+        t_iframe_src();
         t_depth();
         t_deep();
         t_pins();

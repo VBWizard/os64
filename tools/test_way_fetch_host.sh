@@ -20,7 +20,7 @@ cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
    -I userland/libpage/include -I userland/libpage/upstream/ryu -I abi/include \
    tools/test_way_fetch_host.c \
    userland/libway/load.c userland/libway/session.c userland/libway/jar.c userland/libway/cache.c \
-   userland/libway/origin.c \
+   userland/libway/origin.c userland/libway/frame_policy.c \
    userland/libfetch/fetch.c userland/libfetch/http.c \
    userland/libfetch/transport.c userland/libfetch/proxy.c userland/libfetch/pool.c \
    tools/host_bell.c tools/h2_absent.c -I tools -I userland/libfetch \
