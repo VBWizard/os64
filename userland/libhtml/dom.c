@@ -2043,6 +2043,41 @@ static void form_attr_set(HDoc *d, HNode *e, const char *name)
         forget_owner(d, e);
 }
 
+/* THE SRC MARK: an HTML iframe's `src` was set, to any value, or removed
+ * (os64_html_iframe_src_marked). A caller tests d_iframe first, so another
+ * element pays its three compares and no name compare; nothing allocates. */
+static void iframe_src_mark(HDoc *d, HNode *e)
+{
+    *h_word(e) |= H_IFRAME_SRC;
+    d->iframe_src++;
+}
+/* Whether a batch for the iframe `e`, whose list was `had`, sets its `src`
+ * in no namespace or removes the one it had. A change by qualified name
+ * touches the record that name finds first, which may be in a namespace
+ * (change_touches). */
+static bool iframe_src_touched(const HAttr *had, const os64_html_attr_change_t *changes, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        const os64_html_attr_change_t *c = &changes[i];
+        if (!h_eq(c->by_ns ? h_local_name(c->name, c->ns) : c->name, "src") || change_touches(had, c))
+            continue;
+        if (!c->remove)
+            return true;
+        for (const HAttr *a = had; a; a = a->next)
+            if (change_finds(a, c))
+                return true;
+    }
+    return false;
+}
+/* At a batch's end: mark `e` if it is an iframe the batch set or removed
+ * the `src` of, `had` being its list before the batch. */
+static void iframe_src_note(HDoc *d, HNode *e, const HAttr *had, const os64_html_attr_change_t *changes,
+                            size_t count)
+{
+    if (d_iframe(e) && iframe_src_touched(had, changes, count))
+        iframe_src_mark(d, e);
+}
+
 static bool attrs_equal(const HAttr *a, const HAttr *b)
 {
     for (; a && b; a = a->next, b = b->next)
@@ -2107,6 +2142,9 @@ int64_t os64_html_set_attrs(os64_html_document_t *doc, HNode *e,
         effective |= c->remove ? a != NULL : !a || !same_bytes(a->value, c->value, c->value_len);
     }
     if (!effective) {
+        /* A set to the value it has marks too: HTML navigates the frame
+         * again. */
+        iframe_src_note(d, e, e->attrs, changes, count);
         tell_attrs(d, e, e->attrs, changes, count, false);
         return OS64_HTML_OK;
     }
@@ -2141,6 +2179,7 @@ int64_t os64_html_set_attrs(os64_html_document_t *doc, HNode *e,
     if (attrs_equal(e->attrs, prospective.attrs)) {
         attrs_discard(d, prospective.attrs);
         d->pub.peak_arena_bytes = peak;
+        iframe_src_note(d, e, e->attrs, changes, count);
         tell_attrs(d, e, e->attrs, changes, count, false);
         return OS64_HTML_OK;
     }
@@ -2157,6 +2196,7 @@ int64_t os64_html_set_attrs(os64_html_document_t *doc, HNode *e,
     for (size_t i = 0; i < count; i++)
         if (!changes[i].remove && !change_touches(old, &changes[i]))
             form_attr_set(d, e, changes[i].name);
+    iframe_src_note(d, e, old, changes, count);
     tell_attrs(d, e, old, changes, count, true);
     if (private)
         while (old) {
@@ -2179,7 +2219,12 @@ int64_t os64_html_set_attr(os64_html_document_t *doc, HNode *e, const char *name
     /* The value it has already: no string a reader holds is replaced, and
      * the version stays. A control with a `form` attribute has no record to
      * void. The listener is told all the same, as the standard tells. */
+    /* A set marks an iframe's `src` whether or not it changes it, as in
+     * os64_html_set_attrs; a set by qualified name keeps the namespace of
+     * the record it finds, and a new record is in none. */
     if (existing && same_bytes(existing->value, value, value_len)) {
+        if (d_iframe(e) && !existing->ns && h_eq(name, "src"))
+            iframe_src_mark(d, e);
         tell_attr(d, e, name, existing->ns, existing->value, h_len(existing->value), false);
         return OS64_HTML_OK;
     }
@@ -2204,6 +2249,8 @@ int64_t os64_html_set_attr(os64_html_document_t *doc, HNode *e, const char *name
      * attribute is the one in none. */
     if (!fresh->ns)
         form_attr_set(d, e, name);
+    if (d_iframe(e) && !fresh->ns && h_eq(name, "src"))
+        iframe_src_mark(d, e);
     tell_attr(d, e, name, fresh->ns, old ? old->value : NULL, old ? h_len(old->value) : 0, true);
     d_retire(d, old);
     return OS64_HTML_OK;
@@ -2224,6 +2271,8 @@ int64_t os64_html_remove_attr(os64_html_document_t *doc, HNode *e, const char *n
     d_version_advance(d);
     *slot = old->next;
     d->form_inputs = d->form_inputs - form_input + d_form_input(e);
+    if (d_iframe(e) && !old->ns && h_eq(name, "src"))
+        iframe_src_mark(d, e);
     tell_attr(d, e, name, old->ns, old->value, h_len(old->value), true);
     d_retire(d, old);
     return OS64_HTML_OK;

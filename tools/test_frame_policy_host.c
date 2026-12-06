@@ -3,11 +3,12 @@
 //
 // THE TABLE is the decision table of the slice's design: one row per rule of
 // HTML § 7.7 (X-Frame-Options, rows X), CSP Level 3's parsing (C) and
-// frame-ancestors matching (S), Mixed Content (M), the bounds (B) and the
-// unreadable lines and blocks (U), each row's id naming the rule it holds.
-// Origins are written as URLs, "opq" for an opaque one of its own and
-// "opq-same" for one opaque origin wherever it is written; a chain is
-// nearest first. Then the verdict names, the out-of-memory case of the
+// frame-ancestors matching (S), Mixed Content (M), the bounds (B), the
+// unreadable lines and blocks (U) and the address before any fetch (N),
+// each row's id naming the rule it holds. Origins are written as URLs,
+// "opq" for an opaque one of its own and "opq-same" for one opaque origin
+// wherever it is written; a chain is nearest first, and an address row's
+// chain is the documents' addresses too. Then the verdict names, the out-of-memory case of the
 // mixed-content hop, and a fuzz loop over cut and garbled header blocks,
 // each in a buffer of exactly its own length so a read one byte past it is
 // ASan's report, each judged twice to the same answer, and a block cut
@@ -99,7 +100,7 @@ static size_t chain(const char *const *urls, way_origin_t *out)
 
 // ── The table ───────────────────────────────────────────────────────────
 
-typedef enum { FRAMING, MIXED, BOUNDS } kind_t;
+typedef enum { FRAMING, MIXED, BOUNDS, ADDRESS } kind_t;
 
 typedef struct {
     const char *id;
@@ -107,10 +108,13 @@ typedef struct {
     const char *headers;            // FRAMING: the block
     const char *omitted;            // FRAMING: names too long to read
     const char *frame;              // FRAMING: the response URL; NULL is https://a.test/
-    const char *chain[CHAIN_MAX];   // FRAMING, MIXED
-    const char *url;                // MIXED
+    const char *chain[CHAIN_MAX];   // FRAMING, MIXED, ADDRESS (for ADDRESS, the addresses too)
+    const char *url;                // MIXED, ADDRESS
     size_t depth, frames;           // BOUNDS
     way_frame_verdict_t want;
+    // ADDRESS: an origin of the chain other than its address's, by index
+    // (an about:blank document holds its creator's origin).
+    const char *origins[CHAIN_MAX];
 } row_t;
 
 #define A "https://a.test/"
@@ -368,6 +372,55 @@ static const row_t kRows[] = {
     {"U8 a frame-ancestors refusal read before the bad line stands", FRAMING, FA("'none'") "Foo:bar\r\n", NULL, NULL, {A}, .want = ANC},
     {"U8 an allowance read before the bad line does not", FRAMING, FA("*") "Foo:bar\r\n", NULL, NULL, {B}, .want = UNREAD},
     {"U8 a well-formed block that allows", FRAMING, FA("*") "Foo: bar\r\n", NULL, NULL, {B}, .want = OK},
+
+    // N: the address, before any fetch (HTML § 4.8.5's shared attribute
+    // processing steps, and the browser's own schemes).
+    {"N1 nothing to resolve", ADDRESS, .chain = {A}, .url = "", .want = WAY_FRAME_BLANK},
+    {"N1 no address at all", ADDRESS, .chain = {A}, .url = NULL, .want = WAY_FRAME_BLANK},
+    {"N2 about:blank", ADDRESS, .chain = {A}, .url = "about:blank", .want = WAY_FRAME_BLANK},
+    {"N2 about:blank with a fragment", ADDRESS, .chain = {A}, .url = "about:blank#top", .want = WAY_FRAME_BLANK},
+    {"N2 about:blank with a query", ADDRESS, .chain = {A}, .url = "about:blank?x", .want = WAY_FRAME_BLANK},
+    {"N2 the scheme in any case", ADDRESS, .chain = {A}, .url = "ABOUT:blank", .want = WAY_FRAME_BLANK},
+    {"N2 a longer path is not blank", ADDRESS, .chain = {A}, .url = "about:blanket", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 the path's case counts", ADDRESS, .chain = {A}, .url = "about:BLANK", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 about:srcdoc by address", ADDRESS, .chain = {A}, .url = "about:srcdoc", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 about:blank in about:blank does not recurse", ADDRESS, .chain = {"about:blank", A}, .url = "about:blank",
+     .want = WAY_FRAME_BLANK, .origins = {A}},
+    {"N3 the page itself (src=\"#\")", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/p#",
+     .want = WAY_FRAME_RECURSION},
+    {"N3 the page itself, its own fragment", ADDRESS, .chain = {"https://a.test/p#x"}, .url = "https://a.test/p",
+     .want = WAY_FRAME_RECURSION},
+    {"N3 the top-level page from a frame", ADDRESS, .chain = {"https://b.test/f", "https://a.test/p"},
+     .url = "https://a.test/p#y", .want = WAY_FRAME_RECURSION},
+    {"N3 a query makes another address (src=\"?\" resolves to the page)", ADDRESS, .chain = {"https://a.test/p?"},
+     .url = "https://a.test/p?", .want = WAY_FRAME_RECURSION},
+    {"N3 another query is another address", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/p?",
+     .want = OK},
+    {"N3 another path", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/q", .want = OK},
+    {"N3 the start of the page's address", ADDRESS, .chain = {"https://a.test/p/q"}, .url = "https://a.test/p/",
+     .want = OK},
+    {"N4 javascript:", ADDRESS, .chain = {A}, .url = "javascript:alert(1)", .want = WAY_FRAME_JAVASCRIPT},
+    {"N4 javascript: in any case", ADDRESS, .chain = {A}, .url = "JavaScript:void(0)", .want = WAY_FRAME_JAVASCRIPT},
+    {"N5 a file under a web page", ADDRESS, .chain = {A}, .url = "file:///etc/hosts", .want = WAY_FRAME_LOCAL_REFUSED},
+    {"N5 a file under http", ADDRESS, .chain = {"http://a.test/"}, .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED},
+    {"N5 a file under a local frame of a web page", ADDRESS, .chain = {"file:///a.html", A}, .url = "file:///x",
+     .want = WAY_FRAME_LOCAL_REFUSED},
+    {"N5 a file under about:blank holding a web page's origin", ADDRESS, .chain = {"about:blank"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
+    {"N5 a file in a local page", ADDRESS, .chain = {"file:///tests/pages/a.html"}, .url = "file:///tests/pages/b.html",
+     .want = WAY_FRAME_LOCAL},
+    {"N5 a file two local pages down", ADDRESS, .chain = {"file:///b.html", "file:///a.html"}, .url = "file:///c.html",
+     .want = WAY_FRAME_LOCAL},
+    {"N5 a local page framing itself", ADDRESS, .chain = {"file:///a.html"}, .url = "file:///a.html#x",
+     .want = WAY_FRAME_RECURSION},
+    {"N6 https", ADDRESS, .chain = {A}, .url = "https://b.test/f", .want = OK},
+    {"N6 http (mixed is judged at the hop)", ADDRESS, .chain = {A}, .url = "http://b.test/f", .want = OK},
+    {"N6 http from a local page", ADDRESS, .chain = {"file:///a.html"}, .url = "http://b.test/", .want = OK},
+    {"N7 data:", ADDRESS, .chain = {A}, .url = "data:text/html,<p>x", .want = WAY_FRAME_UNSUPPORTED},
+    {"N7 blob:", ADDRESS, .chain = {A}, .url = "blob:https://a.test/0f6e", .want = WAY_FRAME_UNSUPPORTED},
+    {"N7 gopher:", ADDRESS, .chain = {A}, .url = "gopher://a.test/1", .want = WAY_FRAME_UNSUPPORTED},
+    {"N7 not an address", ADDRESS, .chain = {A}, .url = "no scheme here", .want = WAY_FRAME_UNSUPPORTED},
+    {"N8 no chain", ADDRESS, .chain = {NULL}, .url = "file:///x", .want = WAY_FRAME_LOCAL},
 };
 
 static way_frame_verdict_t judge(const row_t *row)
@@ -378,6 +431,15 @@ static way_frame_verdict_t judge(const row_t *row)
         return way_frame_bounds(row->depth, row->frames);
     if (row->kind == MIXED)
         return way_frame_mixed(row->url, ancestors, n);
+    if (row->kind == ADDRESS) {
+        for (size_t i = 0; i < n; i++)
+            if (row->origins[i] != NULL)
+                origin(row->origins[i], &ancestors[i]);
+        size_t before = allocations;
+        way_frame_verdict_t got = way_frame_address(row->url, row->chain, ancestors, n);
+        expect("the address allocates nothing", allocations == before, row->id);
+        return got;
+    }
     way_origin_t frame;
     origin(row->frame != NULL ? row->frame : A, &frame);
     // Each block in a buffer of exactly its length, with no terminator to
@@ -409,9 +471,9 @@ static void table(void)
 
 static void names(void)
 {
-    const char *seen[16];
+    const char *seen[32];
     size_t count = 0;
-    for (int32_t v = WAY_FRAME_ALLOWED; v <= WAY_FRAME_UNREADABLE; v++) {
+    for (int32_t v = WAY_FRAME_ALLOWED; v <= WAY_FRAME_UNSUPPORTED; v++) {
         const char *name = way_frame_verdict_name((way_frame_verdict_t)v);
         bool printable = name[0] != '\0';
         for (const char *p = name; *p != '\0'; p++)

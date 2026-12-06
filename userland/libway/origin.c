@@ -1235,6 +1235,13 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
     m->activation = by != WAY_BY_PAGE;
 }
 
+void way_metadata_frame(way_metadata_t *m, const way_origin_t *initiator)
+{
+    os64_memset(m, 0, sizeof(*m));
+    m->dest = WAY_DEST_IFRAME;
+    m->origin = *initiator;
+}
+
 void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_t dest,
                           way_mode_t mode)
 {
@@ -1269,7 +1276,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 
 way_order_t way_order_of(const way_metadata_t *m)
 {
-    if (m->dest == WAY_DEST_DOCUMENT)
+    if (way_dest_navigates(m->dest))
         return WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
@@ -1321,7 +1328,7 @@ static const char *site_token(way_site_t site)
 
 static const char *mode_token(const way_metadata_t *m)
 {
-    if (m->dest == WAY_DEST_DOCUMENT)
+    if (way_dest_navigates(m->dest))
         return "navigate";
     switch (m->mode) {
     case WAY_MODE_CORS: return "cors";
@@ -1341,6 +1348,7 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_IMAGE: return "image";
     case WAY_DEST_FONT: return "font";
     case WAY_DEST_AUDIO: return "audio";
+    case WAY_DEST_IFRAME: return "iframe";
     }
     return "empty";
 }
@@ -1379,7 +1387,7 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
         ok = lines_add(out, cap, &at, id->hints, NULL);
     // Upgrade Insecure Requests § 3.2: every navigation asks, wherever it
     // goes; a trustworthy one is the answer it prefers.
-    if (ok && m->dest == WAY_DEST_DOCUMENT)
+    if (ok && way_dest_navigates(m->dest))
         ok = lines_add(out, cap, &at, "Upgrade-Insecure-Requests: 1", "\r\n");
     // A site nobody can name yet (WAY_SITE_UNKNOWN) silences all four:
     // the others alone would describe a request whose site is missing.
@@ -1388,7 +1396,7 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
              lines_add(out, cap, &at, "\r\n", NULL) &&
              lines_add(out, cap, &at, "Sec-Fetch-Mode: ", mode_token(m)) &&
              lines_add(out, cap, &at, "\r\n", NULL) &&
-             (m->dest != WAY_DEST_DOCUMENT || !m->activation ||
+             (!way_dest_navigates(m->dest) || !m->activation ||
               lines_add(out, cap, &at, "Sec-Fetch-User: ?1", "\r\n")) &&
              lines_add(out, cap, &at, "Sec-Fetch-Dest: ", dest_token(m->dest)) &&
              lines_add(out, cap, &at, "\r\n", NULL);

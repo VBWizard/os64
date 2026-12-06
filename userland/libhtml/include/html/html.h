@@ -455,6 +455,23 @@ size_t os64_html_iframe_count(const os64_html_document_t *doc);
  * walked for an iframe only while the document owns one, and keeping the
  * stamp allocates nothing. NULL answers zero. */
 uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
+/* THE SRC STAMP AND MARK: an attribute verb that sets an HTML iframe's
+ * `src` (the attribute in no namespace), to any value or to the one it has,
+ * or removes the one it has, MARKS that iframe and raises the document's
+ * src stamp. A set to the value it has counts, since HTML navigates the
+ * frame again for it (a reload), and so does a removal, which navigates it
+ * to about:blank. A refused verb marks nothing. The parser, a clone and a
+ * fragment set no mark: a host reads an iframe's `src` when it is placed.
+ * The stamp says that some iframe was marked; the mark says which. A host
+ * that saw the same stamp last time knows no `src` was set since; one that
+ * sees it move clears the mark of each iframe it acts on. A mark stays
+ * until it is cleared, through adoption into another document too (whose
+ * stamp it does not raise). Marking tests the element's tag before any
+ * name, and allocates nothing. NULL answers zero and false; a node that is
+ * no HTML iframe is never marked, and clearing it does nothing. */
+uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc);
+bool os64_html_iframe_src_marked(const os64_html_node_t *node);
+void os64_html_iframe_src_clear(const os64_html_node_t *node);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */

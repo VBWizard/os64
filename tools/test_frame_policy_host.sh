@@ -1,7 +1,7 @@
 #!/bin/bash
 # libway's framing policy (way/frame_policy.h) on the host, under ASan and
-# UBSan: a case per row of the decision table drawn from HTML § 7.7, CSP
-# Level 3 and Mixed Content, then cut and garbled header blocks that must
+# UBSan: a case per row of the decision table drawn from HTML § 7.7 and
+# § 4.8.5, CSP Level 3 and Mixed Content, then cut and garbled header blocks that must
 # never be read past their length. tools/test_frame_policy_host.c says what
 # is proved.
 #

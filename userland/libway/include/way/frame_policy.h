@@ -2,18 +2,23 @@
 #define WAY_FRAME_POLICY_H
 
 // Whether a frame may load, and whether what arrived for it may be framed
-// (IFRAME.md § The Page tree, Load). Three questions, asked by the browser
-// at three moments of a frame's navigation:
+// (IFRAME.md § The Page tree, Load). Four questions, asked by the browser
+// at four moments of a frame's navigation:
 //
 //   before it starts      way_frame_bounds    is there room in the tree?
+//                         way_frame_address   what the address is: no
+//                                             fetch, a fetch, or refused
 //   before each hop       way_frame_mixed     Mixed Content § 4.4
 //   at the final head     way_frame_framing   HTML § 7.7 X-Frame-Options and
 //                                             CSP § 6.4.2 frame-ancestors
 //
+// libway's way_open asks the last two itself for a leg that carries a
+// frame (way/way.h, way_frame_load_t), on the thread that runs the load.
+//
 // PURE, as way/origin.h is: no I/O, no clock, no globals.
-// way_frame_bounds and way_frame_framing read their inputs in place and
-// allocate nothing; way_frame_mixed asks way_url_trustworthy, which parses
-// the address once.
+// way_frame_bounds, way_frame_address and way_frame_framing read their
+// inputs in place and allocate nothing; way_frame_mixed asks
+// way_url_trustworthy, which parses the address once.
 //
 // THE ANCESTOR CHAIN is an array of origins, NEAREST FIRST: the origin of
 // the document holding the frame's element, then that document's own
@@ -23,6 +28,7 @@
 // chain of length 0 is no frame at all: way_frame_mixed and
 // way_frame_framing, the judgements that take a chain, answer ALLOWED for
 // it, as HTML's and CSP's checks do for a navigable that is not a child.
+// way_frame_address also takes the chain's addresses, in the same order.
 //
 // tools/test_frame_policy_host.sh drives every rule from a table of cases
 // beside the specifications' sections.
@@ -35,9 +41,11 @@
 
 // ── The answer ──────────────────────────────────────────────────────────
 
-// ALLOWED, or the rule that refuses. The record's FAILED lines are the
-// caller's: the server's refusals (the XFO, ANCESTORS and UNREADABLE
-// reasons) and the bounds' are different lines there.
+// ALLOWED; one of way_frame_address's answers that load without a fetch
+// (BLANK, LOCAL) or load nothing (JAVASCRIPT); or the rule that refuses.
+// The record's lines are the caller's: the server's refusals (the XFO,
+// ANCESTORS and UNREADABLE reasons), the address's and the bounds' are
+// different lines there.
 typedef enum {
     WAY_FRAME_ALLOWED = 0,
     WAY_FRAME_TOO_DEEP,         // the chain is longer than WAY_FRAME_DEPTH_MAX
@@ -48,6 +56,12 @@ typedef enum {
     WAY_FRAME_XFO_CONFLICT,     // values that differ, one of them DENY, SAMEORIGIN or ALLOWALL
     WAY_FRAME_ANCESTORS,        // an enforced policy's frame-ancestors matched not every document of the chain
     WAY_FRAME_UNREADABLE,       // a framing line too long to read, or a block not walkable to its end
+    WAY_FRAME_BLANK,            // no fetch: the frame's document is about:blank
+    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch and no script, the document stays
+    WAY_FRAME_LOCAL,            // a file: address no web page frames: the local reader's, no fetch
+    WAY_FRAME_LOCAL_REFUSED,    // a file: address under a web page (an http or https document of the chain)
+    WAY_FRAME_RECURSION,        // the address, fragment apart, is that of a document of the chain
+    WAY_FRAME_UNSUPPORTED,      // a scheme no navigation of this browser takes
 } way_frame_verdict_t;
 
 // The verdict's name, lowercase words joined by '-' ("too-many",
@@ -72,6 +86,43 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict);
 // elsewhere. TOO_DEEP when the depth is over, else TOO_MANY when the tree
 // is full.
 way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
+
+// ── The address ─────────────────────────────────────────────────────────
+
+// What a frame's address asks for, before anything is fetched: HTML's
+// "shared attribute processing steps for iframe and frame elements", and
+// this browser's own list of the schemes a frame may name, which is the
+// list its page navigations take (libway's way_judge, and yonder's local
+// reader for a file following a file).
+//
+// `url` is the frame's `src` resolved against its document's base URL, or
+// NULL or "" when there is nothing to resolve: no `src`, an empty one, or
+// one that does not parse, each of which HTML takes as about:blank.
+// `urls` and `ancestors` are the chain's addresses and origins, nearest
+// first, `n` of each; a NULL address is compared with nothing.
+//
+// In this order:
+//   - nothing to resolve, or an address that matches about:blank (scheme
+//     about, path "blank", any query or fragment): BLANK, no fetch.
+//   - an address equal to one of the chain's, each without its fragment
+//     (HTML's recursion check: `src="#"` and `src="?"` resolve to the page
+//     itself, and the depth bound alone would fetch the page once a
+//     level): RECURSION, no navigation at all. It is asked after BLANK,
+//     where HTML asks it before: an about:blank frame fetches nothing, so
+//     it cannot recurse, and other browsers nest about:blank frames.
+//   - javascript: JAVASCRIPT. HTML would run the script in the frame;
+//     this browser runs none from an address and fetches nothing, and the
+//     frame keeps the document it has.
+//   - file: LOCAL_REFUSED when a document of the chain is a web page (its
+//     address or its origin http or https), else LOCAL: a local page may
+//     frame a local file, as it may follow a link to one.
+//   - http and https: ALLOWED, a fetch, which way_frame_mixed and
+//     way_frame_framing judge on its way.
+//   - anything else, data: and blob: among them (no page navigation of
+//     this browser takes either) and about: but about:blank: UNSUPPORTED,
+//     the frame failing as a page navigation to the address fails.
+way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
+                                      const way_origin_t *ancestors, size_t n);
 
 // ── Mixed content ───────────────────────────────────────────────────────
 

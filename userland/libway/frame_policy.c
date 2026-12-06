@@ -107,6 +107,12 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict)
     case WAY_FRAME_XFO_CONFLICT:    return "x-frame-options-conflict";
     case WAY_FRAME_ANCESTORS:       return "frame-ancestors";
     case WAY_FRAME_UNREADABLE:      return "policy-unreadable";
+    case WAY_FRAME_BLANK:           return "about-blank";
+    case WAY_FRAME_JAVASCRIPT:      return "javascript-address";
+    case WAY_FRAME_LOCAL:           return "local-file";
+    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-under-web-page";
+    case WAY_FRAME_RECURSION:       return "recursion";
+    case WAY_FRAME_UNSUPPORTED:     return "unsupported-scheme";
     }
     return "unknown";
 }
@@ -120,6 +126,81 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames)
     if (frames >= WAY_FRAME_TREE_MAX)
         return WAY_FRAME_TOO_MANY;
     return WAY_FRAME_ALLOWED;
+}
+
+// ── The address (HTML § 4.8.5's shared attribute processing steps) ──────
+
+// The length of `url` without its fragment: a '#' in a serialized URL is
+// only ever the fragment's delimiter (the path and query percent-encode
+// one).
+static size_t before_fragment(const char *url)
+{
+    size_t n = 0;
+    while (url[n] != '\0' && url[n] != '#')
+        n++;
+    return n;
+}
+
+// URL's "equals" with exclude fragments, on two serializations.
+static bool same_but_fragment(const char *a, const char *b)
+{
+    size_t na = before_fragment(a), nb = before_fragment(b);
+    if (na != nb)
+        return false;
+    for (size_t i = 0; i < na; i++)
+        if (a[i] != b[i])
+            return false;
+    return true;
+}
+
+// HTML's "matches about:blank": scheme about and path "blank", whatever
+// query or fragment follows. `rest` is what follows "about:".
+static bool blank_path(const char *rest)
+{
+    static const char kBlank[] = "blank";
+    for (size_t i = 0; i < sizeof(kBlank) - 1; i++)
+        if (rest[i] != kBlank[i])
+            return false;
+    char after = rest[sizeof(kBlank) - 1];
+    return after == '\0' || after == '?' || after == '#';
+}
+
+static bool web_scheme(const char *scheme)
+{
+    return os64_streq(scheme, "http") || os64_streq(scheme, "https");
+}
+
+way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
+                                      const way_origin_t *ancestors, size_t n)
+{
+    if (url == NULL || url[0] == '\0')
+        return WAY_FRAME_BLANK;
+    char scheme[OS64_URL_SCHEME_MAX];
+    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)))
+        return WAY_FRAME_UNSUPPORTED;
+    // os64_url_scheme_of lowercases what it hands back; the colon follows
+    // the scheme's own bytes in `url`, whatever their case.
+    if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))
+        return WAY_FRAME_BLANK;
+    for (size_t i = 0; i < n; i++)
+        if (urls != NULL && urls[i] != NULL && same_but_fragment(url, urls[i]))
+            return WAY_FRAME_RECURSION;
+    if (os64_streq(scheme, "javascript"))
+        return WAY_FRAME_JAVASCRIPT;
+    if (os64_streq(scheme, "file")) {
+        for (size_t i = 0; i < n; i++) {
+            char theirs[OS64_URL_SCHEME_MAX];
+            bool web_address = urls != NULL && urls[i] != NULL &&
+                               os64_url_scheme_of(urls[i], theirs, sizeof(theirs)) && web_scheme(theirs);
+            bool web_origin = !ancestors[i].opaque && web_scheme(ancestors[i].scheme);
+            if (web_address || web_origin)
+                return WAY_FRAME_LOCAL_REFUSED;
+        }
+        return WAY_FRAME_LOCAL;
+    }
+    if (web_scheme(scheme))
+        return WAY_FRAME_ALLOWED;
+    return WAY_FRAME_UNSUPPORTED;
 }
 
 // ── Mixed content (Mixed Content § 4.3, § 4.4) ──────────────────────────

@@ -1377,6 +1377,158 @@ static void cookies_left_out(void)
     }
 }
 
+// A FRAME'S LOAD (way_leg_t.frame): mixed content stopped at the first
+// request and at a redirect before it is dialled, the final head's framing
+// judged before its body is handed over (a redirect's own lines not
+// counted), lines too long or too many read as unread, no save offered,
+// and the frame's own Accept and Fetch Metadata. A page's leg reads none of
+// it.
+static way_frame_load_t s_frame;
+
+static way_leg_t frame_leg(way_session_t *session, const char *parent)
+{
+    memset(&s_frame, 0xA5, sizeof(s_frame));    // way_open sets what it answers
+    way_origin_of(parent, 0, &s_frame.chain[0]);
+    s_frame.n = 1;
+    way_leg_t leg = way_leg(session);
+    leg.frame = &s_frame;
+    way_metadata_frame(&leg.metadata, &s_frame.chain[0]);
+    return leg;
+}
+
+// way_open on a frame's leg; a fetch it opens is closed.
+static bool frame_open(way_leg_t *leg, const char *url)
+{
+    way_opening_t o;
+    os64_fetch_status_t why;
+    bool opened = way_open(leg, url, NULL, &o, &why);
+    if (opened)
+        os64_fetch_close(o.fetch);
+    return opened;
+}
+
+#define PAGE_REPLY(lines) "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" lines "Content-Length: 2\r\n\r\nhi"
+
+static void frames_judged(void)
+{
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+
+    // Mixed content at the first request: nothing is dialled.
+    fresh();
+    way_leg_t leg = frame_leg(&session, "https://a.test/p");
+    int dials = s_dials;
+    expect("frame: an http frame under https is mixed at once",
+           !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               strcmp(s_frame.at, "http://b.test/f") == 0 && s_dials == dials, leg.status);
+    // ...and at a redirect, which is never followed.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "https://a.test/p");
+    expect("frame: a hop to http under https is mixed, and not followed",
+           !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               strcmp(s_frame.at, "http://b.test/f") == 0 && peer("b.test")->next == 0 &&
+               strstr(leg.status, "encrypted page") != NULL, leg.status);
+
+    // The final head's framing.
+    static const struct {
+        const char *name, *reply;
+        way_frame_verdict_t want;
+    } kHeads[] = {
+        {"no line: allowed", PAGE_REPLY(""), WAY_FRAME_ALLOWED},
+        {"X-Frame-Options: DENY", PAGE_REPLY("X-Frame-Options: DENY\r\n"), WAY_FRAME_XFO_DENY},
+        {"SAMEORIGIN across origins", PAGE_REPLY("x-frame-options: sameorigin\r\n"), WAY_FRAME_XFO_SAMEORIGIN},
+        {"frame-ancestors 'self' across origins", PAGE_REPLY("Content-Security-Policy: frame-ancestors 'self'\r\n"),
+         WAY_FRAME_ANCESTORS},
+        {"frame-ancestors naming the parent", PAGE_REPLY("Content-Security-Policy: frame-ancestors http://a.test\r\n"
+                                                         "X-Frame-Options: DENY\r\n"), WAY_FRAME_ALLOWED},
+        {"a report-only policy is not read", PAGE_REPLY("Content-Security-Policy-Report-Only: frame-ancestors 'none'\r\n"),
+         WAY_FRAME_ALLOWED},
+        {"policies on two lines", PAGE_REPLY("Content-Security-Policy: default-src *\r\n"
+                                             "Content-Security-Policy: frame-ancestors 'none'\r\n"), WAY_FRAME_ANCESTORS},
+    };
+    for (size_t i = 0; i < sizeof(kHeads) / sizeof(kHeads[0]); i++) {
+        fresh();
+        script("b.test", kHeads[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        bool opened = frame_open(&leg, "http://b.test/f");
+        char name[160];
+        snprintf(name, sizeof(name), "frame: %s", kHeads[i].name);
+        bool want_open = kHeads[i].want == WAY_FRAME_ALLOWED;
+        expect(name, opened == want_open && s_frame.verdict == kHeads[i].want &&
+                         (want_open ? s_frame.at[0] == '\0' : strcmp(s_frame.at, "http://b.test/f") == 0) &&
+                         (want_open || strstr(leg.status, way_frame_verdict_name(kHeads[i].want)) != NULL),
+               leg.status);
+    }
+    // A redirect's own lines are not the final head's, either way.
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nX-Frame-Options: DENY\r\nLocation: http://c.test/f\r\n"
+                     "Content-Length: 0\r\n\r\n");
+    script("c.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a redirect's DENY does not refuse the final page", frame_open(&leg, "http://b.test/f") &&
+           s_frame.verdict == WAY_FRAME_ALLOWED && s_frame.lines_len == 0, leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nLocation: http://c.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("c.test", PAGE_REPLY("X-Frame-Options: DENY\r\n"));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: the final page's DENY refuses it, at its own address",
+           !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_XFO_DENY &&
+               strcmp(s_frame.at, "http://c.test/f") == 0, leg.status);
+
+    // A policy line too long to read, and lines past what the leg keeps.
+    static char long_reply[12000], many_reply[40000];
+    static char value[9000];
+    memset(value, 'x', sizeof(value) - 1);
+    value[sizeof(value) - 1] = '\0';
+    snprintf(long_reply, sizeof(long_reply), PAGE_REPLY("Content-Security-Policy: frame-ancestors * %s\r\n"), value);
+    fresh();
+    script("b.test", long_reply);
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a policy too long to read is unreadable", !frame_open(&leg, "http://b.test/f") &&
+           s_frame.verdict == WAY_FRAME_UNREADABLE, leg.status);
+    static char piece[6000];
+    memset(piece, 'y', sizeof(piece) - 1);
+    piece[sizeof(piece) - 1] = '\0';
+    snprintf(many_reply, sizeof(many_reply),
+             PAGE_REPLY("Content-Security-Policy: frame-ancestors * %s\r\nContent-Security-Policy: frame-ancestors * %s\r\n"
+                        "Content-Security-Policy: frame-ancestors * %s\r\n"), piece, piece, piece);
+    fresh();
+    script("b.test", many_reply);
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: policy lines past what the leg keeps are unread", !frame_open(&leg, "http://b.test/f") &&
+           s_frame.verdict == WAY_FRAME_UNREADABLE && s_frame.lines_len <= sizeof(s_frame.lines) &&
+           s_frame.omitted_len == strlen("Content-Security-Policy\r\n"), leg.status);
+
+    // Not a page: no save offered.
+    fresh();
+    script("b.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 2\r\n\r\nPK");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a reply that is no page offers no save", !frame_open(&leg, "http://b.test/f") &&
+           leg.offer.url[0] == '\0' && strstr(leg.status, "not a page") != NULL &&
+           strstr(leg.status, "os64get") == NULL, leg.status);
+
+    // The frame's own Accept, and its Fetch Metadata to a trustworthy host.
+    static const way_identity_t framed = {
+        .accept = {[WAY_DEST_DOCUMENT] = "text/html;page", [WAY_DEST_IFRAME] = "text/html;frame"}};
+    way_session_t asking = {.name = "fixture", .agent = "fixture", .identity = &framed, .accept = "text/html"};
+    fresh();
+    script("127.0.0.1", PAGE_REPLY(""));
+    leg = frame_leg(&asking, "https://a.test/p");
+    bool opened = frame_open(&leg, "http://127.0.0.1/f");
+    const char *r = s_last_request[0];
+    expect("frame: asks with its own Accept, as an iframe, navigating, with no person's activation",
+           opened && has(r, "Accept: text/html;frame\r\n") && has(r, "Sec-Fetch-Dest: iframe\r\n") &&
+               has(r, "Sec-Fetch-Mode: navigate\r\n") && has(r, "Sec-Fetch-Site: cross-site\r\n") &&
+               has(r, "Upgrade-Insecure-Requests: 1\r\n") && !has(r, "Sec-Fetch-User"), r);
+
+    // A page's leg judges none of it.
+    fresh();
+    script("b.test", PAGE_REPLY("X-Frame-Options: DENY\r\n"));
+    leg = way_leg(&session);
+    expect("frame: a page's own load is no frame's", frame_open(&leg, "http://b.test/f"), leg.status);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1402,6 +1554,7 @@ int main(void)
     who_is_asking();
     how_it_asks();
     cookies_left_out();
+    frames_judged();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);

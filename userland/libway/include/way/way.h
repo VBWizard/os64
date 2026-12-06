@@ -29,6 +29,7 @@
 #include "page/page.h"
 #include "way/cache.h"
 #include "way/jar.h"
+#include "way/frame_policy.h"
 #include "way/origin.h"
 
 #pragma GCC visibility push(default)
@@ -179,6 +180,39 @@ typedef struct {
     char disposition[WAY_DISPOSITION_MAX];
 } way_offer_t;
 
+// The most of a frame's final head way_open keeps for way_frame_framing:
+// its Content-Security-Policy and X-Frame-Options lines, in wire order. A
+// line past it is kept by name as one too long to read, which the
+// judgement reads as unread.
+#define WAY_FRAME_LINES_MAX 16384
+
+// A FRAME'S LOAD: what way_open judges an iframe's navigation against, on
+// the thread that runs the load, and what it found. The caller owns it,
+// keeps it alive through way_open, and fills the chain; way_open writes the
+// rest. The address itself is judged before the load (way_frame_address);
+// only an ALLOWED one is way_open's.
+typedef struct {
+    // The origins of the documents the frame sits in, nearest first
+    // (way/frame_policy.h's chain), `n` of them.
+    way_origin_t chain[WAY_FRAME_DEPTH_MAX];
+    size_t n;
+    // way_open's answer: WAY_FRAME_ALLOWED, or MIXED at a hop (the first
+    // request's or a redirect's), or a refusal of the final head
+    // (way_frame_framing's). `at` is the address that drew it: the hop's
+    // target, or the final head's address.
+    way_frame_verdict_t verdict;
+    char at[OS64_FETCH_URL_MAX];
+    // The head's framing lines, as way_response_t takes them: every
+    // Content-Security-Policy and X-Frame-Options line of the head heard
+    // last ("Name: value\r\n"), and the names of those not read
+    // ("Name\r\n", each once). A redirect's head is heard and then emptied
+    // by the hop that follows it, so the final head's are what is left.
+    char lines[WAY_FRAME_LINES_MAX];
+    size_t lines_len;
+    char omitted[64];
+    size_t omitted_len;
+} way_frame_load_t;
+
 // ONE LOAD'S WORTH OF THE SESSION. A load reads the browser's name and
 // accept list (set before the first load and never changed while one
 // runs), sends the agent its leg carries, writes only to its own leg (its
@@ -239,8 +273,16 @@ typedef struct {
     way_cookies_short_t cookies_short;
     // A REPLY THAT IS NO PAGE, kept for a face that offers to save it:
     // way_open fills it when it refuses a GET's reply as not a page, and
-    // empties it (`url` "") at every other outcome.
+    // empties it (`url` "") at every other outcome. A frame's load never
+    // offers one.
     way_offer_t offer;
+    // A FRAME'S LOAD, NULL for a page's (way_leg and way_leg_as make it
+    // NULL). Set, way_open judges each hop and the final head against its
+    // chain and stops the load at a refusal before any body is read; the
+    // load asks its face to confirm nothing (a downgrade is declined, not
+    // asked); and
+    // the leg's metadata is the caller's way_metadata_frame.
+    way_frame_load_t *frame;
 } way_leg_t;
 
 // A leg for `session`, with the session's own face, an empty sentence, and
@@ -338,7 +380,11 @@ typedef struct {
 // `request` is a form), reads the head and judges it. True leaves the fetch
 // open in `out`. False closes it: a head that never came (`why` says what
 // stopped it), or a reply that is not a page, with the sentence saying what
-// it is and how to keep it in `leg->status`.
+// it is and how to keep it in `leg->status`. For a frame's leg
+// (way_leg_t.frame) false is also a refusal, `leg->frame->verdict` saying
+// which (mixed at a hop, or the final head's framing), or a redirect that
+// was stopped or past the limit (`why` says which); no body is read for
+// either, and the sentence offers no save.
 bool way_open(way_leg_t *leg, const char *url, const os64_page_request_t *request,
               way_opening_t *out, os64_fetch_status_t *why);
 
