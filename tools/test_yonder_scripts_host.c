@@ -16485,6 +16485,118 @@ static bool frames_origin_is(const way_origin_t *o, const char *scheme, const ch
     return !o->opaque && os64_streq(o->scheme,scheme) && os64_streq(o->host,host);
 }
 /* The frame's picture answered by the pool with nothing: it failed. */
+static int frames_record_count(const char *line) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    int n=0;
+    for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
+    return n;
+}
+/* A FRAME'S SCRIPTS (C2b): the loads, the frames' settle and the shown
+ * page's turn, until none has work. */
+static void frames_scripts_settle(void) {
+    for (int round=0;round<400;round++) {
+        frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        bool stepped=frames_load_turn();
+        bool ran=script_turn();
+        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) break;
+    }
+}
+static void frames_script_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        check(g.page.first_child==NULL && nfake_requests==0,"frame scripts (frames off): no frame, nothing runs");
+        frames_load_drop();
+        return;
+    }
+    /* The stop at an inline script: the frame's script runs in its own
+     * realm, at its place in the parse, and joins the page's cluster. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>document.getElementById('x').textContent=[window.parent!==window,"
+                "document.URL,!!document.getElementById('y'),typeof rootOnly].join(',')</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><script>var rootOnly=1</script><iframe id=a src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_host!=NULL && a->load==NULL &&
+          os64_streq(frames_text_in(a,"x"),"true,https://fixture.test/f.html,false,undefined") &&
+          os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: an inline script stops the frame's parse and runs in the frame's realm, at its place");
+    frames_load_drop();
+
+    /* A blocking src: asked for under the frame's address, the parse
+     * waiting for it; a cross-origin frame's script posts to the parent.
+     * Run twice: the second run returns the heap (the first may make what
+     * the program keeps once made). */
+    for (int run=0;run<2;run++) {
+    size_t before_run=live;
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,
+                "<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data+' from '+e.origin}</script>"
+                     "<iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    bool asked=false;
+    for (int i=0;i<nscript_jobs;i++)
+        if (os64_streq(script_jobs[i].job->url,"https://a.test/s.js")) asked=true;
+    check(a!=NULL && a->load!=NULL && a->load->stopped && asked && probe_id_in(a->way.doc,"y")==NULL,
+          "frame scripts: a blocking src is asked for at the frame's address, and the parse waits for it");
+    check(script_land("/s.js","var d;try{d=typeof parent.document}catch(e){d=e.name}"
+                      "document.getElementById('x').textContent=d;parent.postMessage('hi','*')"),
+          "frame scripts: the frame's script lands");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"y"),"after") &&
+          os64_streq(frames_text_in(a,"x"),"SecurityError") && probe_text_is("out","hi from https://a.test"),
+          "frame scripts: once it runs the parse goes on; it cannot read its parent's document, and its message "
+          "reaches the parent from the frame's origin");
+    frames_load_drop();
+    if (run==1) check(live==before_run,"frame scripts: a second run of a frame's scripts returns the heap");
+    }
+
+    /* A failure is on the root's record under the frame's address. */
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,"<script>throw new Error('frame broke')</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_record_has("frame broke") && frames_record_has("https://a.test/f.html"),
+          "frame scripts: a frame's script that throws is a FAILED line on the root's record, under the frame's address");
+    frames_load_drop();
+
+    /* The windows run out at a first script: the frame parses the rest of
+     * its document without scripts, one FAILED line, its second script not
+     * asking again. */
+    probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='one'</script><script>x.textContent='two'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    probe_script_memory=0;
+    script_turn(); frames_turn();
+    check(frames_js("var got=0;for(var i=0;i<80;i++){var f=document.createElement('iframe');document.body.appendChild(f);"
+                    "if(f.contentWindow===null)break;got++;f.remove();}"
+                    "document.getElementById('out').textContent=String(got)") && atoi(probe_text_of("out"))>1,
+          "frame scripts: the cluster's windows spent before the frame's first script");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && a->frame_host==NULL && a->frame_refused &&
+          os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"after") &&
+          frames_record_count("not admitted")==1,
+          "frame scripts: the windows run out at a first script: the frame parses scriptless, one line, nothing asked again");
+    frames_load_drop();
+
+    /* Scripts off: the frame parses without them. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",false);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"-") && a->frame_host==NULL,
+          "frame scripts: with the page's scripts off, a frame's script does not run and nothing is admitted");
+    frames_load_drop();
+}
+
 static void frames_picture_fails(void) {
     yonder_picture_job_t *job=pool_work.job;
     os64_work_id_t id=pool_work_id;
@@ -16648,13 +16760,6 @@ static void frames_resource_cases(void) {
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
  * state, each case failing if its rule is broken. */
-static int frames_record_count(const char *line) {
-    static char record[16384];
-    yonder_diag_render(g.page.diag,record,sizeof(record));
-    int n=0;
-    for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
-    return n;
-}
 static bool frames_doc_text_has(const os64_html_document_t *doc, const char *needle) {
     if (doc==NULL) return false;
     for (os64_html_node_t *n=doc->document;n;n=(os64_html_node_t *)next_within(n,doc->document))
@@ -17234,11 +17339,14 @@ static size_t frames_member_counts(void) {
         Page *a=frames_of(&g.page,"a");
         yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
         check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
-              yonder_scripts_serial(m)==0 && yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
+              yonder_scripts_serial(m)==a->serial && a->serial!=g.page.serial &&
+              yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
               yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
-              yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts),
+              yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts) &&
+              os64_streq(yonder_scripts_document_referrer(m),"https://fixture.test/page") &&
+              yonder_scripts_encrypted(m)==yonder_scripts_encrypted(g.page.scripts),
               "member: an admitted frame has a host of its own document, the root's record, budget and blob store, "
-              "and no page's serial");
+              "its frame Page's serial, its parent's address as referrer and its parent's encryption");
         check(frames_js("A.setTimeout(function(){note('a')},0)"),"member: a frame's timer armed");
         uint64_t tasks=yonder_scripts_tasks(g.page.scripts);
         now_ms+=1;
@@ -17549,10 +17657,12 @@ int main(void)
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
          * turns, loads, subresources and member hosts alone; =turns the
          * turns alone; =load the loads and subresources alone; =member the
-         * member hosts alone. */
+         * member hosts alone; =scripts a frame's scripts alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"member")) {
             frames_member_cases();
+        } else if (os64_streq(only,"scripts")) {
+            frames_script_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -17842,6 +17952,7 @@ int main(void)
     frames_load_base_cases();
     frames_resource_cases();
     frames_member_cases();
+    frames_script_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

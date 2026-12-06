@@ -361,8 +361,9 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
-// The earlier of the frame's next timer and oldest message, from one look
-// at whether it is served: when its turn has a task.
+// When the frame's turn has a task: 0 while a script of its document is
+// ready (yonder_scripts_pending), else the earlier of its next timer and
+// oldest message; never for a frame not served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -375,6 +376,12 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+// A ready script of the frame's document (yonder_scripts_step), one a
+// script connected (yonder_scripts_step_connected), or the one its parse
+// waits for (yonder_scripts_run_blocking), as those fires run one.
+bool yonder_frame_script_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_connected_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The frame's MEMBER HOST: a yonder_scripts_t for the frame's current
 // document, whose per-task records (yonder_scripts_task_address,
 // yonder_scripts_task_us, yonder_scripts_written) are its tasks', whose
@@ -435,6 +442,12 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *scripts, os64_html_no
 // Whether the script the parse is stopped at can run now: its source is in
 // hand, or its fetch failed (it is then skipped).
 bool yonder_scripts_blocking_ready(const yonder_scripts_t *scripts);
+// Whether the parse waits at a script of this host's that has not run.
+bool yonder_scripts_blocked(const yonder_scripts_t *scripts);
+// A root's runtime and binding made now, as its first need of script makes
+// them (a frame's first script joins the root's context): false when they
+// could not be, the host retired as a run's failure retires it.
+bool yonder_scripts_bind(yonder_scripts_t *scripts);
 // Runs the script the parse is stopped at (one task), the one task whose
 // document.write reaches the parser. False when there is none to run; a
 // failed fetch is said in the outcome and runs nothing.
