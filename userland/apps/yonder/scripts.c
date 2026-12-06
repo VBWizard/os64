@@ -992,7 +992,7 @@ static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
 // page on screen alone (its media, the fed source, full screen, the
 // session's history, CSS animations, audio) are a root's: a member's
 // binding has none of them, so a frame's document reads them as a document
-// with no host for them does (DEBTS.md § Frames). The options come first,
+// with no host for them does (DEBTS.md, the frame's providers row). The options come first,
 // the providers set after the binding is made in two halves, the state the
 // session gave the document handed over between them (ensure_runtime).
 static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)

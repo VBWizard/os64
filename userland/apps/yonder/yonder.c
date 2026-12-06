@@ -4087,7 +4087,11 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // frame with a window keeping its window object (yonder_frame_navigate).
 // The body is parsed a slice at a time, one frame's slice a pass
 // (frames_load_turn); at its end the load is done and its slot goes to the
-// next QUEUED. No script runs in a frame's document, and no `load` fires.
+// next QUEUED. The parse stops at a classic script the frame runs
+// (frame_stop), the frame joining its root's cluster at its first
+// (frame_join), and goes on in the frame's turn once the script has run
+// (frame_resume); a stopped load is fed nothing meanwhile. No `load`
+// fires.
 //
 // A load ends at every state (frame_load_end): superseded by a new
 // navigation, or its page departing (page_departs) — its job cancelled,
@@ -4623,7 +4627,7 @@ static yonder_scripts_t *frame_join(Page *c)
 // off, or a module or an import map on a page without the Modern Web
 // surface, resume at once (the latter two a MISSING line on the root's
 // record). A frame's module and import map do not run (a MISSING line;
-// DEBTS.md § Frames). A frame whose first script finds no member parses
+// DEBTS.md, the row naming F.7.20). A frame whose first script finds no member parses
 // the rest of its document without scripts (FrameLoad.scriptless).
 // Otherwise its member decides (yonder_scripts_parser_stop).
 static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)

@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's own script (the frame)</title>
+<p id="line">-</p>
+<script>
+// frames-scripts.html's frame: ?who=same writes a line its parent reads;
+// ?who=cross posts its parent a message saying what it could read.
+if (location.search === '?who=same') {
+    document.getElementById('line').textContent = 'same: the frame ran its own script';
+} else {
+    var read;
+    try { read = typeof parent.document; } catch (e) { read = e.name; }
+    document.getElementById('line').textContent = 'cross: posted';
+    parent.postMessage('cross: the parent\'s document reads ' + read, '*');
+}
+</script>
