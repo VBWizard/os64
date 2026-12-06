@@ -303,7 +303,14 @@ page's script can see them.
   property (`frames[i]` is undefined, `i in frames` false), and its name
   names nothing; it is not asked for again until its iframe is moved, or
   leaves the document and comes back (libdom `frames.h` § THE HOST'S HOOK,
-  IFRAME.md F.7.16 as built). Other browsers keep making frames past any such count.
+  IFRAME.md F.7.16 as built). yonder refuses one when the page has made its
+  64 frame windows, departed ones counted, when the page's script memory
+  has too little room left for another (departed ones keep theirs), and
+  when the frame's document has a borrower a later member of the page's
+  cluster may not have, and
+  says which in one FAILED line on the page's record (`frame: not
+  admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
+  browsers keep making frames past any such count.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

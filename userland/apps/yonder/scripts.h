@@ -116,6 +116,9 @@ typedef struct {
     // document and state are the cluster's once admitted, and go to
     // yonder_scripts_document_free, never to their own frees.
     bool frames;
+    // With `frames`: the host's hook (frames.h, os64_dom_frames_wanted),
+    // given `opaque`, set once the root context is made. NULL sets none.
+    os64_dom_frame_wanted_fn frame_wanted;
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -283,6 +286,62 @@ void yonder_scripts_document_free(os64_html_document_t *doc, os64_page_state_t *
 // The page's root browsing context with `frames` on, NULL otherwise or
 // once the host is retired.
 os64_dom_context_t *yonder_scripts_context(const yonder_scripts_t *scripts);
+// The page's binding while its runtime lives, NULL before and after.
+os64_dom_t *yonder_scripts_binding(const yonder_scripts_t *scripts);
+
+// A FRAME'S HOST (`frames`; IFRAME.md § The Page tree): a touched frame's
+// binding and context in its root's cluster, borrowing the root host's
+// runtime. Its Page owns it and frees it (yonder_frame_free) once
+// yonder_frame_depart has answered true; the root's retire ends every one
+// of its frames first, whatever the caller (scripts.c, children_end).
+typedef struct yonder_frame yonder_frame_t;
+typedef enum {
+    YONDER_FRAME_ADMITTED,
+    YONDER_FRAME_LIMIT,     // the cluster has made its 65 windows, discarded ones counted
+    YONDER_FRAME_MEMORY,    // the page's script heap has less room than a window's admission asks
+    YONDER_FRAME_BORROWED,  // the document or its state has a borrower a later member may not have
+                            // (or libdom had no memory for the binding, which it answers alike)
+    YONDER_FRAME_FAILED     // anything else: no memory, the runtime, the door
+} yonder_frame_why_t;
+typedef struct {
+    yonder_frame_t *frame;  // ADMITTED alone
+    yonder_frame_why_t why;
+    // The document and state are the cluster's from now on, admitted or
+    // not: never freed by their own frees nor yonder_scripts_document_free.
+    bool consumed;
+} yonder_frame_admission_t;
+// Admits `doc` and `state` (an about:blank document and its state, no
+// borrower lent) as the frame of `element`, in the document of `holder`'s
+// binding (NULL: the root's own), with the root's origin. Made from the
+// host's hook (yonder_scripts_options_t.frame_wanted), with script on the
+// stack, as libdom allows a child to be.
+yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame_t *holder, os64_html_document_t *doc,
+                                            os64_page_state_t *state, const os64_html_node_t *element);
+// Whether the frame's context reads removed (its element, or one above it,
+// left or moved in its holder's document) while it is still to be discarded.
+bool yonder_frame_removed(const yonder_frame_t *frame);
+// One step of the frame's departure: its context discarded (and with it
+// its frames' contexts), then its binding finished. True once its storage
+// may be freed; false asks again at a later safe moment. NULL is true.
+bool yonder_frame_depart(yonder_frame_t *frame);
+// The frame's binding while it is live, NULL after; its context always.
+os64_dom_t *yonder_frame_binding(const yonder_frame_t *frame);
+os64_dom_context_t *yonder_frame_context(const yonder_frame_t *frame);
+// Frees a frame whose departure has answered true (anything else ends the
+// program: storage a live binding's providers name). NULL is a no-op.
+void yonder_frame_free(yonder_frame_t *frame);
+// The root's cluster's count of contexts marked removed (frames.h,
+// os64_dom_cluster_frames_removed); 0 with no runtime. A host that saw the
+// same number last time has no removed frame to look for.
+uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *scripts);
+// A frame's finish said the runtime failed: the root is to be retired
+// (yonder_scripts_depart) at the window's next safe moment.
+bool yonder_scripts_frames_failed(const yonder_scripts_t *scripts);
+// Frames whose root retired before they finished, since the program
+// started (children_end): left to the cluster's drain. `busy`, when not
+// NULL, takes how many of them were left because a call answered BUSY
+// (the rest because the runtime had failed).
+size_t yonder_scripts_frames_left(size_t *busy);
 // The binding's layout counts; after retirement, the last ones it had.
 os64_dom_geometry_stats_t yonder_scripts_geometry_stats(yonder_scripts_t *scripts, bool reset);
 // Session count of reclaimed teardown leaks, including owners already freed.
