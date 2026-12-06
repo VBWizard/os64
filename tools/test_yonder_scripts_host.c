@@ -16986,6 +16986,32 @@ static void frames_layout_round(bool measure) {
           "frames layout: laid out again, restaged, without the sheet");
     frames_load_drop();
 
+    /* A frame found with no box or an empty one is looked at again only
+     * when its parent has a new tree: thirty hidden frames and one shown,
+     * the shown one's picture arrives, and the walk looks up one frame's
+     * box. */
+    {
+        char html[31*64+160];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<30;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=h.html style=display:none></iframe>");
+        snprintf(html+at,sizeof(html)-at,"<iframe id=v src=v.html style='width:200px;height:100px;border:0'></iframe>");
+        fake_answer(NULL,"https://fixture.test/h.html",200,html_type,"<p>h</p>");
+        fake_answer(NULL,"https://fixture.test/v.html",200,html_type,"<p>v</p>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        Page *v=frames_of(&g.page,"v");
+        uint64_t looked=s_frames_box_lookups;
+        laid=s_frames_laid;
+        check(v!=NULL && v->tree!=NULL && frames_children(&g.page)==31,"frames layout: thirty hidden frames, one laid out");
+        frame_owes(v);
+        (void)frames_lay_all();
+        check(s_frames_laid==laid+1 && s_frames_box_lookups==looked+1,
+              "frames layout: a shown frame's picture arrives, the walk looks up its box and no hidden frame's");
+        frames_load_drop();
+    }
+
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */
     static char urls[40][48];

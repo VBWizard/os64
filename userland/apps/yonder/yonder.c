@@ -993,6 +993,9 @@ typedef struct Page {
     // was built, at its next layout (frame_lay_out): until a new cascade
     // replaces it, that cascade names the old table's sheets.
     bool frame_restage_owed;
+    // Its box was last found absent or empty, in the parent's tree named
+    // by frame_parent_tree: looked up again only in another.
+    bool frame_boxless;
     // A layout refused (no memory, the cascade's ceiling) and what it was
     // tried at, while `on`: the frame is tried again only when one of them
     // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
@@ -3842,17 +3845,22 @@ static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
 
 // WHAT MAY OWE A FRAME A LAYOUT (§ A frame's layout), the same shape: set
-// by a layout of a Page with frames (their boxes may have changed), a
-// frame's document gathered anew (frame_gather), and a sheet or a picture
-// of a frame's arriving (frame_owes), each earlier in a pass than
-// frames_lay_out, which spends it. A script task does not set it: what a
-// task changes in a frame's document reaches it through the gathering.
-// `s_frames_sheets_due` is the soonest a frame's first layout stops
-// waiting for its sheets, 0 for none, which pictures_schedule turns into
-// the mark when it passes; `s_frames_layout_walks` counts the walks and
-// `s_frames_laid` the frames laid out (the host's cases read both).
+// by any event that can change what a frame's layout reads (its parent's
+// boxes, its document, sheets, pictures, form state, or the end of its
+// sheets' wait) and spent by frames_lay_out. Set before that step in a
+// pass, it is answered in the same pass; set after it, only in the next,
+// so a setter running after that step makes sure a next pass comes (by
+// BELL_FRAMES, or by being an arrival, which wakes the loop). A script
+// task does not set it:
+// what a task changes in a frame's document reaches it through the
+// gathering. `s_frames_sheets_due` is the soonest a frame's first layout
+// stops waiting for its sheets, 0 for none, which pictures_schedule turns
+// into the mark when it passes; `s_frames_layout_walks` counts the walks,
+// `s_frames_laid` the frames laid out and `s_frames_box_lookups` the
+// frames' boxes looked up in their parents' trees (the host's cases read
+// them).
 static bool s_frames_layout_owed;
-static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid;
+static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid, s_frames_box_lookups;
 
 // The document holding `p`'s frames: the parse's while the page arrives
 // (what stream_page gives its Page, read without its copies).
@@ -4971,7 +4979,7 @@ static void frame_document_leave(Page *c)
     c->laid_width = c->laid_height = 0;
     c->laid_zoom = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
-    c->frame_model_said = c->frame_owed = c->frame_restage_owed = false;
+    c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
     os64_memset(&c->frame_tried, 0, sizeof(c->frame_tried));
     s_frames_owed = true;
 }
@@ -4988,8 +4996,10 @@ static void frame_document_leave(Page *c)
 //   when s_frames_layout_owed was set, and in that walk a frame whose
 //   document, sheets, pictures, zoom, settings, form state
 //   (laid_view_moved) and parent's tree are all as it last saw them costs
-//   field compares; only one whose parent was laid out again looks its box
-//   up.
+//   field compares, and so does a frame whose box was found absent or
+//   empty in the parent's tree it is looking at, whatever else it owes;
+//   a frame looks its box up again only when its parent has a new tree,
+//   or when it owes a layout and has a box with area.
 // - A frame is laid out once its document is parsed and gathered
 //   (frame_gather): before that it has no model to lay out. A frame with
 //   no box, or an empty content box, is never laid out (most frames on a
@@ -5028,10 +5038,12 @@ static bool frame_on_screen(Page *c)
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
-// its content box when it owes a layout. A frame found owing nothing after
-// its box was looked up is marked as having seen its parent's tree, so the
-// next walk costs it compares; one that owes keeps its marks until it is
-// laid out.
+// its content box when it owes a layout. Its box is looked up only in a
+// parent's tree it has not seen, or when it has changed and its box was
+// not found empty in this one. Found with no box or an empty one, or with
+// nothing changed and its box the size it was laid out (or tried) at, it
+// is marked as having seen that tree, so the next walk costs it compares;
+// one that owes keeps its marks until it is laid out or refused.
 static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
 {
     const os64_html_document_t *doc = page_doc(c);
@@ -5048,16 +5060,20 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
                                 c->laid_zoom != zoom || laid_view_moved(c) != NULL);
     int32_t seen_w = refused ? c->frame_tried.w : c->laid_width;
     int32_t seen_h = refused ? c->frame_tried.h : c->laid_height;
-    if (!changed && c->frame_parent_tree == c->parent->tree_given)
+    if (c->frame_parent_tree == c->parent->tree_given && (!changed || c->frame_boxless))
         return FRAME_LAYOUT_NONE;
-    const flow_box_t *b = c->parent->tree != NULL ? flow_box_for(c->parent->tree, c->frame) : NULL;
+    const flow_box_t *b = NULL;
+    if (c->parent->tree != NULL) {
+        b = flow_box_for(c->parent->tree, c->frame);
+        s_frames_box_lookups++;
+    }
     if (b != NULL)
         *box = yonder_content_rect(b);
-    if (b == NULL || box->w <= 0 || box->h <= 0 || (!changed && box->w == seen_w && box->h == seen_h)) {
-        // An empty box keeps a changed frame owed: its parent's next tree
-        // is looked at again.
-        if (!changed)
-            c->frame_parent_tree = c->parent->tree_given;
+    // No box or an empty one is marked seen whatever else the frame owes:
+    // only the parent's next tree can give it area.
+    c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0;
+    if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
+        c->frame_parent_tree = c->parent->tree_given;
         return FRAME_LAYOUT_NONE;
     }
     if (c->tree == NULL && c->sheets_waiting > 0) {
