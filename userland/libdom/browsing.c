@@ -7,7 +7,8 @@
  * top-level window that the person opened, never a frame and never a
  * window a script opened, and each answer below is what HTML gives such a
  * window. Private proxy-bearing contexts instead answer length/top/parent
- * and closed from their retained native context record:
+ * and closed from their retained native context record (closed: discarded,
+ * replaced, or a frame whose iframe left its document):
  *
  *   - opener reads null (no script opened it); assigning null keeps it
  *     null, and assigning anything else makes it window's own data
@@ -170,9 +171,12 @@ static const char *page_address(const os64_dom_t *dom)
  * installed as a constant, so the frame slice teaches this one function
  * what a frame's context answers instead of reshaping seven members.
  * `context` is the binding whose window is asked. Proxy-bearing contexts
- * use their native tree for length/top/parent and their frame element
- * (dom/frames.h) for frameElement; ordinary bindings keep the standalone
- * answers. Ancestor-based secure context calculation remains part of the
+ * count their frames for length (d_frame_count: the document tree's iframes
+ * while the cluster has a hook, the child contexts without one), use their
+ * native tree for top/parent and their frame element (dom/frames.h) for
+ * frameElement, and answer as a closed window (length 0, top and parent
+ * null) once their own iframe has left its document (frame_removed);
+ * ordinary bindings keep the standalone answers. Ancestor-based secure context calculation remains part of the
  * browser tree integration. */
 /* A SECURE CONTEXT: a page whose address is potentially trustworthy
  * (libway's one judgement, way_url_trustworthy, which counts about:blank,
@@ -194,11 +198,11 @@ static JSValue context_answer(os64_dom_t *context, JSContext *ctx, int question)
 {
     DBrowsingContext *browsing = context->browsing_context;
     if (browsing && browsing->proxy) {
-        bool attached = !browsing->discarded && browsing->active == context;
+        bool attached = !browsing->discarded && !browsing->frame_removed && browsing->active == context;
         if (question == C_LENGTH) {
-            uint32_t count = 0;
-            if (attached) for (DBrowsingContext *at = browsing->first_child; at; at = at->next_sibling) ++count;
-            return JS_NewUint32(ctx, count);
+            size_t count = 0;
+            if (attached && d_frame_count(browsing, ctx, &count) < 0) return JS_EXCEPTION;
+            return JS_NewUint32(ctx, (uint32_t)count);
         }
         if (question == C_TOP || question == C_PARENT) {
             if (!attached) return JS_NULL;
@@ -265,7 +269,8 @@ static JSValue browsing_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         return argc > 0 && JS_IsNull(argv[0]) ? JS_UNDEFINED : own_property(dom, ctx, "opener", argc, argv);
     case B_CLOSED:
         return JS_NewBool(ctx, dom->browsing_context && dom->browsing_context->proxy &&
-            (dom->browsing_context->discarded || dom->browsing_context->active != dom));
+            (dom->browsing_context->discarded || dom->browsing_context->frame_removed ||
+             dom->browsing_context->active != dom));
     case B_CLOSE: case B_CAPTURE_EVENTS: case B_RELEASE_EVENTS: return JS_UNDEFINED;
     case B_CLIENT_INFORMATION:
         return set ? own_property(dom, ctx, "clientInformation", argc, argv) : JS_DupValue(ctx, dom->navigator->value);

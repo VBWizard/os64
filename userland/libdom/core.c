@@ -1751,6 +1751,7 @@ static void binding_free(os64_dom_t *dom)
     d_walkers_free(dom);
     d_ranges_free(dom);
     d_window_index_free(dom);
+    d_frame_list_free(dom);
     if (dom->body_context != NULL) os64_html_release(dom->document, dom->body_context);
     d_performance_free(dom);
     d_free(dom, dom->binding_origin);

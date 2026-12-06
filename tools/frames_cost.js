@@ -163,6 +163,41 @@ function churnRound() {
   while (w.firstChild) w.removeChild(w.firstChild);
 }
 var prepare_churn = function () { makeNamed(); if (window.noSuchFeature === undefined) missHeard++; };
+// churn1, churn40: the same churn beside 1 and 40 live frames (iframes in the
+// body, each touched, so the on mode's hook gives each a context): what the
+// switch's watch for a frame's removal costs the DOM when every removal is of
+// something else. With the switch off the iframes are there and hold none.
+// The watch passes over a removed leaf at once, so churnk and churnk40 give
+// each element a text child: a removal the watch must climb for.
+function makeFrames(n) {
+  for (var i = 0; i < n; i++) { var f = document.createElement('iframe'); f.name = 'frame' + i; document.body.appendChild(f); f.contentWindow; }
+  prepare_churn();
+}
+var churn1Round = churnRound, churn40Round = churnRound;
+var prepare_churn1 = function () { makeFrames(1); }, prepare_churn40 = function () { makeFrames(40); };
+function churnkRound() {
+  var d = document, w = work, i, el;
+  for (i = 0; i < 3000; i++) { el = d.createElement('span'); el.id = 'churn' + i; el.textContent = 'k'; w.appendChild(el); }
+  while (w.firstChild) w.removeChild(w.firstChild);
+}
+var churnk40Round = churnkRound;
+var prepare_churnk = prepare_churn, prepare_churnk40 = prepare_churn40;
+// listset, listempty: a list of 3000 items given by innerHTML, the shape a
+// page uses to show results. listset assigns it over the last round's list,
+// which is one removal of 3000 items and one drained fragment; listempty
+// assigns it into an empty element and empties it with textContent, so the
+// round's one removal from the document is the emptying. Each beside 0 and
+// 40 live frames.
+var LIST = new Array(3001).join('<li>item</li>');
+function listsetRound() { work.innerHTML = LIST; }
+function listemptyRound() { work.innerHTML = LIST; work.textContent = ''; }
+var listset40Round = listsetRound, listempty40Round = listemptyRound;
+var prepare_listset = prepare_churn, prepare_listempty = prepare_churn;
+var prepare_listset40 = prepare_churn40, prepare_listempty40 = prepare_churn40;
+// detached, detached40: the list assigned into an element in no document and
+// emptied there, so each removal is from a parent that is not connected.
+function detachedRound() { var d = document.createElement('ul'); d.innerHTML = LIST; d.textContent = ''; }
+var detached40Round = detachedRound, prepare_detached = prepare_churn, prepare_detached40 = prepare_churn40;
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch

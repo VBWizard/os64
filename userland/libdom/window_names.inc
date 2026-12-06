@@ -17,18 +17,34 @@ static DBrowsingContext *window_named_child(os64_dom_t *dom, const char *name, s
 }
 
 /* Whether the key names something: an element of the document tree (how
- * many, in `count`), or a child context (in `child`) that is same-origin.
- * The key's text is made only for a document that has children to ask. -1
- * with an exception pending. */
+ * many, in `count`), or a frame, which comes first (HTML § 7.2.2.3). Without
+ * a hook a frame is a child context (in `child`), visible when same-origin.
+ * With one it is the document tree's frame of that name
+ * (window_frame_by_name): its live context in `child`, under the same rule,
+ * or the iframe no context holds yet in `frame`, which is visible, since the
+ * context the hook makes for it is the page's to know. The key's text is
+ * made only for a document that has a child or a frame name to ask. -1 with
+ * an exception pending. */
 static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count,
-    DBrowsingContext **child)
+    DBrowsingContext **child, const os64_html_node_t **frame)
 {
     *child = NULL;
-    if (window_names_count(dom, ctx, key, count) < 0) return -1;
+    *frame = NULL;
+    uint8_t frames;
+    if (window_names_count(dom, ctx, key, count, &frames) < 0) return -1;
     DBrowsingContext *context = window_document_context(dom);
-    if (context != NULL && context->first_child != NULL) {
-        if (window_key_text(ctx, key) < 0) return -1;
-        if (key->text != NULL && key->length) *child = window_named_child(dom, key->text, key->length);
+    /* Whether frames are counted is asked only of a name with a child
+     * context or a frame to find, so a miss on a page with neither (the
+     * common lookup) pays nothing for it. */
+    if (context == NULL || (context->first_child == NULL && !frames)) return *count != 0;
+    bool counted = d_frames_counted(context);
+    if (context->first_child == NULL && !counted) return *count != 0;
+    if (window_key_text(ctx, key) < 0) return -1;
+    if (key->text == NULL || !key->length) return *count != 0;
+    if (!counted) *child = window_named_child(dom, key->text, key->length);
+    else if (frames || window_named_child(dom, key->text, key->length)) {
+        if (window_frame_by_name(ctx, context, key->text, key->length, child, frame) < 0) return -1;
+        if (*frame) return 1;
     }
     return *count || (*child && way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
 }
@@ -67,14 +83,26 @@ static int window_names_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
     DWindowKey name = {.atom = key, .value = JS_UNDEFINED};
     uint32_t count;
     DBrowsingContext *child;
-    int result = window_names_supplied(dom, ctx, &name, &count, &child);
+    const os64_html_node_t *frame;
+    int result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
     if (result <= 0) goto done;
     result = window_name_visible(dom, ctx, key);
     if (result <= 0) goto done;
     /* Descriptor/prototype traps can change membership. Re-resolve before
      * wrapping a node or returning a context's stable proxy. */
-    result = window_names_supplied(dom, ctx, &name, &count, &child);
+    result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
     if (result <= 0 || !desc) goto done;
+    /* A frame no context holds is offered to the hook, and the name resolved
+     * again: the offer leaves the iframe holding a context or refused, which
+     * names nothing, so the next answer is another frame or an element. An
+     * offer that does neither (under a provider loan) leaves the elements. */
+    for (const os64_html_node_t *offered = NULL; frame && frame != offered;) {
+        offered = frame;
+        if (d_frame_ask(dom, frame) < 0) { result = -1; goto done; }
+        result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
+        if (result <= 0) goto done;
+    }
+    if (frame && !count) { result = 0; goto done; }
     JSValue value;
     if (child) value = d_window_proxy(ctx, child);
     else if (count > 1)
