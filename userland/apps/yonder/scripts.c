@@ -672,7 +672,9 @@ static void activate(void *opaque, const os64_html_node_t *node, os64_dom_activa
         s->options.activate(s->options.opaque, node, what);
 }
 
-// document.write from the page's binding. Only the script the parse is
+// document.write from the binding this host acts for, a page's or a
+// frame's, through the options' writer, which finds the parse of the
+// document it is given. Only the script the parse is
 // stopped at has an insertion point; a listener, a timer or a script that
 // did not stop the parse has none, as HTML's would open a new document.
 static int64_t write(void *opaque, const char *utf8, size_t length)

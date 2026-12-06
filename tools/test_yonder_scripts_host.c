@@ -16527,6 +16527,20 @@ static void frames_script_cases(void) {
           "frame scripts: an inline script stops the frame's parse and runs in the frame's realm, at its place");
     frames_load_drop();
 
+    /* A script the stopped script connects runs before the parse goes on
+     * (frame_resume), as the root's does. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var s=document.createElement('script');"
+                "s.textContent=\"x.textContent='connected,'+!!document.getElementById('y')\";"
+                "document.body.appendChild(s)</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"connected,false") &&
+          os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: a script the stopped script connects runs before the frame's parse goes on");
+    frames_load_drop();
+
     /* A blocking src: asked for under the frame's address, the parse
      * waiting for it; a cross-origin frame's script posts to the parent.
      * Run twice: the second run returns the heap (the first may make what
@@ -16544,6 +16558,7 @@ static void frames_script_cases(void) {
         if (os64_streq(script_jobs[i].job->url,"https://a.test/s.js")) asked=true;
     check(a!=NULL && a->load!=NULL && a->load->stopped && asked && probe_id_in(a->way.doc,"y")==NULL,
           "frame scripts: a blocking src is asked for at the frame's address, and the parse waits for it");
+    check(!frames_load_turn() && a->load->stopped,"frame scripts: a stopped load takes no step of the loads' turn");
     check(script_land("/s.js","var d;try{d=typeof parent.document}catch(e){d=e.name}"
                       "document.getElementById('x').textContent=d;parent.postMessage('hi','*')"),
           "frame scripts: the frame's script lands");
