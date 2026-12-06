@@ -471,10 +471,13 @@ int64_t os64_ticks(os64_ticks_t *ticks) { *ticks=(os64_ticks_t){.ticks=100,.per_
 static uint64_t now_ms=100;
 /* Every read of yonder's clock, for the cases that count a pass's. */
 static uint64_t now_reads;
-uint64_t yonder_now_ms(void) { now_reads++; return now_ms; }
+/* A case may have the clock move on `now_step` ms after each read, so
+ * that script crosses a millisecond while it runs. */
+static uint64_t now_step;
+uint64_t yonder_now_ms(void) { now_reads++; uint64_t t=now_ms; now_ms+=now_step; return t; }
 /* yonder's clock in microseconds is the same clock (ticker.h): the window's
  * milliseconds a case sets. */
-uint64_t yonder_now_us(void) { now_reads++; return now_ms*1000; }
+uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_step; return t; }
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
  * (frame_answered), for the case's next turn of frame work. */
@@ -15421,6 +15424,89 @@ static void turns_free_b(void) {
     Page *b=frames_of(&g.page,"b");
     if (b!=NULL && probe_text_is("out","a") && frames_depart(b)) page_child_free(b);
 }
+/* THE FOLLOWUP'S TIME (script_followup): whether work is owed is asked at
+ * a time read after everything in the pass that ran script or took time.
+ * Each case moves the clock while script runs (now_step) or while the
+ * pass paints, and the bell must ring for what was queued: nothing else
+ * wakes the loop for a message (pictures_schedule offers none), and a
+ * timer would wait the ticker's retry. */
+static bool followup_pass(bool painted) {
+    bool ready=script_turn();
+    now_step=0;
+    return script_followup(ready,painted);
+}
+static void followup_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[240];
+    /* An animation frame callback queues a task across a millisecond: a
+     * port's message, and a zero timer; the root's callback, and with the
+     * switch on a frame's. */
+    const char *arm[]={
+        "var ch=new MessageChannel();ch.port1.onmessage=function(){note('m')};"
+        "requestAnimationFrame(function(){ch.port2.postMessage(null)})",
+        "requestAnimationFrame(function(){setTimeout(function(){note('m')},0)})",
+        "var ch=new A.MessageChannel();ch.port1.onmessage=function(){note('m')};"
+        "A.requestAnimationFrame(function(){ch.port2.postMessage(null)})",
+        "A.requestAnimationFrame(function(){A.setTimeout(function(){note('m')},0)})"};
+    const char *what[]={"the root's animation frame posts a port's message",
+        "the root's animation frame arms a zero timer",
+        "a frame's animation frame posts a port's message",
+        "a frame's animation frame arms a zero timer"};
+    for (int k=0;k<(s_frames_switch?4:2);k++) {
+        probe_page(turns_page,true);
+        script_turn(); frames_turn();
+        check(frames_js(arm[k]),"followup: armed");
+        host_frame();
+        now_step=1;
+        bool bell=followup_pass(true);
+        snprintf(name,sizeof(name),"followup (%s): %s while the clock moves, and the bell rings for it",mode,what[k]);
+        check(bell,name);
+        frame_close();
+        for (int i=0;i<3 && !probe_text_is("out","m");i++) turns_pass();
+        snprintf(name,sizeof(name),"followup (%s): %s, which then runs",mode,what[k]);
+        check(probe_text_is("out","m"),name);
+        probe_drop();
+    }
+    /* A history event's handler queues a task across a millisecond. */
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    check(frames_js("var ch=new MessageChannel();ch.port1.onmessage=function(){note('m')};"
+                    "addEventListener('hashchange',function(){ch.port2.postMessage(null)})"),"followup: armed");
+    page_event_owe(&g.page,true,"about:blank#before");
+    now_step=1;
+    snprintf(name,sizeof(name),"followup (%s): a hashchange handler posts a port's message while the clock moves, "
+             "and the bell rings for it",mode);
+    check(followup_pass(false),name);
+    for (int i=0;i<3 && !probe_text_is("out","m");i++) turns_pass();
+    check(probe_text_is("out","m"),"followup: the hashchange handler's message runs");
+    probe_drop();
+    /* A timer falls due during the paint, after the pass's task. */
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    check(frames_js("onmessage=function(){note('task')};setTimeout(function(){note('timer')},5);postMessage(0,'*')"),
+          "followup: armed");
+    bool ready=script_turn();
+    now_ms+=5;      /* the paint */
+    snprintf(name,sizeof(name),"followup (%s): a timer that fell due during the paint after a task rings the bell",mode);
+    check(probe_text_is("out","task") && script_followup(ready,false),name);
+    probe_drop();
+    if (!s_frames_switch)
+        return;
+    /* In the frames' phase: the root's callback asks for a frame's across
+     * a millisecond, and the frame's batch runs in the same display frame,
+     * as it does when no millisecond is crossed. */
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    check(frames_js("requestAnimationFrame(function(){note('r');A.requestAnimationFrame(function(){note('a')})})"),
+          "followup: armed");
+    host_frame();
+    now_step=1;
+    (void)followup_pass(true);
+    check(probe_text_is("out","r|a"),
+          "followup: a frame's animation frame the root's callback asked for across a millisecond runs in the same frame");
+    frame_close();
+    probe_drop();
+}
 static void frames_turns_cases(void) {
     const char *mode = s_frames_switch ? "frames on" : "frames off";
     char name[200];
@@ -15460,17 +15546,18 @@ static void frames_turns_cases(void) {
         }
         probe_drop();
     }
-    /* A pass with a task: the clock read at the pass's start and once
-     * after the task. */
+    /* A pass with a task: the clock read at the pass's start, once after
+     * the task, and once by the followup after the paint; no more than
+     * the tree before F.7.5 read (11 a pass, 9 by its script steps). */
     probe_page("<p id=out>-</p><script>var n=0;onmessage=function(){n++;postMessage(0,'*')};postMessage(0,'*')</script>",true);
     script_turn(); script_turn();
     turns_cost_t task=turns_cost(100);
     printf("turns (%s): a pass running one message task: %.2f clock reads (%.2f by its script steps), "
            "%.2f allocations (host)\n",mode,task.reads,task.script_reads,task.allocations);
-    snprintf(name,sizeof(name),"turns (%s): a pass with one task: its script steps read the clock no more than an idle "
-             "pass's and the task's own",mode);
-    check(task.script_reads<=idle_reads+3.0,name);
+    snprintf(name,sizeof(name),"turns (%s): a pass with one task reads the clock no more than before F.7.5",mode);
+    check(task.reads<=11.0 && task.script_reads<=9.0,name);
     probe_drop();
+    followup_cases();
     if (!s_frames_switch)
         return;
 
@@ -15610,7 +15697,8 @@ static void frames_turns_cases(void) {
         /* The root's callbacks, then the frames' (script_turn's order). */
         os64_js_outcome_t out;
         (void)yonder_scripts_animation_fire(g.page.scripts,now_ms,animation_time_us(),&out);
-        (void)frames_animation_frames(now_ms,animation_time_us());
+        PassClock pass={0};
+        (void)frames_animation_frames(&pass,animation_time_us());
         snprintf(name,sizeof(name),"turns: %s",what[how]);
         check(probe_text_is("out",want[how]),name);
         if (!probe_text_is("out",want[how])) printf("  saw %s\n",probe_text_of("out"));
@@ -15635,7 +15723,8 @@ static void frames_turns_cases(void) {
     host_frame();
     s_script_audit=true; micros_hook=turns_free_b;
     uint64_t freed=s_frames_freed;
-    bool phase=frames_animation_frames(now_ms,animation_time_us());
+    PassClock pass={0};
+    bool phase=frames_animation_frames(&pass,animation_time_us());
     s_script_audit=false; micros_hook=NULL;
     check(phase && probe_text_is("out","a") && s_frames_freed==freed+1 && frames_of(&g.page,"b")==NULL,
           "turns: a frame Page freed after the first callback ends the phase before the next");
