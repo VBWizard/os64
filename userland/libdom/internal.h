@@ -463,9 +463,10 @@ struct os64_dom_context {
      * the holder's departure finish and cluster teardown do. */
     const os64_html_node_t *frame_element;
     os64_dom_t *frame_holder;
-    /* The frame element, or the element of a frame above this one, left its
-     * holder's document while the cluster had a hook, or before a hook was
-     * set (browsing_context.inc, frame_watch and os64_dom_frames_wanted):
+    /* The frame element, or the element of a frame above this one, was
+     * removed or moved while the cluster had a hook, or was out of its
+     * holder's document when a hook was set (browsing_context.inc,
+     * frame_watch and os64_dom_frames_wanted):
      * the link reads dead from then on, put back or not, and the element
      * holds no live context, so its next touch makes a new one. The hold
      * and both fields stay until the discard. */
@@ -1112,9 +1113,10 @@ void d_context_release_frames(os64_dom_cluster_t *, const os64_dom_t *holder);
  * contentDocument, frameElement): the context is undiscarded and still
  * linked, its holder can take work (false from the holder's departure mark
  * on, before the link is released at its finish), the context is not marked
- * removed (frame_removed: while the cluster has a hook, its element or a
- * frame above it has left its document since the context was made; with no
- * hook nothing marks it), and the element is connected (shadow-including)
+ * removed (frame_removed: its element or a frame above it was removed or
+ * moved while the cluster had a hook, or was out of its document when a
+ * hook was set; with no hook nothing marks it), and the element is
+ * connected (shadow-including)
  * in the holder's document now. Allocation-free. */
 bool d_frame_link_live(const DBrowsingContext *);
 /* THE WINDOW'S FRAMES WITH A HOOK (browsing_context.inc § The frames the

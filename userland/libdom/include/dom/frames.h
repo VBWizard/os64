@@ -106,17 +106,18 @@ typedef struct {
  *     - With one, they count what HTML counts, the iframes of the holder
  *       document's tree in tree order, whether a context holds them yet or
  *       not; an iframe in a shadow tree is none of them (its contentWindow
- *       still answers). A frame whose iframe a removal takes out of the
- *       holder's document is gone for script at once: its window reads
- *       closed, it is counted no more, its iframe holds no live context, and
- *       the iframe put back, in the same task or later, is a new frame
- *       offered to the hook. Every frame inside it goes with it: their
- *       windows read closed and the iframes of their documents are offered
- *       to no hook. A frame whose iframe left while there was no hook reads
- *       so once a hook is set. The discard is still the host's, at the end
- *       of the task, since it needs the engine idle; until then each record,
- *       its hold on the element and its place in os64_dom_context_child
- *       stay.
+ *       still answers). A frame whose iframe is removed from the holder's
+ *       document, or moved within it, is gone for script at once: its
+ *       window reads closed, it is counted no more, its iframe holds no live
+ *       context, and the iframe put back, in the same task or later, is a
+ *       new frame offered to the hook. Every frame inside it goes with it:
+ *       their windows read closed and the iframes of their documents are
+ *       offered to no hook. A frame whose iframe is out of the holder's
+ *       document when a hook is set reads so from then on (one moved within
+ *       the document while there was no hook is not seen). The discard is
+ *       still the host's, at the end of the task, since it needs the engine
+ *       idle; until then each record, its hold on the element and its place
+ *       in os64_dom_context_child stay.
  * `initial` is an active, origin-bearing member of this cluster, in no context.
  * That no author script has run in it is the HOST'S precondition: the one
  * symptom the call checks is a globalThis that is no longer the one installed
@@ -192,7 +193,7 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *, uint64_t expecte
  * with no live context for `element` (the host made none, or a creation
  * failed, which may have consumed the binding, whose realm slot is then
  * kept until root teardown) is a REFUSAL, and libdom remembers it on the
- * element: no read asks for that iframe again until it leaves its document,
+ * element: no read asks for that iframe again until it is removed or moved,
  * so the host keeps no list of its own. Meanwhile its contentWindow reads
  * null and frames[i] reads nothing at its place, though frames.length
  * counts it.

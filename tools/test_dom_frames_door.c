@@ -1160,13 +1160,14 @@ static void door_audio_cases(door_settled_fn settled)
 typedef struct {
     DoorPage *page;
     unsigned calls, made;
+    bool refuse;    /* make nothing: the frame is refused */
 } DoorReader;
 
 static void door_reader_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
 {
     DoorReader *r = opaque;
     r->calls++;
-    if (holder != r->page->binding) return;
+    if (holder != r->page->binding || r->refuse) return;
     const os64_html_attr_t *name = os64_html_attr(element, "name");
     os64_dom_child_t child = door_child(r->page, &r->page->a, "https://a.test/framed");
     if (child.state != OS64_DOM_CHILD_ACTIVE) return;
@@ -1353,6 +1354,74 @@ static void door_reader_nested_cases(door_settled_fn settled)
     door_check(settled(), "frames door readers, nested: teardown returns every allocation");
 }
 
+/* A FRAME WHOSE IFRAME MOVES is removed, as HTML runs an iframe's removing
+ * steps at every move: one case per verb shape whose records libhtml tells
+ * after all of its changes, with the iframe deep in what moves. A replace
+ * that takes out the iframe's ancestor tells the iframe's removal with its
+ * old parent already detached, which is what the watch must not pass over.
+ * Each verb with a live frame (the old window closes, the iframe offers a
+ * new frame) and with a refused one (the refusal is cleared, so the iframe
+ * is offered to the hook again). */
+static const char door_move_html[] =
+    "<!doctype html><html><head><title>moves</title></head><body><div id=stage></div></body></html>";
+
+static const char door_move_script[] =
+    "globalThis.build=function(){const stage=document.getElementById('stage');stage.textContent='';"
+    "const wrap=document.createElement('div'),p=document.createElement('p'),f=document.createElement('iframe'),"
+    "sib=document.createElement('div');p.append(f);wrap.append(p);stage.append(wrap,sib);"
+    "return {stage,wrap,p,f,sib};};"
+    "globalThis.verbs={"
+    "replaceChild:t=>t.stage.replaceChild(t.f,t.wrap),"
+    "replaceWith:t=>t.wrap.replaceWith(t.f),"
+    "replaceChildren:t=>t.stage.replaceChildren(t.f),"
+    "append:t=>t.sib.append(t.f),"
+    "insertBefore:t=>t.stage.insertBefore(t.f,t.wrap),"
+    "replaceSelf:t=>t.p.replaceChild(t.f,t.f),"
+    "ancestorMoved:t=>t.sib.append(t.wrap)};";
+
+static void door_reader_move_cases(door_settled_fn settled)
+{
+    static const char *const verbs[] = {"replaceChild", "replaceWith", "replaceChildren", "append",
+                                        "insertBefore", "replaceSelf", "ancestorMoved"};
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open_showing(&page, true, true, door_move_html) && door_root(&page),
+        "frames door readers, moves: parent");
+    DoorReader r = {.page = &page};
+    door_check(os64_dom_frames_wanted(page.cluster, door_reader_wanted, &r, &out) == OS64_JS_OK,
+        "frames door readers, moves: the hook");
+    door_run(page.realm, door_move_script, "frames door readers, moves: the verbs");
+    char script[768], name[128];
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); ++i) {
+        unsigned calls = r.calls;
+        snprintf(script, sizeof(script),
+            "const t=build(),w=t.f.contentWindow;assert(w!==null,'made');verbs.%s(t);"
+            "assert(t.f.isConnected,'the iframe is still in the document');"
+            "assert(w.closed===true,'the old window closes');"
+            "const n=t.f.contentWindow;assert(n!==null&&n!==w&&!n.closed&&frames[0]===n,'a new frame');",
+            verbs[i]);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s with a live frame", verbs[i]);
+        door_run(page.realm, script, name);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s asks once to make, once after", verbs[i]);
+        door_check(r.calls == calls + 2, name);
+
+        r.refuse = true;
+        snprintf(script, sizeof(script),
+            "globalThis.t=build();assert(t.f.contentWindow===null&&t.f.contentWindow===null,'refused');");
+        snprintf(name, sizeof(name), "frames door readers, moves: %s, the frame refused", verbs[i]);
+        door_run(page.realm, script, name);
+        snprintf(script, sizeof(script), "verbs.%s(t);", verbs[i]);
+        door_run(page.realm, script, name);
+        r.refuse = false;
+        door_run(page.realm, "const n=t.f.contentWindow;assert(n!==null&&!n.closed,'offered again and made');",
+            name);
+        snprintf(name, sizeof(name), "frames door readers, moves: %s clears the refusal", verbs[i]);
+        door_check(r.calls == calls + 4, name);
+    }
+    door_close(&page);
+    door_check(settled(), "frames door readers, moves: teardown returns every allocation");
+}
+
 /* ENUMERATING THE WINDOW'S KEYS. The listing asks nothing, but `for (k in
  * window)` reads each listed key's descriptor back for its enumerable bit
  * (the engine's JS_GPN_ENUM_ONLY), and that read asks the hook for each
@@ -1439,6 +1508,7 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_reader_name_cases(settled);
     door_reader_removal_cases(settled);
     door_reader_nested_cases(settled);
+    door_reader_move_cases(settled);
     door_reader_enum_cases(settled);
     door_reader_cap_cases(settled);
 }

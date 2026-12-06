@@ -16,7 +16,7 @@
  * for the element through the door (dom/frames.h), and null for an iframe
  * that holds none once the host's hook, if it has one, has been asked and
  * made none (d_frame_ask: an iframe it made nothing for is not offered again
- * until it leaves the document). contentDocument is null too when the getter's own
+ * until it is removed or moved). contentDocument is null too when the getter's own
  * document (the current settings object's) is not same origin with the
  * frame's, or the frame's document can take no work. getSVGDocument is
  * null: a frame's document is never an SVG one here.

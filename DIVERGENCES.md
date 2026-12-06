@@ -301,9 +301,9 @@ page's script can see them.
   refused one is still counted by `window.length`, but its
   `contentWindow` and `contentDocument` read null, its index reads as no
   property (`frames[i]` is undefined, `i in frames` false), and its name
-  names nothing; it is not asked for again until its iframe leaves the
-  document and comes back (libdom `frames.h` § THE HOST'S HOOK, IFRAME.md
-  F.7.16 as built). Other browsers keep making frames past any such count.
+  names nothing; it is not asked for again until its iframe is moved, or
+  leaves the document and comes back (libdom `frames.h` § THE HOST'S HOOK,
+  IFRAME.md F.7.16 as built). Other browsers keep making frames past any such count.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

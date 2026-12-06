@@ -264,37 +264,43 @@ int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count
 
 /* THE REMOVAL WATCH, a consumer of the holder's document listener (no
  * script, no allocation, nothing thrown). By HTML a frame whose iframe
- * leaves the document is destroyed then, its window closed and gone from
- * its parent's frames, and an iframe put back is a new frame. The discard
- * itself needs a quiescent engine, so it stays the host's, at the end of
- * the task; what script sees is settled here: the context is marked
- * frame_removed, which every reader of the link asks.
+ * leaves the document, or moves within it, is destroyed then, its window
+ * closed and gone from its parent's frames, and an iframe put back is a new
+ * frame. The discard itself needs a quiescent engine, so it stays the
+ * host's, at the end of the task; what script sees is settled here: the
+ * context is marked frame_removed, which every reader of the link asks.
  *
  * A frame's whole subtree of frames goes with it, as HTML destroys the
  * child navigables of a destroyed one: every context under a removed one is
  * marked too (frame_remove_subtree), so a grandchild's window reads closed
  * and an iframe in a removed frame's document is offered to no hook.
  *
- * Only removal records are looked at, and only those whose parent is
- * connected (shadow-including) in the holder's document: a live frame's
- * iframe and a refused one are both connected until they are removed, so a
- * removal from anywhere else (a drained fragment's record, a detached
- * subtree's) holds neither. A run whose every node is a leaf that is no
- * iframe (no children, no shadow root) holds no frame either (a text node,
- * an empty element). Contexts are looked at only while the cluster has a
- * hook. One record costs its parent's depth, the removed run's nodes and
- * each live frame's depth, never the product of the last two (and, while a
- * refusal is outstanding, the removed content, which the refusal loop
- * below walks): the run's nodes are given a bit
+ * Only removal records are looked at, and none whose parent is a
+ * DocumentFragment that is no shadow root (a drained fragment's record, the
+ * costly case): such a parent is never connected, so nothing removed from it
+ * was a live frame's iframe or a refused one, both of which are connected
+ * until they are removed. Whether any other parent is connected when the
+ * record is read says nothing of where the run was: libhtml tells a verb's
+ * records after all of its changes, so a replace that takes out an ancestor
+ * of the node it puts in tells that node's removal with its parent already
+ * detached. A run whose every node is a leaf that is no iframe (no children,
+ * no shadow root) holds no frame either (a text node, an empty element).
+ * Contexts are looked at only while the cluster has a hook. One record costs
+ * the removed run's nodes and each live frame's depth, never their product
+ * (and, while a refusal is outstanding, the removed content, which the
+ * refusal loop below walks): the run's nodes are given a bit
  * (D_BINDING_FRAME_RUN), each live child's iframe climbs (shadow-including)
  * until it meets a node with the bit or the root, and the bits are cleared
  * before the watch returns, with nothing in between that can run script,
- * allocate or fail, so none is ever left set. The climb is not fooled by a
- * move: a frame's iframe moved within the document is removed by the verb's
- * first record and inserted by its second, and the run's nodes are its
- * ancestors wherever they now lie. A removed run clears the refusal bits
- * inside it (only while some are set), so an iframe put back is offered to
- * the hook again.
+ * allocate or fail, so none is ever left set. The climb marks no frame that
+ * was not removed: a live frame's iframe was connected before the verb, and
+ * a verb moves one run, so an iframe under a node of the removed run when
+ * the record is read was under it before the verb (a removal), or is the
+ * node the verb moved or lies inside it (a removal too: a move removes and
+ * inserts, so a frame whose iframe moves is a new frame, as in HTML). The
+ * refusal loop clears the refusal bits inside a removed run (only while some
+ * are set) by the same reasoning, so an iframe put back is offered to the
+ * hook again.
  *
  * A holder registers the watch at its first child context made while the
  * cluster has a hook, or at its first refusal; setting a hook registers it
@@ -342,6 +348,13 @@ static bool frame_connected(const os64_dom_t *holder, const os64_html_node_t *no
     return os64_html_node_document(node) == document && os64_html_shadow_including_root(node) == document;
 }
 
+/* A DocumentFragment that is no shadow root: never connected, so nothing
+ * removed from it was. */
+static bool frame_plain_fragment(const os64_html_node_t *node)
+{
+    return node->kind == OS64_HTML_FRAGMENT && !os64_html_shadow_host(node);
+}
+
 /* Shadow-including preorder over `root`'s subtree. */
 static const os64_html_node_t *frame_subtree_next(const os64_html_node_t *root, const os64_html_node_t *at)
 {
@@ -360,7 +373,7 @@ static void frame_watch(os64_dom_t *dom, const os64_html_change_t *change)
 {
     if (change->kind != OS64_HTML_CHANGE_CHILDREN || change->nremoved == 0 ||
         !(dom->frame_refusals || (dom->cluster && dom->cluster->frame_wanted)) ||
-        !frame_connected(dom, change->target) || !frame_run_may_hold(change->removed, change->nremoved))
+        frame_plain_fragment(change->target) || !frame_run_may_hold(change->removed, change->nremoved))
         return;
     DBrowsingContext *context = dom->browsing_context;
     if (dom->cluster && dom->cluster->frame_wanted && context && !context->discarded && context->active == dom &&
@@ -393,7 +406,7 @@ static void frame_watch_start(os64_dom_t *holder)
  * there. Not under a
  * provider loan, since a child's creation refuses one, and not again once
  * the hook has made nothing for it: that element is marked refused
- * (D_BINDING_FRAME_REFUSED) until it leaves the document. -1 when the task
+ * (D_BINDING_FRAME_REFUSED) until it is removed or moved. -1 when the task
  * failed meanwhile (the runtime's budget, as context_navigate asks after its
  * policy), so the reader throws; 0 otherwise, whatever the host did. */
 int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element)
@@ -712,9 +725,10 @@ os64_js_status_t os64_dom_context_discard(os64_dom_context_t *context, uint64_t 
  * the reader cannot be entered again under it, and every call that could
  * change a published context refuses there through the full quiescence
  * check. A hook set where contexts already have frames starts the removal
- * watch on their holders, and a frame whose iframe left its holder's
- * document while there was no hook reads as removed from then on, as it
- * would had the hook been there at the removal. */
+ * watch on their holders, and a frame whose iframe is out of its holder's
+ * document when the hook is set reads as removed from then on, with every
+ * frame under it. An iframe moved within the document while there was no
+ * hook is not seen: no record was read for it, and it is still there. */
 os64_js_status_t os64_dom_frames_wanted(os64_dom_cluster_t *cluster, os64_dom_frame_wanted_fn wanted,
     void *opaque, os64_js_outcome_t *outcome)
 {

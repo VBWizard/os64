@@ -194,6 +194,10 @@ function listemptyRound() { work.innerHTML = LIST; work.textContent = ''; }
 var listset40Round = listsetRound, listempty40Round = listemptyRound;
 var prepare_listset = prepare_churn, prepare_listempty = prepare_churn;
 var prepare_listset40 = prepare_churn40, prepare_listempty40 = prepare_churn40;
+// detached, detached40: the list assigned into an element in no document and
+// emptied there, so each removal is from a parent that is not connected.
+function detachedRound() { var d = document.createElement('ul'); d.innerHTML = LIST; d.textContent = ''; }
+var detached40Round = detachedRound, prepare_detached = prepare_churn, prepare_detached40 = prepare_churn40;
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch
