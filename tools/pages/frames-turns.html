@@ -18,8 +18,10 @@ Each runs in the frame's own turn of the page's loop. With
 <code>pass</code>; with it off the frame has no window and every line
 reads <code>FAIL</code>. The lines go to the console too, so
 <code>yonder --exit-when-loaded</code> prints them, after at most two
-seconds.</p>
-<iframe id="f" name="f" src="https://example.test/turns"></iframe>
+seconds. The frame has no <code>src</code>: a frame that loads one gets a
+new window when its document arrives or fails, and what was armed in the
+old window goes with it.</p>
+<iframe id="f" name="f"></iframe>
 <ol id="out"></ol>
 <script>
 var seen = {timer: false, interval: 0, frame: false, message: false}, said = false;
