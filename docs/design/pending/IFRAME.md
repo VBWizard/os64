@@ -558,6 +558,66 @@ and absent boxes, the sheets' wait ended by an arrival and by its
 deadline, a nested frame, 40 frames on a spent budget and on an unspent
 one, and the 64-frame script-busy pass's cost (host nanoseconds).
 
+**As built, F.9.3: a frame is painted in its box.** The painter asks a
+`frame` verb (paint.h, the table's last) for a frame box after its
+background and border, in the painter's order, before the stand-in; the
+face's (`pane_frame`, yonder.c) finds the box's frame Page among its
+parent's (`frames_child_of`) and paints that Page's tree onto the targets
+open now, through a pane of its own: the parent's targets moved by the
+content box's corner and cut to it and to what the parent is painting,
+the parent's verbs with the child pane as their context, so every group,
+layer and matrix open round the frame box composes over the frame's
+pixels as over a picture's, and a frame inside it is painted the same
+way. The face's verbs read their Page from the pane (`GlassPane.page`)
+where they read the page on screen: its pictures, SVG, model, canvases
+and a stand-in's label; a control in a frame draws inert (the widgets
+are the page on screen's, F.10). A frame is painted from its document's
+top (`page_scroll`; its own scroll and bars are F.9.4's), with no bars,
+on a TRANSPARENT paper (`FRAME_PAPER`, alpha 0, whose fills draw nothing
+and which stays transparent on a dark page), so a frame whose root
+and body have no background shows its parent, relit when dark, as other
+browsers do; a frame not laid out yet draws nothing and shows its parent
+too. The stand-in is for `frames = off` and for a frame with no Page (a
+sandboxed or srcdoc one); every Page draws its document or nothing. Each
+frame's Page keeps its own paint cache (`frame_paint_cache`, made at its
+first paint, `FRAME_PAINT_CACHE_BUDGET`, 8 MiB, emptied when its document
+leaves, freed with the Page), since a cache ages its entries at each
+paint's start and a frame's paint runs inside its parent's: one holds 8
+MiB at most and 64 frames 512 MiB, beside the window's (DEBTS.md, "The
+paint caches of a page's frames have no ceiling together", F.8). Until
+F.9.4 the MARK IS COARSE: a frame's layout, one of its pictures coming in
+and its document leaving mark the whole view (`frames_mark_whole`,
+counted as `WHOLE_FRAME` in the record's whole-view line). A page with
+no frame, or with `frames = off`, paints what it did, the verb table one
+pointer longer and `paint_box` reading it only for a frame box; a repaint
+that does not meet a frame's box paints no frame, and a scroll of the
+parent repaints the frames in view and lays none out. THE DEPTH needs no
+guard: the nesting follows Page links, which `way_frame_bounds` lets
+reach no deeper than `WAY_FRAME_DEPTH_MAX` (8), and a paint runs from the
+loop, never inside a script's call. Measured 2026-12-06 at `-O2` with the
+stack painted (`-fstack-usage` agrees): a whole paint of an empty page
+takes 13.9 KB, a typical page of cards 20.4 KB, the stand-in alone 15.3
+KB, an iframe under 100, 250 and 500 nested divs 28.1, 47.3 and 79.3 KB,
+500 opacity contexts 14.4 KB; so a level costs about 10 KB plus 128 bytes
+for each box above the frame's box, eight levels about 150 to 180 KB on
+typical pages and about 0.7 MB at worst, against the window thread's 4
+MiB, under layout's own worst (740 KB, SCRIPT_STACK.md § 2), which runs
+at the same depth of the loop. Not built, each a DEBTS.md row: a frame's
+animations and moving pictures (F.8), a video in a frame (before F.11's
+acceptance), the paint caches' ceiling (F.8), replaced content cut to its
+box's `border-radius`, and a frame laid out while its document streams.
+Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
+(`YONDER_FRAMES_ONLY=paint`, `tools/test_yonder_frames_paint.inc`), read
+from `view_paint`'s own pixels: a frame not laid out transparent, its
+layout marking the whole view, a repaint away from it painting no frame,
+its document filling its content box from its top and cut to it, a
+scroll of the parent laying nothing out and leaving the frame at its own
+scroll, a picture of the frame's coming in and drawn, a transparent frame
+light and dark, a frame of another origin inside a frame, a turned frame
+box turning its document, a sandboxed frame's stand-in, the chain at the depth bound
+painting its deepest document, and a page with no frame painting the same
+pixels, allocations and clock reads with the switch off and on.
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a
