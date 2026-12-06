@@ -240,7 +240,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
 #define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
 #define BELL_AUDIO_DECODE (1u << 10)
-#define BELL_FRAMES (1u << 11)    // a frame's load has mail or more to parse than one slice (frames_load_turn), or a frame is owed a layout past a pass's budget (frames_lay_out)
+#define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 
@@ -4978,11 +4978,12 @@ static void frames_resources(void)
 }
 
 // What `c` gathered and laid out of the document it is leaving, let go
-// while that document still is (its sheets, preloads, scrolled boxes and
-// tree hold nodes of it): what is out is cancelled, the tables and the
-// tree freed, and a new serial keeps a finished sheet job of the old table
-// out of the next (sheets_restage's reason). The next document is gathered
-// and laid out from nothing.
+// while that document still is (its sheets, preloads, scrolled boxes,
+// cascade and tree hold nodes of it): what is out is cancelled, the tree,
+// then the cascade it borrows from, then the tables whose sheets the
+// cascade names, freed, and a new serial keeps a finished sheet job of the
+// old table out of the next (sheets_restage's reason). The next document
+// is gathered and laid out from nothing.
 static void frame_document_leave(Page *c)
 {
     sheets_leave(c);
