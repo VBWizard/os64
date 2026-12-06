@@ -168,6 +168,17 @@ static void frames_paint_round(void) {
     os64_free(px);
     frames_load_drop();
 
+    /* A turned frame box turns its document with it: the strip at its top
+     * is drawn at the box's bottom. */
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style='transform:rotate(180deg)'></iframe>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    px=stand_in_shot();
+    check(frames_px(px,150,140)==0xff0000u && frames_px(px,150,60)==0x00ff00u && frames_px(px,150,170)==0x0000ffu,
+          "frames paint: a transformed frame box transforms its document with it");
+    os64_free(px);
+    frames_load_drop();
+
     /* A sandboxed frame has no Page: the stand-in. */
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a sandbox src=f.html></iframe>","https://fixture.test/page",true);
     frames_paint_settle();

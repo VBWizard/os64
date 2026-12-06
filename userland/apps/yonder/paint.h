@@ -76,7 +76,8 @@ typedef struct {
     // `content`. A FRAME (an `iframe` or a `frame`) whose document the face
     // does not draw (`frame` NULL, or false for it), on `paper`: the box
     // says where its document is, and a click there follows it (libpage
-    // makes the frame a link). A CANVAS's replaced box (flow_box_t.replaced; a canvas laid
+    // makes the frame a link). A CANVAS's replaced box
+    // (flow_box_t.replaced; a canvas laid
     // out otherwise is its fallback, drawn as content): nothing draws what
     // its script draws, so the box says so, with no paper, since a canvas
     // is transparent until drawn and what is under it must show. NULL: the
@@ -260,8 +261,8 @@ void yonder_paint_cache_counts_restart(yonder_paint_cache_t *c);
 // nor the body has a background, colour or picture; `dark`, when not NULL,
 // paints the page dark (above) and its paper is the canvas instead. A
 // TRANSPARENT paper (flow_alpha 0, a frame's) stays transparent, dark or
-// not: nothing is filled where the page paints nothing, so what is under
-// the paint shows there.
+// not: its fills draw nothing, so where the page paints nothing what is
+// under the paint shows.
 // `cache`, when not NULL, keeps what the painter works out between paints
 // (above); NULL paints the same pixels, working everything out. `scratch`
 // (scratch.h) lends the painter its working buffers; NULL takes each from

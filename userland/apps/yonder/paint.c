@@ -3239,13 +3239,10 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
     uint32_t canvas = owner != NULL && owner->style->has_background ? paper_of(&p, owner->style->background)
                                                                     : paper;
     // Under a cover the canvas and its layers are beneath it, as everything
-    // the walk would emit before it is. A transparent paper is not filled,
-    // and neither is a transparent canvas over it: what is under the paint
-    // shows there.
-    bool clear = flow_alpha(paper) == 0;
-    if (cover == NULL && flow_alpha(canvas) != 255 && !clear)
+    // the walk would emit before it is.
+    if (cover == NULL && flow_alpha(canvas) != 255)
         fill(&p, viewport.x, viewport.y, viewport.w, viewport.h, paper);
-    if (cover == NULL && !(clear && flow_alpha(canvas) == 0))
+    if (cover == NULL)
         fill(&p, viewport.x, viewport.y, viewport.w, viewport.h, canvas);
     // The canvas's layers, from the bottom up, across the whole view, each
     // placed in the ROOT's origin box, whichever element they came from
