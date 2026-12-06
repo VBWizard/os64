@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""F.2a negative proofs using isolated source files and bounded child logs."""
+"""The ownership rules' negative proofs (IFRAME.md F.2a and F.7.17), using
+isolated source files and bounded child logs. A mutant runs its suite's
+`--ownership` cases unless it names the driver's argument itself: the pin
+rules that are not the join's are held exactly by the walk's oracle
+(`--random`), which the ownership cases do not repeat."""
 import os
 from pathlib import Path
 import resource
@@ -46,7 +50,31 @@ MUTANTS = [
     ("aggregate-state-cap-ignored", "page", "userland/libpage/state.c",
      "(state->group && total > state->group->limit - state->group->bytes)",
      "(false && state->group && total > state->group->limit - state->group->bytes)"),
+    # A later member's join (os64_html_group_add's translation).
+    ("join-retired-at-seen", "html", "userland/libhtml/core.c",
+     "for (HBlock *b = d->retired; b; b = b->next) b->stamp = retired;",
+     "for (HBlock *b = d->retired; b; b = b->next) b->stamp = seen;"),
+    ("join-node-stamps-at-seen", "html", "userland/libhtml/core.c",
+     "            h_meta(n)->stamp = retired;", "            h_meta(n)->stamp = seen;"),
+    ("join-pins-kept-raw", "html", "userland/libhtml/core.c",
+     "            if (d->pins[i]) d->pins[i] = seen;", "            if (false) d->pins[i] = seen;"),
+    ("join-pins-at-group-epoch", "html", "userland/libhtml/core.c",
+     "            if (d->pins[i]) d->pins[i] = seen;", "            if (d->pins[i]) d->pins[i] = group->epoch;"),
+    ("join-epoch-one-step", "html", "userland/libhtml/core.c",
+     "        group->epoch = retired;", "        group->epoch = seen;"),
+    ("join-pending-units-not-moved", "html", "userland/libhtml/core.c",
+     "        group->first->pending_units += d->pending_units;", ""),
+    # The pin rules the translation stands on.
+    ("delayed-stamp", "html", "userland/libhtml/dom.c",
+     "m->stamp = d_epoch(d) + 1;", "m->stamp = d_epoch(d);", "--random"),
+    ("pin-equality", "html", "userland/libhtml/core.c",
+     "if (m->pins[i] && m->pins[i] < epoch) return true;",
+     "if (m->pins[i] && m->pins[i] <= epoch) return true;", "--random"),
+    ("pin-protection", "html", "userland/libhtml/dom.c",
+     "        if (d_pinned_below(d, m->stamp))\n            queue(d, n, true);",
+     "        if (false && d_pinned_below(d, m->stamp))\n            queue(d, n, true);"),
 ]
+DEFAULT_ARGUMENT = "--ownership"
 
 
 def child_limits():
@@ -54,7 +82,7 @@ def child_limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(command, log, timeout=120):
+def run(command, log, timeout=600):
     env = dict(os.environ)
     env["ASAN_OPTIONS"] = "detect_leaks=1"
     with log.open("wb") as stream:
@@ -89,15 +117,19 @@ def main():
             status, excerpt = run(["cc"] + FLAGS + list(map(str, paths)) + ["-o", str(executable)], work / "link.log")
             if status:
                 raise RuntimeError("link failed\n" + excerpt)
-        for suite in suites:
+        baselines = dict.fromkeys((mutant[1], mutant[5] if len(mutant) > 5 else DEFAULT_ARGUMENT)
+                                  for mutant in MUTANTS)
+        for suite, argument in baselines:
             driver = work / (suite + "-baseline")
             link(suite, driver)
-            status, excerpt = run([str(driver), "--ownership"], work / (suite + ".log"))
+            status, excerpt = run([str(driver), argument], work / (suite + argument + ".log"))
             if status:
                 raise RuntimeError("baseline failed\n" + excerpt)
-            print(suite + " baseline: PASS", flush=True)
+            print(suite + " " + argument + " baseline: PASS", flush=True)
         caught = 0
-        for name, suite, filename, old, new in MUTANTS:
+        for mutant in MUTANTS:
+            name, suite, filename, old, new = mutant[:5]
+            argument = mutant[5] if len(mutant) > 5 else DEFAULT_ARGUMENT
             source = (ROOT / filename).read_text()
             if source.count(old) != 1:
                 raise RuntimeError(name + ": mutation anchor is not unique")
@@ -106,7 +138,7 @@ def main():
             obj, driver = work / (name + ".o"), work / name
             compile_source(modified, obj, filename, work / "compile.log")
             link(suite, driver, (filename, obj))
-            status, excerpt = run([str(driver), "--ownership"], work / (name + ".log"))
+            status, excerpt = run([str(driver), argument], work / (name + ".log"))
             # Timeout, file-size signal and arbitrary crashes are not evidence
             # that an assertion or sanitizer recognized the injected defect.
             recognized = status != 0 and any(mark in excerpt for mark in
