@@ -197,8 +197,10 @@ struct yonder_scripts {
     // (Kept), made before the cluster is.
     os64_dom_context_t *context;
     struct Kept *kept;
-    // The binding's origin (`frames`), which an about:blank document of a
-    // frame of this page's inherits (frame_binding).
+    // The binding's origin (`frames`), which frame_origin gives a frame of
+    // this page's document admitted with no origin of its own (the host
+    // passes none for an about:blank document, whose origin is its
+    // parent's).
     way_origin_t origin;
     // Its frames' hosts (yonder_frame_t), in the order they were admitted:
     // ended by retire before anything else (children_end), detached from
@@ -228,7 +230,7 @@ struct yonder_frame {
     os64_dom_t *binding;
     os64_dom_context_t *context;
     uint64_t generation;        // the context's, as admitted or as its last navigation left it
-    way_origin_t origin;        // its binding's, which an about:blank frame of its document inherits
+    way_origin_t origin;        // its binding's; frame_origin's answer for a frame of its document admitted with none
     FrameState state;
 };
 
@@ -379,7 +381,9 @@ static bool frame_step(yonder_frame_t *f, bool *busy)
     return f->state == FRAME_DONE || f->state == FRAME_DEAD;
 }
 
-// THE ONE TEARDOWN DOOR for a root's frames, retire's first step: each one
+// THE ROOT'S TEARDOWN of its frames, retire's first step (a frame also
+// departs alone, when it goes or its document is replaced: the host's
+// frames_depart, yonder_frame_navigate): each one
 // still LIVE is discarded and each departed one finished, before the root's
 // own binding departs and the cluster drains. Every caller of retire runs
 // with the engine idle (a loop step, or after the run that judged returned),

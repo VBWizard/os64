@@ -190,11 +190,11 @@ static yonder_cookies_mode_t s_cookies_asked;
 // the as-built section records what one costs in the guest.
 #define STREAM_SLICE_BYTES (64u * 1024u)
 
-// A FRAME'S LOAD (§ A frame's load, frames_load_turn): how many frames' loads hold
-// a trip and a parser at once (each trip holds a worker for its body, and
-// the pool admits in the order it is given work), and how much of one
-// frame's body is parsed in a pass, one frame a pass. The rest wait their
-// turn, in the order of the tree.
+// A FRAME'S LOAD (§ A frame's load, frames_load_turn): how many frames'
+// loads hold a trip and a parser at once (each trip holds a worker for its
+// body, and the pool admits in the order it is given work), and how much
+// of one frame's body is parsed in a pass, one frame a pass. The rest wait
+// their turn, in the order the frames were born (frames_admit).
 #define FRAMES_AT_ONCE 4
 #define FRAME_SLICE YONDER_STREAM_CHUNK
 
@@ -968,10 +968,12 @@ typedef struct Page {
     // nothing of a frame that never has); and `frame_windowless`: a
     // commit's window was refused it, so the hook refuses it at once. At a
     // root, `frames_count` is the frame Pages in its tree (page_child_new,
-    // page_child_free), which way_frame_bounds is given.
+    // page_child_free), which way_frame_bounds is given, and
+    // `frames_departed` says its page has departed (page_departs): its
+    // frames' loads ended then, and none of them navigates again.
     struct FrameLoad *load;
     way_origin_t frame_origin;
-    bool frame_inherits, frame_navigated, frame_windowless;
+    bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
     int32_t frames_count;
     // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
     // version its sheets were last looked for at, and the version its model
@@ -3772,15 +3774,19 @@ static void page_children_free(Page *p)
 // them: a page with no iframe makes none).
 static uint64_t s_frames_walks;
 
-// WHAT A FRAME MAY OWE (§ A frame's subresources): moved by whatever can
-// change what a frame's Page must gather: a commit (frame_document_leave),
-// a step of a frame's load, a script task (any task may write into a
-// same-origin frame's document), and a sheet or a picture of a frame's
-// arriving (frame_owes). frames_resources walks the frames only when it has
-// moved since `s_frames_gathered`, so an idle pass costs one compare
-// however many frames there are; `s_frames_gather_walks` counts its walks
-// (the host's cases do).
-static uint64_t s_frames_moved, s_frames_gathered, s_frames_gather_walks;
+// WHAT A FRAME MAY OWE (§ A frame's subresources), the loads' owed mark's
+// shape (s_frame_loads_owed): set by whatever can change what a frame's
+// Page must gather: a commit (frame_document_leave), a step of a frame's
+// load, a script task (any task may write into a same-origin frame's
+// document), and a sheet or a picture of a frame's arriving (frame_owes).
+// Each comes earlier in a pass than frames_resources (an arrival is heard
+// with the bells, a commit at the latest in the frames' turn), which
+// spends the mark and walks the frames only when it was set, so an idle
+// pass costs one compare however many frames there are, and needs no bell
+// of its own; `s_frames_gather_walks` counts its walks (the host's cases
+// do).
+static bool s_frames_owed;
+static uint64_t s_frames_gather_walks;
 
 // The document holding `p`'s frames: the parse's while the page arrives
 // (what stream_page gives its Page, read without its copies).
@@ -4060,23 +4066,24 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // navigated, nothing for javascript:, and for a refusal an empty document
 // of an opaque origin (of the parent's for the bounds, which loaded
 // nothing) and a FAILED line on the root's record. One that asks for a
-// fetch, or a local file under a local page, is a FrameLoad, QUEUED in the
-// order of the tree. FRAMES_AT_ONCE of them run: a trip each (a worker and
-// a mailbox, rung on BELL_FRAMES), whose libway judges every hop and the
-// final head on the worker, so a refused frame reads no byte of its body,
-// and asks nobody anything. At the head the frame COMMITS (frame_commit):
-// a new parser's document is the frame's from then on, of the final
-// address's origin, a frame with a window keeping its window object
-// (yonder_frame_navigate). The body is parsed a slice at a time, one
-// frame's slice a pass (frames_load_turn); at its end the load is done and
-// its slot goes to the next QUEUED. No script runs in a frame's document,
-// and no `load` fires.
+// fetch, or a local file under a local page, is a FrameLoad, QUEUED; the
+// QUEUED start in the order the frames were born (frames_admit).
+// FRAMES_AT_ONCE of them run: a trip each (a worker and a mailbox, rung on
+// BELL_FRAMES), whose libway judges every hop and the final head on the
+// worker, so a refused frame reads no byte of its body, and asks nobody
+// anything. At the head the frame COMMITS (frame_commit): a new parser's
+// document is the frame's from then on, of the final address's origin, a
+// frame with a window keeping its window object (yonder_frame_navigate).
+// The body is parsed a slice at a time, one frame's slice a pass
+// (frames_load_turn); at its end the load is done and its slot goes to the
+// next QUEUED. No script runs in a frame's document, and no `load` fires.
 //
 // A load ends at every state (frame_load_end): superseded by a new
-// navigation (its job cancelled, its mail dropped, its parse finished on
-// what came, so the frame keeps that document until the next commit), or
-// with its Page (page_child_free: its parse destroyed, or abandoned when
-// its document joined the cluster, which frees it).
+// navigation, or its page departing (page_departs) — its job cancelled,
+// its mail dropped, its parse finished on what came, so the frame keeps
+// that document until the next commit — or with its Page (page_child_free:
+// its parse destroyed, or abandoned when its document joined the cluster,
+// which frees it). A frame of a departed page starts no navigation.
 
 typedef enum { FRAME_LOAD_QUEUED, FRAME_LOAD_FETCHING, FRAME_LOAD_PARSING } FrameLoadState;
 
@@ -4100,9 +4107,13 @@ typedef struct FrameLoad {
 } FrameLoad;
 
 // The Pages with a load, those of them QUEUED, and the running ones by
-// slot, with the slot whose turn is next (frames_load_turn).
+// slot, with the slot whose turn is next (frames_load_turn). `owed`: a
+// QUEUED load could start and the loads' turn has not seen it (it became
+// QUEUED, or a slot freed, after that turn ran this pass), so the pass's
+// close rings BELL_FRAMES (frames_load_bell).
 static int32_t s_frame_loads, s_frame_queued, s_frame_running_n, s_frame_turn;
 static Page *s_frame_running[FRAMES_AT_ONCE];
+static bool s_frame_loads_owed;
 
 static const char *trim(const char *s);
 static size_t before_fragment(const char *url);
@@ -4209,7 +4220,8 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
 }
 
 // An empty document committed (frame_commit) at about:blank, of `origin`
-// (NULL: the parent's); with no memory the frame keeps the one it has.
+// (NULL: the parent's); with no memory, or while its frames cannot go, the
+// frame keeps the one it has.
 static void frame_blank(Page *c, const way_origin_t *origin)
 {
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
@@ -4223,7 +4235,9 @@ static void frame_blank(Page *c, const way_origin_t *origin)
 // A navigation of `c`'s that ends with no document of its own: `why` as a
 // FAILED line on the root's record, and an empty document, of an opaque
 // origin as an error page's, or of the parent's (`inherit`: the bounds,
-// which loaded nothing).
+// which loaded nothing). When the empty document cannot be committed
+// either (no memory, or the frame's own frames cannot leave), the frame
+// goes on showing the document it had.
 static void frame_fails(Page *c, const char *why, bool inherit)
 {
     static const way_origin_t opaque = {.opaque = true};
@@ -4235,7 +4249,8 @@ static void frame_fails(Page *c, const char *why, bool inherit)
 // its mail dropped, its parse finished on what came (`keep`: the frame
 // keeps that document until its next commit) or, the Page going, destroyed
 // with its document, or abandoned to the cluster when that document joined
-// it. Its slot, or its place in the queue, is given up.
+// it. Its slot, or its place in the queue, is given up, and a slot freed
+// while a load waits owes the loads' turn a pass (s_frame_loads_owed).
 static void frame_load_end(Page *c, bool keep)
 {
     FrameLoad *l = c->load;
@@ -4264,18 +4279,33 @@ static void frame_load_end(Page *c, bool keep)
     } else {
         s_frame_running[l->slot] = NULL;
         s_frame_running_n--;
+        s_frame_loads_owed |= s_frame_queued > 0;
     }
     s_frame_loads--;
     os64_free(l);
     c->load = NULL;
 }
 
+// Every load in `p`'s tree ends, keeping what came (frame_load_end).
+static void frames_loads_end(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        frame_load_end(c, true);
+        frames_loads_end(c);
+    }
+}
+
 // `c` NAVIGATES to its element's `src`, resolved against its parent's
 // document as it stands, the load in hand ending first (frame_load_end):
-// judged, then committed now or QUEUED (this section's head).
+// judged, then committed now or QUEUED (this section's head). Under a
+// page that has departed (page_departs) it does nothing more: its scripts
+// are retired, so no `src` changes, but the pass's frames' turn can still
+// birth a frame of it before it goes, and that birth asks for nothing.
 static void frame_navigate(Page *c)
 {
     frame_load_end(c, true);
+    if (page_root(c)->frames_departed)
+        return;
     const os64_html_attr_t *src = os64_html_attr(c->frame, "src");
     char url[OS64_FETCH_URL_MAX];
     size_t cap;
@@ -4317,6 +4347,7 @@ static void frame_navigate(Page *c)
     c->load = l;
     s_frame_loads++;
     s_frame_queued++;
+    s_frame_loads_owed |= s_frame_running_n < FRAMES_AT_ONCE;
 }
 
 // The load in hand failed with `why`, an address after it: it ends, and
@@ -4345,7 +4376,8 @@ static void frame_load_stops(Page *c, const char *why)
 }
 
 // A QUEUED load takes a free slot and starts: a local file is read now,
-// whole, as a local page is; any other address is a trip for the pool,
+// whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
+// of them in a pass); any other address is a trip for the pool,
 // with the documents the frame sits in for libway to judge it against, the
 // parent as its initiator and its referrer.
 static void frame_load_start(Page *c)
@@ -4403,7 +4435,10 @@ static void frame_load_start(Page *c)
     trip->agent = g.way.agent;
     trip->identity = g.way.identity;
     way_metadata_frame(&trip->metadata, &initiator);
-    trip->sounds = g.scripts_on && g.modern;
+    // A sound in a frame is a sound whatever the settings (a MISSING line:
+    // not shown in a frame), never a body that is no page. The list decides
+    // only what kind of body a head names, not what the request asks for.
+    trip->sounds = true;
     trip->window = g.win;
     trip->mail_bell = BELL_FRAMES;
     os64_strcopy(trip->url, sizeof(trip->url), l->url);
@@ -4422,8 +4457,11 @@ static void frame_load_start(Page *c)
     l->job = id;
 }
 
-// While a slot is free and a load waits, the first QUEUED in the order of
-// the tree starts. The walk runs only then.
+// While a slot is free and a load waits, the first QUEUED in the walk's
+// order starts: the page on screen's tree before a page arriving, each
+// Page's frames in the order they were born (document order for those its
+// parser made, as other browsers start a frame's navigation when it is
+// inserted), a frame's own frames after it. The walk runs only then.
 static void frames_admit(void)
 {
     while (s_frame_queued > 0 && s_frame_running_n < FRAMES_AT_ONCE) {
@@ -4450,8 +4488,10 @@ static bool frame_parsed(os64_html_parser_t *parser, int64_t r)
 // The frame's head is in: a parser for its body (body_parser, the page's
 // own rules; `first` the sniffed bytes of a text body, which it is then
 // fed), whose document the frame commits, of the final address's origin.
-// False, nothing committed, on no memory or while its frames cannot go.
-static bool frame_open(Page *c, const void *first, size_t n)
+// NULL when it did; otherwise nothing is committed and the answer says
+// why, for the record: no memory, or the frame's own frames cannot leave
+// (frames_drop: a runtime that failed).
+static const char *frame_open(Page *c, const void *first, size_t n)
 {
     FrameLoad *l = c->load;
     os64_html_parser_t *parser = body_parser(&l->head, c->scripting, first, n, &l->text_utf8);
@@ -4459,17 +4499,20 @@ static bool frame_open(Page *c, const void *first, size_t n)
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
-    if (state == NULL || !frame_commit(c, doc, state, l->head.url, &origin)) {
+    const char *why = state == NULL ? "no memory to read it"
+                    : !frame_commit(c, doc, state, l->head.url, &origin) ? "the frames in its document could not leave"
+                    : NULL;
+    if (why != NULL) {
         os64_page_state_free(state);
         if (parser != NULL)
             os64_html_parser_destroy(parser);
-        return false;
+        return why;
     }
     l->parser = parser;
     // Three bytes after <plaintext> cannot stop at a script or refuse.
     if (n != 0)
         (void)frame_parsed(parser, os64_html_parser_feed(parser, first, n));
-    return true;
+    return NULL;
 }
 
 // The next bytes of the frame's body: a chunk of its mail, or of its file.
@@ -4514,8 +4557,9 @@ static void frame_load_done(Page *c)
     }
     // A text body too short to have filled the sniff is judged on what
     // there is.
-    if (l->parser == NULL && !frame_open(c, l->sniff, l->sniff_len)) {
-        frame_load_fails(c, "no memory to read it");
+    const char *why = l->parser == NULL ? frame_open(c, l->sniff, l->sniff_len) : NULL;
+    if (why != NULL) {
+        frame_load_fails(c, why);
         return;
     }
     (void)frame_parsed(l->parser, os64_html_parser_end(l->parser));
@@ -4533,9 +4577,9 @@ static void frame_load_done(Page *c)
 // frame (a picture's body is shown as the page on screen shows one, in the
 // document image_page writes, which asks for the picture as any document
 // does, and its load ends there; a sound's is not shown in a frame: an
-// empty document, and a MISSING line); then at most FRAME_SLICE bytes of
-// its body are parsed; and when the verdict is in and nothing is left to
-// take, the load is done.
+// empty document of the final address's origin, and a MISSING line); then
+// at most FRAME_SLICE bytes of its body are parsed; and when the verdict
+// is in and nothing is left to take, the load is done.
 static void frame_load_step(Page *c)
 {
     FrameLoad *l = c->load;
@@ -4543,8 +4587,9 @@ static void frame_load_step(Page *c)
         l->has_head = true;
         l->state = FRAME_LOAD_PARSING;
         if (l->head.body == WAY_BODY_IMAGE) {
-            if (!frame_open(c, NULL, 0)) {
-                frame_load_fails(c, "no memory to read it");
+            const char *why = frame_open(c, NULL, 0);
+            if (why != NULL) {
+                frame_load_fails(c, why);
                 return;
             }
             image_page(l->parser, l->head.url);
@@ -4561,8 +4606,9 @@ static void frame_load_step(Page *c)
             frame_blank(c, &origin);
             return;
         }
-        if (l->head.body != WAY_BODY_TEXT && !frame_open(c, NULL, 0)) {
-            frame_load_fails(c, "no memory to read it");
+        const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
+        if (why != NULL) {
+            frame_load_fails(c, why);
             return;
         }
     }
@@ -4586,8 +4632,9 @@ static void frame_load_step(Page *c)
                 if (l->sniff_len < sizeof(l->sniff))
                     continue;
             }
-            if (!frame_open(c, l->sniff, l->sniff_len)) {
-                frame_load_fails(c, "no memory to read it");
+            const char *why = frame_open(c, l->sniff, l->sniff_len);
+            if (why != NULL) {
+                frame_load_fails(c, why);
                 return;
             }
         }
@@ -4607,25 +4654,47 @@ static void frame_load_step(Page *c)
 // turn with something to take (a file's load always has, until it is
 // done), takes its step. With no frame loading it costs one compare; a
 // QUEUED frame costs a pass nothing, and an idle running one a look at its
-// mailbox (a lock and three loads). True when a step ran, so the loop
-// comes back for the next; a trip's mail rings BELL_FRAMES as it arrives.
+// mailbox (a lock and three loads). True when a step ran.
+//
+// THE WAKE: the loop comes back for the turn when a step ran (the answer),
+// when a trip's mail arrives (it rings BELL_FRAMES itself), and when a
+// load could start that this turn did not see: one became QUEUED, or a
+// slot freed with one waiting, later in the pass (a birth, a `src` set by
+// script, a removal at the settle), which leaves s_frame_loads_owed set
+// for the pass's close (frames_load_bell). The turn admits all it can
+// before it returns, so it clears that.
 static bool frames_load_turn(void)
 {
-    if (s_frame_loads == 0)
+    if (s_frame_loads == 0) {
+        s_frame_loads_owed = false;
         return false;
+    }
     frames_admit();
-    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++) {
+    bool stepped = false;
+    for (int32_t i = 0; i < FRAMES_AT_ONCE && !stepped; i++) {
         int32_t at = (s_frame_turn + i) % FRAMES_AT_ONCE;
         Page *c = s_frame_running[at];
         if (c == NULL || c->frame_going || (c->load->mail != NULL && !frame_left(c->load)))
             continue;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
-        s_frames_moved++;
+        s_frames_owed = true;
         frames_admit();
-        return true;
+        stepped = true;
     }
-    return false;
+    s_frame_loads_owed = false;
+    return stepped;
+}
+
+// Whether the pass's close rings BELL_FRAMES: the loads' turn stepped
+// (`stepped`, its answer), or a load could start that it has not seen
+// (frames_load_turn § THE WAKE). The owed mark is spent here, so a pass
+// that owes nothing makes no system call.
+static bool frames_load_bell(bool stepped)
+{
+    bool ring = stepped || s_frame_loads_owed;
+    s_frame_loads_owed = false;
+    return ring;
 }
 
 // ── A frame's subresources (IFRAME.md § The Page tree, F.9.1) ───────────
@@ -4741,19 +4810,21 @@ static void frame_gather(Page *c)
 static void frame_owes(Page *c)
 {
     c->frame_owed = true;
-    s_frames_moved++;
+    s_frames_owed = true;
 }
 
 // THE FRAMES' SUBRESOURCES, a step of the loop's after the frames' turn:
-// one compare while nothing has moved since its last walk; otherwise every
-// frame of every page tree gathers what its document names now
-// (frame_gather), a compare of versions for a frame whose document has not
-// changed.
+// one compare while nothing has set the frames' mark (s_frames_owed);
+// otherwise the mark is spent and every frame of every page tree gathers
+// what its document names now (frame_gather), a compare of versions for a
+// frame whose document has not changed.
 static void frames_resources(void)
 {
-    if (s_frames_moved == s_frames_gathered || !s_frames_switch)
+    if (!s_frames_owed)
         return;
-    s_frames_gathered = s_frames_moved;
+    s_frames_owed = false;
+    if (!s_frames_switch)
+        return;
     s_frames_gather_walks++;
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
@@ -4778,7 +4849,7 @@ static void frame_document_leave(Page *c)
     c->model_version = 0;
     c->frame_sheets_at = c->frame_gathered_at = 0;
     c->frame_model_said = c->frame_owed = false;
-    s_frames_moved++;
+    s_frames_owed = true;
 }
 
 // A frame's trip the pool finished (reaped): everything it had to say went
@@ -8089,7 +8160,7 @@ static void refresh_if_declared(void)
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
 // memory). The requests its scripts have out go with the runtime:
-// draining it cancels each one.
+// draining it cancels each one; its frames' loads end here too.
 static void page_departs(void)
 {
     // The compositor keeps a pressed window's grab across navigation.
@@ -8099,6 +8170,13 @@ static void page_departs(void)
     // Its frames' hosts first: the root's retire ends them (scripts.c,
     // children_end).
     yonder_scripts_depart(g.page.scripts);
+    // And its frames' navigations, as a document's unloading aborts its
+    // children's: each load ends keeping what came (the page stays on
+    // screen until the next arrives), so no trip of its takes a worker or
+    // a slot ahead of the arriving page's frames, and none starts again
+    // (frame_navigate).
+    g.page.frames_departed = true;
+    frames_loads_end(&g.page);
 }
 
 // A milestone of a page's navigation timing (stream_mark's, for a page
@@ -19189,7 +19267,7 @@ static int64_t s_lt_task_began;
 // may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
 {
-    s_frames_moved++;
+    s_frames_owed = true;
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
     s_task_began = cycles();
@@ -29760,7 +29838,7 @@ int main(int argc, char **argv)
         tr_call(YONDER_TR_BELLS);
         if (stream_more)
             (void)os64_gui_event_ring(g.win, BELL_STREAM);
-        if (frames_more)
+        if (frames_load_bell(frames_more))
             (void)os64_gui_event_ring(g.win, BELL_FRAMES);
         if (s_bodies_asked)
             (void)os64_gui_event_ring(g.win, BELL_BODY);

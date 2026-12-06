@@ -326,8 +326,9 @@ page's script can see them.
   that answers with something no page is made of (a download, an archive)
   fails the frame: an empty document, and a FAILED line on the page's
   record with libway's sentence for what came instead. A picture is shown
-  in the document a page shows one in; a sound is not played in a frame:
-  an empty document and a MISSING line, where other browsers play it.
+  in the document a page shows one in; a sound, whatever the scripts
+  setting, is not played in a frame: an empty document of its final
+  address's origin and a MISSING line, where other browsers play it.
   Other browsers start a download from a frame, which is how a page can
   push a file at someone who never asked for it (yonder.c § A frame's
   load).

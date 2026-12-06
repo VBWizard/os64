@@ -323,12 +323,15 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 // `origin` too) become its document, through a binding made for them that
 // replaces the frame's in its context (frames.h, os64_dom_context_replace),
 // the window object the same, the old binding finished. `frame` is the
-// frame itself when that worked. Refused (the cluster's windows spent, no
-// memory, the runtime), the frame's context is discarded and its binding
-// finished as far as the runtime allows (yonder_frame_depart then says
-// whether the host may be freed), and `consumed` says whether
-// the document and state are the cluster's even so. Called with the engine
-// idle, never with script on the stack.
+// frame itself when that worked. Refused by the cluster (its windows
+// spent, no memory, the runtime), the candidate binding, if one was made,
+// is departed and the frame's context discarded and its binding finished as far as the
+// runtime allows; refused before anything is made (a dead root, or the
+// frame or its holder no longer LIVE), nothing is touched. Either way the
+// caller's yonder_frame_depart does what is left and says whether the
+// host may be freed, and `consumed` says whether the document and state
+// are the cluster's even so. Called with the engine idle, never with
+// script on the stack.
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
                                                os64_page_state_t *state, const char *url, const way_origin_t *origin);
 // Whether the frame's context reads removed (its element, or one above it,
