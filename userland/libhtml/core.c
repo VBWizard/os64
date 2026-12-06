@@ -177,6 +177,8 @@ void d_transfer_blocks(HDoc *to, HDoc *from)
     to->records += from->records;
     to->form_inputs += from->form_inputs;
     from->form_inputs = 0;
+    to->iframes += from->iframes;
+    from->iframes = 0;
     from->pub.arena_bytes = sizeof(*from);
 }
 void *h_alloc(os64_html_parser_t *p, size_t size)
@@ -475,6 +477,10 @@ bool d_form_input(const HNode *node)
 size_t os64_html_form_input_count(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->form_inputs : 0;
+}
+size_t os64_html_iframe_count(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->iframes : 0;
 }
 bool os64_html_owns_node(const os64_html_document_t *doc, const os64_html_node_t *node)
 {

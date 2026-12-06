@@ -436,6 +436,11 @@ uint64_t os64_html_version(const os64_html_document_t *doc);
  * NULL answers zero. Zero permits skipping explicit-owner scans; a nonzero
  * count does not establish that an affected radio is in the document tree. */
 size_t os64_html_form_input_count(const os64_html_document_t *doc);
+/* Owned HTML iframe elements, connected or detached, template contents
+ * included. NULL answers zero. Zero says the document holds no iframe
+ * anywhere, so a host may skip looking for frames; a nonzero count does not
+ * say one is connected. Keeping it costs nothing on insertion or removal. */
+size_t os64_html_iframe_count(const os64_html_document_t *doc);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */

@@ -2156,7 +2156,7 @@ static int r_attr(const R *r, const char *name)
 // Every node the model knows, against the real node it stands for.
 static void r_compare(os64_html_document_t *doc, R *document, unsigned step, const char *did)
 {
-    size_t bad = checks_failed, records = 0, form_inputs = 0;
+    size_t bad = checks_failed, records = 0, form_inputs = 0, iframes = 0;
     for (int i = 0; i < nall && checks_failed == bad; i++) {
         const R *r = all[i];
         const HNode *n = r->real;
@@ -2179,6 +2179,7 @@ static void r_compare(os64_html_document_t *doc, R *document, unsigned step, con
         if (r_is(r, "input"))
             for (int k = 0; k < r->nattrs; k++)
                 form_inputs += strcmp(r->an[k], "form") == 0;
+        iframes += r_is(r, "iframe");
         same = same && a == NULL;
         if (!same) {
             char *got = spelled(n);
@@ -2192,6 +2193,8 @@ static void r_compare(os64_html_document_t *doc, R *document, unsigned step, con
     check(form_inputs == os64_html_form_input_count(doc),
           "step %u (%s): %zu owned explicit-form inputs, the document counts %zu", step, did,
           form_inputs, os64_html_form_input_count(doc));
+    check(iframes == os64_html_iframe_count(doc), "step %u (%s): %zu owned iframes, the document counts %zu", step,
+          did, iframes, os64_html_iframe_count(doc));
     // The landmarks, by their definitions.
     R *html = NULL, *head = NULL, *body = NULL;
     for (int i = 0; i < document->nkids && !html; i++)
@@ -2323,7 +2326,8 @@ static size_t oracle_success[14][2], oracle_freed[14];
 static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t max_depth)
 {
     static const char *const names[] = {"div",  "span", "p",      "b",     "form",   "input", "select",
-                                        "html", "head", "body",   "table", "template", "img", "button"};
+                                        "html", "head", "body",   "table", "template", "img", "button",
+                                        "iframe"};
     static const char *const attrs[] = {"id", "class", "form", "name", "title", "xlink:href"};
     static const char *const values[] = {"", "a", "f", "long value with spaces", "caf\xc3\xa9", "\xe6\x97\xa5\xe6\x9c\xac"};
     static const char *const bad[] = {"\xff", "a\xc3", "\xed\xa0\x80"};
@@ -2714,6 +2718,84 @@ static void t_form_input_count(void)
         }
         check(reached,"form count: sweep reached success %d",operation);
     }
+}
+
+// The iframe count, by every door that makes, moves or reclaims an element:
+// the parser (template contents included, a foreign iframe excluded),
+// createElement, clone, a fragment's publication (its staged ledger handed
+// over whole), adoption both ways and between a group's members, and
+// reclamation back to zero. Insertion and removal leave it alone.
+static void t_iframe_count(void)
+{
+    os64_html_document_t *doc = parse("<div id=host></div><iframe id=a></iframe>"
+                                      "<template id=t><iframe></iframe></template>"
+                                      "<svg><iframe></iframe></svg>");
+    check(doc && !doc->refusal, "iframe count: parsed fixture");
+    HNode *a = id_in(doc, "a"), *host = id_in(doc, "host"), *t = id_in(doc, "t");
+    check(os64_html_iframe_count(NULL) == 0 && os64_html_iframe_count(doc) == 2,
+          "iframe count: parser counts template contents, not a foreign iframe");
+    int64_t why = 0;
+    HNode *made = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    HNode *foreign = os64_html_create_element(doc, OS64_HTML_NS_SVG, "iframe", &why);
+    check(made && foreign && os64_html_iframe_count(doc) == 3, "iframe count: createElement, HTML only");
+    os64_html_hold(doc, made);
+    check(!os64_html_insert(doc, host, made, NULL) && os64_html_iframe_count(doc) == 3 &&
+          !os64_html_remove(doc, made) && os64_html_iframe_count(doc) == 3,
+          "iframe count: insertion and removal leave it");
+    HNode *copy = os64_html_clone(doc, a, false, &why);
+    check(copy && os64_html_iframe_count(doc) == 4, "iframe count: shallow clone");
+    check(os64_html_clone(doc, t, true, &why) && os64_html_iframe_count(doc) == 5, "iframe count: deep clone");
+    const char *fragment = "<iframe></iframe><p><iframe></iframe></p>";
+    check(os64_html_parse_fragment(doc, host, fragment, strlen(fragment), false, &why) &&
+          os64_html_iframe_count(doc) == 7, "iframe count: a published fragment");
+    os64_html_document_t *other = parse("<body>");
+    check(os64_html_clone(other, a, false, &why) && os64_html_iframe_count(other) == 1,
+          "iframe count: cross-document clone");
+    os64_html_release(doc, made);
+    os64_html_document_free(other);
+    os64_html_document_free(doc);
+    check(live == 0, "iframe count: fixture teardown");
+
+    // Reclamation: every iframe that leaves the tree unheld is uncounted
+    // with its node, down to zero.
+    doc = parse("<body><div id=d><iframe></iframe><template><iframe></iframe></template></div>");
+    HNode *d = id_in(doc, "d");
+    check(os64_html_iframe_count(doc) == 2 && !os64_html_remove(doc, d) && os64_html_iframe_count(doc) == 0,
+          "iframe count: reclaimed back to zero");
+    os64_html_document_free(doc);
+
+    // Adoption, which moves a node between a group's members: the count
+    // moves with it, out and back, whether it is adopted or inserted.
+    os64_html_group_t *g = os64_html_group_create(2u * 1024u * 1024u);
+    os64_html_document_t *first = parse("<body>"), *second = parse("<body><iframe id=f></iframe>");
+    check(!os64_html_group_add(g, first, 0) && !os64_html_group_add(g, second, 1), "iframe count: group made");
+    HNode *f = id_in(second, "f");
+    os64_html_hold(second, f);
+    check(!os64_html_adopt(first, first->document, f) && os64_html_iframe_count(first) == 1 &&
+          os64_html_iframe_count(second) == 0, "iframe count: adopted out");
+    check(!os64_html_adopt(second, second->document, f) && os64_html_iframe_count(first) == 0 &&
+          os64_html_iframe_count(second) == 1, "iframe count: adopted back");
+    check(!os64_html_insert(first, first->body, f, NULL) && os64_html_iframe_count(first) == 1 &&
+          os64_html_iframe_count(second) == 0, "iframe count: inserted into another member");
+    os64_html_release(first, f);
+    os64_html_group_free(g);
+
+    // A refused fragment publishes nothing, its count included.
+    bool reached = false;
+    for (size_t cut = 1; cut < 100 && !reached; cut++) {
+        doc = parse("<div id=host></div>");
+        host = id_in(doc, "host");
+        allocations = 0;
+        fail_at = cut;
+        (void)os64_html_parse_fragment(doc, host, fragment, strlen(fragment), false, &why);
+        fail_at = 0;
+        reached = why == OS64_HTML_OK;
+        check(reached || why == OS64_HTML_NO_MEMORY, "iframe count: allocation refusal %zu", cut);
+        check(os64_html_iframe_count(doc) == (reached ? 2u : 0u), "iframe count: staged accounting %zu", cut);
+        os64_html_document_free(doc);
+        check(live == 0, "iframe count: failure sweep teardown %zu", cut);
+    }
+    check(reached, "iframe count: sweep reached success");
 }
 
 // The unheld churn workload drops pointers to replaced units.
@@ -3181,6 +3263,11 @@ int main(int argc, char **argv)
         printf("html form-input count: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--iframe-count") == 0) {
+        t_iframe_count();
+        printf("html iframe count: %zu checks, %zu failed\n", checks_run, checks_failed);
+        return checks_failed ? 1 : 0;
+    }
     if (argc == 2 && (!strcmp(argv[1], "--reclaim") || !strcmp(argv[1], "--reclaim-rules"))) {
         t_reclaim_fatal();
         t_reclaim_parser();
@@ -3215,6 +3302,7 @@ int main(int argc, char **argv)
         t_text();
         t_form_owners();
         t_form_input_count();
+        t_iframe_count();
         t_depth();
         t_deep();
         t_pins();

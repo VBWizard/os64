@@ -91,6 +91,11 @@ struct HDoc {
      * detached nodes and template contents. Zero rules out explicit owners;
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
+    /* Owned HTML iframe elements, connected or not, template contents
+     * included (os64_html_iframe_count). A tag never changes, so the count
+     * moves where a node is made, adopted, merged or reclaimed, and only
+     * there: inserting or removing one costs nothing. */
+    size_t iframes;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
@@ -412,6 +417,11 @@ void d_fatal(const char *sentence);
 size_t d_owned_bytes(const HDoc *owner, const HNode *node);
 size_t d_pending_bytes(const HDoc *d);
 bool d_form_input(const HNode *node);
+/* Whether the node is an HTML iframe element (HDoc.iframes). */
+static inline bool d_iframe(const HNode *node)
+{
+    return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IFRAME;
+}
 HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
                        const char *utf8, size_t len, bool scripting, bool keep_root,
                        uint64_t max_work, uint64_t *work, int64_t *status);

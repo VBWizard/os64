@@ -398,6 +398,7 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
             foreign_attrs(p, n->attrs, ns);
     }
     p->d->form_inputs += d_form_input(n);
+    p->d->iframes += d_iframe(n);
     if (named(n, "template")) {
         n->template_contents = h_node(p, FRAGMENT);
         if (!n->template_contents)
@@ -517,6 +518,7 @@ static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
     n->name = old->name;
     n->ns = old->ns;
     n->tag = old->tag;
+    p->d->iframes += d_iframe(n);
     /* A formatting element's clones share its attribute records, unless a
      * verb has made that list the element's own. */
     int64_t why = OS64_HTML_OK;
