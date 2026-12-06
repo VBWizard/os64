@@ -70,6 +70,9 @@ mutants = [
     ('frame-navigate-unfinished-orphaned', SCRIPTS,
      '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {',
      '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK || gone != NULL) {', CASES),
+    # A root retired at a frame's first script says so.
+    ('frame-bind-failure-said', YONDER,
+     '    if (out.status != OS64_JS_OK)\n        frame_bind_failed(host, c, &out);\n', '', CASES),
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),

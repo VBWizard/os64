@@ -4583,10 +4583,15 @@ static void frames_admit(void)
 
 static bool stream_host_make(void);
 
+static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap);
+static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_js_outcome_t *out);
+
 // The host of the page `c` is a frame of, made now if that page is
 // arriving and has none (stream_host_make), with its runtime and binding
 // (yonder_scripts_bind): what a frame's first script joins. NULL when there
-// is none to be had: a page with no host by now is read without scripts.
+// is none to be had: a page with no host by now is read without scripts,
+// and one whose runtime could not be made is retired and says so as a
+// task's retire is said (frame_bind_failed).
 static yonder_scripts_t *frame_root_host(Page *c)
 {
     Page *root = c;
@@ -4595,7 +4600,12 @@ static yonder_scripts_t *frame_root_host(Page *c)
     if (root == &g.stream.page && !stream_host_make())
         return NULL;
     yonder_scripts_t *host = page_scripts(root);
-    return yonder_scripts_bind(host) ? host : NULL;
+    os64_js_outcome_t out;
+    if (yonder_scripts_bind(host, &out))
+        return host;
+    if (out.status != OS64_JS_OK)
+        frame_bind_failed(host, c, &out);
+    return NULL;
 }
 
 // THE JOIN AT A FRAME'S FIRST SCRIPT (F7C2's note § 2): `c` is admitted as
@@ -19697,25 +19707,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         // A frame's parse stopped at a script of a retired page goes on
         // scriptless at the loads' turn (frames_load_turn § THE WAKE).
         s_frame_loads_owed = true;
-        if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
-            os64_snprintf(failure, sizeof(failure), "execution stopped after %lu s "
-                          "(this page runs without script)",
-                          (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
-            os64_snprintf(failure, sizeof(failure), "the script heap's %lu MiB ran out "
-                          "(this page runs without script)",
-                          (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_SOURCE)
-            // Past the fetch's limit by its bytes, a script can still decode
-            // longer (windows-1252, U+FFFD's three bytes) and meet the
-            // runtime's.
-            os64_snprintf(failure, sizeof(failure), "a script longer than %lu MiB once decoded "
-                          "(this page runs without script)", (unsigned long)(SCRIPT_SOURCE_MAX >> 20));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_JOBS)
-            os64_snprintf(failure, sizeof(failure), "too many jobs in one turn (this page runs without script)");
-        else
-            os64_snprintf(failure, sizeof(failure), "%s (this page runs without script)",
-                          out->message[0] ? out->message : "the runtime failed");
+        retired_sentence(host, out, failure, sizeof(failure));
     } else {
         os64_strcopy(failure, sizeof(failure), out->message[0] ? out->message : "error");
     }
@@ -19729,6 +19721,45 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     status_rest(line);
     yonder_scripts_set_note(host, line);
     tr_inside(YONDER_TR_IN_SAID, said_from);
+}
+
+// Why `host`'s runtime was retired, as the status line and the record say
+// it, from the outcome that retired it: `failure`, `cap` bytes.
+static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap)
+{
+    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
+        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)",
+                      (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
+        os64_snprintf(failure, cap, "the script heap's %lu MiB ran out (this page runs without script)",
+                      (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_SOURCE)
+        // Past the fetch's limit by its bytes, a script can still decode
+        // longer (windows-1252, U+FFFD's three bytes) and meet the
+        // runtime's.
+        os64_snprintf(failure, cap, "a script longer than %lu MiB once decoded (this page runs without script)",
+                      (unsigned long)(SCRIPT_SOURCE_MAX >> 20));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_JOBS)
+        os64_snprintf(failure, cap, "too many jobs in one turn (this page runs without script)");
+    else
+        os64_snprintf(failure, cap, "%s (this page runs without script)",
+                      out->message[0] ? out->message : "the runtime failed");
+}
+
+// The root's host retired at a frame's first script (frame_root_host),
+// before any task ran: said as task_said says a retire, on the status line
+// and on the record, the script named by the frame's address, which asked.
+static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_js_outcome_t *out)
+{
+    char failure[OS64_JS_MESSAGE_CAP + 64];
+    retired_sentence(host, out, failure, sizeof(failure));
+    char key[OS64_DOM_URL_MAX + 16];
+    os64_snprintf(key, sizeof(key), "script %s", c->way.url);
+    yonder_diag_failed(yonder_scripts_diag(host), key, failure);
+    char line[OS64_JS_MESSAGE_CAP + OS64_DOM_URL_MAX + 80];
+    os64_snprintf(line, sizeof(line), "Script %s: %s", c->way.url, failure);
+    status_rest(line);
+    yonder_scripts_set_note(host, line);
 }
 
 // ── A script's requests (MODERN_WEB.md § Slice 2) ──────────────────────

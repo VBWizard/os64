@@ -7207,12 +7207,21 @@ os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *clu
     return r;
 }
 static os64_js_runtime_t *teardown_fixture_runtime;
-/* Runtimes made, so a case can count the ones a page made. */
+/* Runtimes made, so a case can count the ones a page made; and the next
+ * makes refused, as a runtime that cannot be made is. */
 static unsigned js_runtimes_made;
+static int js_create_refusals;
 os64_js_status_t __wrap_os64_js_create_with_teardown(const os64_js_config_t *config,
     os64_js_teardown_policy_t policy, const char *abi, os64_js_runtime_t **out,
     os64_js_outcome_t *outcome)
 {
+    if (js_create_refusals > 0) {
+        js_create_refusals--;
+        *out = NULL;
+        *outcome = (os64_js_outcome_t){.status = OS64_JS_HOST_FAILURE};
+        os64_strcopy(outcome->message, sizeof(outcome->message), "no runtime for the case");
+        return OS64_JS_HOST_FAILURE;
+    }
     os64_js_status_t result = __real_os64_js_create_with_teardown(config, policy, abi, out, outcome);
     if (result == OS64_JS_OK) { teardown_fixture_runtime = *out; js_runtimes_made++; }
     return result;
@@ -16818,6 +16827,28 @@ static void frames_script_cases(void) {
     check(frames_js("out.textContent='';import('/m/d.js').then(function(m){out.textContent=m.default+' again'})") &&
           (frames_scripts_settle(),probe_text_is("out","root again")),
           "frame scripts: the root's import() still loads once the frame is gone");
+    frames_load_drop();
+
+    /* The root's runtime cannot be made at a frame's first script, on a
+     * page with no script of its own: the root's host retires and says so
+     * as a task's retire is said, and the frame parses scriptless. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='ran'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    js_create_refusals=1;
+    frames_scripts_settle();
+    js_create_refusals=0;
+    a=frames_of(&g.page,"a");
+    {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"-") &&
+          os64_streq(frames_text_in(a,"y"),"after") && !yonder_scripts_alive(g.page.scripts),
+          "frame scripts: a root whose runtime cannot be made at a frame's first script retires, the frame scriptless");
+    check(strstr(record,"script https://fixture.test/f.html: no runtime for the case (this page runs without script)")!=NULL &&
+          strstr(g.status_text,"Script https://fixture.test/f.html: no runtime for the case (this page runs without script)")!=NULL,
+          "frame scripts: the retire is said on the record and the status line, as a task's is");
+    }
     frames_load_drop();
 
     /* A frame's document.lastModified is its own response's, and its

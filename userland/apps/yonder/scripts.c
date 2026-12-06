@@ -2324,12 +2324,12 @@ bool yonder_scripts_blocked(const yonder_scripts_t *s)
     return s != NULL && !s->dead && s->blocking >= 0;
 }
 
-bool yonder_scripts_bind(yonder_scripts_t *s)
+bool yonder_scripts_bind(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
+    os64_memset(out, 0, sizeof(*out));
     if (s == NULL || s->dead || member_refused(s))
         return false;
-    os64_js_outcome_t out;
-    if (ensure_runtime(s, &out))
+    if (ensure_runtime(s, out))
         return true;
     retire(s);
     return false;
