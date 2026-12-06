@@ -17012,6 +17012,29 @@ static void frames_layout_round(bool measure) {
         frames_load_drop();
     }
 
+    /* Sixty-four frames waiting for their sheets under a parent laid out
+     * again each pass (an animation): one clock read a walk, and each
+     * frame's box looked up once in it. */
+    {
+        char html[64*96+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64;i++)
+            at+=(size_t)snprintf(html+at,sizeof(html)-at,
+                                 "<iframe src=w.html style='display:block;width:200px;height:100px;border:0'></iframe>");
+        fake_answer(NULL,"https://fixture.test/w.html",200,html_type,"<link rel=stylesheet href=s.css><p>w</p>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        uint64_t reads=now_reads, looked=s_frames_box_lookups, walks=s_frames_layout_walks;
+        laid=s_frames_laid;
+        for (int i=0;i<10;i++) { g.page.tree_given=++s_trees_given; s_frames_layout_owed=true; (void)frames_lay_out(); }
+        check(frames_children(&g.page)==64 && s_frames_layout_walks==walks+10 && now_reads==reads+10 &&
+              s_frames_box_lookups==looked+640 && s_frames_laid==laid,
+              "frames layout: 64 waiting frames, a new parent tree a pass: one clock read and 64 box lookups a walk");
+        frames_load_drop();
+    }
+
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */
     static char urls[40][48];

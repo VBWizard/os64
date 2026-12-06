@@ -996,6 +996,9 @@ typedef struct Page {
     // Its box was last found absent or empty, in the parent's tree named
     // by frame_parent_tree: looked up again only in another.
     bool frame_boxless;
+    // Owed a layout and off screen: put off to the walk's second sweep
+    // (frames_lay_out), set and cleared within one walk.
+    bool frame_later;
     // A layout refused (no memory, the cascade's ceiling) and what it was
     // tried at, while `on`: the frame is tried again only when one of them
     // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
@@ -5005,15 +5008,16 @@ static void frame_document_leave(Page *c)
 //   no box, or an empty content box, is never laid out (most frames on a
 //   page are 0 by 0 or display: none); it is when its box first has area,
 //   and it keeps the tree it has while it has none. Its first layout waits
-//   for the sheets it found, SHEETS_WAIT_MS at most, as the page's does.
+//   for the sheets it found, SHEETS_WAIT_MS at most, as the page's does,
+//   which reads the clock once a walk, at the first frame that waits.
 // - THE PASS'S BUDGET: at least one owed frame is laid out a pass, and
 //   more while their layouts have taken under FRAMES_LAYOUT_BUDGET_MS, the
 //   frames on screen first, then the rest, each in the tree's order, so a
 //   frame comes after the frame holding it. A layout's time is the one
 //   page_lay_out counts into its stage (PS_LAYOUTS, in the counter's
 //   ticks), and the clock is read after each layout, for the counter's
-//   rate (counter_per_ms): never before one, and never in a pass that lays
-//   nothing out. What is left rings BELL_FRAMES for the next pass.
+//   rate (counter_per_ms). What is left rings BELL_FRAMES for the next
+//   pass.
 // A frame's layout is the page's record's: page_lay_out counts and times
 // it with every other layout, and the reading counts the frames' apart.
 #define FRAMES_LAYOUT_BUDGET_MS 8
@@ -5043,8 +5047,10 @@ static bool frame_on_screen(Page *c)
 // not found empty in this one. Found with no box or an empty one, or with
 // nothing changed and its box the size it was laid out (or tried) at, it
 // is marked as having seen that tree, so the next walk costs it compares;
-// one that owes keeps its marks until it is laid out or refused.
-static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
+// one that owes keeps its marks until it is laid out or refused. `now` is
+// the walk's clock for the sheets' wait, UINT64_MAX until a frame first
+// needs it, read then and kept for the rest of the walk.
+static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *now)
 {
     const os64_html_document_t *doc = page_doc(c);
     uint32_t zoom = page_root(c)->laid_zoom;
@@ -5077,10 +5083,11 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
         return FRAME_LAYOUT_NONE;
     }
     if (c->tree == NULL && c->sheets_waiting > 0) {
-        uint64_t now = yonder_now_ms();
+        if (*now == UINT64_MAX)
+            *now = yonder_now_ms();
         if (c->frame_sheets_due == 0)
-            c->frame_sheets_due = now + SHEETS_WAIT_MS;
-        if (now < c->frame_sheets_due) {
+            c->frame_sheets_due = *now + SHEETS_WAIT_MS;
+        if (*now < c->frame_sheets_due) {
             if (s_frames_sheets_due == 0 || c->frame_sheets_due < s_frames_sheets_due)
                 s_frames_sheets_due = c->frame_sheets_due;
             return FRAME_LAYOUT_WAITS;
@@ -5151,9 +5158,13 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
 // compare while nothing has set the mark (s_frames_layout_owed); otherwise
-// the mark is spent and the frames are walked twice, those on screen, then
-// the rest, each owed frame laid out while the budget lasts. True when a
-// frame owed is left for the next pass, which keeps the mark set.
+// the mark is spent and the frames are walked twice: the first judges
+// every frame and lays out those owed on screen, putting off the rest
+// (frame_later); the second judges again only those put off and the frames
+// inside a frame it has laid out, so a frame waiting for its sheets is
+// judged once a walk. Each owed frame is laid out while the budget lasts.
+// True when a frame owed is left for the next pass, which keeps the mark
+// set.
 static bool frames_lay_out(void)
 {
     if (!s_frames_layout_owed)
@@ -5163,16 +5174,30 @@ static bool frames_lay_out(void)
         return false;
     s_frames_layout_walks++;
     s_frames_sheets_due = 0;
-    uint64_t laid_ticks = 0;
+    uint64_t laid_ticks = 0, now = UINT64_MAX, given = 0;
     bool spent = false, left = false;
     for (int32_t sweep = 0; sweep < 2 && !left; sweep++) {
         PageWalk w;
+        given = s_trees_given;
         for (Page *c = page_walk_first(&w); c != NULL && !left; c = page_walk_next(&w)) {
             if (c->parent == NULL || c->frame_going || page_root(c)->frames_departed)
                 continue;
             os64_gui_rect_t box;
-            if (frame_layout_owes(c, &box) != FRAME_LAYOUT_OWED || frame_on_screen(c) != (sweep == 0))
-                continue;
+            if (sweep == 0) {
+                c->frame_later = false;
+                if (frame_layout_owes(c, &box, &now) != FRAME_LAYOUT_OWED)
+                    continue;
+                if (!frame_on_screen(c)) {
+                    c->frame_later = true;
+                    continue;
+                }
+            } else {
+                if (!c->frame_later && c->parent->tree_given <= given)
+                    continue;
+                c->frame_later = false;
+                if (frame_layout_owes(c, &box, &now) != FRAME_LAYOUT_OWED)
+                    continue;
+            }
             if (spent) {
                 left = true;
                 break;
