@@ -91,17 +91,6 @@ struct HDoc {
      * detached nodes and template contents. Zero rules out explicit owners;
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
-    /* Owned HTML iframe elements, connected or not, template contents
-     * included (os64_html_iframe_count). A tag never changes, so the count
-     * moves where a node is made, adopted, merged or reclaimed, and only
-     * there. A placement reads it to decide whether to walk for the stamp
-     * below. */
-    size_t iframes;
-    /* THE PLACEMENT STAMP (os64_html_iframe_placed): rises when a subtree
-     * holding an HTML iframe is linked into or unlinked from a tree of this
-     * document (h_link, h_detach). The subtree is walked only while a count
-     * says an iframe exists, and nothing allocates. */
-    uint64_t iframe_placed;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
@@ -141,6 +130,17 @@ struct HDoc {
     /* The document's live ranges (range.c), or NULL: a mutation with none
      * tests this one pointer and runs no range step. */
     struct os64_html_range *ranges;
+    /* Owned HTML iframe elements, connected or not, template contents
+     * included (os64_html_iframe_count). A tag never changes, so the count
+     * moves where a node is made, adopted, merged or reclaimed, and only
+     * there. A placement reads it to decide whether to walk for the stamp
+     * below. */
+    size_t iframes;
+    /* THE PLACEMENT STAMP (os64_html_iframe_placed): rises when a subtree
+     * holding an HTML iframe is linked into or unlinked from a tree of this
+     * document (h_link, h_detach). The subtree is walked only while a count
+     * says an iframe exists, and nothing allocates. */
+    uint64_t iframe_placed;
 };
 /* A group coordinates retention, not document mutation notifications. The
  * first member owns the detached-unit queues; physical ledgers stay separate. */

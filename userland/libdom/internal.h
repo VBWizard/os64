@@ -509,13 +509,13 @@ struct os64_dom_cluster {
      * contentDocument for an iframe that holds no context. */
     os64_dom_frame_wanted_fn frame_wanted;
     void *frame_wanted_opaque;
+    bool recovery_enabled, recovering, recovery_running, recovery_completed;
+    bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
+    uint64_t recovery_generation;
     /* Contexts marked frame_removed, ever (os64_dom_cluster_frames_removed):
      * rises by one for each, so a host that saw the same number last time
      * knows no context of the cluster has been removed since. */
     uint64_t frames_removed;
-    bool recovery_enabled, recovering, recovery_running, recovery_completed;
-    bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
-    uint64_t recovery_generation;
 };
 
 struct os64_dom {
