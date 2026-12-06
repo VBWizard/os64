@@ -799,6 +799,9 @@ int main(int argc, char **argv)
     dom_custom_settings_cases();
     dom_promise_settings_cases();
     dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();
+    dom_window_proxy_cases();window_proxy_allocation_cases();dom_window_identity_cases();dom_window_names_cases();dom_window_name_cases();
+    dom_frame_message_cases();dom_location_exotic_cases();dom_location_context_cases();dom_cluster_failure_cases();dom_storage_quota_cases();
+    implementation_jquery_cases();dom_lifetime_cases();
     dom_import_settings_cases();
     dom_neutral_promise_cases();
     dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();
