@@ -25427,15 +25427,15 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
 // tree painted onto the targets open now, its document's corner at the
 // content box's, cut to the content box and to what the parent is painting,
-// on FRAME_PAPER, with the pane's own verbs, through a pane of its own whose
+// on FRAME_PAPER, with the parent's verbs, through a pane of its own whose
 // targets are the parent's moved by the content box's corner. So every
 // group, layer and laid matrix open round the frame box composes over the
 // frame's pixels as it does over a picture's, and a frame inside it is
 // painted the same way. The frame's view is its document's top
 // (page_scroll), and its pictures, model and paint cache are its own Page's.
-// A Page with no tree yet draws nothing; false for a box with no Page
-// (frames off, a sandboxed or srcdoc frame), which the painter gives the
-// stand-in.
+// A Page with no tree yet draws nothing; false for a box with no Page (a
+// sandboxed or srcdoc frame), which the painter gives the stand-in. With
+// frames off the verb tables carry no frame verb, so every frame is one.
 // NO DEPTH GUARD: the nesting follows Page links, which way_frame_bounds
 // lets reach no deeper than WAY_FRAME_DEPTH_MAX, and a paint runs from the
 // loop and not inside a script's call, so the deepest chain's paints share
