@@ -39,6 +39,11 @@ typedef struct {
     char reason[WAY_SENTENCE_MAX];
     way_cookies_short_t cookies_short;      // the leg's (way.h), for the page's record
     way_offer_t offer;                      // the leg's: a reply that was no page, to save
+    // A frame's load with no page: the rule that refused it
+    // (way_frame_load_t's verdict, ALLOWED when none did) and the address
+    // that drew it. A page's load leaves them ALLOWED and "".
+    way_frame_verdict_t frame;
+    char frame_at[OS64_FETCH_URL_MAX];
 } yonder_verdict_t;
 
 // A mailbox for navigation `generation`, held once by the caller. NULL on
