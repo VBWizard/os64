@@ -2871,6 +2871,30 @@ static void t_iframe_src(void)
     os64_html_attr_change_t fresh = {"src", "f.html", 6, false, false, NULL};
     LEAVES("a batch that runs out of memory", g, os64_html_set_attrs(doc, g, &fresh, 1) != OS64_HTML_OK);
     fail_at = 0;
+    // A batch that sets the src and then sets it back changes nothing, and
+    // marks all the same, as the two sets would.
+    os64_html_attr_change_t back[2] = {{"src", "x.html", 6, false, false, NULL}, {"src", "e.html", 6, false, false, NULL}};
+    MARKS("a batch that sets it and sets it back", g, !os64_html_set_attrs(doc, g, back, 2));
+    os64_html_attr_change_t gone_in_none = {"src", NULL, 0, true, true, NULL};
+    MARKS("a batch's removal by namespace, in none", g, !os64_html_set_attrs(doc, g, &gone_in_none, 1));
+    MARKS("and setting it again", g, !os64_html_set_attr(doc, g, "src", "e.html", 6));
+    // Clearing a node that is no iframe changes nothing, the iframe's mark
+    // and the stamp included.
+    uint64_t stamp = os64_html_iframe_src_stamp(doc);
+    HNode *text = os64_html_create_text(doc, "t", 1, NULL);
+    os64_html_iframe_src_clear(d);
+    os64_html_iframe_src_clear(text);
+    os64_html_iframe_src_clear(doc->document);
+    check(text && !os64_html_iframe_src_marked(d) && !os64_html_iframe_src_marked(text) &&
+              os64_html_iframe_src_marked(g) && os64_html_iframe_src_stamp(doc) == stamp,
+          "iframe src: clearing a div, a text node or the document changes nothing");
+    // A parsed fragment (innerHTML) is the parser's: no mark.
+    const char *inner = "<iframe id=inner src=a.html></iframe>";
+    int64_t parsed_as = 0;
+    HNode *frag = os64_html_parse_fragment(doc, d, inner, strlen(inner), false, &parsed_as);
+    check(frag && frag->first_child && !os64_html_iframe_src_marked(frag->first_child) &&
+              os64_html_iframe_src_stamp(doc) == stamp,
+          "iframe src: a parsed fragment marks nothing");
 
     // A namespaced `src` is not the iframe's, and a set by qualified name
     // touches the record that name finds first.
@@ -2889,6 +2913,21 @@ static void t_iframe_src(void)
 #undef MARKS
 #undef LEAVES
     os64_html_document_free(doc);
+
+    // Adoption moves the iframe with its mark, and raises nothing in the
+    // document it joins: the mark is the node's, the stamp a change's.
+    os64_html_group_t *group = os64_html_group_create(2u * 1024u * 1024u);
+    os64_html_document_t *first = parse("<body>"), *second = parse("<body><iframe id=m></iframe>");
+    check(!os64_html_group_add(group, first, 0) && !os64_html_group_add(group, second, 1), "iframe src: group made");
+    HNode *m = id_in(second, "m");
+    os64_html_hold(second, m);
+    check(!os64_html_set_attr(second, m, "src", "a.html", 6) && os64_html_iframe_src_marked(m), "iframe src: marked");
+    uint64_t joined = os64_html_iframe_src_stamp(first);
+    check(!os64_html_adopt(first, first->document, m) && os64_html_iframe_src_marked(m) &&
+              os64_html_iframe_src_stamp(first) == joined,
+          "iframe src: adoption keeps the mark and raises nothing in the new document");
+    os64_html_release(first, m);
+    os64_html_group_free(group);
     check(live == 0, "iframe src: teardown");
 }
 
