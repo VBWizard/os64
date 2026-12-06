@@ -76,6 +76,9 @@ mutants = [
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),
+    ('frame-navigate-refused-orphaned', SCRIPTS,
+     '    if (finished) {\n        member_free(next);',
+     '    if (finished || next != NULL) {\n        member_free(next);', CASES),
     # A member has no module map by any door.
     ('frame-module-not-prepared', SCRIPTS,
      '    if (modular && s->options.modern && s->frame != NULL) {',

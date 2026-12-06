@@ -7189,6 +7189,20 @@ os64_js_status_t __wrap_os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_
     }
     return __real_os64_dom_depart_finish(dom, outcome);
 }
+/* The next replaces of a context's binding refused, as a busy context
+ * refuses one: nothing changes, and the candidate is the caller's. */
+static int frames_refuse_replace;
+os64_js_status_t __real_os64_dom_context_replace(os64_dom_context_t *, uint64_t, os64_dom_t *, os64_js_outcome_t *);
+os64_js_status_t __wrap_os64_dom_context_replace(os64_dom_context_t *context, uint64_t expected,
+                                                 os64_dom_t *candidate, os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_replace > 0) {
+        frames_refuse_replace--;
+        outcome->status = OS64_JS_BUSY;
+        return OS64_JS_BUSY;
+    }
+    return __real_os64_dom_context_replace(context, expected, candidate, outcome);
+}
 os64_dom_context_result_t __real_os64_dom_context_create(os64_dom_cluster_t *, os64_dom_context_t *, os64_dom_t *,
     const os64_html_node_t *, const char *, os64_js_outcome_t *);
 os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
@@ -16625,6 +16639,22 @@ static void frames_script_cases(void) {
     check(live==before_failed,"frame scripts: a frame freed holding a failed script it has not reported returns the heap");
     }
 
+    /* A frame's first script on a root already shown with no host of its
+     * own: none is made for it, and the frame parses scriptless. */
+    {
+    size_t before_hostless=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='ran'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",false);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(g.page.scripts==NULL && a!=NULL && a->load==NULL && a->frame_host==NULL &&
+          os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: a root shown with no host gets none at its frame's first script, and the frame parses scriptless");
+    frames_load_drop();
+    check(live==before_hostless,"frame scripts: and the drop returns the heap");
+    }
+
     /* A frame removed while its parse waits at a script's source: its load
      * and its fetch go with it, and the drop returns the heap. */
     {
@@ -16664,6 +16694,29 @@ static void frames_script_cases(void) {
     frames_load_drop();
     check(live==before_unfinished,
           "frame scripts: the unfinished old binding's member waits for the root's retire, and the drop returns the heap");
+    }
+
+    /* A scripted frame navigated, the new binding refused its context and
+     * its finish refused too: the document is the frame's without a
+     * window, the candidate's member waits for the root's retire, and the
+     * page's drop returns the heap. */
+    {
+    size_t before_refused=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='old'</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').src='g.html'"),"frame scripts: the scripted frame is navigated again");
+    frames_refuse_replace=1;
+    frames_refuse_finish=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(frames_refuse_replace==0 && frames_refuse_finish==0 && a!=NULL && a->load==NULL &&
+          os64_streq(a->way.url,"https://fixture.test/g.html") && os64_streq(frames_text_in(a,"x"),"-"),
+          "frame scripts: a navigation refused its window commits the document, which runs no script");
+    frames_load_drop();
+    check(live==before_refused,
+          "frame scripts: the refused candidate's unfinished member waits for the root's retire, and the drop returns the heap");
     }
 
     /* A failure is on the root's record under the frame's address. */
