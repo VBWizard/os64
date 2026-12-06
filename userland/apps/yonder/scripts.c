@@ -180,7 +180,9 @@ struct yonder_scripts {
     os64_dom_readiness_t readiness;
     char *referrer;
     // The page's module map, made with its runtime when the Modern Web
-    // surface is on: one per document, which is one per realm (IFRAME.md).
+    // surface is on. A member has none (module_map_new refuses one): the
+    // map is the runtime's loader, and its modules compile and run in the
+    // primary realm, the root's (DEBTS.md, the row naming F.7.20).
     yonder_modules_t *modules;
     // A binding retired while the page's trees may still read its script
     // effects (os64_dom_effects_held): drained, its engine gone, and kept
@@ -435,7 +437,6 @@ static void member_end(yonder_scripts_t *m)
     for (uint32_t i = m->owed_next; i < m->owed_count; i++)
         os64_html_release(m->doc, m->owed[i].node);
     m->owed_next = m->owed_count = 0;
-    yonder_modules_drop(m->modules);
     m->dom = NULL;
     m->context = NULL;
 }
@@ -1492,7 +1493,6 @@ static void member_free(yonder_scripts_t *m)
     os64_free(m->items);
     os64_free(m->ready);
     os64_free(m->owed);
-    yonder_modules_free(m->modules);
     os64_free(m->entry_state);
     os64_free(m->referrer);
     os64_free(m);
@@ -1982,9 +1982,11 @@ static void module_kept(void *opaque, uint32_t token, const char *url, const cha
 }
 
 // The page's module map, with its network: what ensure_runtime makes with
-// the runtime.
+// the runtime. NULL for a member, which is refused one (Scripts.modules).
 static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 {
+    if (member_refused(s))
+        return NULL;
     const yonder_modules_net_t net = {s, module_start, net_cancel, module_run_now, module_release,
                                       module_document_base, module_script_base,
                                       s->options.keep_bytecode != NULL ? module_keep : NULL,
@@ -1995,9 +1997,12 @@ static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 // The page's runtime and its module map, for a module script or an import
 // map. False when
 // there is none to be had: the runtime could not be made (and is retired,
-// as a run's failure retires it) or memory ran out.
+// as a run's failure retires it), memory ran out, or `s` is a member,
+// which has no map (Scripts.modules).
 static bool ensure_modules(yonder_scripts_t *s)
 {
+    if (member_refused(s))
+        return false;
     os64_js_outcome_t out;
     if (!ensure_runtime(s, &out)) {
         retire(s);
@@ -2223,14 +2228,22 @@ void yonder_scripts_preload(yonder_scripts_t *s)
 
 // What a script that is not a classic one asks of the host: a module or an
 // import map is prepared when the Modern Web surface is on, else recorded
-// as asked for and not got. True when it was one of those (the caller does
-// nothing more with it, except stop the parser at the import map `*map`
-// names when it is one).
+// as asked for and not got. A frame's (a member's) is never prepared,
+// whoever inserted it: it is recorded as one in a frame and marked
+// started, so it never runs wherever it moves (Scripts.modules). True when
+// the script is not a classic one (the caller does nothing more with it,
+// except stop the parser at the import map `*map` names when it is one).
 static bool not_classic(yonder_scripts_t *s, const os64_html_node_t *script, bool parser, Item **map)
 {
     *map = NULL;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
-    if (kind == OS64_DOM_SCRIPT_MODULE && s->options.modern)
+    bool modular = kind == OS64_DOM_SCRIPT_MODULE || kind == OS64_DOM_SCRIPT_IMPORTMAP;
+    if (modular && s->options.modern && s->frame != NULL) {
+        yonder_diag_missing(s->options.diag, "script",
+                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);
+        if (s->dom != NULL)
+            (void)os64_dom_script_start(s->dom, script);
+    } else if (kind == OS64_DOM_SCRIPT_MODULE && s->options.modern)
         module_prepare(s, script, parser && os64_html_attr(script, "async") == NULL ? MODE_DEFER : MODE_ASYNC);
     else if (kind == OS64_DOM_SCRIPT_MODULE)
         yonder_diag_missing(s->options.diag, "script", "module", 1);

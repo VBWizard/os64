@@ -58,6 +58,14 @@ mutants = [
     ('frame-member-releases-its-items', SCRIPTS,
      '    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
      '    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
+    # A member has no module map by any door.
+    ('frame-module-not-prepared', SCRIPTS,
+     '    if (modular && s->options.modern && s->frame != NULL) {',
+     '    if (modular && s->options.modern && s->frame == (void *)1) {', CASES),
+    ('frame-module-said-missing', SCRIPTS,
+     '        yonder_diag_missing(s->options.diag, "script",\n'
+     '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
+     '', CASES),
     # What C2b-2 builds is refused or absent meanwhile.
     ('frame-write-refused', YONDER,
      '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
