@@ -19293,6 +19293,12 @@ static uint64_t s_task_began;
 // The same moment on the clock, for the load's timeline while it runs
 // (0 while it does not).
 static int64_t s_lt_task_began;
+// The member host of the frame whose task just ran, set once the frame's
+// task has run and before task_said, NULL for the root's own: task_said
+// reads the task's records and its name from it, and the page's from the
+// root, and clears it. task_begin clears it too, which is why it is set
+// after the fire and not before.
+static yonder_scripts_t *s_task_realm;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
@@ -19301,6 +19307,7 @@ static int64_t s_lt_task_began;
 // may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
 {
+    s_task_realm = NULL;
     s_frames_owed = true;
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
@@ -19328,12 +19335,21 @@ static void task_cost(const char *what)
 // by the sentence that says the page goes on without script. The audit
 // logs every task, what it cost, what it forced and what it wrote: a page
 // that writes its whole body shows as one. The load's timeline, while it
-// runs, hears of each task with its name, its time and what it forced.
+// runs, hears of each task with its name, its time and what it forced. A
+// frame's task (s_task_realm) is said from its member's records, and the
+// record adds the frame's address to a name that is not the frame's own
+// (a message's, say, or another script's address): the key is the name
+// alone when it is the frame's address or that and a fragment. The
+// record and the status line are the page's, and so is the count of
+// layouts forced, which is the root binding's: what a frame's script forces
+// in its own document is counted on the frame's binding, unread here.
 static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
                       const os64_js_outcome_t *out, int64_t began)
 {
     uint64_t spent = cycles_since(s_task_began);
     uint64_t said_from = tr_now();
+    yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
+    s_task_realm = NULL;
     task_cost(what);
 
     os64_dom_geometry_stats_t forced = yonder_scripts_geometry_stats(host, false);
@@ -19342,7 +19358,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         // A timer by the site that set it; the forced layouts' time is the
         // DOM's microseconds, turned into the counter's ticks.
         uint64_t forced_ticks = forced.elapsed_us * s_tr_per_ms / 1000;
-        const char *site = os64_streq(what, "timer") ? yonder_scripts_timer_site(host) : NULL;
+        const char *site = os64_streq(what, "timer") ? yonder_scripts_timer_site(realm) : NULL;
         if (os64_streq(what, "timer"))
             yonder_tr_timer(&s_tr, site, spent, forced.layouts, forced_ticks);
         // Any task, for its turn: a timer by its site as the timers line
@@ -19374,7 +19390,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         os64_snprintf(line, sizeof(line), "yonder: task %s %s: status %d in %ld us, wrote %lu bytes, "
                       "forced %lu layouts in %lu us",
                       what, out->source_name, (int)out->status, (long)(os64_micros() - began),
-                      (unsigned long)yonder_scripts_written(host), (unsigned long)forced.layouts,
+                      (unsigned long)yonder_scripts_written(realm), (unsigned long)forced.layouts,
                       (unsigned long)forced.elapsed_us);
         os64_debug_log(line);
     }
@@ -19393,15 +19409,27 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     const char *name = out->source_name[0] ? out->source_name : what;
     // The record names a `src` script by its whole address, which the
     // engine's source name may cut short; the status line keeps the name.
-    const char *address = yonder_scripts_task_address(host);
-    char key[OS64_DOM_URL_MAX + 16];
-    os64_snprintf(key, sizeof(key), "script %s", address != NULL ? address : name);
+    const char *address = yonder_scripts_task_address(realm);
+    // A name is the frame's own when it is the frame's address, or that and
+    // a fragment (`#timer-1`, `#animation-frame`): a script's address that
+    // merely begins with the frame's is another script's.
+    const char *frame_url = realm != host ? yonder_scripts_url(realm) : NULL;
+    size_t frame_len = frame_url != NULL ? os64_strlen(frame_url) : 0;
+    bool frames_own = frame_url != NULL && os64_strlen(name) >= frame_len &&
+                      os64_memcmp(name, frame_url, frame_len) == 0 && (name[frame_len] == '\0' || name[frame_len] == '#');
+    char key[2 * OS64_DOM_URL_MAX + 16];
+    if (address != NULL)
+        os64_snprintf(key, sizeof(key), "script %s", address);
+    else if (frame_url != NULL && !frames_own)
+        os64_snprintf(key, sizeof(key), "script %s in %s", name, frame_url);
+    else
+        os64_snprintf(key, sizeof(key), "script %s", name);
     // How long the engine took over it, compiling included, when the task
     // evaluated a script: `ran in 1520 us`, and `ran in 80 us from its
     // bytecode` when the compile was its kept bytecode's read instead
     // (BYTECODE_CACHE.md), which is the before and after.
-    int64_t us = yonder_scripts_task_us(host);
-    const char *from = yonder_scripts_task_from_bytecode(host) ? " from its bytecode" : "";
+    int64_t us = yonder_scripts_task_us(realm);
+    const char *from = yonder_scripts_task_from_bytecode(realm) ? " from its bytecode" : "";
     char ran[64] = "ran", died[64] = "failed";
     if (us >= 0) {
         os64_snprintf(ran, sizeof(ran), "ran in %ld us%s", (long)us, from);
@@ -19427,7 +19455,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // the same failure at the same place is one line however many times it
     // happens, and the count says how many.
     char failure[OS64_JS_MESSAGE_CAP + 64];
-    if (was_alive && !yonder_scripts_alive(host)) {
+    if (was_alive && !yonder_scripts_alive(realm)) {
         if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
             os64_snprintf(failure, sizeof(failure), "execution stopped after %lu s "
                           "(this page runs without script)",
@@ -19452,7 +19480,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     }
     os64_snprintf(line + at, sizeof(line) - at, "Script %s: %s", name, failure);
     char placed[OS64_JS_MESSAGE_CAP + OS64_DOM_URL_MAX + 128];
-    yonder_scripts_failure(host, address, failure, out->stack_trace, placed, sizeof(placed));
+    yonder_scripts_failure(realm, address, failure, out->stack_trace, placed, sizeof(placed));
     yonder_diag_failed(diag, key, placed);
     if (out->source_name[0] != '\0')
         yonder_diag_fact(diag, key, died);
@@ -20595,11 +20623,13 @@ static bool scripts_owed(const yonder_scripts_t *host)
     return scripts_owed_at(host, page_of_host(host), yonder_now_ms());
 }
 
-// A frame's turn: its one queued task, and the rotation's mark that it ran.
+// A frame's turn: its one queued task, the rotation's mark that it ran,
+// and its member named as the realm the task ran in (task_said).
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
     if (!frame_queued_task(frame->frame_host, pass_ms(clock), what, out))
         return false;
+    s_task_realm = yonder_frame_member(frame->frame_host);
     root->turn_last = frame->identity;
     pass_after_task(clock);
     return true;
@@ -22189,6 +22219,7 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
             pass_after_task(clock);
             g.raf_painting = true;
             ran = true;
+            s_task_realm = yonder_frame_member(serve[i]);
             task_said(root, true, "animation-frame", &out, began);
         }
     }

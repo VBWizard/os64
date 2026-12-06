@@ -27,6 +27,8 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 #include "test_libflow_fonts.h"
 #include "../userland/libhtml/internal.h"
 #include "os64/conf.h"
+#include <sys/wait.h>
+#include <unistd.h>
 extern os64_image_status_t image_decode_gif(const uint8_t *,size_t,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_decode(const uint8_t *,size_t,os64_image_sequence_t **);
 extern void fixture_gif_sequence_free(os64_image_sequence_t *);
@@ -17208,6 +17210,332 @@ static void frames_load_base_cases(void) {
     }
 }
 
+/* THE MEMBER HOST (F7C2's note § 1; scripts.c, A FRAME'S MEMBER HOST): an
+ * admitted frame's tasks run through a host of its own document, whose
+ * runtime, budget, task count, record and outcome are the root's, and
+ * nothing new runs in a frame. The doors only a root is asked through
+ * (scripts.c member_refused) end this run when a member reaches one, so
+ * each is driven here beside a frame armed with that door's kind of work,
+ * which never runs. Each case answers what its drop left of the heap; it
+ * runs twice and is counted the second time, as the window keeps what a
+ * page's first frames and tasks use (frames_child_cases' births). */
+static bool frames_member_record_has(const char *line) {
+    if (frames_record_has(line)) return true;
+    static char record[8192];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    printf("  record:\n%s\n",record);
+    return false;
+}
+/* The member and its counts. */
+static size_t frames_member_counts(void) {
+    size_t before=live;
+    {
+        check(turns_open(),"member: a page with two frames admitted");
+        Page *a=frames_of(&g.page,"a");
+        yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+        check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
+              yonder_scripts_serial(m)==0 && yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
+              yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
+              yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts),
+              "member: an admitted frame has a host of its own document, the root's record, budget and blob store, "
+              "and no page's serial");
+        check(frames_js("A.setTimeout(function(){note('a')},0)"),"member: a frame's timer armed");
+        uint64_t tasks=yonder_scripts_tasks(g.page.scripts);
+        now_ms+=1;
+        turns_pass();
+        check(probe_text_is("out","a") && yonder_scripts_tasks(g.page.scripts)==tasks+1 && yonder_scripts_tasks(m)==tasks+1 &&
+              yonder_scripts_task_address(m)==NULL && yonder_scripts_task_us(m)==-1,
+              "member: the frame's timer runs through its member, counted once, at the root");
+        frames_turn();
+        probe_drop();
+    }
+    return live-before;
+}
+/* A navigation replaces the member; a frame's failures are named by the
+ * frame's address, and its runaway task retires the page's scripts. */
+static size_t frames_member_failures(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    {
+        fake_answer(NULL,"https://fixture.test/dir/child.html",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n src=child.html></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("window.log=[];window.note=function(n){log.push(n);"
+                        "document.getElementById('out').textContent=log.join('|')};"
+                        "document.getElementById('n').contentWindow.document"),
+              "member: a frame touched before its commit");
+        Page *n=frames_of(&g.page,"n");
+        yonder_scripts_t *blank=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(blank!=NULL && os64_streq(yonder_scripts_url(blank),"about:blank"),"member: is admitted on about:blank");
+        (void)frames_load_settle(NULL);
+        n=frames_of(&g.page,"n");
+        yonder_scripts_t *m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(m!=NULL && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"https://fixture.test/dir/child.html"),
+              "member: the commit's replace gives the frame a member of the new document");
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.setTimeout(function(){note('child '+N.document.getElementById('x').textContent)},0)"),
+              "member: the new document's timer armed");
+        now_ms+=1;
+        turns_pass();
+        check(probe_text_is("out","child child"),"member: and it runs through the new member");
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.onmessage=function(){throw new Error('member threw')};N.postMessage(1,'*')"),
+              "member: a frame's message that throws");
+        turns_pass(); turns_pass();
+        check(frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: Error: member threw"),
+              "member: is a FAILED line on the root's record naming the frame's address");
+        yonder_scripts_set_execution_ms(g.page.scripts,50);
+        check(frames_js("var N=document.getElementById('n').contentWindow;N.onmessage=N.Function('for(;;){}');"
+                        "N.postMessage(2,'*')"),"member: a frame's message that never ends");
+        clock_step=1000;
+        turns_pass();
+        clock_step=0;
+        n=frames_of(&g.page,"n");
+        m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(!yonder_scripts_alive(g.page.scripts) && (m==NULL || !yonder_scripts_alive(m)) &&
+              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 0 s "
+                                       "(this page runs without script)"),
+              "member: retires the page's scripts, its member with them, the record naming the frame's address");
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* A frame's task names (yonder.c task_said): a frame at https://a.test/.
+ * Its animation frame's failure is filed under the frame's own name; a
+ * task name that only BEGINS with the frame's address (another script's,
+ * https://a.test/app.js) is not the frame's own, and its key says which
+ * frame it ran in. No task of a frame bears such a name while no item runs
+ * in a member, so that half is said through task_said directly. */
+static size_t frames_member_names(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    {
+        fake_answer(NULL,"https://a.test/",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n src=https://a.test/></iframe>","https://a.test/page",true);
+        (void)frames_load_settle(NULL);
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.requestAnimationFrame(function(){throw new Error('frame threw')})"),
+              "member names: a frame's animation frame that throws");
+        Page *n=frames_of(&g.page,"n");
+        yonder_scripts_t *m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(m!=NULL && os64_streq(yonder_scripts_url(m),"https://a.test/"),"member names: the frame's member is at https://a.test/");
+        for (int i=0;i<4;i++) { now_ms+=20; host_frame(); turns_pass(); }
+        check(frames_member_record_has("FAILED script https://a.test/#animation-frame: Error: frame threw"),
+              "member names: a frame's failed animation frame is filed under the frame's own name");
+        if (m!=NULL) {
+            os64_js_outcome_t out={0};
+            out.status=OS64_JS_EXCEPTION;
+            os64_strcopy(out.message,sizeof(out.message),"Error: named");
+            os64_strcopy(out.source_name,sizeof(out.source_name),"https://a.test/app.js");
+            int64_t began=task_begin(g.page.scripts);
+            s_task_realm=m;
+            task_said(g.page.scripts,true,"timer",&out,began);
+            check(frames_member_record_has("FAILED script https://a.test/app.js in https://a.test/: Error: named"),
+                  "member names: a name that only begins with the frame's address says the frame it ran in");
+        }
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* The root's per-task records start again for a frame's task: the root's
+ * last task was its `src` script https://a.test/app.js, which armed a timer
+ * on the frame whose callback (the parent's function) leaves a rejection
+ * unhandled; the root's binding reports it (the rejection is its realm's),
+ * and the line names the frame's timer, not app.js. */
+static size_t frames_member_root_records(void) {
+    size_t before=live;
+    {
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://a.test/page",true);
+        check(frames_js("var s=document.createElement('script');s.src='https://a.test/app.js';document.body.appendChild(s)"),
+              "member root records: the root inserts a src script");
+        for (int i=0;i<4 && nscript_jobs==0;i++) turns_pass();
+        bool landed=script_land("/app.js","var N=document.getElementById('n').contentWindow;"
+                                          "N.setTimeout(function(){Promise.reject(new Error('late'))},0)");
+        script_turn();
+        const char *address=yonder_scripts_task_address(g.page.scripts);
+        check(landed && address!=NULL && os64_streq(address,"https://a.test/app.js"),
+              "member root records: the root's last task is its src script, which armed the frame's timer");
+        for (int i=0;i<4;i++) { now_ms+=20; turns_pass(); }
+        check(frames_member_record_has("FAILED script about:blank#timer-1: unhandled rejection: Error: late") &&
+              !frames_record_has("FAILED script https://a.test/app.js"),
+              "member root records: the failure the root's binding reports names the frame's timer, not the script that is not running");
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* A member ended while its frame stays LIVE (yonder_scripts_depart on the
+ * member) serves nothing: its frame owes no task, so the loop is not woken
+ * for tasks every fire would refuse, and the other frame's run. Then the
+ * root host is freed while the other frame's member lives: the member,
+ * read through top() with no root, answers none. */
+static size_t frames_member_ended(void) {
+    size_t before=live;
+    {
+        check(turns_open(),"member ended: a page with two frames admitted");
+        Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+        yonder_scripts_t *ma=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+        yonder_scripts_t *mb=b!=NULL ? yonder_frame_member(b->frame_host) : NULL;
+        check(ma!=NULL && mb!=NULL && frames_js("A.setTimeout(function(){note('a')},0);B.setTimeout(function(){note('b')},0)") &&
+              yonder_frame_task_next(a->frame_host)!=UINT64_MAX,
+              "member ended: each frame's timer armed, frame a owes a task");
+        if (ma!=NULL && mb!=NULL) {
+            yonder_scripts_depart(ma);
+            check(!yonder_scripts_alive(ma) && yonder_scripts_alive(g.page.scripts) && !yonder_frame_serves(a->frame_host) &&
+                  yonder_frame_task_next(a->frame_host)==UINT64_MAX && yonder_frame_animation_next(a->frame_host)==UINT64_MAX,
+                  "member ended: its frame stays held but serves nothing and owes no task");
+            now_ms+=1;
+            turns_pass();
+            check(probe_text_is("out","b"),"member ended: the other frame's timer runs, the ended one's does not");
+            yonder_scripts_free(g.page.scripts);
+            g.page.scripts=NULL;
+            check(!yonder_scripts_alive(mb) && yonder_frame_root(b->frame_host)==NULL && !yonder_frame_serves(b->frame_host) &&
+                  yonder_scripts_heap_bytes(mb)==0 && yonder_scripts_blobs(mb)==NULL && yonder_scripts_ledger(mb)==NULL,
+                  "member ended: with its root freed, a member reads dead and its runtime's facts and blob store answer none");
+        }
+        probe_drop();
+    }
+    return live-before;
+}
+/* A refused navigation frees the member it made: frames are touched until
+ * the page's script memory has no room for another window, so a frame's
+ * navigation is refused at its binding, after its new member was made
+ * (yonder_frame_navigate); the drop's heap check is the proof. */
+static size_t frames_member_refused(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+#define MEMBER_NO_ROOM "FAILED frame: not admitted: the page's script memory has no room for another window " \
+                       "(yonder.conf's script_memory_mb)"
+    static char html[4096];
+    size_t before=live;
+    {
+        int at=snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64 && at<(int)sizeof(html);i++) at+=snprintf(html+at,sizeof(html)-at,"<iframe id=f%d></iframe>",i);
+        fake_answer(NULL,"https://fixture.test/dir/x.html",200,html_type,"<p id=x>x</p>");
+        frames_load_page(html,"https://fixture.test/dir/page",true);
+        check(frames_js("try{for(var i=0;i<frames.length;i++)frames[i].document}catch(e){}"),"member refused: frames touched");
+        frames_turn();
+        Page *f0=frames_of(&g.page,"f0");
+        yonder_scripts_t *was=f0!=NULL ? yonder_frame_member(f0->frame_host) : NULL;
+        check(was!=NULL && frames_member_record_has(MEMBER_NO_ROOM " (1)"),
+              "member refused: the page holds every window its script memory has room for");
+        check(frames_js("document.getElementById('f0').src='x.html'"),"member refused: a held frame navigated");
+        (void)frames_load_settle(NULL);
+        f0=frames_of(&g.page,"f0");
+        check(frames_member_record_has(MEMBER_NO_ROOM " (2)") && f0!=NULL && f0->frame_host==NULL,
+              "member refused: the navigation is refused and the frame's host goes, its members with it");
+        frames_load_drop();
+    }
+    return live-before;
+}
+#undef MEMBER_NO_ROOM
+/* THE ROOT'S DOORS: a frame armed with an idle callback, observers, a media
+ * list's listener, an animation, history listeners and a finalization
+ * registry; the root runs its loop through every door (idle callbacks, the
+ * view, intersections, resizes, Web Animations, history, cleanup, the
+ * census, the budget). The frame's work is not served (the rows booked with
+ * F.7.5), and no door is asked of it. */
+static size_t frames_member_doors(void) {
+    char code[1024];
+    size_t before=live;
+    {
+        check(turns_open(),"member: the doors' page");
+        static const char *const arms[]={
+            "A.requestIdleCallback(function(){note('a idle')})",
+            "new A.IntersectionObserver(function(){note('a io')}).observe(A.document.documentElement)",
+            "new A.ResizeObserver(function(){note('a ro')}).observe(A.document.documentElement)",
+            "A.matchMedia('(min-width: 1px)').addEventListener('change',function(){note('a mq')})",
+            "A.document.documentElement.animate([{opacity:0},{opacity:1}],10).onfinish=function(){note('a anim')}",
+            "A.addEventListener('popstate',function(){note('a pop')});A.addEventListener('hashchange',function(){note('a hash')})",
+            "new A.FinalizationRegistry(function(){note('a cleanup')}).register(new A.Object(),1)"};
+        for (size_t i=0;i<sizeof(arms)/sizeof(arms[0]);i++) {
+            snprintf(code,sizeof(code),"try{%s}catch(e){note('unarmed %u '+e)}",arms[i],(unsigned)i);
+            check(frames_js(code),"member: a frame's work armed");
+        }
+        check(frames_js("requestIdleCallback(function(){note('r idle')});"
+                        "addEventListener('hashchange',function(){note('r hash')})"),
+              "member: the root's idle callback and hashchange listener");
+        page_event_owe(&g.page,true,"about:blank#before");
+        check(probe_text_is("out","-"),"member: every kind armed in the frame");
+        if (!probe_text_is("out","-")) printf("  saw %s\n",probe_text_of("out"));
+        for (int i=0;i<12;i++) {
+            now_ms+=50;
+            g.view.bounds.w=i%2 ? 600 : 640;
+            host_frame();
+            turns_pass();
+        }
+        yonder_census_sheet_t sheet;
+        census_fill(&g.page,&sheet,true);
+        yonder_scripts_set_execution_ms(g.page.scripts,7000);
+        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL &&
+              strstr(probe_text_of("out"),"a ")==NULL,
+              "member: the root's loop runs through its doors, the frame's work is not served, and no door is asked of a member");
+        if (strstr(probe_text_of("out"),"a ")!=NULL) printf("  saw %s\n",probe_text_of("out"));
+        frames_turn();
+        probe_drop();
+    }
+    return live-before;
+}
+/* THE TRIPWIRES THEMSELVES: each door asked of a member, in a child of this
+ * run, ends it with the page's fatal exit (the host's os64_exit answers 98
+ * for it), so a door whose refusal is lost is a failure here and not only a
+ * case that happens to pass. */
+static void frames_member_tripwires(void) {
+    static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
+        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step",
+        "web_animations_update","tree_made","free"};
+    check(turns_open(),"member tripwires: a page with two frames admitted");
+    Page *a=frames_of(&g.page,"a");
+    yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+    check(m!=NULL,"member tripwires: frame a's member");
+    for (size_t i=0;m!=NULL && i<sizeof(doors)/sizeof(doors[0]);i++) {
+        fflush(stdout); fflush(stderr);
+        pid_t child=fork();
+        if (child==0) {
+            if (freopen("/dev/null","w",stderr)==NULL) _exit(97);
+            os64_js_outcome_t out;
+            yonder_census_sheet_t sheet;
+            os64_dom_history_event_t event={0};
+            switch (i) {
+            case 0: yonder_scripts_census(m,&sheet,false); break;
+            case 1: yonder_scripts_set_execution_ms(m,1000); break;
+            case 2: (void)yonder_scripts_finalization_pending(m); break;
+            case 3: (void)yonder_scripts_finalization_fire(m,false,&out); break;
+            case 4: (void)yonder_scripts_history_moved(m,"about:blank#x",NULL,0); break;
+            case 5: (void)yonder_scripts_history_event(m,&event,&out); break;
+            case 6: (void)yonder_scripts_idle_before(m,UINT64_MAX,UINT64_MAX,&out); break;
+            case 7: (void)yonder_scripts_view_step(m,&out); break;
+            case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
+            case 9: (void)yonder_scripts_resizes_step(m,&out); break;
+            case 10: (void)yonder_scripts_web_animations_update(m,0,16666,&out); break;
+            case 11: yonder_scripts_tree_made(m,&sheet); break;
+            case 12: yonder_scripts_free(m); break;
+            }
+            _exit(0);
+        }
+        int status=0;
+        char name[160];
+        snprintf(name,sizeof(name),"member tripwires: %s asked of a member ends the run",doors[i]);
+        check(child>0 && waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==98,name);
+    }
+    frames_turn();
+    probe_drop();
+}
+static void frames_member_cases(void) {
+    if (!s_frames_switch) return;
+    frames_member_tripwires();
+    static size_t (*const cases[])(void)={frames_member_counts,frames_member_failures,frames_member_names,
+        frames_member_root_records,frames_member_ended,frames_member_refused,frames_member_doors};
+    static const char *const names[]={"member: the counts' drop returns the heap",
+        "member: the failures' drop returns the heap","member: the names' drop returns the heap",
+        "member: the root records' drop returns the heap","member: the ended member's drop returns the heap",
+        "member: the refused navigation's drop returns the heap","member: the doors' drop returns the heap"};
+    for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        (void)cases[i]();
+        size_t left=cases[i]();
+        check(left==0,names[i]);
+        if (left!=0) printf("  left %zu\n",left);
+    }
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -17219,10 +17547,13 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads and subresources alone; =turns the turns alone;
-         * =load the loads and subresources alone. */
+         * turns, loads, subresources and member hosts alone; =turns the
+         * turns alone; =load the loads and subresources alone; =member the
+         * member hosts alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
-        if (os64_streq(only,"load")) {
+        if (os64_streq(only,"member")) {
+            frames_member_cases();
+        } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
             frames_load_base_cases();
@@ -17234,6 +17565,7 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
+                frames_member_cases();
             }
         }
         os64_text_font_release(probe_font);
@@ -17509,6 +17841,7 @@ int main(void)
     frames_load_rules_cases();
     frames_load_base_cases();
     frames_resource_cases();
+    frames_member_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

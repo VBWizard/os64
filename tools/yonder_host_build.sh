@@ -87,6 +87,9 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         fi
         # The kernel's blend, which includes its own header (userland/GNUmakefile's rule for it).
         if [ "$source" = userland/apps/yonder/plane_blend.c ]; then private=(-Ikernel/include); fi
+        # A door of the runtime's asked of a frame's member host ends the run
+        # here, where yonder refuses it (scripts.c member_refused).
+        if [ "$source" = userland/apps/yonder/scripts.c ]; then private=(-DYONDER_SCRIPTS_TRIPWIRES); fi
         if [ "$source" = "$unit" ]; then private=("$@"); fi
         host_compile "$source" "$object" "${private[@]}"
         objects+=("$object")
