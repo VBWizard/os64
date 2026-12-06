@@ -16482,6 +16482,24 @@ static const yonder_sheet_job_t *frames_sheet_job(const char *tail) {
 static bool frames_origin_is(const way_origin_t *o, const char *scheme, const char *host) {
     return !o->opaque && os64_streq(o->scheme,scheme) && os64_streq(o->host,host);
 }
+/* The Sec-Fetch-Site a picture's fetch writes from its job's metadata: the
+ * hop to its address, then libway's lines; "" when it writes none. */
+static const char *frames_site_sent(const yonder_picture_job_t *pj) {
+    static char lines[1024], site[32];
+    way_metadata_t m=pj->hooks.metadata;
+    way_origin_t to;
+    way_origin_of(pj->url,0,&to);
+    way_metadata_hop(&m,&to);
+    site[0]='\0';
+    if (!way_identity_lines(NULL,&m,&to,0,lines,sizeof(lines))) return site;
+    const char *at=strstr(lines,"Sec-Fetch-Site: ");
+    if (at!=NULL) {
+        at+=strlen("Sec-Fetch-Site: ");
+        size_t n=strcspn(at,"\r\n");
+        if (n<sizeof(site)) { memcpy(site,at,n); site[n]='\0'; }
+    }
+    return site;
+}
 /* The frame's picture answered by the pool with nothing: it failed. */
 static void frames_picture_fails(void) {
     yonder_picture_job_t *job=pool_work.job;
@@ -16640,7 +16658,292 @@ static void frames_resource_cases(void) {
     check(sj!=NULL && os64_streq(sj->url,"https://fixture.test/dir/assets/b.css"),
           "frames resources: a relative base in an about:blank frame is applied once to its sheet");
     frames_load_drop();
+
+    /* What the picture's worker sends for Sec-Fetch-Site, from the job's
+     * own metadata through libway's header writer (the hop and the lines a
+     * fetch writes): this host's way_fetch_whole stands in above libway, so
+     * the fake network never sees a picture's request. A cross-origin
+     * frame's picture is judged from the FRAME's origin, an about:blank
+     * frame's from the origin it inherits. */
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,"<img src=https://fixture.test/p.png><p id=x>b</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    pj=frames_picture_out();
+    check(pj!=NULL && os64_streq(pj->url,"https://fixture.test/p.png") &&
+          os64_streq(frames_site_sent(pj),"cross-site"),
+          "frames resources: a cross-origin frame's picture of the page's origin is sent as cross-site, from the frame");
+    frames_load_drop();
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML='<img src=pic.png>'"),
+          "frames resources: a script writes a picture into an about:blank frame");
+    frames_resources();
+    pj=frames_picture_out();
+    check(pj!=NULL && os64_streq(pj->url,"https://fixture.test/dir/pic.png") &&
+          os64_streq(frames_site_sent(pj),"same-origin"),
+          "frames resources: an about:blank frame's picture is sent as same-origin, from the origin it inherits");
+    frames_load_drop();
     free(with_img);
+}
+
+/* A FRAME'S LAYOUT (IFRAME.md § The Page tree, F.9.2; yonder.c § A frame's
+ * layout): its viewport its box's content box, its queries and units
+ * answered there, the budget, the boxes never laid out, the wait for its
+ * sheets, a nested frame, a commit, and the idle pass. */
+static unsigned frames_micros_reads;
+static void frames_micros_count(void) { frames_micros_reads++; }
+/* The frames' layouts, pass after pass, until none is left; the passes. */
+static int frames_lay_all(void) {
+    int passes=0;
+    while (passes<400) { passes++; if (!frames_lay_out()) break; }
+    return passes;
+}
+/* The budget, set through the counter's rate (counter_per_ms): a tick a
+ * millisecond, so eight ticks, which any layout's own time spends; or past
+ * reach. */
+static void frames_budget(bool none) {
+    clock_step=0;
+    s_started_cycles=os64_js_ledger_now()-(none ? 1000000000ull : 1000000000000ull);
+    s_started_us=clock_us-(none ? 1000000000000ll : 1);
+}
+static const flow_box_t *frames_box_in(const Page *c, const char *id) {
+    const os64_html_node_t *n=c!=NULL && c->tree!=NULL ? probe_id_in(c->way.doc,id) : NULL;
+    return n!=NULL ? flow_box_for(c->tree,n) : NULL;
+}
+static void frames_layout_round(bool measure);
+static void frames_layout_cases(void) {
+    uint64_t started_cycles=s_started_cycles;
+    int64_t started_us=s_started_us, step_was=clock_step;
+    /* The second round's heap is the one judged: the first warms the
+     * caches a layout of new content fills (faces, sizes). */
+    frames_layout_round(false);
+    size_t before=live;
+    if (s_frames_switch) {
+        frames_layout_round(true);
+        check(live==before,"frames layout: the pages' drops return the heap");
+    }
+    s_started_cycles=started_cycles; s_started_us=started_us; clock_step=step_was;
+}
+static void frames_layout_round(bool measure) {
+    const char *html_type="Content-Type: text/html\r\n";
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        uint64_t walks=s_frames_layout_walks;
+        s_frames_layout_owed=true;
+        check(!frames_lay_out() && s_frames_layout_walks==walks && g.page.first_child==NULL,
+              "frames layout (frames off): the step walks nothing and lays nothing out");
+        frames_load_drop();
+        return;
+    }
+    frames_budget(false);
+
+    /* The viewport is the frame box's content box, in device pixels at the
+     * page's zoom; its media queries and `vh` answer the frame, not the
+     * window (800 wide). */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{height:99px} @media (max-width:400px){#x{height:10px}} #y{height:50vh}</style>"
+                "<div id=x></div><div id=y></div>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html "
+                     "style='width:300px;height:150px;border:5px solid;padding:10px'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t laid=s_frames_laid, layouts=s_cost.layouts, frame_layouts=s_cost.layouts_frames;
+    check(a!=NULL && a->tree==NULL && s_frames_layout_owed,"frames layout: gathered, the frame is owed its layout");
+    (void)frames_lay_all();
+    const flow_box_t *fb=a!=NULL ? flow_box_for(g.page.tree,a->frame) : NULL;
+    os64_gui_rect_t content=fb!=NULL ? yonder_content_rect(fb) : (os64_gui_rect_t){0};
+    check(a!=NULL && a->tree!=NULL && fb!=NULL && content.w==(int32_t)zoomed_px(300,g.page.laid_zoom) &&
+          content.h==(int32_t)zoomed_px(150,g.page.laid_zoom) && a->laid_width==content.w &&
+          a->laid_height==content.h && a->laid_zoom==g.page.laid_zoom,
+          "frames layout: laid out in its box's content box, border and padding off, at the page's zoom");
+    const flow_box_t *x=frames_box_in(a,"x"), *y=frames_box_in(a,"y");
+    check(x!=NULL && y!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom) &&
+          y->rect.h==(int32_t)zoomed_px(75,g.page.laid_zoom),
+          "frames layout: its media queries and vh answer the frame's viewport, not the window's");
+    check(s_frames_laid==laid+1 && s_cost.layouts==layouts+1 && s_cost.layouts_frames==frame_layouts+1,
+          "frames layout: one layout, counted in the record's layouts and apart as a frame's");
+
+    /* Idle: one compare, no walk, no clock, no allocation. Then a walk the
+     * page's own layout asks for, with nothing changed: compares and one box
+     * lookup, no layout, no clock. */
+    uint64_t walks=s_frames_layout_walks;
+    size_t made=attempts;
+    uint64_t now_was=now_reads;
+    micros_hook=frames_micros_count; frames_micros_reads=0;
+    for (int i=0;i<1000;i++) (void)frames_lay_out();
+    check(s_frames_layout_walks==walks && attempts==made && frames_micros_reads==0 && now_reads==now_was,
+          "frames layout: an idle pass walks no frame, reads no clock and allocates nothing");
+    laid=s_frames_laid;
+    s_frames_layout_owed=true;
+    (void)frames_lay_out();
+    check(s_frames_layout_walks==walks+1 && s_frames_laid==laid && frames_micros_reads==0 && now_reads==now_was &&
+          !s_frames_layout_owed,
+          "frames layout: a walk that finds nothing owed lays nothing out and reads no clock");
+    micros_hook=NULL;
+
+    /* A commit lets the old tree go with its document; the next is laid out
+     * from nothing. */
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=z>two</p>");
+    check(frames_js("document.getElementById('a').src='two.html'"),"frames layout: src set");
+    (void)frames_load_settle(NULL);
+    check(a->tree==NULL && a->laid_width==0,"frames layout: its next document's commit lets the old tree go");
+    frames_resources();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && frames_box_in(a,"z")!=NULL,"frames layout: the next document is laid out");
+    frames_load_drop();
+
+    /* A frame with no box, or an empty content box, is never laid out; it
+     * is once its box has area, and keeps its tree when the area goes. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:0;height:0;border:0'></iframe>"
+                     "<iframe id=b src=g.html style=display:none></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    laid=s_frames_laid;
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    check(a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid,
+          "frames layout: an empty content box and no box at all are never laid out");
+    check(frames_js("document.getElementById('a').style.width='200px';"
+                    "document.getElementById('a').style.height='100px'"),"frames layout: the box given area");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->laid_width==(int32_t)zoomed_px(200,g.page.laid_zoom) && b->tree==NULL,
+          "frames layout: a box that gains area is laid out at it");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: the area taken away");
+    (void)script_rebuild();
+    laid=s_frames_laid;
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->laid_width==(int32_t)zoomed_px(200,g.page.laid_zoom) && s_frames_laid==laid,
+          "frames layout: a box that loses its area keeps the tree it has, not laid out again");
+    frames_load_drop();
+
+    /* Its first layout waits for its sheets, SHEETS_WAIT_MS at most: a
+     * sheet's arrival ends the wait; the deadline ends it without one, the
+     * ticker ringing for it. */
+    for (int round=0;round<2;round++) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        a=frames_of(&g.page,"a");
+        (void)frames_lay_all();
+        check(a!=NULL && a->tree==NULL && a->sheets_waiting>0 && a->frame_sheets_due!=0 &&
+              s_frames_sheets_due==a->frame_sheets_due && !s_frames_layout_owed,
+              "frames layout: the first layout waits for the sheets out, with a deadline for the ticker");
+        if (round==0) {
+            check(sheet_land("s.css","p{color:red}") && s_frames_layout_owed,"frames layout: the sheet lands and marks it");
+            (void)frames_lay_all();
+            check(a->tree!=NULL,"frames layout: the sheet's arrival ends the wait");
+        } else {
+            now_ms+=SHEETS_WAIT_MS;
+            pictures_schedule();
+            check(s_frames_layout_owed && s_frames_sheets_due==0,"frames layout: the deadline passed, the ticker marks the frames");
+            (void)frames_lay_all();
+            check(a->tree!=NULL && a->sheets_waiting==0 && a->nsheets==1 && a->sheets[0].lapsed,
+                  "frames layout: past the deadline the frame is laid out without the sheet, which has lapsed");
+            (void)sheet_land("s.css","p{color:red}");
+        }
+        frames_load_drop();
+    }
+
+    /* A frame inside a frame is laid out in its box in its parent's tree,
+     * after its parent. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree!=NULL &&
+          b->laid_width==(int32_t)zoomed_px(100,g.page.laid_zoom) && b->laid_height==(int32_t)zoomed_px(50,g.page.laid_zoom),
+          "frames layout: a nested frame is laid out in its box in its parent frame's tree");
+    frames_load_drop();
+
+    /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
+     * on screen first; all in one pass when none does. */
+    static char urls[40][48];
+    for (int none=1;none>=0;none--) {
+        char html[40*120+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<40;i++) {
+            snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/m%d",i);
+            fake_answer(NULL,urls[i],200,html_type,"<p id=x>m</p>");
+            at+=(size_t)snprintf(html+at,sizeof(html)-at,
+                                 "<iframe id=f%d src=m%d style='display:block;width:200px;height:100px;border:0'></iframe>",i,i);
+        }
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        frames_budget(none);
+        g.sy=zoomed_px(3500,g.page.laid_zoom);
+        laid=s_frames_laid;
+        bool more=frames_lay_out();
+        if (none) {
+            /* f34 (from y 3418) is the first frame meeting a view from 3500. */
+            check(more && s_frames_laid==laid+1 && frames_of(&g.page,"f34")->tree!=NULL &&
+                  frame_on_screen(frames_of(&g.page,"f34")) && frames_of(&g.page,"f33")->tree==NULL &&
+                  !frame_on_screen(frames_of(&g.page,"f33")) && s_frames_layout_owed,
+                  "frames layout: one frame a pass when its layout spends the budget, the first on screen; the rest owed");
+            int passes=1+frames_lay_all();
+            check(passes==40 && s_frames_laid==laid+40,"frames layout: 40 frames in 40 passes on a spent budget");
+        } else {
+            check(!more && s_frames_laid==laid+40 && !s_frames_layout_owed,
+                  "frames layout: every owed frame in one pass while the budget lasts");
+        }
+        frames_load_drop();
+    }
+    frames_budget(false);
+
+    /* What a script-busy page's passes cost with 64 frames: every script
+     * task sets the gathering's mark, so each such pass walks the frames
+     * (frames_resources) and the layouts' walk does not run unless a frame's
+     * document changed. Host nanoseconds, a host number. */
+    {
+        char html[64*24+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe></iframe>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_turn();
+        frames_resources();
+        (void)frames_lay_all();
+        int n=frames_children(&g.page);
+        uint64_t layout_walks=s_frames_layout_walks;
+        struct timespec t0,t1;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<10000;i++) { s_frames_owed=true; frames_resources(); (void)frames_lay_out(); }
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double gather_ns=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/10000.0;
+        check(n==64 && s_frames_layout_walks==layout_walks,
+              "frames layout: a script-busy pass's gathering walk sets no layouts' walk when no frame changed");
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<10000;i++) { s_frames_layout_owed=true; (void)frames_lay_out(); }
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double layout_ns=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/10000.0;
+        /* The parent laid out again with the frames' boxes unmoved (an
+         * animation elsewhere on the page): each frame looks its box up. */
+        uint64_t laid=s_frames_laid;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<10000;i++) { g.page.tree_given=++s_trees_given; s_frames_layout_owed=true; (void)frames_lay_out(); }
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double moved_ns=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/10000.0;
+        check(s_frames_laid==laid,"frames layout: a parent's new tree with the boxes unmoved lays no frame out");
+        if (measure)
+            printf("frames layout (host ns, %d frames): gathering walk %.0f, layouts' walk with nothing owed %.0f, "
+                   "with the parent's tree new and the boxes unmoved %.0f\n",n,gather_ns,layout_ns,moved_ns);
+        frames_load_drop();
+    }
 }
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -17219,14 +17522,18 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads and subresources alone; =turns the turns alone;
-         * =load the loads and subresources alone. */
+         * turns, loads, subresources and layouts alone; =turns the turns
+         * alone; =load the loads, subresources and layouts alone; =layout
+         * the layouts alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
-        if (os64_streq(only,"load")) {
+        if (os64_streq(only,"layout")) {
+            frames_layout_cases();
+        } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
             frames_load_base_cases();
             frames_resource_cases();
+            frames_layout_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
@@ -17234,6 +17541,7 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
+                frames_layout_cases();
             }
         }
         os64_text_font_release(probe_font);
@@ -17509,6 +17817,7 @@ int main(void)
     frames_load_rules_cases();
     frames_load_base_cases();
     frames_resource_cases();
+    frames_layout_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

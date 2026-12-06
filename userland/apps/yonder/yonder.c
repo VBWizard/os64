@@ -6610,11 +6610,11 @@ static void cost_end(PaintStage s)
         s_cost.now[s] += cycles_since(s_cost.began[s]);
 }
 
-// The layouts' time in the counter's ticks since the stages were last folded
-// (frames_lay_out's budget).
+// The layouts' time in the counter's ticks, folded and not (frames_lay_out's
+// budget: page_lay_out folds its own before it returns).
 static uint64_t cost_layout_ticks(void)
 {
-    return s_cost.now[PS_LAYOUTS];
+    return s_cost.total[PS_LAYOUTS] + s_cost.now[PS_LAYOUTS];
 }
 
 // The stages `from`..`to` of one paint or tick into the counts.
