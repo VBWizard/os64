@@ -5079,6 +5079,15 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     uint32_t zoom = page_root(c)->laid_zoom;
     if (doc == NULL || c->frame_gathered_at == 0 || c->frame_gathered_at != os64_html_version(doc) || zoom == 0)
         return FRAME_LAYOUT_NONE;
+    // Not while its parent frame owes a layout of its own (changed and not
+    // yet laid out, or refused): its box in the parent's tree is about to
+    // move. One whose parent's box is empty is then never laid out, which
+    // nobody can see.
+    Page *up = c->parent;
+    if (up->parent != NULL &&
+        (up->tree == NULL || up->frame_tried.on || up->frame_owed || up->frame_restage_owed ||
+         up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL))
+        return FRAME_LAYOUT_NONE;
     // A refused frame is judged against what it was tried at, a laid-out
     // one against what it was laid out from.
     bool refused = c->frame_tried.on && !c->frame_owed && c->frame_tried.doc == c->frame_gathered_at &&

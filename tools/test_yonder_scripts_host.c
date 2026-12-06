@@ -17075,6 +17075,37 @@ static void frames_layout_round(bool measure) {
     (void)sheet_land("s.css","p{color:red}");
     frames_load_drop();
 
+    /* A frame is not laid out while its parent frame owes a layout of its
+     * own: the parent's box emptied, the zoom changed, the parent (owed,
+     * boxless) is not laid out, nor the frame inside it against the
+     * parent's old tree. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree!=NULL,"frames layout: a frame inside a frame, both laid out");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: the parent frame's box emptied");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    {
+        uint32_t zoom_was=g.zoom, laid_zoom=b->laid_zoom;
+        zoom_to(zoom_was==1000 ? 1250 : 1000);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(g.page.laid_zoom!=laid_zoom && a->laid_zoom==laid_zoom && b->laid_zoom==laid_zoom,
+              "frames layout: the parent frame owes a layout, the frame inside it is not laid out against its old tree");
+        zoom_to(zoom_was);
+        (void)relayout(true);
+        (void)frames_lay_all();
+    }
+    frames_load_drop();
+
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
      * on screen first; all in one pass when none does. */
     static char urls[40][48];
