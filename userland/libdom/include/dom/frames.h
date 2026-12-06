@@ -213,6 +213,17 @@ uint64_t os64_dom_context_generation(const os64_dom_context_t *);
  * still take work, else NULL. Borrowed: read it again after anything that may
  * run script or publish. */
 os64_dom_t *os64_dom_context_active(const os64_dom_context_t *, uint64_t expected);
+/* Whether the context's frame element, or the element of a frame above it,
+ * was removed or moved while the cluster had a hook (os64_dom_frames_wanted),
+ * from that moment on, discarded or not. Such a context still answers
+ * os64_dom_context_active until its discard, so a host that runs a child's
+ * work asks this first; the discard is the host's (os64_dom_context_discard). */
+bool os64_dom_context_removed(const os64_dom_context_t *);
+/* How many of the cluster's contexts have been marked removed, ever: it rises
+ * by one for each, so a host that saw the same number last time has no
+ * context to look for, and one that sees it rise asks
+ * os64_dom_context_removed of the contexts it holds. */
+uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *);
 /* The parent (NULL at a root). A discarded context keeps the parent it had. */
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *);
 os64_dom_context_t *os64_dom_context_top(const os64_dom_context_t *);

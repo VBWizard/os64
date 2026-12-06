@@ -198,6 +198,17 @@ var prepare_listset40 = prepare_churn40, prepare_listempty40 = prepare_churn40;
 // emptied there, so each removal is from a parent that is not connected.
 function detachedRound() { var d = document.createElement('ul'); d.innerHTML = LIST; d.textContent = ''; }
 var detached40Round = detachedRound, prepare_detached = prepare_churn, prepare_detached40 = prepare_churn40;
+// churnu1, listsetu1: the churn and listset shapes beside ONE iframe nobody
+// touches, so it holds no context in any mode: what a page that owns an
+// iframe pays for keeping libhtml's placement stamp (each placement walks
+// the subtree it moves while the document owns an iframe) and for the
+// host's frame turn (frames_cost.c's frames_follow).
+function makeUntouched(n) {
+  for (var i = 0; i < n; i++) { var f = document.createElement('iframe'); f.name = 'frame' + i; document.body.appendChild(f); }
+  prepare_churn();
+}
+var churnu1Round = churnRound, listsetu1Round = listsetRound;
+var prepare_churnu1 = function () { makeUntouched(1); }, prepare_listsetu1 = prepare_churnu1;
 // touched: an element's id changed and the new name read at once, on the
 // same document and index: what reading a name a change has just touched
 // costs, which is one walk of the document for that name where the switch

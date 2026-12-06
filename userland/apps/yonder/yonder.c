@@ -914,9 +914,11 @@ typedef struct Page {
     // THE PAGE TREE (IFRAME.md § The Page tree): a frame's content is a
     // Page held by the Page whose document has the frame's element.
     // `parent` is that Page, NULL at a root; `frame` is the element, a node
-    // of the parent's document, borrowed and not held (a child is freed
-    // before its parent's document on every path); `first_child` and
-    // `next_sibling` are its frames, in the order they were made. A root
+    // of `frame_doc`, the document holding it, which the child holds while
+    // it lives (a child is freed before that document on every path, and a
+    // detached element must not be reclaimed under a Page that names it);
+    // `first_child` and `next_sibling` are its frames, in the order they
+    // were made. A root
     // is held by value: in a role's slot of `g`, or in a local of the code
     // moving it between slots while that code holds it. A child is on the
     // heap, its parent's. A move of
@@ -924,7 +926,21 @@ typedef struct Page {
     // other struct copy borrows them, and only page_clear frees them.
     struct Page *parent;
     const os64_html_node_t *frame;
+    const os64_html_document_t *frame_doc;
     struct Page *first_child, *next_sibling;
+    // A frame's state with `frames` on (IFRAME.md § The Page tree; § Frames
+    // below): born (P) with an about:blank document and state; LIVE (L)
+    // once script touched it and it was admitted, `frame_host` its host;
+    // REFUSED (R) when admission said no. `frame_doc_cluster`: its document
+    // and state are the cluster's (admission consumed them), so this Page
+    // never frees them. `frame_going`: its element left `frame_doc`, or its
+    // context reads removed, so it goes once its host has departed.
+    // `frame_seen` is frames_match's mark for one walk.
+    yonder_frame_t *frame_host;
+    bool frame_refused, frame_doc_cluster, frame_going, frame_seen;
+    // frames_turn's: this Page's document's placement stamp when its frames
+    // were last matched to it, and at a root its cluster's removal count.
+    uint64_t frames_placed, frames_removed;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -1387,7 +1403,11 @@ static void page_children_free(Page *p);
 
 static void page_clear(Page *p)
 {
-    // Its frames first, each with its own, while its document still is.
+    // Its frames first, each with its own, while its document still is;
+    // a page with frames departs before they go, since its retire is what
+    // ends their hosts (scripts.c, children_end).
+    if (p->first_child != NULL)
+        yonder_scripts_depart(p->scripts);
     page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
@@ -3556,12 +3576,11 @@ static void page_move(Page *to, Page *from)
     os64_memset(from, 0, sizeof(*from));
 }
 
-// A new frame of `parent`'s, last among its frames, filling `frame`: an
-// empty Page with numbers of its own, its document and its scripts' host
-// (made with its serial) the caller's to give it. NULL with no memory.
-// `unused`: its caller in the browser is frames' birth, IFRAME_TRACKER.csv's
-// F.7; the host's page tree case calls it.
-__attribute__((unused)) static Page *page_child_new(Page *parent, const os64_html_node_t *frame)
+// A new frame of `parent`'s, last among its frames, filling `frame`, a
+// node of `doc` (the parent's document), which it holds: an empty Page with
+// numbers of its own, its document and anything else the caller's to give
+// it. NULL with no memory.
+static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const os64_html_node_t *frame)
 {
     Page *child = os64_calloc(1, sizeof(*child));
     if (child == NULL)
@@ -3569,6 +3588,9 @@ __attribute__((unused)) static Page *page_child_new(Page *parent, const os64_htm
     child->serial = child->identity = ++g.pages_made;
     child->parent = parent;
     child->frame = frame;
+    child->frame_doc = doc;
+    if (frame != NULL)
+        os64_html_hold(doc, frame);
     Page **last = &parent->first_child;
     while (*last != NULL)
         last = &(*last)->next_sibling;
@@ -3579,16 +3601,34 @@ __attribute__((unused)) static Page *page_child_new(Page *parent, const os64_htm
 static void sheets_leave(Page *p);
 static void pictures_leave(Page *p);
 
+// Pages marked going and not yet freed (frames_going, page_child_free):
+// frames_settle runs while any is.
+static int32_t s_frames_going;
+
 // A frame taken out of its parent's list and freed, its own frames first
-// (page_clear's): what it has out is cancelled, then it goes.
+// (page_clear's): what it has out is cancelled, its host freed (its
+// departure has answered true: frames_depart, or its root's retire), its
+// hold on its element released, and its document freed unless it is the
+// cluster's, which frees it with the page. A going frame leaves the going
+// count here, whichever path frees it.
 static void page_child_free(Page *child)
 {
     Page **at = &child->parent->first_child;
     while (*at != child)
         at = &(*at)->next_sibling;
     *at = child->next_sibling;
+    if (child->frame_going)
+        s_frames_going--;
     sheets_leave(child);
     pictures_leave(child);
+    yonder_frame_free(child->frame_host);
+    child->frame_host = NULL;
+    if (child->frame != NULL)
+        os64_html_release(child->frame_doc, child->frame);
+    if (child->frame_doc_cluster) {
+        child->way.doc = NULL;
+        child->state = NULL;
+    }
     page_clear(child);
     os64_free(child);
 }
@@ -3599,13 +3639,271 @@ static void page_children_free(Page *p)
         page_child_free(p->first_child);
 }
 
-// The page's frames unloaded, each one's own first (page_departs).
-static void page_children_depart(Page *p)
+// ── Frames (IFRAME.md § The Page tree; F.7.4 and F.7.6) ─────────────────
+//
+// With `frames` on, every connected iframe of a Page's document has a child
+// Page by the end of the pass that connected it, whether or not anything is
+// laid out (all but a sandboxed or srcdoc one: frames_iframe): born (P)
+// with an about:blank document and state and no host.
+// frames_turn, once a pass after the last step that can run script,
+// compares each Page's document's placement stamp (os64_html_iframe_placed)
+// with the one its frames were last matched at, and only when it moved
+// walks that document once (frames_match): a Page with no iframe pays one
+// load a pass. Script touching a frame first births it inside the host's
+// hook (frame_wanted), which admits it (L: a binding and a context in the
+// root's cluster, yonder_frame_admit) or says once on the root's record
+// why not (R; libdom remembers the refusal on the element, so the hook is
+// not asked again until the element is put back). With scripts off a
+// Page never has a host.
+//
+// A frame goes when its element leaves the document (the walk does not
+// find it) or its context reads removed (libdom marks a removed or moved
+// frame at the removal, so script sees it at once): marked `frame_going`
+// and settled at the end of the pass (frames_settle), its host and its
+// frames' hosts departed first (discard, then finish; a BUSY waits for a
+// later pass), then the Page freed. One whose element is still connected
+// (it moved) is born again, unless it has since gained a `sandbox` or a
+// `srcdoc`. A child's own timers and tasks do not run yet
+// (F.7's B3). With the switch off none of this runs.
+
+// frames_match's walks, since the program started (the host's cases count
+// them: a page with no iframe makes none).
+static uint64_t s_frames_walks;
+
+// The document holding `p`'s frames: the parse's while the page arrives
+// (what stream_page gives its Page, read without its copies).
+static os64_html_document_t *frames_doc(Page *p)
+{
+    if (p != &g.stream.page)
+        return p->way.doc;
+    return g.stream.parser != NULL ? os64_html_parser_document(g.stream.parser) : NULL;
+}
+
+// The record of the root `p` belongs to.
+static yonder_diag_t *frames_diag(Page *p)
+{
+    while (p->parent != NULL)
+        p = p->parent;
+    return p == &g.stream.page ? g.stream.diag : p->diag;
+}
+
+// An HTML iframe that gets a Page: not one with a `sandbox` or a `srcdoc`
+// attribute, which F.7 leaves without a frame (srcdoc is F.12's, sandbox
+// F.13's), as the attributes read when the walk or the hook meets it: the
+// hook refuses one, which libdom remembers as it remembers any refusal.
+static bool frames_iframe(const os64_html_node_t *n)
+{
+    return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&
+           os64_html_attr(n, "sandbox") == NULL && os64_html_attr(n, "srcdoc") == NULL;
+}
+
+// Whether `n` is connected (shadow-including) in `doc`.
+static bool frames_connected(const os64_html_document_t *doc, const os64_html_node_t *n)
+{
+    return os64_html_node_document(n) == doc->document && os64_html_shadow_including_root(n) == doc->document;
+}
+
+// `p`'s frame for `element` that is not going, NULL for none.
+static Page *frames_child_of(Page *p, const os64_html_node_t *element)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (c->frame == element && !c->frame_going)
+            return c;
+    return NULL;
+}
+
+// A P frame of `p`'s for `element`, a node of `doc`. NULL with no memory:
+// the next walk, or the next touch, tries again.
+static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
+{
+    os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
+    os64_page_state_t *state = blank != NULL ? os64_page_state_create(blank, 0) : NULL;
+    Page *child = state != NULL ? page_child_new(p, doc, element) : NULL;
+    if (child == NULL) {
+        os64_page_state_free(state);
+        os64_html_document_free(blank);
+        return NULL;
+    }
+    child->way.doc = blank;
+    child->state = state;
+    child->scripting = p->scripting;
+    child->modern = p->modern;
+    os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
+    child->frame_seen = true;
+    return child;
+}
+
+static void frames_going(Page *c)
+{
+    if (!c->frame_going) {
+        c->frame_going = true;
+        s_frames_going++;
+    }
+}
+
+// `doc`'s connected iframes matched to `p`'s frames: births for the new
+// ones, and the ones no longer found marked going.
+static void frames_match(Page *p, const os64_html_document_t *doc)
+{
+    s_frames_walks++;
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        c->frame_seen = false;
+    const os64_html_node_t *root = doc->document;
+    for (const os64_html_node_t *n = root; n != NULL; n = os64_html_shadow_including_next(root, n)) {
+        if (!frames_iframe(n))
+            continue;
+        Page *c = frames_child_of(p, n);
+        if (c != NULL)
+            c->frame_seen = true;
+        else
+            (void)frames_birth(p, doc, n);
+    }
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (!c->frame_seen)
+            frames_going(c);
+}
+
+// `p`'s frames, and theirs, whose contexts read removed, marked going.
+static void frames_mark_removed(Page *p)
 {
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
-        page_children_depart(c);
-        yonder_scripts_depart(c->scripts);
+        if (yonder_frame_removed(c->frame_host))
+            frames_going(c);
+        frames_mark_removed(c);
     }
+}
+
+// Each Page's frames matched to its document when its stamp moved.
+static void frames_follow(Page *p)
+{
+    os64_html_document_t *doc = p->frame_going ? NULL : frames_doc(p);
+    if (doc != NULL) {
+        uint64_t placed = os64_html_iframe_placed(doc);
+        if (placed != p->frames_placed) {
+            p->frames_placed = placed;
+            frames_match(p, doc);
+        }
+    }
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        frames_follow(c);
+}
+
+// One step of the departure of `c`'s host and of every host below it;
+// true once all may be freed.
+static bool frames_depart(Page *c)
+{
+    bool done = yonder_frame_depart(c->frame_host);
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling)
+        done = frames_depart(k) && done;
+    return done;
+}
+
+// The going frames of `p`, and of its frames, freed once their hosts have
+// departed; one whose element is still connected, and still an iframe
+// that gets a Page (frames_iframe), is born again.
+static void frames_settle(Page *p)
+{
+    for (Page *c = p->first_child, *next; c != NULL; c = next) {
+        next = c->next_sibling;
+        if (!c->frame_going) {
+            frames_settle(c);
+            continue;
+        }
+        if (!frames_depart(c))
+            continue;
+        const os64_html_node_t *element = c->frame;
+        const os64_html_document_t *doc = c->frame_doc;
+        bool again = element != NULL && frames_iframe(element) && frames_connected(doc, element);
+        if (again)
+            os64_html_hold(doc, element);       // past the Page's release, for the birth
+        page_child_free(c);
+        if (again) {
+            if (frames_child_of(p, element) == NULL)
+                (void)frames_birth(p, doc, element);
+            os64_html_release(doc, element);
+        }
+    }
+}
+
+// THE FRAMES' TURN: at the end of the pass, after the last step that can
+// run script. For each root: a root whose frame's finish said its runtime
+// failed retires now; frames whose contexts read removed (the cluster's
+// count moved) are marked going; each Page's frames follow its document;
+// and while any Page is going, the going are settled.
+static void frames_turn(void)
+{
+    if (!s_frames_switch)
+        return;
+    PageWalk w;
+    (void)page_walk_first(&w);
+    for (int32_t i = 0; i < w.nroots; i++) {
+        Page *root = w.roots[i];
+        yonder_scripts_t *host = page_scripts(root);
+        if (yonder_scripts_frames_failed(host))
+            yonder_scripts_depart(host);
+        uint64_t removed = yonder_scripts_frames_removed(host);
+        if (removed != root->frames_removed) {
+            root->frames_removed = removed;
+            frames_mark_removed(root);
+        }
+        frames_follow(root);
+        if (s_frames_going > 0)
+            frames_settle(root);
+    }
+}
+
+// THE HOST'S HOOK (frames.h, os64_dom_frames_wanted): script read a frame
+// no context holds. `opaque` is the root's document (scripts_host's
+// options). The frame's Page is found, or born now, under the Page whose
+// binding holds `element`, and admitted; a refusal is said once on the
+// root's record. The hook is set with the root's context
+// (scripts.c, ensure_runtime), so the root's runtime exists here.
+static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    Page *root = page_of_doc(opaque);
+    yonder_scripts_t *host = root != NULL ? page_scripts(root) : NULL;
+    if (host == NULL)
+        return;
+    Page *parent = NULL;
+    if (yonder_scripts_binding(host) == holder) {
+        parent = root;
+    } else {
+        PageWalk w;
+        for (Page *p = page_walk_first(&w); p != NULL && parent == NULL; p = page_walk_next(&w))
+            if (p->frame_host != NULL && yonder_frame_binding(p->frame_host) == holder)
+                parent = p;
+    }
+    if (parent == NULL || !frames_iframe(element))
+        return;
+    // libdom asks only for an element no context holds, so a Page found with
+    // a host, or with a document an earlier admission spent, belongs to the
+    // frame the element was before it was taken out and put back in this
+    // task (its context reads removed): that one goes at the end of the
+    // pass, and the element is a new frame now.
+    Page *c = frames_child_of(parent, element);
+    if (c != NULL && (c->frame_host != NULL || c->frame_doc_cluster)) {
+        frames_going(c);
+        c = NULL;
+    }
+    if (c == NULL)
+        c = frames_birth(parent, frames_doc(parent), element);
+    if (c == NULL)
+        return;
+    yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element);
+    c->frame_doc_cluster = a.consumed;
+    c->frame_host = a.frame;
+    c->frame_refused = a.frame == NULL;
+    if (a.frame != NULL)
+        return;
+    const char *why = a.why == YONDER_FRAME_LIMIT
+        ? "not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)"
+        : a.why == YONDER_FRAME_MEMORY
+        ? "not admitted: the page's script memory has no room for another window (yonder.conf's script_memory_mb)"
+        : a.why == YONDER_FRAME_BORROWED
+        ? (c->way.model != NULL ? "not admitted: its document has a borrower (its model)"
+                                : "not admitted: its document has a borrower (a hold, a pin or a range)")
+        : "not admitted: its window could not be made";
+    yonder_diag_failed(frames_diag(parent), "frame", why);
 }
 
 // What marked the whole view for a paint (mark_whole), counted by the
@@ -6896,7 +7194,8 @@ static void page_departs(void)
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
     census_depart(&g.page);
-    page_children_depart(&g.page);
+    // Its frames' hosts first: the root's retire ends them (scripts.c,
+    // children_end).
     yonder_scripts_depart(g.page.scripts);
 }
 
@@ -7389,8 +7688,11 @@ static void stream_drop(void)
     if (g.asker == ASK_WORKER)
         bar_forget();
     os64_html_document_t *doc = g.stream.parser != NULL ? os64_html_parser_abandon(g.stream.parser) : NULL;
-    // Its frames go first, as page_clear's do: the stream's page is never
-    // given to page_clear.
+    // Its frames go first, as page_clear's do (the stream's page is never
+    // given to page_clear); a page with frames departs before they go,
+    // since its retire is what ends their hosts (scripts.c, children_end).
+    if (g.stream.page.first_child != NULL)
+        yonder_scripts_depart(g.stream.scripts);
     page_children_free(&g.stream.page);
     // The sheets it sent for are not wanted; their holds are on the
     // document, which goes last.
@@ -17862,7 +18164,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .referrer = referrer, .last_modified = modified, .focus = script_focus,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
-        .frames = s_frames_switch};
+        .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -28278,6 +28580,8 @@ int main(int argc, char **argv)
         before_paint();
         tr_call(YONDER_TR_INTERSECTIONS);
         observed = intersections_turn() || observed;
+        tr_call(YONDER_TR_IFRAMES);
+        frames_turn();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
         glass_paint();

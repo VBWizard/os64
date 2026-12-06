@@ -130,6 +130,17 @@ struct HDoc {
     /* The document's live ranges (range.c), or NULL: a mutation with none
      * tests this one pointer and runs no range step. */
     struct os64_html_range *ranges;
+    /* Owned HTML iframe elements, connected or not, template contents
+     * included (os64_html_iframe_count). A tag never changes, so the count
+     * moves where a node is made, adopted, merged or reclaimed, and only
+     * there. A placement reads it to decide whether to walk for the stamp
+     * below. */
+    size_t iframes;
+    /* THE PLACEMENT STAMP (os64_html_iframe_placed): rises when a subtree
+     * holding an HTML iframe is linked into or unlinked from a tree of this
+     * document (h_link, h_detach). The subtree is walked only while a count
+     * says an iframe exists, and nothing allocates. */
+    uint64_t iframe_placed;
 };
 /* A group coordinates retention, not document mutation notifications. The
  * first member owns the detached-unit queues; physical ledgers stay separate. */
@@ -412,6 +423,11 @@ void d_fatal(const char *sentence);
 size_t d_owned_bytes(const HDoc *owner, const HNode *node);
 size_t d_pending_bytes(const HDoc *d);
 bool d_form_input(const HNode *node);
+/* Whether the node is an HTML iframe element (HDoc.iframes). */
+static inline bool d_iframe(const HNode *node)
+{
+    return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IFRAME;
+}
 HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
                        const char *utf8, size_t len, bool scripting, bool keep_root,
                        uint64_t max_work, uint64_t *work, int64_t *status);

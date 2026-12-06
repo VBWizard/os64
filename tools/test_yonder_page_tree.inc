@@ -1,14 +1,17 @@
-/* THE PAGE TREE (IFRAME.md § The Page tree). The browser makes no frame
- * yet, so these cases make one by hand, a Page under a root with a
- * document and a scripts' host of its own, and show that every finder,
- * every arrival and every host list reaches it, that a move of its root
- * takes it along, that its root's departure retires its scripts first,
- * and that it is freed once, with its root. */
+/* THE PAGE TREE (IFRAME.md § The Page tree). These cases make a frame by
+ * hand, a Page under a root with a document and a scripts' host of its
+ * own (a shape the browser's frames never take: theirs borrow the root's,
+ * test_yonder_scripts_host.c's frames_child_cases), and show that every
+ * finder, every arrival and every host list reaches it, that a move of its
+ * root takes it along, that its root's departure retires the root's
+ * scripts and leaves a Page's own host to go with its Page, and that it is
+ * freed once, with its root. */
 
 /* A frame of `parent`'s from `html`, filling `frame`: its document, its
  * state and its scripts' host, made with its own serial. */
 static Page *tree_frame(Page *parent, const os64_html_node_t *frame, const char *html) {
-    Page *child=page_child_new(parent,frame);
+    Page *child=page_child_new(parent,parent==&g.stream.page ? os64_html_parser_document(g.stream.parser)
+                                                         : parent->way.doc,frame);
     if(child==NULL) return NULL;
     child->way.doc=parse_file((const uint8_t *)html,strlen(html),true);
     child->state=os64_page_state_create(child->way.doc,0);
@@ -206,17 +209,16 @@ static void page_tree_shown(void) {
           page_of_doc(child->way.doc)==child,
         "page tree: and they come back with it");
 
-    /* Departing: the frames' scripts are retired, then the root's. Each
-     * retirement commits what its storage owes, so the root's write of
-     * `k` is the one the file is left holding. */
+    /* Departing retires the root's scripts, which commits what its storage
+     * owes; a Page's own host is no frame of the root's, so it goes with
+     * its Page, committing then. */
     page_departs();
-    check(!yonder_scripts_alive(child->scripts) && !yonder_scripts_alive(nested->scripts) &&
-          !yonder_scripts_alive(second->scripts) && !yonder_scripts_alive(g.page.scripts) &&
-          yonder_scripts_timer_next(child->scripts)==UINT64_MAX,
-        "page tree: the page departing retires its frames' scripts with its own");
-    check(store_holds("k","root"),
-        "page tree: the frames' scripts are retired before the root's");
+    check(yonder_scripts_alive(child->scripts) && yonder_scripts_alive(nested->scripts) &&
+          yonder_scripts_alive(second->scripts) && !yonder_scripts_alive(g.page.scripts) &&
+          store_holds("k","root"),
+        "page tree: the page departing retires its own scripts and commits their write");
     page_tree_storage_end();
+    check(store_holds("k","frame"),"page tree: the frame's own host commits its write as its Page goes");
     check(live==before,"page tree: the frames are freed with their root, nothing left");
 }
 
@@ -251,8 +253,9 @@ static void page_tree_arriving(void) {
           page_of_host(child->scripts)==child && g.stream.page.first_child==NULL,
         "page tree: the arriving page's frames arrive with it");
 
-    /* The next page: this one departs as the next one's parse begins, its
-     * frame's scripts first, and is freed with its frame when it arrives. */
+    /* The next page: this one departs as the next one's parse begins (its
+     * frame's own host goes with its Page), and is freed with its frame
+     * when the next one arrives. */
     start_trip("http://fixture.test/q",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     html=pad_page("<p>next</p>");
     h=stream_head("text/html","",false);
@@ -260,8 +263,9 @@ static void page_tree_arriving(void) {
     stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
     free(html);
     for(int i=0;i<50 && stream_turn();i++) {}
-    check(g.stream.parser!=NULL && g.page.first_child==child && !yonder_scripts_alive(child->scripts),
-        "page tree: the page left departs its frame's scripts as the next one's parse begins");
+    check(g.stream.parser!=NULL && g.page.first_child==child && !yonder_scripts_alive(g.page.scripts) &&
+          yonder_scripts_alive(child->scripts),
+        "page tree: the page left departs as the next one's parse begins");
     uint64_t left=g.page.identity;
     stream_post_verdict(true,OS64_FETCH_OK,"");
     check(loop_settle() && !g.stream.active && g.page.identity!=left && g.page.first_child==NULL,

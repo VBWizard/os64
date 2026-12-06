@@ -1328,12 +1328,19 @@ static void door_reader_nested_cases(door_settled_fn settled)
         "assert(wa!==null&&wb!==null&&wb.parent===wa&&wb.top===window&&wa.length===2,'a frame in a frame');",
         "frames door readers, nested: the outer frame and its first inner frame are made");
     door_check(n.calls == 2, "frames door readers, nested: one ask each");
+    os64_dom_context_t *inner_context = os64_dom_context_child(n.outer_context, 0);
+    uint64_t removed = os64_dom_cluster_frames_removed(page.cluster);
+    door_check(inner_context && !os64_dom_context_removed(n.outer_context) && !os64_dom_context_removed(inner_context) &&
+        !os64_dom_context_removed(NULL) && os64_dom_cluster_frames_removed(NULL) == 0,
+        "frames door readers, nested: no context reads removed before a removal");
     door_run(page.realm,
         "const list=document.getElementById('list');"
         "list.innerHTML='<li>a</li><li>b</li>'+'<li>c</li>'.repeat(50);list.textContent='';"
         "const d=document.createElement('div');d.innerHTML='<p><b>x</b></p>';d.firstChild.remove();"
         "assert(!wa.closed&&!wb.closed&&frames.length===1&&frames[0]===wa,'removals elsewhere leave the frames');",
         "frames door readers, nested: a drained fragment, an emptied list and a detached removal mark nothing");
+    door_check(os64_dom_cluster_frames_removed(page.cluster) == removed,
+        "frames door readers, nested: removals elsewhere leave the count");
     door_run(page.realm,
         "document.getElementById('box').remove();"
         "assert(wa.closed===true&&wb.closed===true,'both windows close');"
@@ -1343,6 +1350,19 @@ static void door_reader_nested_cases(door_settled_fn settled)
         "assert(frames.length===0,'counted no more');",
         "frames door readers, nested: removing the outer iframe removes the frames in it");
     door_check(n.calls == 2, "frames door readers, nested: no iframe in the removed frame asked the hook");
+    uint64_t outer_generation = os64_dom_context_generation(n.outer_context),
+             inner_generation = os64_dom_context_generation(inner_context);
+    door_check(os64_dom_cluster_frames_removed(page.cluster) == removed + 2 &&
+        os64_dom_context_removed(n.outer_context) && os64_dom_context_removed(inner_context),
+        "frames door readers, nested: the removal marks both contexts and counts each");
+    door_check(os64_dom_context_active(n.outer_context, outer_generation) == n.outer &&
+        os64_dom_context_active(inner_context, inner_generation) != NULL,
+        "frames door readers, nested: a removed context still answers active until its discard");
+    door_check(os64_dom_context_discard(inner_context, inner_generation, &out) == OS64_JS_OK &&
+        os64_dom_context_discard(n.outer_context, outer_generation, &out) == OS64_JS_OK &&
+        os64_dom_context_removed(n.outer_context) && os64_dom_context_removed(inner_context) &&
+        !os64_dom_context_active(n.outer_context, outer_generation),
+        "frames door readers, nested: the host's discard; a discarded context still reads removed");
     door_run(page.realm,
         "const box=document.createElement('div');document.body.append(box);"
         "box.append(outer);"
@@ -1350,6 +1370,8 @@ static void door_reader_nested_cases(door_settled_fn settled)
         "assert(na!==null&&na!==wa&&wa.closed&&wb.closed&&frames[0]===na,'a new outer frame; the old inner stays closed');",
         "frames door readers, nested: the outer iframe put back is a new frame");
     door_check(n.calls == 3, "frames door readers, nested: the outer iframe put back asked again");
+    door_check(os64_dom_cluster_frames_removed(page.cluster) == removed + 2,
+        "frames door readers, nested: a discard and a new frame leave the count");
     door_close(&page);
     door_check(settled(), "frames door readers, nested: teardown returns every allocation");
 }

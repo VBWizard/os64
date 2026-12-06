@@ -436,6 +436,24 @@ uint64_t os64_html_version(const os64_html_document_t *doc);
  * NULL answers zero. Zero permits skipping explicit-owner scans; a nonzero
  * count does not establish that an affected radio is in the document tree. */
 size_t os64_html_form_input_count(const os64_html_document_t *doc);
+/* Owned HTML iframe elements, connected or detached, template contents
+ * included. NULL answers zero. Zero says the document holds no iframe
+ * anywhere, so a host may skip looking for frames; a nonzero count does not
+ * say one is connected. Insertion and removal leave it (they move the
+ * placement stamp below). */
+size_t os64_html_iframe_count(const os64_html_document_t *doc);
+/* THE PLACEMENT STAMP: rises whenever a subtree holding an HTML iframe (its
+ * shadow trees included; the contents of a template in it not, since they
+ * stay in their own tree when the template moves) is linked into or unlinked
+ * from any tree of the document: connected, detached, or a template's
+ * contents. A deep clone links its copies, so it can raise it too. It never
+ * rises otherwise: an attribute, text, or a subtree with no iframe leaves
+ * it. A host that saw
+ * the same stamp last time knows no iframe has come or gone; one that sees
+ * it move looks again (a rise may be for a detached tree). A subtree is
+ * walked for an iframe only while the document owns one, and keeping the
+ * stamp allocates nothing. NULL answers zero. */
+uint64_t os64_html_iframe_placed(const os64_html_document_t *doc);
 /* Whether a live node's current document record belongs to this arena,
  * connected or detached. Windowless document records can share an arena.
  * NULL answers false. This is mutation ownership, not storage membership. */

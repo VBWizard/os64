@@ -191,9 +191,13 @@ void d_context_release_frames(os64_dom_cluster_t *cluster, const os64_dom_t *hol
  * through contentWindow). A frame with no context yet is offered to the hook
  * when script reads it (d_frame_ask).
  *
- * The list is kept on the holder binding, keyed on the document's version
- * and made by a walk at the first read after a change, so a page that never
- * reads its frames pays nothing for it and keeps no listener for it. */
+ * The list is kept on the holder binding, keyed on the document's placement
+ * stamp (os64_html_iframe_placed) and made by a walk at the first read after
+ * it moved, so a page that never reads its frames pays nothing for it and
+ * keeps no listener for it, and one that changes attributes, text or
+ * subtrees with no iframe between reads keeps its list. The borrow is sound
+ * on that key: a listed iframe leaves the document tree, or moves in it,
+ * only by a placement of a subtree holding it, which moves the stamp. */
 static bool frame_iframe(const os64_html_node_t *node)
 {
     return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IFRAME;
@@ -207,8 +211,8 @@ bool d_frames_counted(const DBrowsingContext *context)
 
 int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count)
 {
-    uint64_t version = os64_html_version(holder->document);
-    if (!holder->frames.made || holder->frames.version != version) {
+    uint64_t placed = os64_html_iframe_placed(holder->document);
+    if (!holder->frames.made || holder->frames.placed != placed) {
         const os64_html_node_t *root = holder->document->document;
         size_t found = 0;
         for (const os64_html_node_t *node = root->first_child; node; node = d_walk_next(root, node))
@@ -227,7 +231,7 @@ int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *con
         for (const os64_html_node_t *node = root->first_child; node; node = d_walk_next(root, node))
             if (frame_iframe(node)) holder->frames.at[found++] = node;
         holder->frames.count = found;
-        holder->frames.version = version;
+        holder->frames.placed = placed;
         holder->frames.made = true;
     }
     *at = holder->frames.at;
@@ -334,6 +338,7 @@ static void frame_remove_subtree(DBrowsingContext *top)
 {
     DBrowsingContext *at = top;
     for (;;) {
+        if (!at->frame_removed) at->cluster->frames_removed++;
         at->frame_removed = true;
         if (at->first_child) { at = at->first_child; continue; }
         while (at != top && !at->next_sibling) at = at->parent;
@@ -754,6 +759,16 @@ uint64_t os64_dom_context_generation(const os64_dom_context_t *context)
 os64_dom_t *os64_dom_context_active(const os64_dom_context_t *context, uint64_t expected)
 {
     return d_browsing_context_target(context, expected);
+}
+
+bool os64_dom_context_removed(const os64_dom_context_t *context)
+{
+    return context && context->frame_removed;
+}
+
+uint64_t os64_dom_cluster_frames_removed(const os64_dom_cluster_t *cluster)
+{
+    return cluster ? cluster->frames_removed : 0;
 }
 
 os64_dom_context_t *os64_dom_context_parent(const os64_dom_context_t *context)

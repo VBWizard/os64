@@ -177,6 +177,8 @@ void d_transfer_blocks(HDoc *to, HDoc *from)
     to->records += from->records;
     to->form_inputs += from->form_inputs;
     from->form_inputs = 0;
+    to->iframes += from->iframes;
+    from->iframes = 0;
     from->pub.arena_bytes = sizeof(*from);
 }
 void *h_alloc(os64_html_parser_t *p, size_t size)
@@ -476,6 +478,14 @@ size_t os64_html_form_input_count(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->form_inputs : 0;
 }
+size_t os64_html_iframe_count(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->iframes : 0;
+}
+uint64_t os64_html_iframe_placed(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->iframe_placed : 0;
+}
 bool os64_html_owns_node(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
     return doc && node && (node->kind == OS64_HTML_DOCUMENT ? node : h_meta(node)->document)->document_id
@@ -734,10 +744,30 @@ HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
         h_refuse(p, why);
     return n;
 }
+/* Whether `n`'s subtree, shadow trees included, holds an HTML iframe. A
+ * template's contents are left out: they stay in their own tree when the
+ * template moves. Asked only while a count says the document owns an
+ * iframe, so a document that owns none never walks. */
+static bool holds_iframe(const HNode *n)
+{
+    for (const HNode *at = n; at; at = os64_html_shadow_including_next(n, at))
+        if (d_iframe(at))
+            return true;
+    return false;
+}
+/* The placement stamp moves for `n` going into or out of a tree of `stamp`'s
+ * document. `owner` is the document whose count covers `n`'s iframes; both
+ * are asked, since a node crossing documents may be counted by either. */
+static void iframe_placement(HDoc *stamp, const HDoc *owner, const HNode *n)
+{
+    if ((stamp->iframes || owner->iframes) && holds_iframe(n))
+        stamp->iframe_placed++;
+}
 void h_detach(HDoc *d, HNode *n)
 {
     if (!n->parent)
         return;
+    iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n);
     /* The ranges first: a boundary leaving the subtree moves its hold while
      * the subtree is still counted in its unit, so h_unlink's accounting
      * moves the holds that remain, not one already gone. */
@@ -780,6 +810,7 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
 {
     HNode *document = parent == &d->root && d->node_document ? d->node_document
                         : (HNode *)os64_html_node_document(parent);
+    iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) d_document_walk(n, document);
     d_linking(d, parent, n);
     n->parent = parent;

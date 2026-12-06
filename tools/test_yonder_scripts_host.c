@@ -15022,6 +15022,340 @@ static void frames_root_cases(void) {
     check(frames_consumed_discarded > 0, "frames start: the sweep reached a root context consumed and discarded");
 }
 
+/* A FRAME IS BORN AND DEPARTS (IFRAME.md F.7.4 and F.7.6; yonder.c § Frames):
+ * the lifecycle's rows with the switch on, and with it off a page with
+ * iframes that makes no Page for them. `code` runs as one task of the page
+ * on screen (a javascript: address, so no `%` in it). */
+static bool frames_js(const char *code) {
+    char address[8192];
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    return yonder_scripts_address(g.page.scripts,address,NULL) && script_turn();
+}
+static int frames_children(const Page *p) {
+    int n=0;
+    for (const Page *c=p->first_child;c!=NULL;c=c->next_sibling) n++;
+    return n;
+}
+static Page *frames_of(Page *p, const char *id) {
+    for (Page *c=p->first_child;c!=NULL;c=c->next_sibling) {
+        const os64_html_attr_t *a=c->frame!=NULL ? os64_html_attr(c->frame,"id") : NULL;
+        if (a!=NULL && os64_streq(a->value,id) && !c->frame_going) return c;
+    }
+    return NULL;
+}
+static void frames_child_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[200];
+    size_t left_busy, left = yonder_scripts_frames_left(&left_busy);
+
+    /* Birth by the parser, scripts on and off; a page with no iframe walks
+     * nothing, and a turn with nothing placed walks nothing. */
+    for (int scripts = 0; scripts < 2; scripts++) {
+        /* The page once first, the heap counted after: the window keeps
+         * what a page's text and layout first use (frames_root_cases'). */
+        probe_page("<p id=out>-</p><iframe id=a></iframe><div><iframe id=b name=bee></iframe></div>",scripts==1);
+        frames_turn();
+        probe_drop();
+        uint64_t walks = s_frames_walks;
+        probe_page("<p id=out>-</p><p>none</p>",scripts==1);
+        frames_turn(); frames_turn();
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): a page with no iframe walks nothing and has no frame",
+                 mode,scripts?"on":"off");
+        check(s_frames_walks==walks && g.page.first_child==NULL && os64_html_iframe_placed(g.page.way.doc)==0,name);
+        probe_drop();
+        size_t before = live;
+        probe_page("<p id=out>-</p><iframe id=a></iframe><div><iframe id=b name=bee></iframe></div>",scripts==1);
+        frames_turn();
+        uint64_t walked = s_frames_walks;
+        frames_turn();
+        Page *a = frames_of(&g.page,"a"), *b = frames_of(&g.page,"b");
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): the parser's iframes are born, P, by the end of the pass",
+                 mode,scripts?"on":"off");
+        check(s_frames_switch ? frames_children(&g.page)==2 && a!=NULL && b!=NULL && a->way.doc!=NULL &&
+                                a->state!=NULL && a->frame_host==NULL && !a->frame_refused &&
+                                os64_streq(a->way.url,"about:blank") && a->parent==&g.page &&
+                                a->frame_doc==g.page.way.doc
+                              : g.page.first_child==NULL,name);
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): a turn with nothing placed walks nothing",
+                 mode,scripts?"on":"off");
+        check(s_frames_walks==walked,name);
+        probe_drop();
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): the page's drop frees its frames and returns the heap",
+                 mode,scripts?"on":"off");
+        check(live==before,name);
+    }
+    if (!s_frames_switch) {
+        probe_page("<p id=out>-</p><iframe id=a></iframe><script>"
+            "document.getElementById('out').textContent=String(document.getElementById('a').contentWindow)</script>",true);
+        script_turn(); frames_turn();
+        check(probe_text_is("out","null") && g.page.first_child==NULL,
+              "frames child (frames off): a touched iframe has no window and no Page");
+        probe_drop();
+        return;
+    }
+
+    /* A sandboxed or srcdoc iframe gets no Page, and no window when touched. */
+    probe_page("<p id=out>-</p><iframe id=sb sandbox></iframe><iframe id=sd srcdoc='<p>x</p>'></iframe>"
+               "<iframe id=ok></iframe>",true);
+    frames_turn();
+    check(frames_children(&g.page)==1 && frames_of(&g.page,"ok")!=NULL,
+          "frames child: a sandboxed or srcdoc iframe is born no Page");
+    check(frames_js("document.getElementById('out').textContent=[document.getElementById('sb').contentWindow===null,"
+                    "document.getElementById('sd').contentWindow===null].join(',')") &&
+          probe_text_is("out","true,true") && frames_children(&g.page)==1,
+          "frames child: and touched, it is refused a window");
+    probe_drop();
+
+    /* Birth by script and by a timer with no relayout, then the touch. */
+    probe_page("<p id=out>-</p><script>"
+        "var f=document.createElement('iframe');f.id='s';document.body.appendChild(f);"
+        "setTimeout(function(){var t=document.createElement('iframe');t.id='t';document.body.appendChild(t)},10)"
+        "</script>",true);
+    script_turn(); frames_turn();
+    check(frames_of(&g.page,"s")!=NULL && frames_of(&g.page,"s")->frame_host==NULL && frames_of(&g.page,"t")==NULL,
+          "frames child: an iframe a script appends is born by the end of its pass, untouched");
+    flow_tree_t *tree = g.page.tree;
+    os64_js_outcome_t fired;
+    now_ms = yonder_scripts_timer_next(g.page.scripts);
+    check(yonder_scripts_timer_fire(g.page.scripts,now_ms,&fired),"frames child: the timer fires");
+    frames_turn();
+    check(frames_of(&g.page,"t")!=NULL,"frames child: an iframe a timer appends is born by the end of its pass");
+    check(g.page.tree==tree,"frames child: with no relayout");
+    check(frames_js("var w=document.getElementById('s').contentWindow;"
+                    "document.getElementById('out').textContent=[w!==null,w.parent===window,w.document.URL,"
+                    "frames.length,frames[0]===w].join(',')") &&
+          probe_text_is("out","true,true,about:blank,2,true"),
+          "frames child: the touch makes its window, an about:blank document whose parent is the page");
+    Page *s = frames_of(&g.page,"s");
+    check(s!=NULL && s->frame_host!=NULL && s->frame_doc_cluster && !s->frame_refused &&
+          frames_of(&g.page,"t")->frame_host==NULL,
+          "frames child: the touched frame is admitted (L), the other stays born (P)");
+
+    /* Removal: seen by script at once, the Page there until the pass ends,
+     * then discarded, finished and freed. */
+    check(frames_js("var f=document.getElementById('s'),w=f.contentWindow;f.remove();"
+                    "document.getElementById('out').textContent=[w.closed,f.contentWindow===null,frames.length].join(',')") &&
+          probe_text_is("out","true,true,1"),
+          "frames child: a removal is seen by script at once");
+    s = NULL;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling)
+        if (c->frame_host!=NULL) s=c;
+    check(s!=NULL && yonder_frame_removed(s->frame_host),
+          "frames child: its Page waits for the end of the pass, its context read removed");
+    frames_turn();
+    check(frames_children(&g.page)==1 && frames_of(&g.page,"t")!=NULL && s_frames_going==0,
+          "frames child: the end of the pass discards, finishes and frees it");
+
+    /* Removed and put back in one task: a new frame, born again. */
+    check(frames_js("var f=document.getElementById('t'),w=f.contentWindow;f.remove();document.body.append(f);"
+                    "var n=f.contentWindow;document.getElementById('out').textContent=[n!==null,n!==w,w.closed].join(',')") &&
+          probe_text_is("out","true,true,true"),
+          "frames child: removed and put back in one task is a new window");
+    frames_turn();
+    Page *t = frames_of(&g.page,"t");
+    check(frames_children(&g.page)==1 && t!=NULL && t->frame_host!=NULL && !yonder_frame_removed(t->frame_host) &&
+          s_frames_going==0,
+          "frames child: the old frame departs at the end of the pass, the new one is its Page");
+
+    /* A frame in a frame, and the outer removed: both go. */
+    check(frames_js("var w=document.getElementById('t').contentWindow,d=w.document,i=d.createElement('iframe');"
+                    "i.id='inner';d.body.appendChild(i);var iw=i.contentWindow;"
+                    "document.getElementById('out').textContent=[iw!==null,iw.parent===w,iw.top===window].join(',')") &&
+          probe_text_is("out","true,true,true"),
+          "frames child: a frame's own iframe touched is a frame in a frame");
+    frames_turn();
+    t = frames_of(&g.page,"t");
+    check(t!=NULL && frames_of(t,"inner")!=NULL && frames_of(t,"inner")->frame_host!=NULL,
+          "frames child: the inner frame's Page is the outer's child");
+    check(frames_js("document.getElementById('t').remove()"),"frames child: the outer iframe removed");
+    frames_turn();
+    check(g.page.first_child==NULL && s_frames_going==0,"frames child: the outer frame and its own go together");
+    probe_drop();
+    check(yonder_scripts_frames_left(NULL)==left,"frames child: no root retired with a frame unfinished");
+
+    /* A touched iframe that gains `sandbox` departs at the next placement
+     * and is not born again, then or at any later placement. */
+    probe_page("<p id=out>-</p><iframe id=x></iframe>",true);
+    script_turn(); frames_turn();
+    check(frames_js("var x=document.getElementById('x');x.contentWindow;x.setAttribute('sandbox','');"
+                    "var p=document.createElement('iframe');p.id='p1';document.body.appendChild(p)") &&
+          frames_of(&g.page,"x")!=NULL && frames_of(&g.page,"x")->frame_host!=NULL,
+          "frames child: a touched iframe gains sandbox, and something is placed");
+    Page *xp = frames_of(&g.page,"x");
+    const os64_html_node_t *sandboxed = xp!=NULL ? xp->frame : NULL;
+    frames_turn();
+    bool x_page = false;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
+    check(!x_page && frames_children(&g.page)==1 && frames_of(&g.page,"p1")!=NULL && s_frames_going==0,
+          "frames child: it departs at the end of the pass and is not born again");
+    check(frames_js("var p=document.createElement('iframe');p.id='p2';document.body.appendChild(p)"),
+          "frames child: something placed again");
+    frames_turn();
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
+    check(!x_page && frames_children(&g.page)==2 && frames_of(&g.page,"p2")!=NULL,
+          "frames child: and the next placement births only what it placed");
+    probe_drop();
+
+    /* Going Pages freed by a teardown before their settle (page_clear's
+     * path) leave the going count: the turn has no Page left to settle. */
+    size_t going_live = live;
+    probe_page("<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe>",true);
+    script_turn(); frames_turn();
+    check(frames_js("var a=document.getElementById('a');a.contentWindow;a.remove();document.getElementById('b').remove()"),
+          "frames child: a touched frame and an untouched one removed");
+    frames_follow(&g.page);                     /* the turn's marking, without its settle */
+    check(s_frames_going==2,"frames child: both are marked going");
+    probe_drop();
+    check(s_frames_going==0 && live==going_live && s_kept==NULL,
+          "frames child: freed by the page's drop before their settle, they leave the going count");
+
+    /* The holder navigates, the setting changes, the window closes, each
+     * with a touched frame: its host ended by the root's retire. */
+    const char *touched = "<p id=out>-</p><iframe id=a></iframe>"
+        "<script>document.getElementById('out').textContent=String(document.getElementById('a').contentWindow!==null)</script>";
+    for (int how = 0; how < 3; how++) {
+        size_t before = live;
+        probe_page(touched,true);
+        script_turn(); frames_turn();
+        Page *a = frames_of(&g.page,"a");
+        bool admitted = probe_text_is("out","true") && a!=NULL && a->frame_host!=NULL;
+        if (how == 0) page_departs();
+        else if (how == 1) settings_use(YONDER_AGENT,false,5);
+        bool ended = a!=NULL && (how == 2 || (yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host)));
+        frames_turn();
+        probe_drop();
+        if (how == 1) settings_use(YONDER_AGENT,true,5);
+        snprintf(name,sizeof(name),"frames child: %s with a touched frame ends its host and returns the heap",
+                 how == 0 ? "the holder navigating" : how == 1 ? "scripts turned off" : "the window closing");
+        check(admitted && ended && live==before && s_kept==NULL,name);
+    }
+    check(yonder_scripts_frames_left(NULL)==left,"frames child: the teardown door left no frame unfinished");
+
+    /* The root retired by its budget while a frame's function is on the
+     * stack: the run has returned by the time the root retires, so neither
+     * of the frame's calls answers BUSY, but the overrun has failed the
+     * runtime, so neither can be made and the frame is the drain's (DEAD). */
+    size_t budget_live = live;
+    probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
+    script_turn();
+    yonder_scripts_set_execution_ms(g.page.scripts,50);
+    clock_step=1000;                     /* as loop_overrun's: the deadline ends it */
+    frames_js("var w=document.getElementById('a').contentWindow;w.Function('for(;;){}')()");
+    clock_step=0;
+    Page *a = frames_of(&g.page,"a");
+    size_t busy_after, left_after = yonder_scripts_frames_left(&busy_after);
+    check(a!=NULL && a->frame_host!=NULL && !yonder_scripts_alive(g.page.scripts) &&
+          yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host) &&
+          left_after==left+1 && busy_after==left_busy,
+          "frames child: a root retired by its budget inside a frame's function leaves the frame to the drain, "
+          "the runtime failed and no call busy");
+    frames_turn();
+    probe_drop();
+    check(live==budget_live && s_kept==NULL,"frames child: and the page's drop returns the heap");
+    left = left_after;
+
+    /* A borrower: refused (R) with one line on the record, not asked again
+     * while the element stays, asked again once it is put back. */
+    probe_diag = true;
+    probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
+    script_turn(); frames_turn();
+    a = frames_of(&g.page,"a");
+    const os64_html_node_t *held = a!=NULL ? a->way.doc->document->first_child : NULL;
+    if (held != NULL) os64_html_hold(a->way.doc,held);
+    check(frames_js("document.getElementById('out').textContent=[document.getElementById('a').contentWindow===null,"
+                    "document.getElementById('a').contentWindow===null].join(',')") &&
+          probe_text_is("out","true,true") && a->frame_refused && a->frame_host==NULL && !a->frame_doc_cluster &&
+          frames_record_has("FAILED frame: not admitted: its document has a borrower (a hold, a pin or a range)"),
+          "frames child: a document with a borrower is refused (R), and the record says why");
+    if (held != NULL) os64_html_release(a->way.doc,held);
+    check(frames_js("document.getElementById('out').textContent=String(document.getElementById('a').contentWindow)") &&
+          probe_text_is("out","null"),
+          "frames child: a refused frame is not asked again while its element stays");
+    check(frames_js("var f=document.getElementById('a');f.remove();document.body.append(f);"
+                    "document.getElementById('out').textContent=String(f.contentWindow!==null)") &&
+          probe_text_is("out","true"),
+          "frames child: put back, it is asked again and admitted");
+    frames_turn();
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag = false;
+
+    /* THE CAP: a page that makes, touches and removes a frame 70 times gets
+     * 64 windows (the root is the 65th realm, discarded ones count); the
+     * 65th is refused, says so once, and is not asked again. */
+    probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+    probe_page("<p id=out>-</p>",true);
+    probe_script_memory=0;
+    script_turn();
+    check(frames_js("var got=0;for(var i=0;i<70;i++){var f=document.createElement('iframe');"
+                    "document.body.appendChild(f);if(f.contentWindow!==null)got++;f.remove();}"
+                    "var last=document.createElement('iframe');last.id='last';document.body.appendChild(last);"
+                    "document.getElementById('out').textContent=[got,last.contentWindow===null,last.contentWindow===null].join(',')") &&
+          probe_text_is("out","64,true,true"),
+          "frames child: 70 frames made, touched and removed get 64 windows, and the next none");
+    frames_turn();
+    Page *last = frames_of(&g.page,"last");
+    check(frames_children(&g.page)==1 && last!=NULL && last->frame_refused && s_frames_going==0,
+          "frames child: the 64 departed Pages are freed, the refused one stays (R)");
+    probe_drop();
+
+    /* With a smaller script heap the engine's headroom is the wall: the
+     * departed frames' realms keep their memory, and the record says so. */
+    probe_diag = true;
+    probe_script_memory=(size_t)64<<20;
+    probe_page("<p id=out>-</p>",true);
+    probe_script_memory=0;
+    script_turn();
+    check(frames_js("var got=0;for(var i=0;i<70;i++){var f=document.createElement('iframe');"
+                    "document.body.appendChild(f);if(f.contentWindow!==null)got++;f.remove();}"
+                    "document.getElementById('out').textContent=String(got)") &&
+          atoi(probe_text_of("out"))>0 && atoi(probe_text_of("out"))<64 &&
+          frames_record_has("FAILED frame: not admitted: the page's script memory has no room for another window"),
+          "frames child: a 64 MiB script heap makes fewer windows, and the record says why");
+    printf("frames child: a 64 MiB script heap made %s windows (host)\n",probe_text_of("out"));
+    frames_turn();
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag = false;
+
+    /* The page arriving: a frame its script touched goes when the stream
+     * is dropped, after its root departs. */
+    size_t before = live;
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page("<p id=t>arriving</p><iframe id=f></iframe>"
+        "<script>var w=document.getElementById('f').contentWindow</script><p>after</p>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for(int i=0;i<50 && stream_turn();i++) {}
+    frames_turn();
+    Page *f = frames_of(&g.stream.page,"f");
+    check(g.stream.active && f!=NULL && f->frame_host!=NULL,
+          "frames child: a frame of the page arriving is born and touched while it arrives");
+    stream_drop();
+    loop_drop();
+    check(live==before && s_kept==NULL && yonder_scripts_frames_left(NULL)==left,
+          "frames child: the stream dropped departs its root before its frames go, and returns the heap");
+
+    /* What 40 untouched iframes cost to be born: a Page, an about:blank
+     * document and state each (a host's figure: a ratio, never the P5's). */
+    probe_page("<p id=out>-</p><script>for(var i=0;i<40;i++)document.body.appendChild(document.createElement('iframe'))"
+               "</script>",true);
+    script_turn();
+    size_t bytes = live_bytes;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    frames_turn();
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    printf("frames child: 40 untouched iframes born in %.3f ms (host), %zu bytes (%zu each)\n",
+           (double)(t1.tv_sec-t0.tv_sec)*1e3+(double)(t1.tv_nsec-t0.tv_nsec)/1e6,live_bytes-bytes,(live_bytes-bytes)/40);
+    check(frames_children(&g.page)==40,"frames child: 40 untouched iframes, 40 Pages");
+    probe_drop();
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -15032,7 +15366,9 @@ int main(void)
      * (test_yonder_scripts_host.sh runs the binary both ways). */
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
-        frames_root_cases();
+        /* YONDER_FRAMES_ONLY=child runs the frames' births and departures alone. */
+        if (!os64_streq(getenv("YONDER_FRAMES_ONLY"),"child")) frames_root_cases();
+        frames_child_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
         check(live==0,"frames: heap empty");
@@ -15300,6 +15636,7 @@ int main(void)
     whole_view_cases();
     title_fit_cases();
     frames_root_cases();
+    frames_child_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

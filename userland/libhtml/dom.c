@@ -405,6 +405,11 @@ static void node_free(HDoc *d, HNode *n)
             d_fatal("libhtml: explicit input count underflow\n");
         document->form_inputs--;
     }
+    if (d_iframe(n)) {
+        if (!document->iframes)
+            d_fatal("libhtml: iframe count underflow\n");
+        document->iframes--;
+    }
     if (n->kind == ELEMENT && (*h_word(n) & H_ATTRS_PRIVATE))
         for (HAttr *a = n->attrs, *next; a; a = next) {
             next = a->next;
@@ -1502,6 +1507,7 @@ int64_t os64_html_adopt(os64_html_document_t *destination, HNode *document, HNod
             if (old != to) {
                 if (n->form_owner) { old->records--; to->records++; }
                 if (d_form_input(n)) { old->form_inputs--; to->form_inputs++; }
+                if (d_iframe(n)) { old->iframes--; to->iframes++; }
             }
             h_meta(n)->document = document_at(node, n, document);
             n->xml_document = h_meta(n)->document->xml_document;
@@ -1674,6 +1680,7 @@ os64_html_node_t *os64_html_create_element(os64_html_document_t *doc, os64_html_
         n->ns = ns;
         if (ns == OS64_HTML_NS_HTML)
             n->tag = os64_html_tag_from_name(copy);
+        d->iframes += d_iframe(n);
         if (is_html(n, OS64_HTML_TAG_TEMPLATE) && !contents_new(d, n, &why))
             copy = NULL;
     }
@@ -2661,6 +2668,8 @@ static HNode *clone_one(HDoc *d, const HNode *from, bool foreign, int64_t *why)
         return NULL;
     n->ns = from->ns;
     n->tag = from->tag;
+    /* With the tag, before a copy below can fail: a reclaim uncounts it. */
+    d->iframes += d_iframe(n);
     bool copy_strings = foreign || (from->kind == ELEMENT && (*h_word(from) & H_ATTRS_INLINE));
     if (!string_for(d, copy_strings, from->name, &n->name, why) ||
         !string_for(d, copy_strings, from->prefix, &n->prefix, why) ||

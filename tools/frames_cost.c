@@ -16,8 +16,10 @@
  *   noroot    the cluster and the binding's origin, no root context (so no
  *             window proxy: the origin's own costs)
  *   on        the switch on: cluster, origin, root context and its proxy,
- *             and the host's hook (`wanted`), so a frame script touches
- *             gets a context
+ *             the host's hook (`wanted`), so a frame script touches gets a
+ *             context, and the host's frame turn after each round: the
+ *             placement stamp compared, the document walked when it moved
+ *             (frames_follow)
  *
  * --start opens a page as yonder starts one: its document, state and model,
  * then the runtime in MODE only at the first need, which for a file is a
@@ -191,6 +193,24 @@ static void wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *ele
     const os64_html_attr_t *name = os64_html_attr(element, "name");
     if (os64_dom_context_create(p->cluster, p->context, child.binding, element, name ? name->value : "", &out).context)
         frames_made++;
+}
+/* THE HOST'S FRAME TURN in `on` mode, as yonder's frames switch keeps one
+ * (yonder.c, frames_turn): once a round (yonder turns once a pass) it
+ * compares the document's placement stamp (os64_html_iframe_placed) with
+ * the one it saw last, and only when it moved walks the document for its
+ * connected iframes. */
+static uint64_t frames_stamp;
+static size_t frames_walks, frames_found;
+static void frames_follow(Page *p, const char *mode)
+{
+    if (strcmp(mode, "on") && strcmp(mode, "eager")) return;
+    uint64_t stamp = os64_html_iframe_placed(p->doc);
+    if (stamp == frames_stamp) return;
+    frames_stamp = stamp;
+    frames_walks++;
+    const os64_html_node_t *root = p->doc->document;
+    for (const os64_html_node_t *n = root; n; n = os64_html_shadow_including_next(root, n))
+        frames_found += n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME;
 }
 /* --start's steps, summed over the pages opened. */
 static double t_runtime, t_output, t_intl, t_cluster, t_dom, t_context;
@@ -412,6 +432,7 @@ int main(int argc, char **argv)
     snprintf(call, sizeof(call), "prepare_%s()", part);
     if (run(&p, call, "prepare") < 0) return 1;
     drain_timers(&p);
+    frames_follow(&p, mode);
     double *t = calloc((size_t)rounds, sizeof(double));
     double sum = 0;
     snprintf(call, sizeof(call), "%sRound()", part);
@@ -434,12 +455,14 @@ int main(int argc, char **argv)
             }
         } else if (run(&p, call, part) < 0) return 1;
         drain_timers(&p);
+        frames_follow(&p, mode);
         t[r] = (mono_ns() - t0) / 1e6;
         sum += t[r];
     }
     qsort(t, (size_t)rounds, sizeof(double), compare);
-    printf("RESULT %s %s %.2f (median round %.3f) heard %zu frames %zu; a round: allocations %llu, clock reads %llu\n",
-           mode, part, sum, t[rounds / 2], misses_heard, frames_made,
+    printf("RESULT %s %s %.2f (median round %.3f) heard %zu frames %zu walks %zu (iframes seen %zu); a round: allocations %llu, "
+           "clock reads %llu\n", mode, part, sum, t[rounds / 2], misses_heard, frames_made,
+           frames_walks, frames_found,
            (unsigned long long)((allocations - allocations_before) / (uint64_t)rounds),
            (unsigned long long)((clock_reads - clock_reads_before) / (uint64_t)rounds));
     free(t);

@@ -1973,6 +1973,31 @@ static int r_height(const R *r)
         }
     return tallest;
 }
+// Whether r's subtree holds an HTML iframe, template contents left out (they
+// are no tree's): what moves the placement stamp when r is placed.
+static bool r_holds_iframe(const R *r)
+{
+    if (r_is(r, "iframe"))
+        return true;
+    for (int i = 0; i < r->nkids; i++)
+        if (r_holds_iframe(r->kids[i]))
+            return true;
+    return false;
+}
+// The same with every template's contents counted: a deep clone builds the
+// copies of contents too, linking each into its copy's contents.
+static bool r_holds_iframe_anywhere(const R *r)
+{
+    if (r_is(r, "iframe"))
+        return true;
+    for (int i = 0; i < r->nkids; i++)
+        if (r_holds_iframe_anywhere(r->kids[i]))
+            return true;
+    for (int i = 0; r->contents && i < r->contents->nkids; i++)
+        if (r_holds_iframe_anywhere(r->contents->kids[i]))
+            return true;
+    return false;
+}
 static int r_size(const R *r)
 {
     int n = 1;
@@ -2156,7 +2181,7 @@ static int r_attr(const R *r, const char *name)
 // Every node the model knows, against the real node it stands for.
 static void r_compare(os64_html_document_t *doc, R *document, unsigned step, const char *did)
 {
-    size_t bad = checks_failed, records = 0, form_inputs = 0;
+    size_t bad = checks_failed, records = 0, form_inputs = 0, iframes = 0;
     for (int i = 0; i < nall && checks_failed == bad; i++) {
         const R *r = all[i];
         const HNode *n = r->real;
@@ -2179,6 +2204,7 @@ static void r_compare(os64_html_document_t *doc, R *document, unsigned step, con
         if (r_is(r, "input"))
             for (int k = 0; k < r->nattrs; k++)
                 form_inputs += strcmp(r->an[k], "form") == 0;
+        iframes += r_is(r, "iframe");
         same = same && a == NULL;
         if (!same) {
             char *got = spelled(n);
@@ -2192,6 +2218,8 @@ static void r_compare(os64_html_document_t *doc, R *document, unsigned step, con
     check(form_inputs == os64_html_form_input_count(doc),
           "step %u (%s): %zu owned explicit-form inputs, the document counts %zu", step, did,
           form_inputs, os64_html_form_input_count(doc));
+    check(iframes == os64_html_iframe_count(doc), "step %u (%s): %zu owned iframes, the document counts %zu", step,
+          did, iframes, os64_html_iframe_count(doc));
     // The landmarks, by their definitions.
     R *html = NULL, *head = NULL, *body = NULL;
     for (int i = 0; i < document->nkids && !html; i++)
@@ -2323,7 +2351,8 @@ static size_t oracle_success[14][2], oracle_freed[14];
 static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t max_depth)
 {
     static const char *const names[] = {"div",  "span", "p",      "b",     "form",   "input", "select",
-                                        "html", "head", "body",   "table", "template", "img", "button"};
+                                        "html", "head", "body",   "table", "template", "img", "button",
+                                        "iframe"};
     static const char *const attrs[] = {"id", "class", "form", "name", "title", "xlink:href"};
     static const char *const values[] = {"", "a", "f", "long value with spaces", "caf\xc3\xa9", "\xe6\x97\xa5\xe6\x9c\xac"};
     static const char *const bad[] = {"\xff", "a\xc3", "\xed\xa0\x80"};
@@ -2357,6 +2386,10 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
         int64_t want = OS64_HTML_OK, got = OS64_HTML_OK;
         uint64_t version = os64_html_version(doc);
         bool changes = true;
+        // Whether the placement stamp moves: an iframe-holding subtree put
+        // into or taken out of a tree, by the verb or by a clone's building.
+        uint64_t placed = os64_html_iframe_placed(doc);
+        bool expect_placed = false;
         uint32_t what_to_do = pick(14);
         size_t owned_before = r_live();
         bool held_before = r_held(x);
@@ -2375,6 +2408,7 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
             snprintf(did, sizeof(did), "insert");
             want = r_may(document, (int)(2 * max_depth + 2), y, x, z, false);
             got = os64_html_insert(doc, y->real, x->real, z ? z->real : NULL);
+            expect_placed = !want && r_holds_iframe(x);
             if (!want) {
                 // What a reader could tell apart afterwards: where x is, and
                 // who is tied to whom.
@@ -2392,6 +2426,7 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
             snprintf(did, sizeof(did), "replace");
             want = r_may(document, (int)(2 * max_depth + 2), y, x, z, true);
             got = os64_html_replace(doc, y->real, x->real, z ? z->real : NULL);
+            expect_placed = !want && x != z && (r_holds_iframe(x) || r_holds_iframe(z));
             if (!want)
                 expect_told = x != z && (x->kind == OS64_HTML_FRAGMENT ? !x->nkids : !x->parent) ? 1 : 2;
             if (!want && x != z) {
@@ -2415,6 +2450,7 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
                 want = OS64_HTML_ROOT_REQUIRED;
             changes = x->parent != NULL;
             got = os64_html_remove(doc, x->real);
+            expect_placed = !want && x->parent && r_holds_iframe(x);
             if (!want && x->parent) {
                 expect_told = 1;
                 x->candidate = true; x->deferred = r_held(x);
@@ -2528,6 +2564,12 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
             changes = false;
             want = x->kind == OS64_HTML_DOCUMENT ? OS64_HTML_BAD_ARGUMENT : 0;
             HNode *real = os64_html_clone(doc, x->real, deep, &got);
+            // A deep clone links its copies into the copy it builds, a
+            // template's contents into its copy's contents.
+            for (int i = 0; deep && !want && i < x->nkids; i++)
+                expect_placed = expect_placed || r_holds_iframe_anywhere(x->kids[i]);
+            for (int i = 0; deep && !want && x->contents && i < x->contents->nkids; i++)
+                expect_placed = expect_placed || r_holds_iframe_anywhere(x->contents->kids[i]);
             if (!want && real)
                 r_bind(r_clone(x, deep), real);
             else if (!want)
@@ -2586,6 +2628,8 @@ static void t_random(const char *markup, uint32_t seed, unsigned steps, size_t m
                 by_name[-got]++;
         } else
             done++;
+        check((os64_html_iframe_placed(doc) != placed) == expect_placed,
+              "step %u (%s): the placement stamp %s", step, did, expect_placed ? "stood still" : "moved");
         check(got || !changes ? os64_html_version(doc) == version : os64_html_version(doc) > version,
               "step %u (%s): the version %s", step, did, got || !changes ? "moved" : "stood still");
         coverage[what_to_do][held_before]++;
@@ -2714,6 +2758,128 @@ static void t_form_input_count(void)
         }
         check(reached,"form count: sweep reached success %d",operation);
     }
+}
+
+// The iframe count, by every door that makes, moves or reclaims an element:
+// the parser (template contents included, a foreign iframe excluded),
+// createElement, clone, a fragment's publication (its staged ledger handed
+// over whole), adoption both ways and between a group's members, and
+// reclamation back to zero. Insertion and removal leave it alone.
+static void t_iframe_count(void)
+{
+    os64_html_document_t *doc = parse("<div id=host></div><iframe id=a></iframe>"
+                                      "<template id=t><iframe></iframe></template>"
+                                      "<svg><iframe></iframe></svg>");
+    check(doc && !doc->refusal, "iframe count: parsed fixture");
+    HNode *a = id_in(doc, "a"), *host = id_in(doc, "host"), *t = id_in(doc, "t");
+    check(os64_html_iframe_count(NULL) == 0 && os64_html_iframe_count(doc) == 2,
+          "iframe count: parser counts template contents, not a foreign iframe");
+    int64_t why = 0;
+    HNode *made = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    HNode *foreign = os64_html_create_element(doc, OS64_HTML_NS_SVG, "iframe", &why);
+    check(made && foreign && os64_html_iframe_count(doc) == 3, "iframe count: createElement, HTML only");
+    os64_html_hold(doc, made);
+    check(!os64_html_insert(doc, host, made, NULL) && os64_html_iframe_count(doc) == 3 &&
+          !os64_html_remove(doc, made) && os64_html_iframe_count(doc) == 3,
+          "iframe count: insertion and removal leave it");
+    HNode *copy = os64_html_clone(doc, a, false, &why);
+    check(copy && os64_html_iframe_count(doc) == 4, "iframe count: shallow clone");
+    check(os64_html_clone(doc, t, true, &why) && os64_html_iframe_count(doc) == 5, "iframe count: deep clone");
+    const char *fragment = "<iframe></iframe><p><iframe></iframe></p>";
+    check(os64_html_parse_fragment(doc, host, fragment, strlen(fragment), false, &why) &&
+          os64_html_iframe_count(doc) == 7, "iframe count: a published fragment");
+    os64_html_document_t *other = parse("<body>");
+    check(os64_html_clone(other, a, false, &why) && os64_html_iframe_count(other) == 1,
+          "iframe count: cross-document clone");
+    os64_html_release(doc, made);
+    os64_html_document_free(other);
+    os64_html_document_free(doc);
+    check(live == 0, "iframe count: fixture teardown");
+
+    // The placement stamp: it moves when an iframe, or a subtree holding
+    // one (a shadow tree's included), is placed or removed, and for nothing
+    // else: attributes, text, a subtree with no iframe, a template whose
+    // contents hold one.
+    doc = parse("<div id=host></div><div id=box><p id=p>t</p></div><iframe id=f></iframe>"
+                "<template id=t><iframe></iframe></template><div id=sh></div>");
+    host = id_in(doc, "host");
+    t = id_in(doc, "t");
+    HNode *box = id_in(doc, "box"), *p = id_in(doc, "p"), *fr = id_in(doc, "f"), *sh = id_in(doc, "sh");
+    uint64_t stamp = os64_html_iframe_placed(doc);
+    check(os64_html_iframe_placed(NULL) == 0 && stamp != 0, "iframe stamp: the parser's placements count");
+#define STILL(what, call) do { uint64_t was = os64_html_iframe_placed(doc); bool ok = (call); \
+        check(ok && os64_html_iframe_placed(doc) == was, "iframe stamp: %s leaves it", what); } while (0)
+#define MOVES(what, call) do { uint64_t was = os64_html_iframe_placed(doc); bool ok = (call); \
+        check(ok && os64_html_iframe_placed(doc) != was, "iframe stamp: %s moves it", what); } while (0)
+    os64_html_hold(doc, fr);
+    os64_html_hold(doc, box);
+    STILL("an iframe's attribute", !os64_html_set_attr(doc, fr, "src", "a.html", 6));
+    STILL("text", !os64_html_set_text(doc, p->first_child, "u", 1));
+    STILL("a subtree with no iframe", !os64_html_insert(doc, host, p, NULL));
+    STILL("a template whose contents hold one", !os64_html_insert(doc, host, t, NULL));
+    MOVES("an iframe removed", !os64_html_remove(doc, fr));
+    MOVES("an iframe inserted", !os64_html_insert(doc, box, fr, NULL));
+    MOVES("a subtree holding one, moved", !os64_html_insert(doc, host, box, NULL));
+    HNode *repl = os64_html_create_element(doc, OS64_HTML_NS_HTML, "span", &why);
+    MOVES("a subtree holding one, replaced", !os64_html_replace(doc, host, repl, box));
+    HNode *root = os64_html_attach_shadow(doc, sh, OS64_HTML_SHADOW_OPEN, &why);
+    HNode *inner = os64_html_create_element(doc, OS64_HTML_NS_HTML, "iframe", &why);
+    MOVES("an iframe put in a shadow tree", root && inner && !os64_html_insert(doc, root, inner, NULL));
+    MOVES("a host whose shadow tree holds one, moved", !os64_html_insert(doc, host, sh, NULL));
+    STILL("an element with no iframe, created", os64_html_create_element(doc, OS64_HTML_NS_HTML, "div", &why));
+#undef STILL
+#undef MOVES
+    os64_html_release(doc, fr);
+    os64_html_release(doc, box);
+    os64_html_document_free(doc);
+    // A document that owns no iframe never walks: placements leave it.
+    doc = parse("<div id=a><p>x</p></div><div id=b></div>");
+    stamp = os64_html_iframe_placed(doc);
+    check(stamp == 0 && !os64_html_insert(doc, id_in(doc, "b"), id_in(doc, "a"), NULL) &&
+          os64_html_iframe_placed(doc) == 0, "iframe stamp: a document with no iframe keeps zero");
+    os64_html_document_free(doc);
+    check(live == 0, "iframe stamp: teardown");
+
+    // Reclamation: every iframe that leaves the tree unheld is uncounted
+    // with its node, down to zero.
+    doc = parse("<body><div id=d><iframe></iframe><template><iframe></iframe></template></div>");
+    HNode *d = id_in(doc, "d");
+    check(os64_html_iframe_count(doc) == 2 && !os64_html_remove(doc, d) && os64_html_iframe_count(doc) == 0,
+          "iframe count: reclaimed back to zero");
+    os64_html_document_free(doc);
+
+    // Adoption, which moves a node between a group's members: the count
+    // moves with it, out and back, whether it is adopted or inserted.
+    os64_html_group_t *g = os64_html_group_create(2u * 1024u * 1024u);
+    os64_html_document_t *first = parse("<body>"), *second = parse("<body><iframe id=f></iframe>");
+    check(!os64_html_group_add(g, first, 0) && !os64_html_group_add(g, second, 1), "iframe count: group made");
+    HNode *f = id_in(second, "f");
+    os64_html_hold(second, f);
+    check(!os64_html_adopt(first, first->document, f) && os64_html_iframe_count(first) == 1 &&
+          os64_html_iframe_count(second) == 0, "iframe count: adopted out");
+    check(!os64_html_adopt(second, second->document, f) && os64_html_iframe_count(first) == 0 &&
+          os64_html_iframe_count(second) == 1, "iframe count: adopted back");
+    check(!os64_html_insert(first, first->body, f, NULL) && os64_html_iframe_count(first) == 1 &&
+          os64_html_iframe_count(second) == 0, "iframe count: inserted into another member");
+    os64_html_release(first, f);
+    os64_html_group_free(g);
+
+    // A refused fragment publishes nothing, its count included.
+    bool reached = false;
+    for (size_t cut = 1; cut < 100 && !reached; cut++) {
+        doc = parse("<div id=host></div>");
+        host = id_in(doc, "host");
+        allocations = 0;
+        fail_at = cut;
+        (void)os64_html_parse_fragment(doc, host, fragment, strlen(fragment), false, &why);
+        fail_at = 0;
+        reached = why == OS64_HTML_OK;
+        check(reached || why == OS64_HTML_NO_MEMORY, "iframe count: allocation refusal %zu", cut);
+        check(os64_html_iframe_count(doc) == (reached ? 2u : 0u), "iframe count: staged accounting %zu", cut);
+        os64_html_document_free(doc);
+        check(live == 0, "iframe count: failure sweep teardown %zu", cut);
+    }
+    check(reached, "iframe count: sweep reached success");
 }
 
 // The unheld churn workload drops pointers to replaced units.
@@ -3181,6 +3347,11 @@ int main(int argc, char **argv)
         printf("html form-input count: %zu checks, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--iframe-count") == 0) {
+        t_iframe_count();
+        printf("html iframe count: %zu checks, %zu failed\n", checks_run, checks_failed);
+        return checks_failed ? 1 : 0;
+    }
     if (argc == 2 && (!strcmp(argv[1], "--reclaim") || !strcmp(argv[1], "--reclaim-rules"))) {
         t_reclaim_fatal();
         t_reclaim_parser();
@@ -3215,6 +3386,7 @@ int main(int argc, char **argv)
         t_text();
         t_form_owners();
         t_form_input_count();
+        t_iframe_count();
         t_depth();
         t_deep();
         t_pins();
