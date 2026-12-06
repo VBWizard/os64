@@ -15057,15 +15057,6 @@ static Page *frames_of(Page *p, const char *id) {
     }
     return NULL;
 }
-// A model of a frame's about:blank document over its state, as layout will
-// build one (F.9), owned by its Page.
-static bool frames_model_for(Page *c)
-{
-    if (c == NULL || c->way.model != NULL || c->way.doc == NULL)
-        return false;
-    c->way.model = os64_page_build(c->way.doc, "about:blank", NULL, c->state);
-    return c->way.model != NULL;
-}
 static void frames_child_cases(void) {
     const char *mode = s_frames_switch ? "frames on" : "frames off";
     char name[200];
@@ -15280,13 +15271,13 @@ static void frames_child_cases(void) {
     /* A borrower: a frame's document joins the cluster with what borrows it
      * standing (a later member of the HTML group, os64_html_group_add's
      * renumbering), here a model, which pins it, and a hold. A frame's Page
-     * has no model of its own until frames are laid out (F.9), so the case
-     * gives it one, which its Page frees as it would its own. */
+     * builds its model when its document is gathered (frame_model, which
+     * the frames' step calls); the case calls it itself. */
     probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
     script_turn(); frames_turn();
     a = frames_of(&g.page,"a");
     const os64_html_node_t *held = a!=NULL ? a->way.doc->document->first_child : NULL;
-    bool modelled = frames_model_for(a);
+    bool modelled = a!=NULL && frame_model(a);
     if (held != NULL) os64_html_hold(a->way.doc,held);
     check(modelled && frames_js("document.getElementById('out').textContent="
                                 "String(document.getElementById('a').contentWindow!==null)") &&
@@ -15309,7 +15300,7 @@ static void frames_child_cases(void) {
         script_turn(); frames_turn();
         a = frames_of(&g.page,"a");
         held = a!=NULL ? a->way.doc->document->first_child : NULL;
-        modelled = frames_model_for(a);
+        modelled = a!=NULL && frame_model(a);
         if (held != NULL) os64_html_hold(a->way.doc,held);
         fail_at = attempts + cut;
         frames_js("document.getElementById('a').contentWindow");
@@ -16184,7 +16175,8 @@ static void frames_load_cases(void) {
 
     /* A 401 is a page: the frame shows its body, the record says so, and
      * nobody is asked for a name and a password. A bad certificate is no
-     * page. A picture is not shown in a frame. */
+     * page. A picture is shown in a frame as a page shows one: the
+     * document image_page writes, which asks for the picture. */
     fake_answer(NULL,"https://a.test/locked",401,"Content-Type: text/html\r\nWWW-Authenticate: Basic realm=\"x\"\r\n",
                 "<p id=x>denied</p>")->reason="Unauthorized";
     fake_answer_t *bad=fake_answer(NULL,"https://b.test/bad",200,html_type,"<p id=x>never</p>");
@@ -16204,9 +16196,19 @@ static void frames_load_cases(void) {
     check(c!=NULL && c->frame_origin.opaque && probe_id_in(c->way.doc,"x")==NULL &&
           frames_record_has("the certificate is not trusted") && frames_record_has("https://b.test/bad"),
           "frames load: a bad certificate leaves the frame empty, its reason on the record");
-    check(p!=NULL && os64_streq(p->way.url,"about:blank") && frames_record_has("image: https://fixture.test/pic.png"),
-          "frames load: a picture is not shown in a frame: an empty document, and a MISSING line");
+    check(p!=NULL && os64_streq(p->way.url,"https://fixture.test/pic.png") && p->load==NULL &&
+          !p->frame_origin.opaque && !frames_record_has("image: https://fixture.test/pic.png"),
+          "frames load: a picture in a frame commits its picture document, of the picture's origin, no MISSING line");
+    frames_resources();
+    const yonder_picture_job_t *pj=pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_PICTURE
+        ? pool_work.job : NULL;
+    check(p!=NULL && p->way.model!=NULL && os64_page_nimages(p->way.model)==1 &&
+          os64_streq(os64_page_image(p->way.model,0)->src.url,"https://fixture.test/pic.png") &&
+          pj!=NULL && pj->generation==p->identity && os64_streq(pj->url,"https://fixture.test/pic.png") &&
+          p->npics==1 && p->pics[0].state==PIC_WAITING && g.page.npics==0,
+          "frames load: and the frames' step asks for the picture under the frame's identity, not the page's");
     frames_load_drop();
+    check(pool_work.job==NULL,"frames load: the page's drop cancels its frame's picture");
 
     /* THE BOUNDS. A chain of frames each framing the next: the eighth
      * deep is fetched, its leg's chain at the bound, the ninth refused
@@ -16459,6 +16461,186 @@ static void frames_load_cases(void) {
         frames_load_drop();
     }
     check(yonder_trip_frame_questions()==questions,"frames load: no frame's load asked anybody anything");
+}
+
+/* A FRAME'S SUBRESOURCES (F.9.1; yonder.c § A frame's subresources): its
+ * sheets as its parse reveals them, its model and pictures once parsed,
+ * each under the frame's own serial and identity; an arrival marks the
+ * frame; a commit and a departure cancel what the old document had out; an
+ * idle pass is one compare. */
+static const yonder_picture_job_t *frames_picture_out(void) {
+    return pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_PICTURE ? pool_work.job : NULL;
+}
+static const yonder_sheet_job_t *frames_sheet_job(const char *tail) {
+    for (int i=0;i<nsheet_jobs;i++) {
+        const yonder_sheet_job_t *job=sheet_jobs[i].job;
+        size_t n=strlen(job->url), t=strlen(tail);
+        if (n>=t && strcmp(job->url+n-t,tail)==0) return job;
+    }
+    return NULL;
+}
+static bool frames_origin_is(const way_origin_t *o, const char *scheme, const char *host) {
+    return !o->opaque && os64_streq(o->scheme,scheme) && os64_streq(o->host,host);
+}
+/* The frame's picture answered by the pool with nothing: it failed. */
+static void frames_picture_fails(void) {
+    yonder_picture_job_t *job=pool_work.job;
+    os64_work_id_t id=pool_work_id;
+    memset(&pool_work,0,sizeof(pool_work));
+    reaped(id,job,NULL);
+}
+
+static void frames_resource_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    char *body=frames_long_body("one</p><link rel=stylesheet href=s.css><p>",64*1024);
+    char *with_img=malloc(strlen(body)+32);
+    snprintf(with_img,strlen(body)+32,"%s<img src=a.png>",body);
+    free(body);
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        uint64_t walks=s_frames_gather_walks;
+        frames_turn(); (void)frames_load_turn(); frames_resources();
+        check(s_frames_gather_walks==walks && nsheet_jobs==0 && frames_picture_out()==NULL,
+              "frames resources (frames off): the step walks nothing and asks for nothing");
+        frames_load_drop();
+        free(with_img);
+        return;
+    }
+    char name[200];
+    size_t before=live;
+    for (int round=0;round<2;round++) {
+        unsigned submits=sheet_submits;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+        /* No box: a frame not displayed gathers all the same. */
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html style=display:none></iframe>",
+                         "https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        Page *a=frames_of(&g.page,"a");
+        (void)frame_land("https://fixture.test/f.html");
+        (void)frames_load_turn();
+        frames_resources();
+        const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
+        check(a!=NULL && a->load!=NULL && a->load->parser!=NULL && sj!=NULL && sheet_submits==submits+1 &&
+              os64_streq(sj->url,"https://fixture.test/s.css") && sj->page==a->serial &&
+              frames_origin_is(&sj->request.origin,"https","fixture.test") &&
+              frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test") &&
+              os64_streq(sj->hooks.referrer,"https://fixture.test/f.html") &&
+              a->way.model==NULL && frames_picture_out()==NULL && g.page.nsheets==0,
+              "frames resources: mid-parse, the sheet the parse has revealed is asked for under the frame's serial, "
+              "from its document; no model yet");
+        a->frame_owed=false;
+        check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0].source!=NULL && a->frame_owed &&
+              g.page.nsheets==0,
+              "frames resources: the sheet's arrival is the frame's and marks it, not the page on screen");
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        const yonder_picture_job_t *pj=frames_picture_out();
+        check(a->load==NULL && a->way.model!=NULL && pj!=NULL && pj->generation==a->identity &&
+              os64_streq(pj->url,"https://fixture.test/a.png") &&
+              frames_origin_is(&pj->hooks.metadata.origin,"https","fixture.test") &&
+              os64_streq(pj->hooks.referrer,"https://fixture.test/f.html") &&
+              a->nsheets==1 && sheet_submits==submits+1 && g.page.npics==0,
+              "frames resources: parsed, its model is built and its picture asked for under its identity; "
+              "the parse's sheet is kept, not asked for again");
+        /* Idle: one compare, nothing walked, nothing allocated. */
+        uint64_t walks=s_frames_gather_walks;
+        size_t made=attempts;
+        for (int i=0;i<1000;i++) frames_resources();
+        check(s_frames_gather_walks==walks && attempts==made,
+              "frames resources: an idle pass walks no frame and allocates nothing");
+        a->frame_owed=false;
+        frames_picture_fails();
+        check(a->frame_owed && a->pics[0].state==PIC_FAILED && a->waiting==0,
+              "frames resources: the picture's arrival, failed, is the frame's and marks it");
+        frames_load_drop();
+        snprintf(name,sizeof(name),"frames resources (round %d): the page's drop returns the heap",round);
+        if (round==1) check(live==before,name);
+    }
+
+    /* A commit cancels what the old document had out: its sheet, its
+     * picture; the new document is gathered from nothing. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=s.css><img src=a.png><p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && frames_sheet_job("s.css")!=NULL && frames_picture_out()!=NULL,
+          "frames resources: a loaded frame has its sheet and its picture out");
+    check(frames_js("document.getElementById('a').src='two.html'"),"frames resources: src set");
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    check(os64_streq(frames_text_in(a,"x"),"two") && frames_sheet_job("s.css")==NULL && frames_picture_out()==NULL &&
+          a->nsheets==0 && a->npics==0 && a->way.model!=NULL && os64_page_nimages(a->way.model)==0,
+          "frames resources: its next document's commit cancels the old one's sheet and picture");
+    frames_load_drop();
+
+    /* A departure cancels them too. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=s.css><img src=a.png><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    check(frames_sheet_job("s.css")!=NULL && frames_picture_out()!=NULL,"frames resources: out before the removal");
+    check(frames_js("document.getElementById('a').remove()"),"frames resources: the iframe removed");
+    for (int i=0;i<8 && g.page.first_child!=NULL;i++) frames_turn();
+    check(g.page.first_child==NULL && frames_sheet_job("s.css")==NULL && frames_picture_out()==NULL,
+          "frames resources: a frame's departure cancels its sheet and its picture");
+    frames_load_drop();
+
+    /* Its page departing mid-parse: the load ends keeping what came, and
+     * the frame asks for nothing more, its picture included. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    (void)frame_land("https://fixture.test/f.html");
+    (void)frames_load_turn();
+    page_departs();
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && frames_picture_out()==NULL && a->npics==0,
+          "frames resources: a frame of a departed page asks for no picture");
+    frames_load_drop();
+
+    /* An about:blank frame of its parent's origin: what a script writes
+     * into it is asked for from that origin, resolved against the
+     * parent's base, with no referrer (about:blank sends none). */
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    s_frames_owed=false;
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML="
+                    "'<link rel=stylesheet href=s.css><img src=pic.png>'") && s_frames_owed,
+          "frames resources: a script task moves the frames' mark");
+    frames_resources();
+    Page *n=frames_of(&g.page,"n");
+    const yonder_picture_job_t *pj=frames_picture_out();
+    const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
+    check(n!=NULL && os64_streq(n->way.url,"about:blank") && pj!=NULL && pj->generation==n->identity &&
+          os64_streq(pj->url,"https://fixture.test/dir/pic.png") &&
+          frames_origin_is(&pj->hooks.metadata.origin,"https","fixture.test") &&
+          sj!=NULL && os64_streq(sj->url,"https://fixture.test/dir/s.css") &&
+          frames_origin_is(&sj->request.origin,"https","fixture.test") &&
+          frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test"),
+          "frames resources: an about:blank frame's subresources are of its inherited origin, against its parent's base");
+    frames_load_drop();
+
+    /* A relative <base> in such a document is applied once: the sheet the
+     * model lists is resolved against it over the parent's base, and the
+     * gathering after the parse asks for that address, not one with the
+     * <base> applied twice. */
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML="
+                    "'<base href=assets/><link rel=stylesheet href=b.css>'"),
+          "frames resources: a script writes a relative base and a sheet into the frame");
+    frames_resources();
+    sj=frames_sheet_job("b.css");
+    check(sj!=NULL && os64_streq(sj->url,"https://fixture.test/dir/assets/b.css"),
+          "frames resources: a relative base in an about:blank frame is applied once to its sheet");
+    frames_load_drop();
+    free(with_img);
 }
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -16816,8 +16998,10 @@ static void frames_load_rules_cases(void) {
         frames_load_drop();
     }
 
-    /* A PICTURE AND A SOUND are not shown in a frame, scripts on and off:
-     * a MISSING line, and an empty document of the final address's origin. */
+    /* A PICTURE is shown in its picture document at its final address, of
+     * that address's origin; A SOUND is not shown in a frame: a MISSING
+     * line, and an empty document of the final address's origin. Scripts
+     * on and off. */
     for (int scripts=0;scripts<2;scripts++) {
         fake_answer(NULL,"https://fixture.test/pr",302,"Location: https://a.test/pic.png\r\n","");
         fake_answer(NULL,"https://a.test/pic.png",200,"Content-Type: image/png\r\n","\x89PNG");
@@ -16827,10 +17011,10 @@ static void frames_load_rules_cases(void) {
                          "https://fixture.test/page",scripts==1);
         (void)frames_load_settle(NULL);
         Page *p=frames_of(&g.page,"p"), *s=frames_of(&g.page,"s");
-        snprintf(name,sizeof(name),"frames media (scripts %s): a picture is MISSING, its empty document of the final address's origin",
+        snprintf(name,sizeof(name),"frames media (scripts %s): a picture's document is at its final address, of its origin",
                  scripts?"on":"off");
-        check(p!=NULL && p->load==NULL && os64_streq(p->way.url,"about:blank") && !p->frame_origin.opaque &&
-              os64_streq(p->frame_origin.host,"a.test") && frames_record_has("image: https://a.test/pic.png"),name);
+        check(p!=NULL && p->load==NULL && os64_streq(p->way.url,"https://a.test/pic.png") && !p->frame_origin.opaque &&
+              os64_streq(p->frame_origin.host,"a.test") && !frames_record_has("image: https://a.test/pic.png"),name);
         snprintf(name,sizeof(name),"frames media (scripts %s): a sound is MISSING, never a body that is no page, of its final origin",
                  scripts?"on":"off");
         check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"about:blank") && !s->frame_origin.opaque &&
@@ -17035,19 +17219,22 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns and loads alone; =turns the turns alone; =load the loads
-         * alone. */
+         * turns, loads and subresources alone; =turns the turns alone;
+         * =load the loads and subresources alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
             frames_load_base_cases();
+            frames_resource_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
             if (!os64_streq(only,"turns")) frames_child_cases();
             frames_turns_cases();
-            if (!os64_streq(only,"turns")) { frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); }
+            if (!os64_streq(only,"turns")) {
+                frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
+            }
         }
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
@@ -17321,6 +17508,7 @@ int main(void)
     frames_load_cases();
     frames_load_rules_cases();
     frames_load_base_cases();
+    frames_resource_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

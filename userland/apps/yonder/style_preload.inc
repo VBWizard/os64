@@ -44,7 +44,7 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
     if (doc->charset != NULL)
         os64_strcopy(job->environment, sizeof(job->environment), doc->charset);
     job->quirks = doc->quirks == OS64_HTML_QUIRKS;
-    way_origin_of(p->way.url, p->document, &job->request.origin);
+    request_origin(p, p->document, &job->request.origin);
     job->request.mode = r->mode;
     job->request.credentials = r->credentials;
     job->request.policy = r->policy;
@@ -52,7 +52,9 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
-    hooks_ask(&job->hooks, p->way.url, WAY_DEST_STYLE);
+    way_origin_t from;
+    request_origin(p, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_STYLE);
     job->keep = s_diag.keep;
 }
 
