@@ -473,6 +473,48 @@ js-bench.html's start is 1.01x off. The P5 showed a page with no script
 arriving in 49 ms with the switch on against 22 ms off; that page is not
 yet measured on the P5 with this change.
 
+**As built, F.9.1 (#855): a frame fetches and holds its own sheets and
+pictures.** A frame's Page gathers what its own document names, under its
+own serial and identity, so every arrival finds the frame
+(`page_of_serial`, `page_of_identity`) and marks it (`frame_owed`), never
+the page on screen (`yonder.c` § A frame's subresources). While its
+document is parsed, the sheets the parse has revealed are sent for as the
+stream's are (`os64_page_sheets_in`, the `style` still arriving skipped);
+once it is parsed its model is built (`frame_model`, the one function that
+makes a frame's model, at need) and its pictures gathered
+(`pictures_start`); a later change to the document rebuilds the model and
+restages the sheet table from it (`sheets_restage`), so a sheet removed
+from it goes. A frame with no box or an empty one gathers the same. A
+commit, and the Page's freeing, let what the old document gathered go
+while that document still exists (`frame_document_leave`: sheets and
+preloads hold its nodes), cancelling what it has out. A picture's body in
+a frame is shown in the document `image_page` writes, as the page's is; a
+sound's is a MISSING line. THE IDLE PASS IS ONE COMPARE:
+`frames_resources`, after the frames' turn, walks the frames only when
+`s_frames_owed` was set (the shape of the loads' owed mark) by a commit, a
+load step, a script task or a frame's arrival, all earlier in the pass
+than it; a frame of a departed page asks for nothing more. What a frame's
+sub-resource request carries: its origin (`Sec-Fetch-Site`, CORS, mixed
+content) is the frame document's (`request_origin`), an about:blank
+document's being the one it inherited, and the picture worker takes the
+request's origin from the job's Fetch Metadata rather than from the
+referrer; the referrer is the frame document's address (about:blank sends
+none, libway's `strip_referrer`); a relative address resolves against the
+document's base, an about:blank document's fallback being its creator's
+(`page_base_address`, under the model and the sheet scan alike); cookies
+are the jar's as for the page (DEBTS.md, "A frame's load sends the jar's
+Lax and Strict cookies"). Not built, each a DEBTS.md row: a frame's sheets
+and pictures on a record, a ceiling on the pictures of a whole tree of
+frames (F.8), and `img srcset` and `picture` chosen from in a frame
+(F.9.2). Cases: `tools/test_yonder_scripts_host.sh`'s frames resource
+cases (`YONDER_FRAMES_ONLY=load`): a sheet mid-parse under the frame's
+serial and origin, its arrival marking the frame, the model and picture
+once parsed, an idle pass walking nothing and allocating nothing, a
+picture failing, a commit and a removal cancelling what was out, the page
+departing mid-parse, and an about:blank frame's script-written sheet and
+picture asked for from its inherited origin against its parent's base;
+and a picture's document in a frame among the load cases.
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a
