@@ -161,6 +161,9 @@ static void heard(void *opaque, const char *name) { (void)opaque; (void)name; mi
  * by its iframe's name attribute, so a part can have live frames. */
 static const char child_html[] = "<!doctype html><html><head><title>child</title></head><body></body></html>";
 static size_t frames_made;
+/* The frames' bindings, in the order they were made, for their timers
+ * (drain_timers); a cluster makes at most 64 frames. */
+static os64_dom_t *frame_bindings[64];
 static void wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
 {
     Page *p = opaque;
@@ -191,8 +194,9 @@ static void wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *ele
     }
     if (child.state != OS64_DOM_CHILD_ACTIVE) return;
     const os64_html_attr_t *name = os64_html_attr(element, "name");
-    if (os64_dom_context_create(p->cluster, p->context, child.binding, element, name ? name->value : "", &out).context)
-        frames_made++;
+    if (os64_dom_context_create(p->cluster, p->context, child.binding, element, name ? name->value : "", &out).context &&
+        frames_made < sizeof(frame_bindings) / sizeof(frame_bindings[0]))
+        frame_bindings[frames_made++] = child.binding;
 }
 /* THE HOST'S FRAME TURN in `on` mode, as yonder's frames switch keeps one
  * (yonder.c, frames_turn): once a round (yonder turns once a pass) it
@@ -354,14 +358,21 @@ static int run(Page *p, const char *src, const char *name)
     return 0;
 }
 
+/* The page's timers and its frames', the earliest first, each fired on its
+ * own binding as yonder's turns fire it, the clock moved to it. */
 static void drain_timers(Page *p)
 {
     os64_js_outcome_t out;
     for (;;) {
-        uint64_t next = os64_dom_timer_next(p->dom);
+        os64_dom_t *dom = p->dom;
+        uint64_t next = os64_dom_timer_next(dom);
+        for (size_t i = 0; i < frames_made; i++) {
+            uint64_t at = os64_dom_timer_next(frame_bindings[i]);
+            if (at < next) { next = at; dom = frame_bindings[i]; }
+        }
         if (next == UINT64_MAX) break;
         if (next > fake_ms) fake_ms = next;
-        if (!os64_dom_timer_fire(p->dom, fake_ms, &out)) break;
+        if (!os64_dom_timer_fire(dom, fake_ms, &out)) break;
         if (out.status != OS64_JS_OK) { fprintf(stderr, "timer: %d %s\n", out.status, out.message); break; }
     }
 }

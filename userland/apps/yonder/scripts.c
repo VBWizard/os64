@@ -1158,8 +1158,9 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     if (f == NULL)
         return result;
     // An about:blank document of the page's: no providers, no script of its
-    // own runs (a child's turns are not yet the window's), its clocks the
-    // window's, its origin the root's.
+    // own (what runs in it is its timers, messages and animation frames, in
+    // the window's turns: yonder.c, realms_task), its clocks the window's,
+    // its origin the root's.
     os64_dom_options_t options = os64_dom_default_options();
     if (s->options.dom_bytes != 0)
         options.max_bytes = s->options.dom_bytes;
@@ -1232,6 +1233,90 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
 bool yonder_frame_removed(const yonder_frame_t *f)
 {
     return f != NULL && f->state == FRAME_LIVE && os64_dom_context_removed(f->context);
+}
+
+bool yonder_frame_serves(const yonder_frame_t *f)
+{
+    return f != NULL && f->state == FRAME_LIVE && f->root != NULL && !f->root->dead &&
+           os64_dom_context_active(f->context, f->generation) != NULL && !os64_dom_context_removed(f->context);
+}
+
+yonder_scripts_t *yonder_frame_root(const yonder_frame_t *f)
+{
+    return f != NULL ? f->root : NULL;
+}
+
+uint64_t yonder_frame_timer_next(const yonder_frame_t *f)
+{
+    return yonder_frame_serves(f) ? os64_dom_timer_next(f->binding) : UINT64_MAX;
+}
+
+uint64_t yonder_frame_message_next(const yonder_frame_t *f)
+{
+    return yonder_frame_serves(f) ? os64_dom_message_next(f->binding) : UINT64_MAX;
+}
+
+uint64_t yonder_frame_task_next(const yonder_frame_t *f)
+{
+    if (!yonder_frame_serves(f))
+        return UINT64_MAX;
+    uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
+    return timer < message ? timer : message;
+}
+
+const char *yonder_frame_message_kind(const yonder_frame_t *f)
+{
+    const char *kind = f != NULL ? os64_dom_message_kind(f->binding) : NULL;
+    return kind != NULL ? kind : "message";
+}
+
+uint64_t yonder_frame_animation_next(const yonder_frame_t *f)
+{
+    return yonder_frame_serves(f) ? os64_dom_animation_next(f->binding) : UINT64_MAX;
+}
+
+// A frame's task is about to run: the root's per-task records start again,
+// as the root's own tasks' do. False when the frame is not served.
+static bool frame_task_begin(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (!yonder_frame_serves(f))
+        return false;
+    f->root->written = 0;
+    f->root->task_address = NULL;
+    f->root->task_us = -1;
+    return true;
+}
+
+// A frame's task ran: its own storage settles, and the outcome is the
+// root's, one runtime (judged: a sticky one retires the root, whose door
+// ends every frame first; the task has returned, so none is busy).
+static bool frame_task_judged(yonder_frame_t *f, const os64_js_outcome_t *out)
+{
+    os64_dom_storage_settle(f->binding);
+    judged(f->root, out);
+    return true;
+}
+
+bool yonder_frame_timer_fire(yonder_frame_t *f, uint64_t now, os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out) || !os64_dom_timer_fire(f->binding, now, out))
+        return false;
+    return frame_task_judged(f, out);
+}
+
+bool yonder_frame_message_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out) || !os64_dom_message_fire(f->binding, out))
+        return false;
+    return frame_task_judged(f, out);
+}
+
+bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out) || !os64_dom_animation_fire(f->binding, now, frame_us, out))
+        return false;
+    return frame_task_judged(f, out);
 }
 
 bool yonder_frame_depart(yonder_frame_t *f)

@@ -117,6 +117,14 @@ function evnew1Round() { var e; for (var i = 0; i < 20000; i++) e = new Event('p
 function then1Round() { var p = Promise.resolve(0); for (var i = 0; i < 20000; i++) p = p.then(function (v) { return v + 1; }); }
 function micro1Round() { var left = 20000; function micro() { if (--left > 0) queueMicrotask(micro); } queueMicrotask(micro); }
 function timer1Round() { var left = 200; function tick() { if (--left > 0) setTimeout(tick, 0); } setTimeout(tick, 0); }
+// ctimer1: timer1's chain armed in a frame's window, so with the switch on
+// each tick is the frame's timer, fired on the frame's binding as yonder's
+// turns fire it (frames_cost.c, drain_timers); with the switch off the
+// iframe has no window and the chain is the page's own, timer1's. Its
+// on/off is a frame's timer against the page's.
+var frameWindow = null;
+function prepare_ctimer1() { var f = document.createElement('iframe'); document.body.appendChild(f); frameWindow = f.contentWindow; }
+function ctimer1Round() { var w = frameWindow || window, left = 200; function tick() { if (--left > 0) w.setTimeout(tick, 0); } w.setTimeout(tick, 0); }
 // The host's dispatches (frames_cost.c's host* parts): one listener at
 // window, and two, each called once a dispatch.
 function prepare_hostevt1() { var h = 0; window.addEventListener('ping', function () { h++; }); }
