@@ -36,8 +36,16 @@ mutants = [
      '        if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {',
      '        if (frame_stop(c, os64_html_parser_script(l->parser)) == 99) {', CASES),
     ('frame-stopped-load-takes-no-step', YONDER,
-     'c->frame_going || c->load->stopped ||',
-     'c->frame_going ||', CASES),
+     '        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))',
+     '        if ((c->load->mail != NULL && !frame_left(c->load)))', CASES),
+    # A parse stopped for a member that serves no more goes on scriptless
+    # at the loads' turn, and owes the loop's tasks nothing.
+    ('frame-orphaned-stop-goes-on', YONDER,
+     '        if (frame_stop_orphaned(c)) {',
+     '        if (frame_stop_orphaned(c) && c == NULL) {', CASES),
+    ('frame-orphaned-stop-owes-no-task', YONDER,
+     '    return yonder_scripts_alive(m) && (!yonder_scripts_blocked(m)',
+     '    return (!yonder_scripts_blocked(m)', CASES),
     ('frame-stop-due-needs-a-stop', YONDER,
      '    if (c->load == NULL || !c->load->stopped)',
      '    if (c->load == NULL)', CASES),

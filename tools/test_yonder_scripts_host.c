@@ -16634,6 +16634,43 @@ static void frames_script_cases(void) {
           "frame scripts: the windows run out at a first script: the frame parses scriptless, one line, nothing asked again");
     frames_load_drop();
 
+    /* The root's host retired while every frame slot holds a parse waiting
+     * at a script's source and a fifth frame is queued: each stopped frame
+     * parses the rest of its document scriptless at the loads' turn, the
+     * queued one gets a slot and parses scriptless too, and then the loop
+     * is owed nothing. */
+    {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                    "<p id=x>-</p><script src=s.js></script><p id=y>after</p><script>x.textContent='ran'</script>");
+        char html[512];
+        int n=snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<FRAMES_AT_ONCE+1;i++)
+            n+=snprintf(html+n,sizeof(html)-(size_t)n,"<iframe id=f%d src=f.html></iframe>",i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_scripts_settle();
+        int stopped=0;
+        for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) stopped+=c->load!=NULL && c->load->stopped;
+        check(stopped==FRAMES_AT_ONCE && s_frame_queued==1,
+              "frame scripts: every slot's parse waits at a script's source, and one frame is queued");
+        yonder_scripts_set_execution_ms(g.page.scripts,50);
+        clock_step=1000;
+        (void)frames_js("for(;;){}");
+        clock_step=0;
+        check(!yonder_scripts_alive(g.page.scripts) && !scripts_owed(g.page.scripts),
+              "frame scripts: the root's host retired, a frame stopped at a script owes the loop no task");
+        frames_scripts_settle();
+        int done=0, ran=0;
+        for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+            done+=c->load==NULL && os64_streq(frames_text_in(c,"y"),"after");
+            ran+=!os64_streq(frames_text_in(c,"x"),"-");
+        }
+        check(done==FRAMES_AT_ONCE+1 && ran==0 && s_frame_loads==0 && s_frame_queued==0,
+              "frame scripts: each stopped parse and the queued one parse the rest scriptless");
+        check(!frames_load_turn() && !scripts_owed(g.page.scripts),
+              "frame scripts: and the pass after owes nothing");
+        frames_load_drop();
+    }
+
     /* document.write from a frame's script during its parse is refused:
      * the member's writer finds no parse of the frame's document
      * (yonder.c script_write), so the call throws and neither document
