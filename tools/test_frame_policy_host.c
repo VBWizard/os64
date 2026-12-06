@@ -407,6 +407,8 @@ static const row_t kRows[] = {
      .want = WAY_FRAME_LOCAL_REFUSED},
     {"N5 a file under about:blank holding a web page's origin", ADDRESS, .chain = {"about:blank"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
+    {"N5 a file under a web page whose origin is opaque (sandboxed)", ADDRESS, .chain = {"https://a.test/s"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {"data:text/html,x"}},
     {"N5 a file in a local page", ADDRESS, .chain = {"file:///tests/pages/a.html"}, .url = "file:///tests/pages/b.html",
      .want = WAY_FRAME_LOCAL},
     {"N5 a file two local pages down", ADDRESS, .chain = {"file:///b.html", "file:///a.html"}, .url = "file:///c.html",
