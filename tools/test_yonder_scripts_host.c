@@ -7811,21 +7811,21 @@ static void svg_cache_window_cases(void)
     bool old_dark=s_dark;
     s_dark=false;
     yonder_svg_pixels_t image={0};
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xffff0000,"SVG cache: image starts with its light media values");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     s_dark=true;
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xff0000ff,"SVG cache: image dark media gets fresh pixels");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     stats=yonder_svg_cache_stats(g.page.svg_cache);
     s_dark=false;
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xffff0000 &&
           yonder_svg_cache_stats(g.page.svg_cache).rasterizations==stats.rasterizations &&
           yonder_svg_cache_stats(g.page.svg_cache).raster.hits==stats.raster.hits+1,
           "SVG cache: restoring image media reuses the matching earlier variant");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     s_dark=old_dark;
     probe_drop();
 }
@@ -8085,13 +8085,13 @@ static void stand_in_paint_cases(void)
     check((px[(size_t)300*800+0]&0xffffffu)!=0xffffffu,"stand-in: a canvas is outlined at its edge");
     const flow_box_t *box=flow_box_for(g.page.tree,probe_id("c"));
     char text[128]="";
-    if(box!=NULL) stand_in_text(box,text,sizeof(text));
+    if(box!=NULL) stand_in_text(&g.page,box,text,sizeof(text));
     check(os64_streq(text,"Canvas: not supported"),"stand-in: a canvas's label says it is not supported");
     os64_free(px); probe_drop();
 
     probe_page("<!doctype html><iframe id=f src=/poll></iframe>",true);
     box=flow_box_for(g.page.tree,probe_id("f")); text[0]='\0';
-    if(box!=NULL) stand_in_text(box,text,sizeof(text));
+    if(box!=NULL) stand_in_text(&g.page,box,text,sizeof(text));
     check(os64_streq(text,"Frame: https://fixture.test/poll"),"stand-in: a frame's label names its document");
     px=stand_in_shot();
     check((px[(size_t)100*800+150]&0xffffffu)==0xf0f0f0u,"stand-in: a frame keeps its panel");
