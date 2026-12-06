@@ -185,21 +185,14 @@ static void ownership_late_first_member(bool first_out)
     rebuild_expect("late first member: the model still answers", os64_page_control_for(model_a, rebuild_id(a,"i")) >= 0);
     rebuild_node_value("late first member: the borrowed value reads after the join", sa, rebuild_id(a,"i"), "typed");
 
-    // A later member with a model is refused, and so is a private owner,
-    // even as a group's first member.
+    // A private owner is refused, even as a group's first member.
     os64_html_document_t *c = parse("<input id=c value=later>", "utf-8");
-    os64_page_state_t *sc = os64_page_state_create(c, 0);
-    os64_page_t *model_c = os64_page_build(c, kPage, NULL, sc);
-    rebuild_expect("late first member: a later member with a model is refused",
-        model_c && !os64_page_state_group_check(states, sc) && !os64_page_state_group_add(states, sc));
-    os64_page_free(model_c);
     os64_page_t *private_model = os64_page_build(c, kPage, NULL, NULL);
     os64_page_state_group_t *empty = os64_page_state_group_create(1u << 20);
     rebuild_expect("late first member: a private owner is refused as a first member", private_model && empty &&
         !os64_page_state_group_check(empty, os64_page_shared_state(private_model)));
     os64_page_free(private_model);
     os64_page_state_group_free(empty);
-    os64_page_state_free(sc);
     os64_html_document_free(c);
 
     // The second member joins with no borrowers, then its model is built.
@@ -257,10 +250,119 @@ static void ownership_late_first_member(bool first_out)
     snprintf(what, sizeof(what), "late first member (%s): every byte returned", order);
     rebuild_expect(what, live == heap);
 }
+/* A LATER member that joins with a model and a pin borrowing it, as a
+ * frame's document joins with its parser's and its layout's borrowers. Its
+ * borrowed value survives a publish after the join; a node adopted out of it
+ * while its model lists the node makes the value shared, retired while the
+ * model lives; every byte comes back when the model goes. */
+static void ownership_later_member_with_model(void)
+{
+    size_t heap = live;
+    os64_html_document_t *a = parse("<section id=s><input id=i value=root></section>", "utf-8");
+    os64_html_document_t *c = parse("<div><input id=c value=later></div>", "utf-8");
+    os64_page_state_t *sa = os64_page_state_create(a, 0), *sc = os64_page_state_create(c, 0);
+    os64_html_node_t *input = rebuild_id(c, "c");
+    rebuild_expect("later member with a model: fixture", a && c && sa && sc &&
+        !os64_page_node_set_value(sc, input, "typed", 5));
+    // Before any group, neither libpage nor libhtml puts a node of another
+    // document under c.
+    rebuild_expect("later member with a model: ungrouped, another document's node is refused",
+        os64_page_node_insert(sc, input->parent, rebuild_id(a, "i"), NULL) == OS64_HTML_BAD_ARGUMENT &&
+        os64_html_insert(c, input->parent, rebuild_id(a, "i"), NULL) == OS64_HTML_BAD_ARGUMENT &&
+        os64_html_adopt(c, c->document, rebuild_id(a, "i")) == OS64_HTML_BAD_ARGUMENT &&
+        os64_html_node_owner(rebuild_id(a, "i")) == a);
+    os64_page_t *model_c = os64_page_build(c, kPage, NULL, sc);
+    os64_html_pin_t layout = os64_html_pin(c);
+    int32_t ci = model_c ? os64_page_control_for(model_c, input) : -1;
+    rebuild_expect("later member with a model: the model borrows the value", ci >= 0 &&
+        os64_page_control(model_c, ci)->value_len == 5 && !memcmp(os64_page_control(model_c, ci)->value, "typed", 5));
+    os64_html_group_t *html = os64_html_group_create(4u << 20);
+    os64_page_state_group_t *states = os64_page_state_group_create(4u << 20);
+    size_t state_base = os64_page_state_group_bytes(states);
+    rebuild_expect("later member with a model: the first member joins", html && states &&
+        !os64_html_group_add(html, a, 0) && os64_page_state_group_add(states, sa));
+    rebuild_expect("later member with a model: HTML takes it with its model's and the layout's pins",
+        !os64_html_group_add(html, c, 1));
+    rebuild_expect("later member with a model: the state joins with its model", os64_page_state_group_check(states, sc) &&
+        os64_page_state_group_add(states, sc));
+    rebuild_expect("later member with a model: the borrowed value reads after the join",
+        !memcmp(os64_page_control(model_c, ci)->value, "typed", 5));
+    rebuild_expect("later member with a model: a publish after the join",
+        !os64_page_node_set_value(sc, input, "again", 5));
+    rebuild_expect("later member with a model: the borrowed value survives the publish",
+        os64_page_control(model_c, ci)->value_len == 5 && !memcmp(os64_page_control(model_c, ci)->value, "again", 5));
+    rebuild_expect("later member with a model: adopted into the first member",
+        !os64_page_node_insert(sa, rebuild_id(a, "s"), input, NULL) &&
+        !os64_page_node_set_value(sa, input, "shared", 6));
+    const char *borrowed = os64_page_control(model_c, ci)->value;
+    rebuild_expect("later member with a model: the model lists the adopted node's shared value",
+        os64_page_control(model_c, ci)->value_len == 6 && !memcmp(borrowed, "shared", 6));
+    size_t before_retire = os64_page_state_group_bytes(states);
+    rebuild_expect("later member with a model: the shared bytes are retired, not freed",
+        !os64_page_node_set_value(sa, input, "next", 4) &&
+        os64_page_state_group_bytes(states) > before_retire && !memcmp(borrowed, "shared", 6));
+    os64_page_free(model_c);
+    os64_html_unpin(c, layout);
+    rebuild_expect("later member with a model: the model's going reclaims them, the books balanced",
+        os64_page_state_group_bytes(states) == state_base + os64_page_state_bytes(sa) + os64_page_state_bytes(sc));
+    rebuild_expect("later member with a model: nothing retired once every pin is gone",
+        os64_html_retired_bytes(a) == 0 && os64_html_retired_bytes(c) == 0);
+    os64_page_state_group_free(states);
+    os64_html_group_free(html);
+    rebuild_expect("later member with a model: every byte returned", live == heap);
+}
+/* A state not yet in a state group whose document already shares an HTML
+ * group: libhtml moves another member's node under it while its model
+ * stands, and the model, built over the moved node, publishes before the
+ * join. No value block is marked shared, so after the join a value replaced
+ * while the model stands is freed, not retired, and the model reads the new
+ * one. */
+static void ownership_ungrouped_state_in_html_group(void)
+{
+    size_t heap = live;
+    os64_html_document_t *a = parse("<section id=s><input id=ai value=froma></section>", "utf-8");
+    os64_html_document_t *c = parse("<div id=d><input id=ci value=later></div>", "utf-8");
+    os64_html_group_t *html = os64_html_group_create(4u << 20);
+    os64_page_state_group_t *states = os64_page_state_group_create(4u << 20);
+    os64_page_state_t *sa = os64_page_state_create(a, 0), *sc = os64_page_state_create(c, 0);
+    os64_html_node_t *ai = rebuild_id(a, "ai"), *ci = rebuild_id(c, "ci");
+    rebuild_expect("ungrouped state in an HTML group: fixture", a && c && html && states && sa && sc &&
+        !os64_html_group_add(html, a, 0) && !os64_html_group_add(html, c, 1) &&
+        os64_page_state_group_add(states, sa) && !os64_page_node_set_value(sc, ci, "typed", 5));
+    os64_page_t *model_c = os64_page_build(c, kPage, NULL, sc);
+    rebuild_expect("ungrouped state in an HTML group: libpage refuses another document's node",
+        model_c && os64_page_node_insert(sc, rebuild_id(c, "d"), ai, NULL) == OS64_HTML_BAD_ARGUMENT);
+    rebuild_expect("ungrouped state in an HTML group: libhtml moves it under c with the model standing",
+        !os64_html_insert(c, rebuild_id(c, "d"), ai, NULL) && ai->parent == rebuild_id(c, "d"));
+    os64_page_t *model_moved = os64_page_build(c, kPage, NULL, sc);
+    int32_t mi = model_moved ? os64_page_control_for(model_moved, ai) : -1;
+    int32_t cc = os64_page_control_for(model_c, ci);
+    rebuild_expect("ungrouped state in an HTML group: publishes before the join",
+        mi >= 0 && cc >= 0 && !os64_page_node_set_value(sc, ci, "again", 5) &&
+        !memcmp(os64_page_control(model_c, cc)->value, "again", 5));
+    size_t state_base = os64_page_state_group_bytes(states);
+    rebuild_expect("ungrouped state in an HTML group: the state joins with its models",
+        os64_page_state_group_add(states, sc) &&
+        os64_page_state_group_bytes(states) == state_base + os64_page_state_bytes(sc));
+    rebuild_expect("ungrouped state in an HTML group: the borrowed value reads after the join",
+        os64_page_control(model_c, cc)->value_len == 5 && !memcmp(os64_page_control(model_c, cc)->value, "again", 5));
+    size_t before = os64_page_state_group_bytes(states);
+    rebuild_expect("ungrouped state in an HTML group: a value replaced after the join is freed, not retired",
+        !os64_page_node_set_value(sc, ci, "fresh", 5) && os64_page_state_group_bytes(states) == before);
+    rebuild_expect("ungrouped state in an HTML group: the model reads the new value",
+        os64_page_control(model_c, cc)->value_len == 5 && !memcmp(os64_page_control(model_c, cc)->value, "fresh", 5));
+    os64_page_free(model_moved);
+    os64_page_free(model_c);
+    os64_page_state_group_free(states);
+    os64_html_group_free(html);
+    rebuild_expect("ungrouped state in an HTML group: every byte returned", live == heap);
+}
 static void test_libpage_ownership(void)
 {
     ownership_late_first_member(true);
     ownership_late_first_member(false);
+    ownership_later_member_with_model();
+    ownership_ungrouped_state_in_html_group();
     ownership_state_move();
     ownership_failure_sweep();
     ownership_aggregate_cap();

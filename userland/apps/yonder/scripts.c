@@ -1189,13 +1189,12 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
         os64_free(f);
         if (child.state == OS64_DOM_CHILD_RUNTIME_FAILED)
             s->frames_failed = true;
-        // An unconsumed admission refusal is the engine's headroom or a
-        // borrower (or memory for the binding, which reads as the second);
-        // the headroom is asked after, since the runtime says which alone.
+        // An unconsumed admission refusal is the engine's headroom or the
+        // native memory for the binding (yonder's cluster sets no other
+        // limit); the headroom is asked after, since the runtime says which.
         bool refused = !child.consumed && out.status == OS64_JS_ADMISSION_REFUSED;
         result.why = out.status == OS64_JS_REALM_LIMIT ? YONDER_FRAME_LIMIT
                    : refused && os64_js_heap_headroom(s->runtime) < OS64_DOM_CHILD_ENGINE_HEADROOM ? YONDER_FRAME_MEMORY
-                   : refused ? YONDER_FRAME_BORROWED
                    : YONDER_FRAME_FAILED;
         return result;
     }

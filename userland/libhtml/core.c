@@ -265,6 +265,19 @@ static void reclaim(HDoc *d)
             retired_free(d, b);
     }
 }
+#ifdef HTML_RECLAIM_TEST
+uint64_t h_stamp_max(const HDoc *d)
+{
+    uint64_t most = 0;
+    for (size_t i = 0; i < H_PINS; i++)
+        if (d->pins[i] > most) most = d->pins[i];
+    for (const HBlock *b = d->blocks; b; b = b->next)
+        if (b->stamp > most) most = b->stamp;
+    for (const HBlock *b = d->retired; b; b = b->next)
+        if (b->stamp > most) most = b->stamp;
+    return most;
+}
+#endif
 /* Whether a snapshot may be pointing at a live block made at epoch `born`:
  * a pin taken before the block existed cannot be. */
 static bool pinned_since(const HDoc *d, uint64_t born)
@@ -312,26 +325,57 @@ static void queue_join(HNode **head, HNode *other)
     *head = other;
 }
 
-/* A document still being parsed may join only as the group's FIRST member.
- * The first join re-stamps nothing and merges no queue (os64_html_group_add):
- * the group takes the document's version as its epoch and the document keeps
- * its own blocks, nodes and pending lists, so the parser's references into
- * them stay what they were, and what it allocates afterwards is charged to
- * the group as any member's growth is. A later member's join re-stamps its
- * blocks and nodes and moves its pending queues onto the first member, which
- * a live parser's state was not written to survive. */
+/* A document joins with whatever borrows it, as the first member or a later
+ * one: no borrower keeps anything a join moves but a pin's number, which the
+ * add translates.
+ * - A PARSER keeps node pointers held by parser references, scratch blocks,
+ *   the heap's input and plain offsets: a join rewrites stamps and splices
+ *   queues and moves no node, so each stays what it was, and what the parser
+ *   allocates afterwards is charged to the group. That holds inside a call
+ *   too: the parser keeps no epoch of its own, and a join made from the
+ *   document's listener at any record of a call leaves it the same document
+ *   (the ownership cases, "inside a parser call").
+ * - A HOLD is a count on the node and its allocation owner; a held detached
+ *   unit is on no queue, and `pending_units` moves with the queues, so a
+ *   release finds it through the first member.
+ * - A READER counts the document's own `version`, which a join leaves alone.
+ * - A RANGE holds its boundary nodes and offsets through its own document.
+ * - A PIN holds an epoch number from the document's own counter while it is
+ *   alone; the add makes it one of the group's: a first member's counter
+ *   becomes the group's epoch, a later member's pins are renumbered
+ *   (os64_html_group_add). */
 int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *doc)
 {
     HDoc *d = (HDoc *)doc;
-    if (!group || !d || d->group || d->charge_group || (group->first && d->parser) ||
-        (group->first && (d->held || d->pinned || d->readers || d->ranges)))
+    if (!group || !d || d->group || d->charge_group)
         return OS64_HTML_BAD_ARGUMENT;
     if (d->pub.arena_bytes > group->limit - group->bytes)
         return OS64_HTML_ARENA_EXHAUSTED;
-    if (group->epoch == UINT64_MAX) return OS64_HTML_BAD_ARGUMENT;
+    if (group->epoch > UINT64_MAX - 2) return OS64_HTML_BAD_ARGUMENT;
     return OS64_HTML_OK;
 }
 
+/* The first member keeps every number it has: the group takes its version as
+ * the epoch. A later member's numbers come from a counter of its own, so they
+ * are translated, with G the group's epoch before the join:
+ * - its pins and live blocks to G+1. Every stamp already in the group is at
+ *   most G but a waiting unit's delayed one (G+1), so the joiner's pins hold
+ *   no other member's retirement, and a joiner pin counts as seeing each of
+ *   the joiner's live blocks (pinned_since), as one taken at or after the
+ *   block was made would, even where the pin came first;
+ * - its retired blocks and every node stamp to G+2, above its pins, so what
+ *   it retired before the join stays until those pins go (a node's stamp
+ *   means something only on a detached unit, and a later detach rewrites
+ *   it);
+ * - the epoch to G+2, so whatever is retired from now on is above them too.
+ * The retention is conservative. Each joiner pin holds every block the
+ * joiner retired before the join, even one retired before that pin was
+ * taken, and every other member's pin holds them too, until the pins go.
+ * Toward the rest of the group, the joiner's pins behave like pins taken at
+ * the join: each counts as seeing every other member's live block, so while
+ * it stands an older member's parser moves each text node it grows once and
+ * retires the old block, which that pin then holds. Exact retention would
+ * rank the pin numbers, and no case needs it. */
 int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
                             uint8_t creation_realm)
 {
@@ -342,11 +386,14 @@ int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
         group->first = d;
         group->epoch = d->version;
     } else {
-        group->epoch++;
-        for (HBlock *b = d->blocks; b; b = b->next) b->stamp = group->epoch;
-        for (HBlock *b = d->retired; b; b = b->next) b->stamp = group->epoch;
+        uint64_t seen = group->epoch + 1, retired = group->epoch + 2;
+        for (size_t i = 0; i < H_PINS; i++)
+            if (d->pins[i]) d->pins[i] = seen;
+        for (HBlock *b = d->blocks; b; b = b->next) b->stamp = seen;
+        for (HBlock *b = d->retired; b; b = b->next) b->stamp = retired;
         for (HNode *n = d->live_nodes; n; n = h_meta(n)->live_next)
-            h_meta(n)->stamp = group->epoch;
+            h_meta(n)->stamp = retired;
+        group->epoch = retired;
         queue_join(&group->first->pending_nodes, d->pending_nodes);
         queue_join(&group->first->waiting_nodes, d->waiting_nodes);
         group->first->pending_units += d->pending_units;

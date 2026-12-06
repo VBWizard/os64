@@ -148,11 +148,12 @@ void os64_html_parser_destroy(os64_html_parser_t *p);
 void os64_html_document_free(os64_html_document_t *doc);
 
 /* Native lifetime groups retain separate allocation arenas under one cap.
- * Joining transfers document ownership on success. The first arena may have
- * borrowers and may still be parsing (os64_html_parser_document's document);
- * its parser is then finished or abandoned, never destroyed, since the
- * document is the group's, and group_free refuses a member still parsing.
- * Later arenas must be finished and have no holds, pins, readers or ranges.
+ * Joining transfers document ownership on success. Any arena, the first or
+ * a later one, may have borrowers (holds, pins, readers, ranges) and may
+ * still be parsing (os64_html_parser_document's document), between two
+ * parser calls or inside one; its parser is then finished or abandoned,
+ * never destroyed, since the document is the group's, and group_free ends
+ * the program on a member still borrowed or parsing.
  * A realm is a host-assigned byte; this API has no JavaScript dependency.
  * Free models/state/readers/holds before group_free; do not individually free
  * admitted documents. Failed admission changes neither ownership nor budget. */
