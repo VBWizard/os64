@@ -27,6 +27,8 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 #include "test_libflow_fonts.h"
 #include "../userland/libhtml/internal.h"
 #include "os64/conf.h"
+#include <sys/wait.h>
+#include <unistd.h>
 extern os64_image_status_t image_decode_gif(const uint8_t *,size_t,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_decode(const uint8_t *,size_t,os64_image_sequence_t **);
 extern void fixture_gif_sequence_free(os64_image_sequence_t *);
@@ -16712,6 +16714,7 @@ static const flow_box_t *frames_box_in(const Page *c, const char *id) {
     return n!=NULL ? flow_box_for(c->tree,n) : NULL;
 }
 static void frames_layout_round(bool measure);
+static int frames_record_count(const char *line);
 static void frames_layout_cases(void) {
     uint64_t started_cycles=s_started_cycles;
     int64_t started_us=s_started_us, step_was=clock_step;
@@ -16869,6 +16872,352 @@ static void frames_layout_round(bool measure) {
     check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree!=NULL &&
           b->laid_width==(int32_t)zoomed_px(100,g.page.laid_zoom) && b->laid_height==(int32_t)zoomed_px(50,g.page.laid_zoom),
           "frames layout: a nested frame is laid out in its box in its parent frame's tree");
+    frames_load_drop();
+
+    /* What a layout reads besides its document and its box
+     * (laid_view_moved): dark pages switched on lay the frame out again in
+     * its unmoved box, and so does a control's value written with the
+     * document unchanged. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{height:10px} @media (prefers-color-scheme:dark){#x{height:20px}}</style>"
+                "<div id=x></div><input id=i>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames layout: light, the frame's rule");
+    dark_use(true);
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(20,g.page.laid_zoom),
+          "frames layout: dark pages switched on lay the frame out again, its box unmoved");
+    dark_use(false);
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames layout: and off again");
+    laid=s_frames_laid;
+    check(os64_page_set_text(page_model(a),0,"hi",2)==0,"frames layout: a control's value written in the frame");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,
+          "frames layout: a control's value written, the document unchanged, lays the frame out again");
+    frames_load_drop();
+
+    /* A layout refused (an allocation failed): the frame is passed over
+     * until what it was tried at moves, the frame after it is laid out,
+     * and the record says so once; its box given another size, it is
+     * tried again. */
+    {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+        fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>two</p>");
+        bool found=false;
+        for (int cut=1;cut<600 && !found;cut++) {
+            frames_load_page("<p id=out>-</p>"
+                             "<iframe id=a src=f.html style='display:block;width:200px;height:100px;border:0'></iframe>"
+                             "<iframe id=b src=g.html style='display:block;width:200px;height:100px;border:0'></iframe>",
+                             "https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            a=frames_of(&g.page,"a");
+            b=frames_of(&g.page,"b");
+            frames_budget(true);
+            laid=s_frames_laid;
+            fail_at=attempts+cut;
+            (void)frames_lay_out();
+            fail_at=0;
+            frames_budget(false);
+            if (a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid) {
+                found=true;
+                laid=s_frames_laid;
+                int passes=frames_lay_all();
+                check(a->tree==NULL && b!=NULL && b->tree!=NULL && s_frames_laid==laid+1 && passes==1 &&
+                      !s_frames_layout_owed,
+                      "frames layout: a refused frame is passed over and the frame after it laid out");
+                s_frames_layout_owed=true;
+                (void)frames_lay_all();
+                check(a->tree==NULL && s_frames_laid==laid+1 &&
+                      frames_record_count("its layout was refused (no memory, or the cascade's ceiling)")==1,
+                      "frames layout: nothing it was tried at moved, it is not tried again; the record says it once");
+                check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: its box widened");
+                (void)script_rebuild();
+                (void)frames_lay_all();
+                check(a->tree!=NULL && !a->frame_tried.on && a->laid_width==(int32_t)zoomed_px(300,g.page.laid_zoom),
+                      "frames layout: its box given another size, the refused frame is laid out");
+            }
+            frames_load_drop();
+        }
+        check(found,"frames layout: an allocation failure refuses a frame's layout");
+    }
+
+    /* No cascade outlives a sheet it names (under ASan): a laid-out frame's
+     * box made empty, a parent script removes its <link>, the gathering
+     * runs, the tree is read, then the box regains area and the frame is
+     * laid out without the sheet. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    (void)sheet_land("s.css","#x{height:40px;margin:0}");
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),"frames layout: the frame styled by its sheet");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(frames_js("document.getElementById('a').contentDocument.querySelector('link').remove()"),
+          "frames layout: a parent script removes the frame's link");
+    s_frames_owed=true;
+    frames_resources();
+    check(a->frame_restage_owed && a->nsheets==1 && a->cascade!=NULL,
+          "frames layout: with a cascade, the restage waits for the layout and the old table stays");
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom) && x->style!=NULL,
+          "frames layout: the kept tree is read with its sheets alive");
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(!a->frame_restage_owed && a->nsheets==0 && x!=NULL && x->rect.h!=(int32_t)zoomed_px(40,g.page.laid_zoom),
+          "frames layout: laid out again, restaged, without the sheet");
+    frames_load_drop();
+
+    /* A frame found with no box or an empty one is looked at again only
+     * when its parent has a new tree: thirty hidden frames and one shown,
+     * the shown one's picture arrives, and the walk looks up one frame's
+     * box. */
+    {
+        char html[31*64+160];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<30;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=h.html style=display:none></iframe>");
+        snprintf(html+at,sizeof(html)-at,"<iframe id=v src=v.html style='width:200px;height:100px;border:0'></iframe>");
+        fake_answer(NULL,"https://fixture.test/h.html",200,html_type,"<p>h</p>");
+        fake_answer(NULL,"https://fixture.test/v.html",200,html_type,"<p>v</p>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        Page *v=frames_of(&g.page,"v");
+        uint64_t looked=s_frames_box_lookups;
+        laid=s_frames_laid;
+        check(v!=NULL && v->tree!=NULL && frames_children(&g.page)==31,"frames layout: thirty hidden frames, one laid out");
+        frame_owes(v);
+        (void)frames_lay_all();
+        check(s_frames_laid==laid+1 && s_frames_box_lookups==looked+1,
+              "frames layout: a shown frame's picture arrives, the walk looks up its box and no hidden frame's");
+        frames_load_drop();
+    }
+
+    /* Sixty-four frames waiting for their sheets under a parent laid out
+     * again each pass (an animation): one clock read a walk, and each
+     * frame's box looked up once in it. */
+    {
+        char html[64*96+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64;i++)
+            at+=(size_t)snprintf(html+at,sizeof(html)-at,
+                                 "<iframe src=w.html style='display:block;width:200px;height:100px;border:0'></iframe>");
+        fake_answer(NULL,"https://fixture.test/w.html",200,html_type,"<link rel=stylesheet href=s.css><p>w</p>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        uint64_t reads=now_reads, looked=s_frames_box_lookups, walks=s_frames_layout_walks;
+        laid=s_frames_laid;
+        for (int i=0;i<10;i++) { g.page.tree_given=++s_trees_given; s_frames_layout_owed=true; (void)frames_lay_out(); }
+        check(frames_children(&g.page)==64 && s_frames_layout_walks==walks+10 && now_reads==reads+10 &&
+              s_frames_box_lookups==looked+640 && s_frames_laid==laid,
+              "frames layout: 64 waiting frames, a new parent tree a pass: one clock read and 64 box lookups a walk");
+        frames_load_drop();
+    }
+
+    /* Which sheets a frame waits for is judged in its own viewport: in a
+     * 300px frame (the window 800) a (max-width:400px) sheet is waited for
+     * and a (min-width:600px) one is not. And the wait counts from when the
+     * sheets were asked for: a box gaining area past the deadline does not
+     * wait again. */
+    for (int k=0;k<2;k++) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                    k==0 ? "<link rel=stylesheet href=s.css media='(max-width:400px)'><p id=x>one</p>"
+                         : "<link rel=stylesheet href=s.css media='(min-width:600px)'><p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                         "https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        a=frames_of(&g.page,"a");
+        if (k==0)
+            check(a!=NULL && a->tree==NULL && a->sheets_waiting==1,
+                  "frames layout: a (max-width:400px) sheet is waited for in a 300px frame");
+        else
+            check(a!=NULL && a->tree!=NULL,"frames layout: a (min-width:600px) sheet is not waited for in a 300px frame");
+        (void)sheet_land("s.css","p{color:red}");
+        frames_load_drop();
+    }
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style=display:none></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree==NULL && a->frame_sheets_due!=0,"frames layout: a hidden frame's sheet asked for, its deadline set");
+    now_ms+=SHEETS_WAIT_MS;
+    check(frames_js("document.getElementById('a').style.cssText='display:block;width:300px;height:150px;border:0'"),
+          "frames layout: the box given area past the deadline");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->nsheets==1 && a->sheets[0].lapsed,
+          "frames layout: a box gaining area past the deadline is laid out without waiting again");
+    (void)sheet_land("s.css","p{color:red}");
+    frames_load_drop();
+
+    /* A frame is not laid out while its parent frame owes a layout of its
+     * own: the parent's box emptied, the zoom changed, the parent (owed,
+     * boxless) is not laid out, nor the frame inside it against the
+     * parent's old tree. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree!=NULL,"frames layout: a frame inside a frame, both laid out");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: the parent frame's box emptied");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    {
+        uint32_t zoom_was=g.zoom, laid_zoom=b->laid_zoom;
+        zoom_to(zoom_was==1000 ? 1250 : 1000);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(g.page.laid_zoom!=laid_zoom && a->laid_zoom==laid_zoom && b->laid_zoom==laid_zoom,
+              "frames layout: the parent frame owes a layout, the frame inside it is not laid out against its old tree");
+        zoom_to(zoom_was);
+        (void)relayout(true);
+        (void)frames_lay_all();
+    }
+    frames_load_drop();
+
+    /* The edges: a box empty in one axis is not laid out; a frame inside a
+     * frame with no tree is passed over; a frame with no linked sheet does
+     * not wait; a sheet that fails ends the wait. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=s.css><iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    fake_answer(NULL,"https://fixture.test/h.html",200,html_type,"<p id=x>plain</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>"
+                     "<iframe id=c src=h.html style='width:300px;height:0;border:0'></iframe>"
+                     "<iframe id=d src=h.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    {
+        Page *c=frames_of(&g.page,"c"), *d=frames_of(&g.page,"d");
+        check(c!=NULL && c->tree==NULL && c->frame_boxless,"frames layout: a box empty in one axis is not laid out");
+        check(d!=NULL && d->tree!=NULL && d->nsheets==0,"frames layout: a frame with no linked sheet does not wait");
+        check(a!=NULL && a->tree==NULL && a->sheets_waiting==1 && b!=NULL && b->tree==NULL,
+              "frames layout: a frame waiting for its sheet, and the frame inside it, which has no tree to look in, not laid out");
+        check(sheet_land("s.css",NULL),"frames layout: the sheet's fetch fails");
+        (void)frames_lay_all();
+        check(a->tree!=NULL && a->sheets_waiting==0 && b->tree!=NULL,
+              "frames layout: a sheet that fails ends the wait; the frame inside is laid out after it");
+    }
+    frames_load_drop();
+
+    /* Laid out again after: a commit lets the cascade go with the tree; a
+     * zoom; a window resize that changes its box; a parent script writing
+     * into its document. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:50%;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    {
+        uint32_t zoom_was=g.zoom;
+        laid=s_frames_laid;
+        zoom_to(zoom_was==1000 ? 1250 : 1000);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(a!=NULL && s_frames_laid==laid+1 && a->laid_zoom==g.page.laid_zoom,"frames layout: laid out again at a new zoom");
+        zoom_to(zoom_was);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        int32_t w_was=a->laid_width, view_was=g.view.bounds.w;
+        g.view.bounds.w=view_was-200;
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(a->laid_width<w_was,"frames layout: laid out again when a window resize narrows its box");
+        g.view.bounds.w=view_was;
+        (void)relayout(true);
+        (void)frames_lay_all();
+        laid=s_frames_laid;
+        check(frames_js("document.getElementById('a').contentDocument.body.innerHTML='<p id=y>written</p>'"),
+              "frames layout: a parent script writes into the frame's document");
+        s_frames_owed=true;
+        frames_resources();
+        (void)frames_lay_all();
+        check(s_frames_laid==laid+1 && frames_box_in(a,"y")!=NULL,"frames layout: laid out again with what the script wrote");
+        check(frames_js("document.getElementById('a').src='two.html'"),"frames layout: src set");
+        (void)frames_load_settle(NULL);
+        check(a->tree==NULL && a->cascade==NULL && a->nbox_scrolls==0 && a->laid_zoom==0,
+              "frames layout: a commit lets the tree, the cascade and the scrolled boxes go");
+    }
+    frames_load_drop();
+
+    /* A frameless page costs the same with the switch on and off: its
+     * layout and the frames' steps read the same clocks and allocate the
+     * same. */
+    {
+        probe_page("<p id=x>no frames here</p><p>more</p>",true);
+        bool switch_was=s_frames_switch;
+        size_t made[2]; uint64_t reads[2]; unsigned micros[2];
+        micros_hook=frames_micros_count;
+        for (int round=0;round<3;round++) {
+            int k=round==0 ? 0 : round-1;
+            s_frames_switch=k==0;
+            size_t m=attempts; uint64_t r=now_reads; frames_micros_reads=0;
+            (void)relayout(true);
+            s_frames_owed=true; frames_resources();
+            (void)frames_lay_out();
+            made[k]=attempts-m; reads[k]=now_reads-r; micros[k]=frames_micros_reads;
+        }
+        micros_hook=NULL;
+        s_frames_switch=switch_was;
+        check(made[0]==made[1] && reads[0]==reads[1] && micros[0]==micros[1],
+              "frames layout: a frameless page's layout and frames' steps cost the same on and off");
+        probe_drop();
+    }
+
+    /* The counter's rate unknown (no time has passed since it was started):
+     * the budget counts as spent after each layout, one frame a pass. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe src=f.html></iframe><iframe src=g.html></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    clock_step=0;
+    s_started_us=clock_us;
+    laid=s_frames_laid;
+    check(counter_per_ms()==0 && frames_lay_out() && s_frames_laid==laid+1,
+          "frames layout: with the counter's rate unknown, one frame a pass");
+    frames_budget(false);
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+2,"frames layout: and the next pass the other");
     frames_load_drop();
 
     /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
@@ -17512,6 +17861,332 @@ static void frames_load_base_cases(void) {
     }
 }
 
+/* THE MEMBER HOST (F7C2's note § 1; scripts.c, A FRAME'S MEMBER HOST): an
+ * admitted frame's tasks run through a host of its own document, whose
+ * runtime, budget, task count, record and outcome are the root's, and
+ * nothing new runs in a frame. The doors only a root is asked through
+ * (scripts.c member_refused) end this run when a member reaches one, so
+ * each is driven here beside a frame armed with that door's kind of work,
+ * which never runs. Each case answers what its drop left of the heap; it
+ * runs twice and is counted the second time, as the window keeps what a
+ * page's first frames and tasks use (frames_child_cases' births). */
+static bool frames_member_record_has(const char *line) {
+    if (frames_record_has(line)) return true;
+    static char record[8192];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    printf("  record:\n%s\n",record);
+    return false;
+}
+/* The member and its counts. */
+static size_t frames_member_counts(void) {
+    size_t before=live;
+    {
+        check(turns_open(),"member: a page with two frames admitted");
+        Page *a=frames_of(&g.page,"a");
+        yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+        check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
+              yonder_scripts_serial(m)==0 && yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
+              yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
+              yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts),
+              "member: an admitted frame has a host of its own document, the root's record, budget and blob store, "
+              "and no page's serial");
+        check(frames_js("A.setTimeout(function(){note('a')},0)"),"member: a frame's timer armed");
+        uint64_t tasks=yonder_scripts_tasks(g.page.scripts);
+        now_ms+=1;
+        turns_pass();
+        check(probe_text_is("out","a") && yonder_scripts_tasks(g.page.scripts)==tasks+1 && yonder_scripts_tasks(m)==tasks+1 &&
+              yonder_scripts_task_address(m)==NULL && yonder_scripts_task_us(m)==-1,
+              "member: the frame's timer runs through its member, counted once, at the root");
+        frames_turn();
+        probe_drop();
+    }
+    return live-before;
+}
+/* A navigation replaces the member; a frame's failures are named by the
+ * frame's address, and its runaway task retires the page's scripts. */
+static size_t frames_member_failures(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    {
+        fake_answer(NULL,"https://fixture.test/dir/child.html",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n src=child.html></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("window.log=[];window.note=function(n){log.push(n);"
+                        "document.getElementById('out').textContent=log.join('|')};"
+                        "document.getElementById('n').contentWindow.document"),
+              "member: a frame touched before its commit");
+        Page *n=frames_of(&g.page,"n");
+        yonder_scripts_t *blank=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(blank!=NULL && os64_streq(yonder_scripts_url(blank),"about:blank"),"member: is admitted on about:blank");
+        (void)frames_load_settle(NULL);
+        n=frames_of(&g.page,"n");
+        yonder_scripts_t *m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(m!=NULL && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"https://fixture.test/dir/child.html"),
+              "member: the commit's replace gives the frame a member of the new document");
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.setTimeout(function(){note('child '+N.document.getElementById('x').textContent)},0)"),
+              "member: the new document's timer armed");
+        now_ms+=1;
+        turns_pass();
+        check(probe_text_is("out","child child"),"member: and it runs through the new member");
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.onmessage=function(){throw new Error('member threw')};N.postMessage(1,'*')"),
+              "member: a frame's message that throws");
+        turns_pass(); turns_pass();
+        check(frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: Error: member threw"),
+              "member: is a FAILED line on the root's record naming the frame's address");
+        yonder_scripts_set_execution_ms(g.page.scripts,50);
+        check(frames_js("var N=document.getElementById('n').contentWindow;N.onmessage=N.Function('for(;;){}');"
+                        "N.postMessage(2,'*')"),"member: a frame's message that never ends");
+        clock_step=1000;
+        turns_pass();
+        clock_step=0;
+        n=frames_of(&g.page,"n");
+        m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(!yonder_scripts_alive(g.page.scripts) && (m==NULL || !yonder_scripts_alive(m)) &&
+              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 0 s "
+                                       "(this page runs without script)"),
+              "member: retires the page's scripts, its member with them, the record naming the frame's address");
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* A frame's task names (yonder.c task_said): a frame at https://a.test/.
+ * Its animation frame's failure is filed under the frame's own name; a
+ * task name that only BEGINS with the frame's address (another script's,
+ * https://a.test/app.js) is not the frame's own, and its key says which
+ * frame it ran in. No task of a frame bears such a name while no item runs
+ * in a member, so that half is said through task_said directly. */
+static size_t frames_member_names(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    {
+        fake_answer(NULL,"https://a.test/",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n src=https://a.test/></iframe>","https://a.test/page",true);
+        (void)frames_load_settle(NULL);
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.requestAnimationFrame(function(){throw new Error('frame threw')})"),
+              "member names: a frame's animation frame that throws");
+        Page *n=frames_of(&g.page,"n");
+        yonder_scripts_t *m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(m!=NULL && os64_streq(yonder_scripts_url(m),"https://a.test/"),"member names: the frame's member is at https://a.test/");
+        for (int i=0;i<4;i++) { now_ms+=20; host_frame(); turns_pass(); }
+        check(frames_member_record_has("FAILED script https://a.test/#animation-frame: Error: frame threw"),
+              "member names: a frame's failed animation frame is filed under the frame's own name");
+        if (m!=NULL) {
+            os64_js_outcome_t out={0};
+            out.status=OS64_JS_EXCEPTION;
+            os64_strcopy(out.message,sizeof(out.message),"Error: named");
+            os64_strcopy(out.source_name,sizeof(out.source_name),"https://a.test/app.js");
+            int64_t began=task_begin(g.page.scripts);
+            s_task_realm=m;
+            task_said(g.page.scripts,true,"timer",&out,began);
+            check(frames_member_record_has("FAILED script https://a.test/app.js in https://a.test/: Error: named"),
+                  "member names: a name that only begins with the frame's address says the frame it ran in");
+        }
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* The root's per-task records start again for a frame's task: the root's
+ * last task was its `src` script https://a.test/app.js, which armed a timer
+ * on the frame whose callback (the parent's function) leaves a rejection
+ * unhandled; the root's binding reports it (the rejection is its realm's),
+ * and the line names the frame's timer, not app.js. */
+static size_t frames_member_root_records(void) {
+    size_t before=live;
+    {
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://a.test/page",true);
+        check(frames_js("var s=document.createElement('script');s.src='https://a.test/app.js';document.body.appendChild(s)"),
+              "member root records: the root inserts a src script");
+        for (int i=0;i<4 && nscript_jobs==0;i++) turns_pass();
+        bool landed=script_land("/app.js","var N=document.getElementById('n').contentWindow;"
+                                          "N.setTimeout(function(){Promise.reject(new Error('late'))},0)");
+        script_turn();
+        const char *address=yonder_scripts_task_address(g.page.scripts);
+        check(landed && address!=NULL && os64_streq(address,"https://a.test/app.js"),
+              "member root records: the root's last task is its src script, which armed the frame's timer");
+        for (int i=0;i<4;i++) { now_ms+=20; turns_pass(); }
+        check(frames_member_record_has("FAILED script about:blank#timer-1: unhandled rejection: Error: late") &&
+              !frames_record_has("FAILED script https://a.test/app.js"),
+              "member root records: the failure the root's binding reports names the frame's timer, not the script that is not running");
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* A member ended while its frame stays LIVE (yonder_scripts_depart on the
+ * member) serves nothing: its frame owes no task, so the loop is not woken
+ * for tasks every fire would refuse, and the other frame's run. Then the
+ * root host is freed while the other frame's member lives: the member,
+ * read through top() with no root, answers none. */
+static size_t frames_member_ended(void) {
+    size_t before=live;
+    {
+        check(turns_open(),"member ended: a page with two frames admitted");
+        Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+        yonder_scripts_t *ma=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+        yonder_scripts_t *mb=b!=NULL ? yonder_frame_member(b->frame_host) : NULL;
+        check(ma!=NULL && mb!=NULL && frames_js("A.setTimeout(function(){note('a')},0);B.setTimeout(function(){note('b')},0)") &&
+              yonder_frame_task_next(a->frame_host)!=UINT64_MAX,
+              "member ended: each frame's timer armed, frame a owes a task");
+        if (ma!=NULL && mb!=NULL) {
+            yonder_scripts_depart(ma);
+            check(!yonder_scripts_alive(ma) && yonder_scripts_alive(g.page.scripts) && !yonder_frame_serves(a->frame_host) &&
+                  yonder_frame_task_next(a->frame_host)==UINT64_MAX && yonder_frame_animation_next(a->frame_host)==UINT64_MAX,
+                  "member ended: its frame stays held but serves nothing and owes no task");
+            now_ms+=1;
+            turns_pass();
+            check(probe_text_is("out","b"),"member ended: the other frame's timer runs, the ended one's does not");
+            yonder_scripts_free(g.page.scripts);
+            g.page.scripts=NULL;
+            check(!yonder_scripts_alive(mb) && yonder_frame_root(b->frame_host)==NULL && !yonder_frame_serves(b->frame_host) &&
+                  yonder_scripts_heap_bytes(mb)==0 && yonder_scripts_blobs(mb)==NULL && yonder_scripts_ledger(mb)==NULL,
+                  "member ended: with its root freed, a member reads dead and its runtime's facts and blob store answer none");
+        }
+        probe_drop();
+    }
+    return live-before;
+}
+/* A refused navigation frees the member it made: frames are touched until
+ * the page's script memory has no room for another window, so a frame's
+ * navigation is refused at its binding, after its new member was made
+ * (yonder_frame_navigate); the drop's heap check is the proof. */
+static size_t frames_member_refused(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+#define MEMBER_NO_ROOM "FAILED frame: not admitted: the page's script memory has no room for another window " \
+                       "(yonder.conf's script_memory_mb)"
+    static char html[4096];
+    size_t before=live;
+    {
+        int at=snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64 && at<(int)sizeof(html);i++) at+=snprintf(html+at,sizeof(html)-at,"<iframe id=f%d></iframe>",i);
+        fake_answer(NULL,"https://fixture.test/dir/x.html",200,html_type,"<p id=x>x</p>");
+        frames_load_page(html,"https://fixture.test/dir/page",true);
+        check(frames_js("try{for(var i=0;i<frames.length;i++)frames[i].document}catch(e){}"),"member refused: frames touched");
+        frames_turn();
+        Page *f0=frames_of(&g.page,"f0");
+        yonder_scripts_t *was=f0!=NULL ? yonder_frame_member(f0->frame_host) : NULL;
+        check(was!=NULL && frames_member_record_has(MEMBER_NO_ROOM " (1)"),
+              "member refused: the page holds every window its script memory has room for");
+        check(frames_js("document.getElementById('f0').src='x.html'"),"member refused: a held frame navigated");
+        (void)frames_load_settle(NULL);
+        f0=frames_of(&g.page,"f0");
+        check(frames_member_record_has(MEMBER_NO_ROOM " (2)") && f0!=NULL && f0->frame_host==NULL,
+              "member refused: the navigation is refused and the frame's host goes, its members with it");
+        frames_load_drop();
+    }
+    return live-before;
+}
+#undef MEMBER_NO_ROOM
+/* THE ROOT'S DOORS: a frame armed with an idle callback, observers, a media
+ * list's listener, an animation, history listeners and a finalization
+ * registry; the root runs its loop through every door (idle callbacks, the
+ * view, intersections, resizes, Web Animations, history, cleanup, the
+ * census, the budget). The frame's work is not served (the rows booked with
+ * F.7.5), and no door is asked of it. */
+static size_t frames_member_doors(void) {
+    char code[1024];
+    size_t before=live;
+    {
+        check(turns_open(),"member: the doors' page");
+        static const char *const arms[]={
+            "A.requestIdleCallback(function(){note('a idle')})",
+            "new A.IntersectionObserver(function(){note('a io')}).observe(A.document.documentElement)",
+            "new A.ResizeObserver(function(){note('a ro')}).observe(A.document.documentElement)",
+            "A.matchMedia('(min-width: 1px)').addEventListener('change',function(){note('a mq')})",
+            "A.document.documentElement.animate([{opacity:0},{opacity:1}],10).onfinish=function(){note('a anim')}",
+            "A.addEventListener('popstate',function(){note('a pop')});A.addEventListener('hashchange',function(){note('a hash')})",
+            "new A.FinalizationRegistry(function(){note('a cleanup')}).register(new A.Object(),1)"};
+        for (size_t i=0;i<sizeof(arms)/sizeof(arms[0]);i++) {
+            snprintf(code,sizeof(code),"try{%s}catch(e){note('unarmed %u '+e)}",arms[i],(unsigned)i);
+            check(frames_js(code),"member: a frame's work armed");
+        }
+        check(frames_js("requestIdleCallback(function(){note('r idle')});"
+                        "addEventListener('hashchange',function(){note('r hash')})"),
+              "member: the root's idle callback and hashchange listener");
+        page_event_owe(&g.page,true,"about:blank#before");
+        check(probe_text_is("out","-"),"member: every kind armed in the frame");
+        if (!probe_text_is("out","-")) printf("  saw %s\n",probe_text_of("out"));
+        for (int i=0;i<12;i++) {
+            now_ms+=50;
+            g.view.bounds.w=i%2 ? 600 : 640;
+            host_frame();
+            turns_pass();
+        }
+        yonder_census_sheet_t sheet;
+        census_fill(&g.page,&sheet,true);
+        yonder_scripts_set_execution_ms(g.page.scripts,7000);
+        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL &&
+              strstr(probe_text_of("out"),"a ")==NULL,
+              "member: the root's loop runs through its doors, the frame's work is not served, and no door is asked of a member");
+        if (strstr(probe_text_of("out"),"a ")!=NULL) printf("  saw %s\n",probe_text_of("out"));
+        frames_turn();
+        probe_drop();
+    }
+    return live-before;
+}
+/* THE TRIPWIRES THEMSELVES: each door asked of a member, in a child of this
+ * run, ends it with the page's fatal exit (the host's os64_exit answers 98
+ * for it), so a door whose refusal is lost is a failure here and not only a
+ * case that happens to pass. */
+static void frames_member_tripwires(void) {
+    static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
+        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step",
+        "web_animations_update","tree_made","free"};
+    check(turns_open(),"member tripwires: a page with two frames admitted");
+    Page *a=frames_of(&g.page,"a");
+    yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+    check(m!=NULL,"member tripwires: frame a's member");
+    for (size_t i=0;m!=NULL && i<sizeof(doors)/sizeof(doors[0]);i++) {
+        fflush(stdout); fflush(stderr);
+        pid_t child=fork();
+        if (child==0) {
+            if (freopen("/dev/null","w",stderr)==NULL) _exit(97);
+            os64_js_outcome_t out;
+            yonder_census_sheet_t sheet;
+            os64_dom_history_event_t event={0};
+            switch (i) {
+            case 0: yonder_scripts_census(m,&sheet,false); break;
+            case 1: yonder_scripts_set_execution_ms(m,1000); break;
+            case 2: (void)yonder_scripts_finalization_pending(m); break;
+            case 3: (void)yonder_scripts_finalization_fire(m,false,&out); break;
+            case 4: (void)yonder_scripts_history_moved(m,"about:blank#x",NULL,0); break;
+            case 5: (void)yonder_scripts_history_event(m,&event,&out); break;
+            case 6: (void)yonder_scripts_idle_before(m,UINT64_MAX,UINT64_MAX,&out); break;
+            case 7: (void)yonder_scripts_view_step(m,&out); break;
+            case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
+            case 9: (void)yonder_scripts_resizes_step(m,&out); break;
+            case 10: (void)yonder_scripts_web_animations_update(m,0,16666,&out); break;
+            case 11: yonder_scripts_tree_made(m,&sheet); break;
+            case 12: yonder_scripts_free(m); break;
+            }
+            _exit(0);
+        }
+        int status=0;
+        char name[160];
+        snprintf(name,sizeof(name),"member tripwires: %s asked of a member ends the run",doors[i]);
+        check(child>0 && waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==98,name);
+    }
+    frames_turn();
+    probe_drop();
+}
+static void frames_member_cases(void) {
+    if (!s_frames_switch) return;
+    frames_member_tripwires();
+    static size_t (*const cases[])(void)={frames_member_counts,frames_member_failures,frames_member_names,
+        frames_member_root_records,frames_member_ended,frames_member_refused,frames_member_doors};
+    static const char *const names[]={"member: the counts' drop returns the heap",
+        "member: the failures' drop returns the heap","member: the names' drop returns the heap",
+        "member: the root records' drop returns the heap","member: the ended member's drop returns the heap",
+        "member: the refused navigation's drop returns the heap","member: the doors' drop returns the heap"};
+    for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        (void)cases[i]();
+        size_t left=cases[i]();
+        check(left==0,names[i]);
+        if (left!=0) printf("  left %zu\n",left);
+    }
+}
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -17523,14 +18198,17 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads, subresources, layouts and paints alone; =turns the
-         * turns alone; =load the loads, subresources, layouts and paints
-         * alone; =layout the layouts alone; =paint the paints alone. */
+         * turns, loads, subresources, layouts, paints and member hosts
+         * alone; =turns the turns alone; =load the loads, subresources,
+         * layouts and paints alone; =layout the layouts alone; =paint the
+         * paints alone; =member the member hosts alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"layout")) {
             frames_layout_cases();
         } else if (os64_streq(only,"paint")) {
             frames_paint_cases();
+        } else if (os64_streq(only,"member")) {
+            frames_member_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -17546,6 +18224,7 @@ int main(void)
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
                 frames_layout_cases(); frames_paint_cases();
+                frames_member_cases();
             }
         }
         os64_text_font_release(probe_font);
@@ -17823,6 +18502,7 @@ int main(void)
     frames_resource_cases();
     frames_layout_cases();
     frames_paint_cases();
+    frames_member_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

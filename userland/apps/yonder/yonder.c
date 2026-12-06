@@ -240,7 +240,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
 #define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
 #define BELL_AUDIO_DECODE (1u << 10)
-#define BELL_FRAMES (1u << 11)    // a frame's load has mail or more to parse than one slice (frames_load_turn), or a frame is owed a layout past a pass's budget (frames_lay_out)
+#define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 
@@ -989,6 +989,29 @@ typedef struct Page {
     // at its box; and when its first layout stops waiting for its sheets,
     // 0 while no wait has begun.
     uint64_t frame_laid_at, frame_parent_tree, frame_sheets_due;
+    // Its sheet table is restaged from a model gathered since its cascade
+    // was built, at its next layout (frame_lay_out): until a new cascade
+    // replaces it, that cascade names the old table's sheets.
+    bool frame_restage_owed;
+    // Its box was last found absent or empty, in the parent's tree named
+    // by frame_parent_tree: looked up again only in another.
+    bool frame_boxless;
+    // Owed a layout and off screen: put off to the walk's second sweep
+    // (frames_lay_out), set and cleared within one walk.
+    bool frame_later;
+    // The viewport its sheets' media were last judged in (sheet_holds):
+    // its box's content box and its root's zoom, 0 before it was found.
+    int32_t frame_view_w, frame_view_h;
+    uint32_t frame_view_zoom;
+    // A layout refused (no memory, the cascade's ceiling) and what it was
+    // tried at, while `on`: the frame is tried again only when one of them
+    // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
+    struct {
+        bool on, dark, reduced_motion;
+        uint64_t doc, state;
+        uint32_t zoom;
+        int32_t w, h;
+    } frame_tried;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -1025,8 +1048,11 @@ typedef struct Page {
     int32_t laid_width, laid_height;    // device pixels
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
     // The form state's version the tree was laid out with (layout_inputs):
-    // a control's state moves without the document's version.
+    // a control's state moves without the document's version. And the
+    // settings its media queries answered (css_view). laid_view_moved
+    // reads all three.
     uint64_t laid_state;
+    bool laid_dark, laid_reduced_motion;
     // The page's sheets, and their cascade at the size the tree was laid
     // out at; it is judged again when the size or the sheets change. The
     // tree points into both. `serial` names the page to a sheet's job.
@@ -1674,7 +1700,16 @@ static int32_t scale_zoom(int32_t v, uint32_t to, uint32_t from)
 }
 
 static bool page_model_refresh(Page *p);
-static void sheets_restage(Page *p);
+// A Page's sheet table, and what is counted and named with it.
+typedef struct {
+    Sheet *sheets;
+    int32_t nsheets, sheets_waiting, sheets_ready;
+    bool sheets_changed;
+    uint64_t serial;
+} SheetTable;
+static void sheets_restage(Page *p, SheetTable *kept);
+static SheetTable sheets_swap(Page *p, SheetTable t);
+static void sheets_rejudge(Page *p);
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out);
 static bool script_intersections(void *opaque, os64_dom_intersection_t *items, size_t count,
@@ -3032,8 +3067,25 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     p->laid_height = height;
     p->laid_zoom = zoom;
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
+    p->laid_dark = s_dark;
+    p->laid_reduced_motion = s_reduce_motion;
     p->sheets_changed = false;
     return true;
+}
+
+// What `p`'s tree was laid out from that moves with no change to its
+// document, sheets, size or zoom: the form state, and the settings its
+// media queries answer (dark pages, reduce motion). Why, for the record;
+// NULL when neither moved. The page on screen's restyle and a frame's
+// layout ask it alike.
+static const char *laid_view_moved(const Page *p)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(p));
+    if (state == NULL || os64_page_state_version(state) != p->laid_state)
+        return "restyle: the form state";
+    if (p->laid_dark != s_dark || p->laid_reduced_motion != s_reduce_motion)
+        return "restyle: the settings";
+    return NULL;
 }
 
 // Connected to `doc`: a node in a shadow tree is when its host is.
@@ -3808,17 +3860,22 @@ static bool s_frames_owed;
 static uint64_t s_frames_gather_walks;
 
 // WHAT MAY OWE A FRAME A LAYOUT (§ A frame's layout), the same shape: set
-// by a layout of a Page with frames (their boxes may have changed), a
-// frame's document gathered anew (frame_gather), and a sheet or a picture
-// of a frame's arriving (frame_owes), each earlier in a pass than
-// frames_lay_out, which spends it. A script task does not set it: what a
-// task changes in a frame's document reaches it through the gathering.
-// `s_frames_sheets_due` is the soonest a frame's first layout stops
-// waiting for its sheets, 0 for none, which pictures_schedule turns into
-// the mark when it passes; `s_frames_layout_walks` counts the walks and
-// `s_frames_laid` the frames laid out (the host's cases read both).
+// by any event that can change what a frame's layout reads (its parent's
+// boxes, its document, sheets, pictures, form state, or the end of its
+// sheets' wait) and spent by frames_lay_out. Set before that step in a
+// pass, it is answered in the same pass; set after it, only in the next,
+// so a setter running after that step makes sure a next pass comes (by
+// BELL_FRAMES, or by being an arrival, which wakes the loop). A script
+// task does not set it:
+// what a task changes in a frame's document reaches it through the
+// gathering. `s_frames_sheets_due` is the soonest a frame's first layout
+// stops waiting for its sheets, 0 for none, which pictures_schedule turns
+// into the mark when it passes; `s_frames_layout_walks` counts the walks,
+// `s_frames_laid` the frames laid out and `s_frames_box_lookups` the
+// frames' boxes looked up in their parents' trees (the host's cases read
+// them).
 static bool s_frames_layout_owed;
-static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid;
+static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid, s_frames_box_lookups;
 
 // The document holding `p`'s frames: the parse's while the page arrives
 // (what stream_page gives its Page, read without its copies).
@@ -4778,8 +4835,10 @@ static bool frames_load_bell(bool stepped)
 // sheets the parse has revealed are sent for, as the stream's are
 // (stream_sheets); once it is parsed, its model is built (frame_model) and
 // its pictures gathered (pictures_start); a later change to the document
-// rebuilds the model and restages the sheet table from it (sheets_restage),
-// as a page not yet laid out does. A frame with no box, or an empty one,
+// rebuilds the model and restages the sheet table from it (sheets_restage):
+// at once for a frame with no cascade, as for a page not yet laid out;
+// otherwise at its next layout, since its cascade names the old table's
+// sheets until a new one is built. A frame with no box, or an empty one,
 // gathers it all the same: a script may read it, and the box may grow. A
 // commit and a departure let it all go (frame_document_leave). Each
 // frame's pictures are kept under the one page's ceiling
@@ -4833,8 +4892,12 @@ static bool frame_model(Page *c)
 // look: during its parse, the sheets revealed so far; once parsed, the
 // model, the sheets (the parse's table kept the first time and the
 // model's list added to it, as the page's are at its arrival, sheets_start;
-// restaged from the model after) and the pictures. A model refused for
+// restaged from the model after, at once or at its next layout) and the
+// pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
+// With its document unchanged, a laid-out frame whose form state or
+// settings moved (laid_view_moved) is owed a layout.
+static void frame_sheets_asked(Page *c);
 static void frame_gather(Page *c)
 {
     const os64_html_document_t *doc = page_doc(c);
@@ -4848,24 +4911,46 @@ static void frame_gather(Page *c)
         c->frame_sheets_at = version;
         preloads_start(c);
         (void)os64_page_sheets_in(doc, base, frame_sheet_add, c);
+        frame_sheets_asked(c);
         return;
     }
-    if (version == c->frame_gathered_at)
+    if (version == c->frame_gathered_at) {
+        // What moves with the document unchanged (a script writing a
+        // control's value) owes its tree a layout.
+        if (c->tree != NULL && laid_view_moved(c) != NULL)
+            s_frames_layout_owed = true;
         return;
+    }
     if (!frame_model(c)) {
         if (!c->frame_model_said)
             yonder_diag_failed(frames_diag(c), "frame", "no memory for its document's model");
         c->frame_model_said = true;
         return;
     }
-    if (c->frame_gathered_at == 0) {
+    if (c->frame_gathered_at == 0)
         sheets_start(c);
-    } else {
-        sheets_restage(c);
-    }
+    else if (c->cascade == NULL)
+        sheets_restage(c, NULL);
+    else
+        c->frame_restage_owed = true;
+    frame_sheets_asked(c);
     c->frame_gathered_at = version;
     pictures_start(c);
     s_frames_layout_owed = true;
+}
+
+// The first layout's wait for its sheets ends SHEETS_WAIT_MS after the
+// first of them was asked for, however late the frame's box gains area:
+// set once a document, at the first gathering that finds one out.
+static void frame_sheets_asked(Page *c)
+{
+    if (c->frame_sheets_due != 0)
+        return;
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e].waiting) {
+            c->frame_sheets_due = yonder_now_ms() + SHEETS_WAIT_MS;
+            return;
+        }
 }
 
 // A sheet or a picture of the frame's own arrived: the frame is marked
@@ -4900,11 +4985,12 @@ static void frames_resources(void)
 }
 
 // What `c` gathered and laid out of the document it is leaving, let go
-// while that document still is (its sheets, preloads, scrolled boxes and
-// tree hold nodes of it): what is out is cancelled, the tables and the
-// tree freed, and a new serial keeps a finished sheet job of the old table
-// out of the next (sheets_restage's reason). The next document is gathered
-// and laid out from nothing.
+// while that document still is (its sheets, preloads, scrolled boxes,
+// cascade and tree hold nodes of it): what is out is cancelled, the tree,
+// then the cascade it borrows from, then the tables whose sheets the
+// cascade names, freed, and a new serial keeps a finished sheet job of the
+// old table out of the next (sheets_restage's reason). The next document
+// is gathered and laid out from nothing.
 static void frame_document_leave(Page *c)
 {
     sheets_leave(c);
@@ -4929,7 +5015,8 @@ static void frame_document_leave(Page *c)
     c->laid_width = c->laid_height = 0;
     c->laid_zoom = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
-    c->frame_model_said = c->frame_owed = false;
+    c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
+    os64_memset(&c->frame_tried, 0, sizeof(c->frame_tried));
     s_frames_owed = true;
 }
 
@@ -4943,23 +5030,28 @@ static void frame_document_leave(Page *c)
 // rules keep the cost where the work is:
 // - THE IDLE PASS IS ONE COMPARE: frames_lay_out walks the frames only
 //   when s_frames_layout_owed was set, and in that walk a frame whose
-//   document, sheets, pictures, zoom and parent's tree are all as it last
-//   saw them costs field compares; only one whose parent was laid out
-//   again looks its box up.
+//   document, sheets, pictures, zoom, settings, form state
+//   (laid_view_moved) and parent's tree are all as it last saw them costs
+//   field compares, and so does a frame whose box was found absent or
+//   empty in the parent's tree it is looking at, whatever else it owes;
+//   a frame looks its box up again only when its parent has a new tree,
+//   or when it owes a layout and has a box with area.
 // - A frame is laid out once its document is parsed and gathered
 //   (frame_gather): before that it has no model to lay out. A frame with
 //   no box, or an empty content box, is never laid out (most frames on a
 //   page are 0 by 0 or display: none); it is when its box first has area,
 //   and it keeps the tree it has while it has none. Its first layout waits
-//   for the sheets it found, SHEETS_WAIT_MS at most, as the page's does.
+//   for the sheets it found whose media hold in its viewport, as the
+//   page's does, until SHEETS_WAIT_MS after they were asked for; the wait
+//   reads the clock once a walk, at the first frame that waits.
 // - THE PASS'S BUDGET: at least one owed frame is laid out a pass, and
 //   more while their layouts have taken under FRAMES_LAYOUT_BUDGET_MS, the
 //   frames on screen first, then the rest, each in the tree's order, so a
 //   frame comes after the frame holding it. A layout's time is the one
 //   page_lay_out counts into its stage (PS_LAYOUTS, in the counter's
 //   ticks), and the clock is read after each layout, for the counter's
-//   rate (counter_per_ms): never before one, and never in a pass that lays
-//   nothing out. What is left rings BELL_FRAMES for the next pass.
+//   rate (counter_per_ms). What is left rings BELL_FRAMES for the next
+//   pass.
 // A frame's layout is the page's record's: page_lay_out counts and times
 // it with every other layout, and the reading counts the frames' apart.
 #define FRAMES_LAYOUT_BUDGET_MS 8
@@ -4984,35 +5076,68 @@ static bool frame_on_screen(Page *c)
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
-// its content box when it owes a layout. A frame found owing nothing after
-// its box was looked up is marked as having seen its parent's tree, so the
-// next walk costs it compares; one that owes keeps its marks until it is
-// laid out.
-static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
+// its content box when it owes a layout. Its box is looked up only in a
+// parent's tree it has not seen, or when it has changed and its box was
+// not found empty in this one. Found with no box or an empty one, or with
+// nothing changed and its box the size it was laid out (or tried) at, it
+// is marked as having seen that tree, so the next walk costs it compares;
+// one that owes keeps its marks until it is laid out or refused. `now` is
+// the walk's clock for the sheets' wait, UINT64_MAX until a frame first
+// needs it, read then and kept for the rest of the walk.
+static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *now)
 {
     const os64_html_document_t *doc = page_doc(c);
     uint32_t zoom = page_root(c)->laid_zoom;
     if (doc == NULL || c->frame_gathered_at == 0 || c->frame_gathered_at != os64_html_version(doc) || zoom == 0)
         return FRAME_LAYOUT_NONE;
-    bool changed = c->frame_owed || c->frame_laid_at != c->frame_gathered_at || c->laid_zoom != zoom;
-    if (!changed && c->frame_parent_tree == c->parent->tree_given)
+    // Not while its parent frame owes a layout of its own (changed and not
+    // yet laid out, or refused): its box in the parent's tree is about to
+    // move. One whose parent's box is empty is then never laid out, which
+    // nobody can see.
+    Page *up = c->parent;
+    if (up->parent != NULL &&
+        (up->tree == NULL || up->frame_tried.on || up->frame_owed || up->frame_restage_owed ||
+         up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL))
         return FRAME_LAYOUT_NONE;
-    const flow_box_t *b = c->parent->tree != NULL ? flow_box_for(c->parent->tree, c->frame) : NULL;
+    // A refused frame is judged against what it was tried at, a laid-out
+    // one against what it was laid out from.
+    bool refused = c->frame_tried.on && !c->frame_owed && c->frame_tried.doc == c->frame_gathered_at &&
+                   c->frame_tried.zoom == zoom && c->frame_tried.dark == s_dark &&
+                   c->frame_tried.reduced_motion == s_reduce_motion &&
+                   c->frame_tried.state == os64_page_state_version(os64_page_shared_state(page_model(c)));
+    bool changed = !refused && (c->frame_owed || c->frame_laid_at != c->frame_gathered_at ||
+                                c->laid_zoom != zoom || laid_view_moved(c) != NULL);
+    int32_t seen_w = refused ? c->frame_tried.w : c->laid_width;
+    int32_t seen_h = refused ? c->frame_tried.h : c->laid_height;
+    if (c->frame_parent_tree == c->parent->tree_given && (!changed || c->frame_boxless))
+        return FRAME_LAYOUT_NONE;
+    const flow_box_t *b = NULL;
+    if (c->parent->tree != NULL) {
+        b = flow_box_for(c->parent->tree, c->frame);
+        s_frames_box_lookups++;
+    }
     if (b != NULL)
         *box = yonder_content_rect(b);
-    if (b == NULL || box->w <= 0 || box->h <= 0 ||
-        (!changed && box->w == c->laid_width && box->h == c->laid_height)) {
-        // An empty box keeps a changed frame owed: its parent's next tree
-        // is looked at again.
-        if (!changed)
-            c->frame_parent_tree = c->parent->tree_given;
+    // No box or an empty one is marked seen whatever else the frame owes:
+    // only the parent's next tree can give it area.
+    c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0;
+    if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
+        c->frame_parent_tree = c->parent->tree_given;
         return FRAME_LAYOUT_NONE;
     }
+    // Which sheets the first layout waits for is judged in the viewport it
+    // will be laid out in, and for as long as frame_gather's deadline,
+    // counted from when they were asked for, leaves.
+    if (c->tree == NULL && (box->w != c->frame_view_w || box->h != c->frame_view_h || zoom != c->frame_view_zoom)) {
+        c->frame_view_w = box->w;
+        c->frame_view_h = box->h;
+        c->frame_view_zoom = zoom;
+        sheets_rejudge(c);
+    }
     if (c->tree == NULL && c->sheets_waiting > 0) {
-        uint64_t now = yonder_now_ms();
-        if (c->frame_sheets_due == 0)
-            c->frame_sheets_due = now + SHEETS_WAIT_MS;
-        if (now < c->frame_sheets_due) {
+        if (*now == UINT64_MAX)
+            *now = yonder_now_ms();
+        if (*now < c->frame_sheets_due) {
             if (s_frames_sheets_due == 0 || c->frame_sheets_due < s_frames_sheets_due)
                 s_frames_sheets_due = c->frame_sheets_due;
             return FRAME_LAYOUT_WAITS;
@@ -5030,12 +5155,51 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box)
 }
 
 // `c` laid out in `box`, its marks brought level with what it was laid out
-// from. A layout refused for memory leaves them, so the next walk the mark
-// brings tries again.
+// from. A layout refused (no memory, the cascade's ceiling) keeps the tree
+// it has, as the page on screen's does, and marks what it was tried at
+// (frame_tried), so the walks that follow pass it over until one of those
+// moves and the frames after it are laid out; its record says so once
+// until a layout of it succeeds.
 static void frame_lay_out(Page *c, os64_gui_rect_t box)
 {
-    if (!page_lay_out(c, box.w, box.h, page_root(c)->laid_zoom, c))
+    uint32_t zoom = page_root(c)->laid_zoom;
+    // A restage owed is made here, the old table kept until the layout has
+    // replaced the cascade naming its sheets; refused, the old table is put
+    // back with the cascade and tree that index it, and the restage stays
+    // owed.
+    SheetTable kept = {0};
+    bool restaged = c->frame_restage_owed;
+    if (restaged)
+        sheets_restage(c, &kept);
+    bool laid = page_lay_out(c, box.w, box.h, zoom, c);
+    if (restaged) {
+        if (!laid)
+            sheets_leave(c);
+        SheetTable gone = laid ? kept : sheets_swap(c, kept);
+        sheet_table_free(page_doc(c), gone.sheets, gone.nsheets);
+        c->frame_restage_owed = !laid;
+    }
+    if (!laid) {
+        if (!c->frame_tried.on) {
+            size_t have;
+            char line[OS64_FETCH_URL_MAX + 96];
+            os64_snprintf(line, sizeof(line), "its layout was refused (no memory, or the cascade's ceiling): %s",
+                          page_address(c, &have));
+            yonder_diag_failed(frames_diag(c), "frame", line);
+        }
+        c->frame_tried.on = true;
+        c->frame_tried.doc = c->frame_gathered_at;
+        c->frame_tried.state = os64_page_state_version(os64_page_shared_state(page_model(c)));
+        c->frame_tried.zoom = zoom;
+        c->frame_tried.dark = s_dark;
+        c->frame_tried.reduced_motion = s_reduce_motion;
+        c->frame_tried.w = box.w;
+        c->frame_tried.h = box.h;
+        c->frame_parent_tree = c->parent->tree_given;
+        c->frame_owed = false;
         return;
+    }
+    c->frame_tried.on = false;
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
@@ -5045,9 +5209,13 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
 // compare while nothing has set the mark (s_frames_layout_owed); otherwise
-// the mark is spent and the frames are walked twice, those on screen, then
-// the rest, each owed frame laid out while the budget lasts. True when a
-// frame owed is left for the next pass, which keeps the mark set.
+// the mark is spent and the frames are walked twice: the first judges
+// every frame and lays out those owed on screen, putting off the rest
+// (frame_later); the second judges again only those put off and the frames
+// inside a frame it has laid out, so a frame waiting for its sheets is
+// judged once a walk. Each owed frame is laid out while the budget lasts.
+// True when a frame owed is left for the next pass, which keeps the mark
+// set.
 static bool frames_lay_out(void)
 {
     if (!s_frames_layout_owed)
@@ -5057,16 +5225,30 @@ static bool frames_lay_out(void)
         return false;
     s_frames_layout_walks++;
     s_frames_sheets_due = 0;
-    uint64_t laid_ticks = 0;
+    uint64_t laid_ticks = 0, now = UINT64_MAX, given = 0;
     bool spent = false, left = false;
     for (int32_t sweep = 0; sweep < 2 && !left; sweep++) {
         PageWalk w;
+        given = s_trees_given;
         for (Page *c = page_walk_first(&w); c != NULL && !left; c = page_walk_next(&w)) {
             if (c->parent == NULL || c->frame_going || page_root(c)->frames_departed)
                 continue;
             os64_gui_rect_t box;
-            if (frame_layout_owes(c, &box) != FRAME_LAYOUT_OWED || frame_on_screen(c) != (sweep == 0))
-                continue;
+            if (sweep == 0) {
+                c->frame_later = false;
+                if (frame_layout_owes(c, &box, &now) != FRAME_LAYOUT_OWED)
+                    continue;
+                if (!frame_on_screen(c)) {
+                    c->frame_later = true;
+                    continue;
+                }
+            } else {
+                if (!c->frame_later && c->parent->tree_given <= given)
+                    continue;
+                c->frame_later = false;
+                if (frame_layout_owes(c, &box, &now) != FRAME_LAYOUT_OWED)
+                    continue;
+            }
             if (spent) {
                 left = true;
                 break;
@@ -6662,9 +6844,10 @@ static bool page_records_shown(const Page *p)
 // What a layout of the page on screen would read besides the document and
 // has moved since its tree was laid out: the view's size and zoom, the
 // sheets, the pictures and the fonts (script_geometry's own conditions for
-// a relayout), and the form state the graft's inputs carry, which moves
-// without the document's version: the tree's must be the state's now. Each
-// says why, for the record; NULL when none has.
+// a relayout), and what laid_view_moved compares: the form state the
+// graft's inputs carry, which moves without the document's version (the
+// tree's must be the state's now), and the settings. Each says why, for
+// the record; NULL when none has.
 static const char *shown_moved(void)
 {
     Page *p = &g.page;
@@ -6677,10 +6860,7 @@ static const char *shown_moved(void)
                       : p->sheets_changed  ? "restyle: the sheets"
                       : g.pictures_moved   ? "restyle: the pictures"
                       : s_web.moved        ? "restyle: the fonts"
-                                           : NULL;
-    os64_page_state_t *state = why == NULL ? os64_page_shared_state(page_model(p)) : NULL;
-    if (why == NULL && (state == NULL || os64_page_state_version(state) != p->laid_state))
-        why = "restyle: the form state";
+                                           : laid_view_moved(p);
     return why;
 }
 // A verdict of the page on screen, noted for the record.
@@ -8483,7 +8663,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     uint64_t built = fresh->model_version;
     bool laid = page_model_refresh(fresh);
     if (laid && fresh->model_version != built)
-        sheets_restage(fresh);
+        sheets_restage(fresh, NULL);
     page_timeline(fresh);
     yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_ARRIVAL);
     laid = laid && lay_out_page(fresh, width, height);
@@ -9668,15 +9848,19 @@ static int32_t picture_for(Page *p,const char *url) { return picture_for_mode(p,
 #include "style_preload.inc"
 
 // Whether the first paint waits for a sheet: its media holds on this glass
-// as it is now, at its size and zoom — an import's own media list as well
-// as its importer's. An import's supports() is the cascade's to judge and
-// is not asked here, so one that fails is waited for all the same; rare,
-// and never wrong about what applies.
+// as it is now, at its size and zoom, or for a frame in its viewport
+// (frame_view_w and _h at frame_view_zoom, the view its layout is given)
+// — an import's own media list as well as its importer's. An import's
+// supports() is the cascade's to judge and is not asked here, so one that
+// fails is waited for all the same; rare, and never wrong about what
+// applies.
 static bool sheet_holds(const Page *p, const Sheet *sh)
 {
     if (sh->lapsed)
         return false;
-    garb_env_t view = css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
+    garb_env_t view = p->parent != NULL
+        ? css_view(p->frame_view_w, p->frame_view_h, p->frame_view_zoom != 0 ? p->frame_view_zoom : 1000)
+        : css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
     view.scripting = p->scripting;
     if (sh->importer >= 0) {
         const garb_import_t *im = &p->sheets[sh->importer].imports[sh->import_index];
@@ -17947,13 +18131,30 @@ static bool page_model_refresh(Page *p)
     return true;
 }
 
-// A page not yet laid out whose model was just refreshed takes its sheet
-// table from that model, as script_rebuild's staged page does: parses
-// already in are shared, waits on the old table are cancelled, and a new
-// serial keeps an old table's job out of the new one. Sheets the scripts
-// linked are fetched and join when they arrive; the first paint does not
-// wait for them.
-static void sheets_restage(Page *p)
+// `p`'s sheet table, `t` in its place.
+static SheetTable sheets_swap(Page *p, SheetTable t)
+{
+    SheetTable was = {p->sheets, p->nsheets, p->sheets_waiting, p->sheets_ready, p->sheets_changed, p->serial};
+    p->sheets = t.sheets;
+    p->nsheets = t.nsheets;
+    p->sheets_waiting = t.sheets_waiting;
+    p->sheets_ready = t.sheets_ready;
+    p->sheets_changed = t.sheets_changed;
+    p->serial = t.serial;
+    return was;
+}
+
+// A Page whose model was just refreshed takes its sheet table from that
+// model, as script_rebuild's staged page does: parses already in are
+// shared, waits on the old table are cancelled, and a new serial keeps an
+// old table's job out of the new one. Sheets the scripts linked are fetched
+// and join when they arrive; the first paint does not wait for them. With
+// no `kept` the old table is freed, which only a Page with no cascade may
+// ask: a cascade names its sheets' objects, and its tree and the entries
+// (cascade_entry) index the table. Given `kept`, the old table is handed
+// back there, still whole, for the caller to free once a new cascade has
+// replaced the one built from it (frame_lay_out).
+static void sheets_restage(Page *p, SheetTable *kept)
 {
     Page next = *p;
     next.reuse_sheets = p;
@@ -17963,13 +18164,14 @@ static void sheets_restage(Page *p)
     next.serial = ++g.pages_made;
     sheets_start(&next);
     sheets_leave(p);
-    sheets_free(p);
-    p->sheets = next.sheets;
-    p->nsheets = next.nsheets;
-    p->sheets_waiting = next.sheets_waiting;
-    p->sheets_ready = next.sheets_ready;
-    p->sheets_changed = next.sheets_changed;
-    p->serial = next.serial;
+    SheetTable was = sheets_swap(p, (SheetTable){next.sheets, next.nsheets, next.sheets_waiting, next.sheets_ready,
+                                                 next.sheets_changed, next.serial});
+    if (kept != NULL) {
+        *kept = was;
+    } else {
+        measured_forget(page_doc(p));
+        sheet_table_free(page_doc(p), was.sheets, was.nsheets);
+    }
     p->reuse_sheets = NULL;
 }
 
@@ -18798,6 +19000,8 @@ static bool script_rebuild(void)
         p->laid_height = next.laid_height;
         p->laid_zoom = next.laid_zoom;
         p->laid_state = next.laid_state;
+        p->laid_dark = next.laid_dark;
+        p->laid_reduced_motion = next.laid_reduced_motion;
         p->cascade = next.cascade;
         p->sheets = next.sheets;
         p->nsheets = next.nsheets;
@@ -19538,6 +19742,12 @@ static uint64_t s_task_began;
 // The same moment on the clock, for the load's timeline while it runs
 // (0 while it does not).
 static int64_t s_lt_task_began;
+// The member host of the frame whose task just ran, set once the frame's
+// task has run and before task_said, NULL for the root's own: task_said
+// reads the task's records and its name from it, and the page's from the
+// root, and clears it. task_begin clears it too, which is why it is set
+// after the fire and not before.
+static yonder_scripts_t *s_task_realm;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
@@ -19546,6 +19756,7 @@ static int64_t s_lt_task_began;
 // may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
 {
+    s_task_realm = NULL;
     s_frames_owed = true;
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
@@ -19573,12 +19784,21 @@ static void task_cost(const char *what)
 // by the sentence that says the page goes on without script. The audit
 // logs every task, what it cost, what it forced and what it wrote: a page
 // that writes its whole body shows as one. The load's timeline, while it
-// runs, hears of each task with its name, its time and what it forced.
+// runs, hears of each task with its name, its time and what it forced. A
+// frame's task (s_task_realm) is said from its member's records, and the
+// record adds the frame's address to a name that is not the frame's own
+// (a message's, say, or another script's address): the key is the name
+// alone when it is the frame's address or that and a fragment. The
+// record and the status line are the page's, and so is the count of
+// layouts forced, which is the root binding's: what a frame's script forces
+// in its own document is counted on the frame's binding, unread here.
 static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
                       const os64_js_outcome_t *out, int64_t began)
 {
     uint64_t spent = cycles_since(s_task_began);
     uint64_t said_from = tr_now();
+    yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
+    s_task_realm = NULL;
     task_cost(what);
 
     os64_dom_geometry_stats_t forced = yonder_scripts_geometry_stats(host, false);
@@ -19587,7 +19807,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         // A timer by the site that set it; the forced layouts' time is the
         // DOM's microseconds, turned into the counter's ticks.
         uint64_t forced_ticks = forced.elapsed_us * s_tr_per_ms / 1000;
-        const char *site = os64_streq(what, "timer") ? yonder_scripts_timer_site(host) : NULL;
+        const char *site = os64_streq(what, "timer") ? yonder_scripts_timer_site(realm) : NULL;
         if (os64_streq(what, "timer"))
             yonder_tr_timer(&s_tr, site, spent, forced.layouts, forced_ticks);
         // Any task, for its turn: a timer by its site as the timers line
@@ -19619,7 +19839,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         os64_snprintf(line, sizeof(line), "yonder: task %s %s: status %d in %ld us, wrote %lu bytes, "
                       "forced %lu layouts in %lu us",
                       what, out->source_name, (int)out->status, (long)(os64_micros() - began),
-                      (unsigned long)yonder_scripts_written(host), (unsigned long)forced.layouts,
+                      (unsigned long)yonder_scripts_written(realm), (unsigned long)forced.layouts,
                       (unsigned long)forced.elapsed_us);
         os64_debug_log(line);
     }
@@ -19638,15 +19858,27 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     const char *name = out->source_name[0] ? out->source_name : what;
     // The record names a `src` script by its whole address, which the
     // engine's source name may cut short; the status line keeps the name.
-    const char *address = yonder_scripts_task_address(host);
-    char key[OS64_DOM_URL_MAX + 16];
-    os64_snprintf(key, sizeof(key), "script %s", address != NULL ? address : name);
+    const char *address = yonder_scripts_task_address(realm);
+    // A name is the frame's own when it is the frame's address, or that and
+    // a fragment (`#timer-1`, `#animation-frame`): a script's address that
+    // merely begins with the frame's is another script's.
+    const char *frame_url = realm != host ? yonder_scripts_url(realm) : NULL;
+    size_t frame_len = frame_url != NULL ? os64_strlen(frame_url) : 0;
+    bool frames_own = frame_url != NULL && os64_strlen(name) >= frame_len &&
+                      os64_memcmp(name, frame_url, frame_len) == 0 && (name[frame_len] == '\0' || name[frame_len] == '#');
+    char key[2 * OS64_DOM_URL_MAX + 16];
+    if (address != NULL)
+        os64_snprintf(key, sizeof(key), "script %s", address);
+    else if (frame_url != NULL && !frames_own)
+        os64_snprintf(key, sizeof(key), "script %s in %s", name, frame_url);
+    else
+        os64_snprintf(key, sizeof(key), "script %s", name);
     // How long the engine took over it, compiling included, when the task
     // evaluated a script: `ran in 1520 us`, and `ran in 80 us from its
     // bytecode` when the compile was its kept bytecode's read instead
     // (BYTECODE_CACHE.md), which is the before and after.
-    int64_t us = yonder_scripts_task_us(host);
-    const char *from = yonder_scripts_task_from_bytecode(host) ? " from its bytecode" : "";
+    int64_t us = yonder_scripts_task_us(realm);
+    const char *from = yonder_scripts_task_from_bytecode(realm) ? " from its bytecode" : "";
     char ran[64] = "ran", died[64] = "failed";
     if (us >= 0) {
         os64_snprintf(ran, sizeof(ran), "ran in %ld us%s", (long)us, from);
@@ -19672,7 +19904,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // the same failure at the same place is one line however many times it
     // happens, and the count says how many.
     char failure[OS64_JS_MESSAGE_CAP + 64];
-    if (was_alive && !yonder_scripts_alive(host)) {
+    if (was_alive && !yonder_scripts_alive(realm)) {
         if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
             os64_snprintf(failure, sizeof(failure), "execution stopped after %lu s "
                           "(this page runs without script)",
@@ -19697,7 +19929,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     }
     os64_snprintf(line + at, sizeof(line) - at, "Script %s: %s", name, failure);
     char placed[OS64_JS_MESSAGE_CAP + OS64_DOM_URL_MAX + 128];
-    yonder_scripts_failure(host, address, failure, out->stack_trace, placed, sizeof(placed));
+    yonder_scripts_failure(realm, address, failure, out->stack_trace, placed, sizeof(placed));
     yonder_diag_failed(diag, key, placed);
     if (out->source_name[0] != '\0')
         yonder_diag_fact(diag, key, died);
@@ -20840,11 +21072,13 @@ static bool scripts_owed(const yonder_scripts_t *host)
     return scripts_owed_at(host, page_of_host(host), yonder_now_ms());
 }
 
-// A frame's turn: its one queued task, and the rotation's mark that it ran.
+// A frame's turn: its one queued task, the rotation's mark that it ran,
+// and its member named as the realm the task ran in (task_said).
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
     if (!frame_queued_task(frame->frame_host, pass_ms(clock), what, out))
         return false;
+    s_task_realm = yonder_frame_member(frame->frame_host);
     root->turn_last = frame->identity;
     pass_after_task(clock);
     return true;
@@ -22434,6 +22668,7 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
             pass_after_task(clock);
             g.raf_painting = true;
             ran = true;
+            s_task_realm = yonder_frame_member(serve[i]);
             task_said(root, true, "animation-frame", &out, began);
         }
     }
