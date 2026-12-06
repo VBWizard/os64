@@ -16491,6 +16491,18 @@ static int frames_record_count(const char *line) {
     for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
     return n;
 }
+/* How many times the root's record says its first line holding `line`
+ * (the count a line ends with), or 0 if it says none. */
+static unsigned long frames_record_times(const char *line) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    const char *at=strstr(record,line);
+    if (at==NULL) return 0;
+    const char *end=strchr(at,'\n');
+    const char *open=end!=NULL ? end : at+strlen(at);
+    while (open>at && *open!='(') open--;
+    return *open=='(' ? strtoul(open+1,NULL,10) : 0;
+}
 /* A FRAME'S SCRIPTS (C2b): the loads, the frames' settle and the shown
  * page's turn, until none has work. */
 static void frames_scripts_settle(void) {
@@ -16544,11 +16556,14 @@ static void frames_script_cases(void) {
     /* A blocking src: asked for under the frame's address, the parse
      * waiting for it; a cross-origin frame's script posts to the parent.
      * Run twice: the second run returns the heap (the first may make what
-     * the program keeps once made). */
+     * the program keeps once made). The document runs a chunk past the
+     * script, so the stopped load still has bytes in its mail. */
+    static char blocking[YONDER_STREAM_CHUNK+4096];
+    snprintf(blocking,sizeof(blocking),"<p id=x>-</p><script src=s.js></script><!-- %0*d --><p id=y>after</p>",
+             (int)YONDER_STREAM_CHUNK,0);
     for (int run=0;run<2;run++) {
     size_t before_run=live;
-    fake_answer(NULL,"https://a.test/f.html",200,html_type,
-                "<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,blocking);
     frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data+' from '+e.origin}</script>"
                      "<iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
@@ -16558,7 +16573,8 @@ static void frames_script_cases(void) {
         if (os64_streq(script_jobs[i].job->url,"https://a.test/s.js")) asked=true;
     check(a!=NULL && a->load!=NULL && a->load->stopped && asked && probe_id_in(a->way.doc,"y")==NULL,
           "frame scripts: a blocking src is asked for at the frame's address, and the parse waits for it");
-    check(!frames_load_turn() && a->load->stopped,"frame scripts: a stopped load takes no step of the loads' turn");
+    check(frame_left(a->load) && !frames_load_turn() && a->load->stopped,
+          "frame scripts: a stopped load with bytes left takes no step of the loads' turn");
     check(script_land("/s.js","var d;try{d=typeof parent.document}catch(e){d=e.name}"
                       "document.getElementById('x').textContent=d;parent.postMessage('hi','*')"),
           "frame scripts: the frame's script lands");
@@ -16570,6 +16586,20 @@ static void frames_script_cases(void) {
           "reaches the parent from the frame's origin");
     frames_load_drop();
     if (run==1) check(live==before_run,"frame scripts: a second run of a frame's scripts returns the heap");
+    }
+
+    /* A frame freed while it holds a script whose fetch failed and which
+     * its turn has not reported yet: its member gives the item back. */
+    {
+    size_t before_failed=live;
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,"<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped && script_land("/s.js",NULL),
+          "frame scripts: a frame's blocking src fails while its parse waits");
+    frames_load_drop();
+    check(live==before_failed,"frame scripts: a frame freed holding a failed script it has not reported returns the heap");
     }
 
     /* A failure is on the root's record under the frame's address. */
@@ -16593,11 +16623,14 @@ static void frames_script_cases(void) {
                     "if(f.contentWindow===null)break;got++;f.remove();}"
                     "document.getElementById('out').textContent=String(got)") && atoi(probe_text_of("out"))>1,
           "frame scripts: the cluster's windows spent before the frame's first script");
+    /* The spending loop's last frame was refused and said so; the frame's
+     * own refusal is the same line, said once more. */
+    unsigned long refusals=frames_record_times("not admitted");
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
     check(a!=NULL && a->load==NULL && a->frame_host==NULL && a->frame_refused &&
           os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"after") &&
-          frames_record_count("not admitted")==1,
+          frames_record_count("not admitted")==1 && frames_record_times("not admitted")==refusals+1,
           "frame scripts: the windows run out at a first script: the frame parses scriptless, one line, nothing asked again");
     frames_load_drop();
 
