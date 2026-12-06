@@ -1012,7 +1012,14 @@ typedef struct Page {
         uint32_t zoom;
         int32_t w, h;
     } frame_tried;
-    struct Page *reuse_sheets;   // source of immutable parses during a rebuild
+    // Where its view is scrolled to in its document (page_scroll), in
+    // device pixels: 0,0 at every commit, held inside its document by
+    // frame_scroll_set, moved by its fragment and by the wheel.
+    flow_point_t frame_scroll;
+    // The fragment of the address it committed, to be scrolled to at its
+    // first layout after the commit (frame_lay_out), empty for none.
+    char frame_fragment[256];
+    struct Page *reuse_sheets;  // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
     bool scripting;
@@ -3745,7 +3752,8 @@ static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
-static void frames_mark_whole(Page *c);
+static void frames_mark(Page *c, const os64_gui_rect_t *r);
+static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
 
@@ -4638,6 +4646,16 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         return why;
     }
     l->parser = parser;
+    // Its fragment, for its first layout: the final address's, else the
+    // one asked for (a redirect with no fragment keeps the request's, as
+    // HTML's fetch does). One too long to keep is none.
+    size_t hash = before_fragment(l->head.url);
+    const char *fragment = l->head.url[hash] == '#' ? l->head.url + hash + 1 : NULL;
+    if (fragment == NULL && l->url[hash = before_fragment(l->url)] == '#')
+        fragment = l->url + hash + 1;
+    if (fragment != NULL && os64_strcopy(c->frame_fragment, sizeof(c->frame_fragment), fragment) >=
+                                sizeof(c->frame_fragment))
+        c->frame_fragment[0] = '\0';
     // Three bytes after <plaintext> cannot stop at a script or refuse.
     if (n != 0)
         (void)frame_parsed(parser, os64_html_parser_feed(parser, first, n));
@@ -4990,7 +5008,8 @@ static void frames_resources(void)
 // then the cascade it borrows from, then the tables whose sheets the
 // cascade names, freed, and a new serial keeps a finished sheet job of the
 // old table out of the next (sheets_restage's reason). The next document
-// is gathered and laid out from nothing.
+// is gathered and laid out from nothing, at its top, with no fragment
+// until its commit keeps one (frame_open).
 static void frame_document_leave(Page *c)
 {
     sheets_leave(c);
@@ -5002,7 +5021,9 @@ static void frame_document_leave(Page *c)
         os64_html_release(page_doc(c), c->box_scrolls[i].node);
     c->nbox_scrolls = 0;
     if (c->tree != NULL)
-        frames_mark_whole(c);
+        frames_mark(c, NULL);
+    c->frame_scroll = (flow_point_t){0, 0};
+    c->frame_fragment[0] = '\0';
     tree_free(c->tree);
     c->tree = NULL;
     yonder_paint_cache_empty(c->frame_paint_cache);
@@ -5154,8 +5175,40 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     return FRAME_LAYOUT_OWED;
 }
 
+// Frame `c`'s view scrolled to `to`, held inside its document (its extent
+// less its view, the content box it was laid out in; a frame not laid out
+// stays at 0,0). Whether it moved; one that moved is marked (frames_mark).
+static bool frame_scroll_set(Page *c, flow_point_t to)
+{
+    int32_t most_x = c->tree != NULL ? flow_width(c->tree) - c->laid_width : 0;
+    int32_t most_y = c->tree != NULL ? flow_height(c->tree) - c->laid_height : 0;
+    to.x = to.x > most_x ? most_x : to.x;
+    to.y = to.y > most_y ? most_y : to.y;
+    to.x = to.x < 0 ? 0 : to.x;
+    to.y = to.y < 0 ? 0 : to.y;
+    if (to.x == c->frame_scroll.x && to.y == c->frame_scroll.y)
+        return false;
+    c->frame_scroll = to;
+    frames_mark(c, NULL);
+    return true;
+}
+
+// Frame `c` scrolled to its fragment's target (page_reveal, the page on
+// screen's rule: the target revealed in the boxes it is scrolled inside,
+// then in the frame's view). A name that names nothing leaves it where it
+// is; its parent is not scrolled.
+static void frame_scroll_to_fragment(Page *c)
+{
+    const os64_html_node_t *node = NULL;
+    flow_point_t to;
+    if (os64_page_resolve_fragment(page_model(c), c->frame_fragment, &node) == OS64_PAGE_REASON_OK &&
+        page_reveal(c, node, c->laid_width, &to))
+        (void)frame_scroll_set(c, to);
+}
+
 // `c` laid out in `box`, its marks brought level with what it was laid out
-// from. A layout refused (no memory, the cascade's ceiling) keeps the tree
+// from, its scroll held inside the new tree, and its fragment, if its
+// commit kept one, scrolled to. A layout refused (no memory, the cascade's ceiling) keeps the tree
 // it has, as the page on screen's does, and marks what it was tried at
 // (frame_tried), so the walks that follow pass it over until one of those
 // moves and the frames after it are laid out; its record says so once
@@ -5204,7 +5257,12 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
     s_frames_laid++;
-    frames_mark_whole(c);
+    (void)frame_scroll_set(c, c->frame_scroll);
+    if (c->frame_fragment[0] != '\0') {
+        frame_scroll_to_fragment(c);
+        c->frame_fragment[0] = '\0';
+    }
+    frames_mark(c, NULL);
 }
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
@@ -5304,10 +5362,9 @@ static void frames_orphaned(void)
 // are whole marks of their own: the canvas's background (a frame of its
 // picture, a tick of its style), and one part as big as the view (mark_part
 // says so: a starfield on a body whose html has a background of its own).
-// A frame's document marks the whole view when it is laid out, when one of
-// its pictures comes in and when it leaves its frame (frames_mark_whole):
-// marking only its frame's box needs the box's place on the view, which
-// frame damage (IFRAME_TRACKER.csv, F.9.4) keeps.
+// A frame's change marks the whole view where its box, or a box round it
+// in any frame up the chain, draws as a group or through a matrix
+// (frames_mark).
 typedef enum {
     WHOLE_PARTS, WHOLE_REFUSED, WHOLE_LAYOUT, WHOLE_SCRIPT, WHOLE_SCROLL, WHOLE_PICTURE, WHOLE_FACE, WHOLE_WINDOW,
     WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_FRAME, WHOLE_COUNT
@@ -5333,10 +5390,12 @@ static os64_gui_rect_t s_parts_reach;
 static struct {
     uint32_t rebuilt_parts, rebuilt_nothing, rebuilt_whole, advanced;
     uint32_t ticks, ticks_unmarked;
-    uint32_t parts_tick, parts_video, parts_canvas, parts_other;
+    uint32_t parts_tick, parts_video, parts_canvas, parts_frame, parts_other;
     uint32_t whole[WHOLE_COUNT];
 } s_damage_since;
 static bool s_damage_marking;
+// A frame's change is being marked (frames_mark), for the parts' count.
+static bool s_marking_frame;
 
 // The whole view marked for repainting, and by what (s_whole_by): `root`
 // marks the window's every widget, the view among them.
@@ -5350,12 +5409,68 @@ static void mark_whole(WholeBy by, bool root)
     os64_ui_mark_dirty(&g.ui, root ? &g.root : &g.view);
 }
 
-// What frame `c`'s document shows changed (WholeBy's comment): the whole
-// view marked when `c` is in the page on screen.
-static void frames_mark_whole(Page *c)
+// Whether a change inside `box` cannot be bounded by where the box lies:
+// it or an ancestor draws as a group (opacity, isolation, a blend, a
+// filter, a backdrop), through a matrix, or may start to (will-change, an
+// animation), and a change there repaints the whole view.
+static bool damage_unbounded(const flow_box_t *box)
 {
-    if (c->parent != NULL && page_root(c) == &g.page)
-        mark_whole(WHOLE_FRAME, false);
+    for (const flow_box_t *b = box; b != NULL; b = b->parent) {
+        const flow_style_t *s = b->style;
+        if (s->opacity != 1000 || s->transform || s->translate || s->rotate || s->scale || s->will_change ||
+            s->animating || s->nfilter || s->nbackdrop_filter || s->mix_blend != FLOW_BLEND_NORMAL || s->isolate)
+            return true;
+    }
+    return false;
+}
+
+// What FRAME `c`'s document shows changed in `r`, in its document's
+// coordinates, or anywhere in its view for NULL: marked where it shows in
+// the page on screen. Less the frame's own scroll, cut to its content box,
+// moved to where that box lies in its parent's document as the painter
+// puts it (yonder_content_rect at flow_box_doc_offset, the parent's
+// scroll), and so up the frames to the page on screen (mark_part), the
+// parts counted as a frame's. A frame whose box, or whose parent's, is
+// missing from its parent's tree shows nothing and marks nothing; one
+// under a box damage_unbounded holds, at any level, or placed past what 32
+// bits say, marks the whole view (WHOLE_FRAME). A page not on screen marks
+// nothing.
+static void frames_mark(Page *c, const os64_gui_rect_t *r)
+{
+    if (c->parent == NULL || page_root(c) != &g.page)
+        return;
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    if (r != NULL) {
+        x0 = r->x, y0 = r->y;
+        x1 = x0 + r->w, y1 = y0 + r->h;
+    }
+    for (; c->parent != NULL; c = c->parent) {
+        Page *up = c->parent;
+        const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
+        if (b == NULL)
+            return;
+        if (damage_unbounded(b)) {
+            mark_whole(WHOLE_FRAME, false);
+            return;
+        }
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t at = flow_box_doc_offset(b, page_scroll(up));
+        x0 -= c->frame_scroll.x, x1 -= c->frame_scroll.x;
+        y0 -= c->frame_scroll.y, y1 -= c->frame_scroll.y;
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+        x1 = x1 > content.w ? content.w : x1, y1 = y1 > content.h ? content.h : y1;
+        if (x1 <= x0 || y1 <= y0)
+            return;
+        int64_t dx = (int64_t)content.x + at.x, dy = (int64_t)content.y + at.y;
+        x0 += dx, x1 += dx, y0 += dy, y1 += dy;
+        if (x0 < INT32_MIN || y0 < INT32_MIN || x1 > INT32_MAX || y1 > INT32_MAX) {
+            mark_whole(WHOLE_FRAME, false);
+            return;
+        }
+    }
+    s_marking_frame = true;
+    mark_part((os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)});
+    s_marking_frame = false;
 }
 
 static yonder_diag_t *layout_profile_diag(const Page *p)
@@ -7981,12 +8096,11 @@ static flow_point_t scroll_now(void)
     return (flow_point_t){g.sx, g.sy};
 }
 
-// Where `p`'s view is scrolled to: the page on screen's scroll, and a
-// frame's document at its top, the frame having no scroll of its own
-// (a frame's scroll and its bars: IFRAME_TRACKER.csv, F.9.4).
+// Where `p`'s view is scrolled to: the page on screen's scroll, a frame's
+// own (frame_scroll), and any other page's top.
 static flow_point_t page_scroll(const Page *p)
 {
-    return p == &g.page ? scroll_now() : (flow_point_t){0, 0};
+    return p == &g.page ? scroll_now() : p->parent != NULL ? p->frame_scroll : (flow_point_t){0, 0};
 }
 
 // What keeps the shown page moving, on its record at each write
@@ -8248,21 +8362,23 @@ static os64_gui_rect_t padding_of(const flow_box_t *b, os64_gui_rect_t r)
 // (flow_scroll_reveal: its top at each box's top, and across as little as
 // shows it) — `hidden` boxes too, since what a person cannot scroll a link
 // may — and then in the page by the same rule, as Chrome and Firefox do.
-static void scroll_to_node(const os64_html_node_t *node)
+// The scroll of `p`'s view, `view_w` wide, that reveals `node` (NULL: the
+// document's top), in `to`; false, with nothing moved, for a target with
+// no box in its tree.
+static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to)
 {
-    flow_tree_t *t = g.page.tree;
+    flow_tree_t *t = p->tree;
     const flow_box_t *b = node != NULL && t != NULL ? flow_box_for(t, node) : NULL;
-    if (node != NULL && b == NULL) {
-        status_rest("that target has no box on this page");
-        return;
-    }
+    if (node != NULL && b == NULL)
+        return false;
+    flow_point_t at = page_scroll(p);
     if (b != NULL) {
         flow_scroll_reveal(t, b);
         // A scroller a pseudo-element made is not kept: it names its
         // element, whose own scroller the position belongs to.
         for (int32_t i = flow_box_scroller(b); i >= 0; i = flow_box_scroller(flow_scroller(t, i)))
             if (flow_scroller(t, i)->pseudo == 0)
-                page_keep_box_scroll(&g.page, flow_scroller(t, i)->node, flow_scroll_at(t, i));
+                page_keep_box_scroll(p, flow_scroller(t, i)->node, flow_scroll_at(t, i));
     }
     // A target in a fixed box is on the glass wherever the page is: no
     // scroll of the page brings it nearer, so none is made (as Chrome
@@ -8270,17 +8386,28 @@ static void scroll_to_node(const os64_html_node_t *node)
     // its boxes' scrolls put it on the page unscrolled, so a sticky one is
     // where the flow put it, not where the scroll now pushes it.
     if (b != NULL && b->fixed) {
-        scroll_to(g.sx, g.sy);
-        return;
+        *to = at;
+        return true;
     }
     os64_gui_rect_t r = b != NULL ? flow_box_doc_rect(b, (flow_point_t){0, 0})
                                   : (os64_gui_rect_t){0, 0, 0, 0};
-    int32_t x = g.sx;
-    if (r.x < g.sx || r.w > g.view.bounds.w)
+    int32_t x = at.x;
+    if (r.x < at.x || r.w > view_w)
         x = r.x;
-    else if ((int64_t)r.x + r.w > (int64_t)g.sx + g.view.bounds.w)
-        x = r.x + r.w - g.view.bounds.w;
-    scroll_to(x, r.y);
+    else if ((int64_t)r.x + r.w > (int64_t)at.x + view_w)
+        x = r.x + r.w - view_w;
+    *to = (flow_point_t){x, r.y};
+    return true;
+}
+
+static void scroll_to_node(const os64_html_node_t *node)
+{
+    flow_point_t to;
+    if (!page_reveal(&g.page, node, g.view.bounds.w, &to)) {
+        status_rest("that target has no box on this page");
+        return;
+    }
+    scroll_to(to.x, to.y);
 }
 
 static void scroll_to_fragment(const char *name)
@@ -11092,7 +11219,8 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
     }
     // Shown, failed or refused, a frame's picture marks the frame for its
     // layout (frame_owes), never the page on screen's; one shown marks the
-    // whole view as well (frames_mark_whole, below).
+    // frame's view as well (frames_mark, below), for a tree the layout
+    // refuses to replace that draws it.
     if (p->parent != NULL)
         frame_owes(p);
     p->waiting--;
@@ -11164,7 +11292,7 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
         pictures_schedule();
     }
     if (p != &g.page) {
-        frames_mark_whole(p);
+        frames_mark(p, NULL);
         return;
     }
     if (picture_moves_page(p, job->index))
@@ -13425,6 +13553,8 @@ static void mark_part(os64_gui_rect_t r)
             s_damage_since.parts_video++;
         else if (s_marking_canvas != NULL)
             s_damage_since.parts_canvas++;
+        else if (s_marking_frame)
+            s_damage_since.parts_frame++;
         else
             s_damage_since.parts_other++;
     }
@@ -13440,6 +13570,8 @@ static void mark_part(os64_gui_rect_t r)
             element_named(s_cost.mark_who, sizeof(s_cost.mark_who), "an animation of ", ticked);
         else if (s_video_marking)
             os64_strcopy(s_cost.mark_who, sizeof(s_cost.mark_who), "a video's new picture");
+        else if (s_marking_frame)
+            os64_strcopy(s_cost.mark_who, sizeof(s_cost.mark_who), "a frame's document");
         else if (s_marking_named != NULL && s_marking_named[0] != '\0')
             os64_snprintf(s_cost.mark_who, sizeof(s_cost.mark_who), "a change to %s", s_marking_named);
         else
@@ -18242,7 +18374,7 @@ static CanvasUnseen canvas_unseen(const Page *p, const flow_box_t *box)
     // its matrix says (canvas_reach).
     bool through = false;
     for (const flow_box_t *b = box; b != NULL && !through; b = b->parent)
-        through = flow_box_through(b, scroll_now(), (double[6]){0}, NULL, NULL);
+        through = flow_box_through(b, page_scroll(p), (double[6]){0}, NULL, NULL);
     if (p == &g.page && !through) {
         os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h}, meet;
         if (view.w > 0 && view.h > 0 && !os64_rect_intersect(canvas_reach(box, scroll_now()), view, &meet))
@@ -18329,26 +18461,30 @@ static void canvases_unseen_acknowledge(Page *p)
     s_nunseen_canvases=0;
 }
 
+// `r`, in `p`'s document coordinates, marked where it shows: the page on
+// screen's by mark_part, a frame's through its frames (frames_mark).
+static void page_mark(Page *p,os64_gui_rect_t r)
+{
+    if(p==&g.page)mark_part(r);
+    else frames_mark(p,&r);
+}
+
 // canvas_damage_mark's part: the canvas's changed texels where the
-// painter draws them, or the whole view when an ancestor's effect keeps
-// them from being bounded so.
+// painter draws them, or its page's whole view when an ancestor's effect
+// keeps them from being bounded so (damage_unbounded: groups and
+// transformed ancestors keep conservative invalidation; plain canvases
+// share the painter's content and object-fit geometry).
 static void canvas_damage_part(Page *p,const flow_box_t *box,uint32_t width,uint32_t height,
                                const draw2d_damage_t *damage)
 {
-    os64_gui_rect_t view={g.sx,g.sy,g.view.bounds.w,g.view.bounds.h};
-    if(!damage || !width || !height){mark_part(view);return;}
-    // Groups and transformed ancestors retain conservative invalidation.
-    // Plain canvases share the painter's content and object-fit geometry.
-    for(const flow_box_t *b=box;b;b=b->parent) {
-        const flow_style_t *s=b->style;
-        if(s->opacity!=1000 || s->transform || s->translate || s->rotate || s->scale ||
-           s->will_change || s->animating || s->nfilter || s->nbackdrop_filter ||
-           s->mix_blend!=FLOW_BLEND_NORMAL || s->isolate){mark_part(view);return;}
-    }
+    flow_point_t scroll=page_scroll(p);
+    os64_gui_rect_t view=p==&g.page?(os64_gui_rect_t){g.sx,g.sy,g.view.bounds.w,g.view.bounds.h}
+                                   :(os64_gui_rect_t){scroll.x,scroll.y,p->laid_width,p->laid_height};
+    if(!damage || !width || !height || damage_unbounded(box)){page_mark(p,view);return;}
     os64_gui_rect_t content=yonder_content_rect(box);
-    flow_point_t offset=flow_box_doc_offset(box,scroll_now());
+    flow_point_t offset=flow_box_doc_offset(box,scroll);
     int64_t cx=(int64_t)content.x+offset.x,cy=(int64_t)content.y+offset.y;
-    if(cx<INT32_MIN || cx>INT32_MAX || cy<INT32_MIN || cy>INT32_MAX){mark_part(view);return;}
+    if(cx<INT32_MIN || cx>INT32_MAX || cy<INT32_MIN || cy>INT32_MAX){page_mark(p,view);return;}
     content.x=cx;content.y=cy;
     os64_gui_rect_t at=yonder_object_rect(box->style,content,zoomed_px(width,p->laid_zoom),
                                          zoomed_px(height,p->laid_zoom));
@@ -18361,8 +18497,8 @@ static void canvas_damage_part(Page *p,const flow_box_t *box,uint32_t width,uint
     x0=fmax(x0,fmax(content.x,view.x));y0=fmax(y0,fmax(content.y,view.y));
     x1=fmin(x1,fmin((double)content.x+content.w,(double)view.x+view.w));
     y1=fmin(y1,fmin((double)content.y+content.h,(double)view.y+view.h));
-    if(x0>INT32_MAX || y0>INT32_MAX){mark_part(view);return;}
-    if(x1>x0 && y1>y0)mark_part((os64_gui_rect_t){x0,y0,x1-x0,y1-y0});
+    if(x0>INT32_MAX || y0>INT32_MAX){page_mark(p,view);return;}
+    if(x1>x0 && y1>y0)page_mark(p,(os64_gui_rect_t){x0,y0,x1-x0,y1-y0});
 }
 
 // `whole views by a script's change reading N` in the record
@@ -25121,11 +25257,12 @@ static bool person_scrolls(flow_overflow_t o)
     return o == FLOW_OVERFLOW_AUTO || o == FLOW_OVERFLOW_SCROLL;
 }
 
-// Whether the pointer at the document point (x, y) reaches `box` or
-// something inside it.
-static bool reaches_box(const flow_box_t *box, int32_t x, int32_t y)
+// Whether the pointer at the point (x, y) of `p`'s document reaches `box`
+// or something inside it, in `p`'s tree alone: what its parents paint over
+// a frame is painted over its bars too.
+static bool reaches_box(const Page *p, const flow_box_t *box, int32_t x, int32_t y)
 {
-    const flow_box_t *h = page_hit(x, y, scroll_now());
+    const flow_box_t *h = p == &g.page ? page_hit(x, y, scroll_now()) : flow_hit(p->tree, x, y, page_scroll(p));
     while (h != NULL && h != box)
         h = h->parent;
     return h != NULL;
@@ -25165,9 +25302,12 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
     glass_fill(&cut, r, BOX_BAR_THUMB);
 }
 
-static void box_bars(Glass *gl, os64_gui_rect_t view)
+// The bars of `p`'s scrolled boxes that meet `view`, in its document's
+// coordinates.
+static void box_bars(Glass *gl, os64_gui_rect_t view, const Page *p)
 {
-    flow_tree_t *t = g.page.tree;
+    flow_tree_t *t = p->tree;
+    flow_point_t scroll = page_scroll(p);
     for (int32_t i = 0; i < flow_nscrollers(t); i++) {
         const flow_box_t *b = flow_scroller(t, i);
         const flow_style_t *s = b->style;
@@ -25178,21 +25318,73 @@ static void box_bars(Glass *gl, os64_gui_rect_t view)
                     (range.y > 0 || s->overflow_y == FLOW_OVERFLOW_SCROLL);
         bool across = person_scrolls(s->overflow_x) &&
                       (range.x > 0 || s->overflow_x == FLOW_OVERFLOW_SCROLL);
-        os64_gui_rect_t r = flow_box_doc_rect(b, scroll_now()), meet;
+        os64_gui_rect_t r = flow_box_doc_rect(b, scroll), meet;
         if ((!down && !across) || !os64_rect_intersect(r, view, &meet))
             continue;
         os64_gui_rect_t pad = padding_of(b, r);
         if (pad.w < BOX_BAR * 2 || pad.h < BOX_BAR * 2)
             continue;
-        os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll_now()) : view;
+        os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll) : view;
         int32_t corner = down && across ? BOX_BAR : 0;
         os64_gui_rect_t v = {pad.x + pad.w - BOX_BAR, pad.y, BOX_BAR, pad.h - corner};
         os64_gui_rect_t h = {pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
-        if (down && reaches_box(b, v.x + v.w / 2, v.y + v.h / 2))
+        if (down && reaches_box(p, b, v.x + v.w / 2, v.y + v.h / 2))
             box_bar(gl, v, false, at.y, range.y, s->overflow_y == FLOW_OVERFLOW_SCROLL, clip);
-        if (across && reaches_box(b, h.x + h.w / 2, h.y + h.h / 2))
+        if (across && reaches_box(p, b, h.x + h.w / 2, h.y + h.h / 2))
             box_bar(gl, h, true, at.x, range.x, s->overflow_x == FLOW_OVERFLOW_SCROLL, clip);
     }
+}
+
+// Whether a person may scroll FRAME `c`'s view on one axis (the y, or the
+// x for `across`): not when its element says `scrolling` is no, off or
+// noscroll (HTML's rendering of frames, ASCII case folded), nor when its
+// view's overflow on that axis is hidden or clip — its root element's, or
+// its body's when its root's is visible on both axes (CSS Overflow 3 §
+// 3.3). A fragment, and a script, scroll it either way, as they do a
+// hidden box.
+static bool frame_person_scrolls(const Page *c, bool across)
+{
+    const os64_html_attr_t *no = os64_html_attr(c->frame, "scrolling");
+    if (no != NULL && (os64_streq_nocase(no->value, "no") || os64_streq_nocase(no->value, "off") ||
+                       os64_streq_nocase(no->value, "noscroll")))
+        return false;
+    const flow_box_t *root = c->tree != NULL ? flow_root(c->tree) : NULL;
+    if (root == NULL)
+        return false;
+    const flow_style_t *s = root->style;
+    if (s->overflow_x == FLOW_OVERFLOW_VISIBLE && s->overflow_y == FLOW_OVERFLOW_VISIBLE)
+        for (const flow_box_t *b = root->first; b != NULL; b = b->next)
+            if (b->node != NULL && b->node->kind == OS64_HTML_ELEMENT && b->node->tag == OS64_HTML_TAG_BODY &&
+                b->pseudo == 0) {
+                s = b->style;
+                break;
+            }
+    flow_overflow_t o = across ? s->overflow_x : s->overflow_y;
+    return o != FLOW_OVERFLOW_HIDDEN && o != FLOW_OVERFLOW_CLIP;
+}
+
+// FRAME `c`'s own bars, over the inside of its view's far edges (its view
+// `w` by `h`, in its document's coordinates at its scroll): one on each
+// axis a person may scroll (frame_person_scrolls) where its document
+// reaches past its view, as a box's `auto` bar, then the bars of its
+// scrolled boxes.
+static void frame_bars(Glass *gl, os64_gui_rect_t view, const Page *c, int32_t w, int32_t h)
+{
+    box_bars(gl, view, c);
+    flow_point_t at = c->frame_scroll;
+    flow_point_t range = {flow_width(c->tree) - w, flow_height(c->tree) - h};
+    bool down = range.y > 0 && frame_person_scrolls(c, false);
+    bool across = range.x > 0 && frame_person_scrolls(c, true);
+    if (w < BOX_BAR * 2 || h < BOX_BAR * 2)
+        return;
+    int32_t corner = down && across ? BOX_BAR : 0;
+    os64_gui_rect_t whole = {at.x, at.y, w, h};
+    if (down)
+        box_bar(gl, (os64_gui_rect_t){at.x + w - BOX_BAR, at.y, BOX_BAR, h - corner}, false, at.y, range.y, false,
+                whole);
+    if (across)
+        box_bar(gl, (os64_gui_rect_t){at.x, at.y + h - BOX_BAR, w - corner, BOX_BAR}, true, at.x, range.x, false,
+                whole);
 }
 
 // The verbs a page is painted through: each drawn into every target being
@@ -26727,13 +26919,13 @@ static void damage_since_said(char *out, size_t cap)
 {
     size_t at = (size_t)os64_snprintf(out, cap,
         "%u rebuilds (%u nothing to paint, %u in parts, %u whole), %u made current with no layout, "
-        "%u ticks (%u marked nothing); parts marked by ticks %u, videos %u, canvases %u, others %u",
+        "%u ticks (%u marked nothing); parts marked by ticks %u, videos %u, canvases %u, frames %u, others %u",
         (unsigned)(s_damage_since.rebuilt_nothing + s_damage_since.rebuilt_parts + s_damage_since.rebuilt_whole),
         (unsigned)s_damage_since.rebuilt_nothing, (unsigned)s_damage_since.rebuilt_parts,
         (unsigned)s_damage_since.rebuilt_whole, (unsigned)s_damage_since.advanced, (unsigned)s_damage_since.ticks,
         (unsigned)s_damage_since.ticks_unmarked, (unsigned)s_damage_since.parts_tick,
         (unsigned)s_damage_since.parts_video, (unsigned)s_damage_since.parts_canvas,
-        (unsigned)s_damage_since.parts_other);
+        (unsigned)s_damage_since.parts_frame, (unsigned)s_damage_since.parts_other);
     bool any = false;
     for (int32_t i = 0; i < WHOLE_COUNT && at < cap; i++)
         if (s_damage_since.whole[i] != 0) {
@@ -26764,7 +26956,7 @@ static void damage_paint_again(Glass *gl, const yonder_verbs_t *v, os64_gui_rect
     gl->clip = win;
     yonder_paint(g.page.tree, view, whole, scroll_now(), PAGE_PAPER, s_dark ? &kDark : NULL, g.paint_cache,
                  g.paint_scratch, v);
-    box_bars(gl, view);
+    box_bars(gl, view, &g.page);
     gl->clip = was;
     int64_t differ = 0, at = -1;
     for (int32_t y = 0; y < win.h; y++) {
@@ -26843,7 +27035,7 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
         gl->clip = win;
         const yonder_dark_t *dark = s_dark ? &kDark : NULL;
         yonder_paint(g.page.tree, view, whole, scroll_now(), PAGE_PAPER, dark, g.paint_cache, g.paint_scratch, v);
-        box_bars(gl, view);
+        box_bars(gl, view, &g.page);
         gl->clip = was;
         int64_t first = -1, differ = 0;
         os64_gui_rect_t reach = {0, 0, 0, 0};
@@ -27003,7 +27195,7 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
         // Over everything the walk paints: the scroll boxes' bars, as
         // view_paint draws them, and then the widgets libui paints after
         // the view, each cut to the part.
-        box_bars(&gl, view);
+        box_bars(&gl, view, &g.page);
         os64_ui_paint_after(&g.ui, &g.view, part);
     }
     if (pane.canvas_label.run != NULL)
@@ -27055,7 +27247,7 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
     if (refused > 0 && g.page.diag != NULL)
         yonder_diag_missing_seen(g.page.diag, "css-value", "layer: drawn plain", refused);
     yonder_paint_stage = NULL;
-    box_bars(&gl, view);
+    box_bars(&gl, view, &g.page);
     if (pane.canvas_label.run != NULL)
         os64_text_run_release(pane.canvas_label.run);
     yonder_scratch_paint_end(g.paint_scratch);
