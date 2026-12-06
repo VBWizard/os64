@@ -539,7 +539,7 @@ is laid out only if that box's size changed. A frame is laid out once its
 document is parsed and gathered, and not while its parent frame owes a
 layout of its own; a frame with no box or an empty content box is never
 laid out, is when its box gains area, and keeps its tree when the area
-goes. Its first layout waits for the sheets it found whose media hold in
+goes unless its sheets are restaged meanwhile (below). Its first layout waits for the sheets it found whose media hold in
 its own viewport, `SHEETS_WAIT_MS` at most from when they were asked for,
 the deadline offered to the ticker (`pictures_schedule`), after which they
 lapse as the page's do (`stream_sheets_hold`'s rule); the wait reads the
@@ -547,7 +547,10 @@ clock once a walk. A layout refused (no memory, the cascade's ceiling) is
 marked with what it was tried at (`frame_tried`) and passed over until one
 of those moves, the record saying so once. A laid-out frame's sheet table
 is restaged at its next layout, the old table kept until the new cascade
-replaces the one naming its sheets. THE BUDGET: at least one owed frame a
+replaces the one naming its sheets; one with no box to be laid out in is
+restaged at once and gives up its tree and cascade for it
+(`frame_restage_now`), so a sheet its document links is asked for at once
+and it is laid out, with that sheet, when its box gains area. THE BUDGET: at least one owed frame a
 pass, then more while their layouts have taken under 8 ms, the frames on
 screen first, each in the tree's order so a frame follows the frame
 holding it; the time is what `page_lay_out` counts into its stage, and the
@@ -567,7 +570,8 @@ idle pass walking nothing, reading no clock and allocating nothing, a walk
 with nothing owed laying nothing out, a commit dropping the tree, empty
 and absent boxes, the sheets' wait ended by an arrival and by its
 deadline, a nested frame, the settings and a control's value, a refused
-layout, a restage under a live cascade, thirty hidden frames costing no
+layout, a restage under a live cascade and one in a frame with no box,
+thirty hidden frames costing no
 lookups, sixty-four waiting frames reading the clock once a walk, a
 frame's sheets judged in its viewport and its wait counted from the ask,
 a frame waiting for its parent frame's own layout, a box empty in one

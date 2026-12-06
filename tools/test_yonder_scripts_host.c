@@ -7245,6 +7245,15 @@ static void reporting_teardown(void)
 /* The worker's answer to the sheet job whose address ends with `tail`: the
  * sheet `css`, or NULL for a fetch that failed. False when no such job is
  * out. */
+/* Whether a sheet whose address ends in `tail` is out. */
+static bool sheet_asked(const char *tail) {
+    for(int i=0;i<nsheet_jobs;i++) {
+        yonder_sheet_job_t *job=sheet_jobs[i].job;
+        size_t n=strlen(job->url), t=strlen(tail);
+        if(n>=t && strcmp(job->url+n-t,tail)==0) return true;
+    }
+    return false;
+}
 static bool sheet_land(const char *tail, const char *css) {
     for(int i=0;i<nsheet_jobs;i++) {
         yonder_sheet_job_t *job=sheet_jobs[i].job;
@@ -16952,10 +16961,13 @@ static void frames_layout_round(bool measure) {
         check(found,"frames layout: an allocation failure refuses a frame's layout");
     }
 
-    /* No cascade outlives a sheet it names (under ASan): a laid-out frame's
-     * box made empty, a parent script removes its <link>, the gathering
-     * runs, the tree is read, then the box regains area and the frame is
-     * laid out without the sheet. */
+    /* No cascade outlives a sheet it names (under ASan). A frame with a box
+     * restages at its layout: a parent script removes its <link>, the
+     * gathering leaves the old table under the cascade and tree that name
+     * it, and the layout restages. A frame with no box restages at once,
+     * giving its tree and cascade up: a parent script adds a <link>, and
+     * the sheet is asked for in that pass; given area again, the frame is
+     * laid out with it. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
                      "https://fixture.test/page",true);
@@ -16966,24 +16978,35 @@ static void frames_layout_round(bool measure) {
     (void)frames_lay_all();
     x=frames_box_in(a,"x");
     check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),"frames layout: the frame styled by its sheet");
-    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
-    (void)script_rebuild();
-    (void)frames_lay_all();
     check(frames_js("document.getElementById('a').contentDocument.querySelector('link').remove()"),
           "frames layout: a parent script removes the frame's link");
     s_frames_owed=true;
     frames_resources();
-    check(a->frame_restage_owed && a->nsheets==1 && a->cascade!=NULL,
-          "frames layout: with a cascade, the restage waits for the layout and the old table stays");
     x=frames_box_in(a,"x");
-    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom) && x->style!=NULL,
-          "frames layout: the kept tree is read with its sheets alive");
-    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
-    (void)script_rebuild();
+    check(a->frame_restage_owed && a->nsheets==1 && a->cascade!=NULL && x!=NULL && x->style!=NULL &&
+          x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),
+          "frames layout: with a box, the restage waits for the layout; the old table stays under its tree");
     (void)frames_lay_all();
     x=frames_box_in(a,"x");
     check(!a->frame_restage_owed && a->nsheets==0 && x!=NULL && x->rect.h!=(int32_t)zoomed_px(40,g.page.laid_zoom),
           "frames layout: laid out again, restaged, without the sheet");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(frames_js("var d=document.getElementById('a').contentDocument,l=d.createElement('link');"
+                    "l.rel='stylesheet';l.href='t.css';d.head.appendChild(l)"),
+          "frames layout: a parent script links a sheet in the hidden frame");
+    s_frames_owed=true;
+    frames_resources();
+    check(!a->frame_restage_owed && a->tree==NULL && a->cascade==NULL && a->nsheets==1 && sheet_asked("t.css"),
+          "frames layout: with no box, it gives up its tree and cascade and restages at once; the sheet is asked for");
+    check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the hidden frame's sheet lands");
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(a->tree!=NULL && x!=NULL && x->rect.h==(int32_t)zoomed_px(30,g.page.laid_zoom),
+          "frames layout: given area, it is laid out with the sheet");
     frames_load_drop();
 
     /* A frame found with no box or an empty one is looked at again only

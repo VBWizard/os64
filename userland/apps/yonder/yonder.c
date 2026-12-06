@@ -991,7 +991,9 @@ typedef struct Page {
     uint64_t frame_laid_at, frame_parent_tree, frame_sheets_due;
     // Its sheet table is restaged from a model gathered since its cascade
     // was built, at its next layout (frame_lay_out): until a new cascade
-    // replaces it, that cascade names the old table's sheets.
+    // replaces it, that cascade names the old table's sheets. Found with
+    // no box to be laid out in, it is restaged at once instead, its tree
+    // and cascade given up (frame_restage_now).
     bool frame_restage_owed;
     // Its box was last found absent or empty, in the parent's tree named
     // by frame_parent_tree: looked up again only in another.
@@ -4881,12 +4883,37 @@ static bool frame_model(Page *c)
     return true;
 }
 
+// `c`'s tree, then the cascade it borrows from, freed: a frame's cascade
+// names its sheet table's sheets, so a frame whose table goes while it
+// cannot build a new cascade gives them up first. It is then a frame with
+// a document and no tree, laid out when its box has area, as one never
+// laid out is.
+static void frame_tree_drop(Page *c)
+{
+    tree_free(c->tree);
+    c->tree = NULL;
+    garb_cascade_free(c->cascade);
+    c->cascade = NULL;
+    c->frame_laid_at = 0;
+}
+
+// `c`'s sheet table restaged from its model now, its tree and cascade
+// given up for it (frame_tree_drop): for a frame no layout will restage
+// it at, so no sheet it now links waits for one.
+static void frame_restage_now(Page *c)
+{
+    frame_tree_drop(c);
+    sheets_restage(c, NULL);
+    c->frame_restage_owed = false;
+}
+
 // What `c`'s document names, gathered when it has changed since the last
 // look: during its parse, the sheets revealed so far; once parsed, the
 // model, the sheets (the parse's table kept the first time and the
 // model's list added to it, as the page's are at its arrival, sheets_start;
-// restaged from the model after, at once or at its next layout) and the
-// pictures. A model refused for
+// restaged from the model after: at its next layout while it has a
+// cascade and a box with area, at once otherwise, giving up its tree and
+// cascade for it when it has them, frame_restage_now) and the pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
 // With its document unchanged, a laid-out frame whose form state or
 // settings moved (laid_view_moved) is owed a layout.
@@ -4924,6 +4951,8 @@ static void frame_gather(Page *c)
         sheets_start(c);
     else if (c->cascade == NULL)
         sheets_restage(c, NULL);
+    else if (c->frame_boxless && c->frame_parent_tree == c->parent->tree_given)
+        frame_restage_now(c);
     else
         c->frame_restage_owed = true;
     frame_sheets_asked(c);
@@ -4994,10 +5023,7 @@ static void frame_document_leave(Page *c)
     for (int32_t i = 0; i < c->nbox_scrolls; i++)
         os64_html_release(page_doc(c), c->box_scrolls[i].node);
     c->nbox_scrolls = 0;
-    tree_free(c->tree);
-    c->tree = NULL;
-    garb_cascade_free(c->cascade);
-    c->cascade = NULL;
+    frame_tree_drop(c);
     sheets_free(c);
     c->serial = ++g.pages_made;
     c->model_version = 0;
@@ -5030,7 +5056,9 @@ static void frame_document_leave(Page *c)
 //   (frame_gather): before that it has no model to lay out. A frame with
 //   no box, or an empty content box, is never laid out (most frames on a
 //   page are 0 by 0 or display: none); it is when its box first has area,
-//   and it keeps the tree it has while it has none. Its first layout waits
+//   and it keeps the tree it has while it has none, unless its sheets are
+//   restaged meanwhile, which gives the tree up (frame_restage_now). Its
+//   first layout waits
 //   for the sheets it found whose media hold in its viewport, as the
 //   page's does, until SHEETS_WAIT_MS after they were asked for; the wait
 //   reads the clock once a walk, at the first frame that waits.
@@ -5087,8 +5115,12 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     Page *up = c->parent;
     if (up->parent != NULL &&
         (up->tree == NULL || up->frame_tried.on || up->frame_owed || up->frame_restage_owed ||
-         up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL))
+         up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL)) {
+        // With no tree to be found in, or none coming, it has no box.
+        if (c->frame_restage_owed && (up->tree == NULL || up->frame_boxless))
+            frame_restage_now(c);
         return FRAME_LAYOUT_NONE;
+    }
     // A refused frame is judged against what it was tried at, a laid-out
     // one against what it was laid out from.
     bool refused = c->frame_tried.on && !c->frame_owed && c->frame_tried.doc == c->frame_gathered_at &&
@@ -5109,8 +5141,11 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     if (b != NULL)
         *box = yonder_content_rect(b);
     // No box or an empty one is marked seen whatever else the frame owes:
-    // only the parent's next tree can give it area.
+    // only the parent's next tree can give it area. A restage it owes is
+    // made now, no layout being due to make it.
     c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0;
+    if (c->frame_boxless && c->frame_restage_owed)
+        frame_restage_now(c);
     if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
         c->frame_parent_tree = c->parent->tree_given;
         return FRAME_LAYOUT_NONE;
