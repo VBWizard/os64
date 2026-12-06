@@ -361,16 +361,21 @@ int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *do
  * - its pins and live blocks to G+1. Every stamp already in the group is at
  *   most G but a waiting unit's delayed one (G+1), so the joiner's pins hold
  *   no other member's retirement, and a joiner pin counts as seeing each of
- *   the joiner's live blocks (pinned_since), as one taken before them would;
+ *   the joiner's live blocks (pinned_since), as one taken at or after the
+ *   block was made would, even where the pin came first;
  * - its retired blocks and every node stamp to G+2, above its pins, so what
  *   it retired before the join stays until those pins go (a node's stamp
  *   means something only on a detached unit, and a later detach rewrites
  *   it);
  * - the epoch to G+2, so whatever is retired from now on is above them too.
- * The retention is conservative: each joiner pin holds every block the
+ * The retention is conservative. Each joiner pin holds every block the
  * joiner retired before the join, even one retired before that pin was
  * taken, and every other member's pin holds them too, until the pins go.
- * Exact retention would rank the pin numbers, and no case needs it. */
+ * Toward the rest of the group, the joiner's pins behave like pins taken at
+ * the join: each counts as seeing every other member's live block, so while
+ * it stands an older member's parser moves each text node it grows once and
+ * retires the old block, which that pin then holds. Exact retention would
+ * rank the pin numbers, and no case needs it. */
 int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
                             uint8_t creation_realm)
 {

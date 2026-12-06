@@ -95,15 +95,19 @@ os64_page_state_group_t *os64_page_state_group_create(size_t max_bytes)
     return g;
 }
 /* A member, the first or a later one, may arrive with models borrowing it.
- * Ungrouped, no value block is marked shared: p_publish marks a value only
- * when the model's document does not own the control's node, and a node of
- * another document reaches an ungrouped one by no verb (libhtml's insert,
- * adopt and hold refuse a node outside the document's lifetime group). So
- * every value a model borrows is one p_state_publish repoints before
- * p_state_dealloc frees it; the join changes no block and no model (their
- * HTML pins are libhtml's to renumber), and from then on the group's rule
- * covers what is marked. A private owner is refused whichever member it
- * would be: its last model frees it, which a grouped state may not be. */
+ * Ungrouped, no value block is marked shared, though the state's document
+ * may already share an HTML group whose verbs move nodes between documents.
+ * p_publish marks a value only for a control whose node another document
+ * owns, and finds its record through p_state_for_node, which for an
+ * ungrouped state searches that state alone: another document's node finds
+ * no record there. Migration, the other place a value is marked, needs a
+ * second state in this state's group to hold the node: tree_change refuses
+ * a node no state of the group holds. So every value a model borrows is one
+ * p_state_publish repoints before p_state_dealloc frees it; the join changes
+ * no block and no model (their HTML pins are libhtml's to renumber), and
+ * from then on the group's rule covers what is marked. A private owner is
+ * refused whichever member it would be: its last model frees it, which a
+ * grouped state may not be. */
 bool os64_page_state_group_check(os64_page_state_group_t *g, os64_page_state_t *state)
 {
     if (!g || !state || state->group || state->private_owner ||

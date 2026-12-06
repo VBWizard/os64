@@ -264,8 +264,8 @@ static void ownership_later_member_with_model(void)
     os64_html_node_t *input = rebuild_id(c, "c");
     rebuild_expect("later member with a model: fixture", a && c && sa && sc &&
         !os64_page_node_set_value(sc, input, "typed", 5));
-    // Ungrouped, no verb puts a node of another document under c's state,
-    // which is why no value block of an ungrouped state is marked shared.
+    // Before any group, neither libpage nor libhtml puts a node of another
+    // document under c.
     rebuild_expect("later member with a model: ungrouped, another document's node is refused",
         os64_page_node_insert(sc, input->parent, rebuild_id(a, "i"), NULL) == OS64_HTML_BAD_ARGUMENT &&
         os64_html_insert(c, input->parent, rebuild_id(a, "i"), NULL) == OS64_HTML_BAD_ARGUMENT &&
@@ -311,11 +311,58 @@ static void ownership_later_member_with_model(void)
     os64_html_group_free(html);
     rebuild_expect("later member with a model: every byte returned", live == heap);
 }
+/* A state not yet in a state group whose document already shares an HTML
+ * group: libhtml moves another member's node under it while its model
+ * stands, and the model, built over the moved node, publishes before the
+ * join. No value block is marked shared, so after the join a value replaced
+ * while the model stands is freed, not retired, and the model reads the new
+ * one. */
+static void ownership_ungrouped_state_in_html_group(void)
+{
+    size_t heap = live;
+    os64_html_document_t *a = parse("<section id=s><input id=ai value=froma></section>", "utf-8");
+    os64_html_document_t *c = parse("<div id=d><input id=ci value=later></div>", "utf-8");
+    os64_html_group_t *html = os64_html_group_create(4u << 20);
+    os64_page_state_group_t *states = os64_page_state_group_create(4u << 20);
+    os64_page_state_t *sa = os64_page_state_create(a, 0), *sc = os64_page_state_create(c, 0);
+    os64_html_node_t *ai = rebuild_id(a, "ai"), *ci = rebuild_id(c, "ci");
+    rebuild_expect("ungrouped state in an HTML group: fixture", a && c && html && states && sa && sc &&
+        !os64_html_group_add(html, a, 0) && !os64_html_group_add(html, c, 1) &&
+        os64_page_state_group_add(states, sa) && !os64_page_node_set_value(sc, ci, "typed", 5));
+    os64_page_t *model_c = os64_page_build(c, kPage, NULL, sc);
+    rebuild_expect("ungrouped state in an HTML group: libpage refuses another document's node",
+        model_c && os64_page_node_insert(sc, rebuild_id(c, "d"), ai, NULL) == OS64_HTML_BAD_ARGUMENT);
+    rebuild_expect("ungrouped state in an HTML group: libhtml moves it under c with the model standing",
+        !os64_html_insert(c, rebuild_id(c, "d"), ai, NULL) && ai->parent == rebuild_id(c, "d"));
+    os64_page_t *model_moved = os64_page_build(c, kPage, NULL, sc);
+    int32_t mi = model_moved ? os64_page_control_for(model_moved, ai) : -1;
+    int32_t cc = os64_page_control_for(model_c, ci);
+    rebuild_expect("ungrouped state in an HTML group: publishes before the join",
+        mi >= 0 && cc >= 0 && !os64_page_node_set_value(sc, ci, "again", 5) &&
+        !memcmp(os64_page_control(model_c, cc)->value, "again", 5));
+    size_t state_base = os64_page_state_group_bytes(states);
+    rebuild_expect("ungrouped state in an HTML group: the state joins with its models",
+        os64_page_state_group_add(states, sc) &&
+        os64_page_state_group_bytes(states) == state_base + os64_page_state_bytes(sc));
+    rebuild_expect("ungrouped state in an HTML group: the borrowed value reads after the join",
+        os64_page_control(model_c, cc)->value_len == 5 && !memcmp(os64_page_control(model_c, cc)->value, "again", 5));
+    size_t before = os64_page_state_group_bytes(states);
+    rebuild_expect("ungrouped state in an HTML group: a value replaced after the join is freed, not retired",
+        !os64_page_node_set_value(sc, ci, "fresh", 5) && os64_page_state_group_bytes(states) == before);
+    rebuild_expect("ungrouped state in an HTML group: the model reads the new value",
+        os64_page_control(model_c, cc)->value_len == 5 && !memcmp(os64_page_control(model_c, cc)->value, "fresh", 5));
+    os64_page_free(model_moved);
+    os64_page_free(model_c);
+    os64_page_state_group_free(states);
+    os64_html_group_free(html);
+    rebuild_expect("ungrouped state in an HTML group: every byte returned", live == heap);
+}
 static void test_libpage_ownership(void)
 {
     ownership_late_first_member(true);
     ownership_late_first_member(false);
     ownership_later_member_with_model();
+    ownership_ungrouped_state_in_html_group();
     ownership_state_move();
     ownership_failure_sweep();
     ownership_aggregate_cap();
