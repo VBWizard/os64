@@ -153,6 +153,34 @@ static bool same_but_fragment(const char *a, const char *b)
     return true;
 }
 
+// The port `u` reaches: the one it names, else its scheme's.
+static uint16_t effective_port(const os64_url_t *u)
+{
+    return u->port != 0 ? u->port : way_scheme_default_port(u->scheme);
+}
+
+// Whether `b` is the address `a` (parsed into `pa` when `a_parsed`), the
+// fragment apart. Two addresses the parser takes are compared as parsed:
+// scheme, host (folded), the port each reaches, and the path with its
+// query, byte for byte, since the frame's address and its ancestors' come
+// from different serializers, which may spell a default port or a host's
+// case differently. Any other pair is compared as spelled. `pb` is scratch.
+static bool same_address(const char *a, const os64_url_t *pa, bool a_parsed, const char *b, os64_url_t *pb)
+{
+    if (!a_parsed || os64_url_parse(b, pb) != OS64_URL_OK)
+        return same_but_fragment(a, b);
+    return os64_streq(pa->scheme, pb->scheme) && os64_streq(pa->host, pb->host) &&
+           effective_port(pa) == effective_port(pb) && os64_streq(pa->path, pb->path);
+}
+
+// Whether `url`, an address of a document of the chain, is positively a
+// local file's.
+static bool local_address(const char *url)
+{
+    char scheme[OS64_URL_SCHEME_MAX];
+    return url != NULL && os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file");
+}
+
 // HTML's "matches about:blank": scheme about and path "blank", whatever
 // query or fragment follows. `rest` is what follows "about:".
 static bool blank_path(const char *rest)
@@ -182,18 +210,22 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
     // the scheme's own bytes in `url`, whatever their case.
     if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))
         return WAY_FRAME_BLANK;
+    // The frame's address, parsed once; each ancestor's in turn into one
+    // scratch record.
+    os64_url_t mine, theirs;
+    bool parsed = os64_url_parse(url, &mine) == OS64_URL_OK;
     for (size_t i = 0; i < n; i++)
-        if (urls != NULL && urls[i] != NULL && same_but_fragment(url, urls[i]))
+        if (urls != NULL && urls[i] != NULL && same_address(url, &mine, parsed, urls[i], &theirs))
             return WAY_FRAME_RECURSION;
     if (os64_streq(scheme, "javascript"))
         return WAY_FRAME_JAVASCRIPT;
+    // A file is LOCAL only under documents that are each positively local,
+    // their address present and a file's, and whose origin is no web
+    // page's; anything the caller did not say counts against it.
     if (os64_streq(scheme, "file")) {
         for (size_t i = 0; i < n; i++) {
-            char theirs[OS64_URL_SCHEME_MAX];
-            bool web_address = urls != NULL && urls[i] != NULL &&
-                               os64_url_scheme_of(urls[i], theirs, sizeof(theirs)) && web_scheme(theirs);
             bool web_origin = !ancestors[i].opaque && web_scheme(ancestors[i].scheme);
-            if (web_address || web_origin)
+            if (urls == NULL || !local_address(urls[i]) || web_origin)
                 return WAY_FRAME_LOCAL_REFUSED;
         }
         return WAY_FRAME_LOCAL;

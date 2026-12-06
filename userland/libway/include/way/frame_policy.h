@@ -3,7 +3,7 @@
 
 // Whether a frame may load, and whether what arrived for it may be framed
 // (IFRAME.md § The Page tree, Load). Four questions, asked by the browser
-// at four moments of a frame's navigation:
+// at three moments of a frame's navigation:
 //
 //   before it starts      way_frame_bounds    is there room in the tree?
 //                         way_frame_address   what the address is: no
@@ -16,9 +16,10 @@
 // frame (way/way.h, way_frame_load_t), on the thread that runs the load.
 //
 // PURE, as way/origin.h is: no I/O, no clock, no globals.
-// way_frame_bounds, way_frame_address and way_frame_framing read their
-// inputs in place and allocate nothing; way_frame_mixed asks
-// way_url_trustworthy, which parses the address once.
+// None allocates. way_frame_bounds and way_frame_framing read their inputs
+// in place; way_frame_mixed asks way_url_trustworthy, which parses the
+// address once; way_frame_address parses addresses onto the stack (two
+// os64_url_t, about 17 KB).
 //
 // THE ANCESTOR CHAIN is an array of origins, NEAREST FIRST: the origin of
 // the document holding the frame's element, then that document's own
@@ -61,7 +62,7 @@ typedef enum {
     WAY_FRAME_LOCAL,            // a file: address no web page frames: the local reader's, no fetch
     WAY_FRAME_LOCAL_REFUSED,    // a file: address under a web page (an http or https document of the chain)
     WAY_FRAME_RECURSION,        // the address, fragment apart, is that of a document of the chain
-    WAY_FRAME_UNSUPPORTED,      // a scheme no navigation of this browser takes
+    WAY_FRAME_UNSUPPORTED,      // no scheme, a scheme no navigation of this browser takes, or about: but about:blank
 } way_frame_verdict_t;
 
 // The verdict's name, lowercase words joined by '-' ("too-many",
@@ -99,23 +100,32 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 // NULL or "" when there is nothing to resolve: no `src`, an empty one, or
 // one that does not parse, each of which HTML takes as about:blank.
 // `urls` and `ancestors` are the chain's addresses and origins, nearest
-// first, `n` of each; a NULL address is compared with nothing.
+// first, `n` of each; a NULL address, or a NULL `urls`, is compared with
+// nothing and is no local page's.
 //
 // In this order:
 //   - nothing to resolve, or an address that matches about:blank (scheme
 //     about, path "blank", any query or fragment): BLANK, no fetch.
 //   - an address equal to one of the chain's, each without its fragment
-//     (HTML's recursion check: `src="#"` and `src="?"` resolve to the page
-//     itself, and the depth bound alone would fetch the page once a
-//     level): RECURSION, no navigation at all. It is asked after BLANK,
-//     where HTML asks it before: an about:blank frame fetches nothing, so
-//     it cannot recurse, and other browsers nest about:blank frames.
+//     (HTML's recursion check: `src="#"` resolves to the page itself, and
+//     the depth bound alone would fetch the page once a level): RECURSION,
+//     no navigation at all. Two addresses os64_url_parse takes (each a
+//     scheme://host one) are compared as parsed: scheme, host in any case,
+//     the port each reaches (a default port spelled or not), and the path
+//     with its query, byte for byte; `src="?"` is another address, its
+//     query empty where the page's is absent. Any other pair is compared
+//     as spelled. It is asked after BLANK, where HTML asks it before: an
+//     about:blank frame fetches nothing, so it cannot recurse, and other
+//     browsers nest about:blank frames.
 //   - javascript: JAVASCRIPT. HTML would run the script in the frame;
 //     this browser runs none from an address and fetches nothing, and the
 //     frame keeps the document it has.
-//   - file: LOCAL_REFUSED when a document of the chain is a web page (its
-//     address or its origin http or https), else LOCAL: a local page may
-//     frame a local file, as it may follow a link to one.
+//   - file: LOCAL when every document of the chain is positively local,
+//     its address given and a file's and its origin no web page's (http
+//     or https): a local page may frame a local file, as it may follow a
+//     link to one, and with no chain (`n` 0) there is no web page above
+//     it. Any other chain is LOCAL_REFUSED: a NULL address or a NULL
+//     `urls` among them, and an about:blank document whatever its origin.
 //   - http and https: ALLOWED, a fetch, which way_frame_mixed and
 //     way_frame_framing judge on its way.
 //   - anything else, data: and blob: among them (no page navigation of

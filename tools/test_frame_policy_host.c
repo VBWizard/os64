@@ -392,10 +392,33 @@ static const row_t kRows[] = {
      .want = WAY_FRAME_RECURSION},
     {"N3 the top-level page from a frame", ADDRESS, .chain = {"https://b.test/f", "https://a.test/p"},
      .url = "https://a.test/p#y", .want = WAY_FRAME_RECURSION},
-    {"N3 a query makes another address (src=\"?\" resolves to the page)", ADDRESS, .chain = {"https://a.test/p?"},
+    {"N3 an empty query on a page that has one is the page itself", ADDRESS, .chain = {"https://a.test/p?"},
      .url = "https://a.test/p?", .want = WAY_FRAME_RECURSION},
-    {"N3 another query is another address", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/p?",
+    {"N3 src=\"?\" on a page with no query is another address", ADDRESS, .chain = {"https://a.test/p"},
+     .url = "https://a.test/p?", .want = OK},
+    {"N3 another query is another address", ADDRESS, .chain = {"https://a.test/p?a=1"}, .url = "https://a.test/p?a=2",
      .want = OK},
+    {"N3 the default https port spelled", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test:443/p",
+     .want = WAY_FRAME_RECURSION},
+    {"N3 the default https port spelled by the page", ADDRESS, .chain = {"https://a.test:443/p"},
+     .url = "https://a.test/p#x", .want = WAY_FRAME_RECURSION},
+    {"N3 the default http port spelled", ADDRESS, .chain = {"http://a.test/p"}, .url = "http://a.test:80/p",
+     .want = WAY_FRAME_RECURSION},
+    {"N3 the host in capitals", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://A.TEST/p",
+     .want = WAY_FRAME_RECURSION},
+    {"N3 another port is another address", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test:8443/p",
+     .want = OK},
+    {"N3 http's port under https is another address", ADDRESS, .chain = {"https://a.test/p"},
+     .url = "https://a.test:80/p", .want = OK},
+    {"N3 another scheme is another address", ADDRESS, .chain = {"http://a.test/p"}, .url = "https://a.test/p",
+     .want = OK},
+    {"N3 another host is another address", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://b.test/p",
+     .want = OK},
+    {"N3 http on https's port is another address", ADDRESS, .chain = {"https://a.test/p"},
+     .url = "http://a.test:443/p", .want = OK},
+    {"N3 the path's case counts", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/P", .want = OK},
+    {"N3 an empty path is the root", ADDRESS, .chain = {"https://a.test/"}, .url = "https://a.test",
+     .want = WAY_FRAME_RECURSION},
     {"N3 another path", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/q", .want = OK},
     {"N3 the start of the page's address", ADDRESS, .chain = {"https://a.test/p/q"}, .url = "https://a.test/p/",
      .want = OK},
@@ -409,10 +432,16 @@ static const row_t kRows[] = {
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
     {"N5 a file under a web page whose origin is opaque (sandboxed)", ADDRESS, .chain = {"https://a.test/s"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {"data:text/html,x"}},
+    {"N5 a file under about:blank in a local page", ADDRESS, .chain = {"about:blank", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED},
+    {"N5 a file under a local address holding a web origin", ADDRESS, .chain = {"file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
     {"N5 a file in a local page", ADDRESS, .chain = {"file:///tests/pages/a.html"}, .url = "file:///tests/pages/b.html",
      .want = WAY_FRAME_LOCAL},
     {"N5 a file two local pages down", ADDRESS, .chain = {"file:///b.html", "file:///a.html"}, .url = "file:///c.html",
      .want = WAY_FRAME_LOCAL},
+    {"N5 the start of a local page's address is another file", ADDRESS, .chain = {"file:///a.html"},
+     .url = "file:///a.h", .want = WAY_FRAME_LOCAL},
     {"N5 a local page framing itself", ADDRESS, .chain = {"file:///a.html"}, .url = "file:///a.html#x",
      .want = WAY_FRAME_RECURSION},
     {"N6 https", ADDRESS, .chain = {A}, .url = "https://b.test/f", .want = OK},
@@ -633,10 +662,32 @@ static void fuzz(uint32_t rounds)
     expect("fuzz: some cut inside a line of a refused block was judged", rounds < 100 || cut_checks > 0, NULL);
 }
 
+// An address the caller did not give (a NULL one, or no list at all) is
+// compared with nothing, and counts against a file: a file is local only
+// under documents each positively local. The table cannot spell either.
+static void addresses_unsaid(void)
+{
+    way_origin_t up[2];
+    origin("opq", &up[0]);      // a sandboxed page's
+    origin("file:///a.html", &up[1]);
+    const char *const unsaid[2] = {NULL, "file:///a.html"};
+    expect("N5 a file under a sandboxed document whose address is not given",
+           way_frame_address("file:///x", unsaid, up, 2) == WAY_FRAME_LOCAL_REFUSED, NULL);
+    expect("N5 a file with no addresses given", way_frame_address("file:///x", NULL, up, 2) == WAY_FRAME_LOCAL_REFUSED,
+           NULL);
+    expect("N5 a file with no chain and no addresses", way_frame_address("file:///x", NULL, up, 0) == WAY_FRAME_LOCAL,
+           NULL);
+    expect("N3 an address not given recurses with nothing",
+           way_frame_address("https://a.test/p", unsaid, up, 2) == WAY_FRAME_ALLOWED, NULL);
+    expect("N3 no addresses given: nothing to recurse with",
+           way_frame_address("https://a.test/p", NULL, up, 2) == WAY_FRAME_ALLOWED, NULL);
+}
+
 int main(int argc, char **argv)
 {
     uint32_t rounds = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 10) : 20000;
     table();
+    addresses_unsaid();
     names();
     out_of_memory();
     fuzz(rounds);
