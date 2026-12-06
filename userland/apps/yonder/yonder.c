@@ -4123,8 +4123,8 @@ typedef struct FrameLoad {
     // a script the frame runs, which its turn runs (realms_frame) before
     // the parse goes on, nothing fed meanwhile; `ending`, the stop was the
     // end's own, so the parse is over once it goes on; `scriptless`, the
-    // frame's first script was refused a window, so the rest of its
-    // document is parsed without running any (frame_stop).
+    // frame's first script found no member to run in (frame_join), so the
+    // rest of its document is parsed without running any (frame_stop).
     bool stopped, ending, scriptless;
 } FrameLoad;
 
@@ -4593,9 +4593,10 @@ static yonder_scripts_t *frame_root_host(Page *c)
 // THE JOIN AT A FRAME'S FIRST SCRIPT (F7C2's note § 2): `c` is admitted as
 // script reading it would admit it (frame_wanted), its parent first when
 // that is a frame no script has touched. Its member, or NULL when it has
-// none and cannot be given one: its root has no host, or it is refused a
-// window, which the record says once (frame_refusal_said) and which is not
-// asked again for this frame.
+// none and cannot be given one: it is going, its parent cannot join, its
+// root has no host, or it was or is now refused a window, which the record
+// says once (frame_refusal_said) and which is not asked again for this
+// frame.
 static yonder_scripts_t *frame_join(Page *c)
 {
     if (c->frame_host != NULL)
