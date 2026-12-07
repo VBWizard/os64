@@ -833,7 +833,13 @@ then the frame's own view) is acknowledged unseen and marks nothing;
 `pane_canvas` reads the frame's host and keeps what a smoothed draw
 keeps in the frame's paint cache. A part of a frame's document is joined
 with every backdrop of that document it reaches (`flow_backdrop_damage`)
-before it is carried up. Not built, each a DEBTS.md row: a view read
+before it is carried up. The cost, on the host (ASan build, ratios on
+that machine, two runs, each a loop of 2000): a box read with nothing
+changed takes 2.7 to 3.1 µs at the root, 3.0 to 3.1 µs in a frame and 2.9
+to 3.3 µs alternating between two frames, beside 0.6 µs for the loop
+alone, so a frame's read costs what the root's does; an idle pass with 0,
+1 and 40 admitted frames still reads the clock 5 times and allocates
+nothing (8.0, 8.1 and 19 to 20 µs). Not built, each a DEBTS.md row: a view read
 under a root not on screen made before any box read found the frame,
 and the one measured slot a frame still being parsed shares with its
 root there, a frame's forced layouts on the status line, the paint-only

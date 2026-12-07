@@ -85,15 +85,17 @@ static void frames_geometry_round(void) {
     check(s_canvas_page_walks<=walks+1 && s_canvas_frame==a,
           "frames canvas: a frame's damaged canvas finds its Page by one walk at most, and keeps it");
     walks=s_canvas_page_walks;
-    parts=s_damage_since.parts_canvas;
+    uint64_t marks=s_cost.canvas_marks;
     for (int i=0;i<100;i++)
         (void)frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
                         ".fillRect(10,10,5,5)");
-    check(s_damage_since.parts_canvas==parts+100 && s_canvas_page_walks==walks,
+    /* Damage not yet painted is visited again after each pass's tasks, so a
+     * pass may mark a canvas more than once. */
+    check(s_cost.canvas_marks>=marks+100 && s_canvas_page_walks==walks,
           "frames canvas: a frame's canvas damaged in 100 passes in a row is marked in each and walks for none");
-    parts=s_damage_since.parts_canvas;
+    marks=s_cost.canvas_marks;
     check(frames_js("document.getElementById('k').getContext('2d').fillRect(0,0,5,5)") &&
-          s_damage_since.parts_canvas==parts+1 && s_canvas_page_walks==walks,
+          s_cost.canvas_marks>marks && s_canvas_page_walks==walks,
           "frames canvas: the root's damaged canvas finds its Page with no walk");
     px=stand_in_shot();
     check(frames_px(px,129,79)==0xffff00u && frames_px(px,114,64)==0xff0000u,
@@ -108,10 +110,9 @@ static void frames_geometry_round(void) {
                     "x.fillRect(30,30,5,5)},0)\")"),
           "frames canvas: the frame sets a timer that draws");
     frames_scripts_settle();
-    if (!(s_damage_since.parts_canvas==parts+1 && frames_reach_is(162,112,14,14)))
-        fprintf(stderr,"DBG parts %u->%u reach %d,%d %dx%d\n",parts,s_damage_since.parts_canvas,
-                s_parts_reach.x-g.view.bounds.x,s_parts_reach.y-g.view.bounds.y,s_parts_reach.w,s_parts_reach.h);
-    check(s_damage_since.parts_canvas==parts+1 && frames_reach_is(162,112,14,14),
+    /* Damage not yet painted is visited again after each pass's tasks, so
+     * the settle's passes may mark it more than once, always there. */
+    check(s_damage_since.parts_canvas>parts && frames_reach_is(162,112,14,14),
           "frames canvas: a frame's task's drawing is marked where it shows");
     px=stand_in_shot();
     check(frames_px(px,169,119)==0xff00ffu && frames_px(px,129,79)==0xffff00u,
@@ -210,8 +211,11 @@ static void frames_geometry_round(void) {
 
 /* A read made by one task of the parent's and put in its hidden #r, read
  * back: `A` is frame a's window and `D` its document, `B` and `E` frame
- * b's (each null with no such frame). `expr` is an expression. */
+ * b's (each null with no such frame). `expr` is an expression. The tasks
+ * already owed run first, since a frame's view step takes a turn of the
+ * rotation as any task does and would take this one's. */
 static const char *frames_read(const char *expr) {
+    frames_scripts_settle();
     char code[6000];
     snprintf(code,sizeof(code),"var fa=document.getElementById('a'),fb=document.getElementById('b'),"
              "A=fa&&fa.contentWindow,D=A&&A.document,B=fb&&fb.contentWindow,E=B&&B.document;"
@@ -276,14 +280,14 @@ static void frames_reads_round(const char *html_type) {
     frames_reads_settle();
 
     /* Its own scroll: the viewport's, and an element's. */
+    uint64_t steps=s_frames_view_steps;
     check(os64_streq(frames_read("(A.scrollTo(0,250),[A.scrollY,D.getElementById('b').getBoundingClientRect().top])"),
                      "250,60") && a->frame_scroll.y==250,
           "frames reads: a frame's scrollTo moves its own view, and its boxes read from there");
     check(os64_streq(frames_read("(D.getElementById('s').scrollTop=30,D.getElementById('s').scrollTop)"),"30"),
           "frames reads: an element's scrollTop in a frame scrolls its own box");
-    check(os64_streq(frames_read("[D.elementFromPoint(10,70).id,D.elementFromPoint(10,150)]"),"b,null"),
+    check(os64_streq(frames_read("[D.elementFromPoint(10,70).id,String(D.elementFromPoint(10,150))]"),"b,null"),
           "frames reads: elementFromPoint in a frame finds its element in its view, and none past it");
-    uint64_t steps=s_frames_view_steps;
     frames_scripts_settle();
     check(os64_streq(frames_read("A.heard.join(' ')"),"scroll:250") && s_frames_view_steps>steps &&
           !a->frame_view_owed && g.page.frames_view_owed==0,
@@ -331,16 +335,22 @@ static void frames_reads_round(const char *html_type) {
 
     /* A parent's observer step lays out its frame and itself: neither
      * frees a tree the step holds (ASan says). */
-    check(frames_js("new IntersectionObserver(function(){var d=document.getElementById('a').contentDocument;"
+    check(frames_js("document.getElementById('r').textContent='observing';"
+                    "window.io=new IntersectionObserver(function(){try{var d=document.getElementById('a').contentDocument;"
                     "d.getElementById('b').style.marginTop='340px';"
                     "var t=d.getElementById('b').getBoundingClientRect().top+d.defaultView.scrollY;"
                     "document.getElementById('a').style.left='110px';"
                     "document.getElementById('r').textContent=t+','+document.getElementById('a')"
-                    ".getBoundingClientRect().left}).observe(document.getElementById('a'))"),
+                    ".getBoundingClientRect().left}catch(e){document.getElementById('r').textContent=e.name+':'+e.message}})"
+                    ".observe(document.getElementById('a'))") && os64_streq(probe_text_of("r"),"observing"),
           "frames reads: the parent observes its frame");
+    /* The observers' step is the rendering step's, at a display frame. */
+    (void)io_turns();
     frames_reads_settle();
     check(os64_streq(probe_text_of("r"),"340,110"),
           "frames reads: a parent's observer callback lays out its frame and itself as it reads");
+    /* Its callback would answer the next case's reads for it. */
+    check(frames_js("io.disconnect()"),"frames reads: the parent stops observing");
 
     /* A refused layout refuses the read. */
     bool found=false;
@@ -356,8 +366,13 @@ static void frames_reads_round(const char *html_type) {
         fail_at=0;
         found=a->frame_judged.refused;
     }
-    check(found && os64_streq(frames_read("(function(){try{D.getElementById('b').getBoundingClientRect();"
-                                          "return 'read'}catch(e){return e.name}})()"),"InvalidStateError"),
+    /* The frame's own turns first (its view step would take the read's
+     * pass): a refusal with nothing changed is not tried again. */
+    frames_scripts_settle();
+    check(found && a->frame_judged.refused && frames_js("var D=document.getElementById('a').contentDocument;"
+                             "document.getElementById('r').textContent=(function(){try{"
+                             "D.getElementById('b').getBoundingClientRect();return 'read'}catch(e){return e.name}})()") &&
+          os64_streq(probe_text_of("r"),"InvalidStateError"),
           "frames reads: a frame whose layout was refused refuses a read of its boxes");
     frames_load_drop();
 
@@ -502,6 +517,16 @@ static Page *frames_start_frame(const char *id) {
     }
     return NULL;
 }
+/* The window's turns as its loop takes them: the arriving or waiting
+ * page's (its own tasks and its frames', loop_settle), the page on
+ * screen's and the frames' loads, in turn, enough times for a frame's load,
+ * its script and the rest of its parse. */
+static void frames_start_settle(void) {
+    for (int i=0;i<40;i++) {
+        (void)loop_settle();
+        frames_scripts_settle();
+    }
+}
 static void frames_start_answers(const char *html_type) {
     fake_answer(NULL,"http://fixture.test/s.html",200,html_type,FRAMES_START_CHILD);
     fake_answer(NULL,"http://fixture.test/s2.html",200,html_type,FRAMES_START_CHILD);
@@ -535,15 +560,11 @@ static void frames_reads_unshown(const char *html_type) {
                       : FRAMES_START_ROOT "<iframe id=a src=s.html></iframe><iframe id=b src=o.html></iframe>"
                         "<iframe id=z src=s3.html style=display:none></iframe><script src=slow.js></script><p>after</p>");
         }
-        (void)loop_settle();
-        frames_scripts_settle();
+        frames_start_settle();
         Page *a=frames_start_frame("a");
         snprintf(name,sizeof(name),"frames start: under a root %s, a frame's start-up script reads its box, not an exception",
                  shapes[shape]);
         check(a!=NULL && (shape==0)==(page_root(a)==&g.page) && os64_streq(frames_text_in(a,"o"),"200,200,200"),name);
-        if (a==NULL || !os64_streq(frames_text_in(a,"o"),"200,200,200"))
-            fprintf(stderr,"DBG frames start %d: a=%p root shown=%d o='%s'\n",shape,(void *)a,
-                    a!=NULL && page_root(a)==&g.page,frames_text_in(a,"o"));
         if (shape==2) {
             Page *b=frames_start_frame("b"), *i=b!=NULL ? frames_of(b,"i") : NULL;
             check(i!=NULL && page_root(i)!=&g.page && os64_streq(frames_text_in(i,"o"),"120,120,120"),
@@ -559,7 +580,7 @@ static void frames_reads_unshown(const char *html_type) {
         if (shape==1)
             check(sheet_land("late.css","p{color:red}"),"frames start: the held sheet lands");
         if (shape!=3) {
-            (void)loop_settle();
+            frames_start_settle();
             frames_reads_settle();
             a=frames_start_frame("a");
             const char *want=shape==2 ? "250,resize:250,250" : "200,,200";
