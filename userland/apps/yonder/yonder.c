@@ -1220,6 +1220,11 @@ typedef struct Page {
     // the page is laid out again with nothing out (diag_pictures_in,
     // pictures_settle).
     bool record_owed;
+    // The departure's look at the elements is taken in page_clear, while
+    // the page's frames still are, so the departure write (diag_observe)
+    // does not look again once they have gone, which would count every
+    // iframe as a stand-in.
+    bool elements_seen_leaving;
     size_t kept_bytes, picture_url_bytes;
     size_t picture_kept_peak;       // retained products only; excludes worker scratch
     uint64_t image_metadata_reads, image_pixel_reads;
@@ -1626,16 +1631,22 @@ static void pictures_free(Page *p)
 }
 
 static void diag_frames(Page *p);
+static void diag_elements(yonder_diag_t *d, Page *p);
 static void page_clear(Page *p)
 {
     // Its frames first, each with its own, while its document still is;
     // a page with frames departs before they go, since its retire is what
     // ends their hosts (scripts.c, children_end). Its frames' leaving owes
-    // it no `load`: its wait ends here. The departure write's frames line
-    // is taken now, while they still are.
+    // it no `load`: its wait ends here. The departure write's frames line,
+    // and its look at the elements, which asks which iframes have a frame
+    // (diag_elements), are taken now, while they still are.
     if (p->first_child != NULL) {
         yonder_scripts_depart(p->scripts);
         diag_frames(p);
+        if (p->diag != NULL) {
+            diag_elements(p->diag, p);
+            p->elements_seen_leaving = true;
+        }
     }
     p->frames_wait_set = p->frames_wait_due = 0;
     p->frames_owed = false;
@@ -8768,7 +8779,8 @@ static void diag_observe(Page *p, const char *when)
     reading_key_fact(p);
     diag_frames(p);
     diag_mse(p);
-    diag_elements(d, p);
+    if (!p->elements_seen_leaving)
+        diag_elements(d, p);
     if (p->cascade != NULL)
         diag_cascade(d, p->cascade);
     char v[128];
