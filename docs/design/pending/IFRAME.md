@@ -770,16 +770,16 @@ under a root not on screen in its box in its parent's layout (the
 root's measured one for the root's frame), at the zoom that is measured
 at, whenever its tree was laid out from anything else. Frames off the
 chain are not touched. What it lays out is charged to the reading script
-as the root's reads are. Under the page on screen a read whose layout
-of the frame is refused is refused (`InvalidStateError`), and so is
-every read after it until what that layout was tried at moves
-(`frame_judged`, the rule the layouts' walk passes a refused frame over
-by). Under a root not on screen no
-read is refused: what cannot be laid out there (a root that could not be
-measured, a refusal, no memory) reads as a frame with no box, zeros, so a
-start-up script that sizes its canvas from its box never meets an
-exception, as in other browsers (F9F_RULINGS.md, F9f-1's three
-deviations, question 3). A frame with no box in its parent's layout, an
+as the root's reads are. No frame's read is refused, under any root:
+what cannot be laid out (a root that could not be laid out or
+measured, a frame going, a refusal, no memory) reads as a frame with no
+box, zeros, no element under a point, no rects, and a scroll moves
+nothing, quietly, so a start-up script that sizes its canvas from its
+box never meets an exception, as in other browsers (F9F_RULINGS.md,
+F9f-1's three deviations, question 3). Under the page on screen a
+refused layout of the frame stands for every read after it until what
+that layout was tried at moves (`frame_judged`, the rule the layouts'
+walk passes a refused frame over by), each read answering zeros. A frame with no box in its parent's layout, an
 empty one, or one past `FRAME_PAINT_DEPTH`, and every frame below such a
 one, reads as laid out at 0 by 0 (`frame_boxless_current`: laid out then,
 once, and kept until its box has area; `pane_frame` paints no tree of no
@@ -873,8 +873,9 @@ count cleared at the frames' turn and an idle pass owing nothing;
 display frames over one quiet frame and over 64
 asking nothing; the two cross-realm reads; a parent's observer laying out
 its frame and itself; a read whose layout of the frame is refused
-refused, a read after it with nothing changed refused too, and one after
-the frame changes laying it out; a frame with no
+reading zeros, not an exception, a read after it with nothing changed
+reading zeros too, the frame's scroll then quiet, and one after the
+frame changes laying it out; a frame with no
 box read at 0 by 0, laid out once, painted not at all, and corrected by
 one `resize` when given its box; two frames read in turn, each read
 laying out only its own chain; a frame's start-up script reading its

@@ -355,12 +355,16 @@ static void frames_reads_round(const char *html_type) {
 
     /* A read whose layout of the frame is refused (geometry_refuse_layout:
      * only the frame changed, so the root lays nothing out; a node added,
-     * since a style's change alone is restyled in the tree it has) is
-     * refused, and so is a read after it with nothing changed
-     * (frame_judged); one after the frame changes lays it out. */
+     * since a style's change alone is restyled in the tree it has) reads
+     * zeros, as a frame with no box does, never an exception, and so does
+     * a read after it with nothing changed (frame_judged); one after the
+     * frame changes lays it out. The read is of the frame's document, so
+     * it asks the frame's own provider, the door the frame's scripts read
+     * through. */
     static const char *const read_b="var D=document.getElementById('a').contentDocument;"
         "document.getElementById('r').textContent=(function(){try{"
-        "D.getElementById('b').getBoundingClientRect();return 'read'}catch(e){return e.name}})()";
+        "var b=D.getElementById('b').getBoundingClientRect();return b.width+','+b.height}"
+        "catch(e){return e.name}})()";
     static const char *const change_b="var D=document.getElementById('a').contentDocument;"
         "D.body.appendChild(D.createElement('p'))";
     check(frames_js(change_b),"frames reads: the parent changes the frame");
@@ -368,14 +372,22 @@ static void frames_reads_round(const char *html_type) {
     /* The root made current first (its own read, off the frame's chain),
      * so the refusal is the frame's. */
     check(frames_js("document.body.offsetWidth"),"frames reads: the parent reads its own layout");
+    /* The turn's own rendering layout is refused as well, so what the
+     * script wrote is the answer, not frames_js's. */
     geometry_refuse_layout=true;
     (void)frames_js(read_b);
     geometry_refuse_layout=false;
-    check(os64_streq(probe_text_of("r"),"InvalidStateError") && a->frame_judged.refused,"frames reads: a read whose layout of the frame is refused is refused");
+    check(os64_streq(probe_text_of("r"),"0,0") && a->frame_judged.refused,
+          "frames reads: a read whose layout of the frame is refused reads zeros, not an exception");
     check(frames_js("document.getElementById('r').textContent='-'") && frames_js(read_b) &&
-          os64_streq(probe_text_of("r"),"InvalidStateError"),
-          "frames reads: and so is the next read, nothing changed");
-    check(frames_js(change_b) && frames_js(read_b) && os64_streq(probe_text_of("r"),"read") && !a->frame_judged.refused,
+          os64_streq(probe_text_of("r"),"0,0") && a->frame_judged.refused,
+          "frames reads: and so does the next read, nothing changed, the refusal standing");
+    check(frames_js("document.getElementById('r').textContent=(function(){try{"
+                    "document.getElementById('a').contentWindow.scrollTo(0,10);return 'quiet'}"
+                    "catch(e){return e.name}})()") &&
+          os64_streq(probe_text_of("r"),"quiet") && a->frame_judged.refused,
+          "frames reads: and the frame's scroll with nothing laid out is quiet, not an exception");
+    check(frames_js(change_b) && frames_js(read_b) && os64_streq(probe_text_of("r"),"50,20") && !a->frame_judged.refused,
           "frames reads: a read after the frame changes lays it out");
     frames_load_drop();
 

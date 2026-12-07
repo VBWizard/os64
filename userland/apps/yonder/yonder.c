@@ -6635,21 +6635,22 @@ static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t
 // layout takes that box as its view (frame_view_found). With nothing changed this costs the root's compares
 // and a few a frame on the chain. What it lays out is charged to the
 // reading script, as the root's reads are (geometry_layout_total). Under
-// the page on screen, false when a layout was refused or none could be
-// made, which refuses the read. Under a root not on screen it is never
-// false: what cannot be laid out there (a root that could not be measured,
-// a refusal, no memory) reads as a frame with no box would, its tree NULL
-// in `out` saying nothing is laid out, which the providers answer as
-// zeros, so a start-up script measuring a frame never meets an exception.
-static bool frame_current(Page *c, int32_t width, int32_t height, int asking, FrameRead *out)
+// any root, what cannot be laid out (a root that could not be laid out or
+// measured, a frame going, a gathering or a layout refused, fresh or as
+// the walk judged it before, no memory) leaves `out`'s tree NULL, saying
+// nothing is laid out, which the providers answer as a frame with no box
+// is answered, zeros, no element and no rects: a frame's read never meets
+// an exception (F9F_RULINGS.md, ruling 3).
+static void frame_current(Page *c, int32_t width, int32_t height, int asking, FrameRead *out)
 {
     Page *root = page_root(c);
     bool shown = root == &g.page;
     const flow_tree_t *root_tree = NULL;
     uint32_t zoom = g.zoom;
+    *out = (FrameRead){NULL, 0, 0, zoom, {0, 0}, NULL};
     if (shown) {
         if (!script_current(width, height, asking))
-            return false;
+            return;
         root_tree = g.page.tree;
         zoom = g.page.laid_zoom;
     } else {
@@ -6657,7 +6658,7 @@ static bool frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
         if (rd != NULL && measured_for(rd, width, height))
             root_tree = s_measured.tree;
     }
-    *out = (FrameRead){NULL, 0, 0, zoom, {0, 0}, NULL};
+    out->zoom = zoom;
     Page *chain[FRAME_PAINT_DEPTH];
     int32_t n = 0;
     bool boxless = false;
@@ -6674,12 +6675,8 @@ static bool frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
         const os64_html_document_t *doc = page_doc(k);
         // The layout `k`'s box is in: its parent frame's, or the root's.
         const flow_tree_t *up = k->parent == root ? root_tree : k->parent->tree;
-        if (k->frame_going || doc == NULL) {
-            if (shown)
-                return false;
-            boxless = true;
-            break;
-        }
+        if (k->frame_going || doc == NULL)
+            return;
         if (k->load != NULL && k->load->parser != NULL) {
             // Still parsing: nothing below it has a box to be laid out in.
             if (k != c) {
@@ -6694,12 +6691,8 @@ static bool frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
         }
         if (k->frame_gathered_at != os64_html_version(doc))
             frame_gather(k);
-        if (k->frame_gathered_at != os64_html_version(doc)) {
-            if (shown)
-                return false;
-            boxless = true;
-            break;
-        }
+        if (k->frame_gathered_at != os64_html_version(doc))
+            return;
         if (shown) {
             FrameLayout owes = frame_layout_owes(k, &box, &now);
             if (owes == FRAME_LAYOUT_WAITS) {
@@ -6711,7 +6704,7 @@ static bool frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
             else if (k->frame_boxless)
                 boxless = true;
             if (k->frame_judged.refused)
-                return false;
+                return;
             continue;
         }
         const flow_box_t *b = up != NULL ? flow_box_for(up, k->frame) : NULL;
@@ -6728,7 +6721,7 @@ static bool frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
             frame_lay_out(k, box, zoom);
         }
         if (k->frame_judged.refused)
-            boxless = true;
+            return;
     }
     if (c->load != NULL && c->load->parser != NULL) {
         char base[OS64_FETCH_URL_MAX];
@@ -6737,17 +6730,15 @@ static bool frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
             if (!shown)
                 frame_view_found(c, box, zoom);
         }
-        if (!page_base_address(c, base, sizeof(base)) ||
-            !measured_layout(c, c->state, base, box.w > 0 ? box.w : 0, box.h > 0 ? box.h : 0))
-            return !shown;
-        *out = (FrameRead){s_measured.tree, s_measured.width, s_measured.height, s_measured.zoom, {0, 0},
-                           s_measured.cascade};
-        return true;
+        if (page_base_address(c, base, sizeof(base)) &&
+            measured_layout(c, c->state, base, box.w > 0 ? box.w : 0, box.h > 0 ? box.h : 0))
+            *out = (FrameRead){s_measured.tree, s_measured.width, s_measured.height, s_measured.zoom, {0, 0},
+                               s_measured.cascade};
+        return;
     }
     if ((boxless && !frame_boxless_current(c, zoom)) || c->tree == NULL)
-        return !shown;
+        return;
     *out = (FrameRead){c->tree, c->laid_width, c->laid_height, c->laid_zoom, c->frame_scroll, c->cascade};
-    return true;
 }
 
 // A select's list shows this many rows when the page does not say: enough
@@ -23076,7 +23067,7 @@ static bool read_checked(const os64_html_document_t *doc, const os64_html_node_t
 // (N2: shown_pending); otherwise it has its pending rebuild and an owed
 // layout done now and published (script_current). A frame reads its own
 // tree, made current with the chain above it (frame_current), and one
-// under a root not on screen with nothing laid out reads zeros. A page not
+// with nothing laid out reads zeros. A page not
 // on screen is measured beside itself (measured_layout). Any work is
 // charged to the asking script, and the box is read from the tree that
 // results.
@@ -23094,8 +23085,8 @@ static bool script_geometry(void *opaque, const os64_html_node_t *node,
     Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
     FrameRead fr;
     if (frame != NULL) {
-        ready = ready && frame_current(frame, width, height,
-                                       out->need == OS64_DOM_NEED_ALL ? READ_RECTS : READ_SCROLL, &fr);
+        if (ready)
+            frame_current(frame, width, height, out->need == OS64_DOM_NEED_ALL ? READ_RECTS : READ_SCROLL, &fr);
         if (ready && fr.tree != NULL)
             ready = yonder_geometry_snapshot(doc, fr.tree, node, fr.width, fr.height, fr.zoom, fr.scroll, out);
         else if (ready)
@@ -23176,7 +23167,11 @@ static size_t script_hit(void *opaque, double x, double y, const os64_html_node_
     if (frame != NULL) {
         // A frame's viewport is its content box, at its root's zoom and its
         // own scroll; one with nothing laid out has no point in it.
-        ready = began >= 0 && frame_current(frame, width, height, READ_HITS, &fr);
+        ready = began >= 0;
+        if (ready)
+            frame_current(frame, width, height, READ_HITS, &fr);
+        else
+            fr = (FrameRead){NULL, 0, 0, 0, {0, 0}, NULL};
         double z = (fr.zoom != 0 ? fr.zoom : 1000) / 1000.0, fx = x * z, fy = y * z;
         if (ready && fr.tree != NULL && fx >= 0 && fy >= 0 && fx < fr.width && fy < fr.height) {
             const flow_box_t *b = flow_hit(fr.tree, (int32_t)fx + fr.scroll.x, (int32_t)fy + fr.scroll.y, fr.scroll);
@@ -23244,7 +23239,8 @@ static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size
     FrameRead fr;
     if (began >= 0 && os64_html_owns_node(doc, node)) {
         if (frame != NULL) {
-            if (frame_current(frame, width, height, READ_RECTS, &fr) && fr.tree != NULL)
+            frame_current(frame, width, height, READ_RECTS, &fr);
+            if (fr.tree != NULL)
                 count = yonder_text_rects(doc, fr.tree, node, from, to, fr.zoom, fr.scroll, out, cap);
         } else if (doc == page_doc(&g.page)) {
             bool ready = script_current(width, height, READ_RECTS);
@@ -24195,7 +24191,8 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
     env->ticks = false;
     FrameRead fr;
     if (frame != NULL) {
-        if (frame_current(frame, width, height, READ_STYLES, &fr) && fr.tree != NULL) {
+        frame_current(frame, width, height, READ_STYLES, &fr);
+        if (fr.tree != NULL) {
             tree = fr.tree;
             env->ctx = frame;
             env->cascade = fr.cascade;
@@ -24241,12 +24238,12 @@ static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stat
         return false;
     // A frame: made current, then its view scrolled, held inside its
     // document (frame_scroll_set). One still being parsed is measured, not
-    // laid out, and stays where it is, as does one under a root not on
-    // screen with nothing laid out (frame_current), quietly.
+    // laid out, and stays where it is, as does one with nothing laid out
+    // (frame_current), quietly.
     if (frame != NULL) {
         flow_env_t env;
         if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
-            return page_root(frame) != &g.page;
+            return true;
         double z = (frame->laid_zoom != 0 ? frame->laid_zoom : g.zoom) / 1000.0;
         if (frame->tree != NULL)
             (void)frame_scroll_set(frame, (flow_point_t){device_px(x * z), device_px(y * z)});
@@ -24274,8 +24271,8 @@ static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stat
 // it stands in device pixels, held to its range, and kept for the layouts
 // after it, as a wheel's move is (wheel_box), its page's view marked (a
 // frame's through frames_mark). A page not yet shown has no box to move,
-// nor a frame still being parsed or one under a root not on screen with
-// nothing laid out, and an element that makes no container scrolls
+// nor a frame still being parsed or one with nothing laid out
+// (frame_current), and an element that makes no container scrolls
 // nothing; each answers true, as the standard's steps end there quietly.
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost)
@@ -24288,7 +24285,7 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
         return true;
     flow_env_t env;
     if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
-        return frame != NULL && page_root(frame) != &g.page;
+        return frame != NULL;
     // A frame still being parsed is measured, not laid out: no box of its
     // own moves.
     if (p->tree == NULL)
