@@ -225,6 +225,10 @@ mutants = [
     ('frame-count-leaves-while-loading-again', YONDER,
      '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)\n        frame_count_leave(',
      '    if (true)\n        frame_count_leave(', CASES),
+    # The count goes with the frames when a page moves (the stream's page
+    # becomes the shown one).
+    ('frame-count-stays-on-the-stream', YONDER,
+     '    to->frames_loading = from->frames_loading;\n', '', CASES),
     # A departure leaves when the frame is marked going. (page_child_free's
     # own leave has no mutant: a frame it frees whose parent lives on was
     # marked going first, and a parent freed with it is zeroed, so no case

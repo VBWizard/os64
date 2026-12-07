@@ -3751,13 +3751,17 @@ static Page *page_of_identity(uint64_t identity)
 }
 
 // `to` takes `from`'s frames, which name it as their parent from now on,
-// and their count; `from` holds none.
+// with the counts that go with them: the frames in its tree, and those its
+// `load` waits for (frame_count_join; frames born while the page streamed
+// joined the stream's Page); `from` holds none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
     to->frames_count = from->frames_count;
+    to->frames_loading = from->frames_loading;
     from->first_child = NULL;
     from->frames_count = 0;
+    from->frames_loading = 0;
     for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
         c->parent = to;
 }

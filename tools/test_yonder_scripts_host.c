@@ -17649,6 +17649,24 @@ static void frames_load_event_cases(void) {
     fload_settle();
     load_drop();
 
+    /* BORN WHILE THE PAGE STREAMS: a frames' turn during the page's parse
+     * (here, stopped at a blocking script) makes its frame on the stream's
+     * Page and counts it there; the count goes with the frame when the page
+     * arrives, so the page's load still waits for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script><script src=blk.js></script>"
+              "<p>after</p>");
+    (void)loop_settle();
+    frames_turn();
+    Page *streamed=g.stream.active ? frames_of(&g.stream.page,"a") : NULL;
+    check(streamed!=NULL && streamed->frame_counted && g.stream.page.frames_loading==1,
+          "frame load: a frame made while the page streams is counted on the stream's page");
+    check(script_land("/blk.js",""),"frame load: the page's blocking script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"f,a,page") && load_count_true(load_root()),
+          "frame load: the page arrives with the count, and its load waits for the frame");
+    load_drop();
+
     /* NESTED: a frame's load waits for its own frame's. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
                 FRAME_NOTES("f") "<iframe id=g src=g.html></iframe><script>document.getElementById('g')."
