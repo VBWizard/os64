@@ -504,9 +504,9 @@ document's base, an about:blank document's fallback being its creator's
 (`page_base_address`, under the model and the sheet scan alike); cookies
 are the jar's as for the page (DEBTS.md, "A frame's load sends the jar's
 Lax and Strict cookies"). Not built, each a DEBTS.md row: a frame's sheets
-and pictures on a record, a ceiling on the pictures of a whole tree of
-frames (F.8), and `img srcset` and `picture` chosen from in a frame
-(F.9.2). Cases: `tools/test_yonder_scripts_host.sh`'s frames resource
+and pictures on a record (F.11), a ceiling on the pictures of a whole tree
+of frames (F.8), and `img srcset` and `picture` chosen from in a frame
+(F.9.3). Cases: `tools/test_yonder_scripts_host.sh`'s frames resource
 cases (`YONDER_FRAMES_ONLY=load`): a sheet mid-parse under the frame's
 serial and origin, its arrival marking the frame, the model and picture
 once parsed, an idle pass walking nothing and allocating nothing, a
@@ -514,6 +514,88 @@ picture failing, a commit and a removal cancelling what was out, the page
 departing mid-parse, and an about:blank frame's script-written sheet and
 picture asked for from its inherited origin against its parent's base;
 and a picture's document in a frame among the load cases.
+
+**As built, F.9.2 (#857): a frame is laid out after its parent, its box's
+content box the viewport.** `frames_lay_out` is a step of the loop after
+the frames' subresources (`yonder.c` § A frame's layout): a frame is laid
+out (`page_lay_out` on its own Page, at the zoom its root was laid out at)
+in its box's content box in its parent's tree (`yonder_content_rect`), so
+`%`, `vw`/`vh` and its media queries answer the frame; its parent is never
+laid out again for it. THE IDLE PASS IS ONE COMPARE: the frames are walked
+only when `s_frames_layout_owed` was set, by an event that can change what
+a frame's layout reads: a layout of a Page that holds frames (its boxes
+may have moved), a frame's gathering that found its document changed, or
+its form state, zoom or settings moved with the document unchanged since
+the walk last judged it (`frame_moved`: the walk records what it judged a
+frame at whatever came of it, laid out, refused or passed over, so a frame
+with no box or a refused one sets the mark once a change and not at every
+task), a
+frame's sheet or picture arriving (`frame_owes`), or the end of the
+sheets' wait (`pictures_schedule`); a script task does not set it, so a
+script-busy page's passes walk the frames for their subresources and not
+for their layouts. In the walk, a frame whose document, zoom, settings,
+form state (`laid_view_moved`, which the page on screen's restyle asks
+too) and parent's tree are as it last saw them costs field compares (the
+parent's tree is known by `tree_given`, a number each new tree is given),
+and so does a frame whose box was found absent or empty in the tree it is
+looking at; it looks its box up again when its parent has a new tree, and
+is laid out only if that box's size changed. A frame is laid out once its
+document is parsed and gathered, and not while its parent frame owes a
+layout of its own; a frame with no box or an empty content box is never
+laid out, is when its box gains area, and keeps its tree when the area
+goes unless its sheets are restaged meanwhile (below). Its first layout waits for the sheets it found whose media hold in
+its own viewport at the settings it will be laid out at (judged again when
+either moves in the wait), `SHEETS_WAIT_MS` at most from when they were asked for,
+the deadline offered to the ticker (`pictures_schedule`), after which they
+lapse as the page's do (`stream_sheets_hold`'s rule); the wait reads the
+clock once a walk. A layout refused (no memory, the cascade's ceiling) is
+marked with what it was tried at (`frame_judged`) and passed over until one
+of those moves or a sheet or picture of its own arrives, the record saying
+so once; one refused after restaging its sheets keeps the new table and
+the requests it made and gives up its tree and cascade, which name the old
+table's sheets, so it draws nothing until a layout of it succeeds. A laid-out frame's sheet table
+is restaged at its next layout, the old table kept until the new cascade
+replaces the one naming its sheets. That wait is sound only where the
+layout is sure to come: a frame no layout is sure to reach (`frame_stalled`:
+its box absent or empty, or a frame round it with no tree, no box, or its
+layout refused at what it reads now) is restaged at once and gives up its
+tree and cascade for it (`frame_restage_now`), so a sheet its document
+links is asked for at once and it is laid out, with that sheet, when its
+layout comes; a refused layout restages the frames inside it that owe one
+in its own walk. THE BUDGET: at least one owed frame a
+pass, then more while their layouts have taken under 8 ms, the frames on
+screen first, each in the tree's order so a frame follows the frame
+holding it; the time is what `page_lay_out` counts into its stage, and the
+clock is read after each layout for the counter's rate; what is left rings
+`BELL_FRAMES`. A commit lets the old tree, cascade and scrolled boxes go
+with the old document (`frame_document_leave`). The
+record counts a frame's layouts with every other and apart in the
+reading's layouts line (`of them frames'`), and the thread reading has a
+call of its own (`frames laid out`). Nothing of a frame is painted yet
+(F.9.3). Not built,
+each a DEBTS.md row: a frame laid out while its document streams, and
+`img srcset` chosen from in a frame (F.9.3). Cases:
+`tools/test_yonder_scripts_host.sh`'s frames layout cases
+(`YONDER_FRAMES_ONLY=layout`): the content box at the page's zoom, a media
+query and `vh` answering the frame, one layout counted as a frame's, an
+idle pass walking nothing, reading no clock and allocating nothing, a walk
+with nothing owed laying nothing out, a commit dropping the tree, empty
+and absent boxes, the sheets' wait ended by an arrival and by its
+deadline, a nested frame, the settings and a control's value, a refused
+layout and one refused after its restage, a restage under a live cascade
+and one in a frame with no box, a restage under a refused parent frame and
+one its parent's refusal makes,
+thirty hidden frames costing no
+lookups, sixty-four waiting frames reading the clock once a walk, a
+frame's sheets judged in its viewport and again when dark pages switch on
+in the wait, its wait counted from the ask,
+a frame waiting for its parent frame's own layout, a box empty in one
+axis, a frame with no linked sheet and a sheet that fails, layouts again
+after a zoom, a window resize and a parent script's write, a commit
+letting the cascade go, a frameless page costing the same on and off,
+the counter's rate unknown (one frame a pass), 40 frames on a spent
+budget and on an unspent one, and the 64-frame script-busy pass's cost
+(host nanoseconds).
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
