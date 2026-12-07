@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - Lamplighter in a frame</title>
+<!--
+  The frames arc's acceptance page: Lamplighter, the game in
+  lamplighter.html, playing inside an iframe. The game is one classic
+  script that draws with the DOM, moves on animation frames, runs CSS
+  animations, reads the keyboard and keeps its progress in localStorage, so
+  each of those has to work in a frame for it to play. The list on the page
+  says what to look for; the slice that makes a line true is named in
+  IFRAME_TRACKER.csv, not here.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:980px;margin:18px auto;padding:0 20px}
+h1{font-size:30px;margin:4px 0 8px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px;margin:0}
+ol{margin:6px 0 12px;padding-left:22px;font-size:15px;line-height:1.5}
+#out{font-family:monospace;font-size:14px;margin:0 0 10px;padding-left:22px}
+.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{display:block;width:940px;height:680px;border:2px solid #7a6f5c;background:#fff}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A GAME IN A FRAME</p>
+<h1>Lamplighter, in a frame</h1>
+<p>With <code>frames = on</code> in <code>yonder.conf</code> the box below
+is the game, in a document and a window of its own. Each line is something
+the game needs from a frame; a line that is not true yet shows as what is
+missing in the box.</p>
+<ol>
+<li>The box shows the harbour, not a stand-in: the frame is painted.</li>
+<li>The header counts lamps and the level's name is there: the frame's
+script ran.</li>
+<li>The water and the lamps move: the frame's animations run.</li>
+<li>Click the box, then the arrow keys or WASD move the keeper: keys reach
+the frame.</li>
+<li>Leave and come back, and the level is the one you reached: the frame's
+storage is kept.</li>
+</ol>
+<ul id="out"></ul>
+<iframe id="game" name="game" src="lamplighter.html"></iframe>
+<script>
+// What this page can read of its frame, said once after two seconds: the
+// frame is of this page's origin, so its document is this page's to read.
+setTimeout(function () {
+    var f = document.getElementById('game'), w = f.contentWindow, d = null, title = '', lamps = false;
+    try { d = f.contentDocument; } catch (e) {}
+    if (d) {
+        title = d.title;
+        // The game's script draws one lamp icon a lamp into this span.
+        lamps = d.getElementById('hlamps') !== null && d.getElementById('hlamps').children.length > 0;
+    }
+    var results = [
+        ['the frame has a window', w !== null && w !== undefined],
+        ["the frame's document arrived (its title reads Lamplighter)", title === 'Lamplighter'],
+        ["the frame's script ran (the header is filled)", lamps]
+    ];
+    var out = document.getElementById('out'), passed = 0;
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+        if (results[i][1]) passed++;
+    }
+    document.title = 'frames lamplighter ' + passed + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}, 2000);
+</script>
+</main>
