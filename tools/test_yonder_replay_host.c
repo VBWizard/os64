@@ -3176,7 +3176,7 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
     for(int run=0;run<2;run++) {
         dir=rp_cat(work,run==0 ? "/crashes" : "/dirties","");
         bad+=rp_copy_page(kept,name,dir,RP_COPY);
-        char *second=strdup(name); second[strlen(second)-5]='9';
+        char *second=strdup(name); char *digit=second+strlen(second)-5; *digit=*digit=='9' ? '8' : '9';
         char *from_stem=strndup(name,strlen(name)-4), *to_stem=strndup(second,strlen(second)-4);
         static const char *const kParts[]={".txt",".html",".d/1.js",".d/2.css",".d/3.css",".d/index"};
         char *d2=rp_cat(dir,"/",to_stem); char *d2d=rp_cat(d2,".d","");
