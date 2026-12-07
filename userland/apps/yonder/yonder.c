@@ -5191,7 +5191,7 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
 // laid out is; what it painted goes with the tree, the whole view marked
-// (frames_mark_whole) and its paint cache emptied.
+// if it could show (frames_mark_whole) and its paint cache emptied.
 static void frame_tree_drop(Page *c)
 {
     if (c->tree != NULL)
@@ -11497,8 +11497,8 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
         return;
     }
     // Shown, failed or refused, a frame's picture marks the frame for its
-    // layout (frame_owes), never the page on screen's; one shown marks the
-    // whole view as well (frames_mark_whole, below).
+    // layout (frame_owes), never the page on screen's; one shown in a frame
+    // that can show marks the whole view as well (frames_mark_whole, below).
     if (p->parent != NULL)
         frame_owes(p);
     p->waiting--;
