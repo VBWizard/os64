@@ -105,6 +105,7 @@ for name, rel, old, new, harness in mutants:
     body = log.read_text(errors='replace')
     # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
     built = re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+    by = ''
     if not built:
         unbuilt.append(name)
         verdict = 'did not build'
@@ -113,11 +114,14 @@ for name, rel, old, new, harness in mutants:
         first = re.search(r'^FAIL: (.*)$', body, re.M)
         sanitizer = re.search(r'^(==\d+==ERROR: .*|.*runtime error: .*)$', body, re.M)
         seen = min((m for m in (first, sanitizer) if m is not None), key=lambda m: m.start(), default=None)
-        verdict = 'caught by ' + (seen.group(1) if seen is not None else f'exit {code}')
+        verdict = 'caught'
+        by = '\n    by ' + (seen.group(1) if seen is not None else f'exit {code}')
     else:
         missed.append(name)
         verdict = 'MISSED'
-    print(f'{name}: {verdict}', flush=True)
+    # The verdict line alone is what tools/mutants_parallel.py reads (its
+    # VERDICT pattern); the case that caught it follows on a line of its own.
+    print(f'{name}: {verdict}{by}', flush=True)
 
 print(f'\nframes input mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
 if missed:

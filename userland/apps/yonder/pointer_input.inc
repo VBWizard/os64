@@ -142,8 +142,10 @@ static void pointer_packet(const os64_dom_pointer_sample_t *sample, PointerDefau
 
 // The coordinates of a sample for document `p` of the tree: the root's are
 // the window's (pointer_coordinates); a frame's client and page points are
-// its own viewport's and document's at `at` (0 when the point cannot be
-// taken down to it), at its root's zoom, its screen point the window's.
+// its own viewport's and document's at `at`, at its root's zoom, its screen
+// point the window's. A frame's `at` is the point taken down to it; a
+// sample whose point cannot be is not sent, so none stands in for a place
+// nobody computed.
 static os64_dom_event_t pointer_coordinates_at(const Page *p, const HitLevel *at, int32_t x, int32_t y,
                                                unsigned modifiers)
 {
@@ -151,10 +153,10 @@ static os64_dom_event_t pointer_coordinates_at(const Page *p, const HitLevel *at
     if (p == &g.page)
         return e;
     double scale = 1000.0 / (g.zoom ? g.zoom : 1000);
-    e.client_x = at != NULL ? at->view_x * scale : 0;
-    e.client_y = at != NULL ? at->view_y * scale : 0;
-    e.page_x = at != NULL ? at->doc_x * scale : 0;
-    e.page_y = at != NULL ? at->doc_y * scale : 0;
+    e.client_x = at->view_x * scale;
+    e.client_y = at->view_y * scale;
+    e.page_x = at->doc_x * scale;
+    e.page_y = at->doc_y * scale;
     return e;
 }
 
@@ -224,16 +226,41 @@ static bool pointer_still(uint64_t serial)
     return serial == g.page_serial && scripts_live();
 }
 
+// A frame whose binding was told a place for the pointer and never told it
+// left (Page.frame_pointer_stale: its tree went, or the pointer left it at
+// a place that could not be taken down to it) is told it is over nothing,
+// at the point of the sample about to reach it, before that sample: so a
+// binding back under the pointer hears it come in again. A binding still
+// holding a gesture (its tree took it away and cancelled it,
+// input_treeless) is told by a move over nothing with no button down: its
+// cancel runs at that move and tells it the pointer left, and the move
+// ends the drain libdom keeps after a cancel, so the sample after it is
+// heard. Any other is told by a boundary, which sends no move.
+static void pointer_out_owed(Page *p, const os64_dom_event_t *at)
+{
+    if (!p->frame_pointer_stale)
+        return;
+    p->frame_pointer_stale = false;
+    bool gesture = yonder_scripts_pointer_active(page_host(p));
+    os64_dom_pointer_sample_t out = {.action = gesture ? OS64_DOM_POINTER_MOVE : OS64_DOM_POINTER_BOUNDARY,
+                                     .event = *at};
+    out.event.buttons = 0;
+    out.event.button = 0;
+    pointer_packet_in(p, &out, NULL);
+}
+
 // The hover chain brought up to date for deep hit `h` (s_hover): each
 // document the pointer left is told it is over nothing, the innermost
-// first; each document above the one it is in whose frame element changed
-// is told the element, the outermost first, as a boundary sample (libdom
-// sends no event for a hit that did not change), at its own point; then
-// the one it is in gets the sample itself (`act`, `inner` its hit, `action`
-// its defaults). The boundary samples say no button is down: a binding
-// takes a sample's buttons for its own pressed state, and only the document
-// the sample itself goes to is pressed in. The hit is found before any task
-// runs, and held across them.
+// first, at the pointer's place in it (one it cannot be taken down to is
+// told when the pointer next reaches it, pointer_out_owed); each document
+// above the one it is in whose frame element changed is told the element,
+// the outermost first, as a boundary sample (libdom sends no event for a
+// hit that did not change), at its own point; then the one it is in gets
+// the sample itself (`act`, `inner` its hit, `action` its defaults). The
+// boundary samples say no button is down: a binding takes a sample's
+// buttons for its own pressed state, and only the document the sample
+// itself goes to is pressed in. The hit is found before any task runs, and
+// held across them.
 static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, os64_dom_pointer_action_t act,
                                int button, PointerDefault *action, int32_t x, int32_t y)
 {
@@ -246,10 +273,14 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
         if (gone == NULL || (j < h->n && gone == h->at[j].page)) continue;
         hover_level_clear(j);
         HitLevel off;
-        bool placed = page_point_down(gone, x, y, &off);
+        if (!page_point_down(gone, x, y, &off)) {
+            gone->frame_pointer_stale = true;
+            continue;
+        }
         os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_BOUNDARY,
-            .event = pointer_coordinates_at(gone, placed ? &off : NULL, x, y, s_pointer_modifiers)};
+            .event = pointer_coordinates_at(gone, &off, x, y, s_pointer_modifiers)};
         sample.event.buttons = 0;
+        gone->frame_pointer_stale = false;
         pointer_packet_in(gone, &sample, NULL);
     }
     for (int32_t k = 0; k < h->n - 1 && pointer_still(serial); k++) {
@@ -260,7 +291,9 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
         os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_BOUNDARY,
             .event = pointer_coordinates_at(p, &h->at[k], x, y, s_pointer_modifiers), .hit = e};
         sample.event.buttons = 0;
-        pointer_packet_in(p, &sample, NULL);
+        pointer_out_owed(p, &sample.event);
+        if (pointer_still(serial))
+            pointer_packet_in(p, &sample, NULL);
     }
     if (pointer_still(serial)) {
         int32_t k = h->n - 1;
@@ -270,7 +303,9 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
             .event = pointer_coordinates_at(in, &h->at[k], x, y, s_pointer_modifiers), .hit = inner};
         sample.event.button = button;
         if (action) action->page = in;
-        pointer_packet_in(in, &sample, action);
+        pointer_out_owed(in, &sample.event);
+        if (pointer_still(serial))
+            pointer_packet_in(in, &sample, action);
     }
     if (inner != NULL) os64_html_release(inner_doc, inner);
 }
@@ -297,7 +332,18 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     uint64_t serial = g.page_serial;
     int32_t k = hit_level_of(&h, gesture);
     HitLevel off;
-    const HitLevel *where = k >= 0 ? &h.at[k] : page_point_down(gesture, x, y, &off) ? &off : NULL;
+    const HitLevel *where = k >= 0 ? &h.at[k] : gesture != &g.page && page_point_down(gesture, x, y, &off) ? &off : NULL;
+    if (where == NULL && gesture != &g.page) {
+        // The gesture's frame cannot be pointed at (a frame on the way has
+        // no box or no tree): the gesture ends as one in a document that
+        // goes does, the rest of it drained (input_treeless's rule).
+        yonder_scripts_pointer_cancel(page_host(gesture));
+        s_gesture = NULL;
+        if (s_pointer_buttons)
+            s_pointer_draining = true;
+        pointer_native_release();
+        return;
+    }
     os64_dom_pointer_sample_t sample = {.action = act,
         .event = pointer_coordinates_at(gesture, where, x, y, s_pointer_modifiers),
         .hit = element_cut(&h, gesture, inner)};

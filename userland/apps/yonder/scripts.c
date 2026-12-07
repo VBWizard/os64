@@ -3997,6 +3997,15 @@ void yonder_scripts_activate(yonder_scripts_t *s)
     }
 }
 
+void yonder_scripts_activate_since(yonder_scripts_t *s, int64_t at_us)
+{
+    if (s != NULL) {
+        s->activated = true;
+        if (at_us > s->activated_us)
+            s->activated_us = at_us;
+    }
+}
+
 bool yonder_scripts_activation_consume(yonder_scripts_t *s, int64_t now_us)
 {
     if (s == NULL || s->activated_us < 0 || now_us - s->activated_us > YONDER_ACTIVATION_US)

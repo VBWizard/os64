@@ -959,6 +959,12 @@ typedef struct Page {
     bool frame_handlers_scanned;
     uint64_t frame_handlers_version;
     os64_dom_handler_mask_t frame_handlers;
+    // Its binding (the Modern Web's pointer state) was told a place for the
+    // pointer and has not been told the pointer left: it lost its tree
+    // under the pointer (input_treeless), or the pointer
+    // left it at a place that could not be taken down to it. Its next
+    // sample is preceded by one saying it is over nothing (pointer_out_owed).
+    bool frame_pointer_stale;
     // frames_turn's: this Page's document's placement stamp when its frames
     // were last matched to it, its src stamp when its frames' marks were
     // last looked at (frames_follow), and at a root its cluster's removal
@@ -1207,7 +1213,9 @@ typedef struct Page {
     // `touched` is whether a person has pressed, clicked or typed on the
     // page (page_touch_note), which only the page on screen and its frames
     // can be (a frame's when the input reached it or a frame inside it:
-    // frames_touch); until then
+    // frames_touch, which also sets a frame's `touched_us`, when that input
+    // last reached it: the activation a frame's host made after it is born
+    // with, frame_join); until then
     // an entry it makes, by a push or by navigating away on its own, marks
     // the entry it leaves for the browser's Back and Forward to pass over
     // (way_crumb_t.skip). `entry_skip` is the current entry's own mark: set
@@ -1216,6 +1224,7 @@ typedef struct Page {
     // not yet shown is replaced in (Place), and out again in
     // page_entry_left.
     uint64_t document, entry, arrives_at;
+    int64_t touched_us;
     bool touched, entry_skip;
     way_metadata_t asked;
     char *entry_state;
@@ -3787,6 +3796,7 @@ static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void input_scrub(Page *c, bool freed);
+static void input_treeless(Page *c);
 static void frame_load_end(Page *c, bool keep);
 static void frames_mark_whole(Page *c);
 static flow_point_t page_scroll(const Page *p);
@@ -4773,7 +4783,8 @@ static yonder_scripts_t *frame_root_host(Page *c)
 // none and cannot be given one: it is going, its parent cannot join, its
 // root has no host, or it was or is now refused a window, which the record
 // says once (frame_refusal_said) and which is not asked again for this
-// frame.
+// frame. A member made for a Page a person has touched is born with that
+// activation (frames_touch).
 static yonder_scripts_t *frame_join(Page *c)
 {
     if (c->frame_host != NULL)
@@ -4797,6 +4808,8 @@ static yonder_scripts_t *frame_join(Page *c)
     c->frame_refused = a.frame == NULL;
     if (a.frame == NULL)
         frame_refusal_said(parent, a.why);
+    else if (c->touched)
+        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);
     return yonder_frame_member(a.frame);
 }
 
@@ -5268,11 +5281,14 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
 // laid out is; what it painted goes with the tree, the whole view marked
-// if it could show (frames_mark_whole) and its paint cache emptied.
+// if it could show (frames_mark_whole) and its paint cache emptied, and
+// the pointer's states in it and in its frames let go (input_treeless).
 static void frame_tree_drop(Page *c)
 {
-    if (c->tree != NULL)
+    if (c->tree != NULL) {
         frames_mark_whole(c);
+        input_treeless(c);
+    }
     tree_free(c->tree);
     c->tree = NULL;
     yonder_paint_cache_empty(c->frame_paint_cache);
@@ -23537,13 +23553,15 @@ static bool scripts_live(void)
 
 // An input for document `p` of the tree: at `node`, or at its window for
 // IN_WFOCUS and IN_WBLUR; a frame's mouse event carries its point in the
-// frame (`at`), the root's the window's alone.
+// frame (`at`), the root's the window's alone. A frame's mouse event whose
+// point could not be taken down to the frame (`at` NULL) is not queued: no
+// event is sent with a place that stands in for one nobody computed.
 static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
                            int32_t x, int32_t y, const HitLevel *at, uint8_t was)
 {
     const os64_html_document_t *doc = page_doc(p);
     bool window = kind == IN_WFOCUS || kind == IN_WBLUR;
-    if ((node == NULL && !window) || doc == NULL)
+    if ((node == NULL && !window) || doc == NULL || (p != &g.page && at == NULL && !window))
         return;
     // One pointer move waits at a time: a page that listens to mousemove is
     // told where the pointer is, not every sample on the way there.
@@ -23602,14 +23620,12 @@ static void inputs_drop(void)
     hover_chain_clear(0);
     s_gesture = NULL;
     s_hit_memo.frame = NULL;
-    frame_press_hold(NULL, NULL);
+    press_let_go();
     if (g.hover_node != NULL)
         os64_html_release(g.pointer_doc, g.hover_node);
-    if (g.pressed_node != NULL)
-        os64_html_release(g.pointer_doc, g.pressed_node);
     if (g.focus_node != NULL)
         os64_html_release(g.focus_doc, g.focus_node);
-    g.hover_node = g.pressed_node = g.focus_node = NULL;
+    g.hover_node = g.focus_node = NULL;
     g.focus_seen = NULL;
 }
 
@@ -24138,9 +24154,7 @@ static void input_lost(void)
     g.seq = g.key_seq = 0;
     g.cancelled_arrow_bursts = 0;
     g.pressed_link = -1;
-    if (g.pressed_node != NULL)
-        os64_html_release(g.pointer_doc, g.pressed_node);
-    g.pressed_node = NULL;
+    press_let_go();
     g.bar.pressed = BAR_ELSEWHERE;
 }
 
@@ -28313,9 +28327,7 @@ static void view_press_frames(const os64_gui_event_t *ev)
     if (ev->mouse.button != OS64_GUI_MOUSE_LEFT)
         return;
     const os64_html_node_t *at = element_deep(&h, NULL);
-    if (g.pressed_node != NULL)
-        os64_html_release(g.pointer_doc, g.pressed_node);
-    g.pressed_node = NULL;
+    press_let_go();
     frame_press_hold(inner != &g.page ? inner : NULL, at);
     if (!scripts_live())
         return;
@@ -28355,7 +28367,7 @@ static void view_release_frames(const os64_gui_event_t *ev)
             frame_click_record(inner, element);
         else if (inner == &g.page)
             picture_button_at(ev->mouse.x, ev->mouse.y);
-        frame_press_hold(NULL, NULL);
+        press_let_go();
         return;
     }
     Page *target = s_press_page != NULL ? s_press_page : g.pressed_node != NULL ? &g.page : inner;
@@ -28368,10 +28380,7 @@ static void view_release_frames(const os64_gui_event_t *ev)
     input_queue_in(target, IN_MOUSEUP, k < 0 ? pressed : at, NULL, ev->mouse.x, ev->mouse.y, where, 0);
     if (at != NULL && at == pressed)
         input_queue_in(target, IN_CLICK, at, target == inner ? link : NULL, ev->mouse.x, ev->mouse.y, where, 0);
-    if (g.pressed_node != NULL)
-        os64_html_release(g.pointer_doc, g.pressed_node);
-    g.pressed_node = NULL;
-    frame_press_hold(NULL, NULL);
+    press_let_go();
 }
 
 // A wheel over the page scrolls the innermost box under the pointer that
@@ -28439,8 +28448,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         }
         if (scripts_live() && ev->mouse.button == OS64_GUI_MOUSE_LEFT) {
             const os64_html_node_t *at = element_at(ev->mouse.x, ev->mouse.y, NULL);
-            if (g.pressed_node != NULL)
-                os64_html_release(g.pointer_doc, g.pressed_node);
+            press_let_go();
             g.pressed_node = at;
             g.pointer_doc = page_doc(&g.page);
             if (at != NULL)
@@ -28463,9 +28471,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
             input_queue(IN_MOUSEUP, at, NULL, ev->mouse.x, ev->mouse.y, false);
             if (at != NULL && at == g.pressed_node)
                 input_queue(IN_CLICK, at, link_node, ev->mouse.x, ev->mouse.y, false);
-            if (g.pressed_node != NULL)
-                os64_html_release(g.pointer_doc, g.pressed_node);
-            g.pressed_node = NULL;
+            press_let_go();
             g.pressed_link = -1;
             return true;
         }
@@ -29527,7 +29533,9 @@ static bool s_pointer_moved;
 // deep hit is told what it is over, the root's own as g.hover_node and a
 // frame's on its hover chain level, a parent its frame's element while the
 // pointer is anywhere in the frame. The documents the pointer left hear
-// their mouseout first, the innermost first, then each document whose node
+// their mouseout first, the innermost first, at the pointer's place in each
+// (page_point_down; one it cannot be taken down to hears none), then each
+// document whose node
 // changed hears mouseout and mouseover, the outermost first, then the one
 // it is in hears mousemove when it listens for it. While a press in a frame
 // is held the moves tell nobody: the classic input follows no drag, and the
@@ -29541,8 +29549,9 @@ static void hover_frames(int32_t x, int32_t y)
     const os64_html_node_t *inner = element_deep(&h, NULL);
     for (int32_t j = s_nhover - 1; j >= 1; j--)
         if (s_hover[j].page != NULL && (j >= h.n || s_hover[j].page != h.at[j].page)) {
-            if (s_hover[j].told != NULL)
-                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);
+            HitLevel off;
+            if (s_hover[j].told != NULL && page_point_down(s_hover[j].page, x, y, &off))
+                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, &off, 0);
             hover_level_clear(j);
         }
     const os64_html_node_t *over = element_cut(&h, &g.page, inner);

@@ -72,6 +72,11 @@ bool yonder_scripts_activated(const yonder_scripts_t *scripts);
 // page, which the person navigated to (AUDIO_YONDER.md § The media
 // document).
 void yonder_scripts_activate(yonder_scripts_t *scripts);
+// The page counts as interacted with since `at_us` (yonder_now_us's clock),
+// as if the person's activating input had reached it then: for a host made
+// after that input reached its page, a frame's member made by the press
+// that touched its frame, or later.
+void yonder_scripts_activate_since(yonder_scripts_t *scripts, int64_t at_us);
 // HTML's transient activation, which the Fullscreen API needs: true once
 // when the person's last activating input reached the page within
 // YONDER_ACTIVATION_US of `now_us`, which it then uses up (the next ask

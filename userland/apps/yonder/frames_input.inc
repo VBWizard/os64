@@ -272,6 +272,60 @@ static void frame_press_hold(Page *p, const os64_html_node_t *node)
         os64_html_hold(page_doc(p), s_press_node);
 }
 
+// Every press the window holds is let go: the root's (g.pressed_node) and
+// a frame's (s_press_page) together, so a frame's press never outlives the
+// root's (input lost, the page replaced, a release). Each path that ends
+// the root's press ends it here.
+static void press_let_go(void)
+{
+    if (g.pressed_node != NULL)
+        os64_html_release(g.pointer_doc, g.pressed_node);
+    g.pressed_node = NULL;
+    frame_press_hold(NULL, NULL);
+}
+
+// Whether `p` is `c` or a frame inside it.
+static bool page_in(const Page *p, const Page *c)
+{
+    for (; p != NULL; p = p->parent)
+        if (p == c)
+            return true;
+    return false;
+}
+
+// `c` lost its tree (frame_tree_drop), so neither it nor a frame inside it
+// can be pointed at until it is laid out again. The hit's memo forgets
+// them; the hover chain forgets their levels, each one's binding (the
+// Modern Web's pointer state) owing the word that the pointer left
+// (frame_pointer_stale), since no place in it can be computed to say so
+// now, and with the classic DOM a mouseout is not sent for want of a
+// place; a gesture in one ends as one in a document
+// that goes does, its binding's own gesture cancelled at its next sample;
+// a press held in one is let go. The focus stays: a restage passes, and a
+// person typing in a frame whose sheets restage it goes on typing there,
+// since a key needs no place.
+static void input_treeless(Page *c)
+{
+    if (page_in(s_hit_memo.frame, c) || page_in(s_hit_memo.parent, c))
+        s_hit_memo.frame = NULL;
+    for (int32_t k = 1; k < s_nhover; k++)
+        if (s_hover[k].page == c) {
+            for (int32_t j = k; j < s_nhover && g.modern; j++)
+                if (s_hover[j].page != NULL)
+                    s_hover[j].page->frame_pointer_stale = true;
+            hover_chain_clear(k);
+            break;
+        }
+    if (s_gesture != NULL && page_in(s_gesture, c)) {
+        yonder_scripts_pointer_cancel(page_host(s_gesture));
+        s_gesture = NULL;
+        if (s_pointer_buttons)
+            s_pointer_draining = true;
+    }
+    if (s_press_page != NULL && page_in(s_press_page, c))
+        frame_press_hold(NULL, NULL);
+}
+
 static void input_release(const Input *in);
 
 // `c`'s document is going (it is freed, or a navigation commits another):
@@ -309,6 +363,7 @@ static void input_scrub(Page *c, bool freed)
     if (freed && s_focus_page == c)
         s_focus_page = c->parent == &g.page ? NULL : c->parent;
     c->frame_handlers_scanned = false;
+    c->frame_pointer_stale = false;
 }
 
 // The press types: a press of a button, its release and the click it makes.
@@ -369,15 +424,20 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 }
 
 // A person pressed or typed in frame `c`: HTML's activation notification,
-// which reaches the frame's ancestors. Each frame Page on the way up is
-// touched, and the host of each ancestor's document noted as activated;
-// `c`'s own is noted by the dispatch its input goes through
-// (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's Page
-// by page_touch_note.
+// which reaches the frame's ancestors. The activation is the PAGE's fact:
+// each frame Page on the way up is touched now (`touched`, `touched_us`),
+// whether or not it has a host, and a host made for it later is born with
+// it (frame_join), so the order of this and an admission the same input
+// makes does not matter. The host of each ancestor's document that has one
+// is noted as activated now; `c`'s own is noted by the dispatch its input
+// goes through (yonder_frame_pointer_fire, yonder_frame_input_fire), and
+// the root's Page by page_touch_note.
 static void frames_touch(Page *c)
 {
+    int64_t now = (int64_t)yonder_now_us();
     for (Page *p = c; p->parent != NULL; p = p->parent) {
         p->touched = true;
+        p->touched_us = now;
         yonder_scripts_activate(page_host(p->parent));
     }
 }

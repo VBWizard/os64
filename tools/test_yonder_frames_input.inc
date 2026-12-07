@@ -114,6 +114,10 @@ static void fi_focus(bool modern);
 static void fi_admit(bool modern);
 static void fi_doors(bool modern);
 static void fi_scrub(bool modern);
+static void fi_treeless(bool modern);
+static void fi_out_place(bool modern);
+static void fi_lost(bool modern);
+static void fi_activation(bool modern);
 static void fi_cost(bool modern);
 static void fi_round(bool modern) {
     fi_clicks(modern);
@@ -122,6 +126,10 @@ static void fi_round(bool modern) {
     fi_admit(modern);
     fi_doors(modern);
     fi_scrub(modern);
+    fi_treeless(modern);
+    fi_out_place(modern);
+    fi_lost(modern);
+    fi_activation(modern);
     fi_cost(modern);
 }
 
@@ -355,6 +363,18 @@ static void fi_doors(bool modern) {
     check(frames_record_count("link in a frame")==1,fi_name(name,sizeof(name),"the record's line counts again, never twice"));
     frames_load_drop();
 
+    /* The same link in a frame whose script gave it a host: its click is
+     * dispatched by the frame's own binding, and its default is the
+     * frame's. */
+    a=fi_page("","https://fixture.test/f.html",
+              "<style>html,body{margin:0}a{display:block;height:50px}</style><a id=l href=next.html>go</a>"
+              "<script>document.addEventListener('click',()=>{})</script>",modern);
+    fi_click(150,70);
+    check(a!=NULL && a->frame_host!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
+          os64_streq(a->way.url,"https://fixture.test/f.html") && frames_record_count("link in a frame")==1,
+          fi_name(name,sizeof(name),"a link in a frame with a host navigates neither the window nor the frame, and says so once"));
+    frames_load_drop();
+
     a=fi_page("<script>document.getElementById('a').onclick=()=>L('E')</script>","https://fixture.test/f.html",
               FI_CHILD_HEAD,modern);
     fi_click(102,80);
@@ -402,6 +422,145 @@ static void fi_scrub(bool modern) {
     fi_move(152,82,0);
     check(a!=NULL && fi_log_is(a,"mouseover"),fi_name(name,sizeof(name),"the next document hears the pointer afresh"));
     if (a!=NULL && !fi_log_is(a,"mouseover")) fi_report("navigated",a);
+    frames_load_drop();
+}
+
+/* A child logging each pointer event it hears with its point, and its keys. */
+#define FI_CHILD_PLACES FI_CHILD_HEAD "<script>for(const t of ['mouseover','mouseout','mousemove','mousedown','mouseup','click'])" \
+    "document.addEventListener(t,e=>L(t+':'+e.clientX+','+e.clientY));" \
+    "document.addEventListener('keydown',e=>L('key:'+e.key))</script>"
+
+/* A frame whose tree goes (a restage; a restaged layout refused) cannot be
+ * pointed at: its press is let go, its gesture drained, its hover and the
+ * hit's memo forget it, and nothing reaches it with a place nobody
+ * computed. The focus stays, so keys still reach it. Laid out again, it
+ * hears the pointer come in afresh. A frame whose box goes mid-gesture
+ * hears nothing more of the gesture either. */
+static void fi_treeless(bool modern) {
+    char name[240];
+    Page *a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_move(150,80,0);
+    fi_button(true,150,80);
+    check(a!=NULL && s_focus_page==a,fi_name(name,sizeof(name),"the tree's fixture is pressed and focused"));
+    if (a!=NULL) frame_restage_now(a);
+    check(a!=NULL && a->tree==NULL && s_press_page==NULL && s_gesture==NULL && s_hit_memo.frame==NULL &&
+          s_nhover<=1 && s_focus_page==a,
+          fi_name(name,sizeof(name),"a frame that loses its tree mid-press keeps the focus and no pointer state"));
+    fi_move(160,85,1);
+    fi_button(false,160,85);
+    check(fi_log_is(a,"mouseover:46,26|mousemove:46,26|mousedown:46,26"),
+          fi_name(name,sizeof(name),"a frame with no tree hears none of its press's moves or release"));
+    if (!fi_log_is(a,"mouseover:46,26|mousemove:46,26|mousedown:46,26")) fi_report("treeless press",a);
+    fi_key('k');
+    check(fi_log_is(a,"mouseover:46,26|mousemove:46,26|mousedown:46,26|key:k"),
+          fi_name(name,sizeof(name),"a key reaches the focused frame while it has no tree"));
+    fi_settle();
+    fi_move(150,80,0);
+    const char *again=modern ? "mouseover:46,26|mousemove:46,26|mousedown:46,26|key:k|mouseout:46,26|mouseover:46,26|mousemove:46,26"
+                             : "mouseover:46,26|mousemove:46,26|mousedown:46,26|key:k|mouseover:46,26|mousemove:46,26";
+    check(a!=NULL && a->tree!=NULL && fi_log_is(a,again),
+          fi_name(name,sizeof(name),"laid out again, the frame hears the pointer come in afresh"));
+    if (!fi_log_is(a,again)) fi_report("treeless again",a);
+    frames_load_drop();
+
+    /* Hovered, not pressed: nothing while it has no tree. */
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_move(150,80,0);
+    if (a!=NULL) frame_restage_now(a);
+    fi_move(155,82,0);
+    check(a!=NULL && fi_log_is(a,"mouseover:46,26|mousemove:46,26"),
+          fi_name(name,sizeof(name),"a frame that lost its tree under the pointer hears nothing while it has none"));
+    fi_settle();
+    fi_move(150,80,0);
+    again=modern ? "mouseover:46,26|mousemove:46,26|mouseout:46,26|mouseover:46,26|mousemove:46,26"
+                 : "mouseover:46,26|mousemove:46,26|mouseover:46,26|mousemove:46,26";
+    check(a!=NULL && fi_log_is(a,again),fi_name(name,sizeof(name),"its tree back, the pointer over it enters it again"));
+    if (!fi_log_is(a,again)) fi_report("treeless hover",a);
+    frames_load_drop();
+
+    /* Its box gone mid-gesture: the rest of the gesture is not its. */
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_move(150,80,0);
+    fi_button(true,150,80);
+    check(frames_js("document.getElementById('a').style.display='none'"),fi_name(name,sizeof(name),"the gesture's frame is hidden"));
+    fi_settle();
+    fi_move(160,85,1);
+    fi_button(false,160,85);
+    check(a!=NULL && fi_log_is(a,"mouseover:46,26|mousemove:46,26|mousedown:46,26"),
+          fi_name(name,sizeof(name),"a frame whose box goes mid-gesture hears none of the rest of it"));
+    if (!fi_log_is(a,"mouseover:46,26|mousemove:46,26|mousedown:46,26")) fi_report("boxless gesture",a);
+    frames_load_drop();
+}
+
+/* The frame the pointer leaves hears its mouseout at the pointer's place in
+ * it: for a sibling frame and for its parent. */
+static void fi_out_place(bool modern) {
+    char name[240];
+    fake_answer(NULL,"https://fixture.test/b.html",200,FI_HTML_TYPE,FI_CHILD_HEAD);
+    Page *a=fi_page("<iframe id=b src=b.html style=left:400px></iframe>","https://fixture.test/f.html",
+                    FI_CHILD_HEAD "<script>document.addEventListener('mouseout',e=>L(e.clientX+','+e.clientY))</script>",modern);
+    fi_settle();
+    Page *b=frames_of(&g.page,"b");
+    fi_move(150,80,0);
+    fi_move(450,80,0);
+    check(a!=NULL && b!=NULL && b->tree!=NULL && fi_log_is(a,"346,26"),
+          fi_name(name,sizeof(name),"into a sibling frame: the frame left hears its mouseout at the pointer's place in it"));
+    if (!fi_log_is(a,"346,26")) fi_report("out to a sibling",a);
+    fi_move(150,80,0);
+    fi_move(500,400,0);
+    check(fi_log_is(a,"346,26|396,346"),
+          fi_name(name,sizeof(name),"out to its parent: the frame left hears its mouseout at the pointer's place in it"));
+    if (!fi_log_is(a,"346,26|396,346")) fi_report("out to the parent",a);
+    frames_load_drop();
+}
+
+/* The window's input lost mid-press lets a frame's press go with the
+ * root's: the pointer's moves and boundaries reach the frame again. With
+ * the Modern Web's input the loss cancels the frame's gesture, which tells
+ * it the pointer left, and libdom takes the first move after a cancel as
+ * the end of its drain; the move after that enters it again. */
+static void fi_lost(bool modern) {
+    char name[240];
+    Page *a=fi_page("","https://fixture.test/f.html",
+                    FI_CHILD_HEAD "<script>for(const t of ['mouseover','mouseout','mousemove','mousedown'])"
+                    "document.addEventListener(t,e=>L(t))</script>",modern);
+    fi_move(150,80,0);
+    fi_button(true,150,80);
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_INPUT_LOST};
+    window_event(NULL,&ev);
+    inputs_run();
+    check(s_press_page==NULL && g.pressed_node==NULL,fi_name(name,sizeof(name),"input lost lets the frame's press go"));
+    fi_move(160,85,0);
+    fi_move(170,88,0);
+    fi_move(500,400,0);
+    const char *after=modern ? "mouseover|mousemove|mousedown|mouseout|mouseover|mousemove|mouseout"
+                             : "mouseover|mousemove|mousedown|mousemove|mousemove|mouseout";
+    check(a!=NULL && fi_log_is(a,after),
+          fi_name(name,sizeof(name),"after input lost mid-press the frame hears the pointer's moves and its leaving"));
+    if (!fi_log_is(a,after)) fi_report("input lost",a);
+    frames_load_drop();
+}
+
+/* The person's activation is the Page's: a press that admits an untouched
+ * frame with handler attributes alone, and the frame round it that had no
+ * host, activates both hosts it makes. */
+static void fi_activation(bool modern) {
+    char name[240];
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,
+                "<style>html,body{margin:0}#t{height:100px}</style><div id=t onclick=\"this.textContent='clicked'\">t</div>");
+    Page *a=fi_page("","https://fixture.test/f.html","<style>html,body{margin:0}iframe{position:absolute;left:20px;top:10px;"
+                    "width:100px;height:50px;border:0}</style><iframe id=g src=g.html></iframe>",modern);
+    fi_settle();
+    Page *gp=a!=NULL ? frames_of(a,"g") : NULL;
+    check(gp!=NULL && gp->tree!=NULL && a->frame_host==NULL && gp->frame_host==NULL,
+          fi_name(name,sizeof(name),"the activation's fixture: an untouched frame in a frame with no host"));
+    fi_click(134,74);
+    check(gp!=NULL && gp->frame_host!=NULL && a->frame_host!=NULL && os64_streq(frames_text_in(gp,"t"),"clicked") &&
+          a->touched && gp->touched,
+          fi_name(name,sizeof(name),"a press admits the frame and the frame round it, and both are touched"));
+    check(gp!=NULL && yonder_scripts_activated(page_host(a)) && yonder_scripts_activated(page_host(gp)),
+          fi_name(name,sizeof(name),"the hosts the press made are born with its activation, the parent's realm too"));
     frames_load_drop();
 }
 
