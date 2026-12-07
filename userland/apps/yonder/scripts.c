@@ -179,6 +179,12 @@ struct yonder_scripts {
     // made with it. And the options' referrer, the host's own copy.
     os64_dom_readiness_t readiness;
     char *referrer;
+    // A member whose document inherits its origin (about:blank): the
+    // address of the document it inherits from, its holder's or the root's,
+    // a copy, which
+    // its document.cookie is of (requester_address); NULL for any other
+    // host, whose cookies are its own address's.
+    char *requester;
     // The page's module map, made with its runtime when the Modern Web
     // surface is on. A member has none (module_map_new refuses one): the
     // map is the runtime's loader, and its modules compile and run in the
@@ -202,7 +208,8 @@ struct yonder_scripts {
     // The binding's origin (`frames`), which frame_origin gives a frame of
     // this page's document admitted with no origin of its own (the host
     // passes none for an about:blank document, whose origin is its
-    // parent's).
+    // parent's). A member's is its frame's as bound (member_asks_as): the
+    // origin its document's requests are made from.
     way_origin_t origin;
     // Its frames' hosts (yonder_frame_t), in the order they were admitted:
     // ended by retire before anything else (children_end), detached from
@@ -218,6 +225,16 @@ struct yonder_scripts {
     // host's retire, so its member is freed when this host is, after
     // retire, chained through `orphan_next`.
     yonder_scripts_t *orphans, *orphan_next;
+    // The members whose storage has a commit pending, so the window asks
+    // this host for its storage's next commit and settles it
+    // (yonder_scripts_storage_due, _settle) without a walk of every frame:
+    // a member joins, through `storage_next`, when a task of its ends with
+    // a commit pending (settled, storage_follow), and leaves when a settle
+    // finds none pending or when it ends (member_end; its binding's finish
+    // commits the rest). A page whose frames have nothing pending has an
+    // empty list.
+    yonder_scripts_t *storage_owed, *storage_next;
+    bool storage_listed;
     // A FRAME'S MEMBER HOST (`frames`; F7C2's note § 1): the host of one
     // frame's document, made with its frame (yonder_frame_admit) and freed
     // with it (yonder_frame_free): `frame` its frame (NULL for a root, so it
@@ -428,10 +445,44 @@ static void release_item(yonder_scripts_t *s, Item *it)
 // member forgets it. A second call finds it dead and does nothing, so
 // every path that may end it may call this without asking whether
 // another already has.
+// Member `m` off its root's list of members with a storage commit pending
+// (Scripts.storage_owed), if it is on it.
+static void storage_unlist(yonder_scripts_t *m)
+{
+    if (!m->storage_listed)
+        return;
+    for (yonder_scripts_t **at = m->root != NULL ? &m->root->storage_owed : NULL; at != NULL && *at != NULL;
+         at = &(*at)->storage_next)
+        if (*at == m) {
+            *at = m->storage_next;
+            break;
+        }
+    m->storage_next = NULL;
+    m->storage_listed = false;
+}
+
+// After member `m`'s storage settled: on its root's list of members with a
+// commit pending (Scripts.storage_owed) while its storage has one, off it
+// once it has none. A root's own storage is asked of it directly.
+static void storage_follow(yonder_scripts_t *m)
+{
+    if (m->frame == NULL || m->root == NULL)
+        return;
+    bool pending = m->dom != NULL && os64_dom_storage_due(m->dom) != UINT64_MAX;
+    if (pending && !m->storage_listed) {
+        m->storage_next = m->root->storage_owed;
+        m->root->storage_owed = m;
+        m->storage_listed = true;
+    } else if (!pending) {
+        storage_unlist(m);
+    }
+}
+
 static void member_end(yonder_scripts_t *m)
 {
     if (m == NULL || m->dead)
         return;
+    storage_unlist(m);
     m->dead = true;
     m->blocking = -1;
     for (uint32_t i = 0; i < m->count; i++)
@@ -623,7 +674,8 @@ static void drain_after_exception(yonder_scripts_t *s, os64_js_outcome_t *out)
 }
 
 // A task is over for one binding: for its storage (its next touch asks the
-// store again, and what is due commits), and for the responses its bytes
+// store again, and what is due commits; a member left with a commit
+// pending goes on its root's list, storage_follow), and for the responses its bytes
 // could not be kept for (XHR_BYTES.md), which failed as a network error
 // the page heard; the record says so in one FAILED line counted once a
 // response, so a page that met its body bound is never a clean one. The
@@ -632,6 +684,7 @@ static void drain_after_exception(yonder_scripts_t *s, os64_js_outcome_t *out)
 static void settled(yonder_scripts_t *s)
 {
     os64_dom_storage_settle(s->dom);
+    storage_follow(s);
     uint64_t refused = 0;
     os64_dom_body_stats(s->dom, NULL, &refused);
     if (s->refused_said >= refused)
@@ -1387,6 +1440,29 @@ static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, cons
     return !out->opaque || os64_dom_cluster_opaque_origin(s->kept->cluster, out);
 }
 
+// The address a host's document.cookie is of: a member's that inherits its
+// origin, the address of the document it inherits from (Scripts.requester);
+// any other's, its own.
+static const char *requester_address(const yonder_scripts_t *s)
+{
+    return s->requester != NULL ? s->requester : s->url;
+}
+
+// Member `m` of root `s`'s page asks as its frame's origin `bound`
+// (frame_origin's): its requests are made from it, and a document that
+// `inherits` its origin (about:blank) has its cookies of the address of
+// the document it inherits from, `holder`'s or the root's. False on no
+// memory for that address.
+static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const yonder_frame_t *holder,
+                           bool inherits, const way_origin_t *bound)
+{
+    m->origin = *bound;
+    if (!inherits)
+        return true;
+    m->requester = keep(requester_address(holder != NULL ? holder->own : s));
+    return m->requester != NULL;
+}
+
 // A binding for member `m`'s document, a frame of root `s`'s page, bound
 // with `origin` (frame_origin's), made with the member's options
 // (binding_options), its clocks the window's and its navigation timing the
@@ -1425,7 +1501,9 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 // root gives its page's document (`options.opaque`, and the view's, the
 // images' and the canvas text's when they are that document) given the
 // frame's; its cookies the root's door with the member in the root host's
-// place, so they are the frame's own address's; its navigation timing
+// place, so they are of the address the frame's document asks as
+// (yonder_scripts_requester, set once its origin is bound: member_asks_as);
+// its navigation timing
 // begun now. Its binding is made by frame_binding and its context given it
 // when its frame's is made. NULL on no memory, before anything is bound.
 static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, os64_html_document_t *doc,
@@ -1500,6 +1578,7 @@ static void member_free(yonder_scripts_t *m)
     os64_free(m->owed);
     os64_free(m->entry_state);
     os64_free(m->referrer);
+    os64_free(m->requester);
     os64_free(m);
 }
 
@@ -1515,7 +1594,8 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     if (f == NULL)
         return result;
     f->own = member_new(s, f, doc, state, url, document);
-    if (f->own == NULL || !frame_origin(s, holder, origin, &f->origin)) {
+    if (f->own == NULL || !frame_origin(s, holder, origin, &f->origin) ||
+        !member_asks_as(f->own, s, holder, origin == NULL, &f->origin)) {
         member_free(f->own);
         os64_free(f);
         return result;
@@ -1578,7 +1658,8 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     way_origin_t bound;
     os64_dom_child_t child = {0};
     yonder_scripts_t *next = member_new(s, f, doc, state, url, document);
-    if (next != NULL && frame_origin(s, holder, origin, &bound))
+    if (next != NULL && frame_origin(s, holder, origin, &bound) &&
+        member_asks_as(next, s, holder, origin == NULL, &bound))
         child = frame_binding(s, next, &bound, &result.why);
     result.consumed = child.consumed;
     os64_js_outcome_t out;
@@ -3482,6 +3563,16 @@ const char *yonder_scripts_url(const yonder_scripts_t *s)
     return s != NULL ? s->url : NULL;
 }
 
+bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, const char **address)
+{
+    if (s == NULL || s->frame == NULL)
+        return false;
+    if (origin != NULL)
+        *origin = s->origin;
+    *address = requester_address(s);
+    return true;
+}
+
 const char *yonder_scripts_referrer(const yonder_scripts_t *s)
 {
     return s != NULL && !s->url_cut ? s->url : NULL;
@@ -3666,13 +3757,28 @@ size_t yonder_scripts_adopted(const yonder_scripts_t *s, const os64_html_node_t 
 
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *s)
 {
-    return s != NULL && s->dom != NULL ? os64_dom_storage_due(s->dom) : UINT64_MAX;
+    if (s == NULL)
+        return UINT64_MAX;
+    uint64_t due = s->dom != NULL ? os64_dom_storage_due(s->dom) : UINT64_MAX;
+    for (const yonder_scripts_t *m = s->storage_owed; m != NULL; m = m->storage_next) {
+        uint64_t its = os64_dom_storage_due(m->dom);
+        if (its < due)
+            due = its;
+    }
+    return due;
 }
 
 void yonder_scripts_storage_settle(yonder_scripts_t *s)
 {
-    if (s != NULL && s->dom != NULL)
+    if (s == NULL)
+        return;
+    if (s->dom != NULL)
         os64_dom_storage_settle(s->dom);
+    for (yonder_scripts_t *m = s->storage_owed, *next; m != NULL; m = next) {
+        next = m->storage_next;
+        os64_dom_storage_settle(m->dom);
+        storage_follow(m);
+    }
 }
 
 void yonder_scripts_depart(yonder_scripts_t *s)
@@ -3683,8 +3789,17 @@ void yonder_scripts_depart(yonder_scripts_t *s)
 
 void yonder_scripts_storage_forget(yonder_scripts_t *s)
 {
-    if (s != NULL && s->dom != NULL)
+    if (s == NULL)
+        return;
+    if (s->dom != NULL)
         os64_dom_storage_forget(s->dom);
+    // The page's frames forget theirs too, so no commit a frame left
+    // pending lands after the store was emptied.
+    for (yonder_frame_t *f = s->frames; f != NULL; f = f->next)
+        if (f->own != NULL && f->own->dom != NULL) {
+            os64_dom_storage_forget(f->own->dom);
+            storage_unlist(f->own);
+        }
 }
 
 /* These presentation reads enter no script and create no runtime. */

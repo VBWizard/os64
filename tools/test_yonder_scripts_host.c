@@ -7189,6 +7189,15 @@ os64_js_status_t __wrap_os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_
     }
     return __real_os64_dom_depart_finish(dom, outcome);
 }
+/* Each ask of a binding when its storage commits next, counted, so a case
+ * can say what the loop's storage turn costs. */
+static unsigned storage_due_asks;
+uint64_t __real_os64_dom_storage_due(const os64_dom_t *);
+uint64_t __wrap_os64_dom_storage_due(const os64_dom_t *dom)
+{
+    storage_due_asks++;
+    return __real_os64_dom_storage_due(dom);
+}
 /* The next replaces of a context's binding refused, as a busy context
  * refuses one: nothing changes, and the candidate is the caller's. */
 static int frames_refuse_replace;
@@ -12229,12 +12238,15 @@ static bool store_look(void *opaque, const char *key, size_t key_length, const c
     l->right=l->value!=NULL && value!=NULL && strlen(l->value)==value_length && !memcmp(l->value,value,value_length);
     return false;
 }
-static bool store_holds(const char *key, const char *value) {
-    int f=fake_file(STORE_FILE);
+static bool store_holds_in(const char *file, const char *key, const char *value) {
+    int f=fake_file(file);
     if(f<0) return false;
     StoreLook l={key,value,false,false};
     if(!os64_dom_storage_walk(fake_files[f].data,fake_files[f].len,store_look,&l)) return false;
     return value==NULL ? !l.found : l.found && l.right;
+}
+static bool store_holds(const char *key, const char *value) {
+    return store_holds_in(STORE_FILE,key,value);
 }
 static void storage_window_cases(void) {
     fake_reset();
@@ -16972,6 +16984,110 @@ static void frames_script_cases(void) {
           "frame scripts: the retire is said on the record and the status line, as a task's is");
     }
     frames_load_drop();
+
+    /* A FRAME'S STORAGE IS SETTLED BY THE LOOP: a frame's second write,
+     * within a second of its first commit, waits; the page's host says
+     * when it is due (scripts.c Scripts.storage_owed), and the loop's
+     * storage turn commits it then, with no task of the frame's, so
+     * another document of the origin reads it. With nothing pending the
+     * turn asks the page's binding alone, as a frameless page's does. */
+    {
+    static const char frame_store[]="/tmp/profile/storage/https%3A%2F%2Ffixture.test";
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    now_ms=100;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>localStorage.setItem('a','1');"
+                "setTimeout(function(){localStorage.setItem('b','2')},50)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(store_holds_in(frame_store,"a","1"),"frame scripts: a frame's task's write is committed at its end");
+    now_ms+=60;
+    frames_scripts_settle();
+    uint64_t due=yonder_scripts_storage_due(g.page.scripts);
+    check(store_holds_in(frame_store,"b",NULL) && due!=UINT64_MAX && due>now_ms,
+          "frame scripts: a frame's second write within a second waits, and the page's host says when it is due");
+    now_ms=due;
+    storage_turn();
+    check(store_holds_in(frame_store,"b","2") && yonder_scripts_storage_due(g.page.scripts)==UINT64_MAX,
+          "frame scripts: the loop's storage turn commits it when due, with no task of the frame's");
+    unsigned asks=storage_due_asks;
+    (void)yonder_scripts_storage_due(g.page.scripts);
+    check(storage_due_asks==asks+1,"frame scripts: with nothing pending in a frame the turn asks the page's binding alone");
+    frames_load_drop();
+    probe_url="https://fixture.test/other";
+    probe_page("<p id=out>-</p><script>out.textContent=localStorage.getItem('b')</script>",true);
+    probe_url=NULL;
+    check(script_turn() && probe_text_is("out","2"),"frame scripts: another document of the origin reads the frame's write");
+    asks=storage_due_asks;
+    (void)yonder_scripts_storage_due(g.page.scripts);
+    check(storage_due_asks==asks+1,"frame scripts: a frameless page's storage turn asks its binding once");
+    probe_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+    fake_reset();
+    }
+
+    /* WHO A FRAME'S DOCUMENT ASKS AS (yonder.c script_requester): a script
+     * the page inserts into its about:blank frame asks as the page's
+     * origin, so its same-origin fetch of the page's own address goes out,
+     * same-origin, and its document.cookie is the page's address's; under
+     * an opaque page it stays opaque; a frame navigated cross-origin asks as
+     * its own. */
+    {
+    char field[64];
+    const yonder_fetch_job_t *asked=NULL;
+    fake_cookie_url[0]=0;
+    fake_answer(NULL,"https://fixture.test/page",200,html_type,"<p>again</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"fetch('https://fixture.test/page',{mode:'same-origin'});"
+                    "parent.document.getElementById('out').textContent=document.cookie\";"
+                    "(d.body||d.documentElement).appendChild(s)"),
+          "frame scripts: the page inserts a script into its about:blank frame");
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://fixture.test/page")) asked=request_jobs[i].job;
+    check(asked!=NULL && !asked->request.origin.opaque && os64_streq(asked->request.origin.host,"fixture.test"),
+          "frame scripts: an about:blank frame's fetch is made from the origin it inherited");
+    bool landed=request_land("fixture.test/page");
+    int sent=request_sent("fixture.test/page");
+    check(landed && sent>=0 && os64_streq(fake_field(sent,"Sec-Fetch-Site",field,sizeof(field)),"same-origin"),
+          "frame scripts: its same-origin fetch of the page's address goes out, same-origin");
+    check(probe_text_is("out",fake_cookie_read) && os64_streq(fake_cookie_url,"https://fixture.test/page"),
+          "frame scripts: its document.cookie is the address of the page it inherits from");
+    frames_scripts_settle();
+    frames_load_drop();
+
+    /* (The heap is counted from here: a landed request leaves what the
+     * fetch path keeps past its page, which is not this case's subject.) */
+    size_t before_asks=live;
+    asked=NULL;
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","data:text/html,opaque",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"fetch('https://fixture.test/x.json')\";(d.body||d.documentElement).appendChild(s)"),
+          "frame scripts: an opaque page inserts a script into its about:blank frame");
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://fixture.test/x.json")) asked=request_jobs[i].job;
+    check(asked!=NULL && asked->request.origin.opaque,
+          "frame scripts: an about:blank frame of an opaque page asks as an opaque origin");
+    frames_load_drop();
+    check(live==before_asks,"frame scripts: and the drop returns the heap, the inherited address with it");
+
+    asked=NULL;
+    fake_cookie_url[0]=0;
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><script>fetch('x.json');x.textContent=document.cookie</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://b.test/x.json")) asked=request_jobs[i].job;
+    check(asked!=NULL && !asked->request.origin.opaque && os64_streq(asked->request.origin.host,"b.test") &&
+          os64_streq(fake_cookie_url,"https://b.test/f.html"),
+          "frame scripts: a frame navigated cross-origin asks as its own origin and address");
+    frames_load_drop();
+    }
 
     /* A frame's document.lastModified is its own response's, and its
      * document.referrer the parent's address. */
