@@ -109,8 +109,8 @@ mutants = [
      '', CASES),
     # A frame's document.write during its parse writes into its own parser.
     ('frame-write-into-its-parser', YONDER,
-     '                                 : frame_parser_of(opaque);',
-     '                                 : NULL;', CASES),
+     '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)',
+     '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == NULL)', CASES),
     # A frame's parse end owes its DOMContentLoaded, which waits for its
     # deferred scripts; a member made after the parse reads interactive.
     ('frame-parse-end-owes-loaded', YONDER,

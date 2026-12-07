@@ -16845,9 +16845,10 @@ static void frames_script_cases(void) {
     }
     frames_load_drop();
 
-    /* A frame's document: "loading" while it is parsed, its deferred
-     * script after the parse, then readystatechange and DOMContentLoaded,
-     * reading "interactive" (no load: C3). */
+    /* A frame's document: "loading" while it is parsed; a timer due while
+     * its deferred script is out runs before its DOMContentLoaded; its
+     * deferred script runs after the parse, then readystatechange and
+     * DOMContentLoaded, reading "interactive" (no load: C3). */
     static const char deferred_frame[]=
         "<p id=x>-</p><script>var heard=document.readyState+',';"
         "document.addEventListener('DOMContentLoaded',function(){heard+='d'+document.readyState+','});"
@@ -16860,13 +16861,17 @@ static void frames_script_cases(void) {
     a=frames_of(&g.page,"a");
     check(a!=NULL && a->load==NULL && a->frame_loaded_owed,
           "frame scripts: a frame's DOMContentLoaded waits for its deferred script");
-    check(script_land("/d.js","heard+='defer'+document.readyState+','"),"frame scripts: the frame's deferred script lands");
-    frames_scripts_settle();
     now_ms+=10;
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_loaded_owed && os64_streq(frames_text_in(a,"x"),"loading,loading"),
+          "frame scripts: a timer due after the parse runs while the deferred script is out, and DOMContentLoaded still waits");
+    check(script_land("/d.js","heard+='defer'+document.readyState+','"),"frame scripts: the frame's deferred script lands");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
     check(a!=NULL && !a->frame_loaded_owed &&
-          os64_streq(frames_text_in(a,"x"),"loading,deferloading,rinteractive,dinteractive,interactive"),
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
+          probe_text_is("out","loading,deferloading,rinteractive,dinteractive,"),
           "frame scripts: a frame's deferred script runs, then readystatechange and DOMContentLoaded, reading interactive");
     frames_load_drop();
 
