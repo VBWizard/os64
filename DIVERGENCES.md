@@ -332,6 +332,17 @@ page's script can see them.
   Other browsers start a download from a frame, which is how a page can
   push a file at someone who never asked for it (yonder.c § A frame's
   load).
+- **A frame that navigates stops fetching its document's scripts at
+  once.** When a frame's navigation is queued, every script its document
+  is still fetching is cancelled and never runs, an `async` one included,
+  a `src` script it prepares from then on fails as one whose address
+  cannot be fetched, and that document is owed no `DOMContentLoaded`.
+  Its ready async and script-inserted scripts, its timers and its
+  messages still run until the new document commits; a parse not yet
+  ended is cut there and never ends, so its `defer` scripts never run
+  (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
+  IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
+  its scripts fetched and run, until the new one commits.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

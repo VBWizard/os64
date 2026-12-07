@@ -316,6 +316,7 @@ typedef struct {
     uint64_t serial;        // names the document to a script's fetch and request (the frame Page's)
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
+    bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
     int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
@@ -383,6 +384,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t f
 bool yonder_frame_script_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_connected_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+// `event` dispatched at `node` of the frame's document as a task of the
+// frame's, moving its readiness as yonder_scripts_dispatch moves a root's:
+// true when the frame heard it, which is when it is counted and judged.
+bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
+                                os64_js_outcome_t *out);
 // The frame's MEMBER HOST: a yonder_scripts_t for the frame's current
 // document, whose per-task records (yonder_scripts_task_address,
 // yonder_scripts_task_us, yonder_scripts_written) are its tasks', whose
@@ -459,6 +465,15 @@ bool yonder_scripts_run_blocking(yonder_scripts_t *scripts, os64_js_outcome_t *o
 // The parse has ended (`os64_html_parser_end` answered OK): the `defer`
 // scripts may run, in order.
 void yonder_scripts_parse_ended(yonder_scripts_t *scripts);
+// A navigation will replace the host's document: every script it is
+// fetching is cancelled and never runs, and it asks for no script more (a
+// src script it prepares from now on fails as one whose address cannot be
+// fetched). Of what is ready, an async or a script-inserted script still
+// runs, as do the timers and messages, until the new document commits; a
+// ready `defer` script runs only if its document's parse had ended, since
+// a parse the navigation cuts never ends, and a parser-blocking one has no
+// parse to resume.
+void yonder_scripts_supersede(yonder_scripts_t *scripts);
 // Whether a `defer` script has yet to run (DOMContentLoaded waits for it).
 bool yonder_scripts_deferring(const yonder_scripts_t *scripts);
 
