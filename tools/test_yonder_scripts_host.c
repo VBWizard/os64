@@ -18077,6 +18077,87 @@ static void frames_load_event_cases(void) {
           "frame load judged: the written frame's load comes first");
     load_drop();
 
+    /* EVERYTHING A FRAME'S LOAD WAITS FOR IS KNOWN BEFORE IT IS JUDGED
+     * (Codex round 2): a small scriptless frame naming a sheet is parsed
+     * whole in one step, before the frames' subresources step has run; its
+     * sheet is asked for at the end of its parse, and lands before the
+     * iframe's load and the page's. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,"<link rel=stylesheet href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting &&
+          sheet_out("s.css") && load_count_true(load_root()),
+          "frame load sheets: a frame parsed whole waits for the sheet it names, asked for at its parse's end");
+    check(sheet_land("s.css","p{color:red}"),"frame load sheets: the sheet lands");
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load sheets: then the iframe's load, then the page's");
+    load_drop();
+    /* The same with the sheet landing in the pass that ends the frame's
+     * parse, before any turn judges its load (a sheet a cache answers). */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,"<link rel=stylesheet href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    a=NULL;
+    for (int i=0;i<60;i++) {
+        (void)loop_settle(); frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_turn();
+        a=frames_of(load_root(),"a");
+        if (a!=NULL && a->load==NULL) break;
+    }
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting && os64_streq(load_log(),"-"),
+          "frame load sheets: the pass that ends the parse has asked for the sheet");
+    check(sheet_land("s.css","p{color:red}") && !a->sheets[0].waiting,"frame load sheets: it lands in that pass");
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load sheets: and the iframe's load and the page's follow it");
+    load_drop();
+
+    /* A HOLDER WITH A DEADLINE OFFERS IT WHILE IT HOLDS (Codex round 2): a
+     * print sheet holds a frame's load and not its layout; the loop's next
+     * wake is the sheet's deadline, not the page's wait for the frame. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<link rel=stylesheet media=print href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting && a->sheets_waiting==0 &&
+          (a->frame_events_owed&FRAME_OWES_LOAD) && os64_streq(load_log(),"-"),
+          "frame load print sheet: a print sheet holds the frame's load and not its layout");
+    pictures_schedule();
+    check(ticker_due==a->frame_sheets_due && a->frame_sheets_due<load_root()->frames_wait_due,
+          "frame load print sheet: the loop's next wake is the sheet's deadline, before the page's wait");
+    now_ms=a->frame_sheets_due;
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load print sheet: at the deadline the iframe's load, then the page's");
+    load_drop();
+    /* A frame navigated after the page's load has no parent's wait: its
+     * print sheet's deadline is the only wake for its load, and once its
+     * load is done, an idle pass offers it no more. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<link rel=stylesheet media=print href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');addEventListener('load',function(){"
+              "document.getElementById('a').src='p.html'})</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0].waiting &&
+          !a->frame_counted && load_root()->frames_wait_due==0 && os64_streq(load_log(),"a,page"),
+          "frame load print sheet: a frame navigated after the page's load waits for its print sheet");
+    pictures_schedule();
+    uint64_t print_due=a->frame_sheets_due;
+    check(ticker_due==print_due,"frame load print sheet: its deadline is the loop's next wake");
+    now_ms=print_due;
+    fload_settle();
+    check(os64_streq(load_log(),"a,page,a") && a->sheets[0].waiting && load_count_true(load_root()),
+          "frame load print sheet: its load fires at the deadline, the sheet still out");
+    pictures_schedule();
+    check(ticker_due!=print_due && (ticker_due==YONDER_NEVER || ticker_due>now_ms),
+          "frame load print sheet: an idle pass after the deadline offers no wake for it");
+    load_drop();
+
     /* WHAT IS OWED IS OWED ONCE PER EVENT (Codex 2): a frame's load done
      * and, before its iframe hears it, a navigation refused at once (its
      * own window's load sends it to an address no frame loads): the iframe
