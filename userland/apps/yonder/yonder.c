@@ -5679,8 +5679,9 @@ static void frames_orphaned(void)
 // are whole marks of their own: the canvas's background (a frame of its
 // picture, a tick of its style), and one part as big as the view (mark_part
 // says so: a starfield on a body whose html has a background of its own).
-// A frame's document marks the whole view when it is laid out, when one of
-// its pictures comes in and when its tree goes (frames_mark_whole):
+// A frame's document that can show marks the whole view when it is laid
+// out, when one of its pictures comes in and when its tree goes
+// (frames_mark_whole):
 // marking only its frame's box needs the box's place on the view, which
 // frame damage (IFRAME_TRACKER.csv, F.9.4) keeps.
 typedef enum {
@@ -5726,10 +5727,15 @@ static void mark_whole(WholeBy by, bool root)
 }
 
 // What frame `c`'s document shows changed (WholeBy's comment): the whole
-// view marked when `c` is in the page on screen.
+// view marked when `c` can show: laid out, at an area, and in the page on
+// screen with its frame, or the outermost frame holding it, meeting the
+// view (frame_on_screen). A frame hidden, empty or out of view marks
+// nothing, so the pictures and layouts of frames nobody sees spoil no kept
+// drawing; what brings one into view (its parent's layout, a scroll) marks
+// what it shows.
 static void frames_mark_whole(Page *c)
 {
-    if (c->parent != NULL && page_root(c) == &g.page)
+    if (c->parent != NULL && c->tree != NULL && c->laid_width > 0 && c->laid_height > 0 && frame_on_screen(c))
         mark_whole(WHOLE_FRAME, false);
 }
 
