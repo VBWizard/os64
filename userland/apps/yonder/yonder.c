@@ -771,6 +771,17 @@ typedef struct {
 #define SHEETS_MAX 64           // a page's sheets, @imports included
 #define SHEET_IMPORTS_MAX 16    // the @imports one sheet may make
 #define SHEETS_WAIT_MS 3000     // how long a page waits for its sheets before it is shown
+// How long a page's `load` waits for its frames' loads once its own
+// conditions are met (frames_wait_begin); then it fires, and the frames
+// still loading fire their own when they finish (DIVERGENCES.md).
+#define FRAMES_WAIT_MS 10000
+
+// What a frame's turn owes (Page.frame_events_owed).
+#define FRAME_OWES_DOM_LOADED   0x01u   // its document's DOMContentLoaded
+#define FRAME_OWES_LOAD         0x02u   // its window's load, once nothing holds it
+#define FRAME_OWES_ELEMENT_LOAD 0x04u   // its iframe's load, a task of the parent's realm
+#define FRAME_HOLDS_WAIT        0x08u   // its parent's bounded wait counts it
+#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)    // what a document owes
 
 // A parse is made by sheet_parse_new and let go by sheet_parse_release,
 // and lives on the window's list of live parses in between, so the census
@@ -890,10 +901,13 @@ typedef struct {
 // One of the history's events a page owes its scripts (MODERN_WEB.md
 // § Slice 1b), with what it carries captured when it was owed (os64_dom_
 // history_event_t): a hashchange's two addresses, or a popstate's entry,
-// named by the binding, and that entry's state. All owned.
+// named by the binding, and that entry's state. All owned. Or, with
+// `load`, its window's `load`, owed once the frames it waited for have
+// loaded (page_load_owe), which carries nothing and has a slot of its own
+// past the history's PAGE_EVENTS_MAX.
 #define PAGE_EVENTS_MAX 16
 typedef struct {
-    bool hashchange;
+    bool hashchange, load;
     char *old_url, *new_url, *state;
     uint64_t entry;
 } PageEvent;
@@ -976,13 +990,30 @@ typedef struct Page {
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
     int32_t frames_count;
-    // A FRAME'S DOMContentLoaded (frame_parse_over): set, the parse of the
-    // document the frame shows has ended and that document is still to
-    // hear its DOMContentLoaded, which its turn dispatches; a document a
-    // navigation will replace is owed none. `frame_ended_ms`, when that
-    // parse ended, so a timer due by then runs before it, as the root's do.
-    bool frame_loaded_owed;
+    // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
+    // bits, so a frame owed nothing costs the rotation one compare. A
+    // document's own (FRAME_OWES_DOCUMENT: its DOMContentLoaded and its
+    // window's load) go with it when a navigation or a commit replaces it;
+    // its iframe's load, owed for a load that has finished, and its
+    // parent's bounded wait for it (FRAME_HOLDS_WAIT) do not.
+    // `frame_ended_ms`, when the parse of the document it shows ended, so
+    // a timer due by then runs before its DOMContentLoaded, as the root's
+    // do.
+    uint8_t frame_events_owed;
     uint64_t frame_ended_ms;
+    // THE LOAD'S COUNT (§ A frame's load, the count): at any Page, the
+    // frames it holds whose load it waits for (`frames_loading`), and
+    // `frames_wait_due`, the deadline of that wait (FRAMES_WAIT_MS), 0 when
+    // no wait is on; at a frame, whether it is one of them
+    // (`frame_counted`), whether its parent's wait ran out on it
+    // (`frame_held`), and whether its last navigation ended in a refusal or
+    // a failure (`frame_failed`). `load_begun`: the Page's `load` is owed,
+    // being or has been dispatched, so a frame born now does not join its
+    // count;
+    // `loaded` (below) is set once it has been.
+    int32_t frames_loading;
+    uint64_t frames_wait_due;
+    bool frame_counted, frame_held, frame_failed, load_begun;
     // The page's document arrived encrypted, as the head of its load said
     // (a root's stream, a frame's FrameLoad); an inheriting frame
     // document's is its parent's (page_encrypted).
@@ -1180,12 +1211,14 @@ typedef struct Page {
     // in two stacks of its own, `back` and `ahead`, each nearest last,
     // which arriving moves in.
     // `events` are the history's events the page owes its scripts, in
-    // order (page_event_run). A scroll its script asked for before it was
+    // order (page_event_run), and its `load` when that waited for its
+    // frames (page_load_owe). A scroll its script asked for before it was
     // shown is made when it is (`scroll_asked`, in CSS pixels). `loaded`
     // is HTML's "completely loaded": false until the page is shown and its
     // `load` task, the navigation that task asked for included, is over
-    // (arrive_now), and a navigation by address or a form its script asks
-    // for before then replaces its entry (page_navigation_replaces). A
+    // (page_load_fire), and a navigation by address or a form its script
+    // asks for before then replaces its entry (page_navigation_replaces).
+    // A frame's is its own document's (frame_load_task). A
     // struct copy of a Page borrows what these point at; page_clear frees
     // it. `asked` is how the navigation that made the document was asked
     // (trip_send's metadata, before any hop), which every entry of the
@@ -1206,7 +1239,7 @@ typedef struct Page {
     char *entry_state;
     way_crumb_t *back, *ahead;
     int32_t nback, nahead;
-    PageEvent events[PAGE_EVENTS_MAX];
+    PageEvent events[PAGE_EVENTS_MAX + 1];
     int32_t nevents;
     bool scroll_asked, loaded;
     double ask_x, ask_y;
@@ -1540,9 +1573,11 @@ static void page_clear(Page *p)
 {
     // Its frames first, each with its own, while its document still is;
     // a page with frames departs before they go, since its retire is what
-    // ends their hosts (scripts.c, children_end).
+    // ends their hosts (scripts.c, children_end). Its frames' leaving owes
+    // it no `load`: its wait ends here.
     if (p->first_child != NULL)
         yonder_scripts_depart(p->scripts);
+    p->frames_wait_due = 0;
     page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
@@ -3766,6 +3801,9 @@ static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
 static void frame_parse_over(Page *c);
+typedef enum { FRAME_LEAVES_LOADED, FRAME_LEAVES_DEPARTED, FRAME_LEAVES_WAIT_RAN_OUT } frame_leaves_t;
+static void frame_count_leave(Page *c, frame_leaves_t why);
+static void frame_count_join(Page *c);
 static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 static uint64_t counter_per_ms(void);
@@ -3791,7 +3829,8 @@ static const Page *frames_next_in(const Page *root, const Page *p)
     return NULL;
 }
 
-// A frame taken out of its parent's list and freed, its own frames first
+// A frame taken out of its parent's list and freed, out of its parent's
+// load count first if it is still in it, then its own frames
 // (they hold nodes of its document), then what it gathered of that
 // document (frame_document_leave: its sheets and preloads hold nodes of it
 // too, and what it has out is cancelled), then its load ended, which takes
@@ -3803,6 +3842,7 @@ static const Page *frames_next_in(const Page *root, const Page *p)
 // frees it.
 static void page_child_free(Page *child)
 {
+    frame_count_leave(child, FRAME_LEAVES_DEPARTED);
     page_root(child)->frames_count--;
     Page **at = &child->parent->first_child;
     while (*at != child)
@@ -3970,8 +4010,12 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     return child;
 }
 
+// `c` is going (frames_settle frees it once its host has departed): it
+// leaves its parent's count now, so no `load` waits on a frame that is
+// leaving.
 static void frames_going(Page *c)
 {
+    frame_count_leave(c, FRAME_LEAVES_DEPARTED);
     if (!c->frame_going) {
         c->frame_going = true;
         s_frames_going++;
@@ -4322,7 +4366,8 @@ static bool page_encrypted(Page *p)
 // encryption, its Last-Modified, whether its parse is over (no load holds
 // a parser: a load's parser is made with the document it commits, so a
 // load still waiting for its head, or for a text body's first bytes, is
-// parsing nothing, and the document shown is the one before), and its
+// parsing nothing, and the document shown is the one before), whether its
+// load has begun (frame_load_task), and its
 // referrer in `referrer` (`cap` bytes), the Referer
 // its parent's address gives a request for it by the default policy
 // (way_referrer; an inheriting document is its parent's own address), so
@@ -4341,6 +4386,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, char *
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     document->encrypted = page_encrypted(c);
     document->parsed = c->load == NULL || c->load->parser == NULL;
+    document->loaded = c->load_begun;
     document->last_modified = c->frame_modified;
 }
 
@@ -4373,14 +4419,73 @@ static bool frames_drop(Page *c)
     return done;
 }
 
+// THE LOAD'S COUNT (C3a; IFRAME.md § A frame's load): a Page's `load`
+// waits for the frames it holds that are loading. A frame JOINS its
+// parent's count when it is born or navigates before its parent's `load`
+// has begun, under a root with scripts (with none, nothing could hear a
+// `load` the count would hold); one born after never does. It LEAVES by
+// frame_count_leave alone, the one place the count moves down.
+static void frame_count_join(Page *c)
+{
+    Page *p = c->parent;
+    if (c->frame_counted || p->load_begun || page_scripts(page_root(p)) == NULL)
+        return;
+    c->frame_counted = true;
+    p->frames_loading++;
+    if (p->frames_wait_due != 0)
+        c->frame_events_owed |= FRAME_HOLDS_WAIT;
+}
+
+// `c` leaves its parent's count, `why` saying how: its iframe's `load` was
+// dispatched (whatever its navigation came to, a refusal or a failure
+// included), it departed, or its parent's wait ran out on it
+// (`frame_held`, for the record). A root whose wait has nothing left to
+// wait for is owed its `load` (page_load_owe); a frame parent's own load
+// step sees its count at zero in its turn (frame_load_ready). A count
+// below zero is a broken rule: counted in s_frames_count_broken, which the
+// host's tripwire reads, and held at zero.
+static uint32_t s_frames_count_broken;
+static void page_load_owe(Page *p);
+static void frame_count_leave(Page *c, frame_leaves_t why)
+{
+    c->frame_events_owed &= (uint8_t)~FRAME_HOLDS_WAIT;
+    if (!c->frame_counted)
+        return;
+    c->frame_counted = false;
+    c->frame_held = why == FRAME_LEAVES_WAIT_RAN_OUT;
+    Page *p = c->parent;
+    if (--p->frames_loading < 0) {
+        s_frames_count_broken++;
+        p->frames_loading = 0;
+    }
+    if (p->frames_loading == 0 && p->parent == NULL && p->frames_wait_due != 0 && !p->frames_departed) {
+        p->frames_wait_due = 0;
+        page_load_owe(p);
+    }
+}
+
+// `p`'s own conditions for its `load` are met (a root shown, a frame's
+// parse over) while frames it holds may still be loading: its wait ends at
+// `due`, and every frame its count holds now or joins before then is
+// marked held by it, so the deadline is compared only in the turns of
+// those frames, while it is on.
+static void frames_wait_begin(Page *p, uint64_t due)
+{
+    p->frames_wait_due = due;
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (c->frame_counted)
+            c->frame_events_owed |= FRAME_HOLDS_WAIT;
+}
+
 // `c` shows `doc` and `state` from now on (a parse's document, which may
 // still be growing, or an empty one), the document of `url`, of `origin`
 // (NULL: its parent's, an about:blank document's), which arrived as `head`
 // says (its encryption and its Last-Modified; NULL for an empty document,
 // neither). The old document's
 // frames go first, then what the Page gathered of it (frame_document_leave),
-// then the old document, unless it is the cluster's, and the DOMContentLoaded
-// it was owed goes with it. A frame with a window
+// then the old document, unless it is the cluster's, and the events it was
+// owed go with it (FRAME_OWES_DOCUMENT), as do its load and its wait; the
+// new document has loaded nothing yet. A frame with a window
 // gets the new document through yonder_frame_navigate, the same window
 // object; one refused that window goes on without one (frame_windowless).
 // False, nothing changed, while its frames cannot go.
@@ -4404,7 +4509,9 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     else
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
-    c->frame_loaded_owed = false;
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
+    c->loaded = c->load_begun = c->frame_failed = false;
+    c->frames_wait_due = 0;
     c->encrypted = head != NULL && head->encrypted;
     if (head == NULL ||
         !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
@@ -4447,12 +4554,16 @@ static void frame_blank(Page *c, const way_origin_t *origin)
 // origin as an error page's, or of the parent's (`inherit`: the bounds,
 // which loaded nothing). When the empty document cannot be committed
 // either (no memory, or the frame's own frames cannot leave), the frame
-// goes on showing the document it had.
+// goes on showing the document it had. Either way its iframe hears `load`,
+// never `error`, as HTML has it: a parent cannot tell a frame's failure
+// from its success.
 static void frame_fails(Page *c, const char *why, bool inherit)
 {
     static const way_origin_t opaque = {.opaque = true};
     yonder_diag_failed(frames_diag(c), "frame", why);
     frame_blank(c, inherit ? NULL : &opaque);
+    c->frame_failed = true;
+    c->frame_events_owed |= FRAME_OWES_ELEMENT_LOAD;
 }
 
 // The load in hand ends, at whatever state it is in: its job cancelled,
@@ -4511,7 +4622,9 @@ static void frames_loads_end(Page *p)
 // head), a QUEUED load superseding the document shown meanwhile. The load
 // in hand ends (frame_load_end) after the judgement, for a navigation that
 // takes its place, so a `javascript:` address, which loads nothing, ends
-// nothing: the load and its parse go on. Under a page that has
+// nothing: the load and its parse go on. A navigation that does take its
+// place, made before its parent's `load` has begun, holds that `load`
+// until the frame's own (frame_count_join). Under a page that has
 // departed (page_departs) it ends the load and does nothing more: its
 // scripts are retired, so no `src` changes, but the pass's frames' turn
 // can still birth a frame of it before it goes, and that birth asks for
@@ -4537,10 +4650,20 @@ static void frame_navigate(Page *c)
     if (verdict == WAY_FRAME_JAVASCRIPT)
         return;
     frame_load_end(c, true);
+    frame_count_join(c);
     switch (verdict) {
     case WAY_FRAME_BLANK:
-        if (c->frame_navigated)
+        // A blank document committed loads at once (its window's load,
+        // then its element's); the one a frame is born with, when no
+        // other is asked for, is loaded already and its element alone
+        // hears a `load`.
+        if (c->frame_navigated) {
             frame_blank(c, NULL);
+            c->frame_events_owed |= FRAME_OWES_LOAD;
+        } else {
+            c->loaded = c->load_begun = true;
+            c->frame_events_owed |= FRAME_OWES_ELEMENT_LOAD;
+        }
         return;
     case WAY_FRAME_ALLOWED:
     case WAY_FRAME_LOCAL:
@@ -4557,7 +4680,7 @@ static void frame_navigate(Page *c)
     // it; DIVERGENCES.md: HTML lets that document go on loading until the
     // commit).
     yonder_scripts_supersede(yonder_frame_member(c->frame_host));
-    c->frame_loaded_owed = false;
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
     FrameLoad *l = os64_calloc(1, sizeof(*l));
     if (l == NULL) {
         os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
@@ -4864,19 +4987,23 @@ static bool frame_left(const FrameLoad *l)
     return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
 }
 
-// The frame's document is parsed, to its end or as far as it could be:
-// its member's deferred scripts may run, and DOMContentLoaded is owed it
-// (frame_loaded_task). A frame with no member owes nothing; one admitted
-// later is made "interactive" (frame_document_of).
+// The frame's document is parsed, to its end or as far as it could be: it
+// owes its load (frame_load_task), its wait for its own frames begins
+// (frames_wait_begin), and its member's deferred scripts may run, with
+// DOMContentLoaded owed it before the load (frame_loaded_task). A frame
+// with no member owes its load alone; one admitted later is made
+// "interactive" (frame_document_of).
 static void frame_parse_over(Page *c)
 {
+    c->frame_ended_ms = yonder_now_ms();
+    c->frame_events_owed |= FRAME_OWES_LOAD;
+    frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m == NULL)
         return;
     page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
     yonder_scripts_parse_ended(m);
-    c->frame_loaded_owed = true;
-    c->frame_ended_ms = yonder_now_ms();
+    c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
 }
 
 // The frame's parse is over: the record says what went wrong with its
@@ -5016,6 +5143,7 @@ static void frame_load_step(Page *c)
             way_origin_of(l->head.url, 0, &origin);
             frame_load_end(c, true);
             frame_blank(c, &origin);
+            c->frame_events_owed |= FRAME_OWES_LOAD;
             return;
         }
         const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
@@ -8145,10 +8273,47 @@ static void diag_mse(Page *p)
     yonder_diag_mse_fact(p->diag, "mse fed buffers", line);
 }
 
+// The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
+// written, nested ones included: how many are loaded, how many ended in a
+// refusal or a failure, how many are still loading, and whether the
+// page's `load` stopped waiting for some of its own (FRAMES_WAIT_MS), with
+// the first three of their addresses.
+// A page that never held a frame has no line.
+static void diag_frames(Page *p)
+{
+    if (p->diag == NULL || (p->first_child == NULL && yonder_diag_fact_value(p->diag, "frames") == NULL))
+        return;
+    uint32_t loaded = 0, failed = 0, loading = 0, held = 0;
+    char named[3 * 96] = "";
+    size_t at = 0;
+    for (const Page *c = frames_next_in(p, p); c != NULL; c = frames_next_in(p, c)) {
+        if (c->frame_failed)
+            failed++;
+        else if (c->loaded)
+            loaded++;
+        else
+            loading++;
+        if (c->frame_held && c->parent == p) {
+            held++;
+            if (held <= 3 && at < sizeof(named))
+                at += (size_t)os64_snprintf(named + at, sizeof(named) - at, "%s%.80s", held > 1 ? ", " : "",
+                                            c->way.url);
+        }
+    }
+    char v[160 + sizeof(named)];
+    size_t n = (size_t)os64_snprintf(v, sizeof(v), "%u loaded, %u refused or failed, %u loading", (unsigned)loaded,
+                                     (unsigned)failed, (unsigned)loading);
+    if (held > 0 && n < sizeof(v))
+        os64_snprintf(v + n, sizeof(v) - n, "; the page's load stopped waiting for %u after %d s: %s%s",
+                      (unsigned)held, FRAMES_WAIT_MS / 1000, named, held > 3 ? ", ..." : "");
+    yonder_diag_fact(p->diag, "frames", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_frames(p);
     diag_mse(p);
     diag_elements(d, page_doc(p), p->scripts, p->scripting, p->modern);
     if (p->cascade != NULL)
@@ -9043,6 +9208,40 @@ static bool session_holds(bool back, uint64_t entry)
     return false;
 }
 
+// A root's `load`, at window: after its sheets' wait, not after its
+// pictures (DOM_D7.md § Booked), and after the frames its wait counted
+// (frames_wait_begin). The document reads as its target, as HTML's legacy
+// target override has it. `shown`: the page is the one on screen, whose
+// status line may say again what its scripts said.
+static void page_load_fire(Page *p, bool shown)
+{
+    p->load_begun = true;
+    p->frames_wait_due = 0;
+    yonder_scripts_t *host = page_scripts(p);
+    if (host != NULL) {
+        os64_dom_event_t loaded = {.type = "load"};
+        os64_js_outcome_t out;
+        int64_t began = task_begin(host);
+        const os64_html_document_t *doc = page_doc(p);
+        // The document is complete as its load event begins.
+        page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);
+        page_mark(host, OS64_DOM_TIMING_LOAD_START);
+        yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
+        page_mark(host, OS64_DOM_TIMING_LOAD_END);
+        task_said(host, true, "load", &out, began);
+        if (!shown || script_rebuild())
+            asks_perform(host, doc, shown);
+        // What the page's scripts said while it arrived is said again: the
+        // arrival wrote the status line over it.
+        const char *note = yonder_scripts_note(host);
+        if (shown && note != NULL && page_doc(p) == doc)
+            status_rest(note);
+    }
+    p->loaded = true;
+}
+
+static void frames_wait_begin(Page *p, uint64_t due);
+
 static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
                        const char *fragment)
 {
@@ -9215,31 +9414,21 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     say_laid_out(ms_between(&t0, &t1));
     if (fragment != NULL)
         scroll_to_fragment(fragment);
-    // `load`, at window, now the page is shown: after its sheets' wait, not
-    // after its pictures (DOM_D7.md § Booked). The document reads as its
-    // target, as HTML's legacy target override has it.
-    if (g.page.scripts != NULL) {
-        os64_dom_event_t loaded = {.type = "load"};
-        os64_js_outcome_t out;
-        int64_t began = task_begin(g.page.scripts);
-        const os64_html_document_t *doc = page_doc(&g.page);
-        // The document is complete as its load event begins.
-        page_mark(g.page.scripts, OS64_DOM_TIMING_DOM_COMPLETE);
-        page_mark(g.page.scripts, OS64_DOM_TIMING_LOAD_START);
-        yonder_scripts_dispatch(g.page.scripts, NULL, &loaded, NULL, &out);
-        page_mark(g.page.scripts, OS64_DOM_TIMING_LOAD_END);
-        task_said(g.page.scripts, true, "load", &out, began);
-        if (script_rebuild())
-            asks_perform(g.page.scripts, doc, true);
-        // What the page's scripts said while it arrived is said again: the
-        // arrival wrote the status line over it.
-        const char *note = yonder_scripts_note(g.page.scripts);
-        if (note != NULL && page_doc(&g.page) == doc)
-            status_rest(note);
-    }
-    g.page.loaded = true;
+    // `load`, now the page is shown (page_load_fire), unless frames it
+    // holds are still loading: then it waits for them, FRAMES_WAIT_MS at
+    // most, and is owed as a task once they have (frame_count_leave). An
+    // iframe no pass has met yet is born first (frames_follow, a stamp's
+    // compare when none is new), so the count holds every iframe the
+    // document shown has.
+    if (s_frames_switch)
+        frames_follow(&g.page);
+    if (g.page.frames_loading > 0)
+        frames_wait_begin(&g.page, yonder_now_ms() + FRAMES_WAIT_MS);
+    else
+        page_load_fire(&g.page, true);
     // The arrival write: what the page was once it was shown and its `load`
-    // had run. Its departure writes the file again, complete.
+    // had run, or had begun to wait for its frames. Its departure writes
+    // the file again, complete.
     diag_arrived(&g.page, g.laid_ms);
     g.badge_missing = g.badge_failed = UINT32_MAX;     // a new page's badge, whatever it shows
     badge_follow();
@@ -21070,10 +21259,12 @@ static bool unshown_at(const Page *p, int64_t *at)
 // with historyHandling "replace", by address (§ 7.2.4 The Location
 // interface, "Location-object navigate", step 3, short of transient
 // activation) and by a form (§ 4.10.22.3 Form submission algorithm, step
-// 25). No activation is weighed: a page is shown and its `load` runs in one
-// turn (arrive_now), so a person's input has no task in that window. A
-// fragment navigation is not held to it (DEBTS.md § Classic browser
-// scripting).
+// 25). No activation is weighed: a page with no frame still loading is
+// shown and its `load` runs in one turn (arrive_now), so a person's input
+// has no task in that window; one whose `load` waits for its frames
+// (FRAMES_WAIT_MS at most) replaces its entry for a navigation its input
+// asks for meanwhile too. A fragment navigation is not held to it
+// (DEBTS.md § Classic browser scripting).
 static bool page_navigation_replaces(const Page *p)
 {
     return p != NULL && !p->loaded;
@@ -21405,6 +21596,7 @@ static void asks_perform(yonder_scripts_t *host, const os64_html_document_t *doc
 // timer or opted-in engine cleanup. True when one ran. `shown` decides
 // whether its asks may reach the page on screen.
 static bool page_event_run(Page *p, bool shown);
+static void page_load_fire(Page *p, bool shown);
 
 // Whether the shown page's turn just ran one of the view's events: more
 // may be owed (script_followup).
@@ -21508,23 +21700,60 @@ static bool frame_stop_due(const Page *c)
                                        yonder_scripts_connected_pending(m));
 }
 
-// Whether `c`'s DOMContentLoaded can be dispatched now: it is owed
-// (Page.frame_loaded_owed) and its document's deferred scripts have all
-// run. A frame owed none costs one compare.
-static bool frame_loaded_due(const Page *c)
+// Whether a sheet `c` asked for is still coming within its wait
+// (frame_sheets_asked): its load waits for it, as its first layout does. A
+// sheet never asked for (a frame with no box to lay out) holds nothing.
+static bool frame_sheets_coming(const Page *c, uint64_t now)
 {
-    return c->frame_loaded_owed && !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
+    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)
+        return false;
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e].waiting)
+            return true;
+    return false;
+}
+
+// Whether `c`'s parent's bounded wait for it has run out
+// (FRAME_HOLDS_WAIT).
+static bool frame_wait_over(const Page *c, uint64_t now)
+{
+    return c->parent->frames_wait_due != 0 && c->parent->frames_wait_due <= now;
+}
+
+// Whether `c`'s load step can run (FRAME_OWES_LOAD): its DOMContentLoaded
+// has been dispatched, its sheets are in or their wait has run out, and no
+// frame of its own holds it.
+static bool frame_load_ready(const Page *c, uint64_t now)
+{
+    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 && c->frames_loading == 0 &&
+           !frame_sheets_coming(c, now);
+}
+
+// Whether something `c`'s turn owes (Page.frame_events_owed) can be done
+// now: its iframe's load, its parent's wait running out, its
+// DOMContentLoaded once its deferred scripts have all run, its load step.
+// A frame owed nothing costs one compare.
+static bool frame_owed_due(const Page *c, uint64_t now)
+{
+    uint8_t owed = c->frame_events_owed;
+    if (owed == 0)
+        return false;
+    if ((owed & FRAME_OWES_ELEMENT_LOAD) || ((owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now)))
+        return true;
+    if (owed & FRAME_OWES_DOM_LOADED)
+        return !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
+    return (owed & FRAME_OWES_LOAD) && frame_load_ready(c, now);
 }
 
 // Whether a frame has a task due now: its stopped parse's script
 // (frame_stop_due), a ready script, its timer or its oldest message
 // (yonder_frame_task_next: one check of its context and of its member's
-// ready scripts, one compare here), or its DOMContentLoaded
-// (frame_loaded_due).
+// ready scripts, one compare here), or what its turn owes
+// (frame_owed_due).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
-           frame_loaded_due(c);
+           frame_owed_due(c, now);
 }
 
 // A frame's turn while its DOMContentLoaded is owed (stream_turn's end of
@@ -21540,7 +21769,7 @@ static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_
     yonder_scripts_t *m = yonder_frame_member(f);
     if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)
         return frame_queued_task(f, now, what, out);
-    c->frame_loaded_owed = false;
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOM_LOADED;
     *what = "DOMContentLoaded";
     if (c->way.doc == NULL)
         return false;
@@ -21549,6 +21778,91 @@ static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_
     bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
     page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
     return ran;
+}
+
+// A frame's LOAD STEP (frame_load_ready): its window's `load`, which moves
+// its readiness to "complete" and fires readystatechange as a root's does,
+// with the member's timing marks; a frame with no member dispatches
+// nothing. Its iframe's `load` is owed next, as the parent's task. What
+// the step changes is changed before the dispatch, so a handler that
+// navigates or removes the frame finds it already loaded.
+static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    c->frame_events_owed = (uint8_t)((c->frame_events_owed & ~FRAME_OWES_LOAD) | FRAME_OWES_ELEMENT_LOAD);
+    c->load_begun = true;
+    c->frames_wait_due = 0;
+    *what = "load";
+    yonder_frame_t *f = c->frame_host;
+    yonder_scripts_t *m = yonder_frame_member(f);
+    bool ran = false;
+    if (yonder_scripts_alive(m) && c->way.doc != NULL) {
+        os64_dom_event_t loaded = {.type = "load"};
+        page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);
+        page_mark(m, OS64_DOM_TIMING_LOAD_START);
+        ran = yonder_frame_dispatch_fire(f, NULL, &loaded, out);
+        page_mark(m, OS64_DOM_TIMING_LOAD_END);
+    }
+    c->loaded = true;
+    return ran;
+}
+
+// The realm a Page's own tasks run in: a root's host, a frame's member.
+static yonder_scripts_t *page_realm(const Page *p)
+{
+    return p->parent == NULL ? page_scripts((Page *)p) : yonder_frame_member(p->frame_host);
+}
+
+// `c`'s iframe hears `load` (FRAME_OWES_ELEMENT_LOAD), a task of its
+// parent's realm, and `c` leaves its parent's count (frame_count_leave)
+// before the dispatch, so a handler that removes or navigates it, adds a
+// frame or navigates the page holds nothing this step reads after. A frame
+// already loading again (a handler of its window's load set its address,
+// or its next document owes its load) stays in the count: its parent's
+// load waits for that load too, whose iframe load lets it go.
+static bool frame_element_load_task(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_ELEMENT_LOAD;
+    *what = "load";
+    Page *p = c->parent;
+    const os64_html_node_t *element = c->frame;
+    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)
+        frame_count_leave(c, FRAME_LEAVES_LOADED);
+    // A frame whose iframe left the document is going (frames_match marks
+    // it at the next frames turn): its iframe hears nothing.
+    if (c->frame_going || page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL ||
+        !frames_connected(c->frame_doc, element))
+        return false;
+    os64_dom_event_t loaded = {.type = "load"};
+    if (p->parent == NULL) {
+        // A root that cannot hear a `load` runs no task, as a frame's
+        // dispatch nobody hears runs none, so the turn passes on.
+        yonder_scripts_t *host = page_scripts(p);
+        if (!yonder_scripts_alive(host) || !yonder_scripts_listens(host, "load"))
+            return false;
+        yonder_scripts_dispatch(host, element, &loaded, NULL, out);
+        return true;
+    }
+    return yonder_frame_dispatch_fire(p->frame_host, element, &loaded, out);
+}
+
+// What `c`'s turn owes, the first that is due (frame_owed_due), after its
+// parent's wait has let it go if that wait has run out (which runs no
+// script): its iframe's load; its DOMContentLoaded and what runs before it
+// (frame_loaded_task); its load step. With none of those due, its queued
+// task.
+static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
+{
+    *what = "load";
+    if ((c->frame_events_owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now))
+        frame_count_leave(c, FRAME_LEAVES_WAIT_RAN_OUT);
+    uint8_t owed = c->frame_events_owed;
+    if (owed & FRAME_OWES_ELEMENT_LOAD)
+        return frame_element_load_task(c, what, out);
+    if (owed & FRAME_OWES_DOM_LOADED)
+        return frame_loaded_task(c, now, what, out);
+    if ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now))
+        return frame_load_task(c, what, out);
+    return c->frame_host != NULL && frame_queued_task(c->frame_host, now, what, out);
 }
 
 // Whether a root's host has a task to run now: a history event owed its
@@ -21586,18 +21900,34 @@ static bool scripts_owed(const yonder_scripts_t *host)
 static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
 
 // A frame's turn: the script its parse waits for and the parse going on
-// (frame_resume), its parse's end while DOMContentLoaded is owed
-// (frame_loaded_task), or else its one queued task; the rotation's mark
-// that it ran, and its member named as the realm the task ran in
-// (task_said).
+// (frame_resume), what its turn owes (frame_owed_task), or else its one
+// queued task; the rotation's mark that it ran, and the realm the task ran
+// in named (task_said): its member's, or its parent's for its iframe's
+// load. An owed step that ran no script (an event nobody heard, a load
+// step with no member to hear it) leaves the next one due, which the same
+// turn takes, as realms_task hands a pass on: no script ran, so nothing
+// the choice read has changed. Each such step clears an owed bit, so the
+// turn takes at most one more than there are bits.
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
-    bool ran = frame_stop_due(frame)       ? frame_resume(frame, what, out)
-             : frame->frame_loaded_owed ? frame_loaded_task(frame, pass_ms(clock), what, out)
-                                        : frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
+    yonder_scripts_t *realm = NULL;
+    bool ran = false;
+    for (int32_t step = 0; !ran && step < 5; step++) {
+        bool stop = frame_stop_due(frame);
+        bool owed = !stop && frame_owed_due(frame, pass_ms(clock));
+        if (step > 0 && !owed)
+            return false;
+        realm = owed && (frame->frame_events_owed & FRAME_OWES_ELEMENT_LOAD) ? page_realm(frame->parent)
+                                                                              : yonder_frame_member(frame->frame_host);
+        ran = stop   ? frame_resume(frame, what, out)
+            : owed   ? frame_owed_task(frame, pass_ms(clock), what, out)
+                     : frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
+        if (!owed)
+            break;
+    }
     if (!ran)
         return false;
-    s_task_realm = yonder_frame_member(frame->frame_host);
+    s_task_realm = realm;
     root->turn_last = frame->identity;
     pass_after_task(clock);
     return true;
@@ -22257,7 +22587,7 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
     // more than it can hold has its newest let go: a script that traverses
     // in a loop is owed its events in order, not all of them. An event
     // with no memory for what it carries is let go the same way.
-    if (page_scripts(p) == NULL || p->nevents == PAGE_EVENTS_MAX)
+    if (page_scripts(p) == NULL || p->nevents >= PAGE_EVENTS_MAX)
         return;
     size_t cap;
     PageEvent e = {.hashchange = hashchange};
@@ -22276,6 +22606,24 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
         return;
     }
     p->events[p->nevents++] = e;
+}
+
+// A root's `load` is owed: the frames its wait counted have all left it
+// (frame_count_leave). It is a task among its history events, so a pass
+// with nothing owed asks nothing more for it (root_owed's `nevents`). Owed
+// once a wait, and the history may never take its slot. A frame born from
+// now on does not hold it (`load_begun`). A page whose scripts are gone
+// has nobody to hear it: it is loaded at once.
+static void page_load_owe(Page *p)
+{
+    p->load_begun = true;
+    if (page_scripts(p) == NULL) {
+        p->loaded = true;
+        return;
+    }
+    if (p->nevents > PAGE_EVENTS_MAX)
+        return;
+    p->events[p->nevents++] = (PageEvent){.load = true};
 }
 
 // The links resolve against the address a page is at now (`<base href>`
@@ -22724,6 +23072,10 @@ static bool page_event_run(Page *p, bool shown)
         PageEvent e = p->events[0];
         os64_memmove(p->events, p->events + 1, (size_t)(p->nevents - 1) * sizeof(p->events[0]));
         p->nevents--;
+        if (e.load) {
+            page_load_fire(p, shown);
+            return true;
+        }
         const os64_html_document_t *doc = page_doc(p);
         os64_js_outcome_t out;
         int64_t began = task_begin(host);
