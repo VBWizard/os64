@@ -17253,7 +17253,7 @@ static void frames_script_cases(void) {
 
     /* Storage and cookies per origin: a same-origin frame's localStorage is
      * its page's (it sets, reads back, and the page reads it), a
-     * cross-origin frame's is its own origin's, and each frame's
+     * cross-origin frame's is its own origin's, and a same-origin frame's
      * document.cookie is its own address's. */
     {
     fake_reset();
