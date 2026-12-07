@@ -15000,7 +15000,7 @@ static void exit_follow(void)
     g.running = false;
 }
 
-static bool frame_sheets_coming(const Page *c, uint64_t now);
+static bool frame_load_waits_on_sheets(const Page *c);
 static void deadline_offer(NextDeadline *d, uint64_t due, PastDeadline from)
 {
     bool bell = from != PAST_TIMERS && from != PAST_SETTLE && from != PAST_STREAM && from != PAST_FRAMES;
@@ -15065,16 +15065,17 @@ static void pictures_schedule(void)
         // in this walk; the deadline is set only while its wait is on
         // (frames_wait_begin), so it is never a past one left behind.
         deadline_offer(&d, p->frames_wait_due != 0 ? p->frames_wait_due : YONDER_NEVER, PAST_TIMERS);
-        // The end of a frame's sheets' wait while they hold its load
-        // (frame_load_ready), which its turn meets: a sheet whose media does
-        // not apply holds the load and not the layout, so the layouts' own
-        // offer (s_frames_sheets_due) does not cover it, and a frame
-        // navigated after its parent's load has no parent's wait to end
-        // it. One compare a
-        // Page while its load step is not owed; while it is, its sheets are
-        // looked at, and nothing is offered once none holds it, so no past
-        // deadline is left behind.
-        if ((p->frame_events_owed & FRAME_OWES_LOAD) && frame_sheets_coming(p, planned))
+        // The end of a frame's sheets' wait while it is all that holds its
+        // load (frame_load_waits_on_sheets), which its turn meets: a sheet
+        // whose media does not apply holds the load and not the layout, so
+        // the layouts' own offer (s_frames_sheets_due) does not cover it,
+        // and a frame navigated after its parent's load has no parent's
+        // wait to end it. The offer asks no time: past, it is the
+        // schedule's retry, and the judge on that pass releases the load,
+        // since a judge at or after the deadline never answers "held"
+        // (frame_sheets_coming); whether the wait is over is decided there
+        // alone. One compare a Page while its load step is not owed.
+        if (frame_load_waits_on_sheets(p))
             deadline_offer(&d, p->frame_sheets_due, PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
@@ -22148,17 +22149,27 @@ static bool frame_stop_due(const Page *c)
                                        yonder_scripts_connected_pending(m));
 }
 
-// Whether a sheet `c` asked for is still coming within its wait
-// (frame_sheets_asked): its load waits for it, as its first layout does. A
-// sheet never asked for (a frame with no box to lay out) holds nothing.
-static bool frame_sheets_coming(const Page *c, uint64_t now)
+// Whether a sheet `c` asked for is still out, its wait begun
+// (frame_sheets_asked), whatever the time. A sheet never asked for (a
+// frame with no box to lay out) holds nothing.
+static bool frame_sheets_out(const Page *c)
 {
-    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)
+    if (c->frame_sheets_due == 0)
         return false;
     for (int32_t e = 0; e < c->nsheets; e++)
         if (c->sheets[e].waiting)
             return true;
     return false;
+}
+
+// Whether a sheet `c` asked for is still coming within its wait: its load
+// waits for it, as its first layout does. Asked at or after the wait's end
+// (frame_sheets_due) it is never coming, which is what lets the schedule
+// offer that end with no time test of its own (frame_load_waits_on_sheets):
+// the pass a past end wakes releases the load.
+static bool frame_sheets_coming(const Page *c, uint64_t now)
+{
+    return now < c->frame_sheets_due && frame_sheets_out(c);
 }
 
 // Whether `c`'s parent's bounded wait for it has run out
@@ -22179,14 +22190,30 @@ static bool frame_wait_over(const Page *c, uint64_t now)
 //   (frames_follow);
 // - the sheets it asked for, whatever their media, until they are in or
 //   SHEETS_WAIT_MS has passed (frame_sheets_coming), gathered at the
-//   latest there (frame_gather); while they hold it, the loop's schedule
-//   offers their deadline (pictures_schedule).
+//   latest there (frame_gather); while they are all that holds it, the
+//   loop's schedule offers their deadline (frame_load_waits_on_sheets).
 // Its pictures do not hold it, as they do not hold the root's
 // (DOM_D7.md § Booked), and an `async` script still out does not either
 // (DEBTS.md).
 static bool frame_load_ready(const Page *c, uint64_t now)
 {
     return c->frames_loading == 0 && !frame_sheets_coming(c, now);
+}
+
+// Whether `c`'s load step is owed and nothing but its sheets' wait holds
+// it: its DOMContentLoaded dispatched, no frame of its own loading, a
+// sheet it asked for still out, whatever the time. The schedule offers
+// frame_sheets_due then, past or not (pictures_schedule), and the judge
+// (frame_load_ready) decides whether the wait is over: a judge at or
+// after that deadline never answers "held", so a past deadline is offered
+// until the pass it wakes, whose judge releases the load. While another
+// holder holds the load, nothing is offered for the sheets, past or not:
+// the pass that ends that holder closes with the schedule, which asks
+// again.
+static bool frame_load_waits_on_sheets(const Page *c)
+{
+    return (c->frame_events_owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD &&
+           c->frames_loading == 0 && frame_sheets_out(c);
 }
 
 // Whether something `c`'s turn owes (Page.frame_events_owed) can be done

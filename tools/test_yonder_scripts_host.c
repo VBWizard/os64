@@ -18133,6 +18133,59 @@ static void frames_load_event_cases(void) {
     check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
           "frame load print sheet: at the deadline the iframe's load, then the page's");
     load_drop();
+    /* THE SCHEDULE ASKS NO TIME (Codex round 3): the clock passes the
+     * sheet's deadline, exactly and one tick after, between the turn that
+     * judged the load held and the schedule; the schedule still offers the
+     * deadline, past, so the next wake is its retry, and the judge on that
+     * pass, at or after the deadline, releases the load. The idle pass
+     * after offers nothing. */
+    for (int late=0;late<2;late++) {
+        fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                    "<link rel=stylesheet media=print href=s.css><p>p</p>");
+        load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0].waiting && os64_streq(load_log(),"-"),
+              "frame load print sheet past: the frame's load is judged held");
+        now_ms=a->frame_sheets_due+(uint64_t)late;
+        uint64_t past_was=s_cost.past[PAST_TIMERS];
+        pictures_schedule();
+        check(s_cost.past[PAST_TIMERS]==past_was+1 && ticker_due==now_ms+DEADLINE_RETRY_MS && os64_streq(load_log(),"-"),
+              late ? "frame load print sheet past: a tick after the deadline, the schedule's next wake is its retry"
+                   : "frame load print sheet past: at the deadline, the schedule's next wake is its retry");
+        fload_settle();
+        check(os64_streq(load_log(),"a,page") && a->sheets[0].waiting && load_count_true(load_root()),
+              "frame load print sheet past: the pass the retry wakes releases the load, the sheet still out");
+        past_was=s_cost.past[PAST_TIMERS];
+        pictures_schedule();
+        check(s_cost.past[PAST_TIMERS]==past_was,"frame load print sheet past: the idle pass after offers nothing past");
+        load_drop();
+    }
+    /* While a frame of its own holds the load too, the sheets' deadline is
+     * not offered, past or not: the frame's load ends that hold, and the
+     * pass it ends asks again. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<link rel=stylesheet media=print href=s.css><iframe id=g src=g.html></iframe>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<script src=hold.js></script><script>addEventListener('load',function(){parent.parent.note('g')})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0].waiting && a->frames_loading==1 &&
+          os64_streq(load_log(),"-"),
+          "frame load print sheet held twice: the frame's load waits for its sheet and its own frame");
+    now_ms=a->frame_sheets_due+1;
+    {
+        uint64_t past_was=s_cost.past[PAST_TIMERS];
+        pictures_schedule();
+        check(s_cost.past[PAST_TIMERS]==past_was,
+              "frame load print sheet held twice: past the sheet's deadline, its frame still loading, nothing past is offered");
+    }
+    check(script_land("/hold.js",""),"frame load print sheet held twice: the inner frame's script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"g,a,page") && load_count_true(load_root()),
+          "frame load print sheet held twice: the inner frame's load, then the frame's, then the page's");
+    load_drop();
     /* A frame navigated after the page's load has no parent's wait: its
      * print sheet's deadline is the only wake for its load, and once its
      * load is done, an idle pass offers it no more. */

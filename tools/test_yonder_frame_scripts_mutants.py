@@ -199,20 +199,31 @@ mutants = [
      '    if (!c->frame_going && !page_root(c)->frames_departed)\n        frame_gather(c);\n', '', CASES),
     # A HOLDER WITH A DEADLINE OFFERS IT WHILE IT HOLDS, and not after.
     ('frame-load-sheets-wake-missing', YONDER,
-     '        if ((p->frame_events_owed & FRAME_OWES_LOAD) && frame_sheets_coming(p, planned))\n'
+     '        if (frame_load_waits_on_sheets(p))\n'
      '            deadline_offer(&d, p->frame_sheets_due, PAST_TIMERS);\n', '', CASES),
     ('frame-load-sheets-wake-outlives-its-hold', YONDER,
-     '        if ((p->frame_events_owed & FRAME_OWES_LOAD) && frame_sheets_coming(p, planned))\n',
+     '        if (frame_load_waits_on_sheets(p))\n',
      '        if (p->frame_sheets_due != 0)\n', CASES),
+    # The schedule asks no time: whether the sheets' wait is over is the
+    # judge's alone, and a deadline passed since the judge is still offered.
+    ('frame-load-sheets-wake-asks-the-time', YONDER,
+     '        if (frame_load_waits_on_sheets(p))\n',
+     '        if (frame_load_waits_on_sheets(p) && planned < p->frame_sheets_due)\n', CASES),
+    # While another holder holds the load, nothing is offered for the
+    # sheets, so a past deadline is not offered pass after pass.
+    ('frame-load-sheets-wake-beside-its-frames', YONDER,
+     '           c->frames_loading == 0 && frame_sheets_out(c);',
+     '           frame_sheets_out(c);', CASES),
     ('frame-load-waits-for-its-frames', YONDER,
      '    return c->frames_loading == 0 && !frame_sheets_coming(c, now);',
      '    return !frame_sheets_coming(c, now);', CASES),
     ('frame-load-waits-for-sheets', YONDER,
-     '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)\n        return false;\n    for',
-     '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due || true)\n        return false;\n    for', CASES),
+     '    return now < c->frame_sheets_due && frame_sheets_out(c);',
+     '    return now < c->frame_sheets_due && frame_sheets_out(c) && false;', CASES),
+    # A judge at or after the sheets' deadline never answers "held".
     ('frame-sheets-wait-bounded', YONDER,
-     '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)\n        return false;\n    for',
-     '    if (c->frame_sheets_due == 0 || now == UINT64_MAX)\n        return false;\n    for', CASES),
+     '    return now < c->frame_sheets_due && frame_sheets_out(c);',
+     '    return frame_sheets_out(c);', CASES),
     # Its load step owes its iframe's load; a refusal or a failure owes it
     # too, and the starting blank of an iframe with no src.
     ('frame-load-owes-element-load', YONDER,
