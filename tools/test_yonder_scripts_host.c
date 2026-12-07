@@ -16867,7 +16867,9 @@ static void frames_script_cases(void) {
     loop_page("<p id=out>-</p><script>document.addEventListener('DOMContentLoaded',"
               "function(){out.textContent='page'})</script><iframe id=a src=f.html></iframe>");
     (void)loop_settle();
-    (void)frames_load_settle(NULL);
+    /* The frame's load landed and stepped, and its inline script run, so
+     * its parse ends and its DOMContentLoaded waits for d.js. */
+    frames_scripts_settle();
     (void)loop_settle();
     Page *root=g.stream.active ? &g.stream.page : &g.page;
     a=frames_of(root,"a");
