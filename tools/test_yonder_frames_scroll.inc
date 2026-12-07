@@ -1,10 +1,14 @@
 /* A FRAME'S DAMAGE AND SCROLL (IFRAME.md § The Page tree, F.9.4; yonder.c's
  * frames_mark, wheel_in, frame_bars): what a frame's document marks lands
  * where it shows, less its scroll and cut to its content box, or the whole
- * view under an effect; the wheel scrolls the frame under the pointer
- * while it can, then its parent; `scrolling=no` and a hidden root keep it
- * still; its bars are drawn over it; a fragment scrolls it; a relayout
- * holds its scroll inside its document. The parent and child are
+ * view under an effect, through a frame inside a frame and a scrolled
+ * container; the wheel scrolls the frame under the pointer while it can,
+ * then its parent, passing over a frame drawn through a matrix or past the
+ * paint's depth but not one a transform only moves; `scrolling=no`, set
+ * in markup or by script, and a hidden root keep it still, the answer
+ * kept and not looked up at each paint or notch; its bars are drawn over
+ * it, the thumb on its track; a fragment scrolls it; a relayout holds its
+ * scroll inside its document. The parent and child are
  * test_yonder_frames_paint.inc's: the content box is 200 by 100 at
  * 104,54, the child 530 tall, so it scrolls 430. */
 static bool frames_reach_is(int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -131,7 +135,12 @@ static void frames_scroll_round(void) {
         frames_load_drop();
     }
 
-    /* A transformed frame box: the wheel goes to what holds it. */
+    /* A frame drawn through a matrix, its own box's or a box's round it:
+     * the wheel goes to what holds it. A transform that only moves the box
+     * (a lightbox's translate, rotate(0), scale(1)) is no matrix, and the
+     * wheel scrolls the frame where it is drawn. The wrapper holds the
+     * frame's border box at its own corner, so a half turn draws it where
+     * it was. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style='transform:rotate(180deg)'></iframe>"
                      "<div style=height:2000px></div>","https://fixture.test/page",true);
@@ -139,8 +148,165 @@ static void frames_scroll_round(void) {
     a=frames_of(&g.page,"a");
     frames_wheel(150,100,1);
     check(a!=NULL && a->frame_scroll.y==0 && g.sy==step,
-          "frames scroll: the wheel over a transformed frame scrolls what holds it");
+          "frames scroll: the wheel over a turned frame scrolls what holds it");
     scroll_to(0,0);
+    frames_load_drop();
+    static const struct { const char *transform; bool through, centred; const char *what; } wraps[] = {
+        {"rotate(180deg)",true,false,"frames scroll: the wheel over a frame in a turned box scrolls what holds it"},
+        {"translate(10px,20px)",false,false,
+         "frames scroll: the wheel over a frame in a translated box scrolls the frame"},
+        {"translate(-50%,-50%)",false,true,
+         "frames scroll: the wheel over a frame in a box centred by translate scrolls the frame"},
+        {"rotate(0deg)",false,false,"frames scroll: rotate(0) is no matrix, and the wheel scrolls the frame"},
+        {"scale(1)",false,false,"frames scroll: scale(1) is no matrix, and the wheel scrolls the frame"},
+    };
+    for (size_t k=0;k<sizeof(wraps)/sizeof(wraps[0]);k++) {
+        char page[600];
+        /* The centred one is a lightbox: fixed at the view's middle, moved
+         * back by half its size, so its frame's content box lies at
+         * 300,250 to 500,350 in the 800 by 600 view. */
+        bool centred=wraps[k].centred;
+        snprintf(page,sizeof(page),FRAMES_PAINT_PARENT "<div style='position:%s;left:%s;top:%s;width:208px;"
+                 "height:108px;transform:%s'><iframe id=a src=f.html style=left:0;top:0></iframe></div>"
+                 "<div style=height:2000px></div>",centred ? "fixed" : "absolute",centred ? "50%" : "100px",
+                 centred ? "50%" : "50px",wraps[k].transform);
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+        frames_load_page(page,"https://fixture.test/page",true);
+        frames_paint_settle();
+        a=frames_of(&g.page,"a");
+        frames_wheel(centred ? 400 : 160,centred ? 300 : 110,1);
+        check(a!=NULL && a->tree!=NULL && (wraps[k].through ? a->frame_scroll.y==0 && g.sy==step
+                                                            : a->frame_scroll.y==step && g.sy==0),wraps[k].what);
+        scroll_to(0,0);
+        frames_load_drop();
+    }
+
+    /* The wheel enters no frame the paint does not draw: a script's chain
+     * past FRAME_PAINT_DEPTH, each frame filling the last, the levels from
+     * that depth down each taller than its box. The deepest drawn takes
+     * the notch; none below it moves. */
+    frames_load_page("<style>html,body{margin:0;background:#0000ff}</style><p></p>","https://fixture.test/page",true);
+    frames_paint_settle();
+    const int deep=FRAME_PAINT_DEPTH+4;
+    char chain[800];
+    snprintf(chain,sizeof(chain),
+             "var d=document;for(var i=1;i<=%d;i++){var f=d.createElement('iframe');f.id='k';"
+             "f.style.cssText='display:block;border:0;width:300px;height:200px';"
+             "(d.body||d.documentElement).appendChild(f);"
+             "if(i-1>=%d){var t=d.createElement('div');t.style.height='1000px';(d.body||d.documentElement).appendChild(t)}"
+             "d=f.contentDocument;if(d.body)d.body.style.margin='0'}"
+             "var t=d.createElement('div');t.style.height='1000px';(d.body||d.documentElement).appendChild(t)",
+             deep,FRAME_PAINT_DEPTH);
+    check(frames_js(chain),"frames scroll: a script builds a chain of frames past the paint's depth");
+    frames_paint_settle();
+    g.view.bounds=(os64_gui_rect_t){0,0,800,600};
+    frames_wheel(150,100,1);
+    int depth=0, moved_at=0, moved=0;
+    for (Page *k=frames_of(&g.page,"k");k!=NULL;k=frames_of(k,"k")) {
+        depth++;
+        if (k->frame_scroll.y!=0) { moved++; moved_at=depth; }
+    }
+    check(depth==deep && moved==1 && moved_at==FRAME_PAINT_DEPTH,
+          "frames scroll: the wheel enters no frame past the paint's depth, the deepest drawn scrolled");
+    frames_load_drop();
+
+    /* THE KEPT ANSWER: repaints and notches over an overflowing frame look
+     * up no attribute. `scrolling` set on the element is decided again at
+     * the frames' turn, the frame's content box marked so the bar goes at
+     * once: set here straight on the document, so the mark is the turn's
+     * and not a parent relayout's. A script removing it brings the bar
+     * back. The child is unscrolled, so its thumb is at the top of its
+     * track, over the child's red strip. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe><div style=height:2000px></div>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    uint64_t decided=s_frames_person_decided;
+    for (int k=0;k<4;k++) { os64_free(stand_in_shot()); frames_wheel(150,100,1); frames_wheel(150,100,-1); }
+    px=stand_in_shot();
+    check(a!=NULL && s_frames_person_decided==decided && a->frame_scroll.y==0 && frames_px(px,301,60)==BOX_BAR_THUMB,
+          "frames scroll: repaints and notches over a frame decide nothing again");
+    os64_free(px);
+    parts=s_damage_since.parts_frame;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    check(a!=NULL && os64_html_set_attr(frames_doc(&g.page),(os64_html_node_t *)a->frame,"scrolling","no",2)==OS64_HTML_OK,
+          "frames scroll: scrolling=no set on the element");
+    frames_turn();
+    check(a!=NULL && a->frame_person==0 && s_damage_since.parts_frame==parts+1 && frames_reach_is(104,54,200,100),
+          "frames scroll: scrolling set is decided at the frames' turn, the frame's content box marked");
+    px=stand_in_shot();
+    check(frames_px(px,301,60)==0xff0000u,"frames scroll: scrolling set takes the bar");
+    os64_free(px);
+    frames_wheel(150,100,1);
+    check(a!=NULL && a->frame_scroll.y==0 && g.sy==step,"frames scroll: scrolling set stops the wheel");
+    scroll_to(0,0);
+    check(frames_js("document.getElementById('a').removeAttribute('scrolling')"),
+          "frames scroll: a parent script removes scrolling");
+    frames_turn();
+    px=stand_in_shot();
+    check(a!=NULL && a->frame_person==(FRAME_PERSON_X|FRAME_PERSON_Y) && frames_px(px,301,60)==BOX_BAR_THUMB,
+          "frames scroll: scrolling removed by script brings the bar back");
+    os64_free(px);
+
+    /* The thumb keeps to its track: the frame scrolled to its end, then
+     * its box made taller while its layout is not run (as when one is
+     * refused), so the scroll was clamped to a shorter view than the one
+     * painted. The thumb ends at the foot of its track. */
+    (void)frame_scroll_set(a,(flow_point_t){0,430});
+    check(frames_js("document.getElementById('a').style.height='400px'"),"frames scroll: a parent script makes the frame taller");
+    relayout(true);
+    px=stand_in_shot();
+    check(a!=NULL && a->frame_scroll.y==430 && a->laid_height==100 && frames_px(px,301,200)==BOX_BAR_THUMB,
+          "frames scroll: the thumb stays on its track when the view painted outgrew the one laid out");
+    os64_free(px);
+    frames_load_drop();
+
+    /* A FRAME INSIDE A FRAME: the child's part less its own scroll and its
+     * parent frame's, cut to each content box. The inner frame's content
+     * box is 100 by 50 at 20,10 in the outer frame's document, so 124,64
+     * in the view. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    fake_answer(NULL,"https://fixture.test/n.html",200,html_type,
+                "<style>html{background:#00ff00}body{margin:0}iframe{position:absolute;left:20px;top:10px;"
+                "width:100px;height:50px;border:0}</style><iframe id=b src=f.html></iframe>"
+                "<div style=height:500px></div>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=n.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    Page *b=a!=NULL ? frames_of(a,"b") : NULL;
+    check(b!=NULL && b->tree!=NULL,"frames scroll: a frame inside a frame is laid out");
+    if (b!=NULL) {
+        s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+        doc_mark(b,(os64_gui_rect_t){10,10,20,20});
+        check(frames_reach_is(134,74,20,20),"frames scroll: a frame inside a frame marks where it shows");
+        (void)frame_scroll_set(b,(flow_point_t){0,4});
+        (void)frame_scroll_set(a,(flow_point_t){0,5});
+        s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+        doc_mark(b,(os64_gui_rect_t){10,10,20,20});
+        check(frames_reach_is(134,74-4-5,20,20),"frames scroll: less its own scroll and its parent frame's");
+        (void)frame_scroll_set(b,(flow_point_t){0,0});
+        (void)frame_scroll_set(a,(flow_point_t){0,30});
+        s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+        doc_mark(b,(os64_gui_rect_t){0,0,100,50});
+        check(frames_reach_is(124,54,100,30),"frames scroll: cut to its parent frame's content box");
+    }
+    frames_load_drop();
+
+    /* A frame inside a scrolled container: less the container's scroll.
+     * The container is positioned, so the frame's box is placed in it, at
+     * 104,54 while the container is at its top. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<div id=s style='position:absolute;left:0;top:0;width:400px;height:300px;"
+                     "overflow:auto'><iframe id=a src=f.html></iframe><div style=height:2000px></div></div>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    frames_wheel(50,250,1);
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    if (a!=NULL) doc_mark(a,(os64_gui_rect_t){10,10,20,20});
+    check(a!=NULL && g.sy==0 && frames_reach_is(114,64-step,20,20),
+          "frames scroll: a frame in a scrolled container marks less the container's scroll");
     frames_load_drop();
 
     /* An effect round the frame marks the whole view. */

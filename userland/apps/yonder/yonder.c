@@ -1040,6 +1040,15 @@ typedef struct Page {
     // device pixels: 0,0 at every commit, held inside its document by
     // frame_scroll_set, moved by its fragment and by the wheel.
     flow_point_t frame_scroll;
+    // The axes a person may scroll its view on (FRAME_PERSON_X, _Y), as
+    // frame_person_decide last found them: at each layout of it, when its
+    // tree goes, and when its parent's document version moves
+    // (frames_follow), which an attribute's change moves. The wheel and
+    // its bars read this, so neither looks up an attribute. At its
+    // parent, `frames_version`, the document version its frames were last
+    // decided at.
+    uint8_t frame_person;
+    uint64_t frames_version;
     // The fragment of the address it committed, to be scrolled to at its
     // first layout after the commit (frame_lay_out), empty for none.
     char frame_fragment[256];
@@ -3916,9 +3925,10 @@ static uint64_t s_frames_gather_walks;
 static bool s_frames_layout_owed;
 static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid, s_frames_box_lookups;
 // A frame's paint and scroll: the frames' documents painted into their
-// boxes (pane_frame), and the frames' views a person's wheel moved (the
-// host's cases read them).
-static uint64_t s_frames_painted, s_frames_scrolled;
+// boxes (pane_frame), the frames' views a person's wheel moved, and the
+// times the axes a person may scroll a frame on were decided
+// (frame_person_decide) (the host's cases read them).
+static uint64_t s_frames_painted, s_frames_scrolled, s_frames_person_decided;
 
 // The document holding `p`'s frames: the parse's while the page arrives
 // (what stream_page gives its Page, read without its copies).
@@ -4033,10 +4043,46 @@ static void frames_mark_removed(Page *p)
     }
 }
 
+// The axes a person may scroll FRAME `c`'s view on, kept in its Page
+// (frame_person): none when its element says `scrolling` is no, off or
+// noscroll (HTML's rendering of frames, ASCII case folded), nor while it
+// has no tree; else each axis whose view overflow is not hidden or clip —
+// its root element's, or its body's when its root's is visible on both
+// axes (CSS Overflow 3 § 3.3). A fragment, and a script, scroll it either
+// way, as they do a hidden box. True when the answer changed.
+#define FRAME_PERSON_X 1
+#define FRAME_PERSON_Y 2
+static bool frame_person_decide(Page *c)
+{
+    uint8_t was = c->frame_person;
+    c->frame_person = 0;
+    const os64_html_attr_t *no = c->frame != NULL ? os64_html_attr(c->frame, "scrolling") : NULL;
+    const flow_box_t *root = c->tree != NULL ? flow_root(c->tree) : NULL;
+    if (root != NULL && (no == NULL || (!os64_streq_nocase(no->value, "no") && !os64_streq_nocase(no->value, "off") &&
+                                        !os64_streq_nocase(no->value, "noscroll")))) {
+        const flow_style_t *s = root->style;
+        if (s->overflow_x == FLOW_OVERFLOW_VISIBLE && s->overflow_y == FLOW_OVERFLOW_VISIBLE)
+            for (const flow_box_t *b = root->first; b != NULL; b = b->next)
+                if (b->node != NULL && b->node->kind == OS64_HTML_ELEMENT && b->node->tag == OS64_HTML_TAG_BODY &&
+                    b->pseudo == 0) {
+                    s = b->style;
+                    break;
+                }
+        if (s->overflow_x != FLOW_OVERFLOW_HIDDEN && s->overflow_x != FLOW_OVERFLOW_CLIP)
+            c->frame_person |= FRAME_PERSON_X;
+        if (s->overflow_y != FLOW_OVERFLOW_HIDDEN && s->overflow_y != FLOW_OVERFLOW_CLIP)
+            c->frame_person |= FRAME_PERSON_Y;
+    }
+    s_frames_person_decided++;
+    return c->frame_person != was;
+}
+
 // Each Page's frames matched to its document when its placement stamp
 // moved; then, when its src stamp moved, each frame whose element is
 // marked navigates (a `src` set, to any value, or removed), its mark
-// cleared.
+// cleared; then, when its document's version moved, the axes a person may
+// scroll each frame on are decided again, a frame whose answer changed
+// marked so its bars follow.
 static void frames_follow(Page *p)
 {
     os64_html_document_t *doc = p->frame_going ? NULL : frames_doc(p);
@@ -4054,6 +4100,13 @@ static void frames_follow(Page *p)
                     os64_html_iframe_src_clear(c->frame);
                     frame_navigate(c);
                 }
+        }
+        uint64_t version = os64_html_version(doc);
+        if (version != p->frames_version) {
+            p->frames_version = version;
+            for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+                if (!c->frame_going && frame_person_decide(c) && c->tree != NULL)
+                    frames_mark(c, NULL);
         }
     }
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
@@ -5271,6 +5324,7 @@ static void frame_tree_drop(Page *c)
         frames_mark(c, NULL);
     tree_free(c->tree);
     c->tree = NULL;
+    (void)frame_person_decide(c);
     yonder_paint_cache_empty(c->frame_paint_cache);
     garb_cascade_free(c->cascade);
     c->cascade = NULL;
@@ -5697,6 +5751,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
         sheet_table_free(page_doc(c), kept.sheets, kept.nsheets);
         c->frame_restage_owed = false;
     }
+    (void)frame_person_decide(c);
     frame_judged_now(c, zoom, !laid, box.w, box.h);
     if (!laid) {
         if (!c->frame_judged.said) {
@@ -25891,8 +25946,10 @@ static bool reaches_box(const Page *p, const flow_box_t *box, int32_t x, int32_t
 }
 
 // One bar along an axis: `track` in document coordinates, the thumb where
-// `at` of `range` puts it, cut to `clip` — what clips the box, in document
-// coordinates, or the view when nothing does.
+// `at` of `range` puts it, `at` held to 0 to `range` so the thumb stays on
+// its track whatever the scroll was clamped against (a frame's, to the
+// size it was last laid out at), cut to `clip` — what clips the box, in
+// document coordinates, or the view when nothing does.
 static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, int32_t range,
                     bool show_track, os64_gui_rect_t clip)
 {
@@ -25912,7 +25969,7 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
     int64_t thumb = len * len / (len + range);
     if (thumb < BOX_BAR_THUMB_MIN)
         thumb = len < BOX_BAR_THUMB_MIN ? len : BOX_BAR_THUMB_MIN;
-    int64_t from = (len - thumb) * at / range;
+    int64_t from = (len - thumb) * (at < 0 ? 0 : at > range ? range : at) / range;
     os64_gui_rect_t r = track;
     if (across) {
         r.x = (int32_t)(track.x + from);
@@ -25958,38 +26015,17 @@ static void box_bars(Glass *gl, os64_gui_rect_t view, const Page *p)
 }
 
 // Whether a person may scroll FRAME `c`'s view on one axis (the y, or the
-// x for `across`): not when its element says `scrolling` is no, off or
-// noscroll (HTML's rendering of frames, ASCII case folded), nor when its
-// view's overflow on that axis is hidden or clip — its root element's, or
-// its body's when its root's is visible on both axes (CSS Overflow 3 §
-// 3.3). A fragment, and a script, scroll it either way, as they do a
-// hidden box.
+// x for `across`), as its Page keeps it (frame_person_decide).
 static bool frame_person_scrolls(const Page *c, bool across)
 {
-    const os64_html_attr_t *no = os64_html_attr(c->frame, "scrolling");
-    if (no != NULL && (os64_streq_nocase(no->value, "no") || os64_streq_nocase(no->value, "off") ||
-                       os64_streq_nocase(no->value, "noscroll")))
-        return false;
-    const flow_box_t *root = c->tree != NULL ? flow_root(c->tree) : NULL;
-    if (root == NULL)
-        return false;
-    const flow_style_t *s = root->style;
-    if (s->overflow_x == FLOW_OVERFLOW_VISIBLE && s->overflow_y == FLOW_OVERFLOW_VISIBLE)
-        for (const flow_box_t *b = root->first; b != NULL; b = b->next)
-            if (b->node != NULL && b->node->kind == OS64_HTML_ELEMENT && b->node->tag == OS64_HTML_TAG_BODY &&
-                b->pseudo == 0) {
-                s = b->style;
-                break;
-            }
-    flow_overflow_t o = across ? s->overflow_x : s->overflow_y;
-    return o != FLOW_OVERFLOW_HIDDEN && o != FLOW_OVERFLOW_CLIP;
+    return (c->frame_person & (across ? FRAME_PERSON_X : FRAME_PERSON_Y)) != 0;
 }
 
-// FRAME `c`'s own bars, over the inside of its view's far edges (its view
-// `w` by `h`, in its document's coordinates at its scroll): one on each
-// axis a person may scroll (frame_person_scrolls) where its document
-// reaches past its view, as a box's `auto` bar, then the bars of its
-// scrolled boxes.
+// FRAME `c`'s bars: those of its scrolled boxes, then over them its own,
+// over the inside of its view's far edges (its view `w` by `h`, in its
+// document's coordinates at its scroll): one on each axis a person may
+// scroll (frame_person_scrolls) where its document reaches past its view,
+// as a box's `auto` bar.
 static void frame_bars(Glass *gl, os64_gui_rect_t view, const Page *c, int32_t w, int32_t h)
 {
     box_bars(gl, view, c);
@@ -26479,7 +26515,8 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
 // fill is drawn, and so are frames a script builds below them, down to
 // this depth. Each level costs the window thread's stack a paint (IFRAME.md
-// § The Page tree, F.9.3's paragraph, has the measure).
+// § The Page tree, F.9.3's paragraph, has the measure). The wheel keeps to
+// it too, since a frame not drawn is no frame a person can scroll.
 #define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
 
 // A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
@@ -28322,15 +28359,17 @@ static void picture_button_at(int32_t x, int32_t y)
         form_send(os64_page_control_for(page_model(&g.page), b->node), OS64_PAGE_ACTIVATE_CONTROL);
 }
 
-// Whether `box` or a box round it in its tree is drawn through a matrix,
-// so that where a point inside it lies takes the matrix's inverse.
-static bool box_turned(const flow_box_t *box)
+// Whether `box` or a box round it in its tree is drawn through a matrix
+// (libflow's flow_box_through: a flat transform that does more than move
+// it), so that where a point inside it lies takes the matrix's inverse. A
+// transform that only moves a box is no matrix: flow_box_doc_offset
+// carries its move.
+static bool box_through(const flow_box_t *box, flow_point_t scroll)
 {
-    for (const flow_box_t *b = box; b != NULL; b = b->parent) {
-        const flow_style_t *s = b->style;
-        if (s->transform || s->translate || s->rotate || s->scale)
+    double m[6];
+    for (const flow_box_t *b = box; b != NULL; b = b->parent)
+        if (flow_box_through(b, scroll, m, NULL, NULL))
             return true;
-    }
     return false;
 }
 
@@ -28341,23 +28380,26 @@ static bool box_turned(const flow_box_t *box)
 // person may scroll (frame_person_scrolls). That is browsers' scroll
 // chaining (CSS Overscroll 1 § 2), with every notch chained afresh where
 // they latch a gesture to the scroller it began on (DEBTS.md, "A wheel's
-// notches are chained one at a time"). A frame drawn through a matrix is
-// passed over, the notch going to what holds it. False when nothing
-// moved: the page on screen's view is its caller's to scroll.
-static bool wheel_in(Page *p, int32_t x, int32_t y, int32_t dx, int32_t dy)
+// notches are chained one at a time"). A frame whose box, or a box round
+// it in `p`'s tree, is drawn through a matrix (box_through) is passed
+// over, the notch going to what holds it, as is a frame the paint does not
+// draw (`deep`, how many frames deep `p` is, at FRAME_PAINT_DEPTH). False
+// when nothing moved: the page on screen's view is its caller's to scroll.
+static bool wheel_in(Page *p, int32_t deep, int32_t x, int32_t y, int32_t dx, int32_t dy)
 {
     flow_tree_t *t = p->tree;
     if (t == NULL)
         return false;
     flow_point_t scroll = page_scroll(p);
     const flow_box_t *b = p == &g.page ? page_hit(x, y, scroll) : flow_hit(t, x, y, scroll);
-    Page *child = b != NULL && b->node != NULL ? frames_child_of(p, b->node) : NULL;
-    if (child != NULL && child->tree != NULL && !box_turned(b)) {
+    Page *child = b != NULL && b->node != NULL && deep < FRAME_PAINT_DEPTH ? frames_child_of(p, b->node) : NULL;
+    if (child != NULL && child->tree != NULL && !box_through(b, scroll)) {
         os64_gui_rect_t content = yonder_content_rect(b);
         flow_point_t at = flow_box_doc_offset(b, scroll);
         int64_t cx = (int64_t)x - content.x - at.x, cy = (int64_t)y - content.y - at.y;
         if (cx >= 0 && cy >= 0 && cx < content.w && cy < content.h &&
-            wheel_in(child, (int32_t)(cx + child->frame_scroll.x), (int32_t)(cy + child->frame_scroll.y), dx, dy))
+            wheel_in(child, deep + 1, (int32_t)(cx + child->frame_scroll.x), (int32_t)(cy + child->frame_scroll.y),
+                     dx, dy))
             return true;
     }
     bool moved = false;
@@ -28400,7 +28442,7 @@ static bool wheel_box(int32_t x, int32_t y, int32_t dx, int32_t dy)
     os64_gui_rect_t v = g.view.bounds;
     if (g.page.tree == NULL || x < v.x || y < v.y || x >= v.x + v.w || y >= v.y + v.h)
         return false;
-    return wheel_in(&g.page, x - v.x + g.sx, y - v.y + g.sy, dx, dy);
+    return wheel_in(&g.page, 0, x - v.x + g.sx, y - v.y + g.sy, dx, dy);
 }
 
 static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_t *ev)
