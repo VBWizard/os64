@@ -777,8 +777,13 @@ keeps every sample in that frame until every button is up, its hit cut
 at the frame's document (`s_gesture`), which is other browsers' implicit
 capture across documents. A gesture cannot outlive its buttons: a sample
 saying no button is down ends it whatever became of its release, and so
-does a frame that can no longer be pointed at, its binding's gesture
-cancelled. The classic input queues the same boundaries as `mouseover`
+does a frame that can no longer be pointed at. A gesture that ends
+without its own release ends in one function (`gesture_end`), which
+leaves the frame's binding agreeing: its gesture cancelled (its capture
+and its suppressed compatibility events with it), its hover levels
+forgotten and the binding owing the word that the pointer left, a move
+with no button down that ends libdom's drain after a cancel, so the next
+input to reach it is delivered whole. The classic input queues the same boundaries as `mouseover`
 and `mouseout`, as it does at the root (no `mouseenter` or `mouseleave`
 there either), and follows no drag: a primary press in a frame is held
 for its release alone (`frame_press_hold`, `s_press_page`), the click

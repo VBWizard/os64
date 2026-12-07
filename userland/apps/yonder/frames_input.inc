@@ -191,9 +191,53 @@ static void hover_chain_clear(int32_t from)
         s_nhover = from;
 }
 
+// The hover chain forgets `p`'s level and the levels under it, which name
+// its frames. With the Modern Web's input each one's binding owes the word
+// that the pointer left (frame_pointer_stale), since nothing tells it now;
+// with the classic DOM a level forgotten is told nothing.
+static void hover_forget(const Page *p)
+{
+    for (int32_t k = 1; k < s_nhover; k++)
+        if (s_hover[k].page == p) {
+            for (int32_t j = k; j < s_nhover && g.modern; j++)
+                if (s_hover[j].page != NULL)
+                    s_hover[j].page->frame_pointer_stale = true;
+            hover_chain_clear(k);
+            return;
+        }
+}
+
 // The frame a press began in, which takes every sample until every button
-// is up; NULL when no press is, or when the root's binding has it.
+// is up; NULL when no press is, or when the root's binding has it. It is
+// set by the press and cleared by the release that ends it (pointer_frames)
+// or by gesture_end.
 static Page *s_gesture;
+
+// A FRAME'S GESTURE THAT ENDS WITHOUT ITS OWN RELEASE ends here (a sample
+// saying no button is down, input lost, its frame unplaceable, its tree or
+// its document gone, the page replaced), and its binding is left agreeing:
+// owed the cancel of its gesture (libdom's, which tells pointercancel and
+// lostpointercapture and clears the capture, the capture asked for and the
+// compatibility events' suppression, at the binding's next sample or now
+// by the caller's CANCEL sample), and its hover levels forgotten, which
+// marks its binding stale (hover_forget): the chain holds the gesture's
+// frame from its press, which put it at the chain's foot, and nothing
+// forgets that level while the gesture lasts without marking it stale,
+// except its document going, whose next document owes nothing. So the next
+// sample that reaches the frame is preceded by the word that the pointer
+// left (pointer_out_owed): a move with no button down, which runs the
+// cancel and ends the drain libdom keeps after one, so a press after it is
+// delivered whole. The frame whose gesture it was, NULL for none.
+static Page *gesture_end(void)
+{
+    Page *c = s_gesture;
+    if (c == NULL)
+        return NULL;
+    s_gesture = NULL;
+    yonder_scripts_pointer_cancel(page_host(c));
+    hover_forget(c);
+    return c;
+}
 
 // THE FOCUSED DOCUMENT: the Page whose document holds the focus while the
 // view has it, NULL for the root. An unprevented primary press in a
@@ -283,8 +327,9 @@ static void frame_press_hold(Page *p, const os64_html_node_t *node)
 // a frame's (s_press_page) together, so a frame's press never outlives the
 // root's (input lost, the page replaced, a release, a move saying no
 // button is down). A frame's gesture in the Modern Web's input ends with
-// them: its cancel is owed, and pointer_cancel_run delivers it at the
-// loop's next turn. Each path that ends the root's press ends it here.
+// them: its cancel is owed, and pointer_cancel_run ends it (gesture_end)
+// and delivers the cancel at the loop's next turn. Each path that ends the
+// root's press ends it here.
 static void press_let_go(void)
 {
     if (g.pressed_node != NULL)
@@ -306,28 +351,18 @@ static bool page_in(const Page *p, const Page *c)
 
 // `c` lost its tree (frame_tree_drop), so neither it nor a frame inside it
 // can be pointed at until it is laid out again. The hover chain (the hit's
-// memo too) forgets their levels, each one's binding (the
-// Modern Web's pointer state) owing the word that the pointer left
-// (frame_pointer_stale), since no place in it can be computed to say so
-// now, and with the classic DOM a mouseout is not sent for want of a
-// place; a gesture in one ends as one in a document
-// that goes does, its binding's own gesture cancelled at its next sample;
-// a press held in one is let go. The focus stays: a restage passes, and a
-// person typing in a frame whose sheets restage it goes on typing there,
-// since a key needs no place.
+// memo too) forgets their levels (hover_forget), since no place in them
+// can be computed to say the pointer left now, and with the classic DOM a
+// mouseout is not sent for want of a place; a gesture in one ends
+// (gesture_end), the rest of it drained as one in a document that goes
+// is; a press held in one is let go. The focus stays: a restage passes,
+// and a person typing in a frame whose sheets restage it goes on typing
+// there, since a key needs no place.
 static void input_treeless(Page *c)
 {
-    for (int32_t k = 1; k < s_nhover; k++)
-        if (s_hover[k].page == c) {
-            for (int32_t j = k; j < s_nhover && g.modern; j++)
-                if (s_hover[j].page != NULL)
-                    s_hover[j].page->frame_pointer_stale = true;
-            hover_chain_clear(k);
-            break;
-        }
+    hover_forget(c);
     if (s_gesture != NULL && page_in(s_gesture, c)) {
-        yonder_scripts_pointer_cancel(page_host(s_gesture));
-        s_gesture = NULL;
+        (void)gesture_end();
         if (s_pointer_buttons)
             s_pointer_draining = true;
     }
@@ -355,11 +390,13 @@ static void input_release(const Input *in);
 // `c`'s document is going (it is freed, or a navigation commits another):
 // every input state naming `c` or a node of its document lets go. The
 // hover chain (the hit's memo too) forgets its level and the levels under
-// it, which name its frames; a gesture in it ends, the rest of the
-// gesture draining as a page replaced under it drains (s_pointer_draining);
-// its classic press and queued inputs are let go. A FREED frame that holds
-// the focus gives it to its parent's document with no event (HTML's focus
-// fixup fires none); one whose document only changes keeps it.
+// it, which name its frames; a gesture in it ends (gesture_end), the rest
+// of the gesture draining as a page replaced under it drains
+// (s_pointer_draining); its classic press and queued inputs are let go. A
+// FREED frame that holds the focus gives it to its parent's document with
+// no event (HTML's focus fixup fires none); one whose document only changes
+// keeps it. Nothing stale is left owed: the next document has a binding of
+// its own (yonder_frame_navigate makes one), which never held the pointer.
 static void input_scrub(Page *c, bool freed)
 {
     for (int32_t k = 1; k < s_nhover; k++)
@@ -367,8 +404,8 @@ static void input_scrub(Page *c, bool freed)
             hover_chain_clear(k);
             break;
         }
-    if (s_gesture == c) {
-        s_gesture = NULL;
+    if (s_gesture != NULL && page_in(s_gesture, c)) {
+        (void)gesture_end();
         if (s_pointer_buttons)
             s_pointer_draining = true;
     }

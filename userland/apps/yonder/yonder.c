@@ -23819,7 +23819,7 @@ static void inputs_drop(void)
         input_release(&g.inputs[i]);
     g.ninputs = 0;
     hover_chain_clear(0);
-    s_gesture = NULL;
+    (void)gesture_end();
     press_let_go();
     if (g.hover_node != NULL)
         os64_html_release(g.pointer_doc, g.hover_node);

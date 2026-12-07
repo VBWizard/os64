@@ -231,11 +231,11 @@ static bool pointer_still(uint64_t serial)
 // a place that could not be taken down to it) is told it is over nothing,
 // at the point of the sample about to reach it, before that sample: so a
 // binding back under the pointer hears it come in again. A binding still
-// holding a gesture (its tree took it away and cancelled it,
-// input_treeless) is told by a move over nothing with no button down: its
-// cancel runs at that move and tells it the pointer left, and the move
-// ends the drain libdom keeps after a cancel, so the sample after it is
-// heard. Any other is told by a boundary, which sends no move.
+// holding a gesture, or draining after a cancel (its gesture ended without
+// its release, gesture_end), is told by a move over nothing with no button
+// down: a cancel owed runs at that move and tells it the pointer left, and
+// the move ends the drain libdom keeps after a cancel, so the sample after
+// it is heard. Any other is told by a boundary, which sends no move.
 static void pointer_out_owed(Page *p, const os64_dom_event_t *at)
 {
     if (!p->frame_pointer_stale)
@@ -318,13 +318,14 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
 // where the pointer is, the document it is in told by a boundary sample. A
 // press of any button in a frame makes that frame the gesture's document. A
 // gesture cannot outlive its buttons: a sample saying none is down ends a
-// frame's, whose release was lost on the way, and goes to the hover chain
-// (libdom ends the root's itself, taking the buttons from every sample).
+// frame's, whose release was lost on the way (gesture_end), and goes to the
+// hover chain (libdom ends the root's itself, taking the buttons from every
+// sample).
 // Otherwise the hover chain takes the sample (hover_chain_modern).
 static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, int button, PointerDefault *action)
 {
     if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)
-        s_gesture = NULL;
+        (void)gesture_end();
     PageHit h;
     page_hit_deep(x, y, &h);
     const os64_html_node_t *inner = element_deep(&h, NULL);
@@ -340,10 +341,10 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     const HitLevel *where = k >= 0 ? &h.at[k] : gesture != &g.page && page_point_down(gesture, x, y, &off) ? &off : NULL;
     if (where == NULL && gesture != &g.page) {
         // The gesture's frame cannot be pointed at (a frame on the way has
-        // no box or no tree): the gesture ends as one in a document that
-        // goes does, the rest of it drained (input_treeless's rule).
-        yonder_scripts_pointer_cancel(page_host(gesture));
-        s_gesture = NULL;
+        // no box or no tree): the gesture ends (gesture_end) as one in a
+        // document that goes does, the rest of it drained (input_treeless's
+        // rule).
+        (void)gesture_end();
         if (s_pointer_buttons)
             s_pointer_draining = true;
         pointer_native_release();
@@ -361,20 +362,18 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     hover_chain_modern(&h, element_deep(&h, NULL), OS64_DOM_POINTER_BOUNDARY, -1, NULL, x, y);
 }
 
+// The cancel owed: the root binding's, and a frame's gesture ends with it
+// (gesture_end), its cancel delivered now by the same CANCEL sample.
 static void pointer_cancel_run(void)
 {
     if (!s_pointer_cancel_owed) return;
     s_pointer_cancel_owed = false;
-    Page *gesture = s_gesture;
-    s_gesture = NULL;
+    Page *gesture = gesture_end();
     if (!g.modern || !scripts_live()) return;
     os64_dom_pointer_sample_t sample = {.action = OS64_DOM_POINTER_CANCEL};
     pointer_packet(&sample, NULL);
-    // A frame's gesture ends with the root's.
-    if (gesture != NULL && pointer_still(g.page_serial)) {
-        yonder_scripts_pointer_cancel(page_host(gesture));
+    if (gesture != NULL && pointer_still(g.page_serial))
         pointer_packet_in(gesture, &sample, NULL);
-    }
     pointer_native_release();
 }
 

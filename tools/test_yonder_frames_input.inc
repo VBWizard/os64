@@ -12,8 +12,9 @@
  * opening its source; the states let go when a frame goes, by script
  * outside a task or by a handler inside the input's own (ASan reads freed
  * memory as a failure), and when its tree or its box goes; when a press
- * moves the focus; a press whose release is lost; activation; and a move's
- * cost. Each case
+ * moves the focus; a press whose release is lost, and a gesture ended
+ * without its release leaving the frame's binding agreeing; activation;
+ * and a move's cost. Each case
  * runs with the Modern Web's input and the classic input. The parent is the
  * paint cases' (FRAMES_PAINT_PARENT's frame): its frame's content box is
  * 200 by 100 at 104,54 of an 800 by 600 view at zoom 1000. */
@@ -138,6 +139,7 @@ static void fi_going(bool modern);
 static void fi_removed_in_task(bool modern);
 static void fi_focus_rule(bool modern);
 static void fi_release_lost(bool modern);
+static void fi_gesture_end(bool modern);
 static void fi_controls(bool modern);
 static void fi_cost(bool modern);
 static void fi_round(bool modern) {
@@ -156,6 +158,7 @@ static void fi_round(bool modern) {
     fi_removed_in_task(modern);
     fi_focus_rule(modern);
     fi_release_lost(modern);
+    fi_gesture_end(modern);
     fi_controls(modern);
     fi_cost(modern);
 }
@@ -641,6 +644,8 @@ static void fi_treeless(bool modern) {
           fi_name(name,sizeof(name),"the treeless frame is navigated"));
     fi_settle();
     fi_settle();
+    check(a!=NULL && !a->frame_pointer_stale,
+          fi_name(name,sizeof(name),"a treeless frame navigated owes its next document no word for the last one's pointer"));
     fi_move(152,81,0);
     check(a!=NULL && a->tree!=NULL && fi_log_is(a,"mouseover:48,27|mousemove:48,27"),
           fi_name(name,sizeof(name),"a treeless frame navigated hears the pointer come into its next document, owing nothing for the last"));
@@ -672,9 +677,10 @@ static void fi_out_place(bool modern) {
 
 /* The window's input lost mid-press lets a frame's press go with the
  * root's: the pointer's moves and boundaries reach the frame again. With
- * the Modern Web's input the loss cancels the frame's gesture, which tells
- * it the pointer left, and libdom takes the first move after a cancel as
- * the end of its drain; the move after that enters it again. */
+ * the Modern Web's input the loss ends the frame's gesture (gesture_end),
+ * whose cancel tells it the pointer left; the next move is preceded by a
+ * move with no button down, which ends the drain libdom keeps after a
+ * cancel, so that move enters it again and none is lost. */
 static void fi_lost(bool modern) {
     char name[240];
     Page *a=fi_page("","https://fixture.test/f.html",
@@ -690,7 +696,7 @@ static void fi_lost(bool modern) {
     fi_move(160,85,0);
     fi_move(170,88,0);
     fi_move(500,400,0);
-    const char *after=modern ? "mouseover|mousemove|mousedown|mouseout|mouseover|mousemove|mouseout"
+    const char *after=modern ? "mouseover|mousemove|mousedown|mouseout|mouseover|mousemove|mousemove|mouseout"
                              : "mouseover|mousemove|mousedown|mousemove|mousemove|mouseout";
     check(a!=NULL && fi_log_is(a,after),
           fi_name(name,sizeof(name),"after input lost mid-press the frame hears the pointer's moves and its leaving"));
@@ -775,6 +781,24 @@ static void fi_going(bool modern) {
     check(a!=NULL && a->frame_going && fi_log_is(a,""),
           fi_name(name,sizeof(name),"an input queued for a frame then marked going is passed over"));
     if (a!=NULL && !fi_log_is(a,"")) fi_report("queued going",a);
+    frames_load_drop();
+
+    /* A frame whose element gains `sandbox` goes (frames_iframe) while
+     * its element stays connected, its context not removed and its host
+     * serving: inputs_run's own check is what passes its queued input
+     * over. */
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    check(a!=NULL && frames_js("document.getElementById('a').setAttribute('sandbox','')"),
+          fi_name(name,sizeof(name),"the queued input's frame is given a sandbox"));
+    if (a!=NULL) {
+        HitLevel at={a,NULL,46,26,46,26};
+        input_queue_in(a,IN_MOUSEDOWN,page_doc(a)->body,NULL,150,80,&at,0);
+        frames_match(&g.page,page_doc(&g.page));
+        inputs_run();
+    }
+    check(a!=NULL && a->frame_going && fi_log_is(a,""),
+          fi_name(name,sizeof(name),"an input queued for a frame whose element stays but is no longer framed is passed over"));
+    if (a!=NULL && !fi_log_is(a,"")) fi_report("queued sandboxed",a);
     frames_load_drop();
 }
 
@@ -874,6 +898,95 @@ static void fi_release_lost(bool modern) {
     check(fi_out_ends("mouseover:bg|mousedown:bg"),
           fi_name(name,sizeof(name),"after a lost release the pointer and the next press are the parent's"));
     if (!fi_out_ends("mouseover:bg|mousedown:bg")) fi_report("release lost",a);
+    frames_load_drop();
+}
+
+/* Whether frame `a`'s log ends with `tail`. */
+static bool fi_log_ends(const Page *a, const char *tail) {
+    const char *log=a!=NULL ? frames_text_in(a,"log") : "";
+    size_t n=strlen(log), t=strlen(tail);
+    return n>=t && strcmp(log+n-t,tail)==0;
+}
+/* How often `what` is in frame `a`'s log. */
+static int fi_log_count(const Page *a, const char *what) {
+    int n=0;
+    for (const char *s=a!=NULL ? frames_text_in(a,"log") : ""; (s=strstr(s,what))!=NULL; s+=strlen(what)) n++;
+    return n;
+}
+
+/* A frame's gesture that ends without its own release (gesture_end) leaves
+ * its binding agreeing: its capture and its gesture cancelled, and the
+ * word that the pointer left owed before the next input reaches it, so
+ * that input is delivered whole. */
+static void fi_gesture_end(bool modern) {
+    char name[240];
+    /* A lost release while a node holds the pointer's capture (asked for
+     * at its pointerdown, taken at the move after), then a move saying no
+     * button is down: a click on another node of the frame is that node's,
+     * and the capture was lost once. */
+    if (modern) {
+        Page *a=fi_page("","https://fixture.test/f.html",
+                        "<style>html,body{margin:0}#t,#u{position:absolute;top:0;width:100px;height:100px}#t{left:0}"
+                        "#u{left:100px}#log{position:absolute;top:200px}</style><div id=t></div><div id=u></div><p id=log></p>"
+                        "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+                        "for(const t of ['pointerdown','pointerup','mousedown','mouseup','click','gotpointercapture','lostpointercapture'])"
+                        "document.addEventListener(t,e=>L(t+':'+(e.target.id||'-')));"
+                        "document.getElementById('t').addEventListener('pointerdown',e=>e.target.setPointerCapture(e.pointerId))"
+                        "</script>",modern);
+        fi_move(150,80,0);
+        fi_button(true,150,80);
+        fi_move(155,82,1);
+        check(a!=NULL && s_gesture==a && fi_log_ends(a,"pointerdown:t|mousedown:t|gotpointercapture:t"),
+              fi_name(name,sizeof(name),"the capture's fixture is pressed, its node holding the capture"));
+        fi_move(170,85,0);
+        fi_click(260,80);
+        const char *tail="pointerdown:u|mousedown:u|pointerup:u|mouseup:u|click:u";
+        check(a!=NULL && fi_log_ends(a,tail) && fi_log_count(a,"lostpointercapture")==1,
+              fi_name(name,sizeof(name),"after a lost release and a move with no button, a click on another node of the frame is that node's, the capture lost once"));
+        if (!fi_log_ends(a,tail) || fi_log_count(a,"lostpointercapture")!=1) fi_report("lost release under capture",a);
+        frames_load_drop();
+    }
+
+    /* Pressed, its frame hidden, a move, the release while hidden, shown
+     * again and clicked with no move between: the click is whole. The
+     * press's log is laid out before the hide, so the hidden frame has no
+     * change to restage and keeps its tree; and the move comes before the
+     * display's next frame re-hits the pointer (the pointer is held unknown
+     * through the hide's settle, so its turns re-hit nothing, and the move
+     * makes it known again), so the move is what finds the gesture's frame
+     * unplaceable. */
+    const char *whole="mousedown:46,26|mouseup:46,26|click:46,26";
+    Page *a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_move(150,80,0);
+    fi_button(true,150,80);
+    fi_settle();
+    check(frames_js("document.getElementById('a').style.display='none'"),fi_name(name,sizeof(name),"the pressed frame is hidden"));
+    s_pointer_known=false;
+    fi_settle();
+    check(!modern || (s_gesture==a && s_nhover==2 && a->tree!=NULL),
+          fi_name(name,sizeof(name),"the hidden frame keeps its tree, its gesture and its hover level until the move"));
+    fi_move(160,85,1);
+    fi_button(false,160,85);
+    check(frames_js("document.getElementById('a').style.display=''"),fi_name(name,sizeof(name),"the hidden frame is shown again"));
+    fi_settle();
+    fi_click(150,80);
+    check(s_gesture==NULL && fi_log_ends(a,whole),
+          fi_name(name,sizeof(name),"a frame hidden mid-press, released hidden and shown again takes its next click whole"));
+    if (!fi_log_ends(a,whole)) fi_report("hidden mid-press",a);
+    frames_load_drop();
+
+    /* A lost release, the pointer out to the parent, then back and a click
+     * with no move between: the frame's level was forgotten, so the word
+     * that the pointer left still reaches it first, and the click is
+     * whole. */
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_move(150,80,0);
+    fi_button(true,150,80);
+    fi_move(500,400,0);
+    fi_click(150,80);
+    check(s_gesture==NULL && fi_log_ends(a,whole),
+          fi_name(name,sizeof(name),"after a lost release and the pointer out to the parent, a click back in the frame is whole"));
+    if (!fi_log_ends(a,whole)) fi_report("lost release, out and back",a);
     frames_load_drop();
 }
 

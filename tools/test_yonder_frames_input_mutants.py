@@ -37,13 +37,13 @@ CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_script
 # of one file is broken by a tuple of olds and a tuple of news, applied in
 # order.
 #
-# Three lines are kept by a second guard, so breaking one alone changes
-# nothing a case can see, and they have no mutant: inputs_run passing over
-# a going frame's queued input (the frame's context reads removed, so its
-# binding refuses the dispatch), input_scrub clearing frame_pointer_stale
-# (the next document's binding holds no pointer for the word to reach), and
-# press_let_go owing a Modern frame gesture's cancel (a path that can hold
-# such a gesture owes the cancel itself, or clears s_gesture first).
+# One line has no mutant: press_let_go owing a frame gesture's cancel. In a
+# page whose scripts run, the window's own input (pointer_route) carries
+# every press and release, and input lost owes the cancel itself; what
+# else lets a press go while a frame gesture is held is the window's move
+# saying no button is down, whose own sample ends the gesture at once
+# (gesture_end in pointer_frames), or a page whose scripts stopped
+# mid-gesture, which no case makes. With the line gone a case cannot tell.
 mutants = [
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
@@ -110,9 +110,18 @@ mutants = [
      ('            if (s_hover[j].told != NULL && (page_point_down(s_hover[j].page, x, y, &off) || true))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
       ')'), CASES),
-    # A frame that goes is gone for input at its mark, not at its free.
+    # A frame that goes is gone for input at its mark, not at its free: its
+    # queued input is passed over, its element still connected and its
+    # host serving when it goes by gaining a sandbox; and the document
+    # after it owes nothing for the last one's pointer.
     ('frame-going-not-gone', YONDER,
      '        input_going(c);\n    }\n}', '        (void)input_going;\n    }\n}', CASES),
+    ('frame-going-input-run', YONDER,
+     '            if (in.doc == page_doc(in.page) && !in.page->frame_going)',
+     '            if (in.doc == page_doc(in.page))', CASES),
+    ('frame-scrub-keeps-stale', FRAMES,
+     '    c->frame_handlers_scanned = false;\n    c->frame_pointer_stale = false;\n',
+     '    c->frame_handlers_scanned = false;\n', CASES),
     ('frame-going-keeps-focus', FRAMES,
      '    if (s_focus_page != NULL && page_in(s_focus_page, c))\n        s_focus_page = c->parent == &g.page ? NULL : c->parent;\n',
      '', CASES),
@@ -134,8 +143,29 @@ mutants = [
     # ends a frame's, the one function that lets go of a press ends it too,
     # and the classic window's move lets go of a press a lost release held.
     ('frame-gesture-outlives-buttons', POINTER,
-     '    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)\n        s_gesture = NULL;\n',
+     '    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)\n        (void)gesture_end();\n',
      '', CASES),
+    # A frame's gesture that ends without its own release ends in
+    # gesture_end, which leaves the frame's binding agreeing: its gesture
+    # cancelled, and its hover levels forgotten with its binding marked
+    # stale (hover_forget), so the word that the pointer left reaches it
+    # before the next input; marked stale and still remembered, the pointer
+    # leaving it is told by a boundary, which ends no drain. The two lines
+    # that cleared s_gesture alone break it as Codex found them.
+    ('frame-gesture-end-no-cancel', FRAMES,
+     '    s_gesture = NULL;\n    yonder_scripts_pointer_cancel(page_host(c));\n', '    s_gesture = NULL;\n', CASES),
+    ('frame-gesture-end-not-stale', FRAMES,
+     '            for (int32_t j = k; j < s_nhover && g.modern; j++)\n                if (s_hover[j].page != NULL)\n'
+     '                    s_hover[j].page->frame_pointer_stale = true;\n', '', CASES),
+    ('frame-gesture-end-keeps-hover', FRAMES,
+     '    yonder_scripts_pointer_cancel(page_host(c));\n    hover_forget(c);\n',
+     '    yonder_scripts_pointer_cancel(page_host(c));\n    c->frame_pointer_stale = true;\n', CASES),
+    ('frame-gesture-lost-release-cleared-only', POINTER,
+     '    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)\n        (void)gesture_end();\n',
+     '    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)\n        s_gesture = NULL;\n', CASES),
+    ('frame-gesture-unplaced-cleared-only', POINTER,
+     '        // rule).\n        (void)gesture_end();\n',
+     '        // rule).\n        yonder_scripts_pointer_cancel(page_host(gesture));\n        s_gesture = NULL;\n', CASES),
     ('frame-press-outlives-buttons-classic', YONDER,
      '        if (s_press_page != NULL && (ev.mouse.buttons & 7) == 0)\n            press_let_go();\n', '', CASES),
     # A press's activation is the frame Page's, so a host born after it is
