@@ -65,9 +65,18 @@ os64_js_status_t yonder_scripts_media_session_action(yonder_scripts_t *scripts,
 // activation: a key, a press or a click that reached it), which a media
 // element needs before it may make sound (AUDIO_YONDER.md § Autoplay).
 bool yonder_scripts_activated(const yonder_scripts_t *scripts);
-// The page counts as interacted with from now on: a sound's own page,
-// which the person navigated to (AUDIO_YONDER.md § The media document).
+// The page counts as interacted with from now on, as if the person's
+// activating input had reached it now: for a page the person's input
+// reached by way of something else, as a press in a frame reaches the
+// frame's ancestors (HTML's activation notification), or a sound's own
+// page, which the person navigated to (AUDIO_YONDER.md § The media
+// document).
 void yonder_scripts_activate(yonder_scripts_t *scripts);
+// The page counts as interacted with since `at_us` (yonder_now_us's clock),
+// as if the person's activating input had reached it then: for a host made
+// after that input reached its page, a frame's member made by the press
+// that touched its frame, or later.
+void yonder_scripts_activate_since(yonder_scripts_t *scripts, int64_t at_us);
 // HTML's transient activation, which the Fullscreen API needs: true once
 // when the person's last activating input reached the page within
 // YONDER_ACTIVATION_US of `now_us`, which it then uses up (the next ask
@@ -394,6 +403,18 @@ bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // true when the frame heard it, which is when it is counted and judged.
 bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
                                 os64_js_outcome_t *out);
+// A person's input in the frame's document, as a task of the frame's: the
+// member's activation noted whether or not anything hears it (a key, a
+// press, a click: yonder_scripts_dispatch's rule), then `event` dispatched
+// at `node` as yonder_frame_dispatch_fire dispatches it, `*prevented`
+// saying whether a listener cancelled it. True when the frame heard it.
+bool yonder_frame_input_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
+                             bool *prevented, os64_js_outcome_t *out);
+// A pointer sample in the frame's document, through its member's own
+// pointer state (yonder_scripts_pointer, `*ran` its answer). False, with
+// nothing run, for a frame not served.
+bool yonder_frame_pointer_fire(yonder_frame_t *frame, const os64_dom_pointer_sample_t *sample,
+                               os64_dom_pointer_default_t action, void *opaque, bool *ran, os64_js_outcome_t *out);
 // The frame's MEMBER HOST: a yonder_scripts_t for the frame's current
 // document, whose per-task records (yonder_scripts_task_address,
 // yonder_scripts_task_us, yonder_scripts_written) are its tasks', whose

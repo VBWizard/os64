@@ -57,8 +57,8 @@ mutants = [
     # The join at the first script, and its refusal said once.
     ('frame-join-refusal-said', YONDER,
      '    c->frame_refused = a.frame == NULL;\n    if (a.frame == NULL)\n        frame_refusal_said(parent, a.why);\n'
-     '    return yonder_frame_member(a.frame);',
-     '    c->frame_refused = a.frame == NULL;\n    return yonder_frame_member(a.frame);', CASES),
+     '    else if (c->touched)',
+     '    c->frame_refused = a.frame == NULL;\n    if (a.frame != NULL && c->touched)', CASES),
     # A frame's classic script runs in the frame's realm.
     ('frame-script-in-its-realm', SCRIPTS,
      '        } else if (s->realm != NULL) {',

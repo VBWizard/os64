@@ -39,32 +39,81 @@ storage is kept.</li>
 <ul id="out"></ul>
 <iframe id="game" name="game" src="lamplighter.html"></iframe>
 <script>
-// What this page can read of its frame, said once after two seconds: the
-// frame is of this page's origin, so its document is this page's to read.
+// Line 4, judged here: the keeper moved after a key the frame's document
+// heard, and this page heard no key of it. Until then the line says what to
+// do; it turns to pass at the first such move.
+var parentKeys = 0;
+document.addEventListener('keydown', function () { parentKeys++; });
+function watchKeys(d, item, passedBefore, total) {
+    var heard = 0, keeper = d.getElementById('keeper');
+    var where = keeper ? keeper.style.left + ',' + keeper.style.top : '';
+    d.addEventListener('keydown', function () { heard++; });
+    var timer = setInterval(function () {
+        keeper = d.getElementById('keeper');
+        var now = keeper ? keeper.style.left + ',' + keeper.style.top : '';
+        if (heard > 0 && now !== where && parentKeys === 0) {
+            clearInterval(timer);
+            item.className = 'pass';
+            item.textContent = 'pass  keys reach the frame (the keeper moved, this page heard no key)';
+            document.title = 'frames lamplighter ' + (passedBefore + 1) + '/' + total;
+            console.log(item.textContent);
+            console.log('RESULT ' + document.title);
+        } else if (parentKeys > 0) {
+            item.className = 'fail';
+            item.textContent = 'FAIL  keys reach the frame (this page heard ' + parentKeys + ' key(s))';
+        }
+    }, 250);
+}
+// What this page can read of its frame, said once after two seconds. Over
+// http the frame is of this page's origin, so its document is this page's
+// to read; opened from a file each file is an origin of its own, the read
+// is refused, and every check that needs it says so in a neutral line and
+// is left out of the title's count, which then counts one check.
 setTimeout(function () {
     var f = document.getElementById('game'), w = f.contentWindow, d = null, title = '', lamps = false;
-    try { d = f.contentDocument; } catch (e) {}
-    if (d) {
-        title = d.title;
-        // The game's script draws one lamp icon a lamp into this span.
-        lamps = d.getElementById('hlamps') !== null && d.getElementById('hlamps').children.length > 0;
-    }
+    try {
+        d = f.contentDocument;
+        if (d) {
+            title = d.title;
+            // The game's script draws one lamp icon a lamp into this span.
+            lamps = d.getElementById('hlamps') !== null && d.getElementById('hlamps').children.length > 0;
+        }
+    } catch (e) { d = null; }
+    var refused = 'cannot look inside the frame from a file: look at the box';
     var results = [
-        ['the frame has a window', w !== null && w !== undefined],
-        ["the frame's document arrived (its title reads Lamplighter)", title === 'Lamplighter'],
-        ["the frame's script ran (the header is filled)", lamps]
+        ['the frame has a window', w !== null && w !== undefined, false],
+        ["the frame's document arrived (its title reads Lamplighter)", title === 'Lamplighter', !d],
+        ["the frame's script ran (the header is filled)", lamps, !d]
     ];
-    var out = document.getElementById('out'), passed = 0;
+    var out = document.getElementById('out'), passed = 0, total = 0;
     for (var i = 0; i < results.length; i++) {
         var item = document.createElement('li');
-        item.className = results[i][1] ? 'pass' : 'fail';
-        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        if (results[i][2]) {
+            item.textContent = 'look  ' + results[i][0] + ': ' + refused;
+        } else {
+            item.className = results[i][1] ? 'pass' : 'fail';
+            item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+            total++;
+            if (results[i][1]) passed++;
+        }
         out.appendChild(item);
         console.log(item.textContent);
-        if (results[i][1]) passed++;
     }
-    document.title = 'frames lamplighter ' + passed + '/' + results.length;
-    console.log('RESULT ' + document.title);
+    var keys = document.createElement('li');
+    out.appendChild(keys);
+    if (d) {
+        total++;
+        keys.className = 'fail';
+        keys.textContent = 'wait  keys reach the frame: click the box, then press W, A, S or D';
+        watchKeys(d, keys, passed, total);
+    } else {
+        keys.textContent = 'look  keys reach the frame (click the box, then W, A, S or D move the keeper): ' + refused;
+    }
+    // The window's bar holds 22 characters of a page's title before it cuts
+    // with "...", and "frames lamplighter 1/1" is all 22, so the title is
+    // the count alone and the console's line says where the page came from.
+    document.title = 'frames lamplighter ' + passed + '/' + total;
+    console.log('RESULT ' + document.title + (d ? '' : ' (from a file)'));
 }, 2000);
 </script>
 </main>
