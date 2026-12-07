@@ -16152,12 +16152,12 @@ static void frames_load_cases(void) {
                     "d('r').contentDocument===null,d('n').contentDocument!==null,d('b').contentDocument!==null].join(',')") &&
           probe_text_is("out","same,https://fixture.test/same.html,true,true,true,true,true"),
           "frames load: same-origin, its document is the parent's to read; another origin's is null behind a window");
-    /* readyState is moved by the frame's DOMContentLoaded, dispatched in
-     * its turn, which these loads' turns do not run, and by its load (C3;
-     * DEBTS § Frames). */
+    /* The frame has no script, so its window is made by this read, after
+     * its parse: it starts "interactive", and never reads "complete",
+     * which its load would move it to (C3; DEBTS § Frames). */
     check(frames_js("document.getElementById('out').textContent=document.getElementById('s').contentDocument.readyState") &&
-          probe_text_is("out","loading"),
-          "frames load: a same-origin frame's readyState reads loading after its parse, until its own events move it");
+          probe_text_is("out","interactive"),
+          "frames load: a same-origin frame's readyState reads interactive after its parse");
     frames_load_drop();
 
     /* A file under a local page is read here, no trip; under a web page it
