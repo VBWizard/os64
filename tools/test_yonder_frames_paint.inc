@@ -41,6 +41,7 @@ static void frames_paint_settle(void) {
 }
 static void frames_paint_round(void);
 static void frames_paint_more(const char *html_type);
+static const char *frames_read(const char *expr);
 static void frames_paint_cases(void) {
     uint64_t started_cycles=s_started_cycles;
     int64_t started_us=s_started_us, step_was=clock_step;
@@ -468,7 +469,7 @@ static void frames_paint_more(const char *html_type) {
     /* THE PAINT'S OWN DEPTH: a script builds frames inside frames past any
      * load's bound, each filling the last, each its own colour; the paint
      * stops at FRAME_PAINT_DEPTH, so that level's colour is what shows. */
-    frames_load_page("<style>html,body{margin:0;background:#0000ff}</style><p></p>","https://fixture.test/page",true);
+    frames_load_page("<style>html,body{margin:0;background:#0000ff}</style><p id=r></p>","https://fixture.test/page",true);
     frames_paint_settle();
     const int deep=FRAME_PAINT_DEPTH+4;
     char chain[600];
@@ -492,14 +493,26 @@ static void frames_paint_more(const char *html_type) {
         if (k->tree!=NULL) laid=depth;
     }
     px=stand_in_shot();
-    check(depth==deep && laid==deep && frames_px(px,10,10)==(uint32_t)(FRAME_PAINT_DEPTH*12)<<8,
-          "frames paint: the paint stops at its own depth bound, the levels within it drawn");
+    check(depth==deep && laid==FRAME_PAINT_DEPTH && frames_px(px,10,10)==(uint32_t)(FRAME_PAINT_DEPTH*12)<<8,
+          "frames paint: the paint stops at its own depth bound, the levels within it laid out and drawn, "
+          "none below");
     os64_free(px);
+    /* A frame below the bound reads as one with no box: its view 0 by 0,
+     * laid out alone at 0 by 0 for a box read, its chain not laid out. */
+    uint64_t laid_frames=s_frames_laid;
+    char deeper[600];
+    snprintf(deeper,sizeof(deeper),
+             "(function(){var d=document,w=null;for(var i=0;i<%d;i++){var f=d.getElementById('k');"
+             "w=f.contentWindow;d=f.contentDocument}"
+             "return [d.documentElement.getBoundingClientRect().width<=1,w.innerWidth,w.innerHeight]})()",
+             FRAME_PAINT_DEPTH+2);
+    check(os64_streq(frames_read(deeper),"true,0,0") && s_frames_laid==laid_frames+1,
+          "frames paint: a frame below the paint's bound reads as one with no box, and only it is laid out");
     frames_load_drop();
 
-    /* A frame's canvas, drawn by the frame's own script, draws nothing in
-     * the frame's box (F.9's canvas is F9f's): its box shows the frame's
-     * own document, never another Page's pixels. A parent script's change
+    /* A frame's canvas, drawn by the frame's own script, is drawn in the
+     * frame's box over the frame's own document (its damage and its
+     * keeps: test_yonder_frames_geometry.inc). A parent script's change
      * to the frame's document is drawn at its next layout. */
     fake_answer(NULL,"https://fixture.test/cv.html",200,html_type,
                 "<style>html{background:#00ff00}body{margin:0}canvas{display:block}</style>"
@@ -515,8 +528,8 @@ static void frames_paint_more(const char *html_type) {
     bool drawn=cv!=NULL && yonder_scripts_canvas_bitmap(page_host(a),cv,&bitmap) && bitmap.pixels!=NULL &&
                (bitmap.pixels[0]&0xffffffu)==0xff0000u;
     px=stand_in_shot();
-    check(drawn && frames_px(px,120,70)==0x00ff00u && frames_px(px,200,120)==0x00ff00u,
-          "frames paint: a canvas the frame's script drew draws nothing in the frame's box");
+    check(drawn && frames_px(px,120,70)==0xff0000u && frames_px(px,200,120)==0x00ff00u,
+          "frames paint: a canvas the frame's script drew is drawn in the frame's box");
     os64_free(px);
     check(frames_js("document.getElementById('a').contentDocument.documentElement.style.background='#ff00ff'"),
           "frames paint: a parent script restyles the frame's document");

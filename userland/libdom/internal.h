@@ -755,7 +755,9 @@ struct os64_dom {
     DNavigation navigation;
     os64_js_outcome_t report;
     /* THE VIEW (view.c): the host's provider, and the view as the last
-     * os64_dom_view_step saw it, what its events are owed against. */
+     * os64_dom_view_step saw it, what its events are owed against: with
+     * the provider's told_by_reads, its size as a script last read it if
+     * that came later, an axis -1 until it is read or a step takes it. */
     os64_dom_view_provider_t view;
     os64_dom_view_t view_seen;
     /* The view the MediaQueryLists were last judged against. */

@@ -507,17 +507,17 @@ bool os64_dom_canvas_bitmap(os64_dom_t *dom, const os64_html_node_t *node, canva
 }
 /* One listed canvas's damage or reset, visited: false when delivery ended
  * under the visit. *tell: whether it still has either to tell, and so stays
- * listed. A canvas another member's document holds is that binding's to
- * visit and is left as it is. One out of the window's tree tells nothing
- * and leaves the list (*away), its damage kept for when an insertion
- * brings it back. */
+ * listed. A canvas is judged by the binding of the document holding it
+ * (d_owner), whichever member visits. One out of that document's window
+ * tree, or in a document no member holds, tells nothing and leaves the
+ * list (*away), its damage kept for when an insertion brings it back. */
 static bool canvas_damage_visit(os64_dom_t *dom,DValue *e,os64_dom_canvas_damage_fn visit,void *opaque,bool *tell,
                                 bool *away)
 {
     *tell=true;
     *away=false;
-    if(d_owner(dom,e->node)!=dom)return true;
-    if(!d_in_window_tree(dom,e->node)){*tell=false;*away=true;return true;}
+    const os64_dom_t *owner=d_owner(dom,e->node);
+    if(owner==NULL || !d_in_window_tree(owner,e->node)){*tell=false;*away=true;return true;}
     if(d_more_peek(e)->canvas_reset_pending){
         visit(opaque,e->node,0,0,NULL);
         return d_delivery_active(dom);
@@ -531,10 +531,12 @@ static bool canvas_damage_visit(os64_dom_t *dom,DValue *e,os64_dom_canvas_damage
     *tell=false;
     return true;
 }
-/* Each member's listed canvases. Each visit marks its own canvas and runs
- * no script, so the order is free; one with nothing to tell, or out of the
- * tree, leaves the list, and a context method, a new size or its return to
- * the tree puts it back (d_canvas_touch). */
+/* Every member's listed canvases, whichever member is asked: a host visits
+ * a cluster once, and tells a canvas's document from its node. Each visit
+ * marks its own canvas and runs no script, so the order is free; one with
+ * nothing to tell, or out of the tree, leaves the list, and a context
+ * method, a new size or its return to the tree puts it back
+ * (d_canvas_touch). */
 void os64_dom_canvas_visit_damage(os64_dom_t *dom,os64_dom_canvas_damage_fn visit,void *opaque)
 {
     if(!visit || !d_provider_enter(dom))return;

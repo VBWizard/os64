@@ -1015,9 +1015,10 @@ typedef struct Page {
     // Owed a layout and off screen: put off to the walk's second sweep
     // (frames_lay_out), set and cleared within one walk.
     bool frame_later;
-    // The viewport its sheets' media were last judged in (sheet_holds):
-    // its box's content box and its root's zoom, 0 before it was found,
-    // and the settings the media queries read then.
+    // The viewport its sheets' media were last judged in (sheet_holds),
+    // and its view before its first layout (frame_view): its box's content
+    // box and the zoom it was found at (frame_view_found), 0 before it was
+    // found, and the settings the media queries read then.
     int32_t frame_view_w, frame_view_h;
     uint32_t frame_view_zoom;
     bool frame_view_dark, frame_view_reduced_motion;
@@ -1049,6 +1050,12 @@ typedef struct Page {
     // decided at.
     uint8_t frame_person;
     uint64_t frames_version;
+    // A FRAME'S VIEW STEP (frame_view_owe): set when something its scripts
+    // hear through its view may have moved (its laid size, zoom or
+    // settings, its scroll), cleared once its binding's view step has no
+    // event left; at its root, `frames_view_owed` counts the frames set.
+    bool frame_view_owed;
+    int32_t frames_view_owed;
     // The fragment of the address it committed, to be scrolled to at its
     // first layout after the commit (frame_lay_out), empty for none.
     char frame_fragment[256];
@@ -3789,6 +3796,7 @@ static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
 static void frames_mark(Page *c, const os64_gui_rect_t *r);
+static void frame_view_paid(Page *c);
 static flow_point_t page_scroll(const Page *p);
 static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to);
 static void frame_parse_over(Page *c);
@@ -3826,10 +3834,12 @@ static const Page *frames_next_in(const Page *root, const Page *p)
 // frames_depart, or its root's retire), its hold on its element released,
 // and its document freed unless it is the cluster's, which frees it with
 // the page. A going frame leaves the going count here, whichever path
-// frees it.
+// frees it, and a frame owing its view step its root's count of those
+// (frame_view_paid).
 static void page_child_free(Page *child)
 {
     page_root(child)->frames_count--;
+    frame_view_paid(child);
     Page **at = &child->parent->first_child;
     while (*at != child)
         at = &(*at)->next_sibling;
@@ -3929,6 +3939,31 @@ static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid, s_fra
 // times the axes a person may scroll a frame on were decided
 // (frame_person_decide) (the host's cases read them).
 static uint64_t s_frames_painted, s_frames_scrolled, s_frames_person_decided;
+// The frames' views read (frame_view) and their view steps run
+// (frame_view_turn) (the host's cases read them).
+static uint64_t s_frames_view_reads, s_frames_view_steps;
+
+// Something frame `c`'s scripts hear through its view may have moved: its
+// laid size, zoom or settings (frame_lay_out), or its scroll
+// (frame_scroll_set). Marked here and counted at its root, so its view
+// step runs in its next turn (frame_view_turn), and a tree with nothing
+// marked asks no frame's view.
+static void frame_view_owe(Page *c)
+{
+    if (c->frame_view_owed || c->frame_host == NULL)
+        return;
+    c->frame_view_owed = true;
+    page_root(c)->frames_view_owed++;
+}
+
+// `c`'s view step done: its mark cleared, and its root's count with it.
+static void frame_view_paid(Page *c)
+{
+    if (!c->frame_view_owed)
+        return;
+    c->frame_view_owed = false;
+    page_root(c)->frames_view_owed--;
+}
 
 // The document holding `p`'s frames: the parse's while the page arrives
 // (what stream_page gives its Page, read without its copies).
@@ -5556,6 +5591,15 @@ static void frame_document_leave(Page *c)
 
 typedef enum { FRAME_LAYOUT_NONE, FRAME_LAYOUT_WAITS, FRAME_LAYOUT_OWED } FrameLayout;
 
+// The deepest a frame is painted inside the page on screen: twice the
+// chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
+// fill is drawn, and so are frames a script builds below them, down to
+// this depth. Each level costs the window thread's stack a paint (IFRAME.md
+// § The Page tree, F.9.3's paragraph, has the measure). The wheel keeps to
+// it too, since a frame not drawn is no frame a person can scroll, and so
+// do the layouts: a frame past it is boxless (frame_layout_owes).
+#define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
+
 // Whether any of `c` can be seen, judged where it is PAINTED: its view at
 // its scroll (page_scroll), cut to its frame's content box, placed where
 // the painter puts that box in its parent's document (flow_box_doc_rect_of:
@@ -5596,6 +5640,43 @@ static bool frame_on_screen(Page *c)
     }
     os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
     return x0 < (int64_t)view.x + view.w && x1 > view.x && y0 < (int64_t)view.y + view.h && y1 > view.y;
+}
+
+// The sheets `c`'s first layout still waits for have had their time
+// (stream_sheets_hold's rule): they join when they come, and hold nothing.
+static void frame_sheets_lapse(Page *c)
+{
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e].waiting) {
+            c->sheets[e].lapsed = true;
+            c->sheets[e].holds = false;
+        }
+    c->sheets_waiting = 0;
+}
+
+// How many frames deep `c` is: 0 for a root, 1 for a root's frame.
+static int32_t frame_depth(const Page *c)
+{
+    int32_t depth = 0;
+    for (; c->parent != NULL; c = c->parent)
+        depth++;
+    return depth;
+}
+
+// `c`, before its first layout, found in content box `box` at `zoom`: the
+// viewport its view reads (frame_view) and its sheets' media are judged in
+// (sheet_holds), its sheets judged again when that or a setting moved.
+static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
+{
+    if (box.w == c->frame_view_w && box.h == c->frame_view_h && zoom == c->frame_view_zoom &&
+        s_dark == c->frame_view_dark && s_reduce_motion == c->frame_view_reduced_motion)
+        return;
+    c->frame_view_w = box.w;
+    c->frame_view_h = box.h;
+    c->frame_view_zoom = zoom;
+    c->frame_view_dark = s_dark;
+    c->frame_view_reduced_motion = s_reduce_motion;
+    sheets_rejudge(c);
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
@@ -5649,8 +5730,10 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     if (b != NULL)
         *box = yonder_content_rect(b);
     // No box or an empty one is marked seen whatever else the frame owes:
-    // only the parent's next tree can give it area.
-    c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0;
+    // only the parent's next tree can give it area. A frame past the
+    // paint's depth is never drawn, so it is boxless as well, and its
+    // reads answer as one with no box does (frame_current).
+    c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0 || frame_depth(c) > FRAME_PAINT_DEPTH;
     if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
         c->frame_parent_tree = c->parent->tree_given;
         frame_restage_stalled(c);
@@ -5661,15 +5744,8 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     // will be laid out in, with the settings it will be laid out at, and
     // for as long as frame_gather's deadline, counted from when they were
     // asked for, leaves.
-    if (c->tree == NULL && (box->w != c->frame_view_w || box->h != c->frame_view_h || zoom != c->frame_view_zoom ||
-                            s_dark != c->frame_view_dark || s_reduce_motion != c->frame_view_reduced_motion)) {
-        c->frame_view_w = box->w;
-        c->frame_view_h = box->h;
-        c->frame_view_zoom = zoom;
-        c->frame_view_dark = s_dark;
-        c->frame_view_reduced_motion = s_reduce_motion;
-        sheets_rejudge(c);
-    }
+    if (c->tree == NULL)
+        frame_view_found(c, *box, zoom);
     if (c->tree == NULL && c->sheets_waiting > 0) {
         if (*now == UINT64_MAX)
             *now = yonder_now_ms();
@@ -5678,21 +5754,15 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
                 s_frames_sheets_due = c->frame_sheets_due;
             return FRAME_LAYOUT_WAITS;
         }
-        // The sheets still out have had their time (stream_sheets_hold's
-        // rule): they join when they come, and hold nothing.
-        for (int32_t e = 0; e < c->nsheets; e++)
-            if (c->sheets[e].waiting) {
-                c->sheets[e].lapsed = true;
-                c->sheets[e].holds = false;
-            }
-        c->sheets_waiting = 0;
+        frame_sheets_lapse(c);
     }
     return FRAME_LAYOUT_OWED;
 }
 
 // Frame `c`'s view scrolled to `to`, held inside its document (its extent
 // less its view, the content box it was laid out in; a frame not laid out
-// stays at 0,0). Whether it moved; one that moved is marked (frames_mark).
+// stays at 0,0). Whether it moved; one that moved is marked (frames_mark)
+// and owes its view step (frame_view_owe).
 static bool frame_scroll_set(Page *c, flow_point_t to)
 {
     int32_t most_x = c->tree != NULL ? flow_width(c->tree) - c->laid_width : 0;
@@ -5705,6 +5775,7 @@ static bool frame_scroll_set(Page *c, flow_point_t to)
         return false;
     c->frame_scroll = to;
     frames_mark(c, NULL);
+    frame_view_owe(c);
     return true;
 }
 
@@ -5721,9 +5792,12 @@ static void frame_scroll_to_fragment(Page *c)
         (void)frame_scroll_set(c, to);
 }
 
-// `c` laid out in `box`, its marks brought level with what it was laid out
-// from, its scroll held inside the new tree, and its fragment, if its
-// commit kept one, scrolled to. A layout refused (no memory, the cascade's
+// `c` laid out in `box` at `zoom` (its root's laid zoom, or the zoom a root
+// not on screen is measured at, frame_current), its marks brought level
+// with what it was laid out from, its view step owed when its first layout or a new size, zoom or
+// setting moved what its view says (frame_view_owe), its scroll held inside
+// the new tree, and its fragment, if its commit kept one, scrolled to. A
+// layout refused (no memory, the cascade's
 // ceiling) keeps the tree it has, as the page on screen's does, unless the
 // layout restaged its sheets, and marks what it was tried at
 // (frame_judged), so the walks that follow pass it over until one of those
@@ -5731,9 +5805,8 @@ static void frame_scroll_to_fragment(Page *c)
 // it are laid out; its record says so once until a layout of it succeeds.
 // The frames inside it are stalled by the refusal (frame_stalled), so
 // those owing a restage make it now.
-static void frame_lay_out(Page *c, os64_gui_rect_t box)
+static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
-    uint32_t zoom = page_root(c)->laid_zoom;
     // A restage owed is made here, the old table kept until the layout has
     // replaced the cascade naming its sheets, then freed. Refused, the new
     // table stays with the requests it made, and the old cascade and tree,
@@ -5744,6 +5817,11 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     bool restaged = c->frame_restage_owed;
     if (restaged)
         sheets_restage(c, &kept);
+    // What its view says, before: a layout that moves it owes the view step.
+    bool first = c->tree == NULL;
+    int32_t was_w = c->laid_width, was_h = c->laid_height;
+    uint32_t was_zoom = c->laid_zoom;
+    bool was_dark = c->laid_dark, was_reduced = c->laid_reduced_motion;
     bool laid = page_lay_out(c, box.w, box.h, zoom, c);
     if (restaged) {
         if (!laid)
@@ -5773,6 +5851,9 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_owed = false;
     c->frame_paint_cache_refused = false;
     s_frames_laid++;
+    if (first || c->laid_width != was_w || c->laid_height != was_h || c->laid_zoom != was_zoom ||
+        c->laid_dark != was_dark || c->laid_reduced_motion != was_reduced)
+        frame_view_owe(c);
     (void)frame_scroll_set(c, c->frame_scroll);
     if (c->frame_fragment[0] != '\0') {
         frame_scroll_to_fragment(c);
@@ -5828,7 +5909,7 @@ static bool frames_lay_out(void)
                 break;
             }
             uint64_t before = cost_layout_ticks();
-            frame_lay_out(c, box);
+            frame_lay_out(c, box, page_root(c)->laid_zoom);
             if (cost_layout_ticks() > before)
                 laid_ticks += cost_layout_ticks() - before;
             uint64_t per_ms = counter_per_ms();
@@ -5943,11 +6024,13 @@ static bool damage_unbounded(const flow_box_t *box)
 
 // What FRAME `c`'s document shows changed in `r`, in its document's
 // coordinates, or anywhere in its view for NULL: marked where it shows in
-// the page on screen. Less the frame's own scroll, cut to its content box,
-// moved to where that box lies in its parent's document as the painter
-// puts it (yonder_content_rect at flow_box_doc_offset, the parent's
-// scroll), and so up the frames to the page on screen (mark_part), the
-// parts counted as a frame's. A frame whose box, or whose parent's, is
+// the page on screen. Joined with every backdrop of its document it
+// reaches (flow_backdrop_damage), less the frame's own scroll, cut to its
+// content box, moved to where that box lies in its parent's document as
+// the painter puts it (yonder_content_rect at flow_box_doc_offset, the
+// parent's scroll), and so up the frames, each document's backdrops joined
+// in turn, to the page on screen (mark_part, whose own backdrops
+// backdrop_damage joins), the parts counted as a frame's. A frame whose box, or whose parent's, is
 // missing from its parent's tree shows nothing and marks nothing; one
 // under a box damage_unbounded holds, at any level, or placed past what 32
 // bits say, marks the whole view (WHOLE_FRAME). Only a frame that can show
@@ -5975,6 +6058,16 @@ static void frames_mark(Page *c, const os64_gui_rect_t *r)
         if (damage_unbounded(b)) {
             mark_whole(WHOLE_FRAME, false);
             return;
+        }
+        // A backdrop in this frame's document reads what lies within its
+        // reach of a change, so the part is joined first with every one it
+        // reaches, as backdrop_damage joins the page on screen's. The whole
+        // view (no `r`) needs no joining: it is cut to the box just below.
+        if (x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {
+            os64_gui_rect_t part = {(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};
+            os64_gui_rect_t wide = flow_backdrop_damage(c->tree, part, page_scroll(c));
+            x0 = wide.x, y0 = wide.y;
+            x1 = (int64_t)wide.x + wide.w, y1 = (int64_t)wide.y + wide.h;
         }
         os64_gui_rect_t content = yonder_content_rect(b);
         flow_point_t at = flow_box_doc_offset(b, page_scroll(up));
@@ -6153,6 +6246,205 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     s_measured.nsheets = s_measuring.nsheets;
     s_measured.ready = s_measuring.sheets_ready;
     os64_memset(&s_measuring, 0, sizeof(s_measuring));
+    return true;
+}
+
+// ── What a frame's script reads (IFRAME.md § As built, F.9.5.1) ─────────
+
+// What a frame's read answers from: a tree, the view it was laid out in
+// (device pixels; 0 by 0 for a frame with no box), its zoom, the frame's
+// scroll, and the cascade its styles came from.
+typedef struct {
+    const flow_tree_t *tree;
+    int32_t width, height;
+    uint32_t zoom;
+    flow_point_t scroll;
+    garb_cascade_t *cascade;
+} FrameRead;
+
+static Page *page_of_doc(const os64_html_document_t *doc);
+
+// The frame Page whose document is `doc`, under any root page_of_doc knows
+// (on screen, held, waiting for its sheets, arriving): the providers'
+// frame arm (frame_current). NULL for a root's document, for none, and for
+// a going frame. Asked only of a document other than the page on screen's,
+// so that page's own reads pay one compare; the walk is page_of_doc's,
+// over its roots and their frames.
+static Page *frame_of_doc(const os64_html_document_t *doc)
+{
+    Page *p = page_of_doc(doc);
+    return p != NULL && p->parent != NULL && !p->frame_going ? p : NULL;
+}
+
+// Root `p`'s document: the stream's Page's is its parser's while it arrives
+// (page_of_doc's rule).
+static const os64_html_document_t *root_doc(const Page *p)
+{
+    if (p == &g.stream.page)
+        return g.stream.parser != NULL ? os64_html_parser_document(g.stream.parser) : NULL;
+    return page_doc(p);
+}
+
+// `c` laid out at 0 by 0, at `zoom`, for a read, as other browsers lay out
+// a frame with no box (not captured): its document gathered if it moved,
+// then laid out unless its tree already stands at 0 by 0 from what it holds
+// now. It is never painted (pane_frame draws a tree with no area as none)
+// and is kept until a walk or a read finds its box with area and lays it
+// out there. True when it has a tree.
+static bool frame_boxless_current(Page *c, uint32_t zoom)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    if (doc == NULL || zoom == 0)
+        return false;
+    if (c->frame_gathered_at != os64_html_version(doc))
+        frame_gather(c);
+    if (c->frame_gathered_at != os64_html_version(doc))
+        return false;
+    if (c->tree != NULL && c->laid_width == 0 && c->laid_height == 0 && !c->frame_owed &&
+        !c->frame_restage_owed && c->frame_laid_at == c->frame_gathered_at && c->laid_zoom == zoom &&
+        laid_view_moved(c) == NULL)
+        return true;
+    frame_sheets_lapse(c);
+    frame_lay_out(c, (os64_gui_rect_t){0, 0, 0, 0}, zoom);
+    return c->tree != NULL && !c->frame_judged.refused;
+}
+
+static bool script_current(int32_t width, int32_t height, int asking);
+static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t height);
+
+// THE FRAME MADE CURRENT FOR A READ (F9F_RULINGS.md): frame `c`, for a
+// script's read of its geometry or its styles. The root first: the page
+// on screen by its own rule (script_current at the view's size, `asking`),
+// a root not on screen measured beside itself at the view's size
+// (measured_for, the layout its own reads use). Then each frame on the
+// chain from the root's frame down to `c`, its document gathered if it
+// moved and laid out now in its box if it owes a layout, with no budget
+// and whether or not it is on screen, a first layout waiting for its
+// sheets laid out with what has arrived: under the page on screen by the
+// walk's own judgement (frame_layout_owes); under a root not on screen in
+// its box in its parent's layout, the root's measured one for the root's
+// frame, at the zoom that is measured at, whenever its tree was laid out
+// from anything else. Frames off the chain are not touched. A frame with
+// no box in its parent's layout, an empty one, or past the paint's depth,
+// and every frame below such a one or below one still being parsed, reads
+// as laid out at 0 by 0 (frame_boxless_current). A frame whose document
+// is still being parsed is measured beside itself at its box's size
+// (measured_layout), and like any frame found in a box before its first
+// layout takes that box as its view (frame_view_found). With nothing changed this costs the root's compares
+// and a few a frame on the chain. What it lays out is charged to the
+// reading script, as the root's reads are (geometry_layout_total). Under
+// the page on screen, false when a layout was refused or none could be
+// made, which refuses the read. Under a root not on screen it is never
+// false: what cannot be laid out there (a root that could not be measured,
+// a refusal, no memory) reads as a frame with no box would, its tree NULL
+// in `out` saying nothing is laid out, which the providers answer as
+// zeros, so a start-up script measuring a frame never meets an exception.
+static bool frame_current(Page *c, int32_t width, int32_t height, int asking, FrameRead *out)
+{
+    Page *root = page_root(c);
+    bool shown = root == &g.page;
+    const flow_tree_t *root_tree = NULL;
+    uint32_t zoom = g.zoom;
+    if (shown) {
+        if (!script_current(width, height, asking))
+            return false;
+        root_tree = g.page.tree;
+        zoom = g.page.laid_zoom;
+    } else {
+        const os64_html_document_t *rd = root_doc(root);
+        if (rd != NULL && measured_for(rd, width, height))
+            root_tree = s_measured.tree;
+    }
+    *out = (FrameRead){NULL, 0, 0, zoom, {0, 0}, NULL};
+    Page *chain[FRAME_PAINT_DEPTH];
+    int32_t n = 0;
+    bool boxless = false;
+    for (Page *k = c; k->parent != NULL && !boxless; k = k->parent) {
+        if (n == FRAME_PAINT_DEPTH)
+            boxless = true;
+        else
+            chain[n++] = k;
+    }
+    uint64_t now = UINT64_MAX;
+    os64_gui_rect_t box = {0, 0, 0, 0};
+    while (n > 0 && !boxless) {
+        Page *k = chain[--n];
+        const os64_html_document_t *doc = page_doc(k);
+        // The layout `k`'s box is in: its parent frame's, or the root's.
+        const flow_tree_t *up = k->parent == root ? root_tree : k->parent->tree;
+        if (k->frame_going || doc == NULL) {
+            if (shown)
+                return false;
+            boxless = true;
+            break;
+        }
+        if (k->load != NULL && k->load->parser != NULL) {
+            // Still parsing: nothing below it has a box to be laid out in.
+            if (k != c) {
+                boxless = true;
+                break;
+            }
+            const flow_box_t *b = up != NULL ? flow_box_for(up, k->frame) : NULL;
+            box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
+            if (b != NULL || !shown)
+                frame_view_found(k, box, zoom);
+            break;
+        }
+        if (k->frame_gathered_at != os64_html_version(doc))
+            frame_gather(k);
+        if (k->frame_gathered_at != os64_html_version(doc)) {
+            if (shown)
+                return false;
+            boxless = true;
+            break;
+        }
+        if (shown) {
+            FrameLayout owes = frame_layout_owes(k, &box, &now);
+            if (owes == FRAME_LAYOUT_WAITS) {
+                frame_sheets_lapse(k);
+                owes = FRAME_LAYOUT_OWED;
+            }
+            if (owes == FRAME_LAYOUT_OWED)
+                frame_lay_out(k, box, zoom);
+            else if (k->frame_boxless)
+                boxless = true;
+            if (k->frame_judged.refused)
+                return false;
+            continue;
+        }
+        const flow_box_t *b = up != NULL ? flow_box_for(up, k->frame) : NULL;
+        box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
+        boxless = b == NULL || box.w <= 0 || box.h <= 0 || frame_depth(k) > FRAME_PAINT_DEPTH;
+        if (k->tree == NULL)
+            frame_view_found(k, boxless ? (os64_gui_rect_t){0, 0, 0, 0} : box, zoom);
+        if (boxless)
+            break;
+        if (k->tree == NULL || k->laid_width != box.w || k->laid_height != box.h || k->laid_zoom != zoom ||
+            k->frame_owed || k->frame_restage_owed || k->frame_laid_at != k->frame_gathered_at ||
+            laid_view_moved(k) != NULL) {
+            frame_sheets_lapse(k);
+            frame_lay_out(k, box, zoom);
+        }
+        if (k->frame_judged.refused)
+            boxless = true;
+    }
+    if (c->load != NULL && c->load->parser != NULL) {
+        char base[OS64_FETCH_URL_MAX];
+        if (boxless) {
+            box = (os64_gui_rect_t){0, 0, 0, 0};
+            if (!shown)
+                frame_view_found(c, box, zoom);
+        }
+        if (!page_base_address(c, base, sizeof(base)) ||
+            !measured_layout(c, c->state, base, box.w > 0 ? box.w : 0, box.h > 0 ? box.h : 0))
+            return !shown;
+        *out = (FrameRead){s_measured.tree, s_measured.width, s_measured.height, s_measured.zoom, {0, 0},
+                           s_measured.cascade};
+        return true;
+    }
+    if ((boxless && !frame_boxless_current(c, zoom)) || c->tree == NULL)
+        return !shown;
+    *out = (FrameRead){c->tree, c->laid_width, c->laid_height, c->laid_zoom, c->frame_scroll, c->cascade};
     return true;
 }
 
@@ -18905,9 +19197,13 @@ static os64_gui_rect_t canvas_reach(const flow_box_t *box, flow_point_t scroll)
                              (int32_t)(h > INT32_MAX ? INT32_MAX : h)};
 }
 
-// Why the shown page's canvas `box` cannot show (CanvasUnseen); a page not
-// shown is asked only of its styles.
-static CanvasUnseen canvas_unseen(const Page *p, const flow_box_t *box)
+// Why canvas `box` of `p` cannot show (CanvasUnseen): the shown page's, or
+// a frame's, which is out of view as well where nothing of the frame can
+// be seen (frame_on_screen, the test frames_mark marks by) or where all
+// the canvas paints lies outside the frame's own view (its laid size at
+// its scroll, which frames_mark cuts to). Any other page is asked only of
+// its styles.
+static CanvasUnseen canvas_unseen(Page *p, const flow_box_t *box)
 {
     for (const flow_box_t *b = box; b != NULL; b = b->parent)
         if (b->unpainted)
@@ -18915,14 +19211,19 @@ static CanvasUnseen canvas_unseen(const Page *p, const flow_box_t *box)
     for (const flow_box_t *b = box; b != NULL; b = b->parent)
         if (b->style->opacity < 1000 && yonder_group_alpha(b) == 0)
             return CANVAS_ALPHA0;
+    bool frame = p->parent != NULL;
+    if (frame && !frame_on_screen(p))
+        return CANVAS_OUT_OF_VIEW;
     // Out of view only where nothing round it may be drawn elsewhere than
     // its matrix says (canvas_reach).
+    flow_point_t scroll = frame ? page_scroll(p) : scroll_now();
     bool through = false;
     for (const flow_box_t *b = box; b != NULL && !through; b = b->parent)
         through = flow_box_through(b, page_scroll(p), (double[6]){0}, NULL, NULL);
-    if (p == &g.page && !through) {
-        os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h}, meet;
-        if (view.w > 0 && view.h > 0 && !os64_rect_intersect(canvas_reach(box, scroll_now()), view, &meet))
+    if ((p == &g.page || frame) && !through) {
+        os64_gui_rect_t view = frame ? (os64_gui_rect_t){scroll.x, scroll.y, p->laid_width, p->laid_height}
+                                     : (os64_gui_rect_t){g.sx, g.sy, g.view.bounds.w, g.view.bounds.h}, meet;
+        if (view.w > 0 && view.h > 0 && !os64_rect_intersect(canvas_reach(box, scroll), view, &meet))
             return CANVAS_OUT_OF_VIEW;
     }
     return CANVAS_SEEN;
@@ -18954,11 +19255,28 @@ static bool unseen_canvas_keep(const os64_html_node_t *node, CanvasUnseen why)
     return true;
 }
 
+// The Pages page_of_doc walked to find a frame's canvas's Page: one walk a
+// damaged canvas of a frame's, over the roots and their frames, so at most
+// the frames a page may hold (WAY_FRAME_TREE_MAX) and the roots, compared.
+static uint64_t s_canvas_page_walks;
+
+// A canvas's damage, visited from the root `opaque`, whose binding's visit
+// takes its frames' canvases too (os64_dom_canvas_visit_damage): each is
+// marked in the Page whose document holds it, the root's found by one
+// compare and a frame's by page_of_doc's walk (s_canvas_page_walks). A
+// canvas a going frame or one with no box holds is seen by no view
+// (frame_on_screen) and marks nothing.
 static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_t width,uint32_t height,
                                const draw2d_damage_t *damage)
 {
-    Page *p=opaque;
-    const flow_box_t *box=p->tree?flow_box_for(p->tree,node):NULL;
+    Page *root=opaque;
+    const os64_html_document_t *doc=os64_html_node_owner(node);
+    Page *p=root;
+    if(doc!=page_doc(root)){
+        s_canvas_page_walks++;
+        p=page_of_doc(doc);
+    }
+    const flow_box_t *box=p!=NULL && p->tree?flow_box_for(p->tree,node):NULL;
     if(!box || !box->replaced || box->style->visibility!=FLOW_VISIBLE)return;
     // A canvas that cannot show marks nothing: its damage is acknowledged
     // instead, as a covered paint acknowledges one it culled. That is
@@ -18972,7 +19290,11 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
     // for one whose reach lies wholly outside the view (canvas_reach),
     // whatever brings any of it in paints that area: a scroll paints what
     // it exposes, and a move, a matrix's tick or a resize marks where the
-    // box lands. A canvas partly in view is marked as ever, and only the
+    // box lands. A frame's canvas is judged in the frame's view, which its
+    // own scroll and layout mark whole (frames_mark), and one in a frame
+    // that cannot show is seen again only through what places the frame
+    // on screen: a scroll round it, its box moved or resized, or its
+    // layout. A canvas partly in view is marked as ever, and only the
     // paint that draws it acknowledges it. Left pending, it would be
     // visited again after every script task, and under a group its mark is
     // the whole view (canvas_damage_part).
@@ -18980,8 +19302,9 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
     if(why!=CANVAS_SEEN && unseen_canvas_keep(node,why))
         return;
     s_cost.canvas_marks++;
-    // The shown page's, which a covered paint acknowledges (canvases_acknowledge).
-    if(p==&g.page){
+    // The shown page's and its frames', which a covered paint acknowledges
+    // (canvases_acknowledge).
+    if(root==&g.page){
         if(s_nmarked_canvases<MARKED_CANVASES)s_marked_canvases[s_nmarked_canvases++]=node;
         else s_marked_canvases_lost=true;
     }
@@ -18992,7 +19315,8 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
 
 // The canvases the damage visit just found unseen, each looked up (which
 // applies a pending reset) and acknowledged, no script between, and
-// counted by why.
+// counted by why: through the visiting root's binding, a frame's as well
+// (canvases_acknowledge says why it can).
 static void canvases_unseen_acknowledge(Page *p)
 {
     for(int32_t i=0;i<s_nunseen_canvases;i++){
@@ -21788,12 +22112,28 @@ static bool frame_loaded_due(const Page *c)
 // Whether a frame has a task due now: its stopped parse's script
 // (frame_stop_due), a ready script, its timer or its oldest message
 // (yonder_frame_task_next: one check of its context and of its member's
-// ready scripts, one compare here), or its DOMContentLoaded
-// (frame_loaded_due).
+// ready scripts, one compare here), its DOMContentLoaded
+// (frame_loaded_due), or its view step (frame_view_owe).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
-           frame_loaded_due(c);
+           frame_loaded_due(c) || c->frame_view_owed;
+}
+
+// A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
+// of its view's events (`resize` when its box's size in CSS pixels left
+// what its scripts were last told, `scroll`, a media list's `change`), as
+// the root's view step runs one in the root's turn. Paid when its binding
+// has none left, or the frame has no host to ask. True when an event ran.
+static bool frame_view_turn(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    s_frames_view_steps++;
+    if (c->frame_host != NULL && yonder_frame_view_step(c->frame_host, out)) {
+        *what = "view";
+        return true;
+    }
+    frame_view_paid(c);
+    return false;
 }
 
 // A frame's turn while its DOMContentLoaded is owed (stream_turn's end of
@@ -21856,14 +22196,17 @@ static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
 
 // A frame's turn: the script its parse waits for and the parse going on
 // (frame_resume), its parse's end while DOMContentLoaded is owed
-// (frame_loaded_task), or else its one queued task; the rotation's mark
+// (frame_loaded_task), its view step's event when one is owed and its
+// binding has one (frame_view_turn), or else its one queued task; the rotation's mark
 // that it ran, and its member named as the realm the task ran in
 // (task_said).
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
     bool ran = frame_stop_due(frame)       ? frame_resume(frame, what, out)
              : frame->frame_loaded_owed ? frame_loaded_task(frame, pass_ms(clock), what, out)
-                                        : frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
+             : frame->frame_view_owed && frame_view_turn(frame, what, out)
+                 ? true
+                 : frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
     if (!ran)
         return false;
     s_task_realm = yonder_frame_member(frame->frame_host);
@@ -22102,9 +22445,12 @@ static bool read_checked(const os64_html_document_t *doc, const os64_html_node_t
 // is its page's document. The page on screen answers from its tree as it
 // stands when the read's need allows and only paint-only writes are pending
 // (N2: shown_pending); otherwise it has its pending rebuild and an owed
-// layout done now and published (script_current). A page not on screen is
-// measured beside itself (measured_layout). Any work is charged to the
-// asking script, and the box is read from the tree that results.
+// layout done now and published (script_current). A frame reads its own
+// tree, made current with the chain above it (frame_current), and one
+// under a root not on screen with nothing laid out reads zeros. A page not
+// on screen is measured beside itself (measured_layout). Any work is
+// charged to the asking script, and the box is read from the tree that
+// results.
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out)
 {
@@ -22116,7 +22462,16 @@ static bool script_geometry(void *opaque, const os64_html_node_t *node,
     int32_t width = g.view.bounds.w > 0 ? g.view.bounds.w : 1;
     int32_t height = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
     bool ready = began >= 0;
-    if (doc != page_doc(&g.page)) {
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    FrameRead fr;
+    if (frame != NULL) {
+        ready = ready && frame_current(frame, width, height,
+                                       out->need == OS64_DOM_NEED_ALL ? READ_RECTS : READ_SCROLL, &fr);
+        if (ready && fr.tree != NULL)
+            ready = yonder_geometry_snapshot(doc, fr.tree, node, fr.width, fr.height, fr.zoom, fr.scroll, out);
+        else if (ready)
+            os64_memset(out, 0, sizeof(*out));
+    } else if (doc != page_doc(&g.page)) {
         ready = ready && measured_for(doc, width, height);
         if (ready)
             ready = yonder_geometry_snapshot(doc, s_measured.tree, node, width, height, g.zoom,
@@ -22170,9 +22525,10 @@ static const os64_html_node_t *root_element(const os64_html_document_t *doc)
 // through the zoom; the layout made current as script_geometry makes it;
 // then the element the pointer would hit there (element_hit, an image map's
 // area included) for the page on screen, or the element holding the box
-// flow_hit finds for a page measured beside it; then that element's
-// flat-tree ancestors. Bare canvas inside the viewport is the root
-// element's, as a box the root's canvas is.
+// flow_hit finds for a page measured beside it or for a frame
+// (frame_current), whose viewport is its content box; then
+// that element's flat-tree ancestors. Bare canvas inside the viewport is
+// the root element's, as a box the root's canvas is.
 static size_t script_hit(void *opaque, double x, double y, const os64_html_node_t **out, size_t cap,
                          os64_dom_geometry_stats_t *cost)
 {
@@ -22186,7 +22542,24 @@ static size_t script_hit(void *opaque, double x, double y, const os64_html_node_
     bool inside = began >= 0 && dx >= 0 && dy >= 0 && dx < width && dy < height;
     bool ready = false;
     const os64_html_node_t *hit = NULL;
-    if (inside && doc == page_doc(&g.page)) {
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    FrameRead fr;
+    if (frame != NULL) {
+        // A frame's viewport is its content box, at its root's zoom and its
+        // own scroll; one with nothing laid out has no point in it.
+        ready = began >= 0 && frame_current(frame, width, height, READ_HITS, &fr);
+        double z = (fr.zoom != 0 ? fr.zoom : 1000) / 1000.0, fx = x * z, fy = y * z;
+        if (ready && fr.tree != NULL && fx >= 0 && fy >= 0 && fx < fr.width && fy < fr.height) {
+            const flow_box_t *b = flow_hit(fr.tree, (int32_t)fx + fr.scroll.x, (int32_t)fy + fr.scroll.y, fr.scroll);
+            while (b != NULL && b->node == NULL)
+                b = b->parent;
+            hit = b != NULL ? b->node : NULL;
+            while (hit != NULL && hit->kind != OS64_HTML_ELEMENT)
+                hit = os64_html_flat_parent(doc, hit);
+        } else {
+            ready = false;
+        }
+    } else if (inside && doc == page_doc(&g.page)) {
         // A hit sees transforms, visibility and pointer-events, so styles
         // are made current whatever is pending; with the profile on, the
         // record counts those that met only paint-only writes.
@@ -22225,8 +22598,9 @@ static size_t script_hit(void *opaque, double x, double y, const os64_html_node_
 
 // A range's text rects (RANGE.md § 7), whose opaque is its page's document:
 // the layout made current as script_geometry makes it, then
-// yonder_text_rects over the page on screen at its scroll, or over a page
-// measured beside it.
+// yonder_text_rects over the page on screen at its scroll, a frame at the
+// frame's (none for one with nothing laid out), or a page measured beside
+// it.
 static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size_t from, size_t to,
                                 double *out, size_t cap, os64_dom_geometry_stats_t *cost)
 {
@@ -22237,8 +22611,13 @@ static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size
     int32_t width = g.view.bounds.w > 0 ? g.view.bounds.w : 1;
     int32_t height = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
     size_t count = 0;
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    FrameRead fr;
     if (began >= 0 && os64_html_owns_node(doc, node)) {
-        if (doc == page_doc(&g.page)) {
+        if (frame != NULL) {
+            if (frame_current(frame, width, height, READ_RECTS, &fr) && fr.tree != NULL)
+                count = yonder_text_rects(doc, fr.tree, node, from, to, fr.zoom, fr.scroll, out, cap);
+        } else if (doc == page_doc(&g.page)) {
             bool ready = script_current(width, height, READ_RECTS);
             if (ready)
                 count = yonder_text_rects(doc, g.page.tree, node, from, to, g.zoom, (flow_point_t){g.sx, g.sy},
@@ -23049,9 +23428,75 @@ static double css_px(int32_t device, uint32_t zoom)
     return (double)device * 1000.0 / (zoom != 0 ? zoom : 1000);
 }
 
+// Device pixels at `zoom` as whole CSS pixels, rounded; 0 stays 0.
+static int32_t css_whole(int32_t device, uint32_t zoom)
+{
+    zoom = zoom != 0 ? zoom : 1000;
+    int64_t css = ((int64_t)(device > 0 ? device : 0) * 1000 + zoom / 2) / zoom;
+    return css > INT32_MAX ? INT32_MAX : (int32_t)css;
+}
+
+// FRAME `p`'s view, read with no layout (view_read). Under the page on
+// screen: its content box in CSS pixels at its root's zoom, as it was last
+// laid out (0 by 0 for one a read laid out with no box), else as its box
+// was last found while it waited for its first layout, else 0 by 0; and
+// its own scroll. Under a root not on screen: as it was last laid out, by
+// a read (frame_current), at that layout's zoom and its own scroll; else
+// as a read last found its box before its first layout (frame_view_found),
+// at the scroll asked for; else, for a frame of the root itself, its box
+// in the root's measured layout
+// when that layout stands for the root's document as it is now (made by
+// the root's own reads), at the scroll asked for; otherwise the window's
+// view stands, which a `resize` corrects once the frame's box is known,
+// since the frame's binding compares what a script last read
+// (told_by_reads).
+static void frame_view(Page *p, os64_dom_view_t *out)
+{
+    Page *root = page_root(p);
+    if (root != &g.page && p->laid_zoom != 0) {
+        out->width = css_whole(p->laid_width, p->laid_zoom);
+        out->height = css_whole(p->laid_height, p->laid_zoom);
+        out->scroll_x = css_px(p->frame_scroll.x, p->laid_zoom);
+        out->scroll_y = css_px(p->frame_scroll.y, p->laid_zoom);
+        return;
+    }
+    if (root != &g.page && p->frame_view_zoom != 0) {
+        out->width = css_whole(p->frame_view_w, p->frame_view_zoom);
+        out->height = css_whole(p->frame_view_h, p->frame_view_zoom);
+        if (p->scroll_asked) {
+            out->scroll_x = p->ask_x;
+            out->scroll_y = p->ask_y;
+        }
+        return;
+    }
+    if (root == &g.page) {
+        uint32_t zoom = root->laid_zoom != 0 ? root->laid_zoom : g.zoom;
+        bool laid = p->laid_zoom != 0;
+        out->width = css_whole(laid ? p->laid_width : p->frame_view_w, zoom);
+        out->height = css_whole(laid ? p->laid_height : p->frame_view_h, zoom);
+        out->scroll_x = css_px(p->frame_scroll.x, zoom);
+        out->scroll_y = css_px(p->frame_scroll.y, zoom);
+        return;
+    }
+    const os64_html_document_t *doc = root_doc(root);
+    const flow_box_t *b = p->parent == root && doc != NULL && s_measured.doc == doc && s_measured.tree != NULL &&
+                                  s_measured.version == os64_html_version(doc)
+                              ? flow_box_for(s_measured.tree, p->frame)
+                              : NULL;
+    if (b != NULL) {
+        os64_gui_rect_t content = yonder_content_rect(b);
+        out->width = css_whole(content.w, s_measured.zoom);
+        out->height = css_whole(content.h, s_measured.zoom);
+    }
+    if (p->scroll_asked) {
+        out->scroll_x = p->ask_x;
+        out->scroll_y = p->ask_y;
+    }
+}
+
 static void view_read(void *opaque, os64_dom_view_t *out)
 {
-    const Page *p = page_of_doc(opaque);
+    Page *p = page_of_doc(opaque);
     int32_t w = g.view.bounds.w > 0 ? g.view.bounds.w : 1, h = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
     garb_env_t css = css_view(w, h, g.zoom);
     os64_memset(out, 0, sizeof(*out));
@@ -23066,17 +23511,22 @@ static void view_read(void *opaque, os64_dom_view_t *out)
         uint32_t zoom = g.page.laid_zoom != 0 ? g.page.laid_zoom : g.zoom;
         out->scroll_x = css_px(g.sx, zoom);
         out->scroll_y = css_px(g.sy, zoom);
+    } else if (p != NULL && p->parent != NULL) {
+        frame_view(p, out);
+        s_frames_view_reads++;
     } else if (p != NULL && p->scroll_asked) {
         out->scroll_x = p->ask_x;
         out->scroll_y = p->ask_y;
     }
 }
 
-// The page whose document is `doc` laid out as it stands, at the view's
-// size, for a script: the page on screen's own layout made current (its
-// pending rebuild, an owed relayout), or a page not on screen measured
-// beside itself (measured_layout). The tree, and in `env` what it was laid
-// out with; NULL when no current layout could be made. What it cost goes
+// The page whose document is `doc` laid out as it stands, for a script:
+// the page on screen's own layout made current at the view's size (its
+// pending rebuild, an owed relayout), a frame in its own content box
+// (frame_current), or a page not on screen measured beside itself at the
+// view's size (measured_layout). The tree, and in `env` what it was laid
+// out with; NULL when no current layout could be made, a frame's with
+// nothing laid out among them. What it cost goes
 // in `layouts` and `elapsed_us`, as geometry's does.
 static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_env_t *env,
                                          uint64_t *layouts, uint64_t *elapsed_us)
@@ -23086,12 +23536,23 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
     uint64_t before = geometry_layout_total;
     int32_t width = g.view.bounds.w > 0 ? g.view.bounds.w : 1;
     int32_t height = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
-    const Page *p = page_of_doc(doc);
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    const Page *p = frame != NULL ? frame : page_of_doc(doc);
     const flow_tree_t *tree = NULL;
     *env = s_env;
     env->timeline = NULL;
     env->ticks = false;
-    if (p == &g.page) {
+    FrameRead fr;
+    if (frame != NULL) {
+        if (frame_current(frame, width, height, READ_STYLES, &fr) && fr.tree != NULL) {
+            tree = fr.tree;
+            env->ctx = frame;
+            env->cascade = fr.cascade;
+            env->zoom = fr.zoom;
+            env->viewport_height = (int32_t)css_view(1, fr.height, fr.zoom != 0 ? fr.zoom : 1000).height;
+            env->scripting = frame->scripting;
+        }
+    } else if (p == &g.page) {
         // Its answers are read from the tree's styles, made current whatever
         // is pending; with the profile on, the record counts those that met
         // only paint-only writes (the cut of BRIEF_LAYOUT_NEEDS.md N2).
@@ -23123,9 +23584,23 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
 
 static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stats_t *cost)
 {
-    Page *p = page_of_doc(opaque);
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    Page *p = frame != NULL ? frame : page_of_doc(opaque);
     if (p == NULL)
         return false;
+    // A frame: made current, then its view scrolled, held inside its
+    // document (frame_scroll_set). One still being parsed is measured, not
+    // laid out, and stays where it is, as does one under a root not on
+    // screen with nothing laid out (frame_current), quietly.
+    if (frame != NULL) {
+        flow_env_t env;
+        if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
+            return page_root(frame) != &g.page;
+        double z = (frame->laid_zoom != 0 ? frame->laid_zoom : g.zoom) / 1000.0;
+        if (frame->tree != NULL)
+            (void)frame_scroll_set(frame, (flow_point_t){device_px(x * z), device_px(y * z)});
+        return true;
+    }
     // Before it is shown a page's scroll is only asked for: it is made
     // when the page is, and reads back as asked meanwhile.
     if (p != &g.page) {
@@ -23143,39 +23618,49 @@ static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stat
 }
 
 // An element's own scroll (the view provider's scroll_element): the page
-// on screen's layout made current, the scroll container the element makes
-// moved to a place or, `by`, from where it stands in device pixels, held
-// to its range, and kept for the layouts after it, as a wheel's move is
-// (wheel_box). A page not yet shown has no box to move, and an element
-// that makes no container scrolls nothing; both answer true, as the
-// standard's steps end there quietly.
+// on screen's layout made current, or a frame's (frame_current), the
+// scroll container the element makes moved to a place or, `by`, from where
+// it stands in device pixels, held to its range, and kept for the layouts
+// after it, as a wheel's move is (wheel_box), its page's view marked (a
+// frame's through frames_mark). A page not yet shown has no box to move,
+// nor a frame still being parsed or one under a root not on screen with
+// nothing laid out, and an element that makes no container scrolls
+// nothing; each answers true, as the standard's steps end there quietly.
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost)
 {
-    Page *p = page_of_doc(opaque);
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    Page *p = frame != NULL ? frame : page_of_doc(opaque);
     if (p == NULL)
         return false;
-    if (p != &g.page)
+    if (p != &g.page && frame == NULL)
         return true;
     flow_env_t env;
     if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
-        return false;
-    int32_t i = flow_scroller_for(g.page.tree, element);
+        return frame != NULL && page_root(frame) != &g.page;
+    // A frame still being parsed is measured, not laid out: no box of its
+    // own moves.
+    if (p->tree == NULL)
+        return true;
+    int32_t i = flow_scroller_for(p->tree, element);
     if (i < 0)
         return true;
-    double z = (g.page.laid_zoom != 0 ? g.page.laid_zoom : g.zoom) / 1000.0;
-    flow_point_t was = flow_scroll_at(g.page.tree, i);
+    double z = (p->laid_zoom != 0 ? p->laid_zoom : g.zoom) / 1000.0;
+    flow_point_t was = flow_scroll_at(p->tree, i);
     // An axis asked as NaN stays where it is (dom.h).
     double from_x = by ? was.x : 0, from_y = by ? was.y : 0;
     flow_point_t to = {isnan(x) ? was.x : device_px(from_x + x * z), isnan(y) ? was.y : device_px(from_y + y * z)};
-    flow_point_t now = flow_scroll_set(g.page.tree, i, to);
+    flow_point_t now = flow_scroll_set(p->tree, i, to);
     // Kept whether or not it moved: the tree holds a position clamped to
     // what the box can scroll now, while the kept one is what was asked,
     // and a script's scroll to where the tree already is must replace an
     // older wish a later layout would otherwise bring back.
-    page_keep_box_scroll(&g.page, element, now);
+    page_keep_box_scroll(p, element, now);
     if (now.x != was.x || now.y != was.y) {
-        mark_whole(WHOLE_SCROLL, false);
+        if (p == &g.page)
+            mark_whole(WHOLE_SCROLL, false);
+        else
+            frames_mark(p, NULL);
         forms_place();
         pictures_schedule();
         hover(g.pointer_x, g.pointer_y);
@@ -26364,10 +26849,14 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
         video_mark(gp, b, c, clip);
         return;
     }
+    // A frame's canvas is its member's (page_host), and what its draw keeps
+    // goes in the frame's paint cache, the one its paint is drawn from.
+    yonder_scripts_t *host = page_host(gp->page);
+    yonder_paint_cache_t *cache = gp->page->parent != NULL ? gp->page->frame_paint_cache : g.paint_cache;
     canvas_bitmap_t bitmap;
     s_canvas_last = (__typeof__(s_canvas_last)){0};
     uint64_t asked = cycles();
-    bool got = yonder_scripts_canvas_bitmap(gp->page->scripts, b->node, &bitmap);
+    bool got = yonder_scripts_canvas_bitmap(host, b->node, &bitmap);
     s_canvas_last.got_cycles = cycles_since(asked);
     if (!got) return;
     s_canvas_last.bitmap_w = bitmap.width;
@@ -26393,12 +26882,12 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
             plane_note_over(gl, walked);
         if (walks && s_canvas_last.targets++ == 0)
             s_canvas_last.drawn = walked;
-        consumed &= yonder_canvas_keep_draw(g.canvas_keeps, g.paint_cache, b->node, bitmap.revision,
+        consumed &= yonder_canvas_keep_draw(g.canvas_keeps, cache, b->node, bitmap.revision,
                                             gl->surf->pixels, gl->surf->pitch_px, cut, box,
                                             !b->style->pixelated, &source);
     }
     // A layer pass's draw is thrown away: the canvas's damage is the render's to take.
-    if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(gp->page->scripts, b->node);
+    if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(host, b->node);
 }
 
 static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
@@ -26511,13 +27000,6 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // The most one frame's paint cache holds (paint.h's cache): a frame's view
 // is a part of the window's, so a fraction of the window's floor.
 #define FRAME_PAINT_CACHE_BUDGET (YONDER_PAINT_CACHE_FLOOR / 4)
-// The deepest a frame is painted inside the page on screen: twice the
-// chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
-// fill is drawn, and so are frames a script builds below them, down to
-// this depth. Each level costs the window thread's stack a paint (IFRAME.md
-// § The Page tree, F.9.3's paragraph, has the measure). The wheel keeps to
-// it too, since a frame not drawn is no frame a person can scroll.
-#define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
 
 // A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
 // tree painted onto the targets open now, its document's corner at the
@@ -26530,7 +27012,8 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // (page_scroll), and its pictures, model and paint cache are its own Page's;
 // its bars, and its scrolled boxes', are drawn over its paint into every
 // target, inside the same cut (frame_bars).
-// A Page with no tree yet draws nothing, as does one deeper than
+// A Page with no tree yet draws nothing, as does one whose tree a read laid
+// out at no area (frame_boxless_current) and one deeper than
 // FRAME_PAINT_DEPTH, the bound on this verb's nesting: the Page links it
 // follows reach as deep as frames are born, and a script can build a frame
 // inside a frame deeper than any load reaches. False for a box with no
@@ -26546,7 +27029,8 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
     // `room`: the frame's box cut by the clip the painter hands the verb,
     // which holds what clips the box and the part being painted.
     os64_gui_rect_t room;
-    if (child->tree == NULL || gp->n == 0 || gp->frames_deep >= FRAME_PAINT_DEPTH ||
+    if (child->tree == NULL || child->laid_width <= 0 || child->laid_height <= 0 || gp->n == 0 ||
+        gp->frames_deep >= FRAME_PAINT_DEPTH ||
         !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
         return true;
     if (child->frame_paint_cache == NULL && !child->frame_paint_cache_refused) {
@@ -27363,7 +27847,9 @@ static const Video *video_cover(os64_gui_rect_t view, const flow_box_t **box, os
 // draw — culled beneath the cover — is looked up (which applies a pending
 // reset) and acknowledged, no script between. It cannot be seen where the
 // cover is, and a canvas the paint drew is the canvas verb's to acknowledge
-// (VIDEO.md § 5, the side effects).
+// (VIDEO.md § 5, the side effects). A frame's canvas too, through the
+// root's binding, which finds any member's canvas: a cluster's records are
+// one table (d_find).
 static void canvases_acknowledge(void)
 {
     for (int32_t i = 0; !s_marked_canvases_lost && !s_drawn_canvases_lost && i < s_nmarked_canvases; i++) {

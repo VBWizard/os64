@@ -1525,7 +1525,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 // readiness "interactive" for a document already parsed, and every provider the
 // root gives its page's document (`options.opaque`, and the view's, the
 // images' and the canvas text's when they are that document) given the
-// frame's; its cookies the root's door with the member in the root host's
+// frame's, the view's size told by what its scripts read
+// (os64_dom_view_provider_t.told_by_reads); its cookies the root's door with the member in the root host's
 // place, so they are of the address the frame's document asks as
 // (yonder_scripts_requester, set once its origin is bound: member_asks_as);
 // its navigation timing
@@ -1551,6 +1552,9 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.opaque = doc;
     if (m->options.view.opaque == page)
         m->options.view.opaque = doc;
+    // A frame's first answers may come before its box is known (yonder.c's
+    // frame_view): what its scripts read is what the view step compares.
+    m->options.view.told_by_reads = true;
     if (m->options.images.opaque == page)
         m->options.images.opaque = doc;
     if (m->options.canvas_text.opaque == page)
@@ -1833,6 +1837,11 @@ bool yonder_frame_message_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_animation_fire(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_view_step(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_view_step(f->own, out);
 }
 
 bool yonder_frame_script_fire(yonder_frame_t *f, os64_js_outcome_t *out)

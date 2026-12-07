@@ -1,0 +1,565 @@
+/* WHAT A FRAME'S SCRIPT READS AND DRAWS (IFRAME.md § The Page tree,
+ * F.9.5.1; yonder.c's canvas_damage_mark, pane_canvas, frames_mark): a
+ * frame's canvas drawn in its box, by its own script and by its parent's,
+ * each drawing marked as a part where it shows, found by the root's one
+ * visit of the cluster; a canvas the frame cannot show acknowledged
+ * unseen; what its draws keep kept in the frame's paint cache; a part of
+ * a frame's document joined with the backdrops of that document it
+ * reaches; and what a frame's script reads (frames_reads_round), under a
+ * root on screen or not (frames_reads_unshown). The
+ * parent is test_yonder_frames_paint.inc's: the content box is 200 by 100
+ * at 104,54. */
+#define FRAMES_CANVAS_CHILD "<style>html{background:#00ff00}body{margin:0}" \
+    "canvas{display:block;width:100px;height:100px}</style><canvas id=c width=50 height=50></canvas>" \
+    "<script>var x=document.getElementById('c').getContext('2d');x.fillStyle='#ff0000';" \
+    "x.fillRect(0,0,50,50)</script>"
+/* Two paints of the whole view in one keep's life, the second a paint of
+ * the window after the first, so a canvas drawn smoothed keeps its blocks
+ * in the second: what `a`'s paint cache and the window's made over both,
+ * and the blocks the canvases kept. */
+static void frames_canvas_two_paints(Page *a, uint64_t *frame_made, uint64_t *root_made, uint64_t *kept) {
+    os64_draw_ctx_t screen={0};
+    screen.surf.width=screen.surf.pitch_px=800; screen.surf.height=600;
+    screen.surf.pixels=os64_calloc(800u*600u,sizeof(uint32_t));
+    g.paint_cache=yonder_paint_cache_new(32u<<20); g.paint_scratch=yonder_scratch_new();
+    uint64_t was=yonder_paint_cache_counts(a->frame_paint_cache).made;
+    for (int i=0;i<2;i++) {
+        if (i>0) yonder_canvas_keeps_paint(g.canvas_keeps);
+        g.ui.dirty=g.view.bounds;
+        view_paint(&g.view,&screen,NULL);
+    }
+    *frame_made=yonder_paint_cache_counts(a->frame_paint_cache).made-was;
+    *root_made=yonder_paint_cache_counts(g.paint_cache).made;
+    *kept=yonder_canvas_keep_counts(g.canvas_keeps).kept;
+    yonder_paint_cache_free(g.paint_cache); g.paint_cache=NULL;
+    yonder_scratch_free(g.paint_scratch); g.paint_scratch=NULL;
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    os64_free(screen.surf.pixels);
+}
+static void frames_geometry_round(void);
+static void frames_reads_round(const char *html_type);
+static void frames_reads_boxless(const char *html_type);
+static void frames_reads_many(const char *html_type);
+static void frames_reads_unshown(const char *html_type);
+static void frames_geometry_cases(void) {
+    if (!s_frames_switch)
+        return;
+    uint64_t started_cycles=s_started_cycles;
+    int64_t started_us=s_started_us, step_was=clock_step;
+    frames_geometry_round();
+    s_started_cycles=started_cycles; s_started_us=started_us; clock_step=step_was;
+}
+static void frames_geometry_round(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+
+    /* THE CANVAS: the frame's own script's drawing is drawn in its box. */
+    fake_answer(NULL,"https://fixture.test/cv.html",200,html_type,FRAMES_CANVAS_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<canvas id=k width=10 height=10></canvas><iframe id=a src=cv.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    if (a==NULL || a->tree==NULL || a->frame_host==NULL) {
+        check(false,"frames canvas: the frame is laid out with a host");
+        frames_load_drop();
+        return;
+    }
+    uint32_t *px=stand_in_shot();
+    check(frames_px(px,124,74)==0xff0000u && frames_px(px,250,120)==0x00ff00u,
+          "frames canvas: the frame's own script's drawing is drawn in its box");
+    os64_free(px);
+
+    /* A parent script draws on the frame's canvas: the root's visit finds
+     * it, though the frame's binding holds it, and marks its texels where
+     * they show (a texel more on each side), as one part, a canvas's. */
+    uint32_t parts=s_damage_since.parts_canvas, whole=s_damage_since.whole[WHOLE_FRAME];
+    uint64_t walks=s_canvas_page_walks;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    check(frames_js("var x=document.getElementById('a').contentDocument.getElementById('c').getContext('2d');"
+                    "x.fillStyle='#ffff00';x.fillRect(10,10,5,5)"),
+          "frames canvas: a parent script draws on its frame's canvas");
+    check(s_damage_since.parts_canvas==parts+1 && s_damage_since.whole[WHOLE_FRAME]==whole &&
+          frames_reach_is(122,72,14,14),
+          "frames canvas: a parent script's drawing on a frame's canvas is marked where it shows");
+    check(s_canvas_page_walks==walks+1,"frames canvas: a frame's damaged canvas finds its Page by one walk");
+    walks=s_canvas_page_walks;
+    parts=s_damage_since.parts_canvas;
+    check(frames_js("document.getElementById('k').getContext('2d').fillRect(0,0,5,5)") &&
+          s_damage_since.parts_canvas==parts+1 && s_canvas_page_walks==walks,
+          "frames canvas: the root's damaged canvas finds its Page with no walk");
+    px=stand_in_shot();
+    check(frames_px(px,129,79)==0xffff00u && frames_px(px,114,64)==0xff0000u,
+          "frames canvas: a parent script's drawing is drawn in the frame");
+    os64_free(px);
+
+    /* The frame's own task draws: marked and drawn the same way. */
+    parts=s_damage_since.parts_canvas;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    check(frames_js("document.getElementById('a').contentWindow.eval(\"setTimeout(function(){"
+                    "var x=document.getElementById('c').getContext('2d');x.fillStyle='#ff00ff';"
+                    "x.fillRect(30,30,5,5)},0)\")"),
+          "frames canvas: the frame sets a timer that draws");
+    frames_scripts_settle();
+    if (!(s_damage_since.parts_canvas==parts+1 && frames_reach_is(162,112,14,14)))
+        fprintf(stderr,"DBG parts %u->%u reach %d,%d %dx%d\n",parts,s_damage_since.parts_canvas,
+                s_parts_reach.x-g.view.bounds.x,s_parts_reach.y-g.view.bounds.y,s_parts_reach.w,s_parts_reach.h);
+    check(s_damage_since.parts_canvas==parts+1 && frames_reach_is(162,112,14,14),
+          "frames canvas: a frame's task's drawing is marked where it shows");
+    px=stand_in_shot();
+    check(frames_px(px,169,119)==0xff00ffu && frames_px(px,129,79)==0xffff00u,
+          "frames canvas: a frame's task's drawing is drawn");
+    os64_free(px);
+
+    /* What its smoothed draws keep is kept in the frame's paint cache. */
+    uint64_t frame_made=0, root_made=0, kept=0;
+    frames_canvas_two_paints(a,&frame_made,&root_made,&kept);
+    check(kept>=1 && frame_made>=kept && root_made==0,
+          "frames canvas: what a frame's canvas keeps is kept in the frame's paint cache");
+
+    /* A canvas the frame cannot show: out of the frame's own view, then
+     * the frame out of the page's view. Each is acknowledged unseen and
+     * marks nothing. */
+    check(frames_js("var c=document.getElementById('a').contentDocument.getElementById('c');"
+                    "c.style.marginTop='300px'"),
+          "frames canvas: the canvas moved below the frame's view");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    os64_free(stand_in_shot());
+    parts=s_damage_since.parts_canvas;
+    uint64_t offview=s_cost.unseen_offview;
+    check(frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
+                    ".fillRect(0,0,5,5)"),
+          "frames canvas: a parent script draws on the canvas out of view");
+    check(s_damage_since.parts_canvas==parts && s_cost.unseen_offview==offview+1,
+          "frames canvas: a canvas outside the frame's view is acknowledged unseen and marks nothing");
+    check(frames_js("var c=document.getElementById('a').contentDocument.getElementById('c');"
+                    "c.style.marginTop='0';document.getElementById('a').style.top='2000px';"
+                    "document.body.style.height='4000px'"),
+          "frames canvas: the frame moved below the page's view");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    os64_free(stand_in_shot());
+    parts=s_damage_since.parts_canvas;
+    offview=s_cost.unseen_offview;
+    check(frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
+                    ".fillRect(0,0,5,5)"),
+          "frames canvas: a parent script draws in the frame out of view");
+    check(s_damage_since.parts_canvas==parts && s_cost.unseen_offview==offview+1,
+          "frames canvas: a canvas in a frame out of the page's view is acknowledged unseen");
+    /* A frame with no box, then a going one: their canvases mark nothing. */
+    check(frames_js("document.getElementById('a').style.cssText='display:none'"),"frames canvas: the frame loses its box");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    os64_free(stand_in_shot());
+    parts=s_damage_since.parts_canvas;
+    offview=s_cost.unseen_offview;
+    check(frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
+                    ".fillRect(0,0,5,5)") &&
+          s_damage_since.parts_canvas==parts && s_cost.unseen_offview==offview+1,
+          "frames canvas: a canvas in a frame with no box is acknowledged unseen and marks nothing");
+    parts=s_damage_since.parts_canvas;
+    check(frames_js("var x=document.getElementById('a').contentDocument.getElementById('c').getContext('2d');"
+                    "document.getElementById('a').remove();x.fillRect(0,0,5,5)") &&
+          s_damage_since.parts_canvas==parts,
+          "frames canvas: a canvas drawn in a going frame marks nothing");
+    frames_load_drop();
+    /* The unseen list is the program's and lives as long as it does:
+     * freed here for the heap's count. */
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
+
+    /* A part of a frame's document is joined with each backdrop of that
+     * document it reaches, the backdrop's box and what it paints. */
+    fake_answer(NULL,"https://fixture.test/bd.html",200,html_type,
+                "<style>html{background:#00ff00}body{margin:0}#bd{position:absolute;left:50px;top:20px;"
+                "width:60px;height:40px;backdrop-filter:blur(2px)}</style><div id=bd></div>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=bd.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    if (a==NULL || a->tree==NULL) {
+        check(false,"frames backdrop: the frame is laid out");
+        frames_load_drop();
+        return;
+    }
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    doc_mark(a,(os64_gui_rect_t){46,30,2,2});
+    os64_gui_rect_t v=g.view.bounds, r=s_parts_reach;
+    check(r.x<=v.x+104+46 && r.y<=v.y+54+20 && r.x+r.w>=v.x+104+110 && r.y+r.h>=v.y+54+60,
+          "frames backdrop: a part beside a backdrop in the frame's document is joined with it");
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    doc_mark(a,(os64_gui_rect_t){150,80,4,4});
+    check(frames_reach_is(254,134,4,4),"frames backdrop: a part out of a backdrop's reach is not joined");
+    frames_load_drop();
+
+    frames_reads_round(html_type);
+}
+
+/* A read made by one task of the parent's and put in its hidden #r, read
+ * back: `A` is frame a's window and `D` its document, `B` and `E` frame
+ * b's (each null with no such frame). `expr` is an expression. */
+static const char *frames_read(const char *expr) {
+    char code[6000];
+    snprintf(code,sizeof(code),"var fa=document.getElementById('a'),fb=document.getElementById('b'),"
+             "A=fa&&fa.contentWindow,D=A&&A.document,B=fb&&fb.contentWindow,E=B&&B.document;"
+             "document.getElementById('r').textContent=String(%s)",expr);
+    return frames_js(code) ? probe_text_of("r") : "(no turn)";
+}
+/* A frame's document for the reads: #b at 300 (its top margin), read by
+ * a script while the document is parsed, a scroller #s, more than the
+ * frame's view, and a log of what its view announces. */
+#define FRAMES_READS_CHILD "<style>html{background:#00ff00}body{margin:0}#b{margin-top:300px;width:50px;height:20px}" \
+    "#s{width:80px;height:50px;overflow:auto}#s div{height:200px}#tall{height:1000px}</style>" \
+    "<div id=b></div><script>var early=[document.getElementById('b').getBoundingClientRect().top," \
+    "document.documentElement.clientWidth]</script><div id=s><div></div></div><div id=tall></div>" \
+    "<script>var heard=[];addEventListener('resize',function(){heard.push('resize:'+innerWidth)});" \
+    "addEventListener('scroll',function(){heard.push('scroll:'+scrollY)});" \
+    "var m=matchMedia('(min-width:250px)');m.addEventListener('change',function(){heard.push('change:'+m.matches)})</script>"
+static void frames_reads_settle(void) {
+    frames_scripts_settle();
+    frames_resources();
+    (void)frames_lay_all();
+    frames_scripts_settle();
+}
+/* WHAT A FRAME'S SCRIPT READS (F9F_RULINGS.md; yonder.c's frame_current,
+ * frame_view, frame_view_turn): the frame's own layout, made current with
+ * its chain on a read and charged to it, its view its content box, its
+ * scroll its own; what its view announces, once, when something it could
+ * hear moved; a frame with no box read at 0 by 0 and never painted; the
+ * costs counted. */
+static void frames_reads_round(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,FRAMES_READS_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=g.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_reads_settle();
+    Page *a=frames_of(&g.page,"a");
+    if (a==NULL || a->tree==NULL || a->frame_host==NULL) {
+        check(false,"frames reads: the frame is laid out with a host");
+        frames_load_drop();
+        return;
+    }
+    check(os64_streq(frames_read("A.early"),"300,200"),
+          "frames reads: a frame's script read while its document is parsed measures it at its box's size");
+    check(os64_streq(frames_read("[A.innerWidth,A.innerHeight,A.heard.join(' ')]"),"200,100,"),
+          "frames reads: a frame's view is its content box, and its first layout announces nothing");
+    uint64_t laid=s_frames_laid;
+    check(os64_streq(frames_read("D.getElementById('b').getBoundingClientRect().top"),"300") && s_frames_laid==laid,
+          "frames reads: a frame's box read with nothing changed lays nothing out");
+    check(os64_streq(frames_read("(D.getElementById('b').style.marginTop='310px',"
+                                 "D.getElementById('b').getBoundingClientRect().top)"),"310") &&
+          s_frames_laid==laid+1,
+          "frames reads: a parent's write read back through the frame lays the frame out once, on the read");
+
+    /* At another zoom the view is the same in CSS pixels, and so is the box. */
+    laid=s_frames_laid;
+    g.zoom=2000;
+    check(os64_streq(frames_read("[A.innerWidth,A.innerHeight,D.getElementById('b').getBoundingClientRect().top]"),
+                     "200,100,310") && s_frames_laid==laid+1 && a->laid_zoom==2000 && a->laid_width==400,
+          "frames reads: at twice the zoom a frame's view and boxes read the same CSS pixels");
+    g.zoom=1000;
+    check(os64_streq(frames_read("[A.innerWidth,D.getElementById('b').getBoundingClientRect().top]"),"200,310") &&
+          a->laid_zoom==1000,
+          "frames reads: back at the first zoom they read the same");
+    frames_reads_settle();
+
+    /* Its own scroll: the viewport's, and an element's. */
+    check(os64_streq(frames_read("(A.scrollTo(0,250),[A.scrollY,D.getElementById('b').getBoundingClientRect().top])"),
+                     "250,60") && a->frame_scroll.y==250,
+          "frames reads: a frame's scrollTo moves its own view, and its boxes read from there");
+    check(os64_streq(frames_read("(D.getElementById('s').scrollTop=30,D.getElementById('s').scrollTop)"),"30"),
+          "frames reads: an element's scrollTop in a frame scrolls its own box");
+    check(os64_streq(frames_read("[D.elementFromPoint(10,70).id,D.elementFromPoint(10,150)]"),"b,null"),
+          "frames reads: elementFromPoint in a frame finds its element in its view, and none past it");
+    uint64_t steps=s_frames_view_steps;
+    frames_scripts_settle();
+    check(os64_streq(frames_read("A.heard.join(' ')"),"scroll:250") && s_frames_view_steps>steps &&
+          !a->frame_view_owed && g.page.frames_view_owed==0,
+          "frames reads: a frame's scroll is announced once, in its turn");
+
+    /* Its box made wider: one resize, and the media list that moved. */
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames reads: the parent widens the frame");
+    frames_reads_settle();
+    check(a->laid_width==300 && os64_streq(frames_read("[A.innerWidth,A.heard.join(' ')]"),
+                                           "300,scroll:250 resize:300 change:true"),
+          "frames reads: a frame made wider hears one resize and its media list's change");
+
+    /* Quiet: display frames with nothing moved ask the frame nothing. */
+    steps=s_frames_view_steps;
+    uint64_t reads=s_frames_view_reads;
+    laid=s_frames_laid;
+    for (int i=0;i<16;i++) {
+        (void)script_turn();
+        frames_turn();
+        (void)frames_lay_all();
+    }
+    check(s_frames_view_steps==steps && s_frames_view_reads==reads && s_frames_laid==laid &&
+          g.page.frames_view_owed==0,
+          "frames reads: display frames with nothing moved ask a frame's view nothing");
+
+    /* The two cross-realm reads: a parent's function reading its child's
+     * box, called from the child; a child reading its parent's. */
+    check(frames_js("window.measure=function(){return document.getElementById('a').contentDocument"
+                    ".getElementById('b').getBoundingClientRect().top+document.getElementById('a').contentWindow.scrollY}"),
+          "frames reads: the parent defines a function that reads the frame");
+    check(frames_js("document.getElementById('a').contentWindow.eval(\"setTimeout(function(){"
+                    "document.getElementById('b').style.marginTop='330px';"
+                    "parent.document.getElementById('r').textContent=String(parent.measure())},0)\")"),
+          "frames reads: the frame sets a timer that calls it");
+    frames_scripts_settle();
+    check(os64_streq(probe_text_of("r"),"330"),
+          "frames reads: a parent's function called by its frame reads the frame's own current layout");
+    check(frames_js("document.getElementById('a').contentWindow.eval(\"setTimeout(function(){"
+                    "parent.document.getElementById('a').style.top='70px';"
+                    "parent.document.getElementById('r').textContent="
+                    "String(parent.document.getElementById('a').getBoundingClientRect().top)},0)\")"),
+          "frames reads: the frame sets a timer that moves its own frame in the parent");
+    frames_scripts_settle();
+    check(os64_streq(probe_text_of("r"),"70"),"frames reads: a frame reads its parent's document as laid out now");
+
+    /* A parent's observer step lays out its frame and itself: neither
+     * frees a tree the step holds (ASan says). */
+    check(frames_js("new IntersectionObserver(function(){var d=document.getElementById('a').contentDocument;"
+                    "d.getElementById('b').style.marginTop='340px';"
+                    "var t=d.getElementById('b').getBoundingClientRect().top+d.defaultView.scrollY;"
+                    "document.getElementById('a').style.left='110px';"
+                    "document.getElementById('r').textContent=t+','+document.getElementById('a')"
+                    ".getBoundingClientRect().left}).observe(document.getElementById('a'))"),
+          "frames reads: the parent observes its frame");
+    frames_reads_settle();
+    check(os64_streq(probe_text_of("r"),"340,110"),
+          "frames reads: a parent's observer callback lays out its frame and itself as it reads");
+
+    /* A refused layout refuses the read. */
+    bool found=false;
+    for (size_t cut=1;cut<4000 && !found;cut++) {
+        char change[200];
+        snprintf(change,sizeof(change),"document.getElementById('a').contentDocument.getElementById('b')"
+                 ".style.marginTop='%upx'",(unsigned)(300+cut%2));
+        (void)frames_js(change);
+        s_frames_owed=true;
+        frames_resources();
+        fail_at=attempts+cut;
+        (void)frames_lay_out();
+        fail_at=0;
+        found=a->frame_judged.refused;
+    }
+    check(found && os64_streq(frames_read("(function(){try{D.getElementById('b').getBoundingClientRect();"
+                                          "return 'read'}catch(e){return e.name}})()"),"InvalidStateError"),
+          "frames reads: a frame whose layout was refused refuses a read of its boxes");
+    frames_load_drop();
+
+    frames_reads_boxless(html_type);
+    frames_reads_many(html_type);
+    frames_reads_unshown(html_type);
+}
+
+/* A FRAME WITH NO BOX: read before it has one, it says 0 by 0, which a
+ * resize corrects once it has; read with none, it is laid out at 0 by 0
+ * and never painted. */
+static void frames_reads_boxless(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/t.html",200,html_type,
+                "<style>body{margin:0}</style><p id=x>x</p><script>var first=innerWidth,heard=[];"
+                "addEventListener('resize',function(){heard.push('resize:'+innerWidth)})</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<style>#a{display:none}</style><p id=r hidden></p>"
+                     "<iframe id=a src=t.html></iframe>","https://fixture.test/page",true);
+    frames_reads_settle();
+    Page *a=frames_of(&g.page,"a");
+    if (a==NULL || a->frame_host==NULL) {
+        check(false,"frames boxless: the frame has a host");
+        frames_load_drop();
+        return;
+    }
+    uint64_t laid=s_frames_laid;
+    check(a->tree==NULL && os64_streq(frames_read("[A.first,A.innerWidth,A.innerHeight]"),"0,0,0") &&
+          s_frames_laid==laid,
+          "frames boxless: a frame with no box says its view is 0 by 0, and a view read lays nothing out");
+    check(os64_streq(frames_read("D.getElementById('x').getBoundingClientRect().width<=1"),"true") &&
+          s_frames_laid==laid+1 && a->tree!=NULL && a->laid_width==0 && a->laid_height==0,
+          "frames boxless: a box read in a frame with no box lays it out at 0 by 0");
+    check(os64_streq(frames_read("D.getElementById('x').getBoundingClientRect().width<=1"),"true") &&
+          s_frames_laid==laid+1,
+          "frames boxless: a second read lays it out no more");
+    check(frames_js("document.getElementById('a').style.cssText='display:block;width:0;height:0'"),
+          "frames boxless: the frame given an empty box");
+    frames_reads_settle();
+    (void)frames_read("D.getElementById('x').getBoundingClientRect().width");
+    uint64_t painted=s_frames_painted;
+    os64_free(stand_in_shot());
+    check(a->laid_width==0 && s_frames_painted==painted,"frames boxless: a frame laid out at 0 by 0 is not painted");
+    check(frames_js("document.getElementById('a').style.cssText='display:block'"),"frames boxless: the frame given its box");
+    frames_reads_settle();
+    painted=s_frames_painted;
+    os64_free(stand_in_shot());
+    check(a->laid_width==200 && s_frames_painted>painted &&
+          os64_streq(frames_read("[A.innerWidth,A.heard.join(' ')]"),"200,resize:200"),
+          "frames boxless: given its box it is painted, and the size its script read is corrected by one resize");
+    frames_load_drop();
+}
+
+/* MANY FRAMES: 64 quiet ones ask nothing of their views over display
+ * frames; two read in turn lay out only the one changed; and the costs. */
+static void frames_reads_many(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/q.html",200,html_type,
+                "<p>q</p><script>addEventListener('resize',function(){})</script>");
+    char html[8192];
+    size_t at=(size_t)snprintf(html,sizeof(html),"%s<p id=r hidden></p>",FRAMES_PAINT_PARENT);
+    for (int i=0;i<64 && at<sizeof(html);i++)
+        at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe id=q%d src=q.html></iframe>",i);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_reads_settle();
+    int n=0, laid_all=0;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+        n++;
+        if (c->tree!=NULL) laid_all++;
+    }
+    uint64_t steps=s_frames_view_steps, reads=s_frames_view_reads, laid=s_frames_laid;
+    for (int i=0;i<16;i++) {
+        (void)script_turn();
+        frames_turn();
+        (void)frames_lay_all();
+    }
+    check(n==64 && laid_all==64 && s_frames_view_steps==steps && s_frames_view_reads==reads &&
+          s_frames_laid==laid && g.page.frames_view_owed==0,
+          "frames reads: 16 display frames over 64 quiet frames ask none of them anything");
+    frames_load_drop();
+
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,FRAMES_READS_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>#b{left:400px}</style><p id=r hidden></p>"
+                     "<iframe id=a src=g.html></iframe><iframe id=b src=g.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_reads_settle();
+    laid=s_frames_laid;
+    check(os64_streq(frames_read("[D.getElementById('b').getBoundingClientRect().top,"
+                                 "E.getElementById('b').getBoundingClientRect().top,"
+                                 "D.getElementById('b').getBoundingClientRect().top]"),"300,300,300") &&
+          s_frames_laid==laid,
+          "frames reads: two frames read in turn with nothing changed lay nothing out");
+    check(os64_streq(frames_read("(D.getElementById('b').style.marginTop='320px',"
+                                 "E.getElementById('b').getBoundingClientRect().top)"),"300") && s_frames_laid==laid,
+          "frames reads: a frame's read lays out no frame off its chain");
+    check(os64_streq(frames_read("D.getElementById('b').getBoundingClientRect().top"),"320") &&
+          s_frames_laid==laid+1,
+          "frames reads: the changed frame is laid out at its own read");
+
+    /* The cost of a read with nothing changed: the root's box, a frame's,
+     * and two frames' in turn, each over a loop of 2000 (the loop's own
+     * cost, a lookup, measured beside them). ASan's host: compare, do not
+     * quote as the P5's. */
+    static const char *const loops[]={
+        "var e=document.getElementById('a');for(var i=0;i<2000;i++)e.getBoundingClientRect()",
+        "var e=document.getElementById('a').contentDocument.getElementById('b');"
+        "for(var i=0;i<2000;i++)e.getBoundingClientRect()",
+        "var e=document.getElementById('a').contentDocument.getElementById('b'),"
+        "f=document.getElementById('b').contentDocument.getElementById('b');"
+        "for(var i=0;i<1000;i++){e.getBoundingClientRect();f.getBoundingClientRect()}",
+        "var e=document.getElementById('a');for(var i=0;i<2000;i++)e.id",
+    };
+    double ns[4];
+    for (int k=0;k<4;k++) {
+        double t0=hover_seconds();
+        (void)frames_js(loops[k]);
+        ns[k]=(hover_seconds()-t0)*1e9/2000.0;
+    }
+    printf("frames reads: a read with nothing changed, the root's %.0f ns, a frame's %.0f ns, two frames' in turn "
+           "%.0f ns, the loop alone %.0f ns\n",ns[0],ns[1],ns[2],ns[3]);
+    frames_load_drop();
+}
+
+/* A frame's start-up script measuring itself (F9F_RULINGS.md, F9f-1's
+ * third deviation): its canvas's box, its body's offsetWidth and its view,
+ * written in its #o, or the name of what was thrown. */
+#define FRAMES_START_CHILD "<style>body{margin:0}canvas{display:block;width:100%;height:40px}</style>" \
+    "<canvas id=c></canvas><p id=o></p><script>var heard=[];" \
+    "addEventListener('resize',function(){heard.push('resize:'+innerWidth)});" \
+    "try{document.getElementById('o').textContent=[document.getElementById('c').getBoundingClientRect().width," \
+    "document.body.offsetWidth,innerWidth].join(',')}catch(e){document.getElementById('o').textContent=e.name}</script>"
+/* A frame holding one 120 by 60 frame of the child above. */
+#define FRAMES_START_OUTER "<style>body{margin:0}iframe{display:block;border:0;width:120px;height:60px}</style>" \
+    "<iframe id=i src=s2.html></iframe>"
+/* The root's frames, 200 by 100, the reads' #r before them. */
+#define FRAMES_START_ROOT "<style>iframe{display:block;border:0;width:200px;height:100px}</style><p id=r hidden></p>"
+/* Frame `id` of whichever root holds it: the page on screen, the page
+ * held or waiting for its sheets, or the page arriving. */
+static Page *frames_start_frame(const char *id) {
+    Page *roots[]={&g.page,g.finishing.page,g.coming.active ? &g.coming.page : NULL,
+                   g.stream.active ? &g.stream.page : NULL};
+    for (size_t i=0;i<sizeof(roots)/sizeof(roots[0]);i++) {
+        Page *f=roots[i]!=NULL ? frames_of(roots[i],id) : NULL;
+        if (f!=NULL) return f;
+    }
+    return NULL;
+}
+static void frames_start_answers(const char *html_type) {
+    fake_answer(NULL,"http://fixture.test/s.html",200,html_type,FRAMES_START_CHILD);
+    fake_answer(NULL,"http://fixture.test/s2.html",200,html_type,FRAMES_START_CHILD);
+    fake_answer(NULL,"http://fixture.test/s3.html",200,html_type,FRAMES_START_CHILD);
+    fake_answer(NULL,"http://fixture.test/o.html",200,html_type,FRAMES_START_OUTER);
+}
+/* A ROOT NOT ON SCREEN: a frame's start-up script reads its boxes while
+ * its root is shown, held for its sheets, waiting on a blocking script,
+ * and still arriving, and none of them throws: each reads the frame's box
+ * in the root's measured layout (frame_current), two deep as well, and a
+ * frame with no box reads zeros. Once the root is shown a frame whose box
+ * changed meanwhile hears one resize and reads the new size. */
+static void frames_reads_unshown(const char *html_type) {
+    static const char *const shapes[]={"shown","held for its sheet","waiting on a blocking script","arriving"};
+    char name[200];
+    for (int shape=0;shape<4;shape++) {
+        frames_start_answers(html_type);
+        if (shape==3) {
+            /* The body sent so far, and no verdict: the page arriving. */
+            stream_window();
+            g.scripts_on=true; g.script_ms=5000; now_ms=100;
+            start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+            char *html=pad_page(FRAMES_START_ROOT "<iframe id=a src=s.html></iframe><p>more");
+            way_head_t h=stream_head("text/html","",false);
+            yonder_mail_post_head(g.stream.mail,&h);
+            stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+            free(html);
+        } else {
+            loop_page(shape==0 ? FRAMES_START_ROOT "<iframe id=a src=s.html></iframe>"
+                      : shape==1 ? "<link rel=stylesheet href=late.css>" FRAMES_START_ROOT "<iframe id=a src=s.html></iframe>"
+                      : FRAMES_START_ROOT "<iframe id=a src=s.html></iframe><iframe id=b src=o.html></iframe>"
+                        "<iframe id=z src=s3.html style=display:none></iframe><script src=slow.js></script><p>after</p>");
+        }
+        (void)loop_settle();
+        frames_scripts_settle();
+        Page *a=frames_start_frame("a");
+        snprintf(name,sizeof(name),"frames start: under a root %s, a frame's start-up script reads its box, not an exception",
+                 shapes[shape]);
+        check(a!=NULL && (shape==0)==(page_root(a)==&g.page) && os64_streq(frames_text_in(a,"o"),"200,200,200"),name);
+        if (a==NULL || !os64_streq(frames_text_in(a,"o"),"200,200,200"))
+            fprintf(stderr,"DBG frames start %d: a=%p root shown=%d o='%s'\n",shape,(void *)a,
+                    a!=NULL && page_root(a)==&g.page,frames_text_in(a,"o"));
+        if (shape==2) {
+            Page *b=frames_start_frame("b"), *i=b!=NULL ? frames_of(b,"i") : NULL;
+            check(i!=NULL && page_root(i)!=&g.page && os64_streq(frames_text_in(i,"o"),"120,120,120"),
+                  "frames start: two deep under a root waiting on a script, the start-up read is the inner frame's box");
+            Page *z=frames_start_frame("z");
+            check(z!=NULL && os64_streq(frames_text_in(z,"o"),"0,0,0"),
+                  "frames start: a frame with no box under a root not on screen reads zeros, not an exception");
+            /* The script lands and widens frame a: once the root is shown
+             * the frame is laid out at its new box and hears it. */
+            check(script_land("slow.js","document.getElementById('a').style.width='250px'"),
+                  "frames start: the blocking script lands");
+        }
+        if (shape==1)
+            check(sheet_land("late.css","p{color:red}"),"frames start: the held sheet lands");
+        if (shape!=3) {
+            (void)loop_settle();
+            frames_reads_settle();
+            a=frames_start_frame("a");
+            const char *want=shape==2 ? "250,resize:250,250" : "200,,200";
+            snprintf(name,sizeof(name),"frames start: under a root %s, once shown the frame reads %s",shapes[shape],want);
+            check(a!=NULL && page_root(a)==&g.page &&
+                  os64_streq(frames_read("[A.innerWidth,A.heard.join(' '),D.getElementById('c').getBoundingClientRect().width]"),
+                             want),name);
+        }
+        loop_drop();
+        fake_fetch_reset();
+    }
+}
