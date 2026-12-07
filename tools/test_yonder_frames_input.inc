@@ -459,7 +459,8 @@ static void fi_admit(bool modern) {
 
 /* A frame's link, form and stand-in do nothing but say so on the root's
  * record; the frame element's border opens nothing; a stand-in at the top
- * still opens its source. */
+ * still opens its source, and a frame refused after its Page was made is
+ * no stand-in. */
 static void fi_doors(bool modern) {
     char name[240];
     Page *a=fi_page("","https://fixture.test/f.html",
@@ -501,6 +502,22 @@ static void fi_doors(bool modern) {
     const yonder_trip_t *trip=pool_work.job;
     check(g.page.first_child==NULL && g.stream.active && trip!=NULL && os64_streq(trip->url,"https://fixture.test/x.html"),
           fi_name(name,sizeof(name),"a stand-in at the top, frames on, opens its source when clicked"));
+    if (g.stream.active) stream_drop();
+    if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+    frames_load_drop();
+
+    /* A frame refused after its Page was made (its source is the page
+     * itself) keeps its Page and shows an empty document: it is a frame,
+     * not a stand-in, so its click opens nothing. */
+    probe_modern_off=!modern;
+    frames_load_page(FI_PARENT "<iframe id=s src=https://fixture.test/page></iframe>","https://fixture.test/page",true);
+    probe_modern_off=false;
+    fi_settle();
+    fi_click(150,80);
+    a=g.page.first_child;
+    check(a!=NULL && a->frame_failed && a->tree!=NULL && frames_record_has("FAILED frame: recursion") &&
+          !g.stream.active && pool_work.job==NULL && os64_streq(g.page.way.url,"https://fixture.test/page"),
+          fi_name(name,sizeof(name),"a frame refused after its Page was made shows its empty document and opens nothing"));
     if (g.stream.active) stream_drop();
     if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
     frames_load_drop();
