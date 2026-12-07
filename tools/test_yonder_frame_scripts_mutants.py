@@ -85,6 +85,13 @@ mutants = [
     ('frame-blank-cookies-inherited', SCRIPTS,
      '    m->origin = *bound;\n    if (!inherits)\n        return true;',
      '    m->origin = *bound;\n    if (inherits || !inherits)\n        return true;', CASES),
+    # A member's pending storage commit is the loop's, through its root.
+    ('frame-storage-pending-listed', SCRIPTS,
+     '    if (pending && !m->storage_listed) {',
+     '    if (pending && m == NULL) {', CASES),
+    ('frame-storage-pending-settled', SCRIPTS,
+     '        next = m->storage_next;\n        os64_dom_storage_settle(m->dom);\n',
+     '        next = m->storage_next;\n', CASES),
     # A member has no module map by any door.
     ('frame-module-not-prepared', SCRIPTS,
      '    if (modular && s->options.modern && s->frame != NULL) {',

@@ -13871,7 +13871,8 @@ static void pictures_schedule(void)
             deadline_offer(&d, yonder_frame_timer_next(p->frame_host), PAST_TIMERS);
         const yonder_scripts_t *host = page_scripts(p);
         deadline_offer(&d, yonder_scripts_timer_next(host), PAST_TIMERS);
-        // Its storage's next commit, which the loop meets (storage_turn).
+        // Its storage's next commit, its frames' included, which the loop
+        // meets (storage_turn).
         deadline_offer(&d, yonder_scripts_storage_due(host), PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
@@ -22680,9 +22681,10 @@ static bool script_followup(bool scripts_ready, bool painted_frame)
     return yonder_scripts_idle_next(g.page.scripts) <= now;
 }
 
-// PAGE STORAGE'S TURN: each page's storage commits what is due when no task
-// has (a task's own end commits what is due then), and a store that could
-// not be kept is said on the status line, once.
+// PAGE STORAGE'S TURN: each page's storage, and its frames' (the page's
+// host answers for those a task left with a commit pending), commits what
+// is due when no task has (a task's own end commits what is due then), and
+// a store that could not be kept is said on the status line, once.
 static void storage_turn(void)
 {
     uint64_t now = yonder_now_ms();
