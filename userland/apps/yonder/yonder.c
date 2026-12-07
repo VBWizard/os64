@@ -5213,19 +5213,26 @@ static bool frame_left(const FrameLoad *l)
     return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
 }
 
-// The frame's document is parsed, to its end or as far as it could be:
-// the iframes it holds that no pass has met yet are born first
-// (frames_follow, a stamp's compare when none is new), so its count holds
-// every one before anything judges it, as the root's arrival does; then
-// its wait for its own frames begins (frames_wait_begin), its member's
-// deferred scripts may run, with DOMContentLoaded owed it before the load
+// The frame's document is parsed, to its end or as far as it could be.
+// What its load waits for is found first, so it is all known before
+// anything judges its load step (frame_load_ready), as the root's arrival
+// knows its own: the iframes it holds that no pass has met yet are born
+// (frames_follow, a stamp's compare when none is new), and the sheets it
+// names are gathered and sent for (frame_gather, a version's compare when
+// the frames' subresources step has already seen this document), since a
+// small document is parsed whole before that step runs. Then its wait for
+// its own frames begins (frames_wait_begin), its member's deferred scripts
+// may run, with DOMContentLoaded owed it before the load
 // (frame_loaded_task), and it owes its load (frame_load_task). A frame
 // with no member owes its load alone; one admitted later is made
 // "interactive" (frame_document_of).
+static void frame_gather(Page *c);
 static void frame_parse_over(Page *c)
 {
     c->frame_ended_ms = yonder_now_ms();
     frames_follow(c);
+    if (!c->frame_going && !page_root(c)->frames_departed)
+        frame_gather(c);
     frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
     yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     if (m != NULL) {
@@ -5656,7 +5663,8 @@ static void frames_restage_inside(Page *p)
 }
 
 // What `c`'s document names, gathered when it has changed since the last
-// look: during its parse, the sheets revealed so far; once parsed, the
+// look: during its parse and at its end (frame_parse_over), the sheets
+// revealed so far; once parsed, the
 // model, the sheets (the parse's table kept the first time and the
 // model's list added to it, as the page's are at its arrival, sheets_start;
 // restaged from the model after: at once while it has no cascade; with
@@ -14992,6 +15000,7 @@ static void exit_follow(void)
     g.running = false;
 }
 
+static bool frame_sheets_coming(const Page *c, uint64_t now);
 static void deadline_offer(NextDeadline *d, uint64_t due, PastDeadline from)
 {
     bool bell = from != PAST_TIMERS && from != PAST_SETTLE && from != PAST_STREAM && from != PAST_FRAMES;
@@ -15056,6 +15065,16 @@ static void pictures_schedule(void)
         // in this walk; the deadline is set only while its wait is on
         // (frames_wait_begin), so it is never a past one left behind.
         deadline_offer(&d, p->frames_wait_due != 0 ? p->frames_wait_due : YONDER_NEVER, PAST_TIMERS);
+        // The end of a frame's sheets' wait while they hold its load
+        // (frame_load_ready), which its turn meets: a sheet whose media does
+        // not apply holds the load and not the layout, so the layouts' own
+        // offer (s_frames_sheets_due) does not cover it, nor does a parent's
+        // wait for a frame navigated after the parent's load. One compare a
+        // Page while its load step is not owed; while it is, its sheets are
+        // looked at, and nothing is offered once none holds it, so no past
+        // deadline is left behind.
+        if ((p->frame_events_owed & FRAME_OWES_LOAD) && frame_sheets_coming(p, planned))
+            deadline_offer(&d, p->frame_sheets_due, PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
     deadline_offer(&d, yonder_cookies_due(s_cookies), PAST_TIMERS);
@@ -22149,10 +22168,21 @@ static bool frame_wait_over(const Page *c, uint64_t now)
 }
 
 // Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
-// DOMContentLoaded, can run once that has been dispatched: its sheets are
-// in or their wait has run out, and no frame of its own holds it. Asked
-// only after FRAME_OWES_DOM_LOADED has been, which comes first in a
-// frame's owed steps.
+// DOMContentLoaded, can run once that has been dispatched. WHAT A FRAME'S
+// LOAD WAITS FOR, each known by the end of its parse (frame_parse_over),
+// before this is asked:
+// - its DOMContentLoaded (FRAME_OWES_DOM_LOADED, asked first in a frame's
+//   owed steps), which waits for its `defer` scripts and its parser-made
+//   modules that are not `async`, all registered by its parse;
+// - the frames it holds (frames_loading), born at the latest there
+//   (frames_follow);
+// - the sheets it asked for, whatever their media, until they are in or
+//   SHEETS_WAIT_MS has passed (frame_sheets_coming), gathered at the
+//   latest there (frame_gather); while they hold it, the loop's schedule
+//   offers their deadline (pictures_schedule).
+// Its pictures do not hold it, as they do not hold the root's
+// (DOM_D7.md § Booked), and an `async` script still out does not either
+// (DEBTS.md).
 static bool frame_load_ready(const Page *c, uint64_t now)
 {
     return c->frames_loading == 0 && !frame_sheets_coming(c, now);
