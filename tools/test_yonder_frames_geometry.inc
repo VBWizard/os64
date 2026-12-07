@@ -633,12 +633,14 @@ static void frames_reads_many(const char *html_type) {
 /* A frame holding one 120 by 60 frame of the child above. */
 #define FRAMES_START_OUTER "<style>body{margin:0}iframe{display:block;border:0;width:120px;height:60px}</style>" \
     "<iframe id=i src=s2.html></iframe>"
-/* A child that reads its width, has its parent narrow its frame to 150,
- * and reads again: the second read lays it out at its new box. */
-#define FRAMES_START_RESIZER "<style>body{margin:0}</style><p id=o></p><script>" \
+/* A child that, once parsed (a timer, so its reads lay it out rather than
+ * measure a document still being parsed), reads its width, has its parent
+ * narrow its frame to 150, and reads again: the second read lays it out
+ * at its new box. */
+#define FRAMES_START_RESIZER "<style>body{margin:0}</style><p id=o></p><script>setTimeout(function(){" \
     "try{var w=document.body.offsetWidth;parent.document.getElementById('w').style.width='150px';" \
     "document.getElementById('o').textContent=[w,document.body.offsetWidth].join(',')}" \
-    "catch(e){document.getElementById('o').textContent=e.name}</script>"
+    "catch(e){document.getElementById('o').textContent=e.name}},0)</script>"
 /* The root's frames, 200 by 100, the reads' #r before them. */
 #define FRAMES_START_ROOT "<style>iframe{display:block;border:0;width:200px;height:100px}</style><p id=r hidden></p>"
 /* Frame `id` of whichever root holds it: the page on screen, the page
