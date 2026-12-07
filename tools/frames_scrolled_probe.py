@@ -77,7 +77,8 @@ def main():
           '#b: opened at its fragment, #far filling its view')
     judge(at(p, o, C, 100, 50) == GREEN and at(p, o, C, C[2] - 2, 50) == GREEN,
           '#c: scrolling=no, green to its right edge, no bar')
-    judge(at(p, o, D, -1, 50) == BLACK and at(p, o, D, 0, 50) == GREEN and at(p, o, D, D[2] - 2, 50) not in BANDS
+    # #d's view is short, so its thumb is short: it is judged near the top.
+    judge(at(p, o, D, -1, 50) == BLACK and at(p, o, D, 0, 50) == GREEN and at(p, o, D, D[2] - 2, 5) not in BANDS
           and first_not_green(p, o, D, 100) == D[3],
           '#d: where the translate moves its box, green through its view, its bar over its right edge')
 
