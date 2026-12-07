@@ -16913,6 +16913,33 @@ static void frames_layout_round(bool measure) {
     (void)frames_lay_all();
     check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,
           "frames layout: a control's value written, the document unchanged, lays the frame out again");
+    /* A frame with no box whose control's value moves has the walk judge it
+     * once, not at every task: the walk records what it passed it over at. */
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(os64_page_set_text(page_model(a),0,"again",5)==0,"frames layout: a control's value written in the hidden frame");
+    s_frames_owed=true;
+    frames_resources();
+    check(s_frames_layout_owed,"frames layout: the gathering asks the walk to judge it");
+    (void)frames_lay_out();
+    check(!s_frames_layout_owed && a->frame_boxless && laid_view_moved(a)!=NULL,
+          "frames layout: the walk passes it over, its tree unchanged");
+    {
+        int rearmed=0;
+        for (int i=0;i<5;i++) {
+            s_frames_owed=true;
+            frames_resources();
+            rearmed+=s_frames_layout_owed;
+            (void)frames_lay_out();
+        }
+        check(rearmed==0,"frames layout: nothing moved since it was judged, the gatherings that follow ask nothing");
+    }
+    laid=s_frames_laid;
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,"frames layout: given area, it is laid out with the value");
     frames_load_drop();
 
     /* A layout refused (an allocation failed): the frame is passed over
@@ -16953,7 +16980,7 @@ static void frames_layout_round(bool measure) {
                 check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: its box widened");
                 (void)script_rebuild();
                 (void)frames_lay_all();
-                check(a->tree!=NULL && !a->frame_tried.on && a->laid_width==(int32_t)zoomed_px(300,g.page.laid_zoom),
+                check(a->tree!=NULL && !a->frame_judged.refused && a->laid_width==(int32_t)zoomed_px(300,g.page.laid_zoom),
                       "frames layout: its box given another size, the refused frame is laid out");
             }
             frames_load_drop();
@@ -17035,14 +17062,14 @@ static void frames_layout_round(bool measure) {
             fail_at=attempts+cut;
             (void)frames_lay_out();
             fail_at=0;
-            if (a->tree==NULL && a->frame_tried.on && sheet_asked("t.css")) {
+            if (a->tree==NULL && a->frame_judged.refused && sheet_asked("t.css")) {
                 found=true;
                 check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
                       "frames layout: refused after its restage, it keeps the new table and gives its tree up");
                 check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the restaged table's sheet lands");
                 (void)frames_lay_all();
                 x=frames_box_in(a,"x");
-                check(a->tree!=NULL && !a->frame_tried.on && x!=NULL && x->rect.h==(int32_t)zoomed_px(30,g.page.laid_zoom),
+                check(a->tree!=NULL && !a->frame_judged.refused && x!=NULL && x->rect.h==(int32_t)zoomed_px(30,g.page.laid_zoom),
                       "frames layout: its arrival ends the pass-over, and the frame is laid out with it");
             }
             while (sheet_land("t.css",NULL)) {}

@@ -525,7 +525,11 @@ laid out again for it. THE IDLE PASS IS ONE COMPARE: the frames are walked
 only when `s_frames_layout_owed` was set, by an event that can change what
 a frame's layout reads: a layout of a Page that holds frames (its boxes
 may have moved), a frame's gathering that found its document changed, or
-its form state or the settings moved with the document unchanged, a
+its form state, zoom or settings moved with the document unchanged since
+the walk last judged it (`frame_moved`: the walk records what it judged a
+frame at whatever came of it, laid out, refused or passed over, so a frame
+with no box or a refused one sets the mark once a change and not at every
+task), a
 frame's sheet or picture arriving (`frame_owes`), or the end of the
 sheets' wait (`pictures_schedule`); a script task does not set it, so a
 script-busy page's passes walk the frames for their subresources and not
@@ -544,7 +548,7 @@ its own viewport, `SHEETS_WAIT_MS` at most from when they were asked for,
 the deadline offered to the ticker (`pictures_schedule`), after which they
 lapse as the page's do (`stream_sheets_hold`'s rule); the wait reads the
 clock once a walk. A layout refused (no memory, the cascade's ceiling) is
-marked with what it was tried at (`frame_tried`) and passed over until one
+marked with what it was tried at (`frame_judged`) and passed over until one
 of those moves or a sheet or picture of its own arrives, the record saying
 so once; one refused after restaging its sheets keeps the new table and
 the requests it made and gives up its tree and cascade, which name the old

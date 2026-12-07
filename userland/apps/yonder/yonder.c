@@ -1005,15 +1005,21 @@ typedef struct Page {
     // its box's content box and its root's zoom, 0 before it was found.
     int32_t frame_view_w, frame_view_h;
     uint32_t frame_view_zoom;
-    // A layout refused (no memory, the cascade's ceiling) and what it was
-    // tried at, while `on`: the frame is tried again only when one of them
-    // moves, or a sheet or a picture of its own arrives (frame_layout_owes).
+    // What the layouts' walk last judged it at, whatever came of it (laid
+    // out, refused, or found with no box or an empty one), once `on`: its
+    // document's version, its form state's, its root's zoom and the
+    // settings (frame_moved asks whether any moved since). `refused` while
+    // the last layout tried was refused (no memory, the cascade's
+    // ceiling), with the box it was tried in (w, h): passed over until one
+    // of those moves, or a sheet or a picture of its own arrives
+    // (frame_layout_owes). `said` once the record has said a refusal,
+    // until a layout of it succeeds.
     struct {
-        bool on, dark, reduced_motion;
+        bool on, refused, said, dark, reduced_motion;
         uint64_t doc, state;
         uint32_t zoom;
         int32_t w, h;
-    } frame_tried;
+    } frame_judged;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -4882,6 +4888,44 @@ static bool frame_model(Page *c)
     return true;
 }
 
+// Whether what `c`'s layout reads, but for its box and what arrives for
+// it, moved since the layouts' walk last judged it (frame_judged): its
+// document, its form state, its root's zoom (`zoom`), the settings. One
+// not judged since its commit has. The gathering asks it of a document
+// unchanged, and the walk of every frame it meets.
+static bool frame_moved(Page *c, uint32_t zoom)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(c));
+    return !c->frame_judged.on || c->frame_judged.doc != c->frame_gathered_at || c->frame_judged.zoom != zoom ||
+           c->frame_judged.dark != s_dark || c->frame_judged.reduced_motion != s_reduce_motion ||
+           c->frame_judged.state != (state != NULL ? os64_page_state_version(state) : 0);
+}
+
+// `c` judged by the layouts' walk now, at `zoom`: `refused` a layout tried
+// in `w` by `h` and refused, otherwise laid out or passed over.
+static void frame_judged_now(Page *c, uint32_t zoom, bool refused, int32_t w, int32_t h)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(c));
+    c->frame_judged.on = true;
+    c->frame_judged.refused = refused;
+    c->frame_judged.doc = c->frame_gathered_at;
+    c->frame_judged.state = state != NULL ? os64_page_state_version(state) : 0;
+    c->frame_judged.zoom = zoom;
+    c->frame_judged.dark = s_dark;
+    c->frame_judged.reduced_motion = s_reduce_motion;
+    c->frame_judged.w = w;
+    c->frame_judged.h = h;
+}
+
+// `c` passed over by the walk: judged at what moved since it was last
+// judged (`moved`, frame_moved's answer), a refusal at other inputs
+// forgotten. Whether it is laid out is still judged against its tree.
+static void frame_passed(Page *c, uint32_t zoom, bool moved)
+{
+    if (moved)
+        frame_judged_now(c, zoom, false, 0, 0);
+}
+
 // `c`'s tree, then the cascade it borrows from, freed: a frame's cascade
 // names its sheet table's sheets, so a frame whose table goes while it
 // cannot build a new cascade gives them up first. It is then a frame with
@@ -4914,8 +4958,8 @@ static void frame_restage_now(Page *c)
 // cascade and a box with area, at once otherwise, giving up its tree and
 // cascade for it when it has them, frame_restage_now) and the pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
-// With its document unchanged, a laid-out frame whose form state or
-// settings moved (laid_view_moved) is owed a layout.
+// With its document unchanged, a frame the walk has judged whose form
+// state, zoom or settings moved since (frame_moved) sets the walk's mark.
 static void frame_sheets_asked(Page *c);
 static void frame_gather(Page *c)
 {
@@ -4935,8 +4979,9 @@ static void frame_gather(Page *c)
     }
     if (version == c->frame_gathered_at) {
         // What moves with the document unchanged (a script writing a
-        // control's value) owes its tree a layout.
-        if (c->tree != NULL && laid_view_moved(c) != NULL)
+        // control's value, the settings) has the walk judge it again, once:
+        // the walk records what it judged it at, whatever came of it.
+        if (c->frame_judged.on && frame_moved(c, page_root(c)->laid_zoom))
             s_frames_layout_owed = true;
         return;
     }
@@ -5031,7 +5076,7 @@ static void frame_document_leave(Page *c)
     c->laid_zoom = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
     c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
-    os64_memset(&c->frame_tried, 0, sizeof(c->frame_tried));
+    os64_memset(&c->frame_judged, 0, sizeof(c->frame_judged));
     s_frames_owed = true;
 }
 
@@ -5098,7 +5143,9 @@ static bool frame_on_screen(Page *c)
 // not found empty in this one. Found with no box or an empty one, or with
 // nothing changed and its box the size it was laid out (or tried) at, it
 // is marked as having seen that tree, so the next walk costs it compares;
-// one that owes keeps its marks until it is laid out or refused. `now` is
+// one that owes keeps its marks until it is laid out or refused. Whatever
+// the walk passes it over at is recorded (frame_passed), so the gathering
+// asks for the walk again only when that moves. `now` is
 // the walk's clock for the sheets' wait, UINT64_MAX until a frame first
 // needs it, read then and kept for the rest of the walk.
 static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *now)
@@ -5111,27 +5158,28 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     // yet laid out, or refused): its box in the parent's tree is about to
     // move. One whose parent's box is empty is then never laid out, which
     // nobody can see.
+    bool moved = frame_moved(c, zoom);
     Page *up = c->parent;
     if (up->parent != NULL &&
-        (up->tree == NULL || up->frame_tried.on || up->frame_owed || up->frame_restage_owed ||
+        (up->tree == NULL || up->frame_judged.refused || up->frame_owed || up->frame_restage_owed ||
          up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL)) {
         // With no tree to be found in, or none coming, it has no box.
         if (c->frame_restage_owed && (up->tree == NULL || up->frame_boxless))
             frame_restage_now(c);
+        frame_passed(c, zoom, moved);
         return FRAME_LAYOUT_NONE;
     }
     // A refused frame is judged against what it was tried at, a laid-out
     // one against what it was laid out from.
-    bool refused = c->frame_tried.on && !c->frame_owed && c->frame_tried.doc == c->frame_gathered_at &&
-                   c->frame_tried.zoom == zoom && c->frame_tried.dark == s_dark &&
-                   c->frame_tried.reduced_motion == s_reduce_motion &&
-                   c->frame_tried.state == os64_page_state_version(os64_page_shared_state(page_model(c)));
+    bool refused = c->frame_judged.refused && !moved && !c->frame_owed;
     bool changed = !refused && (c->frame_owed || c->frame_laid_at != c->frame_gathered_at ||
                                 c->laid_zoom != zoom || laid_view_moved(c) != NULL);
-    int32_t seen_w = refused ? c->frame_tried.w : c->laid_width;
-    int32_t seen_h = refused ? c->frame_tried.h : c->laid_height;
-    if (c->frame_parent_tree == c->parent->tree_given && (!changed || c->frame_boxless))
+    int32_t seen_w = refused ? c->frame_judged.w : c->laid_width;
+    int32_t seen_h = refused ? c->frame_judged.h : c->laid_height;
+    if (c->frame_parent_tree == c->parent->tree_given && (!changed || c->frame_boxless)) {
+        frame_passed(c, zoom, moved);
         return FRAME_LAYOUT_NONE;
+    }
     const flow_box_t *b = NULL;
     if (c->parent->tree != NULL) {
         b = flow_box_for(c->parent->tree, c->frame);
@@ -5147,6 +5195,7 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
         frame_restage_now(c);
     if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
         c->frame_parent_tree = c->parent->tree_given;
+        frame_passed(c, zoom, moved);
         return FRAME_LAYOUT_NONE;
     }
     // Which sheets the first layout waits for is judged in the viewport it
@@ -5181,7 +5230,7 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
 // `c` laid out in `box`, its marks brought level with what it was laid out
 // from. A layout refused (no memory, the cascade's ceiling) keeps the tree
 // it has, as the page on screen's does, unless the layout restaged its
-// sheets, and marks what it was tried at (frame_tried), so the walks that
+// sheets, and marks what it was tried at (frame_judged), so the walks that
 // follow pass it over until one of those moves, or a sheet or a picture of
 // its own arrives, and the frames after it are laid out; its record says
 // so once until a layout of it succeeds.
@@ -5205,27 +5254,21 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
         sheet_table_free(page_doc(c), kept.sheets, kept.nsheets);
         c->frame_restage_owed = false;
     }
+    frame_judged_now(c, zoom, !laid, box.w, box.h);
     if (!laid) {
-        if (!c->frame_tried.on) {
+        if (!c->frame_judged.said) {
             size_t have;
             char line[OS64_FETCH_URL_MAX + 96];
             os64_snprintf(line, sizeof(line), "its layout was refused (no memory, or the cascade's ceiling): %s",
                           page_address(c, &have));
             yonder_diag_failed(frames_diag(c), "frame", line);
         }
-        c->frame_tried.on = true;
-        c->frame_tried.doc = c->frame_gathered_at;
-        c->frame_tried.state = os64_page_state_version(os64_page_shared_state(page_model(c)));
-        c->frame_tried.zoom = zoom;
-        c->frame_tried.dark = s_dark;
-        c->frame_tried.reduced_motion = s_reduce_motion;
-        c->frame_tried.w = box.w;
-        c->frame_tried.h = box.h;
+        c->frame_judged.said = true;
         c->frame_parent_tree = c->parent->tree_given;
         c->frame_owed = false;
         return;
     }
-    c->frame_tried.on = false;
+    c->frame_judged.said = false;
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
