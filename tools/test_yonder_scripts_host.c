@@ -16572,6 +16572,15 @@ static void frames_scripts_settle(void) {
         if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) break;
     }
 }
+/* Landed requests' heads and bodies handed to their documents (the
+ * loop's bodies turn) and the tasks they make run, until both rest. */
+static void frames_answers_settle(void) {
+    for (int round=0;round<50;round++) {
+        bool handed=bodies_turn();
+        frames_scripts_settle();
+        if (!handed && !bodies_turn()) break;
+    }
+}
 static void frames_script_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     if (!s_frames_switch) {
@@ -17179,6 +17188,99 @@ static void frames_script_cases(void) {
           os64_streq(fake_cookie_url,"https://b.test/f.html"),
           "frame scripts: a frame navigated cross-origin asks as its own origin and address");
     frames_load_drop();
+    }
+
+    /* THE ORIGIN TABLE, fetch() and XMLHttpRequest: a cross-origin frame's
+     * request to its page's origin is a cross-origin request, sent with the
+     * frame's Origin and judged by CORS (an answer that does not allow the
+     * frame's origin fails; one that does is read); a same-origin frame's
+     * is a same-origin request. */
+    {
+    char field[64];
+    fake_answer(NULL,"https://fixture.test/data",200,"","secret");
+    fake_answer(NULL,"https://fixture.test/open",200,"Access-Control-Allow-Origin: https://b.test\r\n","open");
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><p id=y>-</p><script>"
+                "fetch('https://fixture.test/data').then(function(){x.textContent='read'},function(e){x.textContent=e.name});"
+                "fetch('https://fixture.test/open').then(function(r){return r.text()}).then(function(t){y.textContent=t})"
+                "</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(request_land("fixture.test/data") && request_land("fixture.test/open"),
+          "frame scripts: a cross-origin frame's fetches of its page's origin go out");
+    frames_answers_settle();
+    a=frames_of(&g.page,"a");
+    int sent=request_sent("fixture.test/data");
+    check(sent>=0 && os64_streq(fake_field(sent,"Origin",field,sizeof(field)),"https://b.test"),
+          "frame scripts: with the frame's Origin");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"TypeError"),
+          "frame scripts: an answer that does not allow the frame's origin is a TypeError in the frame");
+    check(a!=NULL && os64_streq(frames_text_in(a,"y"),"open"),
+          "frame scripts: one that allows it is read");
+    frames_load_drop();
+
+    fake_answer(NULL,"https://fixture.test/data",200,"","secret");
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var q=new XMLHttpRequest();q.open('GET','https://fixture.test/data');"
+                "q.onload=function(){x.textContent='load '+q.responseText};q.onerror=function(){x.textContent='error'};"
+                "q.send()</script>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var q=new XMLHttpRequest();q.open('GET','https://fixture.test/data');"
+                "q.onload=function(){x.textContent='load '+q.responseText};q.onerror=function(){x.textContent='error'};"
+                "q.send()</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe><iframe id=b src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    while (request_land("fixture.test/data")) {}
+    frames_answers_settle();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    bool crossed=false, same=false;
+    for (int i=0;i<nfake_requests;i++) {
+        if (!os64_streq(fake_requests[i].url,"https://fixture.test/data")) continue;
+        const char *origin=fake_field(i,"Origin",field,sizeof(field));
+        if (os64_streq(origin,"https://b.test")) crossed=true;
+        else if (origin[0]=='\0') same=true;
+    }
+    check(crossed && a!=NULL && os64_streq(frames_text_in(a,"x"),"error"),
+          "frame scripts: a cross-origin frame's XMLHttpRequest to its page's origin names the frame's origin and fails CORS");
+    check(same && b!=NULL && os64_streq(frames_text_in(b,"x"),"load secret"),
+          "frame scripts: a same-origin frame's is a same-origin request, and reads the answer");
+    frames_load_drop();
+    }
+
+    /* Storage and cookies per origin: a same-origin frame's localStorage is
+     * its page's (it sets, reads back, and the page reads it), a
+     * cross-origin frame's is its own origin's, and each frame's
+     * document.cookie is its own address's. */
+    {
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    now_ms=100;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>localStorage.setItem('k','same');x.textContent=localStorage.getItem('k')</script>");
+    fake_answer(NULL,"https://b.test/g.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent=String(localStorage.getItem('k'));localStorage.setItem('k','other')</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe><iframe id=b src=https://b.test/g.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"same"),
+          "frame scripts: a same-origin frame's localStorage.setItem then getItem reads its value");
+    check(frames_js("out.textContent=localStorage.getItem('k')") && probe_text_is("out","same"),
+          "frame scripts: and its page reads it, one origin's storage");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"null"),
+          "frame scripts: a cross-origin frame's storage is its own origin's");
+    fake_cookie_url[0]=0;
+    check(frames_js("document.getElementById('a').contentDocument.cookie='c=1'") &&
+          os64_streq(fake_cookie_url,"https://fixture.test/f.html"),
+          "frame scripts: a same-origin frame's document.cookie is its own address's");
+    frames_load_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+    fake_reset();
     }
 
     /* A frame's document.lastModified is its own response's, and its

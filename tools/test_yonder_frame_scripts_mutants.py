@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's scripts (IFRAME.md F.7.18,
-the as-built paragraph for C2b-1), against the scripted-page host's frame
+the as-built paragraphs for C2b-1 and C2b-2), against the scripted-page host's frame
 script cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 
@@ -107,15 +107,29 @@ mutants = [
      '        yonder_diag_missing(s->options.diag, "script",\n'
      '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
      '', CASES),
-    # What C2b-2 builds is refused or absent meanwhile.
-    ('frame-write-refused', YONDER,
-     '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
-     '        return OS64_HTML_BAD_ARGUMENT;',
-     '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
-     '        return 0;', CASES),
-    ('frame-reads-loading', SCRIPTS,
-     '    timing_begun(&m->timing);',
-     '    timing_begun(&m->timing);\n    m->readiness = OS64_DOM_INTERACTIVE;', CASES),
+    # A frame's document.write during its parse writes into its own parser.
+    ('frame-write-into-its-parser', YONDER,
+     '                                 : frame_parser_of(opaque);',
+     '                                 : NULL;', CASES),
+    # A frame's parse end owes its DOMContentLoaded, which waits for its
+    # deferred scripts; a member made after the parse reads interactive.
+    ('frame-parse-end-owes-loaded', YONDER,
+     '    yonder_scripts_parse_ended(m);\n    c->frame_loaded_owed = true;',
+     '    yonder_scripts_parse_ended(m);', CASES),
+    ('frame-loaded-waits-for-defer', YONDER,
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
+    ('frame-made-after-parse-interactive', SCRIPTS,
+     '    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;',
+     '    m->readiness = OS64_DOM_LOADING;', CASES),
+    # A frame's navigation cancels its document's script fetches.
+    ('frame-navigation-supersedes', SCRIPTS,
+     '        if (s->items[i].state == STATE_FETCHING)\n            release_item(s, &s->items[i]);\n}',
+     '        if (s->items[i].state == (State)99)\n            release_item(s, &s->items[i]);\n}', CASES),
+    # A member's requests ask as its frame's origin (the origin table).
+    ('frame-request-origin-table', YONDER,
+     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
+     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
