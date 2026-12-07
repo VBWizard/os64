@@ -16574,12 +16574,13 @@ static void frames_scripts_settle(void) {
     }
 }
 /* Landed requests' heads and bodies handed to their documents (the
- * loop's bodies turn) and the tasks they make run, until both rest. */
+ * loop's bodies turn, true when it left a step owed) and the tasks they
+ * make run, until a turn after the tasks leaves nothing owed. */
 static void frames_answers_settle(void) {
     for (int round=0;round<50;round++) {
-        bool handed=bodies_turn();
+        bool owed=bodies_turn();
         frames_scripts_settle();
-        if (!handed && !bodies_turn()) break;
+        if (!owed && !bodies_turn()) break;
     }
 }
 static void frames_script_cases(void) {
