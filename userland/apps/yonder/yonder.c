@@ -26176,6 +26176,8 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
     Page *child = frames_child_of(gp->page, b->node);
     if (child == NULL)
         return false;
+    // `room`: the frame's box cut by the clip the painter hands the verb,
+    // which holds what clips the box and the part being painted.
     os64_gui_rect_t room;
     if (child->tree == NULL || gp->n == 0 || gp->frames_deep >= FRAME_PAINT_DEPTH ||
         !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
@@ -26191,6 +26193,8 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
         inner[k] = *gl;
         inner[k].dx = box.x;
         inner[k].dy = box.y;
+        // On the glass, and cut to the glass's own part as every verb's
+        // drawing is.
         inner[k].clip = glass_cut(gl, room);
         // A backdrop inside the frame reads no further than the frame's
         // box, the parent's pixels under it included (DEBTS.md, "A
