@@ -89,7 +89,7 @@ mutants = [
     # pointer states let go, its binding owing the word that the pointer
     # left, and a gesture whose frame cannot be taken down to ends.
     ('frame-tree-drop-keeps-input', YONDER,
-     '        frames_mark_whole(c);\n        input_treeless(c);\n', '        frames_mark_whole(c);\n', CASES),
+     '        frames_mark(c, NULL);\n        input_treeless(c);\n', '        frames_mark(c, NULL);\n', CASES),
     ('frame-pointer-out-not-owed', POINTER,
      '    if (!p->frame_pointer_stale)\n        return;\n', '    if (p != NULL)\n        return;\n', CASES),
     ('frame-gesture-unplaced-sent', POINTER,
@@ -141,6 +141,17 @@ mutants = [
     # born activated.
     ('frame-activation-not-seeded', YONDER,
      '    else if (c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);\n',
+     '', CASES),
+    # A scroll key with the focus in a frame scrolls the frame, on the axes
+    # a person may scroll it, and never the page round it.
+    ('frame-keys-scroll-nothing', YONDER,
+     '            frame_key_scroll(focus_page(), key);\n',
+     '', CASES),
+    ('frame-keys-scroll-parent', YONDER,
+     '        if (focus_page() != &g.page && key != KEY_POSITIONING) {',
+     '        if (false && key != KEY_POSITIONING) {', CASES),
+    ('frame-keys-ignore-person', YONDER,
+     '    if (!frame_person_scrolls(c, true))\n        to.x = at.x;\n    if (!frame_person_scrolls(c, false))\n        to.y = at.y;\n',
      '', CASES),
 ]
 

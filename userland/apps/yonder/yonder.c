@@ -3962,7 +3962,7 @@ static uint64_t s_frames_gather_walks;
 static bool s_frames_layout_owed;
 static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid, s_frames_box_lookups;
 // A frame's paint and scroll: the frames' documents painted into their
-// boxes (pane_frame), the frames' views a person's wheel moved, and the
+// boxes (pane_frame), the frames' views a person's wheel or keys moved, and the
 // times the axes a person may scroll a frame on were decided
 // (frame_person_decide) (the host's cases read them).
 static uint64_t s_frames_painted, s_frames_scrolled, s_frames_person_decided;
@@ -28724,6 +28724,43 @@ static bool wheel_in(Page *p, int32_t deep, int32_t x, int32_t y, int32_t dx, in
     return moved;
 }
 
+// A scroll key with FRAME `c`'s document holding the focus: the frame's own
+// view moved, as the page on screen's is by the same key (a line, its view
+// less a line, its top, its foot), on the axes a person may scroll it
+// (frame_person_scrolls), held inside its document (frame_scroll_set).
+// Nothing chains out: the page round the frame stays where it is. A frame
+// not laid out has no view to move.
+static void frame_key_scroll(Page *c, Key key)
+{
+    if (c->tree == NULL)
+        return;
+    int32_t line = line_step();
+    int32_t page = c->laid_height - line < line ? line : c->laid_height - line;
+    flow_point_t at = c->frame_scroll, to = at;
+    switch (key) {
+    case KEY_UP: to.y -= line; break;
+    case KEY_DOWN: to.y += line; break;
+    case KEY_LEFT: to.x -= line; break;
+    case KEY_RIGHT: to.x += line; break;
+    case KEY_PGUP: to.y -= page; break;
+    case KEY_PGDN:
+    case KEY_SPACE: to.y += page; break;
+    case KEY_HOME: to = (flow_point_t){0, 0}; break;
+    case KEY_END: to.y = flow_height(c->tree); break;
+    default: return;
+    }
+    if (!frame_person_scrolls(c, true))
+        to.x = at.x;
+    if (!frame_person_scrolls(c, false))
+        to.y = at.y;
+    if (frame_scroll_set(c, to)) {
+        s_frames_scrolled++;
+        forms_place();
+        pictures_schedule();
+        hover(g.pointer_x, g.pointer_y);
+    }
+}
+
 // A wheel over the page at the window point (x, y) (wheel_in). False when
 // nothing moved, and the page's own view is the wheel's.
 static bool wheel_box(int32_t x, int32_t y, int32_t dx, int32_t dy)
@@ -28810,12 +28847,13 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         // root's full screen shows the document, which they scroll).
         if (fs_layer())
             return view_key(ev) != KEY_NONE || g.seq != 0;
-        // Nor while a frame's document holds the focus: they are its, and
-        // a frame's own scroll is not moved by keys (DEBTS.md), so nothing
-        // scrolls rather than the page round it.
+        // While a frame's document holds the focus they are its, and scroll
+        // the frame (frame_key_scroll), never the page round it.
         Key key = view_key(ev);
-        if (focus_page() != &g.page && key != KEY_POSITIONING)
+        if (focus_page() != &g.page && key != KEY_POSITIONING) {
+            frame_key_scroll(focus_page(), key);
             return key != KEY_NONE || g.seq != 0;
+        }
         switch (key) {
         case KEY_UP: scroll_to(g.sx, g.sy - line_step()); return true;
         case KEY_DOWN: scroll_to(g.sx, g.sy + line_step()); return true;

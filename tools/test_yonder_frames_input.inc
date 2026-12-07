@@ -3,7 +3,8 @@
  * transform; a frame's coordinates; a press, a release and a click heard in
  * the frame's document alone, same-origin and cross-origin; the hover chain
  * and the gesture; the focused document, its window events, activeElement
- * and hasFocus(); keys, and the scroll keys the root does not take; an
+ * and hasFocus(); keys, and the scroll keys scrolling the frame and never
+ * the page round it; a click in a scrolled frame; an
  * untouched frame admitted by a press its handler attributes name and never
  * by a move; a link, a form's sender or a stand-in in a frame doing nothing
  * but say so, and a frame's checkbox and submit control under each input;
@@ -125,6 +126,7 @@ static void fi_frames_off(void) {
 static void fi_clicks(bool modern);
 static void fi_hover(bool modern);
 static void fi_focus(bool modern);
+static void fi_key_scroll(bool modern);
 static void fi_admit(bool modern);
 static void fi_doors(bool modern);
 static void fi_scrub(bool modern);
@@ -142,6 +144,7 @@ static void fi_round(bool modern) {
     fi_clicks(modern);
     fi_hover(modern);
     fi_focus(modern);
+    fi_key_scroll(modern);
     fi_admit(modern);
     fi_doors(modern);
     fi_scrub(modern);
@@ -303,7 +306,7 @@ static void fi_hover(bool modern) {
 /* The focused document: a press in the frame moves the focus into it, the
  * parent's window hearing blur and the frame's focus, the parent's
  * activeElement the frame element and both saying they have the focus;
- * keys are the frame's; the scroll keys scroll nothing; a press in the
+ * keys are the frame's; the scroll keys leave the parent still; a press in the
  * parent brings the focus back. Other browsers' answer
  * (tools/pages/frames-focus-capture.html). */
 static void fi_focus(bool modern) {
@@ -334,7 +337,7 @@ static void fi_focus(bool modern) {
           fi_name(name,sizeof(name),"a key with the focus in a frame is the frame's, the parent hearing none"));
     int32_t sy=g.sy;
     fi_key(' ');
-    check(g.sy==sy && sy==0,fi_name(name,sizeof(name),"a scroll key with the focus in a frame scrolls nothing"));
+    check(g.sy==sy && sy==0,fi_name(name,sizeof(name),"a scroll key with the focus in a frame leaves the page round it still"));
     fi_click(500,400);
     char back[80];
     snprintf(back,sizeof(back),"%s|%s",in_parent,modern ? "wfocus:BODY:true" : "wfocus:-:-");
@@ -362,6 +365,73 @@ static void fi_focus(bool modern) {
     check(b!=NULL && !focus_chain_answer(page_doc(b),&focused) && focused==NULL &&
           focus_chain_answer(page_doc(&g.page),&focused) && focused==a->frame,
           fi_name(name,sizeof(name),"a frame off the focus chain has no focus; the parent's active element is the frame's element"));
+    frames_load_drop();
+}
+
+/* An arrow's bytes, as the keyboard sends them (ESC [ and its letter). */
+static void fi_seq(const char *tail) {
+    fi_key(0x1b);
+    fi_key('[');
+    for (const char *c=tail;*c;c++) fi_key(*c);
+}
+/* The scroll keys with the focus in a frame scroll the frame, held inside
+ * its document, on the axes a person may scroll it, and never the page
+ * round it; a cancelled key scrolls nothing; a click in the scrolled frame
+ * lands on the node under it, its client point the viewport's and its page
+ * point the document's. */
+static void fi_key_scroll(bool modern) {
+    char name[240];
+    const char *child=FI_CHILD_HEAD "<style>body{height:1100px;width:1200px}"
+        "#u{position:absolute;left:0;top:100px;width:200px;height:100px}</style><div id=u>u</div><script>"
+        "var n=0;document.addEventListener('keydown',e=>{if(e.key===' '&&++n===2){L('cancel');e.preventDefault()}});"
+        "document.addEventListener('click',e=>L((e.target.id||'-')+':'+e.clientX+','+e.clientY+':'+e.pageX+','+e.pageY))"
+        "</script>";
+    Page *a=fi_page("","https://fixture.test/f.html",child,modern);
+    check(a!=NULL && a->tree!=NULL,fi_name(name,sizeof(name),"the scroll keys' fixture lays out"));
+    if (a==NULL || a->tree==NULL) { frames_load_drop(); return; }
+    fi_click(150,80);
+    int32_t line=line_step(), page=a->laid_height-line<line ? line : a->laid_height-line;
+    int32_t most_y=flow_height(a->tree)-a->laid_height;
+    uint64_t scrolled=s_frames_scrolled;
+    fi_key(' ');
+    check(a->frame_scroll.x==0 && a->frame_scroll.y==page && g.sy==0 && s_frames_scrolled==scrolled+1,
+          fi_name(name,sizeof(name),"Space with the focus in a frame scrolls the frame a view less a line, the page still"));
+    fi_key(' ');
+    check(a->frame_scroll.y==page && fi_out_is("") && strstr(frames_text_in(a,"log"),"cancel")!=NULL,
+          fi_name(name,sizeof(name),"a scroll key the frame cancels scrolls nothing"));
+    fi_seq("B");
+    fi_seq("C");
+    check(a->frame_scroll.y==page+line && a->frame_scroll.x==line && g.sy==0 && g.sx==0,
+          fi_name(name,sizeof(name),"the arrows scroll the frame a line, down and across"));
+    /* The click: at the frame's viewport point 46,26, its document's point
+     * that plus the frame's scroll, on #u (100 to 200 down) there. */
+    flow_point_t at=a->frame_scroll;
+    char want[96];
+    snprintf(want,sizeof(want),"t:46,26:46,26|cancel|u:46,26:%d,%d",46+at.x,26+at.y);
+    fi_click(150,80);
+    check(26+at.y>=100 && 26+at.y<200 && fi_log_is(a,want),
+          fi_name(name,sizeof(name),"a click in a scrolled frame lands on the node under it, client point the view's, page point the document's"));
+    if (!fi_log_is(a,want)) { fprintf(stderr,"want [%s]\n",want); fi_report("scrolled click",a); }
+    fi_seq("F");
+    check(a->frame_scroll.y==most_y && g.sy==0,fi_name(name,sizeof(name),"End scrolls the frame to its foot, held there"));
+    fi_seq("5~");
+    check(a->frame_scroll.y==most_y-page,fi_name(name,sizeof(name),"Page Up scrolls the frame a view less a line back"));
+    fi_seq("H");
+    check(a->frame_scroll.x==0 && a->frame_scroll.y==0 && g.sy==0,
+          fi_name(name,sizeof(name),"Home scrolls the frame to its top"));
+    frames_load_drop();
+
+    /* scrolling=no: the keys move nothing, and the page round it stays. */
+    a=fi_page("<script>document.getElementById('a').setAttribute('scrolling','no')</script>",
+              "https://fixture.test/f.html",child,modern);
+    fi_settle();
+    fi_click(150,80);
+    scrolled=s_frames_scrolled;
+    fi_key(' ');
+    fi_seq("B");
+    fi_seq("C");
+    check(a!=NULL && a->frame_scroll.x==0 && a->frame_scroll.y==0 && g.sy==0 && s_frames_scrolled==scrolled,
+          fi_name(name,sizeof(name),"a frame a person may not scroll is not scrolled by keys, nor the page round it"));
     frames_load_drop();
 }
 

@@ -800,7 +800,12 @@ document); with none it moves silently (`focus_quiet`).
 `activeElement` up the chain is the frame element and `hasFocus()` is
 true along the chain and false off it (`focus_chain_answer`); a
 cross-origin frame behaves as a same-origin one, `relatedTarget` null.
-Keys go to the focused document. Each input in a frame is one frame task
+Keys go to the focused document. A scroll key the focused frame's
+document does not cancel scrolls that frame's own view
+(`frame_key_scroll`, through F.9.4's `frame_scroll_set`) as the page on
+screen's is scrolled by the same key, on the axes a person may scroll it
+(`frame_person`), and nothing chains out: the page round it never moves.
+Each input in a frame is one frame task
 judged at the root, F.7.5's accounting (`yonder_frame_input_fire`,
 `yonder_frame_pointer_fire`); a press or a key whose type the frame
 document's handler attributes name admits an untouched frame
@@ -841,8 +846,7 @@ frames it takes 19.6 and 12.8 us, where the same page with a `div` in
 each frame's place takes 19.2 and 12.8 (the time is the boxes', and the
 frames add the hit's tag compare); none allocates or reads the clock more
 than the frameless move. Not built, each a DEBTS.md row: a frame's form
-controls and Tab (F.10.2), the scroll keys while a frame holds the focus
-(F.10.2, after F.9.4), a link, a form's sender or a stand-in clicked in
+controls and Tab (F.10.2), a link, a form's sender or a stand-in clicked in
 a frame (F.10.3), and a frame's `window.focus()`; the wheel into a
 frame is F.9.4's. Cases: `tools/test_yonder_scripts_host.sh`'s frames
 input cases (`YONDER_FRAMES_ONLY=input`,
@@ -853,8 +857,11 @@ pressed, a transformed frame hit where it is drawn, the hover chain into
 and out of a frame, a gesture dragged out of its frame and released
 outside, a press whose release is lost, the focus moved in and out with
 its events and readings and a cross-origin frame's, a cancelled press
-and a right press leaving it, keys to the focused document and the
-scroll keys scrolling nothing, admission by a press and none by a move,
+and a right press leaving it, keys to the focused document, the scroll
+keys scrolling the focused frame and never its parent, a cancelled one
+scrolling nothing and none moving a frame with `scrolling=no`, a click
+in a scrolled frame landing on the node under it with its client and
+page points, admission by a press and none by a move,
 activation kept for a host born later, a link, a form's sender, a
 checkbox, a radio button and a stand-in clicked in a frame, a stand-in
 at the top, and a click on a frame's border, the scrub of a frame
