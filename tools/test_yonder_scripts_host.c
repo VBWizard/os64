@@ -18153,9 +18153,10 @@ static void frames_load_event_cases(void) {
     fload_settle();
     check(os64_streq(load_log(),"a,page,a") && a->sheets[0].waiting && load_count_true(load_root()),
           "frame load print sheet: its load fires at the deadline, the sheet still out");
+    uint64_t past_was=s_cost.past[PAST_TIMERS];
     pictures_schedule();
-    check(ticker_due!=print_due && (ticker_due==YONDER_NEVER || ticker_due>now_ms),
-          "frame load print sheet: an idle pass after the deadline offers no wake for it");
+    check(s_cost.past[PAST_TIMERS]==past_was && ticker_due!=print_due && ticker_due!=now_ms+DEADLINE_RETRY_MS,
+          "frame load print sheet: an idle pass after the deadline offers no wake for it, past or not");
     load_drop();
 
     /* WHAT IS OWED IS OWED ONCE PER EVENT (Codex 2): a frame's load done
