@@ -343,6 +343,26 @@ page's script can see them.
   (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
   IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
   its scripts fetched and run, until the new one commits.
+- **An iframe with no `src`, or `about:blank`, hears its `load` one task
+  later.** HTML fires that `load` inside the insertion that connects the
+  iframe, and other browsers do not agree with each other (some fire it
+  there, some after). yonder fires it once, as a task of the parent's,
+  after the insertion's task has ended; an iframe with a `src` hears none
+  for the blank document it starts with, only for what it loads (yonder.c
+  `frame_navigate`, IFRAME.md F.7.8 as built). A script that adds its
+  listener after `appendChild` hears it either way; one that counts on it
+  having fired inside `appendChild` sees it a task later.
+- **A page's `load` waits for its frames 10 seconds at most.** A
+  document's `load` waits for every frame it holds that is loading, as
+  HTML has it, but only `FRAMES_WAIT_MS` (10 s) from the moment the
+  document's own conditions are met (a page shown, a frame's parse over);
+  then it fires, the page's record says which frames held it, and a frame
+  that finishes later still fires its own `load` and its iframe's (yonder.c
+  `frames_wait_begin`, IFRAME.md F.7.8 as built). Other browsers wait
+  without bound, so one stuck frame holds the page's `load`, and every
+  script that waits on it, for as long as it is stuck; a frame can be
+  stuck in yonder for yonder's own reasons, a feature it lacks or the
+  loads' queue.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

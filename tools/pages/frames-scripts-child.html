@@ -9,7 +9,8 @@
 // in localStorage, which its parent, of the same origin, reads back;
 // ?who=cross&from=<the parent's origin> asks the parent's origin for this
 // file with fetch(), which the parent's server does not allow across
-// origins, and posts its parent a message saying what it could do.
+// origins, and posts its parent a message saying what it could do. The
+// same-origin frame notes its window's load, and its readiness then, too.
 document.write('<p id="written">written</p>');
 var same = location.search === '?who=same';
 var from = decodeURIComponent((location.search.match(/[?&]from=([^&]*)/) || ['', ''])[1]);
@@ -17,6 +18,9 @@ function written() {
     return document.getElementById('written') !== null ? 'yes' : 'no';
 }
 if (same) {
+    addEventListener('load', function () {
+        document.getElementById('line').setAttribute('data-load', 'load ' + document.readyState);
+    });
     localStorage.setItem('frames-scripts', 'kept');
     document.getElementById('line').textContent = 'same: the frame ran its own script; stored ' +
         localStorage.getItem('frames-scripts');

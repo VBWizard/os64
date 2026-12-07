@@ -11,6 +11,7 @@ iframe{width:260px;height:70px}
 <main>
 <p class="eyebrow">YONDER / FRAMES / A FRAME'S OWN SCRIPTS</p>
 <h1>Two frames that run their own scripts</h1>
+<ol id="out"></ol>
 <p>Serve <code>tools/pages</code> twice with <code>tools/pages_serve.py</code>,
 on a port and on the port after it, and open this page from the first. The
 first frame is this page's own origin: its inline script writes a line into
@@ -20,19 +21,24 @@ second port, another origin: it cannot read this page's document, and its
 fetch() of this page's origin is refused, since the server allows no other
 origin; it posts a message saying so, which this page shows with the origin
 it came from. Each frame writes a paragraph with document.write during its
-parse, and hears its own DOMContentLoaded, reading "interactive". With <code>frames = on</code> in
+parse, and hears its own DOMContentLoaded, reading "interactive"; the
+first hears its window's load too, reading "complete", each iframe hears
+its load in this page, and this page's own load comes after both. With <code>frames = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code>; with it
 off a frame loads nothing and runs nothing, so every line reads
 <code>FAIL</code>. The lines go to the console too, after at most five
 seconds.</p>
 <iframe id="same" src="frames-scripts-child.html?who=same"></iframe>
 <iframe id="cross"></iframe>
-<ol id="out"></ol>
 <script>
 var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
 document.getElementById('cross').src = other + '/frames-scripts-child.html?who=cross&from=' +
     encodeURIComponent(location.protocol + '//' + location.host);
-var got = {line: '', loaded: '', message: '', origin: ''}, said = false;
+var got = {line: '', loaded: '', load: '', message: '', origin: ''}, said = false, order = [];
+['same', 'cross'].forEach(function (id) {
+    document.getElementById(id).addEventListener('load', function () { order.push(id); check(); });
+});
+addEventListener('load', function () { order.push('page'); check(); });
 onmessage = function (e) {
     got.message = String(e.data);
     got.origin = e.origin;
@@ -42,6 +48,7 @@ function sameLine() {
     var doc = document.getElementById('same').contentDocument;
     var line = doc !== null ? doc.getElementById('line') : null;
     if (line !== null) got.loaded = line.getAttribute('data-loaded') || '';
+    if (line !== null) got.load = line.getAttribute('data-load') || '';
     return line !== null ? line.textContent : '';
 }
 function say() {
@@ -56,7 +63,11 @@ function say() {
         ['the message came from the second origin', got.origin === other],
         ["the cross-origin frame wrote during its parse and heard its DOMContentLoaded", got.message.indexOf('cross: ' + loaded + ';') === 0],
         ["the cross-origin frame's fetch of this page's origin was refused", got.message.indexOf("fetch TypeError;") >= 0],
-        ["the cross-origin frame could not read this page's document", / SecurityError$/.test(got.message)]
+        ["the cross-origin frame could not read this page's document", / SecurityError$/.test(got.message)],
+        ["the same-origin frame heard its window's load, reading complete", got.load === 'load complete'],
+        ["each iframe heard its load, then this page heard its own",
+         order.indexOf('same') >= 0 && order.indexOf('cross') >= 0 && order.indexOf('page') > order.lastIndexOf('same') &&
+         order.indexOf('page') > order.lastIndexOf('cross')]
     ];
     var out = document.getElementById('out');
     for (var i = 0; i < results.length; i++) {
@@ -67,15 +78,17 @@ function say() {
         console.log(item.textContent);
     }
     var line = document.createElement('li');
-    line.textContent = 'read: "' + got.line + '" (' + (got.loaded || 'no DOMContentLoaded') + '); heard: "' +
-        got.message + '" from ' + (got.origin || 'nobody');
+    line.textContent = 'read: "' + got.line + '" (' + (got.loaded || 'no DOMContentLoaded') + '; ' +
+        (got.load || 'no load') + '); heard: "' + got.message + '" from ' + (got.origin || 'nobody') +
+        '; loads: ' + order.join(',');
     out.appendChild(line);
     console.log(line.textContent);
     document.title = 'frames scripts ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
     console.log('RESULT ' + document.title);
 }
 function check() {
-    if (got.loaded !== '' && got.message !== '') say();
+    got.line = sameLine();
+    if (got.loaded !== '' && got.load !== '' && got.message !== '' && order.indexOf('page') >= 0) say();
 }
 var polls = 0, poll = setInterval(function () {
     got.line = sameLine();
