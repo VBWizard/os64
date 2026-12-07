@@ -19288,6 +19288,10 @@ static void frames_load_rules_cases(void) {
         fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
         frames_load_page("<p id=out>-</p><iframe id=a></iframe><script>setTimeout(function(){"
                          "document.getElementById('a').src='f.html'},50)</script>","https://fixture.test/page",true);
+        /* The passes that take the no-src iframe's load and then the
+         * page's, whose count reaching zero rings (s_frames_look). */
+        for (int i=0;i<8;i++) { (void)script_turn(); frames_turn(); }
+        (void)frames_load_bell(frames_load_turn());
         script_turn(); frames_turn();
         bool more=frames_load_turn();
         script_turn(); frames_turn();
