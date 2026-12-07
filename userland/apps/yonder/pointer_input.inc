@@ -26,7 +26,7 @@ typedef struct {
 // A frame's defaults, for a sample its own pointer state dispatched: an
 // uncancelled primary press gives the view the focus and the frame's
 // document the focused one (focus_follow moves it after the task); a click
-// on a link or a form's sender is recorded and does nothing
+// on a link, a form's sender or a stand-in is recorded and does nothing
 // (frame_click_record). Nothing is replayed into libui: a frame's controls
 // have no widgets, and a press in it is no root control's.
 static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *node,
@@ -316,10 +316,15 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
 // when the pointer is in a frame of it, nothing outside its viewport), at
 // its own point; when the last button is up the hover chain catches up with
 // where the pointer is, the document it is in told by a boundary sample. A
-// primary press in a frame makes that frame the gesture's document.
+// press of any button in a frame makes that frame the gesture's document. A
+// gesture cannot outlive its buttons: a sample saying none is down ends a
+// frame's, whose release was lost on the way, and goes to the hover chain
+// (libdom ends the root's itself, taking the buttons from every sample).
 // Otherwise the hover chain takes the sample (hover_chain_modern).
 static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, int button, PointerDefault *action)
 {
+    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)
+        s_gesture = NULL;
     PageHit h;
     page_hit_deep(x, y, &h);
     const os64_html_node_t *inner = element_deep(&h, NULL);

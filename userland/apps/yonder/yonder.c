@@ -3797,6 +3797,7 @@ static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void input_scrub(Page *c, bool freed);
 static void input_treeless(Page *c);
+static void input_going(Page *c);
 static void frame_load_end(Page *c, bool keep);
 static void frames_mark_whole(Page *c);
 static flow_point_t page_scroll(const Page *p);
@@ -4017,11 +4018,14 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
     return child;
 }
 
+// `c` goes once its host has departed; for input it is gone now
+// (input_going).
 static void frames_going(Page *c)
 {
     if (!c->frame_going) {
         c->frame_going = true;
         s_frames_going++;
+        input_going(c);
     }
 }
 
@@ -23619,7 +23623,6 @@ static void inputs_drop(void)
     g.ninputs = 0;
     hover_chain_clear(0);
     s_gesture = NULL;
-    s_hit_memo.frame = NULL;
     press_let_go();
     if (g.hover_node != NULL)
         os64_html_release(g.pointer_doc, g.hover_node);
@@ -23974,9 +23977,10 @@ static void focus_quiet(void)
 }
 
 // A frame's input, dispatched in the frame's document (page_event_in), with
-// the default actions a frame has: none for a control's, which are the
-// root's widgets' alone, and none for a link or a form, which are recorded
-// (frame_click_record).
+// the default actions a frame has: a mousedown nobody cancelled takes the
+// focus for the frame's document (view_press_frames); none for a control's,
+// which are the root's widgets' alone; and none for a link, a form's sender
+// or a stand-in, which are recorded (frame_click_record).
 static void frame_input_run(const Input *in)
 {
     static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
@@ -23984,8 +23988,10 @@ static void frame_input_run(const Input *in)
     case IN_MOUSEDOWN: case IN_MOUSEUP: case IN_MOVE: case IN_OVER: case IN_OUT: {
         os64_dom_event_t ev = mouse_event(names[in->kind], in->kind != IN_MOVE, in);
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
-        page_event_in(in->page, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER || in->kind == IN_OUT
-                                               ? 0 : press_types());
+        bool prevented = page_event_in(in->page, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER ||
+                                       in->kind == IN_OUT ? 0 : press_types());
+        if (in->kind == IN_MOUSEDOWN && !prevented)
+            s_focus_want = in->page;
         break;
     }
     case IN_CLICK: {
@@ -24002,7 +24008,8 @@ static void frame_input_run(const Input *in)
 // What waits, dispatched in order, each with its default action after it.
 // A page replaced meanwhile drops its own (inputs_drop); one that is still
 // on screen but changed is answered by node. A frame's waits in its own
-// document (frame_input_run), and one input_scrub let go is passed over.
+// document (frame_input_run); one input_scrub let go, or a mouse or key
+// input for a frame marked going, is passed over.
 static void inputs_run(void)
 {
     if (scripts_live())
@@ -24013,7 +24020,7 @@ static void inputs_run(void)
         Input in = g.inputs[i];
         bool window = in.kind == IN_WFOCUS || in.kind == IN_WBLUR;
         if (in.page != &g.page && in.page != NULL && !window) {
-            if (in.doc == page_doc(in.page))
+            if (in.doc == page_doc(in.page) && !in.page->frame_going)
                 frame_input_run(&in);
             input_release(&in);
             if (scripts_live())
@@ -24030,7 +24037,10 @@ static void inputs_run(void)
             static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
             os64_dom_event_t ev = mouse_event(names[in.kind], in.kind != IN_MOVE, &in);
             ev.related = in.kind == IN_OVER || in.kind == IN_OUT ? in.related : NULL;
-            page_event(&ev, in.node);
+            // A mousedown nobody cancelled brings the focus back from a
+            // frame's document (view_press_frames).
+            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)
+                s_focus_want = &g.page;
             break;
         }
         case IN_CLICK: {
@@ -28312,16 +28322,19 @@ static void picture_button_at(int32_t x, int32_t y)
 }
 
 // A press in the view of a page with frames, outside the Modern Web's input
-// (pointer_frames has its own): the document it lands in takes the focus
-// (focus_follow moves it) and is touched. A primary press in a frame is held
-// in its own document (frame_press_hold) for the click its release may
-// make, and with page scripts the document hears its mousedown.
+// (pointer_frames has its own): the document it lands in is touched. A
+// primary press is held in its own document (frame_press_hold, the root's
+// g.pressed_node) for the click its release may make, and takes the focus
+// for its document unless its mousedown is cancelled, the Modern Web's rule
+// and other browsers': with page scripts the document hears its mousedown
+// and the dispatch decides (frame_input_run, inputs_run); with none, or on
+// no element, nothing can cancel it and it asks now (focus_follow or
+// focus_quiet moves it).
 static void view_press_frames(const os64_gui_event_t *ev)
 {
     PageHit h;
     page_hit_deep(ev->mouse.x, ev->mouse.y, &h);
     Page *inner = h.at[h.n - 1].page;
-    s_focus_want = inner;
     if (inner != &g.page)
         frames_touch(inner);
     if (ev->mouse.button != OS64_GUI_MOUSE_LEFT)
@@ -28329,6 +28342,8 @@ static void view_press_frames(const os64_gui_event_t *ev)
     const os64_html_node_t *at = element_deep(&h, NULL);
     press_let_go();
     frame_press_hold(inner != &g.page ? inner : NULL, at);
+    if (!scripts_live() || at == NULL)
+        s_focus_want = inner;
     if (!scripts_live())
         return;
     if (inner == &g.page) {
@@ -28347,9 +28362,9 @@ static void view_press_frames(const os64_gui_event_t *ev)
 // frame never becomes a mouseup in the page round it, and a click when it
 // lands on the node pressed; a release outside that document's viewport is
 // at the node pressed. With no press, the document it lands in. A click in
-// a frame on a link or a form's sender does nothing (frame_click_record),
-// with or without page scripts, and a frame's element opens no source: its
-// frame shows it.
+// a frame on a link, a form's sender or a stand-in does nothing
+// (frame_click_record), with or without page scripts, and a frame's element
+// opens no source: its frame shows it.
 static void view_release_frames(const os64_gui_event_t *ev)
 {
     if (ev->mouse.button != OS64_GUI_MOUSE_LEFT)
@@ -28494,7 +28509,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         // a frame's own scroll is not moved by keys (DEBTS.md), so nothing
         // scrolls rather than the page round it.
         Key key = view_key(ev);
-        if (s_focus_page != NULL && key != KEY_POSITIONING)
+        if (focus_page() != &g.page && key != KEY_POSITIONING)
             return key != KEY_NONE || g.seq != 0;
         switch (key) {
         case KEY_UP: scroll_to(g.sx, g.sy - line_step()); return true;
@@ -30916,6 +30931,11 @@ static void window_event_handle(const os64_gui_event_t *event)
     if (ev.type == OS64_GUI_EVENT_WINDOW_UNCOVERED) pointer_geometry_changed();
     if (ev.type == OS64_GUI_EVENT_MOUSE_MOVE) {
         s_pointer_moved = true;
+        // A press cannot outlive its buttons: a move saying none is down
+        // lets go of a frame's press a lost release left held, which would
+        // hold every document's hover still (hover_frames).
+        if (s_press_page != NULL && (ev.mouse.buttons & 7) == 0)
+            press_let_go();
         hover(ev.mouse.x, ev.mouse.y);
     }
     else if (ev.type == OS64_GUI_EVENT_POINTER_STATE)

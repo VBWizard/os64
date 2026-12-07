@@ -5,9 +5,14 @@
  * and the gesture; the focused document, its window events, activeElement
  * and hasFocus(); keys, and the scroll keys the root does not take; an
  * untouched frame admitted by a press its handler attributes name and never
- * by a move; a link or a form in a frame doing nothing but say so; the
- * frame element's border opening nothing; the states let go when a frame
- * goes (ASan reads freed memory as a failure); and a move's cost. Each case
+ * by a move; a link, a form's sender or a stand-in in a frame doing nothing
+ * but say so, and a frame's checkbox and submit control under each input;
+ * the frame element's border opening nothing, and a stand-in at the top
+ * opening its source; the states let go when a frame goes, by script
+ * outside a task or by a handler inside the input's own (ASan reads freed
+ * memory as a failure), and when its tree or its box goes; when a press
+ * moves the focus; a press whose release is lost; activation; and a move's
+ * cost. Each case
  * runs with the Modern Web's input and the classic input. The parent is the
  * paint cases' (FRAMES_PAINT_PARENT's frame): its frame's content box is
  * 200 by 100 at 104,54 of an 800 by 600 view at zoom 1000. */
@@ -22,11 +27,20 @@
     "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}</script>"
 #define FI_HTML_TYPE "Content-Type: text/html\r\n"
 
+/* A record line changing the badge lays the window out, which places the
+ * view where the window has it: settled first, then the fixture's view
+ * again, 800 by 600 at the window's origin. */
+static void fi_view(void) {
+    badge_follow();
+    g.view.bounds=(os64_gui_rect_t){0,0,800,600};
+    g.running=true; g.root.bounds=g.view.bounds; g.view.cls=&kViewClass;
+}
 static void fi_settle(void) {
     frames_scripts_settle();
     frames_resources();
     (void)frames_lay_all();
     script_turn();
+    fi_view();
 }
 /* The parent: FI_PARENT, its frame `a` at `child_url` answered `child`,
  * then `body`, for the input `modern` names. */
@@ -118,6 +132,11 @@ static void fi_treeless(bool modern);
 static void fi_out_place(bool modern);
 static void fi_lost(bool modern);
 static void fi_activation(bool modern);
+static void fi_going(bool modern);
+static void fi_removed_in_task(bool modern);
+static void fi_focus_rule(bool modern);
+static void fi_release_lost(bool modern);
+static void fi_controls(bool modern);
 static void fi_cost(bool modern);
 static void fi_round(bool modern) {
     fi_clicks(modern);
@@ -130,6 +149,11 @@ static void fi_round(bool modern) {
     fi_out_place(modern);
     fi_lost(modern);
     fi_activation(modern);
+    fi_going(modern);
+    fi_removed_in_task(modern);
+    fi_focus_rule(modern);
+    fi_release_lost(modern);
+    fi_controls(modern);
     fi_cost(modern);
 }
 
@@ -257,6 +281,23 @@ static void fi_hover(bool modern) {
     check(os64_streq(probe_text_of("out"),"mousemove"),
           fi_name(name,sizeof(name),"after the gesture the page the pointer is over hears its moves"));
     frames_load_drop();
+
+    /* The other way: pressed in the parent, released inside the frame. The
+     * release is the parent's, at the frame element (its hit cut at the
+     * parent's document), and the frame hears nothing of it. */
+    child=FI_CHILD_HEAD "<script>for(const t of ['mousedown','mouseup'])"
+        "document.addEventListener(t,e=>L(t+':'+(e.target.id||'-')))</script>";
+    parent="<script>for(const t of ['mousedown','mouseup'])"
+        "document.addEventListener(t,e=>L(t+':'+(e.target.id||'-')))</script>";
+    a=fi_page(parent,"https://fixture.test/f.html",child,modern);
+    fi_move(500,400,0);
+    fi_button(true,500,400);
+    fi_move(150,80,1);
+    fi_button(false,150,80);
+    check(fi_out_is("mousedown:bg|mouseup:a") && fi_log_is(a,""),
+          fi_name(name,sizeof(name),"a press in the parent released in a frame is the parent's release, at the frame element"));
+    if (!fi_out_is("mousedown:bg|mouseup:a") || !fi_log_is(a,"")) fi_report("release into a frame",a);
+    frames_load_drop();
 }
 
 /* The focused document: a press in the frame moves the focus into it, the
@@ -343,8 +384,9 @@ static void fi_admit(bool modern) {
     frames_load_drop();
 }
 
-/* A frame's link and form do nothing but say so on the root's record; the
- * frame element's border opens nothing. */
+/* A frame's link, form and stand-in do nothing but say so on the root's
+ * record; the frame element's border opens nothing; a stand-in at the top
+ * still opens its source. */
 static void fi_doors(bool modern) {
     char name[240];
     Page *a=fi_page("","https://fixture.test/f.html",
@@ -357,10 +399,37 @@ static void fi_doors(bool modern) {
           fi_name(name,sizeof(name),"a link in a frame navigates neither the window nor the frame, and says so once"));
     fi_click(150,130);
     check(a!=NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
-          os64_streq(a->way.url,"https://fixture.test/f.html") && frames_record_count("form in a frame")==1,
+          os64_streq(a->way.url,"https://fixture.test/f.html") &&
+          frames_record_count("submit control clicked in a frame")==1,
           fi_name(name,sizeof(name),"a form's sender in a frame sends nothing, and says so once"));
     fi_click(150,70);
-    check(frames_record_count("link in a frame")==1,fi_name(name,sizeof(name),"the record's line counts again, never twice"));
+    check(frames_record_count("link in a frame")==1 && frames_record_times("link in a frame")==2,
+          fi_name(name,sizeof(name),"the record's line counts again, never twice"));
+    frames_load_drop();
+
+    /* A stand-in in a frame (a sandboxed frame, which has no Page) is a
+     * link in a frame: nothing opens, and the record says so. */
+    a=fi_page("","https://fixture.test/f.html",
+              "<style>html,body{margin:0}iframe{position:absolute;left:20px;top:10px;width:100px;height:50px}</style>"
+              "<iframe id=s sandbox src=x.html></iframe>",modern);
+    fi_click(134,74);
+    check(a!=NULL && a->first_child==NULL && !g.stream.active && os64_streq(g.page.way.url,"https://fixture.test/page") &&
+          frames_record_count("stand-in clicked in a frame")==1,
+          fi_name(name,sizeof(name),"a stand-in in a frame opens nothing, and says so once"));
+    frames_load_drop();
+
+    /* A stand-in at the top, frames on: its click opens its source, as
+     * with frames off. */
+    probe_modern_off=!modern;
+    frames_load_page(FI_PARENT "<iframe id=s sandbox src=x.html></iframe>","https://fixture.test/page",true);
+    probe_modern_off=false;
+    fi_settle();
+    fi_click(150,80);
+    const yonder_trip_t *trip=pool_work.job;
+    check(g.page.first_child==NULL && g.stream.active && trip!=NULL && os64_streq(trip->url,"https://fixture.test/x.html"),
+          fi_name(name,sizeof(name),"a stand-in at the top, frames on, opens its source when clicked"));
+    if (g.stream.active) stream_drop();
+    if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
     frames_load_drop();
 
     /* The same link in a frame whose script gave it a host: its click is
@@ -397,8 +466,7 @@ static void fi_scrub(bool modern) {
     check(a!=NULL && s_nhover==2 && s_focus_page==a,fi_name(name,sizeof(name),"the scrub's fixture holds the frame"));
     check(frames_js("document.getElementById('a').remove()"),fi_name(name,sizeof(name),"the frame is removed"));
     fi_settle();
-    check(g.page.first_child==NULL && s_focus_page==NULL && s_press_page==NULL && s_gesture==NULL &&
-          s_hit_memo.frame==NULL && s_nhover<=1,
+    check(g.page.first_child==NULL && s_focus_page==NULL && s_press_page==NULL && s_gesture==NULL && s_nhover<=1,
           fi_name(name,sizeof(name),"a removed frame leaves no input state naming it"));
     fi_move(152,82,1);
     fi_button(false,152,82);
@@ -412,13 +480,16 @@ static void fi_scrub(bool modern) {
     fake_answer(NULL,"https://fixture.test/next.html",200,FI_HTML_TYPE,child);
     a=fi_page("","https://fixture.test/f.html",child,modern);
     fi_move(150,80,0);
-    fi_click(150,80);
-    check(a!=NULL && s_focus_page==a,fi_name(name,sizeof(name),"the navigation's fixture holds the focus"));
+    fi_button(true,150,80);
+    check(a!=NULL && s_focus_page==a && (s_press_page==a || s_gesture==a),
+          fi_name(name,sizeof(name),"the navigation's fixture holds the focus and the press"));
     check(frames_js("document.getElementById('a').setAttribute('src','next.html')"),fi_name(name,sizeof(name),"the frame navigates"));
     fi_settle();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/next.html") && s_nhover<=1 && s_press_page==NULL,
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/next.html") && s_nhover<=1 && s_press_page==NULL &&
+          s_gesture==NULL,
           fi_name(name,sizeof(name),"a navigated frame's hover and press are let go"));
+    fi_button(false,150,80);
     fi_move(152,82,0);
     check(a!=NULL && fi_log_is(a,"mouseover"),fi_name(name,sizeof(name),"the next document hears the pointer afresh"));
     if (a!=NULL && !fi_log_is(a,"mouseover")) fi_report("navigated",a);
@@ -443,8 +514,7 @@ static void fi_treeless(bool modern) {
     fi_button(true,150,80);
     check(a!=NULL && s_focus_page==a,fi_name(name,sizeof(name),"the tree's fixture is pressed and focused"));
     if (a!=NULL) frame_restage_now(a);
-    check(a!=NULL && a->tree==NULL && s_press_page==NULL && s_gesture==NULL && s_hit_memo.frame==NULL &&
-          s_nhover<=1 && s_focus_page==a,
+    check(a!=NULL && a->tree==NULL && s_press_page==NULL && s_gesture==NULL && s_nhover<=1 && s_focus_page==a,
           fi_name(name,sizeof(name),"a frame that loses its tree mid-press keeps the focus and no pointer state"));
     fi_move(160,85,1);
     fi_button(false,160,85);
@@ -564,19 +634,214 @@ static void fi_activation(bool modern) {
     frames_load_drop();
 }
 
+/* Whether the root's log ends with `tail`. */
+static bool fi_out_ends(const char *tail) {
+    const char *out=probe_text_of("out");
+    size_t n=strlen(out), t=strlen(tail);
+    return n>=t && strcmp(out+n-t,tail)==0;
+}
+
+/* A frame that goes is gone for input at once, before the pass marks or
+ * frees it: the focused document is its parent's, the parent's script that
+ * removed the focused frame reads its own body as the active element (the
+ * Modern Web's; the classic DOM has none to read), and a key after it goes
+ * to the parent. */
+static void fi_going(bool modern) {
+    char name[240];
+    Page *a=fi_page("<script>document.addEventListener('keydown',e=>L('key:'+e.key));"
+                    "function gone(){document.getElementById('a').remove();var e=document.activeElement;"
+                    "L((e?e.tagName:'-')+' '+(document.hasFocus?document.hasFocus():'-'))}</script>",
+                    "https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_click(150,80);
+    check(a!=NULL && s_focus_page==a,fi_name(name,sizeof(name),"the going fixture's frame holds the focus"));
+    check(frames_js("gone()"),fi_name(name,sizeof(name),"the parent removes the focused frame"));
+    check(g.page.first_child==a && focus_page()==&g.page,
+          fi_name(name,sizeof(name),"a removed frame, not yet freed, gives the focused document to its parent at once"));
+    if (modern) {
+        check(fi_out_is("BODY true"),
+              fi_name(name,sizeof(name),"a removed frame's parent reads its body as the active element, in the same script"));
+        if (!fi_out_is("BODY true")) fi_report("going focus",a);
+    }
+    fi_key('q');
+    check(fi_out_is(modern ? "BODY true|key:q" : "- -|key:q"),
+          fi_name(name,sizeof(name),"a key after a frame was removed goes to the parent"));
+    fi_settle();
+    check(g.page.first_child==NULL && s_focus_page==NULL,fi_name(name,sizeof(name),"the removed frame is freed with no focus left in it"));
+    frames_load_drop();
+}
+
+/* A frame removed by a handler inside the input task being dispatched:
+ * its own (through its parent's document) and its parent's (the parent's
+ * window hearing the focus leave it). Whatever ran is let go, and the
+ * pointer is the parent's again (ASan reads any later use). */
+static void fi_removed_in_task(bool modern) {
+    char name[240];
+    Page *a=fi_page("<script>document.addEventListener('mousedown',e=>L('down:'+e.target.id))</script>",
+                    "https://fixture.test/f.html",
+                    FI_CHILD_HEAD "<script>document.addEventListener('mousedown',()=>{L('own');"
+                    "parent.document.getElementById('a').remove()})</script>",modern);
+    fi_move(150,80,0);
+    fi_click(150,80);
+    check(a!=NULL && fi_log_is(a,"own"),fi_name(name,sizeof(name),"a frame's own handler removes it during its press"));
+    fi_settle();
+    fi_move(152,82,0);
+    fi_click(152,82);
+    check(g.page.first_child==NULL && s_focus_page==NULL && s_press_page==NULL && s_gesture==NULL && fi_out_ends("down:bg"),
+          fi_name(name,sizeof(name),"after a frame removed itself in its press the next press is the parent's"));
+    frames_load_drop();
+
+    a=fi_page("<script>document.addEventListener('mousedown',e=>L('down:'+e.target.id));"
+              "addEventListener('blur',e=>{if(e.target===window){L('blur');document.getElementById('a').remove()}})</script>",
+              "https://fixture.test/f.html",FI_CHILD_HEAD,modern);
+    fi_move(150,80,0);
+    fi_click(150,80);
+    check(a!=NULL && fi_out_is("blur"),fi_name(name,sizeof(name),"the parent's handler removes the frame while the press moves the focus into it"));
+    fi_key('q');
+    fi_settle();
+    fi_move(152,82,0);
+    fi_click(152,82);
+    check(g.page.first_child==NULL && s_focus_page==NULL && s_press_page==NULL && s_gesture==NULL && fi_out_ends("down:bg"),
+          fi_name(name,sizeof(name),"after the parent removed the frame in the press's task the next press is the parent's"));
+    frames_load_drop();
+}
+
+/* One rule, both inputs: an unprevented primary press moves the focused
+ * document. A cancelled mousedown, in the frame or in the parent, and a
+ * right press leave the focus where it was. */
+static void fi_focus_rule(bool modern) {
+    char name[240];
+    const char *parent="<script>addEventListener('focus',e=>{if(e.target===window)L('wfocus')});"
+                       "addEventListener('blur',e=>{if(e.target===window)L('wblur')});"
+                       "document.addEventListener('mousedown',e=>{if(window.P)e.preventDefault()})</script>";
+    Page *a=fi_page(parent,"https://fixture.test/f.html",
+                    FI_CHILD_HEAD "<script>document.addEventListener('mousedown',e=>{"
+                    "L('down'+e.button);if(e.button===0&&!window.D){window.D=1;e.preventDefault()}})</script>",
+                    modern);
+    /* The frame cancels its first primary press. Its log's change lays the
+     * frame out again, which it is given before each later press. */
+    fi_click(150,80);
+    fi_settle();
+    check(a!=NULL && s_focus_page==NULL && fi_out_is("") && fi_log_is(a,"down0"),
+          fi_name(name,sizeof(name),"a press in a frame whose mousedown is cancelled leaves the focus in the parent"));
+    /* A right press: no focus move. */
+    if (g.modern && scripts_live()) {
+        pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,150,80,OS64_GUI_MOUSE_RIGHT,2);
+        pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,150,80,OS64_GUI_MOUSE_RIGHT,0);
+    } else {
+        os64_gui_event_t ev={.type=OS64_GUI_EVENT_MOUSE_BUTTON_DOWN};
+        ev.mouse.x=150; ev.mouse.y=80; ev.mouse.button=OS64_GUI_MOUSE_RIGHT; ev.mouse.buttons=2;
+        view_event(&g.view,&g.ui,&ev);
+        ev.type=OS64_GUI_EVENT_MOUSE_BUTTON_UP; ev.mouse.buttons=0;
+        view_event(&g.view,&g.ui,&ev);
+    }
+    inputs_run();
+    fi_settle();
+    check(a!=NULL && s_focus_page==NULL && fi_out_is("") && fi_log_is(a,modern ? "down0|down2" : "down0"),
+          fi_name(name,sizeof(name),"a right press in a frame leaves the focus in the parent"));
+    fi_click(150,80);
+    fi_settle();
+    const char *heard=modern ? "down0|down2|down0" : "down0|down0";
+    check(a!=NULL && s_focus_page==a && fi_out_is("wblur") && fi_log_is(a,heard),
+          fi_name(name,sizeof(name),"a primary press in the frame takes the focus"));
+    if (s_focus_page!=a || !fi_out_is("wblur") || !fi_log_is(a,heard)) fi_report("focus rule",a);
+    check(frames_js("window.P=1"),fi_name(name,sizeof(name),"the parent cancels its presses"));
+    fi_click(500,400);
+    check(a!=NULL && s_focus_page==a && fi_out_is("wblur"),
+          fi_name(name,sizeof(name),"a press in the parent whose mousedown is cancelled leaves the focus in the frame"));
+    frames_load_drop();
+}
+
+/* A press in a frame whose release never arrives: the next move saying no
+ * button is down ends it, and the next press elsewhere is the parent's. */
+static void fi_release_lost(bool modern) {
+    char name[240];
+    Page *a=fi_page("<script>for(const t of ['mouseover','mousedown'])"
+                    "document.addEventListener(t,e=>L(t+':'+(e.target.id||'-')))</script>",
+                    "https://fixture.test/f.html",FI_CHILD_HEAD,modern);
+    fi_button(true,150,80);
+    check(a!=NULL && (s_press_page==a || s_gesture==a),fi_name(name,sizeof(name),"the lost release's fixture holds the press"));
+    fi_move(500,400,0);
+    check(s_press_page==NULL && s_gesture==NULL,fi_name(name,sizeof(name),"a move saying no button is down ends a frame's press"));
+    fi_click(500,400);
+    check(fi_out_ends("mouseover:bg|mousedown:bg"),
+          fi_name(name,sizeof(name),"after a lost release the pointer and the next press are the parent's"));
+    if (!fi_out_ends("mouseover:bg|mousedown:bg")) fi_report("release lost",a);
+    frames_load_drop();
+}
+
+/* A click on a frame's checkbox, radio button and submit control: with the
+ * Modern Web's input the frame's binding runs the click's activation (the
+ * checkedness changes, input and change fire, submit fires and no
+ * navigation follows), with the classic input none; the record names the
+ * submit control's click either way. */
+static void fi_controls(bool modern) {
+    char name[240];
+    Page *a=fi_page("","https://fixture.test/f.html",
+                    "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0}</style>"
+                    "<input type=checkbox id=c><input type=radio id=r name=n>"
+                    "<form action=send.html onsubmit=\"L('submit')\"><input type=submit id=s value=send></form><p id=log></p>"
+                    "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+                    "for(const id of ['c','r']){const e=document.getElementById(id);"
+                    "e.addEventListener('input',()=>L(id+':input'));e.addEventListener('change',()=>L(id+':change:'+e.checked))}</script>",
+                    modern);
+    fi_click(150,60);
+    fi_click(150,85);
+    fi_click(150,110);
+    const char *want=modern ? "c:input|c:change:true|r:input|r:change:true|submit" : "";
+    check(a!=NULL && fi_log_is(a,want) && !g.stream.active && os64_streq(a->way.url,"https://fixture.test/f.html"),
+          fi_name(name,sizeof(name),modern ? "a frame's checkbox, radio button and submit control run their activation, and nothing navigates"
+                                           : "a frame's checkbox, radio button and submit control run no activation"));
+    if (!fi_log_is(a,want)) fi_report("controls",a);
+    check(frames_record_count("submit control clicked in a frame")==1,
+          fi_name(name,sizeof(name),"the submit control's click is on the record once"));
+    frames_load_drop();
+}
+
+/* Sixteen boxes of `tag` along the page's foot, after FI_PARENT. */
+static const char *fi_sixteen(const char *tag) {
+    static char html[2048];
+    size_t at=0;
+    for (int i=0;i<16;i++)
+        at+=(size_t)snprintf(html+at,sizeof(html)-at,
+                             "<%s src=f%d.html style=\"left:%dpx;top:450px;width:20px;height:20px\"></%s>",
+                             tag,i,10+30*i,tag);
+    return html;
+}
+
 /* A move's cost: inside a frame nothing listens to, what it is on a page
  * with no frame: no allocation and no clock read. */
 /* depth 0 is a page with no frame, 1 a frame, 2 a frame in a frame, the
- * pointer moving over the innermost. YONDER_FRAMES_MOVE_NS=1 prints each
- * move's host nanoseconds too. */
+ * pointer moving over the innermost; 3 a page with seventeen frames, the
+ * pointer moving over an ordinary box of the page beside them, and 4 its
+ * twin with no frame, the same page with a `div` where each frame is (the
+ * parent's iframe rule given to them), which 3 is judged against.
+ * YONDER_FRAMES_MOVE_NS=1 prints each move's host nanoseconds too. */
 static void fi_cost(bool modern) {
     char name[240];
-    unsigned reads[3];
-    size_t allocations[3];
-    double ns[3];
-    for (int depth=0;depth<3;depth++) {
-        int32_t x=depth==2 ? 134 : 150, y=depth==2 ? 74 : 80;
+    unsigned reads[5];
+    size_t allocations[5];
+    double ns[5];
+    for (int depth=0;depth<5;depth++) {
+        int32_t x=depth==2 ? 134 : depth>=3 ? 600 : 150, y=depth==2 ? 74 : depth>=3 ? 300 : 80;
         if (depth==1) (void)fi_page("","https://fixture.test/f.html",FI_CHILD_HEAD,modern);
+        else if (depth==3) {
+            static char urls[16][48];    /* the fake answers keep the address */
+            for (int i=0;i<16;i++) {
+                snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/f%d.html",i);
+                fake_answer(NULL,urls[i],200,FI_HTML_TYPE,FI_CHILD_HEAD);
+            }
+            (void)fi_page(fi_sixteen("iframe"),"https://fixture.test/f.html",FI_CHILD_HEAD,modern);
+            check(g.page.frames_count==17,fi_name(name,sizeof(name),"the move's page holds seventeen frames"));
+        } else if (depth==4) {
+            static char html[4096];
+            snprintf(html,sizeof(html),FI_PARENT "<style>div[src]{position:absolute;left:100px;top:50px;width:200px;"
+                     "height:100px;border:4px solid #000;padding:0}</style><div src=f.html></div>%s",fi_sixteen("div"));
+            probe_modern_off=!modern;
+            frames_load_page(html,"https://fixture.test/page",true);
+            probe_modern_off=false;
+            fi_settle();
+            check(g.page.frames_count==0,fi_name(name,sizeof(name),"the move's twin holds no frame"));
+        }
         else if (depth==2) {
             fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,FI_CHILD_HEAD);
             (void)fi_page("","https://fixture.test/f.html","<style>html,body{margin:0}iframe{position:absolute;"
@@ -591,15 +856,10 @@ static void fi_cost(bool modern) {
             probe_modern_off=false;
             fi_settle();
         }
-        /* A record line changing the badge lays the window out, which
-         * places the view where the window has it: settled first, then the
-         * fixture's view again. */
-        badge_follow();
-        g.view.bounds=(os64_gui_rect_t){0,0,800,600};
-        g.running=true; g.root.bounds=g.view.bounds; g.view.cls=&kViewClass;
         fi_move(x,y,0);
         fi_move(x+1,y,0);
-        check(depth==0 || s_nhover==depth+1,fi_name(name,sizeof(name),"the move's fixture holds the pointer at its depth"));
+        check(depth==0 || depth>=3 ? s_nhover<=1 : s_nhover==depth+1,
+              fi_name(name,sizeof(name),"the move's fixture holds the pointer at its depth"));
         size_t before=attempts;
         frames_micros_reads=0; micros_hook=frames_micros_count;
         for (int i=0;i<100;i++) fi_move(x+(i&7),y+(i&3),0);
@@ -608,16 +868,19 @@ static void fi_cost(bool modern) {
         reads[depth]=frames_micros_reads;
         ns[depth]=0;
         if (getenv("YONDER_FRAMES_MOVE_NS")!=NULL) {
-            /* The window's own move, without the harness's checks. */
+            /* The window's own move, without the harness's checks, timed
+             * after a thousand untimed ones: the first moves after a load
+             * meet its realms' first collections. */
             struct timespec t0,t1;
-            clock_gettime(CLOCK_MONOTONIC,&t0);
-            for (int i=0;i<2000;i++) {
+            for (int i=-1000;i<2000;i++) {
+                if (i==0) clock_gettime(CLOCK_MONOTONIC,&t0);
                 os64_gui_event_t ev={.type=OS64_GUI_EVENT_MOUSE_MOVE,.mouse={.x=x+(i&7),.y=y+(i&3)}};
                 window_event(NULL,&ev);
                 inputs_run();
             }
             clock_gettime(CLOCK_MONOTONIC,&t1);
-            check(depth==0 || s_nhover==depth+1,fi_name(name,sizeof(name),"the timed moves were at the fixture's depth"));
+            check(depth==0 || depth>=3 ? s_nhover<=1 : s_nhover==depth+1,
+                  fi_name(name,sizeof(name),"the timed moves were at the fixture's depth"));
             ns[depth]=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/2000.0;
         }
         frames_load_drop();
@@ -626,10 +889,11 @@ static void fi_cost(bool modern) {
      * full suite's earlier cases leave moves reading the clock), so a frame
      * is judged against it: no allocation, and not one clock read more. */
     bool same=allocations[0]==0;
-    for (int depth=1;depth<3;depth++) same=same && allocations[depth]==0 && reads[depth]==reads[0];
-    check(same,fi_name(name,sizeof(name),"a move inside a frame, or a frame in a frame, allocates nothing and reads the clock no more than on a page with none"));
+    for (int depth=1;depth<5;depth++) same=same && allocations[depth]==0 && reads[depth]==reads[0];
+    check(same,fi_name(name,sizeof(name),"a move inside a frame, a frame in a frame, or beside seventeen frames allocates nothing and reads the clock no more than on a page with none"));
     if (!same || getenv("YONDER_FRAMES_MOVE_NS")!=NULL)
-        fprintf(stderr,"move cost (%s): allocations %zu/%zu/%zu, clock reads %u/%u/%u, %.0f/%.0f/%.0f ns (no frame/a frame/two deep)\n",
-                modern ? "modern" : "classic",allocations[0],allocations[1],allocations[2],reads[0],reads[1],reads[2],
-                ns[0],ns[1],ns[2]);
+        fprintf(stderr,"move cost (%s): allocations %zu/%zu/%zu/%zu/%zu, clock reads %u/%u/%u/%u/%u, "
+                "%.0f/%.0f/%.0f/%.0f/%.0f ns (no frame/a frame/two deep/beside seventeen/their frameless twin)\n",
+                modern ? "modern" : "classic",allocations[0],allocations[1],allocations[2],allocations[3],allocations[4],
+                reads[0],reads[1],reads[2],reads[3],reads[4],ns[0],ns[1],ns[2],ns[3],ns[4]);
 }

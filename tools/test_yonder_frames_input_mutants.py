@@ -33,7 +33,9 @@ YONDER = 'userland/apps/yonder/yonder.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule input in a frame
-# keeps; none supplies a replacement expectation.
+# keeps; none supplies a replacement expectation. A rule kept in two places
+# of one file is broken by a tuple of olds and a tuple of news, applied in
+# order.
 mutants = [
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
@@ -62,19 +64,84 @@ mutants = [
     ('frame-no-scrub', FRAMES,
      'static void input_scrub(Page *c, bool freed)\n{\n',
      'static void input_scrub(Page *c, bool freed)\n{\n    if (c != NULL)\n        return;\n', CASES),
-    ('frame-memo-kept', FRAMES,
-     '    if (s_hit_memo.frame == c || s_hit_memo.parent == c)\n        s_hit_memo.frame = NULL;\n', '', CASES),
     ('frame-focus-not-handed-up', FRAMES,
      '    if (freed && s_focus_page == c)\n        s_focus_page = c->parent == &g.page ? NULL : c->parent;\n', '', CASES),
-    # A link in a frame never navigates the window: the frame's navigation
-    # asks are never performed as the root's (the Modern Web's), and the
-    # classic click in a frame follows no link.
+    ('frame-scrub-keeps-stale', FRAMES,
+     '    c->frame_pointer_stale = false;\n', '', CASES),
+    # The hit's memo is the hover chain: a level answers for its own frame
+    # element alone.
+    ('frame-memo-any-element', FRAMES,
+     '        if (c != NULL && c->parent == p && c->frame == n && !c->frame_going)',
+     '        if (c != NULL && c->parent == p && !c->frame_going)', CASES),
+    # A link, a form's sender or a stand-in in a frame never navigates the
+    # window: the Modern Web's default and the classic click follow no link,
+    # and a stand-in in a frame is recorded as one.
     ('frame-link-navigates-window', POINTER,
-     '    if (script_rebuild()) asks_perform(root, page_doc(&g.page), true);\n}',
-     '    if (script_rebuild()) asks_perform(yonder_frame_member(f), page_doc(&g.page), true);\n}', CASES),
+     '            frame_click_record(p->page, node);',
+     '            follow_link(os64_page_link_for(page_model(p->page), node));', CASES),
     ('frame-link-navigates-window-classic', YONDER,
      '            frame_click_record(in->page, in->node);\n        break;',
      '            follow_link(os64_page_link_for(page_model(in->page), in->node));\n        break;', CASES),
+    ('frame-stand-in-not-recorded', FRAMES,
+     '        (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME)) {',
+     '        (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME) && false) {', CASES),
+    # A frame whose tree is dropped can no longer be pointed at: its
+    # pointer states let go, its binding owing the word that the pointer
+    # left, and a gesture whose frame cannot be taken down to ends.
+    ('frame-tree-drop-keeps-input', YONDER,
+     '        frames_mark_whole(c);\n        input_treeless(c);\n', '        frames_mark_whole(c);\n', CASES),
+    ('frame-pointer-out-not-owed', POINTER,
+     '    if (!p->frame_pointer_stale)\n        return;\n', '    if (p != NULL)\n        return;\n', CASES),
+    ('frame-gesture-unplaced-sent', POINTER,
+     '    if (where == NULL && gesture != &g.page) {', '    if (where == NULL && gesture == NULL) {', CASES),
+    # A frame input never goes without a place in its own document: the
+    # classic mouseout of a level it cannot be taken down to is not queued,
+    # and the queue refuses one with no place.
+    ('frame-out-unplaced-classic', YONDER,
+     ('            if (s_hover[j].told != NULL && page_point_down(s_hover[j].page, x, y, &off))\n'
+      '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, &off, 0);',
+      ' || (p != &g.page && at == NULL && !window))'),
+     ('            if (s_hover[j].told != NULL)\n'
+      '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
+      ')'), CASES),
+    # A frame that goes is gone for input at its mark, not at its free.
+    ('frame-going-not-gone', YONDER,
+     '        input_going(c);\n    }\n}', '    }\n}', CASES),
+    ('frame-going-keeps-focus', FRAMES,
+     '    if (s_focus_page != NULL && page_in(s_focus_page, c))\n        s_focus_page = c->parent == &g.page ? NULL : c->parent;\n',
+     '', CASES),
+    ('frame-going-inputs-run', YONDER,
+     '            if (in.doc == page_doc(in.page) && !in.page->frame_going)',
+     '            if (in.doc == page_doc(in.page))', CASES),
+    # An unprevented primary press moves the focused document, in both
+    # inputs; a cancelled one and another button's do not.
+    ('frame-focus-cancelled-press-classic', YONDER,
+     '        if (in->kind == IN_MOUSEDOWN && !prevented)\n            s_focus_want = in->page;',
+     '        if (in->kind == IN_MOUSEDOWN)\n            s_focus_want = in->page;', CASES),
+    ('frame-focus-press-up-front-classic', YONDER,
+     '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
+     '    s_focus_want = inner;', CASES),
+    ('frame-focus-any-button', POINTER,
+     '    if (!prevented && event->button == 0 && os64_streq(event->type, "mousedown")) {',
+     '    if (!prevented && os64_streq(event->type, "mousedown")) {', CASES),
+    ('frame-focus-root-cancelled-press-classic', YONDER,
+     '            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)',
+     '            if ((page_event(&ev, in.node) || true) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)', CASES),
+    # A gesture cannot outlive its buttons: a sample saying none is down
+    # ends a frame's, the one function that lets go of a press ends it too,
+    # and the classic window's move lets go of a press a lost release held.
+    ('frame-gesture-outlives-buttons', POINTER,
+     '    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)\n        s_gesture = NULL;\n',
+     '', CASES),
+    ('frame-let-go-keeps-gesture', FRAMES,
+     '    if (s_gesture != NULL)\n        s_pointer_cancel_owed = true;\n', '', CASES),
+    ('frame-press-outlives-buttons-classic', YONDER,
+     '        if (s_press_page != NULL && (ev.mouse.buttons & 7) == 0)\n            press_let_go();\n', '', CASES),
+    # A press's activation is the frame Page's, so a host born after it is
+    # born activated.
+    ('frame-activation-not-seeded', YONDER,
+     '    else if (c->touched)\n        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);\n',
+     '', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
@@ -84,13 +151,21 @@ for name, rel, old, new, harness in mutants:
     path = root / rel
     original = path.read_bytes()
     text = original.decode()
-    if text.count(old) != 1:
+    olds, news = (old, new) if isinstance(old, tuple) else ((old,), (new,))
+    broken = text
+    for o, n in zip(olds, news):
+        if broken.count(o) != 1:
+            break
+        broken = broken.replace(o, n)
+    else:
+        o = None
+    if o is not None:
         print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
         unbuilt.append(name)
         continue
     log = args.logs / f'{name}.log'
     try:
-        path.write_text(text.replace(old, new))
+        path.write_text(broken)
         with log.open('w') as out:
             try:
                 result = subprocess.run(['bash', '-c', harness], cwd=root, stdout=out, stderr=out, timeout=2400)
