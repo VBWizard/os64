@@ -18203,7 +18203,8 @@ static SheetTable sheets_swap(Page *p, SheetTable t)
 // ask: a cascade names its sheets' objects, and its tree and the entries
 // (cascade_entry) index the table. Given `kept`, the old table is handed
 // back there, still whole, for the caller to free once a new cascade has
-// replaced the one built from it (frame_lay_out).
+// replaced the one built from it, or that cascade and its tree are freed
+// (frame_lay_out).
 static void sheets_restage(Page *p, SheetTable *kept)
 {
     Page next = *p;
