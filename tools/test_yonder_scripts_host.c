@@ -16865,9 +16865,8 @@ static void frames_script_cases(void) {
 
     /* THE WRITER'S OWN PARSER, with others live: a frame writes while the
      * page itself is still arriving, its parse stopped at a script whose
-     * source never comes; and while a cross-origin frame born before it is
-     * parsing too, stopped the same way. Only the writer's document gains
-     * the markup. */
+     * source never comes; and while a cross-origin frame is parsing too.
+     * Only the writer's document gains the markup. */
     {
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
                 "<p id=x>-</p><script>document.write('<p id=w>written</p>')</script>");
@@ -16886,18 +16885,32 @@ static void frames_script_cases(void) {
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
     }
-    fake_answer(NULL,"https://b.test/b.html",200,html_type,"<p id=x>b</p><script src=hold.js></script><p id=y>after</p>");
+    /* Each of two frames writes while the other's parse is stopped at a
+     * script, so whichever parser a walk of the running loads meets first,
+     * one write would find the other's. */
+    fake_answer(NULL,"https://b.test/b.html",200,html_type,"<p id=x>b</p><script src=bw.js></script><p id=y>after</p>");
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
-                "<p id=x>-</p><script>document.write('<p id=w>written</p>')</script>");
+                "<p id=x>-</p><script src=aw.js></script><script src=ahold.js></script><p id=y>after</p>");
     frames_load_page("<p id=out>-</p><iframe id=b src=https://b.test/b.html></iframe><iframe id=a src=f.html></iframe>",
                      "https://fixture.test/page",true);
     frames_scripts_settle();
-    a=frames_of(&g.page,"a");
     {
+    a=frames_of(&g.page,"a");
     Page *b=frames_of(&g.page,"b");
-    check(b!=NULL && b->load!=NULL && b->load->parser!=NULL && b->load->stopped && a!=NULL &&
-          os64_streq(frames_text_in(a,"w"),"written") && probe_id_in(b->way.doc,"w")==NULL,
-          "frame scripts: a frame's write while another frame parses goes into the writer's document alone");
+    bool both=a!=NULL && b!=NULL && a->load!=NULL && a->load->stopped && b->load!=NULL && b->load->stopped;
+    bool landed=script_land("/aw.js","document.write('<p id=w>a wrote</p>')");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    b=frames_of(&g.page,"b");
+    bool a_still=a!=NULL && a->load!=NULL && a->load->stopped && b!=NULL && b->load!=NULL && b->load->stopped;
+    landed=landed && script_land("/bw.js","document.write('<p id=wb>b wrote</p>')");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    b=frames_of(&g.page,"b");
+    check(both && a_still && landed && a!=NULL && b!=NULL && os64_streq(frames_text_in(a,"w"),"a wrote") &&
+          probe_id_in(a->way.doc,"wb")==NULL && os64_streq(frames_text_in(b,"wb"),"b wrote") &&
+          probe_id_in(b->way.doc,"w")==NULL,
+          "frame scripts: each of two frames parsing at once writes into its own document alone");
     }
     frames_load_drop();
 
@@ -17058,7 +17071,7 @@ static void frames_script_cases(void) {
     /* What a document is owed goes with it. Navigated with its deferred
      * script out, a parsed document hears no DOMContentLoaded and no
      * readystatechange before the new one commits; navigated to about:blank
-     * while it is owed one, the blank document hears none. */
+     * while it is owed one, the blank document is dispatched none. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
     fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>new</p>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
@@ -17084,12 +17097,16 @@ static void frames_script_cases(void) {
     bool owed=a!=NULL && a->frame_loaded_owed;
     bool set=frames_js("document.getElementById('a').src='about:blank'");
     frames_turn();
-    bool heard=frames_js("document.getElementById('a').contentDocument.addEventListener('DOMContentLoaded',"
-                         "function(){out.textContent='heard'})");
+    now_ms+=10;
     for (int i=0;i<10;i++) (void)script_turn();
     a=frames_of(&g.page,"a");
-    check(owed && set && heard && a!=NULL && os64_streq(a->way.url,"about:blank") && probe_text_is("out","-"),
-          "frame scripts: a blank document that replaced one owed DOMContentLoaded hears none");
+    /* The dispatch's own mark, read: a listener could be added only by a
+     * turn, and the first turn after the commit is the one that would
+     * dispatch. */
+    check(owed && set && a!=NULL && os64_streq(a->way.url,"about:blank") &&
+          frames_js("out.textContent=String(document.getElementById('a').contentWindow.performance.timing"
+                    ".domContentLoadedEventStart)") && probe_text_is("out","0"),
+          "frame scripts: a blank document that replaced one owed DOMContentLoaded is dispatched none");
     }
     frames_load_drop();
 
