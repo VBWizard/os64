@@ -2,9 +2,10 @@
  * pane_frame): its document drawn in its box's content box, cut to it, at
  * its top; a transparent paper showing its parent, dark or not; a frame
  * inside a frame, and one at the depth bound; the stand-in for frames off
- * and for a frame with no Page; the whole view marked by a frame's layout
- * and picture; and the costs: a page with no frame paints as it did, a
- * repaint away from a frame paints no frame, and a scroll lays none out.
+ * and for a frame with no Page; a frame's layout and picture marking its
+ * content box; and the costs: a page with no frame paints as it did, a
+ * repaint away from a frame paints no frame, and a scroll of the parent
+ * paints the frame again and lays none out.
  * Pixels are read from view_paint's own surface (stand_in_shot), 800 by
  * 600 at zoom 1000, so a CSS pixel is a pixel. */
 static uint32_t frames_px(const uint32_t *px, int32_t x, int32_t y) {
@@ -63,7 +64,7 @@ static void frames_paint_round(void) {
     frames_budget(false);
 
     /* A frame with no tree yet shows its parent; laid out, its document is
-     * drawn in its content box, at its top, cut to the box; the whole view
+     * drawn in its content box, at its top, cut to the box; its content box
      * was marked for it. */
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe><div style=height:2000px></div>",
                      "https://fixture.test/page",true);
@@ -74,11 +75,15 @@ static void frames_paint_round(void) {
     check(a!=NULL && a->tree==NULL && frames_px(px,150,100)==0x0000ffu && frames_px(px,102,80)==0x000000u,
           "frames paint: a frame not laid out yet is transparent over its parent, its border drawn");
     os64_free(px);
-    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME], parts=s_damage_since.parts_frame;
     s_whole_by=WHOLE_PARTS;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
     (void)frames_lay_all();
-    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1 && s_whole_by==WHOLE_FRAME,
-          "frames paint: a frame's layout marks the whole view, as a frame's");
+    os64_gui_rect_t v=g.view.bounds;
+    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked &&
+          s_damage_since.parts_frame>parts && s_whole_by==WHOLE_PARTS && s_parts_reach.x==v.x+104 &&
+          s_parts_reach.y==v.y+54 && s_parts_reach.w==200 && s_parts_reach.h==100,
+          "frames paint: a frame's layout marks its content box, as a frame's part");
     /* A repaint of a part away from the frame paints no frame (its paint
      * cache is made at its first paint). */
     px=frames_shot_part((os64_gui_rect_t){0,300,800,300});
@@ -98,18 +103,19 @@ static void frames_paint_round(void) {
     /* A scroll of the parent moves the frame and lays out no frame; the
      * frame's own scroll stays 0,0, so its fixed square moves with it. */
     s_frames_layout_owed=false;
-    uint64_t laid=s_frames_laid, walks=s_frames_layout_walks;
+    uint64_t laid=s_frames_laid, walks=s_frames_layout_walks, painted=s_frames_painted;
     scroll_to(0,20);
     (void)frames_lay_out();
     px=stand_in_shot();
-    check(g.sy==20 && s_frames_laid==laid && s_frames_layout_walks==walks && frames_px(px,106,36)==0xff0000u &&
+    check(g.sy==20 && s_frames_laid==laid && s_frames_layout_walks==walks && s_frames_painted==painted+1 &&
+          frames_px(px,106,36)==0xff0000u &&
           frames_px(px,106,59)==0xff0000u && frames_px(px,150,140)==0x0000ffu &&
           frames_px(px,108,98)==0xffff00u && frames_px(px,108,118)==0x00ff00u,
           "frames paint: a scroll of the parent repaints the frame where it went and lays no frame out");
     os64_free(px);
     scroll_to(0,0);
 
-    /* A picture of the frame's that comes in marks the whole view, and is
+    /* A picture of the frame's that comes in marks the frame's box, and is
      * drawn in the frame. */
     frames_load_drop();
     fake_answer(NULL,"https://fixture.test/p.html",200,html_type,
@@ -124,10 +130,13 @@ static void frames_paint_round(void) {
         for (int i=0;i<20*20;i++) red[i]=0xffff0000u;
         yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
             .image={.width=20,.height=20,.pixels=red}};
-        marked=s_damage_since.whole[WHOLE_FRAME];
+        marked=s_damage_since.whole[WHOLE_FRAME]; parts=s_damage_since.parts_frame;
+        s_parts_reach=(os64_gui_rect_t){0,0,0,0};
         picture_arrived(job,&product);
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
-        check(s_damage_since.whole[WHOLE_FRAME]==marked+1,"frames paint: a frame's picture coming in marks the whole view");
+        check(s_damage_since.whole[WHOLE_FRAME]==marked && s_damage_since.parts_frame>parts &&
+              s_parts_reach.x==v.x+104 && s_parts_reach.y==v.y+54 && s_parts_reach.w==200 && s_parts_reach.h==100,
+              "frames paint: a frame's picture coming in marks its content box");
         (void)frames_lay_all();
         px=stand_in_shot();
         check(frames_px(px,110,60)==0xff0000u && frames_px(px,130,60)==0x0000ffu,
@@ -252,7 +261,8 @@ static void frames_paint_round(void) {
  * `style`, on a page scrolled to `sy`, is painted in the view though its
  * box lies out of it. With a budget for one layout it is laid out before
  * `b`, an earlier frame out of view, and its layout and a picture landing
- * in it each mark the view. */
+ * in it each mark the view: its box, or the whole view for a frame under a
+ * transform (damage_unbounded). */
 static void frames_seen_where_painted(const char *html_type, const char *style, int32_t sy, const char *what) {
     char html[512], line[160];
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
@@ -264,23 +274,28 @@ static void frames_seen_where_painted(const char *html_type, const char *style, 
     (void)frames_load_settle(NULL);
     frames_resources();
     scroll_to(0,sy);
-    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME], parts=s_damage_since.parts_frame;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
     frames_budget(true);
     (void)frames_lay_out();
     frames_budget(false);
     Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+    os64_gui_rect_t v=g.view.bounds, r=s_parts_reach;
+    bool part_in_view=s_damage_since.parts_frame>parts && r.w>0 && r.h>0 &&
+                      r.x<v.x+v.w && r.x+r.w>v.x && r.y<v.y+v.h && r.y+r.h>v.y;
     snprintf(line,sizeof(line),"frames paint: %s is laid out first and marks the view",what);
-    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1,line);
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree==NULL &&
+          (s_damage_since.whole[WHOLE_FRAME]==marked+1 || part_in_view),line);
     yonder_picture_job_t *job=(yonder_picture_job_t *)frames_picture_out();
     snprintf(line,sizeof(line),"frames paint: a picture landing in %s marks the view",what);
     if (a!=NULL && a->npics==1 && job!=NULL && job->generation==a->identity) {
         uint32_t *red=os64_calloc(20*20,4);
         yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
             .image={.width=20,.height=20,.pixels=red}};
-        marked=s_damage_since.whole[WHOLE_FRAME];
+        marked=s_damage_since.whole[WHOLE_FRAME]; parts=s_damage_since.parts_frame;
         picture_arrived(job,&product);
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
-        check(s_damage_since.whole[WHOLE_FRAME]==marked+1,line);
+        check(s_damage_since.whole[WHOLE_FRAME]==marked+1 || s_damage_since.parts_frame>parts,line);
     } else {
         check(false,line);
     }
@@ -332,9 +347,9 @@ static void frames_paint_more(const char *html_type) {
     os64_free(px);
     frames_load_drop();
 
-    /* A committed navigation lets the frame's tree go: the whole view is
-     * marked, its paint cache emptied, and its box shows the parent until
-     * the next document is laid out. */
+    /* A committed navigation lets the frame's tree go: its box is marked,
+     * its paint cache emptied, and its box shows the parent until the next
+     * document is laid out. */
     fake_answer(NULL,"https://fixture.test/gr.html",200,html_type,
                 "<style>body{margin:0}div{height:100px;background:linear-gradient(#ff0000,#0000ff)}</style><div></div>");
     fake_answer(NULL,"https://fixture.test/t2.html",200,html_type,"<p>x</p>");
@@ -344,14 +359,14 @@ static void frames_paint_more(const char *html_type) {
     os64_free(stand_in_shot());
     check(a!=NULL && yonder_paint_cache_counts(a->frame_paint_cache).entries>0,
           "frames paint: a frame's gradient is kept in its own cache");
-    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME], parts=s_damage_since.parts_frame;
     check(frames_js("document.getElementById('a').src='t2.html'"),"frames paint: the parent navigates its frame");
     (void)frames_load_settle(NULL);
     a=frames_of(&g.page,"a");
     px=stand_in_shot();
-    check(a!=NULL && a->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1 &&
+    check(a!=NULL && a->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked && s_damage_since.parts_frame>parts &&
           yonder_paint_cache_counts(a->frame_paint_cache).entries==0 && frames_px(px,150,100)==0x0000ffu,
-          "frames paint: a committed navigation marks the whole view, empties the cache, and shows the parent");
+          "frames paint: a committed navigation marks the frame's box, empties the cache, and shows the parent");
     os64_free(px);
     frames_load_drop();
 
@@ -381,7 +396,8 @@ static void frames_paint_more(const char *html_type) {
     frames_load_drop();
 
     /* A frame that cannot show marks nothing: a hidden frame's picture
-     * coming in, and a frame laid out out of view. */
+     * coming in, and a frame laid out out of view inside an opacity group,
+     * which would mark the whole view if it could show. */
     fake_answer(NULL,"https://fixture.test/p.html",200,html_type,
                 "<style>body{margin:0}img{display:block;width:20px;height:20px}</style><img src=a.png>");
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=p.html style=display:none></iframe>",
@@ -393,24 +409,24 @@ static void frames_paint_more(const char *html_type) {
         uint32_t *red=os64_calloc(20*20,4);
         yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
             .image={.width=20,.height=20,.pixels=red}};
-        marked=s_damage_since.whole[WHOLE_FRAME];
+        marked=s_damage_since.whole[WHOLE_FRAME]; parts=s_damage_since.parts_frame;
         picture_arrived(job,&product);
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
-        check(a->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked,
+        check(a->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked && s_damage_since.parts_frame==parts,
               "frames paint: a hidden frame's picture coming in marks nothing");
     } else {
         check(false,"frames paint: the hidden frame's picture is waiting");
     }
     frames_load_drop();
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
-    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style=top:2000px></iframe>"
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style=top:2000px;opacity:0.5></iframe>"
                      "<div style=height:3000px></div>","https://fixture.test/page",true);
     (void)frames_load_settle(NULL);
     frames_resources();
-    marked=s_damage_since.whole[WHOLE_FRAME];
+    marked=s_damage_since.whole[WHOLE_FRAME]; parts=s_damage_since.parts_frame;
     (void)frames_lay_all();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked,
+    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked && s_damage_since.parts_frame==parts,
           "frames paint: a frame laid out out of view marks nothing");
     frames_load_drop();
     frames_seen_where_painted(html_type,"position:fixed;top:10px",1000,"a fixed frame on a page scrolled past its box");
