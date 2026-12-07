@@ -101,12 +101,12 @@ mutants = [
      ('            if (s_hover[j].told != NULL && page_point_down(s_hover[j].page, x, y, &off))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, &off, 0);',
       ' || (p != &g.page && at == NULL && !window))'),
-     ('            if (s_hover[j].told != NULL)\n'
+     ('            if (s_hover[j].told != NULL && (page_point_down(s_hover[j].page, x, y, &off) || true))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
       ')'), CASES),
     # A frame that goes is gone for input at its mark, not at its free.
     ('frame-going-not-gone', YONDER,
-     '        input_going(c);\n    }\n}', '    }\n}', CASES),
+     '        input_going(c);\n    }\n}', '        (void)input_going;\n    }\n}', CASES),
     ('frame-going-keeps-focus', FRAMES,
      '    if (s_focus_page != NULL && page_in(s_focus_page, c))\n        s_focus_page = c->parent == &g.page ? NULL : c->parent;\n',
      '', CASES),
@@ -117,7 +117,7 @@ mutants = [
     # inputs; a cancelled one and another button's do not.
     ('frame-focus-cancelled-press-classic', YONDER,
      '        if (in->kind == IN_MOUSEDOWN && !prevented)\n            s_focus_want = in->page;',
-     '        if (in->kind == IN_MOUSEDOWN)\n            s_focus_want = in->page;', CASES),
+     '        if (in->kind == IN_MOUSEDOWN && (prevented || !prevented))\n            s_focus_want = in->page;', CASES),
     ('frame-focus-press-up-front-classic', YONDER,
      '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
      '    s_focus_want = inner;', CASES),
@@ -145,8 +145,8 @@ mutants = [
     # A scroll key with the focus in a frame scrolls the frame, on the axes
     # a person may scroll it, and never the page round it.
     ('frame-keys-scroll-nothing', YONDER,
-     '            frame_key_scroll(focus_page(), key);\n',
-     '', CASES),
+     '    if (c->tree == NULL)\n        return;\n    int32_t line = line_step();',
+     '    if (c != NULL)\n        return;\n    int32_t line = line_step();', CASES),
     ('frame-keys-scroll-parent', YONDER,
      '        if (focus_page() != &g.page && key != KEY_POSITIONING) {',
      '        if (false && key != KEY_POSITIONING) {', CASES),

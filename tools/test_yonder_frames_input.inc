@@ -630,6 +630,22 @@ static void fi_treeless(bool modern) {
           fi_name(name,sizeof(name),"a frame whose box goes mid-gesture hears none of the rest of it"));
     if (!fi_log_is(a,"mouseover:46,26|mousemove:46,26|mousedown:46,26")) fi_report("boxless gesture",a);
     frames_load_drop();
+
+    /* Its tree gone under the pointer, then navigated: the next document
+     * owes nothing for the last one's pointer, and hears it come in. */
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,FI_CHILD_PLACES);
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    fi_move(150,80,0);
+    if (a!=NULL) frame_restage_now(a);
+    check(frames_js("document.getElementById('a').setAttribute('src','g.html')"),
+          fi_name(name,sizeof(name),"the treeless frame is navigated"));
+    fi_settle();
+    fi_settle();
+    fi_move(152,81,0);
+    check(a!=NULL && a->tree!=NULL && fi_log_is(a,"mouseover:48,27|mousemove:48,27"),
+          fi_name(name,sizeof(name),"a treeless frame navigated hears the pointer come into its next document, owing nothing for the last"));
+    if (a!=NULL && !fi_log_is(a,"mouseover:48,27|mousemove:48,27")) fi_report("navigated treeless",a);
+    frames_load_drop();
 }
 
 /* The frame the pointer leaves hears its mouseout at the pointer's place in
@@ -735,8 +751,29 @@ static void fi_going(bool modern) {
     fi_key('q');
     check(fi_out_is(modern ? "BODY true|key:q" : "- -|key:q"),
           fi_name(name,sizeof(name),"a key after a frame was removed goes to the parent"));
+    /* The frames' walk marks it going (frames_match, as the pass does);
+     * its Page stays until its host departs, holding no focus. */
+    frames_match(&g.page,page_doc(&g.page));
+    check(a!=NULL && g.page.first_child==a && a->frame_going && s_focus_page==NULL && s_focus_want!=a,
+          fi_name(name,sizeof(name),"a frame marked going, not yet freed, holds the focus no more"));
     fi_settle();
     check(g.page.first_child==NULL && s_focus_page==NULL,fi_name(name,sizeof(name),"the removed frame is freed with no focus left in it"));
+    frames_load_drop();
+
+    /* An input queued for a frame before the walk marks it going is passed
+     * over (inputs_run), its document still the frame's. */
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
+    check(a!=NULL && frames_js("document.getElementById('a').remove()"),
+          fi_name(name,sizeof(name),"the queued input's frame is removed"));
+    if (a!=NULL) {
+        HitLevel at={a,NULL,46,26,46,26};
+        input_queue_in(a,IN_MOUSEDOWN,page_doc(a)->body,NULL,150,80,&at,0);
+        frames_match(&g.page,page_doc(&g.page));
+        inputs_run();
+    }
+    check(a!=NULL && a->frame_going && fi_log_is(a,""),
+          fi_name(name,sizeof(name),"an input queued for a frame then marked going is passed over"));
+    if (a!=NULL && !fi_log_is(a,"")) fi_report("queued going",a);
     frames_load_drop();
 }
 
