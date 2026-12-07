@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - forms, the frame</title>
+<!--
+  The frame of frames-forms.html: two fields in a form that submits to
+  nowhere (its submit event is cancelled, and a frame's form sends nothing
+  either way), and a box. It tells its parent, by postMessage, each input,
+  focus, change and submit its controls hear, and shows the last one.
+  ?who= names it in what it posts.
+-->
+<style>
+html,body{margin:0;background:#fffdf5;font:16px sans-serif}
+form{margin:8px}
+input{font:16px sans-serif;width:140px;display:block;margin:4px 0}
+#said{margin:8px;color:#7a6f5c;font-size:14px}
+</style>
+<form id="f" action="nowhere">
+<input id="f1" placeholder="type here">
+<input id="f2" placeholder="then Tab">
+<label><input id="box" type="checkbox" style="display:inline;width:auto"> tick</label>
+</form>
+<div id="said">nothing heard yet</div>
+<script>
+(function () {
+    var who = (location.search.match(/who=(\w+)/) || [])[1] || '?';
+    var heard = 0;
+    function tell(o, text) {
+        heard++;
+        document.getElementById('said').textContent = who + ' heard ' + heard + ': ' + text;
+        o.who = who;
+        if (window.parent && parent.postMessage) parent.postMessage(o, '*');
+    }
+    ['f1', 'f2', 'box'].forEach(function (id) {
+        var e = document.getElementById(id);
+        e.addEventListener('input', function () { tell({type: 'input', id: id, value: e.value}, id + ' = ' + e.value); });
+        e.addEventListener('focus', function () { tell({type: 'focus', id: id}, id + ' focused'); });
+        e.addEventListener('blur', function () { tell({type: 'blur', id: id}, id + ' left'); });
+        e.addEventListener('change', function () {
+            tell({type: 'change', id: id, checked: !!e.checked, value: e.value}, id + ' changed');
+        });
+    });
+    document.getElementById('f').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        tell({type: 'submit'}, 'submit');
+    });
+})();
+</script>

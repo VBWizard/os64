@@ -8,6 +8,10 @@
  * untouched frame admitted by a press its handler attributes name and never
  * by a move; a link, a form's sender or a stand-in in a frame doing nothing
  * but say so, and a frame's checkbox and submit control under each input;
+ * a frame's controls' widgets: their order and place, Tab and Shift+Tab
+ * across a frame's edge and over a frame with none, in a frame inside a
+ * frame, the events at the edge, a key, Enter and reset in a frame, and
+ * what they cost;
  * the frame element's border opening nothing, and a stand-in at the top
  * opening its source; the states let go when a frame goes, by script
  * outside a task or by a handler inside the input's own (ASan reads freed
@@ -70,6 +74,20 @@ static void fi_button(bool down, int32_t x, int32_t y) {
     }
     inputs_run();
 }
+static void fi_click(int32_t x, int32_t y);
+/* A click at window point (x, y) as the window hands it to a control's
+ * widget there: the Modern Web's through its pointer, the classic through
+ * libui, which gives it to the widget it hits (or the view). */
+static void fi_ui_click(int32_t x, int32_t y) {
+    if (g.modern && scripts_live()) { fi_click(x,y); return; }
+    g.root.bounds=g.view.bounds;
+    for (int down=1;down>=0;down--) {
+        os64_gui_event_t ev={.type=down ? OS64_GUI_EVENT_MOUSE_BUTTON_DOWN : OS64_GUI_EVENT_MOUSE_BUTTON_UP};
+        ev.mouse.x=x; ev.mouse.y=y; ev.mouse.button=OS64_GUI_MOUSE_LEFT; ev.mouse.buttons=down ? 1 : 0;
+        os64_ui_dispatch(&g.ui,&ev);
+        inputs_run();
+    }
+}
 static void fi_click(int32_t x, int32_t y) { fi_button(true,x,y); fi_button(false,x,y); }
 static void fi_move(int32_t x, int32_t y, unsigned buttons) { pointer_move(x,y,buttons); inputs_run(); }
 static void fi_key(char ascii) {
@@ -115,11 +133,14 @@ static void frames_input_cases(void) {
 static void fi_frames_off(void) {
     for (int modern=0;modern<2;modern++) {
         char name[200];
-        Page *a=fi_page("<script>document.getElementById('a').onclick=e=>{L('E');e.preventDefault()}</script>",
-                        "https://fixture.test/f.html",FI_CHILD_HEAD,modern);
+        Page *a=fi_page("<input id=p style=position:absolute;left:400px;top:20px>"
+                        "<script>document.getElementById('a').onclick=e=>{L('E');e.preventDefault()}</script>",
+                        "https://fixture.test/f.html",FI_CHILD_HEAD "<input id=f>",modern);
         fi_click(150,80);
         check(a==NULL && g.page.first_child==NULL && fi_out_is("E") && !g.stream.active,
               fi_name(name,sizeof(name),"frames off: the click at a frame is its stand-in's, as it was"));
+        check(g.nfw==1 && g.fw[0]->page==&g.page && g.page.frames_with_controls==0,
+              fi_name(name,sizeof(name),"frames off: the page's controls are the root's alone, as they were"));
         frames_load_drop();
     }
 }
@@ -141,6 +162,9 @@ static void fi_focus_rule(bool modern);
 static void fi_release_lost(bool modern);
 static void fi_gesture_end(bool modern);
 static void fi_controls(bool modern);
+static void fi_widgets(bool modern);
+static void fi_widget_forms(bool modern);
+static void fi_widget_cost(bool modern);
 static void fi_cost(bool modern);
 static void fi_round(bool modern) {
     fi_clicks(modern);
@@ -160,6 +184,9 @@ static void fi_round(bool modern) {
     fi_release_lost(modern);
     fi_gesture_end(modern);
     fi_controls(modern);
+    fi_widgets(modern);
+    fi_widget_forms(modern);
+    fi_widget_cost(modern);
     fi_cost(modern);
 }
 
@@ -1008,10 +1035,10 @@ static void fi_gesture_end(bool modern) {
 }
 
 /* A click on a frame's checkbox, radio button and submit control: with the
- * Modern Web's input the frame's binding runs the click's activation (the
- * checkedness changes, input and change fire, submit fires and no
- * navigation follows), with the classic input none; the record names the
- * submit control's click either way. */
+ * Modern Web's input the frame's binding runs the click's activation, with
+ * the classic input the control's widget does (the checkedness changes,
+ * input and change fire, submit fires and no navigation follows); the
+ * record names the submit control's click either way. */
 static void fi_controls(bool modern) {
     char name[240];
     Page *a=fi_page("","https://fixture.test/f.html",
@@ -1020,18 +1047,393 @@ static void fi_controls(bool modern) {
                     "<form action=send.html onsubmit=\"L('submit')\"><input type=submit id=s value=send></form><p id=log></p>"
                     "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
                     "for(const id of ['c','r']){const e=document.getElementById(id);"
+                    "e.addEventListener('click',()=>L(id+':click:'+e.checked));"
                     "e.addEventListener('input',()=>L(id+':input'));e.addEventListener('change',()=>L(id+':change:'+e.checked))}</script>",
                     modern);
-    fi_click(150,60);
-    fi_click(150,85);
-    fi_click(150,110);
-    const char *want=modern ? "c:input|c:change:true|r:input|r:change:true|submit" : "";
+    fi_ui_click(150,60);
+    fi_ui_click(150,85);
+    fi_ui_click(150,110);
+    const char *want="c:click:true|c:input|c:change:true|r:click:true|r:input|r:change:true|submit";
     check(a!=NULL && fi_log_is(a,want) && !g.stream.active && os64_streq(a->way.url,"https://fixture.test/f.html"),
-          fi_name(name,sizeof(name),modern ? "a frame's checkbox, radio button and submit control run their activation, and nothing navigates"
-                                           : "a frame's checkbox, radio button and submit control run no activation"));
+          fi_name(name,sizeof(name),"a frame's checkbox, radio button and submit control run their activation, and nothing navigates"));
     if (!fi_log_is(a,want)) fi_report("controls",a);
     check(frames_record_count("submit control clicked in a frame")==1,
           fi_name(name,sizeof(name),"the submit control's click is on the record once"));
+    frames_load_drop();
+}
+
+/* A FRAME'S CONTROLS' WIDGETS (IFRAME.md § Input, F.10.2; yonder.c's
+ * forms_run, frame_controls_place, focus_follow, frame_input_run). */
+
+/* W(ids): the log (L, the root's `out` or a child's `log`) says each focus
+ * and blur of the controls `ids`, with its relatedTarget's id or '-', and
+ * its window's own as w:focus and w:blur. */
+#define FI_W "<script>function W(ids){addEventListener('focus',e=>{if(e.target===window)L('w:focus')});" \
+    "addEventListener('blur',e=>{if(e.target===window)L('w:blur')});" \
+    "for(const id of ids){const e=document.getElementById(id),r=x=>x.relatedTarget?x.relatedTarget.id:'-';" \
+    "e.addEventListener('focus',x=>L(id+':focus:'+r(x)));e.addEventListener('blur',x=>L(id+':blur:'+r(x)))}}</script>"
+/* A child's log and W, and its inputs as 100 by 25 blocks from its top. */
+#define FI_W_CHILD "<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}</style>" \
+    "<script>function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}</script>" FI_W
+/* The parent's controls p1 (before the frame), p2 and p3 (after it, a frame
+ * `e` with no controls between them), 100 by 20 at 400 across. */
+#define FI_W_BEFORE "<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>" FI_W \
+    "<input id=p1 style=top:20px>"
+#define FI_W_AFTER "<input id=p2 style=top:60px><iframe id=e src=e.html style=top:300px></iframe>" \
+    "<input id=p3 style=top:100px><script>W(['p1','p2','p3'])</script>"
+
+/* The parent FI_PARENT, `before`, its frame `a` at `child_url` answered
+ * `child`, then `after`, for the input `modern` names; the frame `e`
+ * answered a document with no control. */
+static Page *fi_page_around(const char *before, const char *after, const char *child_url, const char *child,
+                            bool modern) {
+    static char html[8192];
+    fake_answer(NULL,child_url,200,FI_HTML_TYPE,child);
+    fake_answer(NULL,"https://fixture.test/e.html",200,FI_HTML_TYPE,"<p>nothing to press</p>");
+    snprintf(html,sizeof(html),FI_PARENT "%s<iframe id=a src=%s></iframe>%s",before,child_url,after);
+    probe_modern_off=!modern;
+    frames_load_page(html,"https://fixture.test/page",true);
+    probe_modern_off=false;
+    fi_settle();
+    fi_settle();
+    return frames_of(&g.page,"a");
+}
+/* The widget of the control `id` of `p`'s document, NULL for none. */
+static FormWidget *fi_widget(const Page *p, const char *id) {
+    const os64_html_node_t *n=p!=NULL ? probe_id_in(page_doc(p),id) : NULL;
+    FormWidget *fw=n!=NULL ? form_widget_of(n) : NULL;
+    return fw!=NULL && fw->page==p ? fw : NULL;
+}
+/* Whether the control `id` of `p`'s document has the focus, by its widget. */
+static bool fi_focused(const Page *p, const char *id) {
+    FormWidget *fw=fi_widget(p,id);
+    return fw!=NULL && g.ui.focus==fw->w;
+}
+/* Whether the widget list holds exactly `ids` (each `page:id`, `r` the
+ * root, `a` frame a, `g` its frame g), in that order. */
+static bool fi_widgets_are(Page *a, Page *gf, const char *const *ids, int n) {
+    if (g.nfw!=n) return false;
+    for (int i=0;i<n;i++) {
+        Page *p=ids[i][0]=='r' ? &g.page : ids[i][0]=='a' ? a : gf;
+        if (p==NULL || g.fw[i]!=fi_widget(p,ids[i]+2)) return false;
+    }
+    return true;
+}
+/* Tab, Shift+Tab with `shift`, as the window hands it. */
+static void fi_tab(bool shift) {
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\t',.modifiers=shift ? OS64_GUI_MOD_SHIFT : 0}};
+    window_event(NULL,&ev);
+    inputs_run();
+    ev.type=OS64_GUI_EVENT_KEY_UP;
+    window_event(NULL,&ev);
+    inputs_run();
+}
+/* Tab, the focus's inputs it queues (focus_follow) read before they run:
+ * whether they are, in order, `kinds` of the Pages `pages`, every
+ * relatedTarget none. The window's own steps for a key (key_event, then
+ * libui), which window_event follows with the inputs' run. */
+static bool fi_tab_queues(const InputKind *kinds, Page *const *pages, int n) {
+    g.root.bounds=g.view.bounds; g.view.cls=&kViewClass; g.running=true;
+    os64_gui_event_t ev={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\t'}};
+    if (!key_event(&ev)) os64_ui_dispatch(&g.ui,&ev);
+    focus_follow();
+    bool same=g.ninputs==n;
+    if (!same) fprintf(stderr,"tab queued %d inputs, %d wanted\n",(int)g.ninputs,n);
+    for (int i=0;same && i<n;i++)
+        same=g.inputs[i].kind==kinds[i] && g.inputs[i].page==pages[i] && g.inputs[i].related==NULL;
+    if (!same)
+        for (int i=0;i<g.ninputs;i++)
+            fprintf(stderr,"queued %d: kind %d page %s related %p\n",i,(int)g.inputs[i].kind,
+                    g.inputs[i].page==&g.page ? "root" : "frame",(const void *)g.inputs[i].related);
+    inputs_run();
+    ev.type=OS64_GUI_EVENT_KEY_UP;
+    window_event(NULL,&ev);
+    inputs_run();
+    return same;
+}
+
+/* A frame's controls have widgets of their own, in Tab's order at their
+ * frame's place: built at its layout and placed where its document shows
+ * them; the focus crosses into and out of a frame by Tab and Shift+Tab, a
+ * frame with no controls passed over, in a frame inside a frame too, with
+ * other browsers' events at the boundary (Chrome's capture: the control's
+ * blur, the window blur of the document left, the window focus of the one
+ * reached, the control's focus, no relatedTarget across two documents);
+ * keys typed are the frame's field's; the frame going while its field has
+ * the focus leaves no widget and the focus on the view. */
+static void fi_widgets(bool modern) {
+    char name[240];
+    Page *a=fi_page_around(FI_W_BEFORE,FI_W_AFTER,"https://fixture.test/f.html",
+                           FI_W_CHILD "<form onsubmit=\"L('submit')\"><input id=f1></form><input id=f2><p id=log></p>"
+                           "<script>W(['f1','f2']);const f1=document.getElementById('f1');"
+                           "f1.addEventListener('input',()=>L('f1:input:'+f1.value))</script>",modern);
+    static const char *const order[]={"r:p1","a:f1","a:f2","r:p2","r:p3"};
+    FormWidget *f1=fi_widget(a,"f1");
+    check(a!=NULL && fi_widgets_are(a,NULL,order,5) && g.page.frames_with_controls==1 && a->form_controls==2,
+          fi_name(name,sizeof(name),"a frame's controls have widgets, spliced in at their iframe's place, a frame with none adding nothing"));
+    check(f1!=NULL && !f1->w->hidden && f1->w->bounds.x==104 && f1->w->bounds.y==54 && f1->w->bounds.w==100 &&
+          f1->w->bounds.h==25 && f1->w->clip.x==104 && f1->w->clip.y==54 && f1->w->clip.w==200 && f1->w->clip.h==100,
+          fi_name(name,sizeof(name),"a frame's control's widget is shown where its document shows it, clipped to the frame's view"));
+    if (f1!=NULL && (f1->w->hidden || f1->w->bounds.y!=54 || f1->w->clip.h!=100))
+        fprintf(stderr,"f1 at %d,%d %dx%d clip %d,%d %dx%d%s\n",f1->w->bounds.x,f1->w->bounds.y,f1->w->bounds.w,
+                f1->w->bounds.h,f1->w->clip.x,f1->w->clip.y,f1->w->clip.w,f1->w->clip.h,f1->w->hidden ? " hidden" : "");
+    /* p1 focused, then Tab into the frame: the order at the boundary. */
+    fi_ui_click(410,25);
+    check(fi_focused(&g.page,"p1") && fi_out_is("p1:focus:-"),
+          fi_name(name,sizeof(name),"the parent's control before the frame takes the focus"));
+    static const InputKind into[]={IN_BLUR,IN_WBLUR,IN_WFOCUS,IN_FOCUS};
+    Page *into_pages[]={&g.page,&g.page,a,a};
+    check(fi_tab_queues(into,into_pages,4),
+          fi_name(name,sizeof(name),"Tab into a frame: the control's blur, the parent's window blur, the frame's window focus, its control's focus, none naming the other"));
+    check(f1!=NULL && g.ui.focus==f1->w && fi_out_is("p1:focus:-|p1:blur:-|w:blur") && fi_log_is(a,"w:focus|f1:focus:-") &&
+          s_focus_page==a && g.focus_doc==page_doc(a),
+          fi_name(name,sizeof(name),"Tab from the parent's control reaches the frame's first, each document hearing its own"));
+    fi_key('x');
+    check(f1!=NULL && os64_streq(f1->text,"x") && fi_log_ends(a,"f1:input:x") && fi_out_is("p1:focus:-|p1:blur:-|w:blur"),
+          fi_name(name,sizeof(name),"a key typed in a frame's field is the field's, its input event the frame's"));
+    fi_tab(false);
+    /* The classic DOM has no relatedTarget: there every one says '-'. */
+    check(fi_log_ends(a,modern ? "f1:blur:f2|f2:focus:f1" : "f1:blur:-|f2:focus:-"),
+          fi_name(name,sizeof(name),"Tab inside a frame moves between its controls, each naming the other"));
+    static const InputKind out_of[]={IN_BLUR,IN_WBLUR,IN_WFOCUS,IN_FOCUS};
+    Page *out_pages[]={a,a,&g.page,&g.page};
+    check(fi_tab_queues(out_of,out_pages,4),
+          fi_name(name,sizeof(name),"Tab out of a frame's last control: its blur, the frame's window blur, the parent's window focus, the parent's control's focus"));
+    check(fi_focused(&g.page,"p2") && fi_log_ends(a,"f2:blur:-|w:blur") &&
+          fi_out_ends("w:blur|w:focus|p2:focus:-") && s_focus_page==NULL,
+          fi_name(name,sizeof(name),"Tab out of a frame's last control reaches the parent's next control after the iframe"));
+    fi_tab(false);
+    check(fi_focused(&g.page,"p3") && fi_out_ends(modern ? "p2:blur:p3|p3:focus:p2" : "p2:blur:-|p3:focus:-"),
+          fi_name(name,sizeof(name),"Tab passes over a frame with no controls"));
+    fi_tab(true);
+    fi_tab(true);
+    check(fi_focused(a,"f2") && fi_log_ends(a,"w:focus|f2:focus:-") && fi_out_ends("p2:blur:-|w:blur"),
+          fi_name(name,sizeof(name),"Shift+Tab from the parent's control after a frame reaches the frame's last control"));
+    fi_tab(true);
+    fi_tab(true);
+    check(fi_focused(&g.page,"p1") && fi_log_ends(a,"f1:blur:-|w:blur") && fi_out_ends("w:focus|p1:focus:-"),
+          fi_name(name,sizeof(name),"Shift+Tab from a frame's first control reaches the parent's control before the iframe"));
+    /* A press on a frame's field focuses it, as on the root's: f2 is 25
+     * tall at 95, below f1's form and its margin. */
+    fi_ui_click(110,100);
+    check(fi_focused(a,"f2") && s_focus_page==a && fi_log_ends(a,"w:focus|f2:focus:-"),
+          fi_name(name,sizeof(name),"a press on a frame's field gives its widget the focus and the frame's document the focus"));
+    if (!fi_focused(a,"f2")) fi_report("press a frame's field",a);
+    /* The frame goes with its field focused: no widget of it is left, the
+     * focus is the view's, and nothing it held is read again. */
+    check(frames_js("document.getElementById('a').remove()"),fi_name(name,sizeof(name),"the focused frame is removed"));
+    fi_settle();
+    static const char *const left[]={"r:p1","r:p2","r:p3"};
+    check(fi_widgets_are(a,NULL,left,3) && g.ui.focus==&g.view && g.focus_node==NULL && g.page.frames_with_controls==0,
+          fi_name(name,sizeof(name),"a frame going with its field focused leaves no widget of it, and the focus on the view"));
+    if (!fi_widgets_are(a,NULL,left,3) || g.ui.focus!=&g.view || g.focus_node!=NULL || g.page.frames_with_controls!=0)
+        fprintf(stderr,"after the going: %d widgets, focus %s, focus node %s, %d frames with controls, %d frames\n",
+                (int)g.nfw,g.ui.focus==&g.view ? "view" : g.ui.focus==NULL ? "none" :
+                page_widget_node(g.ui.focus)!=NULL ? "a control" : "other",g.focus_node!=NULL ? "held" : "none",
+                (int)g.page.frames_with_controls,(int)g.page.frames_count);
+    fi_key('y');
+    fi_tab(false);
+    frames_load_drop();
+
+    /* A FRAME INSIDE A FRAME: its controls between the outer frame's at
+     * its iframe's place, and Tab in and out of it. */
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,
+                FI_W_CHILD "<input id=g1><p id=log></p><script>W(['g1'])</script>");
+    a=fi_page_around(FI_W_BEFORE,FI_W_AFTER,"https://fixture.test/f.html",
+                     FI_W_CHILD "<input id=f1><iframe id=g src=g.html style=display:block;width:100px;height:30px;border:0>"
+                     "</iframe><input id=f2><p id=log></p><script>W(['f1','f2'])</script>",modern);
+    Page *gf=a!=NULL ? frames_of(a,"g") : NULL;
+    static const char *const nested[]={"r:p1","a:f1","g:g1","a:f2","r:p2","r:p3"};
+    check(gf!=NULL && fi_widgets_are(a,gf,nested,6) && g.page.frames_with_controls==2,
+          fi_name(name,sizeof(name),"a frame inside a frame has its controls' widgets at its iframe's place in its parent's"));
+    if (gf!=NULL && !fi_widgets_are(a,gf,nested,6)) fprintf(stderr,"nested widgets: %d\n",g.nfw);
+    FormWidget *g1=fi_widget(gf,"g1");
+    check(g1!=NULL && !g1->w->hidden && g1->w->bounds.x==104 && g1->w->bounds.y==54+25 && g1->w->clip.y==54+25 &&
+          g1->w->clip.h==30,
+          fi_name(name,sizeof(name),"a frame inside a frame's control is shown where it shows, clipped to the inner frame"));
+    fi_ui_click(110,60);
+    fi_tab(false);
+    check(g1!=NULL && g.ui.focus==g1->w && fi_log_ends(a,"f1:blur:-|w:blur") && fi_log_is(gf,"w:focus|g1:focus:-") &&
+          s_focus_page==gf,
+          fi_name(name,sizeof(name),"Tab from a frame's control reaches the control of the frame inside it"));
+    fi_tab(false);
+    check(fi_focused(a,"f2") && fi_log_ends(gf,"g1:blur:-|w:blur") && fi_log_ends(a,"w:focus|f2:focus:-"),
+          fi_name(name,sizeof(name),"Tab out of the inner frame reaches its parent frame's next control"));
+    fi_tab(true);
+    check(g1!=NULL && g.ui.focus==g1->w && fi_log_ends(gf,"w:focus|g1:focus:-"),
+          fi_name(name,sizeof(name),"Shift+Tab goes back into the inner frame"));
+    frames_load_drop();
+}
+
+/* A frame's forms: Enter in a field whose form would submit fires submit
+ * and is one record line however often it is pressed, as a submit
+ * control's click is; a reset button resets its own document's form and
+ * not the root's form of the same index; a script's focus() in a frame
+ * moves the focus to its control's widget; a frame's script writing its
+ * field is seen in the widget after its task. */
+static void fi_widget_forms(bool modern) {
+    char name[240];
+    Page *a=fi_page_around("<form id=rf><input id=pr value=root style=position:absolute;left:400px;top:20px></form>",
+                           "<script>document.getElementById('pr').value='edited'</script>",
+                           "https://fixture.test/f.html",
+                           FI_W_CHILD "<form onsubmit=\"L('submit')\"><input id=cf value=child><input type=reset id=rs></form>"
+                           "<input id=lone><p id=log></p><script>document.getElementById('cf').value='edited'</script>",modern);
+    FormWidget *cf=fi_widget(a,"cf"), *pr=fi_widget(&g.page,"pr");
+    check(cf!=NULL && pr!=NULL && os64_streq(cf->text,"edited") && os64_streq(pr->text,"edited"),
+          fi_name(name,sizeof(name),"the forms' fixture's fields hold what their scripts wrote"));
+    fi_ui_click(110,85);
+    check(cf!=NULL && pr!=NULL && os64_streq(cf->text,"child") && os64_streq(pr->text,"edited"),
+          fi_name(name,sizeof(name),"a frame's reset button resets the frame's form, and not the root's of the same index"));
+    if (cf!=NULL && !os64_streq(cf->text,"child")) fi_report("frame reset",a);
+    fi_ui_click(110,60);
+    fi_key('\r');
+    fi_key('\r');
+    check(fi_log_is(a,"submit|submit") && frames_record_count("form sent by Enter in a frame's field")==1 &&
+          frames_record_times("form sent by Enter in a frame's field")==2 && !g.stream.active &&
+          os64_streq(a->way.url,"https://fixture.test/f.html"),
+          fi_name(name,sizeof(name),"Enter in a frame's field fires its form's submit, sends nothing, and is one record line"));
+    if (!fi_log_is(a,"submit|submit")) fi_report("enter in a frame",a);
+    /* `lone` is 25 tall at 120, below the form and its margin. */
+    fi_ui_click(110,125);
+    check(fi_focused(a,"lone"),fi_name(name,sizeof(name),"a press on the frame's field in no form focuses it"));
+    fi_key('\r');
+    check(fi_log_is(a,"submit|submit") && frames_record_times("form sent by Enter in a frame's field")==2,
+          fi_name(name,sizeof(name),"Enter in a frame's field in no form submits nothing"));
+    /* A parent's script writing the frame's field and focusing another
+     * (the Modern Web's DOM: the classic one has no contentDocument). */
+    if (modern) {
+        check(frames_js("var d=document.getElementById('a').contentDocument;d.getElementById('lone').value='set';"
+                        "d.getElementById('cf').focus()"),
+              fi_name(name,sizeof(name),"the parent's script writes the frame's field and focuses another"));
+        script_turn();
+        FormWidget *lone=fi_widget(a,"lone");
+        check(lone!=NULL && os64_streq(lone->text,"set") && cf!=NULL && g.ui.focus==cf->w,
+              fi_name(name,sizeof(name),"a script's value and focus() in a frame are its widgets' after the task"));
+    }
+    /* The frame navigated while its field has the focus: the old
+     * document's widgets go with it, the new one's come at its layout. */
+    fi_ui_click(110,60);
+    check(fi_focused(a,"cf"),fi_name(name,sizeof(name),"the frame's field has the focus before its frame navigates"));
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,
+                FI_W_CHILD "<input id=g1><p id=log></p>");
+    check(frames_js("document.getElementById('a').setAttribute('src','g.html')"),
+          fi_name(name,sizeof(name),"the parent's script navigates the frame"));
+    fi_settle();
+    fi_settle();
+    a=frames_of(&g.page,"a");
+    bool old_left=true;
+    for (int32_t i=0;i<g.nfw;i++) old_left&=g.fw[i]->page!=a || g.fw[i]->document==page_doc(a);
+    check(a!=NULL && old_left && fi_widget(a,"g1")!=NULL && g.ui.focus==&g.view && g.focus_node==NULL,
+          fi_name(name,sizeof(name),"a frame navigated with its field focused leaves no widget of the old document, the new one's built, the focus on the view"));
+    frames_load_drop();
+
+    /* A checkbox, a list and an audio player in a frame: a cancelled click
+     * puts the box back in the frame's model, a choice is the frame's model's
+     * and its events the frame's, and the player has no widget (DEBTS.md). */
+    a=fi_page_around("","","https://fixture.test/f.html",
+                     FI_W_CHILD "<input type=checkbox id=nb><select id=sl size=3><option>a<option>b<option>c</select>"
+                     "<audio controls src=none.mp3></audio><p id=log></p><script>"
+                     "var nb=document.getElementById('nb'),sl=document.getElementById('sl');"
+                     "nb.addEventListener('click',function(e){L('nb:click');e.preventDefault()});"
+                     "sl.addEventListener('input',function(){L('sl:input')});"
+                     "sl.addEventListener('change',function(){L('sl:change')})</script>",modern);
+    FormWidget *nb=fi_widget(a,"nb"), *sl=fi_widget(a,"sl");
+    check(nb!=NULL && sl!=NULL && nb->kind==FW_CHECK && sl->kind==FW_LIST && g.nfw==2 && g.nplayers==0,
+          fi_name(name,sizeof(name),"a frame's checkbox and list have widgets, and its audio player none"));
+    fi_ui_click(110,60);
+    const os64_page_t *fm=a!=NULL ? page_model(a) : NULL;
+    const os64_page_control_t *box=fm!=NULL ? os64_page_control(fm,os64_page_control_for(fm,probe_id_in(page_doc(a),"nb"))) : NULL;
+    check(fi_log_is(a,"nb:click") && box!=NULL && !box->checked && nb!=NULL && !nb->u.check.checked,
+          fi_name(name,sizeof(name),"a cancelled click on a frame's checkbox leaves it unticked, in its model and its widget"));
+    if (box==NULL || box->checked || !fi_log_is(a,"nb:click")) fi_report("cancelled tick in a frame",a);
+    if (sl!=NULL) option_chosen(sl,1);
+    inputs_run();
+    script_turn();
+    fm=a!=NULL ? page_model(a) : NULL;
+    const os64_page_control_t *list=fm!=NULL ? os64_page_control(fm,os64_page_control_for(fm,probe_id_in(page_doc(a),"sl"))) : NULL;
+    check(fi_log_is(a,"nb:click|sl:input|sl:change") && list!=NULL && list->noptions==3 && list->options[1].selected,
+          fi_name(name,sizeof(name),"a choice in a frame's list is its model's, its input and change the frame's"));
+    if (!fi_log_is(a,"nb:click|sl:input|sl:change")) fi_report("list in a frame",a);
+    frames_load_drop();
+}
+
+/* What a frame's controls cost: the splice's tree-order compares are made
+ * only where the list is built, none for ten Tabs; an idle pass over 64
+ * frames with controls builds, places and climbs nothing and allocates
+ * nothing; a frame's scroll places once, with one climb for its widgets,
+ * and so does a scroll of the page round it. */
+static void fi_widget_cost(bool modern) {
+    char name[240];
+    /* Nothing listens, so a Tab changes no document and lays nothing out
+     * (a layout rebuilds the list, and that is where the compares go). */
+    Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
+                           "<input id=p1 style=top:20px>","<input id=p2 style=top:60px>","https://fixture.test/f.html",
+                           FI_W_CHILD "<input id=f1><input id=f2><p id=log></p><div style=height:600px></div>",modern);
+    check(a!=NULL && s_forms_tree_compares>0,fi_name(name,sizeof(name),"the list's build compared tree order"));
+    fi_ui_click(410,25);
+    uint64_t compares=s_forms_tree_compares, builds=s_frame_forms_builds;
+    for (int i=0;i<10;i++) fi_tab(false);
+    check(s_forms_tree_compares==compares && s_frame_forms_builds==builds,
+          fi_name(name,sizeof(name),"ten Tabs make no tree-order compare and build nothing"));
+    uint64_t places=s_frame_forms_places, climbs=s_frame_climbs;
+    FormWidget *f1=fi_widget(a,"f1");
+    check(a!=NULL && frame_scroll_set(a,(flow_point_t){0,5}),fi_name(name,sizeof(name),"the frame scrolled by 5"));
+    climbs=s_frame_climbs;  /* the scroll's own (frame_on_screen) apart */
+    forms_frames_turn();
+    check(s_frame_forms_places==places+1 && s_frame_climbs==climbs+1 && f1!=NULL && f1->w->bounds.y==54-5,
+          fi_name(name,sizeof(name),"a frame's scroll places its widgets once, with one climb, at their new place"));
+    if (s_frame_climbs!=climbs+1) fprintf(stderr,"frame scroll: %llu climbs\n",(unsigned long long)(s_frame_climbs-climbs));
+    climbs=s_frame_climbs;
+    scroll_to(0,10);
+    check(s_frame_climbs==climbs+1 && f1!=NULL && f1->w->bounds.y==54-5-10,
+          fi_name(name,sizeof(name),"a scroll of the page round a frame places its widgets with one climb for the frame"));
+    if (s_frame_climbs!=climbs+1) fprintf(stderr,"page scroll: %llu climbs\n",(unsigned long long)(s_frame_climbs-climbs));
+    scroll_to(0,300);
+    check(f1!=NULL && f1->w->hidden,fi_name(name,sizeof(name),"a frame scrolled out of the view hides its widgets"));
+    scroll_to(0,0);
+    check(f1!=NULL && !f1->w->hidden,fi_name(name,sizeof(name),"and shows them when it comes back"));
+    frames_load_drop();
+
+    /* A frame covered by its parent's box: its widget hidden, the pointer
+     * not reaching it; shown once the cover goes. */
+    a=fi_page_around("","<div id=cv style=\"position:absolute;left:0;top:0;width:800px;height:400px;z-index:5;"
+                     "background:#fff\"></div>","https://fixture.test/f.html",FI_W_CHILD "<input id=f1>",modern);
+    f1=fi_widget(a,"f1");
+    check(f1!=NULL && f1->w->hidden,fi_name(name,sizeof(name),"a frame covered by its parent's box hides its widget"));
+    check(frames_js("document.getElementById('cv').remove()"),fi_name(name,sizeof(name),"the cover is removed"));
+    fi_settle();
+    check(f1!=NULL && !f1->w->hidden,fi_name(name,sizeof(name),"the covered frame's widget is shown once the cover goes"));
+    frames_load_drop();
+
+    /* 64 frames with a control each, quiet. */
+    static char html[16384];
+    static char urls[64][48];
+    size_t at=0;
+    at+=(size_t)snprintf(html+at,sizeof(html)-at,"%s",FI_PARENT);
+    for (int i=0;i<64;i++) {
+        snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/q%d.html",i);
+        fake_answer(NULL,urls[i],200,FI_HTML_TYPE,"<input id=q>");
+        at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=q%d.html style=\"left:%dpx;top:%dpx;width:40px;"
+                             "height:30px\"></iframe>",i,10+(i%16)*48,200+(i/16)*40);
+    }
+    probe_modern_off=!modern;
+    frames_load_page(html,"https://fixture.test/page",true);
+    probe_modern_off=false;
+    fi_settle();
+    fi_settle();
+    check(g.page.frames_with_controls==64 && g.nfw==64,
+          fi_name(name,sizeof(name),"64 frames with a control each have a widget each"));
+    if (g.page.frames_with_controls!=64 || g.nfw!=64)
+        fprintf(stderr,"64 frames: %d with controls, %d widgets, %d frames\n",(int)g.page.frames_with_controls,
+                (int)g.nfw,(int)g.page.frames_count);
+    builds=s_frame_forms_builds; places=s_frame_forms_places; climbs=s_frame_climbs;
+    compares=s_forms_tree_compares;
+    size_t before=attempts;
+    for (int i=0;i<10;i++) { (void)frames_lay_out(); forms_frames_turn(); }
+    check(s_frame_forms_builds==builds && s_frame_forms_places==places && s_frame_climbs==climbs &&
+          s_forms_tree_compares==compares && attempts==before,
+          fi_name(name,sizeof(name),"an idle pass over 64 frames with controls builds, places and climbs nothing, and allocates nothing"));
     frames_load_drop();
 }
 

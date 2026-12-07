@@ -23,21 +23,48 @@ typedef struct {
     Page *page;                    // the document of the tree the sample is for
 } PointerDefault;
 
-// A frame's defaults, for a sample its own pointer state dispatched: an
-// uncancelled primary press gives the view the focus and the frame's
-// document the focused one (focus_follow moves it after the task); a click
-// on a link, a form's sender or a stand-in is recorded and does nothing
-// (frame_click_record). Nothing is replayed into libui: a frame's controls
-// have no widgets, and a press in it is no root control's.
+// A frame's defaults, for a sample its own pointer state dispatched: a
+// click on a link, a form's sender or a stand-in is recorded and does
+// nothing (frame_click_record), and a click's activation of a control is
+// libdom's. An uncancelled primary press on a control of the frame's whose
+// widget is showing, still under the pointer, is replayed into libui as
+// the root's is (pointer_default), which gives the widget the focus, the
+// caret and its pressed state, the widget's own callbacks suppressed; and
+// while that widget holds the press, the frame's moves and its release are
+// replayed too. Any other uncancelled primary press gives the view the
+// focus and the frame's document the focused one (focus_follow moves it
+// after the task).
 static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *node,
                                   const os64_dom_event_t *event, bool prevented)
 {
-    if (os64_streq(event->type, "click")) {
-        if (!prevented && node != NULL)
+    if (os64_streq(event->type, "click") || os64_streq(event->type, "auxclick")) {
+        if (!prevented && node != NULL && os64_streq(event->type, "click"))
             frame_click_record(p->page, node);
         return true;
     }
-    if (!prevented && event->button == 0 && os64_streq(event->type, "mousedown")) {
+    const FormWidget *held = NULL;
+    for (int32_t i = 0; g.ui.grab != NULL && i < g.nfw && held == NULL; i++)
+        if (g.fw[i]->w == g.ui.grab && g.fw[i]->page == p->page)
+            held = g.fw[i];
+    bool down = os64_streq(event->type, "mousedown");
+    if (prevented) {
+        if (held != NULL && os64_streq(event->type, "mouseup"))
+            pointer_native_release();
+        return true;
+    }
+    const FormWidget *fw = down && event->button == 0 ? form_widget_of(node) : NULL;
+    bool replay = held != NULL && !down;
+    if (fw != NULL && fw->page == p->page && !fw->w->hidden && !os64_html_attr(node, "disabled") &&
+        element_at_in(p->page, p->native.mouse.x, p->native.mouse.y) == node)
+        replay = true;
+    if (replay) {
+        s_pointer_replay = true;
+        ui_dispatch(&p->native);
+        s_pointer_replay = false;
+        p->replayed = true;
+        return p->serial == g.page_serial;
+    }
+    if (event->button == 0 && down) {
         os64_ui_set_focus(&g.ui, &g.view);
         s_focus_want = p->page;
     }

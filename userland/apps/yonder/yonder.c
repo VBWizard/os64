@@ -986,6 +986,14 @@ typedef struct Page {
     // left it at a place that could not be taken down to it. Its next
     // sample is preceded by one saying it is over nothing (pointer_out_owed).
     bool frame_pointer_stale;
+    // A FRAME'S CONTROLS (forms_build): `form_controls` is how many its
+    // model listed when its last layout was counted (frame_forms_count), 0
+    // once its document leaves; `form_state` its form state's version when
+    // its widgets were last synced (script_rebuild). At a root,
+    // `frames_with_controls` is how many Pages of its tree count above 0:
+    // while it is 0 the forms build, place and sync are the root's alone.
+    int32_t form_controls, frames_with_controls;
+    uint64_t form_state;
     // frames_turn's: this Page's document's placement stamp when its frames
     // were last matched to it, its src stamp when its frames' marks were
     // last looked at (frames_follow), and at a root its cluster's removal
@@ -3279,6 +3287,11 @@ typedef struct {
     FormKind kind;
     const os64_html_node_t *node;   // stable across model indices
     const os64_html_document_t *document; // owns the widget's node hold
+    // The Page of the page on screen's tree whose document the control is
+    // in: the root, or a frame (forms_build). Its model, tree and document
+    // are the widget's; the widget goes before that document does
+    // (forms_scrub).
+    Page *page;
     char synced[512], model_text[512];
     size_t synced_len, model_text_len;
     bool presented;
@@ -3810,17 +3823,20 @@ static Page *page_of_identity(uint64_t identity)
 // `to` takes `from`'s frames, which name it as their parent from now on,
 // with the counts that go with them: the frames in its tree, and those its
 // `load` waits for (frame_count_join; frames born while the page streamed
-// joined the stream's Page), and the mark of its steps nobody heard
-// (Page.frames_owed); `from` holds none.
+// joined the stream's Page), those with controls (frames_with_controls),
+// and the mark of its steps nobody heard (Page.frames_owed); `from` holds
+// none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
     to->frames_count = from->frames_count;
     to->frames_loading = from->frames_loading;
+    to->frames_with_controls = from->frames_with_controls;
     to->frames_owed = from->frames_owed;
     from->first_child = NULL;
     from->frames_count = 0;
     from->frames_loading = 0;
+    from->frames_with_controls = 0;
     from->frames_owed = false;
     for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
         c->parent = to;
@@ -3877,6 +3893,7 @@ static void frame_document_leave(Page *c);
 static void input_scrub(Page *c, bool freed);
 static void input_treeless(Page *c);
 static void input_going(Page *c);
+static void frame_forms_moved(Page *c);
 static void frame_load_end(Page *c, bool keep);
 static void frames_mark(Page *c, const os64_gui_rect_t *r);
 static flow_point_t page_scroll(const Page *p);
@@ -5638,13 +5655,16 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
 // laid out is; what it painted goes with the tree, its box marked if it
-// could show (frames_mark) and its paint cache emptied, and the pointer's
-// states in it and in its frames let go (input_treeless).
+// could show (frames_mark) and its paint cache emptied, the pointer's
+// states in it and in its frames let go (input_treeless), and its
+// controls' widgets, which stood at boxes of that tree, owed a place that
+// hides them (frame_forms_moved).
 static void frame_tree_drop(Page *c)
 {
     if (c->tree != NULL) {
         frames_mark(c, NULL);
         input_treeless(c);
+        frame_forms_moved(c);
     }
     tree_free(c->tree);
     c->tree = NULL;
@@ -5808,6 +5828,44 @@ static void frames_resources(void)
             frame_gather(p);
 }
 
+// THE FRAMES' CONTROLS OWED (forms_frames_turn, a step of the loop's after
+// the frames' layouts): a forms build, since a frame's tree with controls,
+// or one that had them, was laid out; a place, since a frame's view moved
+// under its widgets. Neither is set while no frame of the page on screen's
+// tree has a control.
+static bool s_frame_forms_build, s_frame_forms_place;
+
+// `c`'s count of controls (Page.form_controls) is `n` now, its root's count
+// of frames with controls moved with it.
+static void frame_forms_set(Page *c, int32_t n)
+{
+    Page *root = page_root(c);
+    root->frames_with_controls += (n > 0) - (c->form_controls > 0);
+    c->form_controls = n;
+}
+
+// Frame `c`'s view moved: its widgets, and those of the frames inside it,
+// are placed again (forms_frames_turn) when its tree has any.
+static void frame_forms_moved(Page *c)
+{
+    if (g.page.frames_with_controls > 0 && page_root(c) == &g.page)
+        s_frame_forms_place = true;
+}
+
+// Frame `c` was laid out: its controls counted from its model, and a forms
+// build owed when it has any or had some, since its widgets stand at boxes
+// of the tree it had; the frames inside it may have moved with its boxes,
+// so their widgets are owed a place.
+static void frame_forms_count(Page *c)
+{
+    const os64_page_t *model = page_model(c);
+    int32_t n = model != NULL ? os64_page_ncontrols(model) : 0;
+    if ((n > 0 || c->form_controls > 0) && page_root(c) == &g.page)
+        s_frame_forms_build = true;
+    frame_forms_set(c, n);
+    frame_forms_moved(c);
+}
+
 // What `c` gathered and laid out of the document it is leaving, let go
 // while that document still is (its sheets, preloads, scrolled boxes,
 // cascade and tree hold nodes of it): what is out is cancelled, the tree,
@@ -5816,10 +5874,12 @@ static void frames_resources(void)
 // old table out of the next (sheets_restage's reason). The next document
 // is gathered and laid out from nothing, at its top, with no fragment
 // until its commit keeps one (frame_open), and the input states holding
-// the old one's nodes let them go (input_scrub).
+// the old one's nodes let them go (input_scrub: its controls' widgets
+// among them), its controls leaving its root's count.
 static void frame_document_leave(Page *c)
 {
     input_scrub(c, false);
+    frame_forms_set(c, 0);
     sheets_leave(c);
     pictures_leave(c);
     preloads_free(c);
@@ -5896,18 +5956,57 @@ typedef enum { FRAME_LAYOUT_NONE, FRAME_LAYOUT_WAITS, FRAME_LAYOUT_OWED } FrameL
 // is painted, the top layer drawing the full screen element's boxes alone
 // (fs_layer), it answers true: a wrong "yes" costs a repaint or an early
 // layout, a wrong "no" leaves stale pixels.
-static bool frame_on_screen(Page *c)
+//
+// THE CLIMB (frame_climb_take, then frame_climb_rect or frame_climb_place)
+// is the walk up: at each frame its view's scroll taken off, its content
+// box's corner added, and its element's box placed in its parent's
+// document as the painter puts it (flow_box_doc_rect_of), cut to that
+// content box or not. A frame's controls' widgets are placed by the same
+// climb (frame_controls_place). A chain deeper than the paint's
+// (FRAME_PAINT_DEPTH) is not climbed: such a frame is not painted, and it
+// answers true, as where it cannot say.
+typedef struct {
+    Page *page[FRAME_PAINT_DEPTH + 1];
+    const flow_box_t *box[FRAME_PAINT_DEPTH + 1];
+    int32_t n;
+} FrameClimb;
+
+typedef enum { CLIMB_NONE, CLIMB_TAKEN, CLIMB_TOO_DEEP } ClimbTaken;
+
+static int32_t clamp32(int64_t v);
+
+// The climb's boxes from frame `c` up, looked up once: CLIMB_NONE when a
+// frame on the way is going or its element has no box in its parent's tree.
+static uint64_t s_frame_climbs;
+static ClimbTaken frame_climb_take(Page *c, FrameClimb *k)
 {
-    if (page_root(c) != &g.page || g.page.tree == NULL)
-        return false;
-    if (fs_layer())
-        return true;
-    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    s_frame_climbs++;
+    k->n = 0;
     for (; c->parent != NULL; c = c->parent) {
+        if (k->n > FRAME_PAINT_DEPTH)
+            return CLIMB_TOO_DEEP;
         Page *up = c->parent;
         const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
         if (b == NULL)
-            return false;
+            return CLIMB_NONE;
+        k->page[k->n] = c;
+        k->box[k->n] = b;
+        k->n++;
+    }
+    return CLIMB_TAKEN;
+}
+
+// Rect `r` of the climb's frame's document (NULL: all of its view) where it
+// lands in the root's document, cut to every content box on the way, in
+// `clip` as x0, y0, x1, y1; false when nothing of it is left.
+static bool frame_climb_rect(const FrameClimb *k, const os64_gui_rect_t *r, int64_t clip[4])
+{
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    if (r != NULL)
+        x0 = r->x, y0 = r->y, x1 = (int64_t)r->x + r->w, y1 = (int64_t)r->y + r->h;
+    for (int32_t i = 0; i < k->n; i++) {
+        const Page *c = k->page[i];
+        const flow_box_t *b = k->box[i];
         os64_gui_rect_t content = yonder_content_rect(b);
         flow_point_t s = page_scroll(c);
         x0 -= s.x, x1 -= s.x, y0 -= s.y, y1 -= s.y;
@@ -5917,12 +6016,45 @@ static bool frame_on_screen(Page *c)
             return false;
         os64_gui_rect_t local = {(int32_t)(content.x + x0), (int32_t)(content.y + y0), (int32_t)(x1 - x0),
                                  (int32_t)(y1 - y0)};
-        os64_gui_rect_t at = flow_box_doc_rect_of(b, local, page_scroll(up));
+        os64_gui_rect_t at = flow_box_doc_rect_of(b, local, page_scroll(c->parent));
         x0 = at.x, y0 = at.y;
         x1 = (int64_t)at.x + at.w, y1 = (int64_t)at.y + at.h;
     }
+    clip[0] = x0, clip[1] = y0, clip[2] = x1, clip[3] = y1;
+    return true;
+}
+
+// Rect `r` of the climb's frame's document where the painter places it in
+// the root's document: the same steps as frame_climb_rect, uncut.
+static os64_gui_rect_t frame_climb_place(const FrameClimb *k, os64_gui_rect_t r)
+{
+    for (int32_t i = 0; i < k->n; i++) {
+        const Page *c = k->page[i];
+        const flow_box_t *b = k->box[i];
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t s = page_scroll(c);
+        os64_gui_rect_t local = {clamp32((int64_t)content.x + r.x - s.x), clamp32((int64_t)content.y + r.y - s.y), r.w,
+                                 r.h};
+        r = flow_box_doc_rect_of(b, local, page_scroll(c->parent));
+    }
+    return r;
+}
+
+static bool frame_on_screen(Page *c)
+{
+    if (page_root(c) != &g.page || g.page.tree == NULL)
+        return false;
+    if (fs_layer())
+        return true;
+    FrameClimb k;
+    ClimbTaken took = frame_climb_take(c, &k);
+    if (took != CLIMB_TAKEN)
+        return took == CLIMB_TOO_DEEP;
+    int64_t at[4];
+    if (!frame_climb_rect(&k, NULL, at))
+        return false;
     os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    return x0 < (int64_t)view.x + view.w && x1 > view.x && y0 < (int64_t)view.y + view.h && y1 > view.y;
+    return at[0] < (int64_t)view.x + view.w && at[2] > view.x && at[1] < (int64_t)view.y + view.h && at[3] > view.y;
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
@@ -6019,7 +6151,8 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
 
 // Frame `c`'s view scrolled to `to`, held inside its document (its extent
 // less its view, the content box it was laid out in; a frame not laid out
-// stays at 0,0). Whether it moved; one that moved is marked (frames_mark).
+// stays at 0,0). Whether it moved; one that moved is marked (frames_mark),
+// and its controls' widgets are owed a place (frame_forms_moved).
 static bool frame_scroll_set(Page *c, flow_point_t to)
 {
     int32_t most_x = c->tree != NULL ? flow_width(c->tree) - c->laid_width : 0;
@@ -6032,6 +6165,7 @@ static bool frame_scroll_set(Page *c, flow_point_t to)
         return false;
     c->frame_scroll = to;
     frames_mark(c, NULL);
+    frame_forms_moved(c);
     return true;
 }
 
@@ -6100,6 +6234,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_owed = false;
     c->frame_paint_cache_refused = false;
     s_frames_laid++;
+    frame_forms_count(c);
     (void)frame_scroll_set(c, c->frame_scroll);
     if (c->frame_fragment[0] != '\0') {
         frame_scroll_to_fragment(c);
@@ -15676,19 +15811,35 @@ static void window_seen(void)
 
 static FormKind control_kind(const os64_page_control_t *c);
 
+// The widget's control in its Page's model (fw->page), -1 when the model no
+// longer lists one of its kind there.
 static int32_t widget_control(const FormWidget *fw)
 {
-    int32_t at = os64_page_control_for(page_model(&g.page), fw->node);
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), at);
+    const os64_page_t *model = page_model(fw->page);
+    int32_t at = os64_page_control_for(model, fw->node);
+    const os64_page_control_t *c = os64_page_control(model, at);
     return c != NULL && c->input != OS64_PAGE_INPUT_HIDDEN &&
            c->input != OS64_PAGE_INPUT_IMAGE && control_kind(c) == fw->kind ? at : -1;
 }
 
-static FormWidget *form_widget(int32_t control)
+// The widget of `p`'s control `control`, an index of `p`'s model: two
+// Pages' indices name different controls, so the widget is found by its
+// node and its Page.
+static FormWidget *form_widget(const Page *p, int32_t control)
 {
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
     for (int32_t i = 0; c != NULL && i < g.nfw; i++)
-        if (g.fw[i]->node == c->node)
+        if (g.fw[i]->node == c->node && g.fw[i]->page == p)
+            return g.fw[i];
+    return NULL;
+}
+
+// The widget standing for `node`, a control of any document of the page on
+// screen's tree, NULL for none.
+static FormWidget *form_widget_of(const os64_html_node_t *node)
+{
+    for (int32_t i = 0; node != NULL && i < g.nfw; i++)
+        if (g.fw[i]->node == node)
             return g.fw[i];
     return NULL;
 }
@@ -15743,7 +15894,7 @@ static void button_caption(const os64_page_control_t *c, char *out, size_t cap)
 static const char *option_label(size_t i, void *user)
 {
     const FormWidget *fw = user;
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     return c != NULL && (int32_t)i < c->noptions && c->options[i].label != NULL
                ? c->options[i].label : "";
 }
@@ -15770,20 +15921,29 @@ static uint64_t options_signature(const os64_page_control_t *c)
 static bool option_enabled(size_t i, void *user)
 {
     const FormWidget *fw = user;
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     return c != NULL && (int32_t)i < c->noptions && !c->options[i].disabled;
 }
 
 static void form_send(int32_t control, os64_page_activation_t how);
+static void widget_input(const FormWidget *fw, InputKind kind, const os64_html_node_t *related, int32_t x,
+                         int32_t y, uint8_t was);
+static void frame_form_record(Page *c, const char *what);
 
+// Enter in a field: its form sent, the root's; a frame's sends nothing, as
+// its submit button does not (frame_form_record).
 static void field_submitted(os64_ui_textfield_t *tf, void *user)
 {
     (void)tf;
+    const FormWidget *fw = user;
     if (scripts_live()) {
-        input_queue(IN_IMPLICIT, ((FormWidget *)user)->node, NULL, 0, 0, false);
+        widget_input(fw, IN_IMPLICIT, NULL, 0, 0, false);
         return;
     }
-    form_send(widget_control((FormWidget *)user), OS64_PAGE_ACTIVATE_IMPLICIT);
+    if (fw->page != &g.page)
+        frame_form_record(fw->page, "form sent by Enter in a frame's field");
+    else
+        form_send(widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);
 }
 
 // A person's edit changed a field: its `input` event (libui's on_change).
@@ -15791,7 +15951,7 @@ static void field_changed(os64_ui_textfield_t *tf, void *user)
 {
     (void)tf;
     if (scripts_live())
-        input_queue(IN_INPUT, ((FormWidget *)user)->node, NULL, 0, 0, false);
+        widget_input(user, IN_INPUT, NULL, 0, 0, false);
 }
 
 static void field_cancelled(os64_ui_textfield_t *tf, void *user)
@@ -15810,16 +15970,17 @@ static void check_changed(os64_ui_checkbox_t *cb, void *user)
     if (s_pointer_replay) { forms_sync_from_model(false); return; }
     const FormWidget *fw = user;
     uint8_t was = 0;
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    os64_page_t *model = page_model(fw->page);
+    const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
     if (c != NULL)
         was = (c->checked ? WAS_CHECKED : 0) | (c->indeterminate ? WAS_INDETERMINATE : 0);
-    if (os64_page_set_checked(page_model(&g.page), widget_control(fw), cb->checked) < 0)
+    if (os64_page_set_checked(model, widget_control(fw), cb->checked) < 0)
         status_rest("the page keeps that one as it is");
     forms_sync_from_model(false);
     // The box changed before its click, as HTML's legacy-pre-activation
     // behaviour has it; the click may still put it back (inputs_run).
     if (scripts_live())
-        input_queue(IN_CHECK, fw->node, NULL, g.pointer_x, g.pointer_y, was);
+        widget_input(fw, IN_CHECK, NULL, g.pointer_x, g.pointer_y, was);
 }
 
 // A listbox's row chosen, or a dropdown's value changed: the model's choice,
@@ -15830,10 +15991,10 @@ static void check_changed(os64_ui_checkbox_t *cb, void *user)
 static void option_chosen(const FormWidget *fw, int selected)
 {
     bool chosen = selected >= 0 &&
-        os64_page_set_chosen(page_model(&g.page), widget_control(fw), (int32_t)selected, true) >= 0;
+        os64_page_set_chosen(page_model(fw->page), widget_control(fw), (int32_t)selected, true) >= 0;
     forms_sync_from_model(false);
     if (chosen && scripts_live())
-        input_queue(IN_LIST, fw->node, NULL, 0, 0, false);
+        widget_input(fw, IN_LIST, NULL, 0, 0, false);
 }
 
 static void list_changed(os64_ui_listbox_t *list, void *user)
@@ -15846,20 +16007,22 @@ static void drop_changed(os64_ui_dropdown_t *drop, void *user)
     option_chosen(user, drop->selected);
 }
 
-// A form reset, by a reset button or a script's reset(): libpage puts the
-// values back, and this form's unflushed edits go even when its native
-// values were already defaults. Other forms keep their editor state.
-static void form_reset(int32_t form)
+// A form of `p`'s reset, by a reset button or a script's reset(): libpage
+// puts the values back, and this form's unflushed edits go even when its
+// native values were already defaults. Other forms keep their editor state,
+// and so do other documents' forms, whose indices are their models'.
+static void form_reset(Page *p, int32_t form)
 {
-    int64_t result = os64_page_reset(page_model(&g.page), form);
+    int64_t result = os64_page_reset(page_model(p), form);
     if (result < 0) {
         status_rest(os64_page_reason_name((os64_page_reason_t)-result));
         return;
     }
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *editor = g.fw[i];
-        const os64_page_control_t *control =
-            os64_page_control(page_model(&g.page), widget_control(editor));
+        if (editor->page != p)
+            continue;
+        const os64_page_control_t *control = os64_page_control(page_model(p), widget_control(editor));
         if (control != NULL && control->form == form &&
             (editor->kind == FW_TEXT || editor->kind == FW_PASSWORD))
             editor->presented = false;
@@ -15868,12 +16031,13 @@ static void form_reset(int32_t form)
 }
 
 static const os64_html_node_t *element_at(int32_t x, int32_t y, const os64_html_node_t **link);
+static const os64_html_node_t *element_at_in(const Page *p, int32_t x, int32_t y);
 
-// What a button's click is dispatched at: the element under the pointer
-// when the pointer pressed it and is inside it, as other browsers target a
-// click on a button's icon at the icon and let it bubble; else the button
-// itself (a face's button holds no element, and a key's press is the
-// focused button's, wherever the pointer rests).
+// What a button's click is dispatched at: the element of the button's
+// document under the pointer when the pointer pressed it and is inside it,
+// as other browsers target a click on a button's icon at the icon and let
+// it bubble; else the button itself (a face's button holds no element, and
+// a key's press is the focused button's, wherever the pointer rests).
 static const os64_html_node_t *button_target(const FormWidget *fw)
 {
     if (!s_pointer_activation)
@@ -15881,25 +16045,33 @@ static const os64_html_node_t *button_target(const FormWidget *fw)
     os64_gui_rect_t r = fw->w->bounds;
     if (g.pointer_x < r.x || g.pointer_y < r.y || g.pointer_x >= r.x + r.w || g.pointer_y >= r.y + r.h)
         return fw->node;
-    const os64_html_node_t *at = element_at(g.pointer_x, g.pointer_y, NULL);
-    for (const os64_html_node_t *n = at; n != NULL; n = os64_html_flat_parent(page_doc(&g.page), n))
+    const os64_html_node_t *at = element_at_in(fw->page, g.pointer_x, g.pointer_y);
+    for (const os64_html_node_t *n = at; n != NULL; n = os64_html_flat_parent(page_doc(fw->page), n))
         if (n == fw->node)
             return at;
     return fw->node;
 }
 
+// A button pressed with no page scripts: a reset button resets its form, in
+// its own document; any other sends its form, the root's, and a frame's
+// sends nothing (frame_form_record).
 static void button_clicked(os64_ui_widget_t *w, void *user)
 {
     if (s_pointer_replay) return;
     (void)w;
     const FormWidget *fw = user;
     if (scripts_live()) {
-        input_queue(IN_BUTTON, fw->node, button_target(fw), g.pointer_x, g.pointer_y, false);
+        widget_input(fw, IN_BUTTON, button_target(fw), g.pointer_x, g.pointer_y, false);
         return;
     }
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     if (c != NULL && c->resets) {
-        form_reset(c->form);
+        form_reset(fw->page, c->form);
+        return;
+    }
+    if (fw->page != &g.page) {
+        if (c != NULL && c->submits && !c->disabled)
+            frame_form_record(fw->page, "submit control clicked in a frame");
         return;
     }
     form_send(widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);
@@ -15933,10 +16105,9 @@ static size_t editor_value(const FormWidget *fw, const os64_page_control_t *c, c
 // successful reset replace them; unrelated scripts preserve caret/selection.
 static void forms_sync_from_model(bool text)
 {
-    const os64_page_t *model = page_model(&g.page);
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
-        const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
+        const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
         if (c == NULL) {
             os64_ui_set_enabled(&g.ui, fw->w, false);
             continue;
@@ -16100,7 +16271,7 @@ static FieldSelection field_selection(const FormWidget *fw)
 // input) or one that cannot be read now.
 static bool record_selection(const FormWidget *fw, FieldSelection *out)
 {
-    os64_page_state_t *state = os64_page_shared_state(page_model(&g.page));
+    os64_page_state_t *state = os64_page_shared_state(page_model(fw->page));
     out->writes = os64_page_node_selection_writes(state, fw->node);
     return os64_page_node_selection(state, fw->node, &out->start, &out->end, &out->direction) == 0;
 }
@@ -16130,7 +16301,7 @@ static void field_selection_push(FormWidget *fw, bool written)
     FieldSelection now = field_selection(fw);
     if (!written && same_selection(now, fw->field_seen))
         return;
-    os64_page_state_t *state = os64_page_shared_state(page_model(&g.page));
+    os64_page_state_t *state = os64_page_shared_state(page_model(fw->page));
     (void)os64_page_node_set_selection(state, fw->node, now.start, now.end, now.direction);
     field_selection_note(fw);
 }
@@ -16187,9 +16358,9 @@ static void forms_pull_selections(void)
 // and reports the native refusal.
 static void forms_flush(void)
 {
-    os64_page_t *model = page_model(&g.page);
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
+        os64_page_t *model = page_model(fw->page);
         const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
         if (c == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))
             continue;
@@ -16262,7 +16433,7 @@ static void form_send_as(int32_t control, os64_page_activation_t how, NavKind ki
         else if (!scripts_own_it)
             status_rest(os64_page_reason_name(request.reason));
         FormWidget *failed = request.reason == OS64_PAGE_REASON_INVALID
-                                 ? form_widget(request.control) : NULL;
+                                 ? form_widget(&g.page, request.control) : NULL;
         if (failed != NULL && !failed->w->hidden)
             os64_ui_set_focus(&g.ui, failed->w);
     }
@@ -16368,82 +16539,196 @@ static void widget_destroy(FormWidget *fw)
     os64_free(fw);
 }
 
-// Build a new list beside the old. Surviving widgets keep their addresses;
-// allocation refusal leaves the old list available, resolved by native node.
-static void forms_build(void)
+// Whether node `n` comes before node `m` in tree order, both of one
+// document: the deeper lifted to the other's depth, then both to the
+// children of one parent, whose siblings are walked from `n`'s. It costs
+// both depths and the siblings walked, and is asked only where the widget
+// list is rebuilt for a tree with a frame's controls (forms_run), never
+// per key, paint or pass; s_forms_tree_compares counts the asks. Nodes of
+// two trees (a frame element in a shadow tree, a control in the light
+// one) meet at no parent, and answer false (DEBTS.md).
+static uint64_t s_forms_tree_compares;
+static bool node_precedes(const os64_html_node_t *n, const os64_html_node_t *m)
+{
+    s_forms_tree_compares++;
+    int32_t dn = 0, dm = 0;
+    for (const os64_html_node_t *a = n; a->parent != NULL; a = a->parent)
+        dn++;
+    for (const os64_html_node_t *b = m; b->parent != NULL; b = b->parent)
+        dm++;
+    const os64_html_node_t *a = n, *b = m;
+    for (; dn > dm; dn--)
+        a = a->parent;
+    for (; dm > dn; dm--)
+        b = b->parent;
+    if (a == b)
+        return a == n && n != m;        // `n` holds `m`: it comes first
+    while (a->parent != b->parent) {
+        a = a->parent;
+        b = b->parent;
+    }
+    if (a->parent == NULL)
+        return false;
+    for (const os64_html_node_t *s = a->next; s != NULL; s = s->next)
+        if (s == b)
+            return true;
+    return false;
+}
+
+// Whether frame `c`, or a frame inside it, counts controls and can show
+// them: not going, and laid out.
+static bool frame_has_controls(const Page *c)
+{
+    for (const Page *p = c; p != NULL; p = frames_next_in(c, p))
+        if (p->form_controls > 0 && p->tree != NULL && !p->frame_going)
+            return true;
+    return false;
+}
+
+// The most frames of one Page a run splices at their elements' places;
+// any past it follow the Page's own controls, in the Page tree's order.
+#define FORMS_SPLICE_MAX WAY_FRAME_TREE_MAX
+
+static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth);
+
+// One control of `p`'s model, index `at`, into the run: its widget kept
+// when it has one of its kind, else made at its box in `p`'s tree. False
+// on no memory.
+static bool forms_one(Page *p, int32_t at, FormWidget **fresh, int32_t *n)
+{
+    const os64_page_control_t *c = os64_page_control(page_model(p), at);
+    if (c == NULL || c->input == OS64_PAGE_INPUT_IMAGE || c->input == OS64_PAGE_INPUT_HIDDEN)
+        return true;
+    for (int32_t j = 0; j < *n; j++)
+        if (fresh[j]->node == c->node)
+            return true;
+    FormKind kind = control_kind(c);
+    FormWidget *fw = form_widget(p, at);
+    if (fw != NULL && fw->kind == kind) {
+        fresh[(*n)++] = fw;
+        return true;
+    }
+    const flow_box_t *box = flow_box_for(p->tree, c->node);
+    if (box == NULL || box->control < 0)
+        return true;
+    fw = os64_calloc(1, sizeof(*fw));
+    if (fw == NULL)
+        return false;
+    fw->node = c->node;
+    fw->page = p;
+    fw->document = page_doc(p);
+    os64_html_hold(fw->document, fw->node);
+    fw->kind = kind;
+    switch (kind) {
+    case FW_LIST:
+        os64_ui_listbox(&fw->u.list, (size_t)c->noptions, option_label, list_changed, fw);
+        fw->w = &fw->u.list.w;
+        break;
+    case FW_DROPDOWN:
+        os64_ui_dropdown(&fw->u.drop, (size_t)c->noptions, option_label, drop_changed, fw);
+        fw->u.drop.enabled = option_enabled;
+        fw->w = &fw->u.drop.w;
+        break;
+    case FW_BUTTON:
+    case FW_FILE:
+        button_caption(c, fw->text, sizeof(fw->text));
+        os64_ui_button(&fw->u.button, fw->text, button_clicked, fw);
+        fw->w = &fw->u.button;
+        break;
+    case FW_CHECK:
+        os64_ui_checkbox(&fw->u.check, "", c->checked, check_changed, fw);
+        fw->w = &fw->u.check.w;
+        break;
+    case FW_TEXT:
+    case FW_PASSWORD:
+        os64_ui_textfield(&fw->u.field, fw->text, sizeof(fw->text), field_submitted,
+                          field_cancelled, fw);
+        fw->u.field.on_change = field_changed;
+        fw->w = &fw->u.field.w;
+        break;
+    }
+    fw->w->hidden = true;
+    fresh[(*n)++] = fw;
+    os64_ui_widget_app_face(&g.ui, fw->w, true); // page face, like the layout
+    return true;
+}
+
+// `p`'s run: its controls in its model's order (tree order), each frame of
+// its with controls (frame_has_controls) spliced in, its own run first,
+// before the first of `p`'s controls its element precedes, so Tab enters a
+// frame after the control before its iframe and leaves to the one after.
+// The frames are put in their elements' tree order first. A Page with no
+// frame with controls makes no compare. False on no memory.
+static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth)
+{
+    const os64_page_t *model = page_model(p);
+    int32_t boxes = model != NULL ? os64_page_ncontrols(model) : 0;
+    Page *frames[FORMS_SPLICE_MAX];
+    int32_t nf = 0;
+    bool past = false;
+    for (Page *c = depth < FRAME_PAINT_DEPTH && g.page.frames_with_controls > 0 ? p->first_child : NULL; c != NULL;
+         c = c->next_sibling) {
+        if (c->frame_going || c->tree == NULL || !frame_has_controls(c))
+            continue;
+        if (nf == FORMS_SPLICE_MAX) {
+            past = true;
+            continue;
+        }
+        int32_t k = nf++;
+        for (; k > 0 && node_precedes(c->frame, frames[k - 1]->frame); k--)
+            frames[k] = frames[k - 1];
+        frames[k] = c;
+    }
+    int32_t next = 0;
+    for (int32_t i = 0; i < boxes; i++) {
+        const os64_page_control_t *c = os64_page_control(model, i);
+        while (c != NULL && next < nf && node_precedes(frames[next]->frame, c->node))
+            if (!forms_run(frames[next++], fresh, n, depth + 1))
+                return false;
+        if (!forms_one(p, i, fresh, n))
+            return false;
+    }
+    while (next < nf)
+        if (!forms_run(frames[next++], fresh, n, depth + 1))
+            return false;
+    for (Page *c = past ? p->first_child : NULL; c != NULL; c = c->next_sibling) {
+        bool spliced = false;
+        for (int32_t k = 0; k < nf; k++)
+            spliced |= frames[k] == c;
+        if (!spliced && !c->frame_going && c->tree != NULL && frame_has_controls(c) &&
+            !forms_run(c, fresh, n, depth + 1))
+            return false;
+    }
+    return true;
+}
+
+// Build a new list beside the old: the page on screen's run (forms_run),
+// with its frames' controls spliced in at their iframes' places while any
+// frame of its tree counts controls (frames_with_controls); then placed and
+// synced. Surviving widgets keep their addresses; allocation refusal leaves
+// the old list available, resolved by native node.
+static void forms_widgets(void)
 {
     const os64_page_t *model = page_model(&g.page);
     int32_t boxes = model != NULL ? os64_page_ncontrols(model) : 0;
+    for (const Page *c = g.page.frames_with_controls > 0 ? frames_next_in(&g.page, &g.page) : NULL; c != NULL;
+         c = frames_next_in(&g.page, c))
+        if (c->tree != NULL && page_model(c) != NULL)
+            boxes += os64_page_ncontrols(page_model(c));     // every run forms_run may make
     FormWidget **fresh = boxes > 0 ? os64_calloc((size_t)boxes, sizeof(*fresh)) : NULL;
     if (boxes > 0 && fresh == NULL)
         goto refused;
     int32_t n = 0;
-    for (int32_t i = 0; i < boxes; i++) {
-        const os64_page_control_t *c = os64_page_control(model, i);
-        int32_t at = i;
-        if (c == NULL || c->input == OS64_PAGE_INPUT_IMAGE || c->input == OS64_PAGE_INPUT_HIDDEN)
-            continue;
-        bool duplicate = false;
-        for (int32_t j = 0; j < n; j++)
-            duplicate |= fresh[j]->node == c->node;
-        if (duplicate)
-            continue;
-        FormKind kind = control_kind(c);
-        FormWidget *fw = form_widget(at);
-        if (fw != NULL && fw->kind == kind) {
-            fresh[n++] = fw;
-            continue;
+    if (!forms_run(&g.page, fresh, &n, 0)) {
+        for (int32_t j = 0; j < n; j++) {
+            bool kept = false;
+            for (int32_t k = 0; k < g.nfw; k++)
+                kept |= fresh[j] == g.fw[k];
+            if (!kept)
+                widget_destroy(fresh[j]);
         }
-        const flow_box_t *box = flow_box_for(g.page.tree, c->node);
-        if (box == NULL || box->control < 0)
-            continue;
-        fw = os64_calloc(1, sizeof(*fw));
-        if (fw == NULL) {
-            for (int32_t j = 0; j < n; j++) {
-                bool kept = false;
-                for (int32_t k = 0; k < g.nfw; k++)
-                    kept |= fresh[j] == g.fw[k];
-                if (!kept)
-                    widget_destroy(fresh[j]);
-            }
-            os64_free(fresh);
-            goto refused;
-        }
-        fw->node = c->node;
-        fw->document = page_doc(&g.page);
-        os64_html_hold(fw->document, fw->node);
-        fw->kind = kind;
-        switch (kind) {
-        case FW_LIST:
-            os64_ui_listbox(&fw->u.list, (size_t)c->noptions, option_label, list_changed, fw);
-            fw->w = &fw->u.list.w;
-            break;
-        case FW_DROPDOWN:
-            os64_ui_dropdown(&fw->u.drop, (size_t)c->noptions, option_label, drop_changed, fw);
-            fw->u.drop.enabled = option_enabled;
-            fw->w = &fw->u.drop.w;
-            break;
-        case FW_BUTTON:
-        case FW_FILE:
-            button_caption(c, fw->text, sizeof(fw->text));
-            os64_ui_button(&fw->u.button, fw->text, button_clicked, fw);
-            fw->w = &fw->u.button;
-            break;
-        case FW_CHECK:
-            os64_ui_checkbox(&fw->u.check, "", c->checked, check_changed, fw);
-            fw->w = &fw->u.check.w;
-            break;
-        case FW_TEXT:
-        case FW_PASSWORD:
-            os64_ui_textfield(&fw->u.field, fw->text, sizeof(fw->text), field_submitted,
-                              field_cancelled, fw);
-            fw->u.field.on_change = field_changed;
-            fw->w = &fw->u.field.w;
-            break;
-        }
-        fw->w->hidden = true;
-        fresh[n++] = fw;
-        os64_ui_widget_app_face(&g.ui, fw->w, true); // page face, like the layout
+        os64_free(fresh);
+        goto refused;
     }
     for (int32_t i = 0; i < g.nfw; i++) {
         bool kept = false;
@@ -16458,14 +16743,40 @@ static void forms_build(void)
     page_widgets_chain();
     forms_place();
     forms_sync_from_model(true);
-    players_build();
-    posters_register();
     return;
 refused:
     say_failed(g.page.diag, "controls", "Out of memory making this page's controls; existing controls are kept.");
     forms_sync_from_model(true);
+}
+
+// The page on screen's controls and players built (forms_widgets,
+// players_build) and its posters registered: after its layout.
+static void forms_build(void)
+{
+    forms_widgets();
     players_build();
     posters_register();
+}
+
+// THE FRAMES' CONTROLS' STEP, after the frames' layouts: two flags compared
+// while nothing is owed. A build owed (a frame with controls, or one that
+// had them, laid out: frame_forms_count) makes the widget list again, which
+// places it; a place owed (a frame's view moved or its tree went:
+// frame_forms_moved) places it.
+static uint64_t s_frame_forms_builds, s_frame_forms_places;
+static void forms_frames_turn(void)
+{
+    if (!s_frame_forms_build && !s_frame_forms_place)
+        return;
+    bool build = s_frame_forms_build;
+    s_frame_forms_build = s_frame_forms_place = false;
+    if (build) {
+        s_frame_forms_builds++;
+        forms_widgets();
+    } else {
+        s_frame_forms_places++;
+        forms_place();
+    }
 }
 
 // Every control's widget at its box on the glass, clipped to the page view
@@ -16487,9 +16798,9 @@ refused:
 // where the control is and takes its clicks, its focus and its keys as any
 // control's does, painting nothing (unpainted_class), so a click ticks it
 // and Space ticks it again, with every event a script listens for.
-static bool gadget(const flow_box_t *b, int32_t control)
+static bool gadget(const Page *p, const flow_box_t *b, int32_t control)
 {
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
     return b->unpainted && c != NULL && c->form < 0 && (c->name == NULL || c->name[0] == '\0');
 }
 
@@ -16513,54 +16824,136 @@ static const os64_ui_class_t *unpainted_class(const os64_ui_class_t *cls)
     return &copies[n++];
 }
 
+// One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
+// the window: shown when some of it is in the clip and `reachable` (its
+// control not covered in its own document), hidden otherwise.
+static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
+                          os64_gui_rect_t clip, bool reachable)
+{
+    if (fw->own_class == NULL)
+        fw->own_class = fw->w->cls;
+    const os64_ui_class_t *cls = fw->own_class;
+    // A button the page draws is laid out, not replaced, and its widget
+    // rides over it unpainted, as a gadget's does (STYLED_BUTTONS.md).
+    if (gadget(fw->page, b, widget_control(fw)) || !b->replaced)
+        cls = unpainted_class(fw->own_class);
+    bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&
+                 y + h > clip.y && w > 0 && h > 0 && clip.w > 0 && clip.h > 0 && reachable && cls != NULL;
+    fw->w->clipped = true;
+    fw->w->clip = clip;
+    if (cls != NULL && cls != fw->w->cls) {
+        fw->w->cls = cls;
+        control_mark(fw);
+    }
+    os64_gui_rect_t r = {clamp32(x), clamp32(y), w, h};
+    if (!shown) {
+        if (!fw->w->hidden)
+            control_hidden(fw, true);
+        fw->w->bounds = r;          // a field scrolls its text by its width
+        return;
+    }
+    bool moved = r.x != fw->w->bounds.x || r.y != fw->w->bounds.y ||
+                 r.w != fw->w->bounds.w || r.h != fw->w->bounds.h;
+    if (moved && !fw->w->hidden)
+        control_mark(fw);
+    fw->w->bounds = r;
+    if (fw->w->hidden)
+        control_hidden(fw, false);
+    else if (moved)
+        control_mark(fw);
+}
+
+// The box of a widget's control in its Page's tree, NULL (and the widget
+// hidden) when there is none to place it at.
+static const flow_box_t *control_box(FormWidget *fw)
+{
+    const flow_box_t *b = fw->page->tree != NULL ? flow_box_for(fw->page->tree, fw->node) : NULL;
+    if (b == NULL || b->control < 0 || widget_control(fw) < 0) {
+        if (!fw->w->hidden)
+            control_hidden(fw, true);
+        return NULL;
+    }
+    return b;
+}
+
+// Frame `c`'s widgets placed: the climb (frame_climb_take) taken once for
+// all of them, and with it the window rect the frame's view shows in, cut
+// to every content box on the way and the view, which clips each of them;
+// each control's rect in its document placed up the climb to the window
+// (frame_climb_place), and hidden when the frame is not the page on
+// screen's or not laid out, when nothing of it is in the clip, or when the
+// pointer cannot reach the control at the centre of what is seen of it
+// (frame_control_reachable), in its own document or any round it. A frame
+// with no widget is not climbed.
+static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os64_html_node_t *node, int32_t x,
+                                    int32_t y);
+static void frame_controls_place(Page *c, os64_gui_rect_t v)
+{
+    bool any = false;
+    for (int32_t i = 0; i < g.nfw && !any; i++)
+        any = g.fw[i]->page == c;
+    if (!any)
+        return;
+    FrameClimb k;
+    int64_t cut[4] = {0, 0, 0, 0};
+    bool in = c->tree != NULL && page_root(c) == &g.page && frame_climb_take(c, &k) == CLIMB_TAKEN &&
+              frame_climb_rect(&k, NULL, cut);
+    os64_gui_rect_t clip = {0, 0, 0, 0};
+    if (in) {
+        int64_t x0 = (int64_t)v.x + cut[0] - g.sx, y0 = (int64_t)v.y + cut[1] - g.sy;
+        int64_t x1 = (int64_t)v.x + cut[2] - g.sx, y1 = (int64_t)v.y + cut[3] - g.sy;
+        x0 = x0 < v.x ? v.x : x0, y0 = y0 < v.y ? v.y : y0;
+        x1 = x1 > (int64_t)v.x + v.w ? (int64_t)v.x + v.w : x1;
+        y1 = y1 > (int64_t)v.y + v.h ? (int64_t)v.y + v.h : y1;
+        in = x1 > x0 && y1 > y0;
+        if (in)
+            clip = (os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};
+    }
+    for (int32_t i = 0; i < g.nfw; i++) {
+        FormWidget *fw = g.fw[i];
+        if (fw->page != c)
+            continue;
+        const flow_box_t *b = control_box(fw);
+        if (b == NULL)
+            continue;
+        os64_gui_rect_t place = flow_box_doc_rect(b, page_scroll(c));
+        if (in)
+            place = frame_climb_place(&k, place);
+        int64_t x = (int64_t)v.x + place.x - g.sx, y = (int64_t)v.y + place.y - g.sy;
+        int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
+        int64_t x1 = x + place.w < (int64_t)clip.x + clip.w ? x + place.w : (int64_t)clip.x + clip.w;
+        int64_t y1 = y + place.h < (int64_t)clip.y + clip.h ? y + place.h : (int64_t)clip.y + clip.h;
+        bool reachable = in && x1 > x0 && y1 > y0 &&
+                         frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2));
+        control_place(fw, b, x, y, place.w, place.h, clip, reachable);
+    }
+}
+
+// Every widget placed: the root's at their boxes (the page's edges add in
+// 64 bits, since a box near INT32_MAX would wrap back inside the view, and
+// what is kept is clamped to int32), and, while a frame of the page on
+// screen's tree counts controls, each such frame's (frame_controls_place).
+// It runs when something may have moved them (a layout, a scroll, a forms
+// build); what marks a frame's stale is frame_forms_moved, which
+// forms_frames_turn answers, so an idle pass places nothing.
 static void forms_place(void)
 {
     pointer_geometry_changed();
     const os64_gui_rect_t v = g.view.bounds;
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
-        const flow_box_t *b = flow_box_for(g.page.tree, fw->node);
-        if (b == NULL || b->control < 0 || widget_control(fw) < 0) {
-            if (!fw->w->hidden)
-                control_hidden(fw, true);
+        if (fw->page != &g.page)
             continue;
-        }
-        // The page's edges add in 64 bits (a box near INT32_MAX would wrap
-        // back inside the view), and whatever is kept is clamped to int32.
+        const flow_box_t *b = control_box(fw);
+        if (b == NULL)
+            continue;
         os64_gui_rect_t at = flow_box_doc_rect(b, scroll_now());
-        int64_t x = (int64_t)v.x + at.x - g.sx, y = (int64_t)v.y + at.y - g.sy;
-        if (fw->own_class == NULL)
-            fw->own_class = fw->w->cls;
-        const os64_ui_class_t *cls = fw->own_class;
-        // A button the page draws is laid out, not replaced, and its widget
-        // rides over it unpainted, as a gadget's does (STYLED_BUTTONS.md).
-        if (gadget(b, widget_control(fw)) || !b->replaced)
-            cls = unpainted_class(fw->own_class);
-        bool shown = x < (int64_t)v.x + v.w && y < (int64_t)v.y + v.h && x + at.w > v.x && y + at.h > v.y &&
-                     at.w > 0 && at.h > 0 && !page_covered(b, scroll_now()) && cls != NULL;
-        fw->w->clipped = true;
-        fw->w->clip = v;
-        if (cls != NULL && cls != fw->w->cls) {
-            fw->w->cls = cls;
-            control_mark(fw);
-        }
-        os64_gui_rect_t r = {clamp32(x), clamp32(y), at.w, at.h};
-        if (!shown) {
-            if (!fw->w->hidden)
-                control_hidden(fw, true);
-            fw->w->bounds = r;          // a field scrolls its text by its width
-            continue;
-        }
-        bool moved = r.x != fw->w->bounds.x || r.y != fw->w->bounds.y ||
-                     r.w != fw->w->bounds.w || r.h != fw->w->bounds.h;
-        if (moved && !fw->w->hidden)
-            control_mark(fw);
-        fw->w->bounds = r;
-        if (fw->w->hidden)
-            control_hidden(fw, false);
-        else if (moved)
-            control_mark(fw);
+        control_place(fw, b, (int64_t)v.x + at.x - g.sx, (int64_t)v.y + at.y - g.sy, at.w, at.h, v,
+                      !page_covered(b, scroll_now()));
     }
+    for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(&g.page, &g.page) : NULL; c != NULL;
+         c = (Page *)frames_next_in(&g.page, c))
+        frame_controls_place(c, v);
     // The media players are the page's controls too.
     players_place();
 }
@@ -16582,6 +16975,39 @@ static void forms_drop(void)
     mark_whole(WHOLE_WINDOW, true);
 }
 
+// The widgets of frame `c`'s document destroyed, and with `inside` those of
+// every frame inside it, the list closed up and threaded again: before the
+// document whose nodes they hold goes (input_scrub), and when the frame
+// goes for input (input_going), so no going frame's control keeps a place
+// in Tab's order or the focus (widget_destroy gives a focus to the view).
+// One that was showing leaves the window marked.
+static bool page_in(const Page *p, const Page *c);
+static void forms_scrub(const Page *c, bool inside)
+{
+    int32_t n = 0;
+    bool shown = false;
+    for (int32_t i = 0; i < g.nfw; i++) {
+        FormWidget *fw = g.fw[i];
+        if (fw->page == c || (inside && page_in(fw->page, c))) {
+            shown |= !fw->w->hidden;
+            widget_destroy(fw);
+        } else {
+            g.fw[n++] = fw;
+        }
+    }
+    if (n == g.nfw)
+        return;
+    g.nfw = n;
+    page_widgets_chain();
+    // A widget hidden before it went (its frame's climb failed first) had
+    // already lost the focus to nothing, libui's answer for a hidden focus;
+    // the view takes it, as widget_destroy gives it.
+    if (g.ui.focus == NULL)
+        os64_ui_set_focus(&g.ui, &g.view);
+    if (shown)
+        mark_whole(WHOLE_WINDOW, true);
+}
+
 // The page's widgets follow the status row in the root's list, the form
 // controls first and the players after them: a rebuild of either rethreads
 // both, so neither drops the other from the tree.
@@ -16600,16 +17026,28 @@ static void page_widgets_chain(void)
 
 // The element a page widget stands for (a form control's or a player's),
 // NULL for any other widget: what focus and keys at the widget are, to
-// the page.
-static const os64_html_node_t *page_widget_node(const os64_ui_widget_t *w)
+// the page; in `*page`, when asked, the Page whose document it is in (a
+// player's is the root's).
+static const os64_html_node_t *page_widget_node_in(const os64_ui_widget_t *w, Page **page)
 {
     for (int32_t i = 0; i < g.nfw; i++)
-        if (g.fw[i]->w == w)
+        if (g.fw[i]->w == w) {
+            if (page != NULL)
+                *page = g.fw[i]->page;
             return g.fw[i]->node;
+        }
     for (int32_t i = 0; i < g.nplayers; i++)
-        if (&g.players[i]->p.w == w)
+        if (&g.players[i]->p.w == w) {
+            if (page != NULL)
+                *page = &g.page;
             return g.players[i]->node;
+        }
     return NULL;
+}
+
+static const os64_html_node_t *page_widget_node(const os64_ui_widget_t *w)
+{
+    return page_widget_node_in(w, NULL);
 }
 
 // ── The players (player.h; AUDIO_YONDER.md § The controls) ──────────────
@@ -20165,10 +20603,22 @@ static bool script_rebuild(void)
     }
     os64_page_state_t *state = os64_page_shared_state(page_model(p));
     uint64_t revision = os64_page_state_version(state);
-    if (revision != p->state_version) {
-        forms_sync_from_model(true);
-        p->state_version = revision;
+    bool sync = revision != p->state_version;
+    p->state_version = revision;
+    // A frame's controls' state moves under a task too, its own or its
+    // parent's (a same-origin parent's script may write a child's form):
+    // every frame counting controls is compared, at most the tree's 64, its
+    // model first brought up to its document (frame_model), as the root's
+    // is above, so a person's next edit there is not refused as stale.
+    for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(p, p) : NULL; c != NULL;
+         c = (Page *)frames_next_in(p, c)) {
+        const os64_page_t *model = c->form_controls > 0 && !c->frame_going && frame_model(c) ? page_model(c) : NULL;
+        uint64_t v = model != NULL ? os64_page_state_version(os64_page_shared_state(model)) : c->form_state;
+        sync |= v != c->form_state;
+        c->form_state = v;
     }
+    if (sync)
+        forms_sync_from_model(true);
     // A selection a script set changes no revision: it is asked of every
     // text field, after its text.
     forms_pull_selections();
@@ -22013,23 +22463,40 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
 // Consumes the optional held frame fallback; a script navigation takes priority.
 // Shown-page nodes remain held while navigation reads them. An unshown-page
 // request releases its nodes before navigation, which may free its document.
+// The Page of the page on screen's tree whose document `doc` is, the
+// root answering first; NULL for none. A walk of the frames, for a script's
+// ask, never a pass's.
+static Page *shown_page_of_doc(const os64_html_document_t *doc)
+{
+    if (doc == page_doc(&g.page))
+        return &g.page;
+    for (Page *c = (Page *)frames_next_in(&g.page, &g.page); c != NULL && g.page.first_child != NULL;
+         c = (Page *)frames_next_in(&g.page, c))
+        if (page_doc(c) == doc && !c->frame_going)
+            return c;
+    return NULL;
+}
+
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
                                        bool shown, const os64_html_node_t *fallback)
 {
     for (int32_t i = 0; i < g.nasks; i++) {
-        if (shown && g.asks[i].doc == page_doc(&g.page)) {
-            int32_t control = os64_page_control_for(page_model(&g.page), g.asks[i].node);
-            FormWidget *fw = control >= 0 ? form_widget(control) : NULL;
+        // A control's ask, of any document of the page on screen's tree:
+        // its widget is that document's control's (form_widget).
+        Page *ap = shown ? shown_page_of_doc(g.asks[i].doc) : NULL;
+        if (ap != NULL) {
+            int32_t control = os64_page_control_for(page_model(ap), g.asks[i].node);
+            FormWidget *fw = control >= 0 ? form_widget(ap, control) : NULL;
             // What focus() and blur() move: the control's widget, or the
-            // media element's player.
+            // media element's player (the root's alone).
             os64_ui_widget_t *w = fw != NULL ? fw->w : NULL;
-            for (int32_t k = 0; k < g.nplayers && w == NULL; k++)
+            for (int32_t k = 0; k < g.nplayers && w == NULL && ap == &g.page; k++)
                 if (g.players[k]->node == g.asks[i].node)
                     w = &g.players[k]->p.w;
             if (g.asks[i].what == OS64_DOM_ACTIVATE_RESET) {
-                int32_t form = os64_page_form_for(page_model(&g.page), g.asks[i].node);
+                int32_t form = os64_page_form_for(page_model(ap), g.asks[i].node);
                 if (form >= 0)
-                    form_reset(form);
+                    form_reset(ap, form);
             } else if (w != NULL && !w->hidden && g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS) {
                 os64_ui_set_focus(&g.ui, w);
             } else if (w != NULL && g.ui.focus == w && g.asks[i].what == OS64_DOM_ACTIVATE_BLUR) {
@@ -22040,7 +22507,9 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
                 char said[256];
                 if (fw != NULL && !fw->w->hidden)
                     os64_ui_set_focus(&g.ui, fw->w);
-                if (yonder_scripts_report_message(host, g.asks[i].node, said, sizeof(said)) && said[0] != '\0')
+                if (yonder_scripts_report_message(ap == &g.page ? host : page_host(ap), g.asks[i].node, said,
+                                                  sizeof(said)) &&
+                    said[0] != '\0')
                     status_rest(said);
             }
         }
@@ -24377,13 +24846,16 @@ static bool scripts_live(void)
 // IN_WFOCUS and IN_WBLUR; a frame's mouse event carries its point in the
 // frame (`at`), the root's the window's alone. A frame's mouse event whose
 // point could not be taken down to the frame (`at` NULL) is not queued: no
-// event is sent with a place that stands in for one nobody computed.
+// event is sent with a place that stands in for one nobody computed. A
+// control's input (widget_input) is queued with or without one.
 static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
                            int32_t x, int32_t y, const HitLevel *at, uint8_t was)
 {
     const os64_html_document_t *doc = page_doc(p);
     bool window = kind == IN_WFOCUS || kind == IN_WBLUR;
-    if ((node == NULL && !window) || doc == NULL || (p != &g.page && at == NULL && !window))
+    bool mouse = kind == IN_MOUSEDOWN || kind == IN_MOUSEUP || kind == IN_CLICK || kind == IN_OVER ||
+                 kind == IN_OUT || kind == IN_MOVE;
+    if ((node == NULL && !window) || doc == NULL || (p != &g.page && at == NULL && mouse))
         return;
     // One pointer move waits at a time: a page that listens to mousemove is
     // told where the pointer is, not every sample on the way there.
@@ -24419,6 +24891,56 @@ static void input_queue(InputKind kind, const os64_html_node_t *node, const os64
                         int32_t x, int32_t y, uint8_t was)
 {
     input_queue_in(&g.page, kind, node, related, x, y, NULL, was);
+}
+
+// An input of a widget's control, for its own document: the root's at
+// window point (x, y); a frame's with that point taken down to the frame
+// (page_point_down) when the pointer activated it, and at the frame's 0,0
+// when a key did or the point cannot be taken down, as other browsers place
+// a click a key makes.
+static void widget_input(const FormWidget *fw, InputKind kind, const os64_html_node_t *related, int32_t x,
+                         int32_t y, uint8_t was)
+{
+    if (fw->page == &g.page) {
+        input_queue(kind, fw->node, related, x, y, was);
+        return;
+    }
+    HitLevel at = {fw->page, NULL, 0, 0, 0, 0};
+    if (s_pointer_activation && !page_point_down(fw->page, x, y, &at))
+        at = (HitLevel){fw->page, NULL, 0, 0, 0, 0};
+    input_queue_in(fw->page, kind, fw->node, related, x, y, &at, was);
+}
+
+// Whether the pointer at window point (x, y) reaches frame `c`'s control
+// `node`, whose box is `b`: the deep hit lands in `c`'s document, at the
+// control's box or a box inside the control. Something of the page round
+// the frame drawn over it, or of the frame's own document, answers false.
+static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os64_html_node_t *node, int32_t x,
+                                    int32_t y)
+{
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    const HitLevel *l = &h.at[h.n - 1];
+    if (l->page != c || l->box == NULL)
+        return false;
+    if (l->box == b)
+        return true;
+    for (const os64_html_node_t *n = l->box->node; n != NULL; n = n->parent)
+        if (n == node)
+            return true;
+    return false;
+}
+
+// The element of `p`'s document under window point (x, y): the root's
+// (element_at), or a frame's when the deep hit lands in it; NULL otherwise.
+static const os64_html_node_t *element_deep(const PageHit *h, const os64_html_node_t **link);
+static const os64_html_node_t *element_at_in(const Page *p, int32_t x, int32_t y)
+{
+    if (p == &g.page)
+        return element_at(x, y, NULL);
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    return h.at[h.n - 1].page == p ? element_deep(&h, NULL) : NULL;
 }
 
 static void input_release(const Input *in)
@@ -24655,26 +25177,37 @@ static bool page_event_in(Page *p, const os64_dom_event_t *ev, const os64_html_n
     return prevented;
 }
 
-// The form node a control belongs to, for its submit and reset events.
+// The form node `p`'s control belongs to, for its submit and reset events.
+static const os64_html_node_t *control_form_in(const Page *p, int32_t control)
+{
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
+    const os64_page_form_t *f = c != NULL ? os64_page_form(page_model(p), c->form) : NULL;
+    return f != NULL ? f->node : NULL;
+}
+
 static const os64_html_node_t *control_form(int32_t control)
 {
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
-    const os64_page_form_t *f = c != NULL ? os64_page_form(page_model(&g.page), c->form) : NULL;
-    return f != NULL ? f->node : NULL;
+    return control_form_in(&g.page, control);
 }
 
 // A person's submission from `control`: submit at its form, a SubmitEvent
 // whose submitter is the one libpage's submission takes (none when the form
 // submits itself). True when a listener cancelled it.
-static bool submit_event(int32_t control, os64_page_activation_t how)
+static bool submit_event_in(Page *p, int32_t control, os64_page_activation_t how)
 {
-    const os64_page_t *page = page_model(&g.page);
+    const os64_page_t *page = page_model(p);
     os64_page_what_t what = {how, control, 0, 0};
     int32_t submitter = -1;
     const os64_page_control_t *by =
         os64_page_submitter(page, what, &submitter) ? os64_page_control(page, submitter) : NULL;
-    return kind_event("submit", true, true, OS64_DOM_EVENT_SUBMIT, control_form(control),
-                      by != NULL ? by->node : NULL);
+    os64_dom_event_t ev = {.type = "submit", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_SUBMIT,
+                           .related = by != NULL ? by->node : NULL};
+    return page_event_in(p, &ev, control_form_in(p, control), p == &g.page ? 0 : control_types());
+}
+
+static bool submit_event(int32_t control, os64_page_activation_t how)
+{
+    return submit_event_in(&g.page, control, how);
 }
 
 // A person's submission from `control` (a button pressed, Enter in a
@@ -24713,21 +25246,23 @@ static bool page_validates(int32_t control, os64_page_activation_t how, bool *va
     return valid;
 }
 
-// A text control's value as its editor holds it, for `change`.
+// A text control's value as its editor holds it, for `change`: the control
+// of any document of the page on screen's tree.
 static bool editor_text(const os64_html_node_t *node, const char **text, size_t *len)
 {
-    int32_t control = os64_page_control_for(page_model(&g.page), node);
-    FormWidget *fw = control >= 0 ? form_widget(control) : NULL;
-    if (fw == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))
+    FormWidget *fw = form_widget_of(node);
+    if (fw == NULL || os64_page_control_for(page_model(fw->page), node) < 0 ||
+        (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))
         return false;
     *text = fw->kind == FW_PASSWORD ? fw->secret : fw->text;
     *len = fw->kind == FW_PASSWORD ? fw->secret_len : os64_strlen(fw->text);
     return true;
 }
 
-// HTML's `change` for a text control: its value now differs from the one
-// it had when it got focus (or when `change` last fired).
-static void change_if_edited(const os64_html_node_t *node)
+// HTML's `change` for a text control of `p`'s document: its value now
+// differs from the one it had when it got focus (or when `change` last
+// fired).
+static void change_if_edited(Page *p, const os64_html_node_t *node)
 {
     const char *text;
     size_t len;
@@ -24736,40 +25271,49 @@ static void change_if_edited(const os64_html_node_t *node)
         return;
     g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
     os64_memcpy(g.focus_value, text, g.focus_len);
-    plain_event("change", true, false, node);
+    os64_dom_event_t ev = {.type = "change", .bubbles = true};
+    (void)page_event_in(p, &ev, node, control_types());
 }
 
 // The focus moved between libui's widgets: `blur` and `change` for the
 // element it left, `focus` for the one it reached (neither bubbles), each
-// naming the other as its relatedTarget; a form control's widget or a
-// player stands for its element (page_widget_node). Between the two, the
-// focused document moves (focus_page_move) when a press asked it to
-// (s_focus_want) or the focus reached a control, which is the root's.
+// queued in its own document and naming the other as its relatedTarget
+// when both are of one document, none across two, as other browsers do; a
+// form control's widget or a player stands for its element
+// (page_widget_node_in). Between the two, the focused document moves
+// (focus_page_move) when a press asked it to (s_focus_want) or the focus
+// reached a control, to the control's: the order is the control's blur, the
+// window blur of the document left, the window focus of the one reached,
+// the control's focus. A control left in a document no longer on screen
+// (a going frame's) hears nothing.
 static void focus_follow(void)
 {
     bool moved = g.ui.focus != g.focus_seen;
     if (!moved && s_focus_want == NULL)
         return;
     g.focus_seen = g.ui.focus;
-    const os64_html_node_t *reached = moved && scripts_live() ? page_widget_node(g.ui.focus) : NULL;
+    Page *rp = NULL;
+    const os64_html_node_t *reached = moved && scripts_live() ? page_widget_node_in(g.ui.focus, &rp) : NULL;
     const os64_html_node_t *left = moved ? g.focus_node : NULL;
     const os64_html_document_t *left_doc = g.focus_doc;
+    Page *lp = left != NULL ? shown_page_of_doc(left_doc) : NULL;
     if (left != NULL) {
         // Judged now, while the value it had at focus is still at hand.
         const char *text;
         size_t len;
-        if (editor_text(left, &text, &len) &&
+        if (lp != NULL && editor_text(left, &text, &len) &&
             (len != g.focus_len || os64_memcmp(text, g.focus_value, len) != 0))
-            input_queue(IN_CHANGE, left, NULL, 0, 0, false);
-        input_queue(IN_BLUR, left, reached, 0, 0, false);
+            input_queue_in(lp, IN_CHANGE, left, NULL, 0, 0, NULL, 0);
+        if (lp != NULL)
+            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);
         g.focus_node = NULL;
     }
-    Page *want = reached != NULL ? &g.page : s_focus_want;
+    Page *want = reached != NULL ? rp : s_focus_want;
     s_focus_want = NULL;
     if (want != NULL)
         focus_page_move(want);
     if (reached != NULL) {
-        g.focus_doc = page_doc(&g.page);
+        g.focus_doc = page_doc(rp);
         g.focus_node = reached;
         os64_html_hold(g.focus_doc, g.focus_node);
         const char *text;
@@ -24778,7 +25322,7 @@ static void focus_follow(void)
             text = "";
         g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
         os64_memcpy(g.focus_value, text, g.focus_len);
-        input_queue(IN_FOCUS, reached, left, 0, 0, false);
+        input_queue_in(rp, IN_FOCUS, reached, lp == rp ? left : NULL, 0, 0, NULL, 0);
     }
     // Let go only now: the focus event held it as its relatedTarget.
     if (left != NULL)
@@ -24796,13 +25340,84 @@ static void focus_quiet(void)
 
 // A frame's input, dispatched in the frame's document (page_event_in), with
 // the default actions a frame has: a mousedown nobody cancelled takes the
-// focus for the frame's document (view_press_frames); none for a control's,
-// which are the root's widgets' alone; and none for a link, a form's sender
-// or a stand-in, which are recorded (frame_click_record).
+// focus for the frame's document (view_press_frames); none for a link, a
+// form's sender or a stand-in, which are recorded (frame_click_record,
+// frame_form_record). Its controls' widgets' inputs are the root's in the
+// frame's document and model: a cancelled tick put back, a reset button's
+// form reset, the events their edits, choices and focus send, and a
+// submission's submit event, after which nothing is sent and the record
+// says so (frame_form_record).
 static void frame_input_run(const Input *in)
 {
     static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
+    Page *p = in->page;
     switch (in->kind) {
+    case IN_INPUT: case IN_FOCUS: case IN_BLUR: {
+        bool focus = in->kind != IN_INPUT;
+        os64_dom_event_t ev = {.type = in->kind == IN_INPUT ? "input" : in->kind == IN_FOCUS ? "focus" : "blur",
+                               .bubbles = !focus, .kind = focus ? OS64_DOM_EVENT_FOCUS : OS64_DOM_EVENT_INPUT,
+                               .related = focus ? in->related : NULL};
+        (void)page_event_in(p, &ev, in->node, control_types());
+        break;
+    }
+    case IN_CHANGE: {
+        os64_dom_event_t ev = {.type = "change", .bubbles = true};
+        (void)page_event_in(p, &ev, in->node, control_types());
+        break;
+    }
+    case IN_CHECK: case IN_LIST: {
+        if (in->kind == IN_CHECK) {
+            os64_dom_event_t click = mouse_event("click", true, in);
+            if (page_event_in(p, &click, in->node, control_types())) {
+                // A cancelled click puts the box back in the frame's model,
+                // as found after the listeners ran.
+                os64_page_t *model = page_model(p);
+                int32_t control = os64_page_control_for(model, in->node);
+                if (os64_page_set_checked(model, control, (in->was & WAS_CHECKED) != 0) >= 0)
+                    (void)os64_page_node_set_indeterminate(os64_page_shared_state(model), in->node,
+                                                           (in->was & WAS_INDETERMINATE) != 0);
+                forms_sync_from_model(false);
+                break;
+            }
+        }
+        os64_dom_event_t input = {.type = "input", .bubbles = true}, change = {.type = "change", .bubbles = true};
+        (void)page_event_in(p, &input, in->node, control_types());
+        (void)page_event_in(p, &change, in->node, control_types());
+        break;
+    }
+    case IN_BUTTON: {
+        os64_dom_event_t click = mouse_event("click", true, in);
+        if (page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()))
+            break;
+        int32_t control = os64_page_control_for(page_model(p), in->node);
+        const os64_page_control_t *c = os64_page_control(page_model(p), control);
+        if (c != NULL && c->resets) {
+            os64_dom_event_t reset = {.type = "reset", .bubbles = true, .cancelable = true};
+            if (page_event_in(p, &reset, control_form_in(p, control), control_types()))
+                break;
+            // The listeners may have rebuilt the frame's model: found again.
+            c = os64_page_control(page_model(p), os64_page_control_for(page_model(p), in->node));
+            if (c != NULL)
+                form_reset(p, c->form);
+        } else if (c != NULL && c->submits && !c->disabled) {
+            frame_form_record(p, "submit control clicked in a frame");
+            if (control_form_in(p, control) != NULL)
+                (void)submit_event_in(p, control, OS64_PAGE_ACTIVATE_CONTROL);
+        }
+        break;
+    }
+    case IN_IMPLICIT: {
+        // Enter in a field: its change, then, when its form would submit
+        // (os64_page_submitter), its submit; a submission nobody cancelled
+        // is recorded, and sends nothing.
+        change_if_edited(p, in->node);
+        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
+        os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
+        if (os64_page_submitter(page_model(p), what, &submitter) &&
+            !submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))
+            frame_form_record(p, "form sent by Enter in a frame's field");
+        break;
+    }
     case IN_MOUSEDOWN: case IN_MOUSEUP: case IN_MOVE: case IN_OVER: case IN_OUT: {
         os64_dom_event_t ev = mouse_event(names[in->kind], in->kind != IN_MOVE, in);
         ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
@@ -24910,13 +25525,13 @@ static void inputs_run(void)
             control = os64_page_control_for(page_model(&g.page), in.node);
             c = os64_page_control(page_model(&g.page), control);
             if (c != NULL && resets)
-                form_reset(c->form);
+                form_reset(&g.page, c->form);
             else if (c != NULL)
                 form_send_as(control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated);
             break;
         }
         case IN_IMPLICIT: {
-            change_if_edited(in.node);
+            change_if_edited(&g.page, in.node);
             control = os64_page_control_for(page_model(&g.page), in.node);
             bool validated = false;
             if (!page_validates(control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))
@@ -25036,17 +25651,19 @@ static bool key_event(const os64_gui_event_t *ev)
     bool printable = !arrow && a >= 0x20 && a != 0x7f;
     if (!arrow && !printable && a != '\r' && a != '\n' && a != '\b' && a != 0x7f && a != '\t')
         return false;
-    // A player's keys are its element's, as a native control's are in
-    // other browsers: the page hears them, may prevent them, and they are
-    // the person's activation, which a play asked by the key needs. With the
-    // view holding focus they are the focused document's (focus_page), a
-    // frame's as much as the root's.
-    const os64_html_node_t *target = page_widget_node(g.ui.focus);
+    // A control's and a player's keys are its element's, in its own
+    // document, as a native control's are in other browsers: the page hears
+    // them, may prevent them, and they are the person's activation, which a
+    // play asked by the key needs. With the view holding focus they are the
+    // focused document's (focus_page), a frame's as much as the root's.
+    Page *p = NULL;
+    const os64_html_node_t *target = page_widget_node_in(g.ui.focus, &p);
     if (target == NULL && g.ui.focus != NULL && g.ui.focus != &g.view)
         return false;
-    Page *p = target != NULL ? &g.page : focus_page();
-    if (target == NULL)
+    if (target == NULL) {
+        p = focus_page();
         target = page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
+    }
     if (down && p != &g.page)
         frames_touch(p);
     char name[8];
@@ -26637,16 +27254,14 @@ static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_
     glass_fill(&narrow, (os64_gui_rect_t){c.x + c.w - 1, c.y, 1, c.h}, 0xa0a0a0);
 }
 
-static FormWidget *form_widget(int32_t control);
-
 // A control whose widget is showing draws itself; one hidden (out of the
 // view, or covered), or with no widget, is drawn inert: a white well with a
-// sunken edge. The widgets are the page on screen's, so a control in a
-// frame's document (`p` another Page) has none.
+// sunken edge. The widgets are those of the page on screen's tree, so a
+// control of any other page's document has none.
 static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, os64_gui_rect_t c,
                           os64_gui_rect_t clip)
 {
-    const FormWidget *fw = p == &g.page ? form_widget(os64_page_control_for(page_model(p), b->node)) : NULL;
+    const FormWidget *fw = form_widget(p, os64_page_control_for(page_model(p), b->node));
     if (fw != NULL && !fw->w->hidden)
         return;
     // The stand-in is drawn whole, so it is cut like a run or a picture: a
@@ -32393,6 +33008,7 @@ int main(int argc, char **argv)
         frames_resources();
         tr_call(YONDER_TR_FRAME_LAYOUTS);
         bool frames_owed = frames_lay_out();
+        forms_frames_turn();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
         glass_paint();

@@ -1212,7 +1212,7 @@ static bool attr_is(const os64_html_node_t *node, const char *name, const char *
     return a!=NULL && os64_streq(a->value,value);
 }
 static FormWidget *probe_field(const char *id) {
-    return form_widget(os64_page_control_for(page_model(&g.page),probe_id(id)));
+    return form_widget(&g.page,os64_page_control_for(page_model(&g.page),probe_id(id)));
 }
 static bool probe_text_is(const char *id, const char *text) {
     os64_html_node_t *n=probe_id(id);
@@ -18610,10 +18610,11 @@ static void frames_resource_cases(void) {
  * sheets, a nested frame, a commit, and the idle pass. */
 static unsigned frames_micros_reads;
 static void frames_micros_count(void) { frames_micros_reads++; }
-/* The frames' layouts, pass after pass, until none is left; the passes. */
+/* The frames' layouts, pass after pass, until none is left, each followed
+ * by the frames' controls' step as the loop follows it; the passes. */
 static int frames_lay_all(void) {
     int passes=0;
-    while (passes<400) { passes++; if (!frames_lay_out()) break; }
+    while (passes<400) { passes++; bool owed=frames_lay_out(); forms_frames_turn(); if (!owed) break; }
     return passes;
 }
 /* The budget, set through the counter's rate (counter_per_ms): a tick a

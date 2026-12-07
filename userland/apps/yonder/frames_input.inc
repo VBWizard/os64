@@ -287,8 +287,9 @@ static void focus_page_move(Page *to)
 // document.activeElement's and hasFocus()'s answer for the document
 // `opaque` (script_focus): a document on the focus chain, the focused one
 // or one of its frames' ancestors, has the focus, and its active element
-// is the focused control (the root's alone has controls that take focus)
-// or, above the focused document, the frame element the focus is inside.
+// is the focused control (g.focus_node, of whichever document g.focus_doc
+// names) or, above the focused document, the frame element the focus is
+// inside.
 // Any other document has neither.
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
 {
@@ -372,13 +373,16 @@ static void input_treeless(Page *c)
 
 // `c` is marked going (frames_going): it is gone for input from now, not
 // from its free. The pointer's states in it and its frames are let go as
-// for a frame with no tree (input_treeless), and a focus in it, or asked
-// for it, passes to the document round it with no event, as HTML's focus
-// fixup fires none. An input already queued for it is not dispatched
-// (inputs_run).
+// for a frame with no tree (input_treeless), its controls' widgets and
+// its frames' go (forms_scrub), and a focus in it, or asked for it, passes
+// to the document round it with no event, as HTML's focus fixup fires none:
+// a focused control's widget leaving queues no blur, its document being
+// gone for input (focus_follow), and an input already queued for it is not
+// dispatched (inputs_run).
 static void input_going(Page *c)
 {
     input_treeless(c);
+    forms_scrub(c, true);
     if (s_focus_want != NULL && page_in(s_focus_want, c))
         s_focus_want = c->parent;
     if (s_focus_page != NULL && page_in(s_focus_page, c))
@@ -392,13 +396,20 @@ static void input_release(const Input *in);
 // hover chain (the hit's memo too) forgets its level and the levels under
 // it, which name its frames; a gesture in it ends (gesture_end), the rest
 // of the gesture draining as a page replaced under it drains
-// (s_pointer_draining); its classic press and queued inputs are let go. A
-// FREED frame that holds the focus gives it to its parent's document with
-// no event (HTML's focus fixup fires none); one whose document only changes
-// keeps it. Nothing stale is left owed: the next document has a binding of
-// its own (yonder_frame_navigate makes one), which never held the pointer.
+// (s_pointer_draining); its classic press and queued inputs are let go;
+// its controls' widgets go (forms_scrub), and the focused control, when it
+// is one of its document's, is let go with no event. A FREED frame that
+// holds the focus gives it to its parent's document with no event (HTML's
+// focus fixup fires none); one whose document only changes keeps it.
+// Nothing stale is left owed: the next document has a binding of its own
+// (yonder_frame_navigate makes one), which never held the pointer.
 static void input_scrub(Page *c, bool freed)
 {
+    if (g.focus_node != NULL && g.focus_doc == page_doc(c)) {
+        os64_html_release(g.focus_doc, g.focus_node);
+        g.focus_node = NULL;
+    }
+    forms_scrub(c, false);
     for (int32_t k = 1; k < s_nhover; k++)
         if (s_hover[k].page == c) {
             hover_chain_clear(k);
@@ -437,6 +448,22 @@ static os64_dom_handler_mask_t press_types(void)
                                             "click", "auxclick", "dblclick", "contextmenu"};
         for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
             mask |= os64_dom_handler_bit(types[i]);
+    }
+    return mask;
+}
+
+// The types a control's input sends: what its widget's edit, choice, focus
+// and activation fire. Its input admits an untouched frame whose handler
+// attributes name one of them, as a press's does.
+static os64_dom_handler_mask_t control_types(void)
+{
+    static os64_dom_handler_mask_t mask;
+    if (mask == 0) {
+        static const char *const types[] = {"input", "change", "focus", "blur", "focusin", "focusout", "reset",
+                                            "submit", "invalid"};
+        for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
+            mask |= os64_dom_handler_bit(types[i]);
+        mask |= press_types();
     }
     return mask;
 }
@@ -529,8 +556,17 @@ static void frame_click_record(Page *c, const os64_html_node_t *node)
         const os64_page_control_t *control = os64_page_control(model, os64_page_control_for(model, n));
         if (control != NULL) {
             if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
-                yonder_diag_missing(frames_diag(c), "frame", "submit control clicked in a frame", 1);
+                frame_form_record(c, "submit control clicked in a frame");
             return;
         }
     }
+}
+
+// A form of frame `c`'s asked to be sent (its submit control pressed,
+// Enter in its field): nothing is sent, since a frame's navigation is not
+// built (IFRAME_TRACKER.csv, F.10.3), and the root's record says `what`
+// once, its count rising with each ask.
+static void frame_form_record(Page *c, const char *what)
+{
+    yonder_diag_missing(frames_diag(c), "frame", what, 1);
 }

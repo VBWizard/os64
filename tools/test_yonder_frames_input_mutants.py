@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to input reaching a frame (IFRAME.md
-F.10.1's as-built paragraph; yonder's frames_input.inc and the frame paths
-of pointer_input.inc and yonder.c), against the scripted-page host's frames
+F.10.1's and F.10.2's as-built paragraphs; yonder's frames_input.inc, the
+frame paths of pointer_input.inc and yonder.c, and a frame's controls'
+widgets in yonder.c's forms section), against the scripted-page host's frames
 input cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 Each verdict names the first case that failed, so a catch says which rule's
@@ -106,7 +107,7 @@ mutants = [
     ('frame-out-unplaced-classic', YONDER,
      ('            if (s_hover[j].told != NULL && page_point_down(s_hover[j].page, x, y, &off))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, &off, 0);',
-      ' || (p != &g.page && at == NULL && !window))'),
+      ' || (p != &g.page && at == NULL && mouse))'),
      ('            if (s_hover[j].told != NULL && (page_point_down(s_hover[j].page, x, y, &off) || true))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
       ')'), CASES),
@@ -134,8 +135,8 @@ mutants = [
      '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
      '    s_focus_want = inner;', CASES),
     ('frame-focus-any-button', POINTER,
-     '    if (!prevented && event->button == 0 && os64_streq(event->type, "mousedown")) {',
-     '    if (!prevented && os64_streq(event->type, "mousedown")) {', CASES),
+     '    if (event->button == 0 && down) {\n        os64_ui_set_focus(&g.ui, &g.view);',
+     '    if (down) {\n        os64_ui_set_focus(&g.ui, &g.view);', CASES),
     ('frame-focus-root-cancelled-press-classic', YONDER,
      '            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)',
      '            if ((page_event(&ev, in.node) || true) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)', CASES),
@@ -184,6 +185,53 @@ mutants = [
     ('frame-keys-ignore-person', YONDER,
      '    if (!frame_person_scrolls(c, true))\n        to.x = at.x;\n    if (!frame_person_scrolls(c, false))\n        to.y = at.y;\n',
      '', CASES),
+    # F.10.2 (IFRAME.md's as-built paragraph): a frame's controls' widgets.
+    # A frame's run is spliced at its iframe's place, not after the
+    # document's controls.
+    ('forms-frame-run-at-end', YONDER,
+     '        while (c != NULL && next < nf && node_precedes(frames[next]->frame, c->node))',
+     '        while (c != NULL && next < nf && false)', CASES),
+    # A frame's widget is placed up the climb of the frames above it, each
+    # level's view scroll taken off.
+    ('forms-frame-no-climb', YONDER,
+     '        if (in)\n            place = frame_climb_place(&k, place);\n', '', CASES),
+    ('forms-climb-skips-scroll', YONDER,
+     '        flow_point_t s = page_scroll(c);\n        os64_gui_rect_t local = {clamp32(',
+     '        flow_point_t s = {0, 0};\n        os64_gui_rect_t local = {clamp32(', CASES),
+    # A frame widget's edit is written to its own Page's model.
+    ('forms-flush-root-model', YONDER,
+     '        os64_page_t *model = page_model(fw->page);\n        const os64_page_control_t *c = os64_page_control(model, widget_control(fw));\n'
+     '        if (c == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))',
+     '        os64_page_t *model = page_model(&g.page);\n        const os64_page_control_t *c = os64_page_control(model, widget_control(fw));\n'
+     '        if (c == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))', CASES),
+    # A frame's layout moves its root's count of frames with controls.
+    ('forms-count-not-moved', YONDER,
+     '    root->frames_with_controls += (n > 0) - (c->form_controls > 0);\n', '', CASES),
+    # A going frame's widgets go at its mark.
+    ('forms-scrub-not-at-going', FRAMES,
+     '    input_treeless(c);\n    forms_scrub(c, true);\n', '    input_treeless(c);\n', CASES),
+    # A cancelled click on a frame's checkbox is put back in the frame's
+    # model, not the root's.
+    ('forms-check-cancel-root-model', YONDER,
+     '                os64_page_t *model = page_model(p);\n                int32_t control = os64_page_control_for(model, in->node);',
+     '                os64_page_t *model = page_model(&g.page);\n                int32_t control = os64_page_control_for(model, in->node);',
+     CASES),
+    # The list's tree-order compares are made where it is built alone, and
+    # an idle pass answers with the flags.
+    ('forms-turn-places-every-pass', YONDER,
+     '    if (!s_frame_forms_build && !s_frame_forms_place)\n        return;\n',
+     '    if (!s_frame_forms_build && !s_frame_forms_place && g.page.frames_with_controls == 0)\n        return;\n', CASES),
+    # The focus crossing documents names no relatedTarget across them.
+    ('forms-focus-related-across', YONDER,
+     '            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);',
+     '            input_queue_in(lp, IN_BLUR, left, reached, 0, 0, NULL, 0);', CASES),
+    # A frame's control's focus moves the focused document to the frame's.
+    ('forms-focus-stays-root', YONDER,
+     '    Page *want = reached != NULL ? rp : s_focus_want;',
+     '    Page *want = reached != NULL ? &g.page : s_focus_want;', CASES),
+    # A task's change to a frame's form state is synced into its widgets.
+    ('forms-frame-sync-skipped', YONDER,
+     '        sync |= v != c->form_state;\n', '', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
