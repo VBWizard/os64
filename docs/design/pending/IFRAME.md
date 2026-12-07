@@ -691,8 +691,11 @@ whole view. A frame whose box, or an ancestor frame's, draws as a group,
 through a matrix, or may start to (`damage_unbounded`, the rule a
 canvas's damage keeps), marks the whole view (`WHOLE_FRAME`); one whose box is missing
 from its parent's tree marks nothing. Only a frame that CAN SHOW marks
-at all: laid out, at an area, its frame or the outermost frame holding
-it meeting the view (`frame_on_screen`), so the frames nobody sees,
+at all: laid out, at an area, and some of it painted in the view
+(`frame_on_screen`, which places its content box as the painter does,
+the scroll under a fixed box and every matrix included, at each frame's
+own scroll, through every frame up to the page on screen, and answers
+yes where it cannot say), so the frames nobody sees,
 hidden, empty or scrolled away, spoil no kept drawing even under a group,
 and what brings one into view (its parent's layout, a scroll) marks what
 it shows. A frame has a SCROLL of its own
