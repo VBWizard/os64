@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to a frame's scripts (IFRAME.md F.7.18,
-the as-built paragraphs for C2b-1 and C2b-2), against the scripted-page host's frame
-script cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
+"""One deliberate break at a time to a frame's scripts and its load
+(IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2, and F.7.8's
+for C3a), against the scripted-page host's frame script and load event
+cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 
 The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
@@ -123,7 +124,7 @@ mutants = [
     # A frame's parse end owes its DOMContentLoaded, which waits for its
     # deferred scripts; a member made after the parse reads interactive.
     ('frame-parse-end-owes-loaded', YONDER,
-     '    yonder_scripts_parse_ended(m);\n    c->frame_loaded_owed = true;',
+     '    yonder_scripts_parse_ended(m);\n    c->frame_events_owed |= FRAME_OWES_DOM_LOADED;',
      '    yonder_scripts_parse_ended(m);', CASES),
     ('frame-loaded-waits-for-defer', YONDER,
      '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
@@ -137,10 +138,11 @@ mutants = [
     # What a document is owed goes with it: one a navigation will replace,
     # and one a commit replaced.
     ('frame-navigation-drops-loaded-owed', YONDER,
-     '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));\n    c->frame_loaded_owed = false;',
+     '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));\n'
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));', CASES),
     ('frame-commit-drops-loaded-owed', YONDER,
-     '    c->frame_navigated = true;\n    c->frame_loaded_owed = false;',
+     '    c->frame_navigated = true;\n    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '    c->frame_navigated = true;', CASES),
     # A navigation that loads nothing ends nothing.
     ('frame-javascript-ends-nothing', YONDER,
@@ -174,6 +176,103 @@ mutants = [
     ('frame-storage-not-its-roots', SCRIPTS,
      '    options->url = s->url;',
      '    options->url = s->frame != NULL ? s->root->url : s->url;', CASES),
+    # C3a: A FRAME'S LOAD. Its parse's end owes its load step, which waits
+    # for its DOMContentLoaded, its sheets and its own frames.
+    ('frame-parse-end-owes-load', YONDER,
+     '    c->frame_events_owed |= FRAME_OWES_LOAD;\n    frames_wait_begin(',
+     '    frames_wait_begin(', CASES),
+    ('frame-load-after-dom-loaded', YONDER,
+     '    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 && c->frames_loading == 0 &&',
+     '    return c->frames_loading == 0 &&', CASES),
+    ('frame-load-waits-for-its-frames', YONDER,
+     '    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 && c->frames_loading == 0 &&',
+     '    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 &&', CASES),
+    ('frame-load-waits-for-sheets', YONDER,
+     '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)\n        return false;\n    for',
+     '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due || true)\n        return false;\n    for', CASES),
+    ('frame-sheets-wait-bounded', YONDER,
+     '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)\n        return false;\n    for',
+     '    if (c->frame_sheets_due == 0)\n        return false;\n    for', CASES),
+    # Its load step owes its iframe's load; a refusal or a failure owes it
+    # too, and the starting blank of an iframe with no src.
+    ('frame-load-owes-element-load', YONDER,
+     '    c->frame_events_owed = (uint8_t)((c->frame_events_owed & ~FRAME_OWES_LOAD) | FRAME_OWES_ELEMENT_LOAD);',
+     '    c->frame_events_owed = (uint8_t)(c->frame_events_owed & ~FRAME_OWES_LOAD);', CASES),
+    ('frame-fails-owes-element-load', YONDER,
+     '    c->frame_failed = true;\n    c->frame_events_owed |= FRAME_OWES_ELEMENT_LOAD;',
+     '    c->frame_failed = true;', CASES),
+    ('frame-starting-blank-owes-element-load', YONDER,
+     '            c->loaded = c->load_begun = true;\n            c->frame_events_owed |= FRAME_OWES_ELEMENT_LOAD;',
+     '            c->loaded = c->load_begun = true;', CASES),
+    ('frame-blank-commit-owes-load', YONDER,
+     '            frame_blank(c, NULL);\n            c->frame_events_owed |= FRAME_OWES_LOAD;',
+     '            frame_blank(c, NULL);', CASES),
+    # The iframe's load is the parent's, and fires for a frame still in
+    # the document only.
+    ('frame-element-load-in-the-frame', YONDER,
+     '    if (p->parent == NULL) {\n        yonder_scripts_t *host = page_scripts(p);',
+     '    if (p->parent == (void *)1) {\n        yonder_scripts_t *host = page_scripts(p);', CASES),
+    ('frame-element-load-for-a-removed-frame', YONDER,
+     '    if (c->frame_going || page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL ||\n'
+     '        !frames_connected(c->frame_doc, element))',
+     '    if (page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL)', CASES),
+    # THE COUNT: a frame joins before its parent's load, leaves by its
+    # iframe's load unless loading again, by its departure and by the wait.
+    ('frame-count-no-join', YONDER,
+     '    frame_load_end(c, true);\n    frame_count_join(c);\n    switch (verdict) {',
+     '    frame_load_end(c, true);\n    switch (verdict) {', CASES),
+    ('frame-count-joins-after-load', YONDER,
+     '    if (c->frame_counted || p->load_begun || page_scripts(page_root(p)) == NULL)',
+     '    if (c->frame_counted || page_scripts(page_root(p)) == NULL)', CASES),
+    ('frame-count-owed-load-holds-births', YONDER,
+     'static void page_load_owe(Page *p)\n{\n    p->load_begun = true;',
+     'static void page_load_owe(Page *p)\n{', CASES),
+    ('frame-count-leaves-while-loading-again', YONDER,
+     '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)\n        frame_count_leave(',
+     '    if (true)\n        frame_count_leave(', CASES),
+    ('frame-count-departure-keeps', YONDER,
+     'static void frames_going(Page *c)\n{\n    frame_count_leave(c, FRAME_LEAVES_DEPARTED);',
+     'static void frames_going(Page *c)\n{', CASES),
+    ('frame-count-free-keeps', YONDER,
+     'static void page_child_free(Page *child)\n{\n    frame_count_leave(child, FRAME_LEAVES_DEPARTED);',
+     'static void page_child_free(Page *child)\n{', CASES),
+    ('frame-count-last-owes-root-load', YONDER,
+     '        p->frames_wait_due = 0;\n        page_load_owe(p);',
+     '        p->frames_wait_due = 0;', CASES),
+    ('frame-element-load-survives-navigation', YONDER,
+     '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)',
+     '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_ELEMENT_LOAD)', CASES),
+    # THE ROOT: inline with nothing loading; else it waits, bounded.
+    ('root-load-waits-for-no-frame', YONDER,
+     '    if (g.page.frames_loading > 0)\n        frames_wait_begin(',
+     '    if (g.page.frames_loading >= 0)\n        frames_wait_begin(', CASES),
+    ('root-load-never-waits', YONDER,
+     '    if (g.page.frames_loading > 0)\n        frames_wait_begin(',
+     '    if (g.page.frames_loading > 999)\n        frames_wait_begin(', CASES),
+    ('root-wait-unbounded', YONDER,
+     '    if ((c->frame_events_owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now))\n        frame_count_leave(',
+     '    if (false)\n        frame_count_leave(', CASES),
+    ('root-wait-a-millisecond-early', YONDER,
+     '    return c->parent->frames_wait_due != 0 && c->parent->frames_wait_due <= now;',
+     '    return c->parent->frames_wait_due != 0 && c->parent->frames_wait_due <= now + 1;', CASES),
+    ('root-wait-forgets-late-joiners', YONDER,
+     '    if (p->frames_wait_due != 0)\n        c->frame_events_owed |= FRAME_HOLDS_WAIT;',
+     '', CASES),
+    # THE RECORD: the frames line, and which frames held the wait.
+    ('record-no-frames-line', YONDER,
+     '    reading_key_fact(p);\n    diag_frames(p);',
+     '    reading_key_fact(p);', CASES),
+    ('record-forgets-the-held', YONDER,
+     '    c->frame_held = why == FRAME_LEAVES_WAIT_RAN_OUT;',
+     '    c->frame_held = false;', CASES),
+    # A member made after the load has begun reads complete.
+    ('frame-made-after-load-complete', SCRIPTS,
+     '                 : document->loaded  ? OS64_DOM_COMPLETE\n',
+     '', CASES),
+    # An iframe's load the root cannot hear runs no task.
+    ('element-load-unheard-takes-a-turn', YONDER,
+     '        if (!yonder_scripts_alive(host) || !yonder_scripts_listens(host, "load"))',
+     '        if (!yonder_scripts_alive(host))', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
