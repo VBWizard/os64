@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - layout - child</title>
+<style>
+body{margin:0;background:#fff8e8;font:14px sans-serif}
+#wide{display:block;background:#4f6a3a;color:#fff;padding:4px}
+#narrow{display:none;background:#b5562f;color:#fff;padding:4px}
+@media (max-width:400px){#wide{display:none}#narrow{display:block}}
+#half{height:50vh;background:#cfdbe2}
+</style>
+<p id="wide">This frame is wider than 400 px.</p>
+<p id="narrow">This frame is 400 px wide or narrower.</p>
+<div id="half">50vh: half this frame's height.</div>
