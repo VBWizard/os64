@@ -184,6 +184,37 @@ static void frames_geometry_round(void) {
     s_unseen_canvases=NULL;
     s_nunseen_canvases=s_unseen_cap=0;
 
+    /* Two frames' canvases drawn in turn: the memo names the frame whose
+     * document holds the canvas, never the last one found, so each turn
+     * walks once and marks the frame it is in. A paint after each turn
+     * spends its damage, which is otherwise visited again at the next. */
+    fake_answer(NULL,"https://fixture.test/cv.html",200,html_type,FRAMES_CANVAS_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=cv.html></iframe><iframe id=b src=cv.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    /* Each child's own script drew at its load: that damage painted first. */
+    frames_scripts_settle();
+    os64_free(stand_in_shot());
+    static const char *const draw_in="document.getElementById('%s').contentDocument.getElementById('c')"
+        ".getContext('2d').fillRect(0,0,5,5)";
+    char draw[200];
+    bool memo_follows=a!=NULL && b!=NULL;
+    /* The first turn draws in the frame the memo does not name. */
+    Page *first=s_canvas_frame==a ? b : a, *second=first==a ? b : a;
+    for (int i=0;memo_follows && i<4;i++) {
+        Page *f=i%2==0 ? first : second;
+        walks=s_canvas_page_walks;
+        snprintf(draw,sizeof(draw),draw_in,f==a ? "a" : "b");
+        memo_follows=frames_js(draw) && s_canvas_frame==f && s_canvas_page_walks==walks+1;
+        os64_free(stand_in_shot());
+    }
+    check(memo_follows,"frames canvas: two frames' canvases drawn in turn each find their own frame, one walk a turn");
+    frames_load_drop();
+
     /* A part of a frame's document is joined with each backdrop of that
      * document it reaches, the backdrop's box and what it paints. */
     fake_answer(NULL,"https://fixture.test/bd.html",200,html_type,
@@ -389,6 +420,24 @@ static void frames_reads_round(const char *html_type) {
           "frames reads: and the frame's scroll with nothing laid out is quiet, not an exception");
     check(frames_js(change_b) && frames_js(read_b) && os64_streq(probe_text_of("r"),"50,20") && !a->frame_judged.refused,
           "frames reads: a read after the frame changes lays it out");
+    /* A refusal with no restage owed keeps the frame's tree (a new zoom,
+     * its document unchanged, where the refusals above restaged and gave
+     * the tree up): the read still answers zeros, never that tree laid out
+     * at the old zoom. The root is made current at the new zoom first,
+     * with no turn (a turn would lay the frame out too), so the refusal
+     * is the frame's. */
+    /* #r cleared, so what the read writes is the answer. */
+    (void)frames_js("document.getElementById('r').textContent='-'");
+    g.zoom=2000;
+    check(script_current(g.view.bounds.w>0 ? g.view.bounds.w : 1,g.view.bounds.h>0 ? g.view.bounds.h : 1,READ_RECTS) &&
+          g.page.laid_zoom==2000 && a->laid_zoom==1000,
+          "frames reads: the root is laid out at twice the zoom, the frame not yet");
+    geometry_refuse_layout=true;
+    (void)frames_js(read_b);
+    geometry_refuse_layout=false;
+    check(os64_streq(probe_text_of("r"),"0,0") && a->frame_judged.refused && a->tree!=NULL && a->laid_zoom==1000,
+          "frames reads: a refused layout that keeps the frame's tree reads zeros, not that tree");
+    g.zoom=1000;
     frames_load_drop();
 
     frames_reads_boxless(html_type);
@@ -584,6 +633,12 @@ static void frames_reads_many(const char *html_type) {
 /* A frame holding one 120 by 60 frame of the child above. */
 #define FRAMES_START_OUTER "<style>body{margin:0}iframe{display:block;border:0;width:120px;height:60px}</style>" \
     "<iframe id=i src=s2.html></iframe>"
+/* A child that reads its width, has its parent narrow its frame to 150,
+ * and reads again: the second read lays it out at its new box. */
+#define FRAMES_START_RESIZER "<style>body{margin:0}</style><p id=o></p><script>" \
+    "try{var w=document.body.offsetWidth;parent.document.getElementById('w').style.width='150px';" \
+    "document.getElementById('o').textContent=[w,document.body.offsetWidth].join(',')}" \
+    "catch(e){document.getElementById('o').textContent=e.name}</script>"
 /* The root's frames, 200 by 100, the reads' #r before them. */
 #define FRAMES_START_ROOT "<style>iframe{display:block;border:0;width:200px;height:100px}</style><p id=r hidden></p>"
 /* Frame `id` of whichever root holds it: the page on screen, the page
@@ -612,13 +667,16 @@ static void frames_start_answers(const char *html_type) {
     fake_answer(NULL,"http://fixture.test/s2.html",200,html_type,FRAMES_START_CHILD);
     fake_answer(NULL,"http://fixture.test/s3.html",200,html_type,FRAMES_START_CHILD);
     fake_answer(NULL,"http://fixture.test/o.html",200,html_type,FRAMES_START_OUTER);
+    fake_answer(NULL,"http://fixture.test/s4.html",200,html_type,FRAMES_START_RESIZER);
 }
 /* A ROOT NOT ON SCREEN: a frame's start-up script reads its boxes while
  * its root is shown, held for its sheets, waiting on a blocking script,
  * and still arriving, and none of them throws: each reads the frame's box
- * in the root's measured layout (frame_current), two deep as well, and a
- * frame with no box reads zeros. Once the root is shown a frame whose box
- * changed meanwhile hears one resize and reads the new size. */
+ * in the root's measured layout (frame_current), two deep as well, a
+ * frame with no box reads zeros, and a frame whose box is narrowed between
+ * two of its reads is laid out again at the new one. Once the root is
+ * shown a frame whose box changed meanwhile hears one resize and reads the
+ * new size. */
 static void frames_reads_unshown(const char *html_type) {
     static const char *const shapes[]={"shown","held for its sheet","waiting on a blocking script","arriving"};
     char name[200];
@@ -638,7 +696,8 @@ static void frames_reads_unshown(const char *html_type) {
             loop_page(shape==0 ? FRAMES_START_ROOT "<iframe id=a src=s.html></iframe>"
                       : shape==1 ? "<link rel=stylesheet href=late.css>" FRAMES_START_ROOT "<iframe id=a src=s.html></iframe>"
                       : FRAMES_START_ROOT "<iframe id=a src=s.html></iframe><iframe id=b src=o.html></iframe>"
-                        "<iframe id=z src=s3.html style=display:none></iframe><script src=slow.js></script><p>after</p>");
+                        "<iframe id=z src=s3.html style=display:none></iframe><iframe id=w src=s4.html></iframe>"
+                        "<script src=slow.js></script><p>after</p>");
         }
         frames_start_settle();
         Page *a=frames_start_frame("a");
@@ -652,6 +711,9 @@ static void frames_reads_unshown(const char *html_type) {
             Page *z=frames_start_frame("z");
             check(z!=NULL && os64_streq(frames_text_in(z,"o"),"0,0,0"),
                   "frames start: a frame with no box under a root not on screen reads zeros, not an exception");
+            Page *w=frames_start_frame("w");
+            check(w!=NULL && os64_streq(frames_text_in(w,"o"),"200,150"),
+                  "frames start: under a root not on screen, a frame whose box was narrowed is laid out again at it");
             /* The script lands and widens frame a: once the root is shown
              * the frame is laid out at its new box and hears it. */
             check(script_land("slow.js","document.getElementById('a').style.width='250px'"),
@@ -659,6 +721,22 @@ static void frames_reads_unshown(const char *html_type) {
         }
         if (shape==1)
             check(sheet_land("late.css","p{color:red}"),"frames start: the held sheet lands");
+        if (shape==3) {
+            /* The rest arrives with a script that widens frame a and reads
+             * it, which owes its view step on the arriving root, and the
+             * page ends: the shown root takes that step with the frame,
+             * heard once, its count level with the marks. */
+            const char *rest="<script>document.getElementById('a').style.width='250px';"
+                "document.getElementById('a').contentDocument.body.offsetWidth</script>";
+            stream_post_body((const uint8_t *)rest,strlen(rest),YONDER_STREAM_CHUNK);
+            stream_post_verdict(true,OS64_FETCH_OK,"");
+            frames_start_settle();
+            frames_reads_settle();
+            a=frames_start_frame("a");
+            check(a!=NULL && page_root(a)==&g.page && g.page.frames_view_owed==0 && !a->frame_view_owed &&
+                  os64_streq(frames_read("[A.innerWidth,A.heard.join(' ')]"),"250,resize:250"),
+                  "frames start: a view step owed while the page arrived is taken once shown, its count moved with it");
+        }
         if (shape!=3) {
             frames_start_settle();
             frames_reads_settle();

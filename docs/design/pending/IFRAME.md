@@ -858,8 +858,9 @@ parent. `scrollIntoView` is built in no document. Cases:
 `tools/test_yonder_frames_geometry.inc` (`YONDER_FRAMES_ONLY=geometry`):
 a frame's canvas drawn by its own script, by its parent's and by its own
 task, each marked where it shows, a frame's found by one walk at most
-and then for 100 passes by none, the root's by none, and the memo
-forgotten with the frame; its keeps in the frame's cache; a canvas out of the
+and then for 100 passes by none, the root's by none, the memo
+forgotten with the frame, and two frames' canvases drawn in turn each
+finding their own frame by one walk; its keeps in the frame's cache; a canvas out of the
 frame's view, a frame out of the page's and one with no box acknowledged
 unseen, and a going frame's marking nothing; a part joined with a backdrop and
 one out of its reach not; the view at two zooms; a box read with nothing
@@ -874,16 +875,20 @@ display frames over one quiet frame and over 64
 asking nothing; the two cross-realm reads; a parent's observer laying out
 its frame and itself; a read whose layout of the frame is refused
 reading zeros, not an exception, a read after it with nothing changed
-reading zeros too, the frame's scroll then quiet, and one after the
-frame changes laying it out; a frame with no
+reading zeros too, the frame's scroll then quiet, one after the
+frame changes laying it out, and a refusal that keeps the frame's tree
+(a new zoom, nothing to restage) reading zeros, not that tree; a frame with no
 box read at 0 by 0, laid out once, painted not at all, and corrected by
 one `resize` when given its box; two frames read in turn, each read
 laying out only its own chain; a frame's start-up script reading its
 canvas's box, its body's `offsetWidth` and its view under a root shown,
 held for its sheet, waiting on a blocking script and still arriving,
 each its box and no exception, two deep as well, a frame with no box
-there reading zeros, and, once the root is shown, a frame whose box
-changed meanwhile hearing one `resize`; and, in the paint cases, a frame
+there reading zeros, a frame narrowed between two of its reads laid out
+again at its new box, and, once the root is shown, a frame whose box
+changed meanwhile hearing one `resize`, and a view step owed while the
+page arrived taken once it is shown, its root's count moved with it;
+and, in the paint cases, a frame
 below the paint's bound read as one with no box with only it laid out.
 
 **As built, F.10.1 (#863): input reaches a frame.** A person's pointer and
