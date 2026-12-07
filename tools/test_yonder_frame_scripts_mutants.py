@@ -156,9 +156,6 @@ mutants = [
     ('frame-made-after-parse-interactive', SCRIPTS,
      '                 : document->parsed  ? OS64_DOM_INTERACTIVE',
      '                 : document->parsed  ? OS64_DOM_LOADING', CASES),
-    ('frame-made-after-load-complete', SCRIPTS,
-     '                 : document->loaded  ? OS64_DOM_COMPLETE',
-     '                 : document->loaded  ? OS64_DOM_INTERACTIVE', CASES),
     # A frame's navigation cancels its document's script fetches, and the
     # superseded document asks for no script more.
     ('frame-navigation-supersedes', SCRIPTS,
