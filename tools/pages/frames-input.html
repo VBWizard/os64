@@ -10,6 +10,8 @@
   each line turns to pass when what it says has happened, and the title
   counts them ("frames input N/8"). A frame tells its parent by postMessage
   what it heard, so the cross-origin one is judged as the same-origin one.
+  With modern = off the classic DOM has no postMessage, so the lines stay
+  at wait and each frame's own text ("same heard 2: key k") is the verdict.
 -->
 <style>
 body{margin:0;background:#efece6;color:#2f2b25;font:16px sans-serif}
@@ -34,8 +36,9 @@ key, then click this page's background.</p>
 (function () {
     var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
     var self = location.protocol + '//' + location.host;
-    document.getElementById('same').src = 'frames-input-child.html?who=same';
-    document.getElementById('cross').src = other + '/frames-input-child.html?who=cross';
+    // setAttribute, because the classic DOM reflects src on images alone.
+    document.getElementById('same').setAttribute('src', 'frames-input-child.html?who=same');
+    document.getElementById('cross').setAttribute('src', other + '/frames-input-child.html?who=cross');
     var parentClicksInFrames = 0, parentKeys = 0, focusIn = false, blurAt = '', back = false;
     var lines = [
         ['same', 'click', 'the left frame hears its click, at a point in its own viewport'],

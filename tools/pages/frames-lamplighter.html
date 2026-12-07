@@ -68,7 +68,7 @@ function watchKeys(d, item, passedBefore, total) {
 // http the frame is of this page's origin, so its document is this page's
 // to read; opened from a file each file is an origin of its own, the read
 // is refused, and every check that needs it says so in a neutral line and
-// is left out of the title's count.
+// is left out of the title's count, which then counts one check.
 setTimeout(function () {
     var f = document.getElementById('game'), w = f.contentWindow, d = null, title = '', lamps = false;
     try {
@@ -109,8 +109,11 @@ setTimeout(function () {
     } else {
         keys.textContent = 'look  keys reach the frame (click the box, then W, A, S or D move the keeper): ' + refused;
     }
-    document.title = 'frames lamplighter ' + passed + '/' + total + (d ? '' : ' (from a file)');
-    console.log('RESULT ' + document.title);
+    // The window's bar holds 22 characters of a page's title before it cuts
+    // with "...", and "frames lamplighter 1/1" is all 22, so the title is
+    // the count alone and the console's line says where the page came from.
+    document.title = 'frames lamplighter ' + passed + '/' + total;
+    console.log('RESULT ' + document.title + (d ? '' : ' (from a file)'));
 }, 2000);
 </script>
 </main>
