@@ -7242,9 +7242,6 @@ static void reporting_teardown(void)
     check(teardown_log_count == 1, "clean next-page retirement emits no additional reclaimed-leak log");
 }
 
-/* The worker's answer to the sheet job whose address ends with `tail`: the
- * sheet `css`, or NULL for a fetch that failed. False when no such job is
- * out. */
 /* Whether a sheet whose address ends in `tail` is out. */
 static bool sheet_asked(const char *tail) {
     for(int i=0;i<nsheet_jobs;i++) {
@@ -7254,6 +7251,9 @@ static bool sheet_asked(const char *tail) {
     }
     return false;
 }
+/* The worker's answer to the sheet job whose address ends with `tail`: the
+ * sheet `css`, or NULL for a fetch that failed. False when no such job is
+ * out. */
 static bool sheet_land(const char *tail, const char *css) {
     for(int i=0;i<nsheet_jobs;i++) {
         yonder_sheet_job_t *job=sheet_jobs[i].job;
@@ -17102,6 +17102,77 @@ static void frames_layout_round(bool measure) {
             frames_load_drop();
         }
         check(found,"frames layout: an allocation failure refuses a frame's restaged layout");
+    }
+
+    /* A frame no layout is sure to reach restages at once (frame_stalled).
+     * Its parent frame's layout refused at a resize (an allocation failed):
+     * a script links a sheet in the laid-out child, and the gathering asks
+     * for it in that pass. Then, the parent off screen, a script changes
+     * the parent's document and links a sheet in the child: the child's
+     * restage waits for the parent's layout, which is refused, and the
+     * refusal restages the child in that walk. */
+    for (int off=0;off<2;off++) {
+        bool found=false;
+        const char *what=off ? "frames layout: the parent's refusal restages the child in the walk that refused it"
+                             : "frames layout: under a refused parent, the child's new sheet is asked for at once";
+        for (int cut=1;cut<600 && !found;cut++) {
+            fake_answer(NULL,"https://fixture.test/n.html",200,html_type,
+                        "<p id=y>n</p><iframe id=b src=c.html style='width:100px;height:50px;border:0'></iframe>");
+            fake_answer(NULL,"https://fixture.test/c.html",200,html_type,"<p id=x>c</p>");
+            frames_load_page(off ? "<div style=height:3000px></div><iframe id=a src=n.html "
+                                   "style='width:300px;height:150px;border:0'></iframe>"
+                                 : "<iframe id=a src=n.html style='width:300px;height:150px;border:0'></iframe>",
+                             "https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            (void)frames_lay_all();
+            a=frames_of(&g.page,"a");
+            Page *b=a!=NULL ? frames_of(a,"b") : NULL;
+            if (b==NULL || a->tree==NULL || b->tree==NULL) {
+                check(false,what);
+                frames_load_drop();
+                break;
+            }
+            static const char link_b[]="var d=document.getElementById('a').contentDocument.getElementById('b')"
+                                       ".contentDocument,l=d.createElement('link');l.rel='stylesheet';"
+                                       "l.href='t.css';d.head.appendChild(l)";
+            if (off) {
+                (void)frames_js("document.getElementById('a').contentDocument.getElementById('y')"
+                                ".textContent='changed'");
+                (void)frames_js(link_b);
+                s_frames_owed=true;
+                frames_resources();
+                if (!b->frame_restage_owed || sheet_asked("t.css") || frame_on_screen(a)) {
+                    check(false,what);
+                    frames_load_drop();
+                    break;
+                }
+                fail_at=attempts+cut;
+                (void)frames_lay_out();
+                fail_at=0;
+                if (a->frame_judged.refused) {
+                    found=true;
+                    check(!b->frame_restage_owed && b->tree==NULL && b->cascade==NULL && sheet_asked("t.css"),what);
+                }
+            } else {
+                (void)frames_js("document.getElementById('a').style.width='280px'");
+                (void)script_rebuild();
+                fail_at=attempts+cut;
+                (void)frames_lay_out();
+                fail_at=0;
+                if (a->frame_judged.refused && a->tree!=NULL && b->tree!=NULL) {
+                    found=true;
+                    (void)frames_js(link_b);
+                    s_frames_owed=true;
+                    frames_resources();
+                    check(!b->frame_restage_owed && b->tree==NULL && b->cascade==NULL && sheet_asked("t.css"),what);
+                }
+            }
+            while (sheet_land("t.css",NULL)) {}
+            frames_load_drop();
+        }
+        check(found,off ? "frames layout: an allocation failure refuses an off-screen parent frame's layout"
+                        : "frames layout: an allocation failure refuses a parent frame's layout at a resize");
     }
 
     /* A frame found with no box or an empty one is looked at again only

@@ -555,10 +555,14 @@ so once; one refused after restaging its sheets keeps the new table and
 the requests it made and gives up its tree and cascade, which name the old
 table's sheets, so it draws nothing until a layout of it succeeds. A laid-out frame's sheet table
 is restaged at its next layout, the old table kept until the new cascade
-replaces the one naming its sheets; one with no box to be laid out in is
-restaged at once and gives up its tree and cascade for it
-(`frame_restage_now`), so a sheet its document links is asked for at once
-and it is laid out, with that sheet, when its box gains area. THE BUDGET: at least one owed frame a
+replaces the one naming its sheets. That wait is sound only where the
+layout is sure to come: a frame no layout is sure to reach (`frame_stalled`:
+its box absent or empty, or a frame round it with no tree, no box, or its
+layout refused at what it reads now) is restaged at once and gives up its
+tree and cascade for it (`frame_restage_now`), so a sheet its document
+links is asked for at once and it is laid out, with that sheet, when its
+layout comes; a refused layout restages the frames inside it that owe one
+in its own walk. THE BUDGET: at least one owed frame a
 pass, then more while their layouts have taken under 8 ms, the frames on
 screen first, each in the tree's order so a frame follows the frame
 holding it; the time is what `page_lay_out` counts into its stage, and the
@@ -579,7 +583,8 @@ with nothing owed laying nothing out, a commit dropping the tree, empty
 and absent boxes, the sheets' wait ended by an arrival and by its
 deadline, a nested frame, the settings and a control's value, a refused
 layout and one refused after its restage, a restage under a live cascade
-and one in a frame with no box,
+and one in a frame with no box, a restage under a refused parent frame and
+one its parent's refusal makes,
 thirty hidden frames costing no
 lookups, sixty-four waiting frames reading the clock once a walk, a
 frame's sheets judged in its viewport and again when dark pages switch on
