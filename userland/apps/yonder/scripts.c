@@ -180,7 +180,8 @@ struct yonder_scripts {
     os64_dom_readiness_t readiness;
     char *referrer;
     // A member whose document inherits its origin (about:blank): the
-    // address of the document it inherits from, its holder's, a copy, which
+    // address of the document it inherits from, its holder's or the root's,
+    // a copy, which
     // its document.cookie is of (requester_address); NULL for any other
     // host, whose cookies are its own address's.
     char *requester;
