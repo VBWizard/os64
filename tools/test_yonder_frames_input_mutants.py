@@ -36,6 +36,14 @@ CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_script
 # keeps; none supplies a replacement expectation. A rule kept in two places
 # of one file is broken by a tuple of olds and a tuple of news, applied in
 # order.
+#
+# Three lines are kept by a second guard, so breaking one alone changes
+# nothing a case can see, and they have no mutant: inputs_run passing over
+# a going frame's queued input (the frame's context reads removed, so its
+# binding refuses the dispatch), input_scrub clearing frame_pointer_stale
+# (the next document's binding holds no pointer for the word to reach), and
+# press_let_go owing a Modern frame gesture's cancel (a path that can hold
+# such a gesture owes the cancel itself, or clears s_gesture first).
 mutants = [
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
@@ -66,8 +74,6 @@ mutants = [
      'static void input_scrub(Page *c, bool freed)\n{\n    if (c != NULL)\n        return;\n', CASES),
     ('frame-focus-not-handed-up', FRAMES,
      '    if (freed && s_focus_page == c)\n        s_focus_page = c->parent == &g.page ? NULL : c->parent;\n', '', CASES),
-    ('frame-scrub-keeps-stale', FRAMES,
-     '    c->frame_pointer_stale = false;\n', '', CASES),
     # The hit's memo is the hover chain: a level answers for its own frame
     # element alone.
     ('frame-memo-any-element', FRAMES,
@@ -110,9 +116,6 @@ mutants = [
     ('frame-going-keeps-focus', FRAMES,
      '    if (s_focus_page != NULL && page_in(s_focus_page, c))\n        s_focus_page = c->parent == &g.page ? NULL : c->parent;\n',
      '', CASES),
-    ('frame-going-inputs-run', YONDER,
-     '            if (in.doc == page_doc(in.page) && !in.page->frame_going)',
-     '            if (in.doc == page_doc(in.page))', CASES),
     # An unprevented primary press moves the focused document, in both
     # inputs; a cancelled one and another button's do not.
     ('frame-focus-cancelled-press-classic', YONDER,
@@ -133,8 +136,6 @@ mutants = [
     ('frame-gesture-outlives-buttons', POINTER,
      '    if (s_gesture != NULL && s_pointer_buttons == 0 && act != OS64_DOM_POINTER_UP)\n        s_gesture = NULL;\n',
      '', CASES),
-    ('frame-let-go-keeps-gesture', FRAMES,
-     '    if (s_gesture != NULL)\n        s_pointer_cancel_owed = true;\n', '', CASES),
     ('frame-press-outlives-buttons-classic', YONDER,
      '        if (s_press_page != NULL && (ev.mouse.buttons & 7) == 0)\n            press_let_go();\n', '', CASES),
     # A press's activation is the frame Page's, so a host born after it is

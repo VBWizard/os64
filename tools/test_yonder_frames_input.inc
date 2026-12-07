@@ -761,7 +761,8 @@ static void fi_going(bool modern) {
     frames_load_drop();
 
     /* An input queued for a frame before the walk marks it going is passed
-     * over (inputs_run), its document still the frame's. */
+     * over, its document still the frame's: inputs_run skips a going frame,
+     * and its removed context's binding would refuse it besides. */
     a=fi_page("","https://fixture.test/f.html",FI_CHILD_PLACES,modern);
     check(a!=NULL && frames_js("document.getElementById('a').remove()"),
           fi_name(name,sizeof(name),"the queued input's frame is removed"));
