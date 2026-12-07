@@ -110,7 +110,7 @@ mutants = [
       ' || (p != &g.page && at == NULL && mouse))'),
      ('            if (s_hover[j].told != NULL && (page_point_down(s_hover[j].page, x, y, &off) || true))\n'
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
-      ')'), CASES),
+      ' || (p != &g.page && at == NULL && mouse && false))'), CASES),
     # A frame that goes is gone for input at its mark, not at its free: its
     # queued input is passed over, its element still connected and its
     # host serving when it goes by gaining a sandbox; and the document
@@ -206,7 +206,8 @@ mutants = [
      '        if (c == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))', CASES),
     # A frame's layout moves its root's count of frames with controls.
     ('forms-count-not-moved', YONDER,
-     '    root->frames_with_controls += (n > 0) - (c->form_controls > 0);\n', '', CASES),
+     '    root->frames_with_controls += (n > 0) - (c->form_controls > 0);\n',
+     '    root->frames_with_controls += 0 * ((n > 0) - (c->form_controls > 0));\n', CASES),
     # A going frame's widgets go at its mark.
     ('forms-scrub-not-at-going', FRAMES,
      '    input_treeless(c);\n    forms_scrub(c, true);\n', '    input_treeless(c);\n', CASES),
