@@ -16815,23 +16815,19 @@ static void frames_script_cases(void) {
 
     /* A frame's document: "loading" while it is parsed, its deferred
      * script after the parse, then readystatechange and DOMContentLoaded,
-     * reading "interactive" (no load: C3); the page's DOMContentLoaded
-     * waits for no frame. */
-    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
-                "<p id=x>-</p><script>var heard=document.readyState+',';"
-                "document.addEventListener('DOMContentLoaded',function(){heard+='d'+document.readyState+','});"
-                "document.addEventListener('readystatechange',function(){heard+='r'+document.readyState+','});"
-                "setTimeout(function(){x.textContent=heard+document.readyState},5)</script>"
-                "<script defer src=d.js></script>");
-    frames_load_page("<p id=out>-</p><script>var pageheard='';document.addEventListener('DOMContentLoaded',"
-                     "function(){pageheard='page'})</script><iframe id=a src=f.html></iframe>",
-                     "https://fixture.test/page",true);
+     * reading "interactive" (no load: C3). */
+    static const char deferred_frame[]=
+        "<p id=x>-</p><script>var heard=document.readyState+',';"
+        "document.addEventListener('DOMContentLoaded',function(){heard+='d'+document.readyState+','});"
+        "document.addEventListener('readystatechange',function(){heard+='r'+document.readyState+','});"
+        "setTimeout(function(){x.textContent=heard+document.readyState},5)</script>"
+        "<script defer src=d.js></script>";
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
     check(a!=NULL && a->load==NULL && a->frame_loaded_owed,
           "frame scripts: a frame's DOMContentLoaded waits for its deferred script");
-    check(frames_js("out.textContent=pageheard") && probe_text_is("out","page"),
-          "frame scripts: the page's DOMContentLoaded waits for no frame");
     check(script_land("/d.js","heard+='defer'+document.readyState+','"),"frame scripts: the frame's deferred script lands");
     frames_scripts_settle();
     now_ms+=10;
@@ -16841,6 +16837,25 @@ static void frames_script_cases(void) {
           os64_streq(frames_text_in(a,"x"),"loading,deferloading,rinteractive,dinteractive,interactive"),
           "frame scripts: a frame's deferred script runs, then readystatechange and DOMContentLoaded, reading interactive");
     frames_load_drop();
+
+    /* The page's own DOMContentLoaded, on the arriving path that fires it,
+     * waits for no frame: its frame's deferred script never lands. */
+    {
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,deferred_frame);
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+    loop_page("<p id=out>-</p><script>document.addEventListener('DOMContentLoaded',"
+              "function(){out.textContent='page'})</script><iframe id=a src=f.html></iframe>");
+    (void)loop_settle();
+    (void)frames_load_settle(NULL);
+    (void)loop_settle();
+    Page *root=g.stream.active ? &g.stream.page : &g.page;
+    a=frames_of(root,"a");
+    check(os64_streq(frames_text_in(root,"out"),"page") && a!=NULL && a->frame_loaded_owed,
+          "frame scripts: the page's DOMContentLoaded waits for no frame's");
+    loop_drop();
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+    }
 
     /* A frame whose window is made after its parse reads "interactive",
      * and is owed no DOMContentLoaded. */
