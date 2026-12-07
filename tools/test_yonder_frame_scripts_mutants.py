@@ -146,6 +146,11 @@ mutants = [
     ('frame-javascript-ends-nothing', YONDER,
      '    if (verdict == WAY_FRAME_JAVASCRIPT)\n        return;\n    frame_load_end(c, true);',
      '    frame_load_end(c, true);\n    if (verdict == WAY_FRAME_JAVASCRIPT)\n        return;', CASES),
+    # A window made while a load awaits its head or a text body's first
+    # bytes reads the shown document as parsed.
+    ('frame-parsed-while-no-parser', YONDER,
+     '    document->parsed = c->load == NULL || c->load->parser == NULL;',
+     '    document->parsed = c->load == NULL || c->load->has_head == false;', CASES),
     ('frame-made-after-parse-interactive', SCRIPTS,
      '    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;',
      '    m->readiness = OS64_DOM_LOADING;', CASES),

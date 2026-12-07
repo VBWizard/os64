@@ -16021,6 +16021,24 @@ static bool frame_land(const char *url) {
     }
     return false;
 }
+/* The head alone of the frame trip that asked for `url`, a text/plain one,
+ * posted to its mailbox and no byte of its body: a text body's encoding
+ * waits for its first bytes. False when no such trip is out. */
+static bool frame_post_text_head(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) {
+        if (!os64_streq(frame_jobs[i].job->url,url)) continue;
+        way_head_t head;
+        memset(&head,0,sizeof(head));
+        head.status=200;
+        os64_strcopy(head.reason,sizeof(head.reason),"OK");
+        os64_strcopy(head.content_type,sizeof(head.content_type),"text/plain");
+        os64_strcopy(head.url,sizeof(head.url),url);
+        head.body=WAY_BODY_TEXT;
+        yonder_mail_post_head(frame_jobs[i].job->mail,&head);
+        return true;
+    }
+    return false;
+}
 /* Every trip out landed as it goes, the frames' turn taken (it births a
  * loaded document's own frames) and the loads' turn, until nothing is out
  * and no step runs; the passes whose loads' turn ran a step, counted in
@@ -16944,6 +16962,26 @@ static void frames_script_cases(void) {
           "frame scripts: a frame admitted after its parse reads interactive");
     a=frames_of(&g.page,"a");
     check(a!=NULL && !a->frame_loaded_owed,"frame scripts: a frame admitted after its parse is owed no DOMContentLoaded");
+    frames_load_drop();
+
+    /* A frame navigated to a text body, its head in and none of its bytes,
+     * still shows its parsed document: a window made for it then reads
+     * "interactive", not "loading". */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    {
+    bool set=frames_js("document.getElementById('a').src='t.txt'");
+    frames_turn();
+    (void)frames_load_turn();
+    bool headed=frame_post_text_head("https://fixture.test/t.txt");
+    (void)frames_load_turn();
+    a=frames_of(&g.page,"a");
+    check(set && headed && a!=NULL && a->load!=NULL && a->load->has_head && a->load->parser==NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","interactive"),
+          "frame scripts: a window made while a text body's first bytes are awaited reads the shown document interactive");
+    }
     frames_load_drop();
 
     /* THE SUPERSEDE: a frame navigated while its parse waits for a

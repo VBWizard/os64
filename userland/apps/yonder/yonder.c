@@ -976,10 +976,11 @@ typedef struct Page {
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
     int32_t frames_count;
-    // A FRAME'S DOMContentLoaded (frame_parse_over): owed its member since
-    // its document's parse ended, until its turn dispatches it or a commit
-    // replaces the document; `frame_ended_ms`, when that parse ended, so a
-    // timer due by then runs before it, as the root's do.
+    // A FRAME'S DOMContentLoaded (frame_parse_over): set, the parse of the
+    // document the frame shows has ended and that document is still to
+    // hear its DOMContentLoaded, which its turn dispatches; a document a
+    // navigation will replace is owed none. `frame_ended_ms`, when that
+    // parse ended, so a timer due by then runs before it, as the root's do.
     bool frame_loaded_owed;
     uint64_t frame_ended_ms;
     // The page's document arrived encrypted, as the head of its load said
@@ -4318,8 +4319,10 @@ static bool page_encrypted(Page *p)
 }
 
 // What frame `c`'s document is to its member host: the Page's serial, its
-// encryption, its Last-Modified, whether its parse is over (no load is
-// parsing it: a load commits the document it parses at its head), and its
+// encryption, its Last-Modified, whether its parse is over (no load holds
+// a parser: a load's parser is made with the document it commits, so a
+// load still waiting for its head, or for a text body's first bytes, is
+// parsing nothing, and the document shown is the one before), and its
 // referrer in `referrer` (`cap` bytes), the Referer
 // its parent's address gives a request for it by the default policy
 // (way_referrer; an inheriting document is its parent's own address), so
@@ -4337,7 +4340,7 @@ static void frame_document_of(Page *c, yonder_frame_document_t *document, char *
     document->serial = c->serial;
     document->referrer = referrer[0] != '\0' ? referrer : NULL;
     document->encrypted = page_encrypted(c);
-    document->parsed = c->load == NULL || c->load->state != FRAME_LOAD_PARSING;
+    document->parsed = c->load == NULL || c->load->parser == NULL;
     document->last_modified = c->frame_modified;
 }
 
