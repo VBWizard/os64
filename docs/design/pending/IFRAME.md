@@ -770,8 +770,11 @@ under a root not on screen in its box in its parent's layout (the
 root's measured one for the root's frame), at the zoom that is measured
 at, whenever its tree was laid out from anything else. Frames off the
 chain are not touched. What it lays out is charged to the reading script
-as the root's reads are. Under the page on screen a layout refused
-refuses the read (`InvalidStateError`). Under a root not on screen no
+as the root's reads are. Under the page on screen a read whose layout
+of the frame is refused is refused (`InvalidStateError`), and so is
+every read after it until what that layout was tried at moves
+(`frame_judged`, the rule the layouts' walk passes a refused frame over
+by). Under a root not on screen no
 read is refused: what cannot be laid out there (a root that could not be
 measured, a refusal, no memory) reads as a frame with no box, zeros, so a
 start-up script that sizes its canvas from its box never meets an
@@ -803,7 +806,14 @@ frame's turn (`frame_view_turn`) when something it could hear moved: its
 first layout or a new size, zoom or setting (`frame_lay_out`), or its
 scroll (`frame_scroll_set`) marks it (`frame_view_owe`) and counts it at
 its root (`frames_view_owed`), and the mark goes when its binding has no
-event left, so display frames with nothing moved ask no frame's view. A
+event left, so display frames with nothing moved ask no frame's view. In
+the frame's turn (`realms_frame`) the view step comes after the script
+its parse waits for and the steps its load owes that are due now, so a
+load held by a sheet or a child frame holds it back no more than it
+holds the frame's timers, and before its queued task, to which a view
+step with nothing to say hands on in the same turn. A root's host that
+retires or goes pays its frames' view steps (`frames_turn`): nobody is
+left to hear them, and no mark outlives its servicer. A
 frame's binding compares its size with what its scripts were last TOLD
 (libdom's `told_by_reads`: a read of `innerWidth` or `innerHeight`, or a
 step), so a size read before the frame's box was known (0 by 0, or the
@@ -856,9 +866,15 @@ one out of its reach not; the view at two zooms; a box read with nothing
 changed laying nothing out and a parent's write read back laying the
 frame out once; `scrollTo`, `scrollTop` and `elementFromPoint` in the
 frame; its scroll announced once; a wider box heard as one `resize` and a
-media list's `change`; display frames over one quiet frame and over 64
+media list's `change`; a frame whose load waits for its sheet hearing
+its `resize` and running its timer before its load fires; a root retired
+by a runaway with a frame's view step marked, the mark and the root's
+count cleared at the frames' turn and an idle pass owing nothing;
+display frames over one quiet frame and over 64
 asking nothing; the two cross-realm reads; a parent's observer laying out
-its frame and itself; a refused layout refusing the read; a frame with no
+its frame and itself; a read whose layout of the frame is refused
+refused, a read after it with nothing changed refused too, and one after
+the frame changes laying it out; a frame with no
 box read at 0 by 0, laid out once, painted not at all, and corrected by
 one `resize` when given its box; two frames read in turn, each read
 laying out only its own chain; a frame's start-up script reading its

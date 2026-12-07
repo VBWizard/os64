@@ -41,6 +41,7 @@ static void frames_reads_round(const char *html_type);
 static void frames_reads_boxless(const char *html_type);
 static void frames_reads_many(const char *html_type);
 static void frames_reads_unshown(const char *html_type);
+static void frames_reads_owed(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
         return;
@@ -352,33 +353,100 @@ static void frames_reads_round(const char *html_type) {
     /* Its callback would answer the next case's reads for it. */
     check(frames_js("io.disconnect()"),"frames reads: the parent stops observing");
 
-    /* A refused layout refuses the read. */
-    bool found=false;
-    for (size_t cut=1;cut<4000 && !found;cut++) {
-        char change[200];
-        snprintf(change,sizeof(change),"document.getElementById('a').contentDocument.getElementById('b')"
-                 ".style.marginTop='%upx'",(unsigned)(300+cut%2));
-        (void)frames_js(change);
-        s_frames_owed=true;
-        frames_resources();
-        fail_at=attempts+cut;
-        (void)frames_lay_out();
-        fail_at=0;
-        found=a->frame_judged.refused;
-    }
-    /* The frame's own turns first (its view step would take the read's
-     * pass): a refusal with nothing changed is not tried again. */
+    /* A read whose layout of the frame is refused (geometry_refuse_layout:
+     * only the frame changed, so the root lays nothing out; a node added,
+     * since a style's change alone is restyled in the tree it has) is
+     * refused, and so is a read after it with nothing changed
+     * (frame_judged); one after the frame changes lays it out. */
+    static const char *const read_b="var D=document.getElementById('a').contentDocument;"
+        "document.getElementById('r').textContent=(function(){try{"
+        "D.getElementById('b').getBoundingClientRect();return 'read'}catch(e){return e.name}})()";
+    static const char *const change_b="var D=document.getElementById('a').contentDocument;"
+        "D.body.appendChild(D.createElement('p'))";
+    check(frames_js(change_b),"frames reads: the parent changes the frame");
     frames_scripts_settle();
-    check(found && a->frame_judged.refused && frames_js("var D=document.getElementById('a').contentDocument;"
-                             "document.getElementById('r').textContent=(function(){try{"
-                             "D.getElementById('b').getBoundingClientRect();return 'read'}catch(e){return e.name}})()") &&
+    /* The root made current first (its own read, off the frame's chain),
+     * so the refusal is the frame's. */
+    check(frames_js("document.body.offsetWidth"),"frames reads: the parent reads its own layout");
+    geometry_refuse_layout=true;
+    (void)frames_js(read_b);
+    geometry_refuse_layout=false;
+    check(os64_streq(probe_text_of("r"),"InvalidStateError") && a->frame_judged.refused,"frames reads: a read whose layout of the frame is refused is refused");
+    check(frames_js("document.getElementById('r').textContent='-'") && frames_js(read_b) &&
           os64_streq(probe_text_of("r"),"InvalidStateError"),
-          "frames reads: a frame whose layout was refused refuses a read of its boxes");
+          "frames reads: and so is the next read, nothing changed");
+    check(frames_js(change_b) && frames_js(read_b) && os64_streq(probe_text_of("r"),"read") && !a->frame_judged.refused,
+          "frames reads: a read after the frame changes lays it out");
     frames_load_drop();
 
     frames_reads_boxless(html_type);
     frames_reads_many(html_type);
     frames_reads_unshown(html_type);
+    frames_reads_owed(html_type);
+}
+
+/* A FRAME'S VIEW STEP BESIDE ITS LOAD'S (realms_frame): a load held by a
+ * sheet is not due, so the frame hears its resize and runs its timer
+ * while it waits, and its load fires once the sheet is in; and a root's
+ * host that retires with a view step marked leaves no mark behind
+ * (frames_turn), so an idle pass after it owes nothing. */
+#define FRAMES_OWED_SCRIPT "<script>var w0=innerWidth;" \
+    "addEventListener('resize',function(){parent.note('resize:'+innerWidth)});" \
+    "addEventListener('load',function(){parent.note('load')})</script>"
+#define FRAMES_OWED_PARENT "<p id=out>-</p><script>function note(s){out.textContent+=','+s}</script>" \
+    "<iframe id=a src=f.html></iframe>"
+static void frames_reads_owed(const char *html_type) {
+    char *body=frames_long_body("one</p><link rel=stylesheet href=s.css><p>",64*1024);
+    size_t cap=strlen(body)+512;
+    char *framed=malloc(cap);
+    snprintf(framed,cap,"%s" FRAMES_OWED_SCRIPT,body);
+    free(body);
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,framed);
+    frames_load_page(FRAMES_OWED_PARENT,"https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    (void)frame_land("https://fixture.test/f.html");
+    for (int i=0;i<60;i++) { (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn(); }
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting &&
+          (a->frame_events_owed&FRAME_OWES_LOAD) && strstr(probe_text_of("out"),"load")==NULL,
+          "frames owed: a frame's load waits for its sheet");
+    check(frames_js("var f=document.getElementById('a');f.style.width='260px';f.contentDocument.body.offsetWidth;"
+                    "f.contentWindow.eval(\"setTimeout(function(){parent.note('timer')},0)\")") &&
+          a->frame_view_owed,
+          "frames owed: the parent widens the held frame and reads it, and the frame owes a view step");
+    frames_scripts_settle();
+    const char *out=probe_text_of("out");
+    check(strstr(out,"resize:260")!=NULL && strstr(out,"timer")!=NULL && strstr(out,"load")==NULL &&
+          (a->frame_events_owed&FRAME_OWES_LOAD) && !a->frame_view_owed,
+          "frames owed: a frame whose load is held hears its resize and runs its timer meanwhile");
+    check(sheet_land("s.css","p{color:red}"),"frames owed: the frame's sheet lands");
+    frames_scripts_settle();
+    out=probe_text_of("out");
+    size_t n=strlen(out);
+    check(n>5 && os64_streq(out+n-5,",load"),"frames owed: and its load fires after them");
+    frames_load_drop();
+
+    /* The root's host retired by a runaway with a view step marked. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p>f</p>" FRAMES_OWED_SCRIPT);
+    frames_load_page(FRAMES_OWED_PARENT,"https://fixture.test/page",true);
+    frames_reads_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && !a->frame_view_owed && g.page.frames_view_owed==0,
+          "frames owed: a frame laid out owes no view step");
+    yonder_scripts_set_execution_ms(g.page.scripts,50);
+    clock_step=1000;
+    (void)frames_js("var f=document.getElementById('a');f.style.width='260px';f.contentDocument.body.offsetWidth;"
+                    "for(;;){}");
+    clock_step=0;
+    check(!yonder_scripts_alive(g.page.scripts) && a->frame_view_owed && g.page.frames_view_owed==1,
+          "frames owed: a runaway retires the root with its frame's view step marked");
+    frames_turn();
+    check(!a->frame_view_owed && g.page.frames_view_owed==0,
+          "frames owed: the frames' turn after the retire clears the frame's mark and the root's count");
+    check(!frame_task_due(a,yonder_now_ms()) && !scripts_owed_at(g.page.scripts,&g.page,yonder_now_ms()),
+          "frames owed: an idle pass after it owes nothing");
+    frames_load_drop();
+    free(framed);
 }
 
 /* A FRAME WITH NO BOX: read before it has one, it says 0 by 0, which a

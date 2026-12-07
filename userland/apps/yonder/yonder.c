@@ -4284,7 +4284,8 @@ static bool s_frames_hosts_moved;
 // while any Page is going, the going are settled; and a tree nobody hears
 // has its steps done while its mark is up (frames_unheard_turn), one
 // compare a root when it is not. A host that retired or went this pass
-// (s_frames_hosts_moved) puts up the mark of every root nobody hears now.
+// (s_frames_hosts_moved) puts up the mark of every root nobody hears now,
+// and pays its frames' view steps (frame_view_paid).
 static void frames_turn(void)
 {
     if (!s_frames_switch)
@@ -4309,8 +4310,15 @@ static void frames_turn(void)
     }
     for (int32_t i = 0; i < w.nroots; i++) {
         Page *root = w.roots[i];
-        if (s_frames_hosts_moved && root->first_child != NULL && !frames_heard(root))
+        if (s_frames_hosts_moved && root->first_child != NULL && !frames_heard(root)) {
             root->frames_owed = true;
+            // Nor is a view step heard: each frame's mark goes, and the
+            // root's count with it, so none outlives the host that would
+            // have served it.
+            for (Page *c = (Page *)frames_next_in(root, root); root->frames_view_owed > 0 && c != NULL;
+                 c = (Page *)frames_next_in(root, c))
+                frame_view_paid(c);
+        }
         if (root->frames_owed)
             frames_unheard_turn(root);
     }
@@ -4778,6 +4786,7 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
             if (yonder_frame_depart(c->frame_host)) {
                 yonder_frame_free(c->frame_host);
                 c->frame_host = NULL;
+                frame_view_paid(c);
             }
             c->frame_refused = c->frame_windowless = true;
             frame_refusal_said(c->parent, a.why);
