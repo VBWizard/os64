@@ -16152,8 +16152,9 @@ static void frames_load_cases(void) {
                     "d('r').contentDocument===null,d('n').contentDocument!==null,d('b').contentDocument!==null].join(',')") &&
           probe_text_is("out","same,https://fixture.test/same.html,true,true,true,true,true"),
           "frames load: same-origin, its document is the parent's to read; another origin's is null behind a window");
-    /* readyState is moved by the host's DOMContentLoaded and load, which a
-     * frame's document does not have yet (C2 and C3; DEBTS § Frames). */
+    /* readyState is moved by the frame's DOMContentLoaded, dispatched in
+     * its turn, which these loads' turns do not run, and by its load (C3;
+     * DEBTS § Frames). */
     check(frames_js("document.getElementById('out').textContent=document.getElementById('s').contentDocument.readyState") &&
           probe_text_is("out","loading"),
           "frames load: a same-origin frame's readyState reads loading after its parse, until its own events move it");
