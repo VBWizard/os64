@@ -976,6 +976,13 @@ typedef struct Page {
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
     int32_t frames_count;
+    // The page's document arrived encrypted, as the head of its load said
+    // (a root's stream, a frame's FrameLoad); an inheriting frame
+    // document's is its parent's (page_encrypted).
+    bool encrypted;
+    // A frame's document's Last-Modified, epoch seconds, as its load's
+    // head said it (frame_commit); 0 for none, and for an empty document.
+    int64_t frame_modified;
     // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
     // version its sheets were last looked for at, and the version its model
     // and pictures were last gathered at, 0 for never; `frame_owed`, a sheet
@@ -1152,8 +1159,11 @@ typedef struct Page {
     yonder_svg_cache_t *svg_cache; // Created by window painting after page installation.
     // A frame's paint cache (paint.h), made at its first paint and freed
     // with its Page (page_child_free); the page on screen's is the window's
-    // (g.paint_cache), so a root's is NULL.
+    // (g.paint_cache), so a root's is NULL. `frame_paint_cache_refused`:
+    // making it found no memory, so the paints go without it, asking again
+    // only after the frame's next layout (pane_frame).
     yonder_paint_cache_t *frame_paint_cache;
+    bool frame_paint_cache_refused;
     // The form whose reply this is, when the reply was to a POST: what
     // Reload sends again. Its url is NULL otherwise.
     os64_page_request_t sent;
@@ -2257,6 +2267,7 @@ static flow_tree_t *profile_flow_layout(Page *p, int32_t width)
 }
 
 static yonder_scripts_t *page_scripts(const Page *p);
+static yonder_scripts_t *page_host(const Page *p);
 static yonder_scripts_t *scripts_for(uint64_t serial);
 // The blob URL store of the scripts `p` runs, wherever the page is in its
 // life (a page still on the stream has its scripts there): NULL without.
@@ -3764,6 +3775,7 @@ static void frame_load_end(Page *c, bool keep);
 static void frames_mark(Page *c, const os64_gui_rect_t *r);
 static flow_point_t page_scroll(const Page *p);
 static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to);
+static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
 
@@ -4156,8 +4168,12 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
         return;
     // The document the frame shows now, of its own origin: the one being
     // parsed joins mid-parse, and one still fetching is the document it had.
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
     yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
-                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin);
+                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
+                                                    &document);
     c->frame_doc_cluster = a.consumed;
     c->frame_host = a.frame;
     c->frame_refused = a.frame == NULL;
@@ -4187,7 +4203,11 @@ static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_
 // frame with a window keeping its window object (yonder_frame_navigate).
 // The body is parsed a slice at a time, one frame's slice a pass
 // (frames_load_turn); at its end the load is done and its slot goes to the
-// next QUEUED. No script runs in a frame's document, and no `load` fires.
+// next QUEUED. The parse stops at a classic script the frame runs
+// (frame_stop), the frame joining its root's cluster at its first
+// (frame_join), and goes on in the frame's turn once the script has run
+// (frame_resume); a stopped load is fed nothing meanwhile. No `load`
+// fires.
 //
 // A load ends at every state (frame_load_end): superseded by a new
 // navigation, or its page departing (page_departs) — its job cancelled,
@@ -4215,6 +4235,13 @@ typedef struct FrameLoad {
     uint8_t sniff[3];                   // a text body's first bytes, when they decide its encoding
     size_t sniff_len;
     yonder_verdict_t verdict;
+    // THE PARSE AT A SCRIPT (frame_parsed): `stopped`, the parser waits at
+    // a script the frame runs, which its turn runs (realms_frame) before
+    // the parse goes on, nothing fed meanwhile; `ending`, the stop was the
+    // end's own, so the parse is over once it goes on; `scriptless`, the
+    // frame's first script found no member to run in (frame_join), so the
+    // rest of its document is parsed without running any (frame_stop).
+    bool stopped, ending, scriptless;
 } FrameLoad;
 
 // The Pages with a load, those of them QUEUED, and the running ones by
@@ -4296,6 +4323,36 @@ static void page_origin(Page *p, way_origin_t *out)
         way_origin_of(page_address(p, &cap), 0, out);
 }
 
+// Whether `p`'s document arrived encrypted (Page.encrypted), an inheriting
+// document's as the document it inherits from.
+static bool page_encrypted(Page *p)
+{
+    while (p->parent != NULL && p->frame_inherits)
+        p = p->parent;
+    return p->encrypted;
+}
+
+// What frame `c`'s document is to its member host: the Page's serial, its
+// encryption, its Last-Modified, and its referrer in `referrer` (`cap` bytes), the Referer
+// its parent's address gives a request for it by the default policy
+// (way_referrer; an inheriting document is its parent's own address), so
+// none under a parent that is no http or https page.
+static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap)
+{
+    size_t have;
+    const char *from = page_address(c->parent, &have);
+    os64_url_t *to = os64_malloc(sizeof(*to));
+    referrer[0] = '\0';
+    if (to == NULL || os64_url_parse(c->frame_inherits ? from : c->way.url, to) != OS64_URL_OK ||
+        !way_referrer(from, to, referrer, cap))
+        referrer[0] = '\0';
+    os64_free(to);
+    document->serial = c->serial;
+    document->referrer = referrer[0] != '\0' ? referrer : NULL;
+    document->encrypted = page_encrypted(c);
+    document->last_modified = c->frame_modified;
+}
+
 // The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
 // of them in `urls` and `origins`; the answer is how many there are.
 static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
@@ -4327,14 +4384,16 @@ static bool frames_drop(Page *c)
 
 // `c` shows `doc` and `state` from now on (a parse's document, which may
 // still be growing, or an empty one), the document of `url`, of `origin`
-// (NULL: its parent's, an about:blank document's). The old document's
+// (NULL: its parent's, an about:blank document's), which arrived as `head`
+// says (its encryption and its Last-Modified; NULL for an empty document,
+// neither). The old document's
 // frames go first, then what the Page gathered of it (frame_document_leave),
 // then the old document, unless it is the cluster's. A frame with a window
 // gets the new document through yonder_frame_navigate, the same window
 // object; one refused that window goes on without one (frame_windowless).
 // False, nothing changed, while its frames cannot go.
 static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
-                         const way_origin_t *origin)
+                         const way_origin_t *origin, const way_head_t *head)
 {
     if (!frames_drop(c))
         return false;
@@ -4353,9 +4412,17 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     else
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
+    c->encrypted = head != NULL && head->encrypted;
+    if (head == NULL ||
+        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
+        c->frame_modified = 0;
     c->frames_placed = c->frames_src = 0;
     if (yonder_frame_binding(c->frame_host) != NULL) {
-        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin);
+        yonder_frame_document_t document;
+        char referrer[OS64_FETCH_URL_MAX];
+        frame_document_of(c, &document, referrer, sizeof(referrer));
+        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin,
+                                                           &document);
         c->frame_doc_cluster = a.consumed;
         if (a.frame == NULL) {
             if (yonder_frame_depart(c->frame_host)) {
@@ -4376,7 +4443,7 @@ static void frame_blank(Page *c, const way_origin_t *origin)
 {
     os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
     os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
-    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin)) {
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL)) {
         os64_page_state_free(state);
         os64_html_document_free(doc);
     }
@@ -4627,13 +4694,113 @@ static void frames_admit(void)
     }
 }
 
-// A parser call's answer: a stop at a script is resumed at once, since no
-// script runs in a frame's document. False when the parser refused.
-static bool frame_parsed(os64_html_parser_t *parser, int64_t r)
+static bool stream_host_make(void);
+
+static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap);
+static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_js_outcome_t *out);
+
+// The host of the page `c` is a frame of, made now if that page is
+// arriving and has none (stream_host_make), with its runtime and binding
+// (yonder_scripts_bind): what a frame's first script joins. NULL when there
+// is none to be had: a page with no host by now is read without scripts,
+// and one whose runtime could not be made is retired and says so as a
+// task's retire is said (frame_bind_failed).
+static yonder_scripts_t *frame_root_host(Page *c)
 {
-    while (r == OS64_HTML_SCRIPT)
-        r = os64_html_parser_resume(parser);
-    return r == OS64_HTML_OK;
+    Page *root = c;
+    while (root->parent != NULL)
+        root = root->parent;
+    if (root == &g.stream.page && !stream_host_make())
+        return NULL;
+    yonder_scripts_t *host = page_scripts(root);
+    os64_js_outcome_t out;
+    if (yonder_scripts_bind(host, &out))
+        return host;
+    if (out.status != OS64_JS_OK)
+        frame_bind_failed(host, c, &out);
+    return NULL;
+}
+
+// THE JOIN AT A FRAME'S FIRST SCRIPT (F7C2's note § 2): `c` is admitted as
+// script reading it would admit it (frame_wanted), its parent first when
+// that is a frame no script has touched. Its member, or NULL when it has
+// none and cannot be given one: it is going, its parent cannot join, its
+// root has no host, or it was or is now refused a window, which the record
+// says once (frame_refusal_said) and which is not asked again for this
+// frame.
+static yonder_scripts_t *frame_join(Page *c)
+{
+    if (c->frame_host != NULL)
+        return yonder_frame_member(c->frame_host);
+    if (c->frame_refused || c->frame_windowless || c->frame_going)
+        return NULL;
+    Page *parent = c->parent;
+    if (parent->parent != NULL && frame_join(parent) == NULL)
+        return NULL;
+    yonder_scripts_t *host = frame_root_host(c);
+    if (host == NULL)
+        return NULL;
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
+    yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, c->frame,
+                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
+                                                    &document);
+    c->frame_doc_cluster = a.consumed;
+    c->frame_host = a.frame;
+    c->frame_refused = a.frame == NULL;
+    if (a.frame == NULL)
+        frame_refusal_said(parent, a.why);
+    return yonder_frame_member(a.frame);
+}
+
+// The frame's parser stopped at `script`, decided by the root's rule
+// (stream_stop) with the settings the frame took from its page: scripts
+// off, or a module or an import map on a page without the Modern Web
+// surface, resume at once (the latter two a MISSING line on the root's
+// record). A frame's module and import map do not run (a MISSING line;
+// DEBTS.md, the row naming F.7.20). A frame whose first script finds no member parses
+// the rest of its document without scripts (FrameLoad.scriptless).
+// Otherwise its member decides (yonder_scripts_parser_stop).
+static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
+{
+    FrameLoad *l = c->load;
+    os64_dom_script_kind_t kind = os64_dom_script_kind(script);
+    yonder_diag_t *diag = frames_diag(c);
+    if (c->scripting && kind == OS64_DOM_SCRIPT_MODULE && !c->modern)
+        yonder_diag_missing(diag, "script", "module", 1);
+    if (c->scripting && kind == OS64_DOM_SCRIPT_IMPORTMAP && !c->modern)
+        yonder_diag_missing(diag, "script", "importmap", 1);
+    if (!c->scripting || l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
+        (kind != OS64_DOM_SCRIPT_CLASSIC && !c->modern))
+        return YONDER_STOP_RESUME;
+    if (kind != OS64_DOM_SCRIPT_CLASSIC) {
+        yonder_diag_missing(diag, "script", kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);
+        return YONDER_STOP_RESUME;
+    }
+    yonder_scripts_t *m = frame_join(c);
+    if (m == NULL) {
+        l->scriptless = true;
+        return YONDER_STOP_RESUME;
+    }
+    return yonder_scripts_parser_stop(m, script);
+}
+
+// A frame parser call's answer, acted on (stream_parsed's rule): a stop at
+// a script the frame does not run is resumed at once; one it runs leaves
+// the load stopped (FrameLoad.stopped) for the frame's turn. The answer is
+// the parser's last: OK, SCRIPT for a stop left standing, or a refusal.
+static int64_t frame_parsed(Page *c, int64_t r)
+{
+    FrameLoad *l = c->load;
+    while (r == OS64_HTML_SCRIPT) {
+        if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {
+            l->stopped = true;
+            return r;
+        }
+        r = os64_html_parser_resume(l->parser);
+    }
+    return r;
 }
 
 // The frame's head is in: a parser for its body (body_parser, the page's
@@ -4651,7 +4818,8 @@ static const char *frame_open(Page *c, const void *first, size_t n)
     way_origin_t origin;
     way_origin_of(l->head.url, 0, &origin);
     const char *why = state == NULL ? "no memory to read it"
-                    : !frame_commit(c, doc, state, l->head.url, &origin) ? "the frames in its document could not leave"
+                    : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
+                    ? "the frames in its document could not leave"
                     : NULL;
     if (why != NULL) {
         os64_page_state_free(state);
@@ -4672,7 +4840,7 @@ static const char *frame_open(Page *c, const void *first, size_t n)
         c->frame_fragment[0] = '\0';
     // Three bytes after <plaintext> cannot stop at a script or refuse.
     if (n != 0)
-        (void)frame_parsed(parser, os64_html_parser_feed(parser, first, n));
+        (void)frame_parsed(c, os64_html_parser_feed(parser, first, n));
     return NULL;
 }
 
@@ -4697,9 +4865,25 @@ static bool frame_left(const FrameLoad *l)
     return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
 }
 
-// The body has been parsed to its end, or there was none: the frame's
-// record says what went wrong, if anything did, and the load ends, its
-// parse finished.
+// The frame's parse is over: the record says what went wrong with its
+// load, if anything did, and the load ends.
+static void frame_load_finish(Page *c)
+{
+    FrameLoad *l = c->load;
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    if (l->verdict.fetch != OS64_FETCH_OK) {
+        os64_snprintf(line, sizeof(line), "failed (%s): %s", trim(l->verdict.reason), l->head.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    } else if (l->head.status >= 400) {
+        os64_snprintf(line, sizeof(line), "HTTP %d %s: %s", (int)l->head.status, l->head.reason, l->head.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    }
+    frame_load_end(c, true);
+}
+
+// The body has been taken to its end, or there was none: the parse is
+// ended, and is over (frame_load_finish) unless the end stopped at a
+// script (FrameLoad.ending), which the frame's turn finishes.
 static void frame_load_done(Page *c)
 {
     FrameLoad *l = c->load;
@@ -4723,15 +4907,65 @@ static void frame_load_done(Page *c)
         frame_load_fails(c, why);
         return;
     }
-    (void)frame_parsed(l->parser, os64_html_parser_end(l->parser));
-    if (l->verdict.fetch != OS64_FETCH_OK) {
-        os64_snprintf(line, sizeof(line), "failed (%s): %s", trim(l->verdict.reason), l->head.url);
-        yonder_diag_failed(frames_diag(c), "frame", line);
-    } else if (l->head.status >= 400) {
-        os64_snprintf(line, sizeof(line), "HTTP %d %s: %s", (int)l->head.status, l->head.reason, l->head.url);
-        yonder_diag_failed(frames_diag(c), "frame", line);
+    if (frame_parsed(c, os64_html_parser_end(l->parser)) == OS64_HTML_SCRIPT) {
+        l->ending = true;
+        return;
     }
-    frame_load_end(c, true);
+    frame_load_finish(c);
+}
+
+// THE FRAME'S TURN AT A STOPPED PARSE (stream_turn's, for a frame): a
+// script its stop connected runs first, one a turn, then the script the
+// parse waits for, as a task each, and then the parse goes on, as the
+// parser carrying on and not as a task (frame_goes_on); a script the next
+// stop waits for waits for a later turn. A task can end or replace the
+// load, or free the frame's host; the parse goes on only for the same
+// load, still stopped. True when a task ran.
+static void frame_goes_on(Page *c);
+static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    FrameLoad *l = c->load;
+    yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    *what = "script";
+    if (yonder_scripts_alive(m) && yonder_scripts_connected_pending(m))
+        return yonder_frame_connected_fire(c->frame_host, out);
+    bool ran = false;
+    if (yonder_scripts_alive(m) && yonder_scripts_blocking_ready(m)) {
+        ran = yonder_frame_blocking_fire(c->frame_host, out);
+        if (c->load != l || !l->stopped)
+            return ran;
+        m = yonder_frame_member(c->frame_host);
+        if (yonder_scripts_alive(m) && yonder_scripts_connected_pending(m))
+            return ran;
+    }
+    frame_goes_on(c);
+    return ran;
+}
+
+// Whether `c`'s parse waits at a script for a member that serves no more
+// (its root's host retired, say): no task of its can run, so the loads'
+// turn, and not the loop's tasks, takes it on (frames_load_turn).
+static bool frame_stop_orphaned(const Page *c)
+{
+    return c->load->stopped && !yonder_scripts_alive(yonder_frame_member(c->frame_host));
+}
+
+// A stopped parse going on, as the parser carrying on: fed again by the
+// loads' turn, which the pass's close rings, or done here when the body was
+// all taken while it waited, or over when the stop was the end's.
+static void frame_goes_on(Page *c)
+{
+    FrameLoad *l = c->load;
+    l->stopped = false;
+    int64_t r = frame_parsed(c, os64_html_parser_resume(l->parser));
+    if (r != OS64_HTML_OK && r != OS64_HTML_SCRIPT)
+        frame_load_stops(c, "bigger or deeper than this browser reads; what was read is shown");
+    else if (r == OS64_HTML_OK && l->ending)
+        frame_load_finish(c);
+    else if (r == OS64_HTML_OK && l->has_verdict && !frame_left(l))
+        frame_load_done(c);
+    else if (r == OS64_HTML_OK)
+        s_frame_loads_owed = true;
 }
 
 // ONE STEP OF A RUNNING FRAME'S LOAD: its head, when it is in, commits the
@@ -4777,7 +5011,7 @@ static void frame_load_step(Page *c)
         l->has_verdict = true;
     uint8_t chunk[YONDER_STREAM_CHUNK];
     size_t fed = 0;
-    while (l->has_head && fed < FRAME_SLICE) {
+    while (l->has_head && !l->stopped && fed < FRAME_SLICE) {
         size_t n = frame_take(l, chunk, sizeof(chunk));
         if (n == 0)
             break;
@@ -4799,14 +5033,15 @@ static void frame_load_step(Page *c)
                 return;
             }
         }
-        if (!frame_parsed(l->parser, os64_html_parser_feed(l->parser, chunk + at, n - at))) {
+        int64_t r = frame_parsed(c, os64_html_parser_feed(l->parser, chunk + at, n - at));
+        if (r != OS64_HTML_OK && r != OS64_HTML_SCRIPT) {
             // Bigger or deeper than this browser parses: what was read is
             // the frame's document, and the rest is not wanted.
             frame_load_stops(c, "bigger or deeper than this browser reads; what was read is shown");
             return;
         }
     }
-    if (l->has_verdict && !frame_left(l))
+    if (l->has_verdict && !l->stopped && !frame_left(l))
         frame_load_done(c);
 }
 
@@ -4814,16 +5049,21 @@ static void frame_load_step(Page *c)
 // QUEUED start while a slot is free, then one running frame, the next in
 // turn with something to take (a file's load always has, until it is
 // done), takes its step. With no frame loading it costs one compare; a
-// QUEUED frame costs a pass nothing, and an idle running one a look at its
-// mailbox (a lock and three loads). True when a step ran.
+// QUEUED frame costs a pass nothing, a stopped one (its parse waits at a
+// script: frame_resume goes on with it) a compare and its member's alive
+// check, and an idle running one a look at its mailbox (a lock and three
+// loads). A stopped one whose member serves no more (frame_stop_orphaned)
+// is this turn's step: it parses the rest of its document scriptless, as
+// a frame refused a window does. True when a step ran.
 //
 // THE WAKE: the loop comes back for the turn when a step ran (the answer),
 // when a trip's mail arrives (it rings BELL_FRAMES itself), and when a
-// load could start that this turn did not see: one became QUEUED, or a
-// slot freed with one waiting, later in the pass (a birth, a `src` set by
-// script, a removal at the settle), which leaves s_frame_loads_owed set
-// for the pass's close (frames_load_bell). The turn admits all it can
-// before it returns, so it clears that.
+// load could start or go on that this turn did not see: one became
+// QUEUED, a slot freed with one waiting, or a host retired, later in the
+// pass (a birth, a `src` set by script, a removal at the settle, a
+// runaway script: task_said), which leaves s_frame_loads_owed set for the
+// pass's close (frames_load_bell). The turn admits all it can before it
+// returns, so it clears that.
 static bool frames_load_turn(void)
 {
     if (s_frame_loads == 0) {
@@ -4835,7 +5075,18 @@ static bool frames_load_turn(void)
     for (int32_t i = 0; i < FRAMES_AT_ONCE && !stepped; i++) {
         int32_t at = (s_frame_turn + i) % FRAMES_AT_ONCE;
         Page *c = s_frame_running[at];
-        if (c == NULL || c->frame_going || (c->load->mail != NULL && !frame_left(c->load)))
+        if (c == NULL || c->frame_going)
+            continue;
+        if (frame_stop_orphaned(c)) {
+            s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
+            c->load->scriptless = true;
+            frame_goes_on(c);
+            s_frames_owed = true;
+            frames_admit();
+            stepped = true;
+            continue;
+        }
+        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))
             continue;
         s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
         frame_load_step(c);
@@ -4962,7 +5213,8 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // names its sheet table's sheets, so a frame whose table goes while it
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
-// laid out is; what it painted goes with the tree, its box marked.
+// laid out is; what it painted goes with the tree, its box marked if it
+// could show (frames_mark) and its paint cache emptied.
 static void frame_tree_drop(Page *c)
 {
     if (c->tree != NULL)
@@ -5389,6 +5641,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
+    c->frame_paint_cache_refused = false;
     s_frames_laid++;
     (void)frame_scroll_set(c, c->frame_scroll);
     if (c->frame_fragment[0] != '\0') {
@@ -5495,9 +5748,9 @@ static void frames_orphaned(void)
 // are whole marks of their own: the canvas's background (a frame of its
 // picture, a tick of its style), and one part as big as the view (mark_part
 // says so: a starfield on a body whose html has a background of its own).
-// A frame's change marks the whole view where its box, or a box round it
-// in any frame up the chain, draws as a group or through a matrix
-// (frames_mark).
+// A change in a frame that can show marks the whole view where its box, or
+// a box round it in any frame up the chain, draws as a group or through a
+// matrix (frames_mark).
 typedef enum {
     WHOLE_PARTS, WHOLE_REFUSED, WHOLE_LAYOUT, WHOLE_SCRIPT, WHOLE_SCROLL, WHOLE_PICTURE, WHOLE_FACE, WHOLE_WINDOW,
     WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_FRAME, WHOLE_COUNT
@@ -5566,11 +5819,16 @@ static bool damage_unbounded(const flow_box_t *box)
 // parts counted as a frame's. A frame whose box, or whose parent's, is
 // missing from its parent's tree shows nothing and marks nothing; one
 // under a box damage_unbounded holds, at any level, or placed past what 32
-// bits say, marks the whole view (WHOLE_FRAME). A page not on screen marks
-// nothing.
+// bits say, marks the whole view (WHOLE_FRAME). Only a frame that can show
+// marks: laid out, at an area, and in the page on screen with its frame, or
+// the outermost frame holding it, meeting the view (frame_on_screen). A
+// frame hidden, empty or out of view marks nothing, so the pictures and
+// layouts of frames nobody sees spoil no kept drawing, even under a group;
+// what brings one into view (its parent's layout, a scroll) marks what it
+// shows.
 static void frames_mark(Page *c, const os64_gui_rect_t *r)
 {
-    if (c->parent == NULL || page_root(c) != &g.page)
+    if (c->parent == NULL || c->tree == NULL || c->laid_width <= 0 || c->laid_height <= 0 || !frame_on_screen(c))
         return;
     int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
     if (r != NULL) {
@@ -9867,6 +10125,25 @@ static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
         way_origin_of(p->way.url, document, out);
 }
 
+// WHO `host`'s DOCUMENT ASKS AS, for its scripts' requests (a src script's,
+// fetch's, XMLHttpRequest's) and its document.cookie: the address its
+// cookies are of, the answer, and the origin its requests are made from in
+// `origin` unless that is NULL. A frame's document asks as its member says
+// (yonder_scripts_requester: its frame's origin as bound, an about:blank
+// document's the one it inherited, its cookies the address of the document
+// it inherits from); a page's document as the address its scripts run at,
+// an opaque origin named by `document`.
+static const char *script_requester(const yonder_scripts_t *host, uint64_t document, way_origin_t *origin)
+{
+    const char *address;
+    if (yonder_scripts_requester(host, origin, &address))
+        return address;
+    address = yonder_scripts_url(host);
+    if (origin != NULL)
+        way_origin_of(address, document, origin);
+    return address;
+}
+
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked);
 static void picture_fact(const Page *p, const Picture *pic, const char *what);
@@ -10441,8 +10718,9 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
 }
 
 // The script host whose binding holds `p`'s adoptions: its own (page_scripts),
-// or for a copy of a page laid out beside it (a measurement), the host its
-// serial names. NULL with none.
+// or else the host its serial names (scripts_for): for a copy of a page
+// laid out beside it (a measurement), that page's, and for a frame's Page,
+// its frame's member. NULL with none.
 static const yonder_scripts_t *adoptions_host(const Page *p)
 {
     const yonder_scripts_t *own = page_scripts(p);
@@ -14297,7 +14575,8 @@ static void pictures_schedule(void)
             deadline_offer(&d, yonder_frame_timer_next(p->frame_host), PAST_TIMERS);
         const yonder_scripts_t *host = page_scripts(p);
         deadline_offer(&d, yonder_scripts_timer_next(host), PAST_TIMERS);
-        // Its storage's next commit, which the loop meets (storage_turn).
+        // Its storage's next commit, its frames' included, which the loop
+        // meets (storage_turn).
         deadline_offer(&d, yonder_scripts_storage_due(host), PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
@@ -19400,14 +19679,15 @@ static yonder_scripts_t *scripts_for(uint64_t serial)
 {
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
-        yonder_scripts_t *host = page_scripts(p);
+        yonder_scripts_t *host = page_host(p);
         if (host != NULL && yonder_scripts_serial(host) == serial)
             return host;
     }
     return NULL;
 }
 
-// A `src` script's fetch, its Referer the address its page's scripts run
+// A `src` script's fetch, asked from the origin its document asks as
+// (script_requester), its Referer the address its page's scripts run
 // at (none when that address was too long to keep whole:
 // yonder_scripts_referrer). A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
@@ -19437,7 +19717,9 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     job->hooks.cache = g.cache;
     const char *referrer = yonder_scripts_referrer(host);
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), referrer != NULL ? referrer : "");
-    hooks_ask(&job->hooks, yonder_scripts_url(host), WAY_DEST_SCRIPT);
+    way_origin_t from;
+    (void)script_requester(host, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0)
@@ -19495,17 +19777,19 @@ static const char *script_user_agent(void *opaque)
     return g.way.agent != NULL ? g.way.agent : YONDER_AGENT;
 }
 
-// document.cookie: the browser's jar, for the page's own address
-// (libway's script door, which keeps HttpOnly cookies from scripts).
+// document.cookie: the browser's jar, for the address the document asks
+// as (script_requester: the page's own; an about:blank frame's, the one it
+// inherits from), through libway's script door, which keeps HttpOnly
+// cookies from scripts.
 static size_t script_cookies_get(void *opaque, char *out, size_t cap, bool *whole)
 {
-    return way_script_cookies(g.way.jar, yonder_scripts_url(opaque), yonder_scripts_encrypted(opaque),
+    return way_script_cookies(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque),
                               out, cap, whole);
 }
 
 static void script_cookies_set(void *opaque, const char *text, size_t length)
 {
-    way_script_cookie(g.way.jar, yonder_scripts_url(opaque), yonder_scripts_encrypted(opaque), text,
+    way_script_cookie(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque), text,
                       length);
 }
 
@@ -20175,25 +20459,10 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // happens, and the count says how many.
     char failure[OS64_JS_MESSAGE_CAP + 64];
     if (was_alive && !yonder_scripts_alive(realm)) {
-        if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
-            os64_snprintf(failure, sizeof(failure), "execution stopped after %lu s "
-                          "(this page runs without script)",
-                          (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
-            os64_snprintf(failure, sizeof(failure), "the script heap's %lu MiB ran out "
-                          "(this page runs without script)",
-                          (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_SOURCE)
-            // Past the fetch's limit by its bytes, a script can still decode
-            // longer (windows-1252, U+FFFD's three bytes) and meet the
-            // runtime's.
-            os64_snprintf(failure, sizeof(failure), "a script longer than %lu MiB once decoded "
-                          "(this page runs without script)", (unsigned long)(SCRIPT_SOURCE_MAX >> 20));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_JOBS)
-            os64_snprintf(failure, sizeof(failure), "too many jobs in one turn (this page runs without script)");
-        else
-            os64_snprintf(failure, sizeof(failure), "%s (this page runs without script)",
-                          out->message[0] ? out->message : "the runtime failed");
+        // A frame's parse stopped at a script of a retired page goes on
+        // scriptless at the loads' turn (frames_load_turn § THE WAKE).
+        s_frame_loads_owed = true;
+        retired_sentence(host, out, failure, sizeof(failure));
     } else {
         os64_strcopy(failure, sizeof(failure), out->message[0] ? out->message : "error");
     }
@@ -20207,6 +20476,45 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     status_rest(line);
     yonder_scripts_set_note(host, line);
     tr_inside(YONDER_TR_IN_SAID, said_from);
+}
+
+// Why `host`'s runtime was retired, as the status line and the record say
+// it, from the outcome that retired it: `failure`, `cap` bytes.
+static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap)
+{
+    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
+        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)",
+                      (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
+        os64_snprintf(failure, cap, "the script heap's %lu MiB ran out (this page runs without script)",
+                      (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_SOURCE)
+        // Past the fetch's limit by its bytes, a script can still decode
+        // longer (windows-1252, U+FFFD's three bytes) and meet the
+        // runtime's.
+        os64_snprintf(failure, cap, "a script longer than %lu MiB once decoded (this page runs without script)",
+                      (unsigned long)(SCRIPT_SOURCE_MAX >> 20));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_JOBS)
+        os64_snprintf(failure, cap, "too many jobs in one turn (this page runs without script)");
+    else
+        os64_snprintf(failure, cap, "%s (this page runs without script)",
+                      out->message[0] ? out->message : "the runtime failed");
+}
+
+// The root's host retired at a frame's first script (frame_root_host),
+// before any task ran: said as task_said says a retire, on the status line
+// and on the record, the script named by the frame's address, which asked.
+static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_js_outcome_t *out)
+{
+    char failure[OS64_JS_MESSAGE_CAP + 64];
+    retired_sentence(host, out, failure, sizeof(failure));
+    char key[OS64_DOM_URL_MAX + 16];
+    os64_snprintf(key, sizeof(key), "script %s", c->way.url);
+    yonder_diag_failed(yonder_scripts_diag(host), key, failure);
+    char line[OS64_JS_MESSAGE_CAP + OS64_DOM_URL_MAX + 80];
+    os64_snprintf(line, sizeof(line), "Script %s: %s", c->way.url, failure);
+    status_rest(line);
+    yonder_scripts_set_note(host, line);
 }
 
 // ── A script's requests (MODERN_WEB.md § Slice 2) ──────────────────────
@@ -20230,10 +20538,10 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     yonder_scripts_t *host = scripts_for(serial);
     if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
         return NULL;
-    // The page's origin, from the address its scripts run at; an opaque
+    // The origin the document asks as (script_requester); a page's opaque
     // one is this page's own, named by its serial.
     way_origin_t origin;
-    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);
+    (void)script_requester(host, serial != 0 ? serial : 1, &origin);
     yonder_fetch_job_t *job = os64_calloc(1, sizeof(*job));
     if (job == NULL)
         return NULL;
@@ -21281,11 +21589,15 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
     return yonder_scripts_timer_fire(host, now, out);
 }
 
-// A frame's one task in its turn (realms_task): its queued task, by
-// queued_task's rule over its binding. What else a frame's loop would run
-// is not served (DEBTS.md, the rows booked with F.7.5).
+// A frame's one task in its turn (realms_task): a ready script of its
+// document's, else its queued task, by queued_task's rule over its
+// binding. What else a frame's loop would run is not served (DEBTS.md, the
+// rows booked with F.7.5).
 static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
+    *what = "script";
+    if (yonder_scripts_pending(yonder_frame_member(f)) && yonder_frame_script_fire(f, out))
+        return true;
     uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
     if (queued_message_first(message, timer, now)) {
         *what = "message";
@@ -21303,11 +21615,27 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
 // The ages of a host no page holds (page_of_host): a page's are its own.
 static task_age_t s_hostless_ages[TS_COUNT];
 
-// Whether a frame has a task due now: its timer or its oldest message
-// (yonder_frame_task_next: one check of its context, one compare here).
+// Whether `c`'s parse waits at a script its turn can take now
+// (FrameLoad.stopped): the script's source is in hand, a script it
+// connected is ready, or the script has run. A parse whose member serves
+// no more owes the loop's tasks nothing: the loads' turn takes it on
+// (frame_stop_orphaned). A frame with no load costs one compare.
+static bool frame_stop_due(const Page *c)
+{
+    if (c->load == NULL || !c->load->stopped)
+        return false;
+    const yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    return yonder_scripts_alive(m) && (!yonder_scripts_blocked(m) || yonder_scripts_blocking_ready(m) ||
+                                       yonder_scripts_connected_pending(m));
+}
+
+// Whether a frame has a task due now: its stopped parse's script
+// (frame_stop_due), a ready script, its timer or its oldest message
+// (yonder_frame_task_next: one check of its context and of its member's
+// ready scripts, one compare here).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
-    return c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now;
+    return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c);
 }
 
 // Whether a root's host has a task to run now: a history event owed its
@@ -21342,11 +21670,15 @@ static bool scripts_owed(const yonder_scripts_t *host)
     return scripts_owed_at(host, page_of_host(host), yonder_now_ms());
 }
 
-// A frame's turn: its one queued task, the rotation's mark that it ran,
-// and its member named as the realm the task ran in (task_said).
+static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
+
+// A frame's turn: the script its parse waits for and the parse going on
+// (frame_resume), or else its one queued task; the rotation's mark that it
+// ran, and its member named as the realm the task ran in (task_said).
 static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
 {
-    if (!frame_queued_task(frame->frame_host, pass_ms(clock), what, out))
+    if (frame_stop_due(frame) ? !frame_resume(frame, what, out)
+                              : !frame_queued_task(frame->frame_host, pass_ms(clock), what, out))
         return false;
     s_task_realm = yonder_frame_member(frame->frame_host);
     root->turn_last = frame->identity;
@@ -21952,13 +22284,20 @@ static yonder_scripts_t *page_scripts(const Page *p)
     return p == &g.stream.page ? g.stream.scripts : p->scripts;
 }
 
+// The host of `p`'s document: a frame's member while its frame is
+// admitted, else the Page's own scripts (page_scripts). NULL for none.
+static yonder_scripts_t *page_host(const Page *p)
+{
+    return p->frame_host != NULL ? yonder_frame_member(p->frame_host) : page_scripts(p);
+}
+
 static Page *page_of_host(const yonder_scripts_t *host)
 {
     if (host == NULL)
         return NULL;
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
-        if (host == page_scripts(p))
+        if (host == page_host(p))
             return p == &g.stream.page ? stream_page() : p;
     return NULL;
 }
@@ -23071,9 +23410,10 @@ static bool script_followup(bool scripts_ready, bool painted_frame)
     return yonder_scripts_idle_next(g.page.scripts) <= now;
 }
 
-// PAGE STORAGE'S TURN: each page's storage commits what is due when no task
-// has (a task's own end commits what is due then), and a store that could
-// not be kept is said on the status line, once.
+// PAGE STORAGE'S TURN: each page's storage, and its frames' (the page's
+// host answers for those whose storage a task touched), commits what
+// is due when no task has (a task's own end commits what is due then), and
+// a store that could not be kept is said on the status line, once.
 static void storage_turn(void)
 {
     uint64_t now = yonder_now_ms();
@@ -24059,8 +24399,11 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
-    // owes, a scroll it asked for. So do its frames.
+    // owes, a scroll it asked for. So do its frames, and whether it arrived
+    // encrypted, which an about:blank frame admitted after this inherits
+    // (page_encrypted).
     page_children_move(&fresh, found);
+    fresh.encrypted = found->encrypted;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
@@ -24214,9 +24557,37 @@ static bool stream_streaming(void)
                                   : yonder_mail_streaming(g.stream.mail);
 }
 
-// The parser stopped at `script`: the page's host decides (scripts.h). Its
-// host is made at the first script that runs, with the control state the
-// model will adopt when the parse is over.
+// The arriving page's host, made at the first script that runs in it or in
+// one of its frames (frame_root_host), with the control state the model
+// will adopt when the parse is over. True when there is one; with no
+// memory for it the page is read without scripts (`scriptless`), its
+// record saying so.
+static bool stream_host_make(void)
+{
+    if (g.stream.scripts != NULL)
+        return true;
+    if (g.stream.scriptless || g.stream.parser == NULL)
+        return false;
+    os64_html_document_t *doc = os64_html_parser_document(g.stream.parser);
+    g.stream.state = os64_page_state_create(doc, 0);
+    g.stream.scripts = g.stream.state != NULL
+        ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
+                       g.stream.diag, g.stream.modern) : NULL;
+    if (g.stream.scripts == NULL) {
+        os64_page_state_free(g.stream.state);
+        g.stream.state = NULL;
+        g.stream.scriptless = true;
+        yonder_diag_failed(g.stream.diag, "scripts", "Out of memory for the page's scripts; it is read without them.");
+        status_rest("Out of memory for the page's scripts; it is read without them.");
+        return false;
+    }
+    sheets_tell(&g.stream.page);
+    stream_scripts_entry();
+    return true;
+}
+
+// The parser stopped at `script`: the page's host decides (scripts.h),
+// made at the first script that runs (stream_host_make).
 static yonder_stop_t stream_stop(os64_html_node_t *script)
 {
     // A module runs, and an import map registers, with the Modern Web
@@ -24231,23 +24602,8 @@ static yonder_stop_t stream_stop(os64_html_node_t *script)
     if (!g.stream.scripting || g.stream.scriptless || kind == OS64_DOM_SCRIPT_NONE ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !g.stream.modern))
         return YONDER_STOP_RESUME;
-    if (g.stream.scripts == NULL) {
-        os64_html_document_t *doc = os64_html_parser_document(g.stream.parser);
-        g.stream.state = os64_page_state_create(doc, 0);
-        g.stream.scripts = g.stream.state != NULL
-            ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                           g.stream.diag, g.stream.modern) : NULL;
-        if (g.stream.scripts == NULL) {
-            os64_page_state_free(g.stream.state);
-            g.stream.state = NULL;
-            g.stream.scriptless = true;
-            yonder_diag_failed(g.stream.diag, "scripts", "Out of memory for the page's scripts; it is read without them.");
-            status_rest("Out of memory for the page's scripts; it is read without them.");
-            return YONDER_STOP_RESUME;
-        }
-        sheets_tell(&g.stream.page);
-        stream_scripts_entry();
-    }
+    if (!stream_host_make())
+        return YONDER_STOP_RESUME;
     return yonder_scripts_parser_stop(g.stream.scripts, script);
 }
 
@@ -24443,6 +24799,7 @@ static bool stream_turn(void)
     yonder_mail_t *mail = g.stream.mail;
     if (mail != NULL && !g.stream.has_head && yonder_mail_take_head(mail, &g.stream.head)) {
         g.stream.has_head = true;
+        g.stream.page.encrypted = g.stream.head.encrypted;
         // Before any of the page's scripts can ask: their host takes the
         // timing when it is made, at the parse.
         g.stream.timing.redirects = g.stream.head.redirects;
@@ -25599,6 +25956,9 @@ typedef struct {
     // frame's document is painted with too.
     Page *page;
     const yonder_verbs_t *verbs;
+    // How many frames deep `page` is painted inside the page on screen's
+    // paint (pane_frame, which stops at FRAME_PAINT_DEPTH).
+    int32_t frames_deep;
 } GlassPane;
 
 static void pane_fill(void *ctx, os64_gui_rect_t r, uint32_t colour)
@@ -25984,6 +26344,12 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // The most one frame's paint cache holds (paint.h's cache): a frame's view
 // is a part of the window's, so a fraction of the window's floor.
 #define FRAME_PAINT_CACHE_BUDGET (YONDER_PAINT_CACHE_FLOOR / 4)
+// The deepest a frame is painted inside the page on screen: twice the
+// chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
+// fill is drawn, and so are frames a script builds below them, down to
+// this depth. Each level costs the window thread's stack a paint (IFRAME.md
+// § The Page tree, F.9.3's paragraph, has the measure).
+#define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
 
 // A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
 // tree painted onto the targets open now, its document's corner at the
@@ -25996,25 +26362,29 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // (page_scroll), and its pictures, model and paint cache are its own Page's;
 // its bars, and its scrolled boxes', are drawn over its paint into every
 // target, inside the same cut (frame_bars).
-// A Page with no tree yet draws nothing; false for a box with no Page (a
-// sandboxed or srcdoc frame), which the painter gives the stand-in. With
-// frames off the verb tables carry no frame verb, so every frame is one.
-// NO DEPTH GUARD: the nesting follows Page links, which way_frame_bounds
-// lets reach no deeper than WAY_FRAME_DEPTH_MAX, and a paint runs from the
-// loop and not inside a script's call, so the deepest chain's paints share
-// the window thread's stack with nothing but the loop, which holds them
-// with room (IFRAME.md § The Page tree, F.9.3's paragraph, has the measure).
+// A Page with no tree yet draws nothing, as does one deeper than
+// FRAME_PAINT_DEPTH, the bound on this verb's nesting: the Page links it
+// follows reach as deep as frames are born, and a script can build a frame
+// inside a frame deeper than any load reaches. False for a box with no
+// Page, a going Page's box among them (frames_child_of passes it over),
+// which the painter gives the stand-in. With frames off the verb tables carry no
+// frame verb, so every frame is one.
 static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
     Page *child = frames_child_of(gp->page, b->node);
     if (child == NULL)
         return false;
+    // `room`: the frame's box cut by the clip the painter hands the verb,
+    // which holds what clips the box and the part being painted.
     os64_gui_rect_t room;
-    if (child->tree == NULL || gp->n == 0 || !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
+    if (child->tree == NULL || gp->n == 0 || gp->frames_deep >= FRAME_PAINT_DEPTH ||
+        !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
         return true;
-    if (child->frame_paint_cache == NULL)
+    if (child->frame_paint_cache == NULL && !child->frame_paint_cache_refused) {
         child->frame_paint_cache = yonder_paint_cache_new(FRAME_PAINT_CACHE_BUDGET);
+        child->frame_paint_cache_refused = child->frame_paint_cache == NULL;
+    }
     // The child's document is painted in its own coordinates: its view, the
     // content box's size at its scroll, and the targets moved so that point
     // lies on the content box's corner.
@@ -26026,12 +26396,17 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
         inner[k] = *gl;
         inner[k].dx = box.x - s.x;
         inner[k].dy = box.y - s.y;
+        // On the glass, and cut to the glass's own part as every verb's
+        // drawing is.
         inner[k].clip = glass_cut(gl, room);
-        // A backdrop inside the frame reads its document's pixels alone.
+        // A backdrop inside the frame reads no further than the frame's
+        // box, the parent's pixels under it included (DEBTS.md, "A
+        // backdrop-filter inside a transparent frame").
         if (!os64_rect_intersect(gl->whole, box, &inner[k].whole))
             inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
     }
-    GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL};
+    GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL,
+                      gp->frames_deep + 1};
     yonder_verbs_t verbs = *gp->verbs;
     verbs.ctx = &pane;
     pane.verbs = &verbs;
@@ -27287,7 +27662,7 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     }
     GlassGroups groups = {.depth = 0};
     Glass gl = {&ctx->surf, w->bounds.x - g.sx, w->bounds.y - g.sy, w->bounds, &groups, w->bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t whole = {w->bounds.x - gl.dx, w->bounds.y - gl.dy, w->bounds.w, w->bounds.h};
@@ -27324,7 +27699,7 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
     os64_draw_fill_rect(surf, part, paper);
     GlassGroups groups = {.depth = 0};
     Glass gl = {surf, g.view.bounds.x - g.sx, g.view.bounds.y - g.sy, {0, 0, 0, 0}, &groups, g.view.bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t verbs = layer_verbs(&pane);
     pane.verbs = &verbs;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
@@ -27358,7 +27733,7 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
         os64_draw_fill_rect(&ctx->surf, part, 0xff000000u | (s_dark ? kDark.paper : PAGE_PAPER));
         return;
     }
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};

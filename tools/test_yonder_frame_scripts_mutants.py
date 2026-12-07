@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""One deliberate break at a time to a frame's scripts (IFRAME.md F.7.18,
+the as-built paragraph for C2b-1), against the scripted-page host's frame
+script cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
+which means a test is missing and gets written. A build failure is neither.
+
+The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
+worktree's copy of its file, the cases are run with the frames switch on
+(YONDER_FRAMES_ONLY=scripts runs them alone), and the file is put back from
+the bytes read before the change, checked byte for byte, whatever happens.
+Run it from a clean tree, through tools/mutants_parallel.py; the
+per-mutant logs are in --logs.
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--logs', type=pathlib.Path, default=pathlib.Path('/tmp/yonder-frame-scripts-mutants'))
+parser.add_argument('--only', help='run the mutants whose name contains this')
+args = parser.parse_args()
+root = pathlib.Path(__file__).resolve().parent.parent
+args.logs.mkdir(parents=True, exist_ok=True)
+
+SCRIPTS = 'userland/apps/yonder/scripts.c'
+YONDER = 'userland/apps/yonder/yonder.c'
+CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
+
+# (name, file, old, new, harness). Each breaks one rule a frame's scripts
+# keep; none supplies a replacement expectation.
+mutants = [
+    # The parse stops at a script the frame runs, and waits for it.
+    ('frame-parse-stops-at-a-script', YONDER,
+     '        if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {',
+     '        if (frame_stop(c, os64_html_parser_script(l->parser)) == 99) {', CASES),
+    ('frame-stopped-load-takes-no-step', YONDER,
+     '        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))',
+     '        if ((c->load->mail != NULL && !frame_left(c->load)))', CASES),
+    # A parse stopped for a member that serves no more goes on scriptless
+    # at the loads' turn, and owes the loop's tasks nothing.
+    ('frame-orphaned-stop-goes-on', YONDER,
+     '        if (frame_stop_orphaned(c)) {',
+     '        if (frame_stop_orphaned(c) && c == NULL) {', CASES),
+    ('frame-orphaned-stop-owes-no-task', YONDER,
+     '    return yonder_scripts_alive(m) && (!yonder_scripts_blocked(m)',
+     '    return (!yonder_scripts_blocked(m)', CASES),
+    ('frame-stop-due-needs-a-stop', YONDER,
+     '    if (c->load == NULL || !c->load->stopped)',
+     '    if (c->load == NULL)', CASES),
+    ('frame-connected-script-first', YONDER,
+     '    if (yonder_scripts_alive(m) && yonder_scripts_connected_pending(m))\n'
+     '        return yonder_frame_connected_fire(c->frame_host, out);\n    bool ran = false;',
+     '    bool ran = false;', CASES),
+    # The join at the first script, and its refusal said once.
+    ('frame-join-refusal-said', YONDER,
+     '    c->frame_refused = a.frame == NULL;\n    if (a.frame == NULL)\n        frame_refusal_said(parent, a.why);\n'
+     '    return yonder_frame_member(a.frame);',
+     '    c->frame_refused = a.frame == NULL;\n    return yonder_frame_member(a.frame);', CASES),
+    # A frame's classic script runs in the frame's realm.
+    ('frame-script-in-its-realm', SCRIPTS,
+     '        } else if (s->realm != NULL) {',
+     '        } else if (s->realm == (os64_js_realm_t *)1) {', CASES),
+    # A member gives back every item it holds.
+    ('frame-member-releases-its-items', SCRIPTS,
+     '    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
+     '    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
+    # A navigation's old member outlives an old binding it could not finish.
+    ('frame-navigate-unfinished-orphaned', SCRIPTS,
+     '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {',
+     '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK || gone != NULL) {', CASES),
+    # A root retired at a frame's first script says so.
+    ('frame-bind-failure-said', YONDER,
+     '    if (out.status != OS64_JS_OK)\n        frame_bind_failed(host, c, &out);\n',
+     '    if (out.status == (os64_js_status_t)-99)\n        frame_bind_failed(host, c, &out);\n', CASES),
+    # A member's document facts are its own, not its root's.
+    ('frame-own-last-modified', SCRIPTS,
+     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),
+    # A frame's document asks as its frame's origin as bound, and an
+    # about:blank one's cookies are of the address it inherits from.
+    ('frame-asks-as-its-member', SCRIPTS,
+     '    if (s == NULL || s->frame == NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
+     '    if (s == NULL || s != NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;', CASES),
+    ('frame-blank-cookies-inherited', SCRIPTS,
+     '    m->origin = *bound;\n    if (!inherits)\n        return true;',
+     '    m->origin = *bound;\n    if (inherits || !inherits)\n        return true;', CASES),
+    # A page's arrival keeps whether it came encrypted, which an
+    # about:blank frame made after it inherits.
+    ('frame-blank-inherits-encryption-after-parse', YONDER,
+     '    fresh.encrypted = found->encrypted;\n', '', CASES),
+    # A member's pending storage commit is the loop's, through its root.
+    ('frame-storage-touched-listed', SCRIPTS,
+     '    yonder_scripts_t *s = opaque;\n    storage_list(s);\n    return yonder_storage_identity(s->options.storage, OS64_DOM_STORAGE_LOCAL',
+     '    yonder_scripts_t *s = opaque;\n    return yonder_storage_identity(s->options.storage, OS64_DOM_STORAGE_LOCAL', CASES),
+    ('frame-storage-listed-settled-at-task-end', SCRIPTS,
+     '    settled(root);\n    storage_listed_settle(root);\n',
+     '    settled(root);\n', CASES),
+    ('frame-storage-pending-settled', SCRIPTS,
+     '        next = m->storage_next;\n        os64_dom_storage_settle(m->dom);\n',
+     '        next = m->storage_next;\n', CASES),
+    # A member has no module map by any door.
+    ('frame-module-not-prepared', SCRIPTS,
+     '    if (modular && s->options.modern && s->frame != NULL) {',
+     '    if (modular && s->options.modern && s->frame == (void *)1) {', CASES),
+    ('frame-module-said-missing', SCRIPTS,
+     '        yonder_diag_missing(s->options.diag, "script",\n'
+     '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
+     '', CASES),
+    # What C2b-2 builds is refused or absent meanwhile.
+    ('frame-write-refused', YONDER,
+     '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
+     '        return OS64_HTML_BAD_ARGUMENT;',
+     '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
+     '        return 0;', CASES),
+    ('frame-reads-loading', SCRIPTS,
+     '    timing_begun(&m->timing);',
+     '    timing_begun(&m->timing);\n    m->readiness = OS64_DOM_INTERACTIVE;', CASES),
+]
+
+caught, missed, unbuilt = [], [], []
+for name, rel, old, new, harness in mutants:
+    if args.only and args.only not in name:
+        continue
+    path = root / rel
+    original = path.read_bytes()
+    text = original.decode()
+    if text.count(old) != 1:
+        print(f'{name}: the text to break is not found once in {rel}', file=sys.stderr)
+        unbuilt.append(name)
+        continue
+    log = args.logs / f'{name}.log'
+    try:
+        path.write_text(text.replace(old, new))
+        with log.open('w') as out:
+            try:
+                result = subprocess.run(['bash', '-c', harness], cwd=root, stdout=out, stderr=out, timeout=2400)
+                code = result.returncode
+            except subprocess.TimeoutExpired:
+                code = 'timeout'
+    finally:
+        path.write_bytes(original)
+        if path.read_bytes() != original:
+            print(f'{name}: {rel} WAS NOT RESTORED', file=sys.stderr)
+            sys.exit(2)
+    body = log.read_text(errors='replace')
+    # A compiler's error, not a sanitizer's "runtime error:", which is a catch.
+    built = re.search(r'\.(c|h|inc):\d+:\d+: error:', body) is None and 'undefined reference' not in body
+    if not built:
+        unbuilt.append(name)
+        verdict = 'did not build'
+    elif code != 0:
+        caught.append(name)
+        verdict = 'caught'
+    else:
+        missed.append(name)
+        verdict = 'MISSED'
+    print(f'{name}: {verdict}', flush=True)
+
+print(f'\nframe script mutants: {len(caught)} caught, {len(missed)} missed, {len(unbuilt)} did not build')
+if missed:
+    print('missed: ' + ', '.join(missed))
+if unbuilt:
+    print('did not build: ' + ', '.join(unbuilt))
+sys.exit(1 if missed or unbuilt else 0)
