@@ -3735,13 +3735,16 @@ static Page *page_of_identity(uint64_t identity)
 }
 
 // `to` takes `from`'s frames, which name it as their parent from now on,
-// and their count; `from` holds none.
+// and the counts a root keeps of them (how many, how many owe a view
+// step); `from` holds none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
     to->frames_count = from->frames_count;
+    to->frames_view_owed = from->frames_view_owed;
     from->first_child = NULL;
     from->frames_count = 0;
+    from->frames_view_owed = 0;
     for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
         c->parent = to;
 }
