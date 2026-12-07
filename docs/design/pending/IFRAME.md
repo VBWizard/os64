@@ -610,8 +610,8 @@ pixels as over a picture's, and a frame inside it is painted the same
 way. The face's verbs read their Page from the pane (`GlassPane.page`)
 where they read the page on screen: its pictures, SVG, model, canvases
 and a stand-in's label; a control in a frame draws inert (the widgets
-are the page on screen's, F.10.2). A frame is painted from its document's
-top (`page_scroll`; its own scroll and bars are F.9.4's), with no bars,
+are the page on screen's, F.10.2). A frame is painted at its own scroll
+(`page_scroll`), its bars over it (both F.9.4's, below),
 on a TRANSPARENT paper (`FRAME_PAPER`, alpha 0, whose fills draw nothing
 and which stays transparent on a dark page), so a frame whose root
 and body have no background shows its parent, relit when dark, as other
@@ -630,16 +630,9 @@ MiB at most and 64 frames 512 MiB, beside the window's (DEBTS.md, "The
 paint caches of a page's frames have no ceiling together", F.8, and "A
 frame's paint cache holds 8 MiB whatever the frame's size"). A cache
 that finds no memory is not asked for again until the frame's next
-layout, so a short machine's paints make no attempt each. Until
-F.9.4 the MARK IS COARSE: a frame's layout, one of its pictures coming in
-and its tree going mark the whole view (`frames_mark_whole`,
-counted as `WHOLE_FRAME` in the record's whole-view line), and only for
-a frame that can show: laid out, at an area, and some of it painted in
-the view (`frame_on_screen`, which places its content box as the painter
-does, the scroll under a fixed box and every matrix included, through
-every frame up to the page on screen, and answers yes where it cannot
-say), so the frames nobody sees, hidden, empty or scrolled away, spoil no
-kept drawing. A page with
+layout, so a short machine's paints make no attempt each. What a frame
+marks is marked on its box, and only for a frame that can show (F.9.4,
+below). A page with
 no frame, or with `frames = off`, paints what it did, the verb table one
 pointer longer and `paint_box` reading it only for a frame box; a repaint
 that does not meet a frame's box paints no frame, and a scroll of the
@@ -668,7 +661,7 @@ canvas in a frame draws nothing (its Page's `scripts` is no host; the
 frame's member is, F9f's). Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
 (`YONDER_FRAMES_ONLY=paint`, `tools/test_yonder_frames_paint.inc`), read
 from `view_paint`'s own pixels: a frame not laid out transparent, its
-layout marking the whole view, a repaint away from it painting no frame,
+layout marking its content box, a repaint away from it painting no frame,
 its document filling its content box from its top and cut to it, a
 scroll of the parent laying nothing out and leaving the frame at its own
 scroll, a picture of the frame's coming in and drawn, a transparent frame
@@ -676,13 +669,90 @@ light and dark, a frame of another origin inside a frame, a turned frame
 box turning its document, a sandboxed frame's stand-in, the chain at the depth bound
 painting its deepest document, two sibling frames each drawing its own,
 a frame cut by an `overflow:hidden` box round it and by a repaint's part,
-a committed navigation marking the whole view and emptying the cache, a
+a committed navigation marking the frame's box and emptying the cache, a
 layer refused before a frame still counted after it, an opacity group
 round a frame, a hidden frame's picture and a frame laid out out of view
 marking nothing, a refused cache asked for once, a script's chain of
 frames stopped at `FRAME_PAINT_DEPTH`, a frame's canvas drawing nothing
 and a script's change drawn, and a page with no frame painting the same
 pixels, allocations and clock reads with the switch off and on.
+
+**As built, F.9.4: a frame's damage, its own scroll and its bars.** What
+a frame's document marks is marked where it shows (`frames_mark`): in its
+document's coordinates, less the frame's scroll, cut to its content box,
+moved to where the painter puts that box in its parent's document
+(`yonder_content_rect` at `flow_box_doc_offset`, at the parent's scroll),
+and so up the frames to the page on screen, where `mark_part` takes it as
+a part, counted as a frame's in the record's parts. The painter's own
+marks reach it through `doc_mark`, which sends a Page's part to
+`mark_part` or `frames_mark`; a frame's layout, a picture of its coming
+in, its tree going, and its scroll or a scrolled box's moving mark its
+whole view. A frame whose box, or a box round it in its parent's tree or
+in any frame's up the chain, draws as a group, through a matrix, or may
+start to (`damage_unbounded`, the rule a canvas's damage keeps), marks the
+whole view (`WHOLE_FRAME`), as does a part that would land past what 32
+bits can say; one whose box, or an ancestor frame's, is missing from its
+parent's tree marks nothing. Only a frame that CAN SHOW marks
+at all: laid out, at an area, and some of it painted in the view
+(`frame_on_screen`, which places its content box as the painter does,
+the scroll under a fixed box and every matrix included, at each frame's
+own scroll, through every frame up to the page on screen, and answers
+yes where it cannot say), so the frames nobody sees,
+hidden, empty or scrolled away, spoil no kept drawing even under a group,
+and what brings one into view (its parent's layout, a scroll) marks what
+it shows. A frame has a SCROLL of its own
+(`frame_scroll`, read through `page_scroll`, 0,0 at each new document),
+held inside its document by `frame_scroll_set` at every move and after
+every layout; `pane_frame` paints the child at it. A fragment in the
+frame's address (the final address's, else the one asked for) is kept at
+its commit and scrolled to after its first layout (`page_reveal`, the
+page on screen's rule), which scrolls the frame and not its parent. THE
+WHEEL (`wheel_in`, from `wheel_box` for the page on screen) is offered
+first to the frame under the pointer, when that frame is laid out, the
+paint draws it (no deeper than `FRAME_PAINT_DEPTH`), neither its box nor
+a box round it in its parent's tree is drawn through a matrix (libflow's
+`flow_box_through`: a transform that only moves a box is no matrix, and
+`flow_box_doc_offset` carries its move), and the point is inside its
+content box, and so down the frames; then to the page's scrolled boxes,
+innermost outward; then, for a frame, to its own view on the axes a
+person may scroll. Those axes are decided when they can change and kept
+on the frame's Page (`frame_person_decide`: at each layout of the frame,
+and when its parent's document version moves, which a `scrolling`
+attribute set by script moves, marking the frame's view when the answer
+changed so its bar follows): none for `scrolling` no, off or noscroll,
+and not an axis its root, or its body under a visible root, hides or
+clips. The wheel and the bars read the kept answer, so neither looks up
+an attribute. What cannot move passes the notch out, which is CSS
+Overscroll's chaining, chained afresh at each notch (DEBTS.md, "A wheel's
+notches are chained one at a time"). Its BARS (`frame_bars`) are drawn
+over its paint into every target, inside the same cut: its scrolled
+boxes' (`box_bars`, per Page), then over them its own, one on each axis a
+person may scroll where its document reaches past its view, the thumb
+held to its track (`box_bar`); like overlay bars they take no room from
+the content (DEBTS.md, "A frame's scroll bars are drawn over its
+content"). A scroll of the parent repaints the frames in view and lays
+none out. Cases: `tools/test_yonder_frames_scroll.inc`, beside the paint
+cases (`YONDER_FRAMES_ONLY=paint`): a part mapped through the frame's
+scroll and its parent's and cut to its content box, a part out of view
+marking nothing, a part under an effect marking the whole view, a frame
+inside a frame (less its own scroll and its parent frame's, cut to its
+parent frame's content box), a frame in a scrolled container, the wheel
+scrolling the frame then its parent and back, the frame painted at its
+scroll with its bar, `scrolling=no` and a hidden root left still and
+barless, `scrolling` set on the element and removed by script (decided
+at the frames' turn, the frame's content box marked, the bar following),
+repaints and notches deciding
+nothing again, the thumb held to its track over a view that outgrew the
+one laid out, a turned frame and a frame in a turned box passing the wheel
+on, a frame in a translated box (a centred lightbox's among them), under
+`rotate(0)` and under `scale(1)` scrolled by it, the wheel entering no
+frame past the paint's depth, a relayout holding the
+scroll inside a shorter document, and a fragment scrolling the frame to
+its target and the parent not. For the eye, `tools/pages/frames-scrolled.html`,
+judged from screendumps by `tools/frames_scrolled_probe.py`: a frame
+with its bar, one opened at its fragment, one with `scrolling=no`, and
+one in a box moved by translate, before and after the wheel over each of
+the three that differ.
 
 **As built, F.10.1 (#863): input reaches a frame.** A person's pointer and
 keys reach the document they are in, whichever frame of the page on
