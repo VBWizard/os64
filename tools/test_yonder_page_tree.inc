@@ -274,7 +274,13 @@ static void page_tree_arriving(void) {
     check(live==before,"page tree: nothing left of either page");
 }
 
+/* With yonder.conf's frames switch off whatever the run's: these frames are
+ * made by hand, and with it on the browser makes frames of its own for the
+ * page's iframes (frames_follow, at arrival and in the frames' turn). */
 static void page_tree_cases(void) {
+    bool switch_was=s_frames_switch;
+    s_frames_switch=false;
     page_tree_shown();
     page_tree_arriving();
+    s_frames_switch=switch_was;
 }
