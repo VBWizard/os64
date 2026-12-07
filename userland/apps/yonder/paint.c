@@ -2293,6 +2293,9 @@ static void paint_box(void *ctx, const flow_box_t *b)
         } else if ((is_canvas(b) || is_video(b)) && p->v->canvas != NULL) {
             spoil(p);
             p->v->canvas(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view));
+        } else if (is_frame(b) && p->v->frame != NULL &&
+                   p->v->frame(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view))) {
+            spoil(p);
         } else if ((is_frame(b) || is_canvas(b)) && p->v->stand_in != NULL) {
             spoil(p);
             p->v->stand_in(p->v->ctx, b, on_page(p, yonder_content_rect(b)), on_page(p, p->view),
@@ -3207,7 +3210,9 @@ bool yonder_paint_from(const flow_tree_t *tree, os64_gui_rect_t viewport, os64_g
     yonder_paint_layers_refused = 0;
     if (cache != NULL)
         paint_cache_begin(cache);
-    if (dark != NULL)
+    // A transparent paper stays so on a dark page: a frame's, which shows
+    // its parent, drawn dark already, wherever its own document paints nothing.
+    if (dark != NULL && flow_alpha(paper) != 0)
         paper = dark->paper;
     if (top_applies(tree)) {
         // The top layer: the backdrop, then the element's boxes alone.

@@ -7868,21 +7868,21 @@ static void svg_cache_window_cases(void)
     bool old_dark=s_dark;
     s_dark=false;
     yonder_svg_pixels_t image={0};
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xffff0000,"SVG cache: image starts with its light media values");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     s_dark=true;
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xff0000ff,"SVG cache: image dark media gets fresh pixels");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     stats=yonder_svg_cache_stats(g.page.svg_cache);
     s_dark=false;
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xffff0000 &&
           yonder_svg_cache_stats(g.page.svg_cache).rasterizations==stats.rasterizations &&
           yonder_svg_cache_stats(g.page.svg_cache).raster.hits==stats.raster.hits+1,
           "SVG cache: restoring image media reuses the matching earlier variant");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     s_dark=old_dark;
     probe_drop();
 }
@@ -8142,13 +8142,13 @@ static void stand_in_paint_cases(void)
     check((px[(size_t)300*800+0]&0xffffffu)!=0xffffffu,"stand-in: a canvas is outlined at its edge");
     const flow_box_t *box=flow_box_for(g.page.tree,probe_id("c"));
     char text[128]="";
-    if(box!=NULL) stand_in_text(box,text,sizeof(text));
+    if(box!=NULL) stand_in_text(&g.page,box,text,sizeof(text));
     check(os64_streq(text,"Canvas: not supported"),"stand-in: a canvas's label says it is not supported");
     os64_free(px); probe_drop();
 
     probe_page("<!doctype html><iframe id=f src=/poll></iframe>",true);
     box=flow_box_for(g.page.tree,probe_id("f")); text[0]='\0';
-    if(box!=NULL) stand_in_text(box,text,sizeof(text));
+    if(box!=NULL) stand_in_text(&g.page,box,text,sizeof(text));
     check(os64_streq(text,"Frame: https://fixture.test/poll"),"stand-in: a frame's label names its document");
     px=stand_in_shot();
     check((px[(size_t)100*800+150]&0xffffffu)==0xf0f0f0u,"stand-in: a frame keeps its panel");
@@ -18111,6 +18111,7 @@ static void frames_layout_round(bool measure) {
                 frames_load_drop();
                 break;
             }
+            uint32_t whole=s_damage_since.whole[WHOLE_FRAME];
             fail_at=attempts+cut;
             (void)frames_lay_out();
             fail_at=0;
@@ -18118,6 +18119,8 @@ static void frames_layout_round(bool measure) {
                 found=true;
                 check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
                       "frames layout: refused after its restage, it keeps the new table and gives its tree up");
+                check(s_damage_since.whole[WHOLE_FRAME]==whole+1,
+                      "frames layout: the tree it gave up marks the whole view");
                 check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the restaged table's sheet lands");
                 (void)frames_lay_all();
                 x=frames_box_in(a,"x");
@@ -18509,6 +18512,7 @@ static void frames_layout_round(bool measure) {
         frames_load_drop();
     }
 }
+#include "test_yonder_frames_paint.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -19408,13 +19412,16 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads, subresources, layouts and member hosts alone;
-         * =turns the turns alone; =load the loads, subresources and
-         * layouts alone; =layout the layouts alone; =member the member
-         * hosts alone; =scripts a frame's scripts alone. */
+         * turns, loads, subresources, layouts, paints and member hosts
+         * alone; =turns the turns alone; =load the loads, subresources,
+         * layouts and paints alone; =layout the layouts alone; =paint the
+         * paints alone; =member the member hosts alone; =scripts a frame's
+         * scripts alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"layout")) {
             frames_layout_cases();
+        } else if (os64_streq(only,"paint")) {
+            frames_paint_cases();
         } else if (os64_streq(only,"member")) {
             frames_member_cases();
         } else if (os64_streq(only,"scripts")) {
@@ -19425,6 +19432,7 @@ int main(void)
             frames_load_base_cases();
             frames_resource_cases();
             frames_layout_cases();
+            frames_paint_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
@@ -19432,7 +19440,7 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
-                frames_layout_cases();
+                frames_layout_cases(); frames_paint_cases();
                 frames_member_cases();
             }
         }
@@ -19710,6 +19718,7 @@ int main(void)
     frames_load_base_cases();
     frames_resource_cases();
     frames_layout_cases();
+    frames_paint_cases();
     frames_member_cases();
     frames_script_cases();
     os64_text_font_release(probe_font);

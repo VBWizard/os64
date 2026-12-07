@@ -571,8 +571,8 @@ clock is read after each layout for the counter's rate; what is left rings
 with the old document (`frame_document_leave`). The
 record counts a frame's layouts with every other and apart in the
 reading's layouts line (`of them frames'`), and the thread reading has a
-call of its own (`frames laid out`). Nothing of a frame is painted yet
-(F.9.3). Not built,
+call of its own (`frames laid out`). The tree a frame's layout makes is
+painted in its box by F.9.3 (below). Not built,
 each a DEBTS.md row: a frame laid out while its document streams, and
 `img srcset` chosen from in a frame (F.9.3). Cases:
 `tools/test_yonder_scripts_host.sh`'s frames layout cases
@@ -596,6 +596,93 @@ letting the cascade go, a frameless page costing the same on and off,
 the counter's rate unknown (one frame a pass), 40 frames on a spent
 budget and on an unspent one, and the 64-frame script-busy pass's cost
 (host nanoseconds).
+
+**As built, F.9.3 (#859): a frame is painted in its box.** The painter asks a
+`frame` verb (paint.h, the table's last) for a frame box after its
+background and border, in the painter's order, before the stand-in; the
+face's (`pane_frame`, yonder.c) finds the box's frame Page among its
+parent's (`frames_child_of`) and paints that Page's tree onto the targets
+open now, through a pane of its own: the parent's targets moved by the
+content box's corner and cut to it and to what the parent is painting,
+the parent's verbs with the child pane as their context, so every group,
+layer and matrix open round the frame box composes over the frame's
+pixels as over a picture's, and a frame inside it is painted the same
+way. The face's verbs read their Page from the pane (`GlassPane.page`)
+where they read the page on screen: its pictures, SVG, model, canvases
+and a stand-in's label; a control in a frame draws inert (the widgets
+are the page on screen's, F.10). A frame is painted from its document's
+top (`page_scroll`; its own scroll and bars are F.9.4's), with no bars,
+on a TRANSPARENT paper (`FRAME_PAPER`, alpha 0, whose fills draw nothing
+and which stays transparent on a dark page), so a frame whose root
+and body have no background shows its parent, relit when dark, as other
+browsers do; a frame not laid out yet, or one that gave up its tree (a
+committed navigation to its next document, its sheets restaged with no
+box, or a layout refused after restaging them, F.9.2), draws nothing and
+shows its parent too. A box with no Page draws the stand-in: every frame
+box with `frames = off`, a sandboxed or srcdoc frame, and a GOING Page's
+box (`frame_going`, waiting for its host to depart), which
+`frames_child_of` passes over. Each
+frame's Page keeps its own paint cache (`frame_paint_cache`, made at its
+first paint, `FRAME_PAINT_CACHE_BUDGET`, 8 MiB, emptied when its tree
+goes, freed with the Page), since a cache ages its entries at each
+paint's start and a frame's paint runs inside its parent's: one holds 8
+MiB at most and 64 frames 512 MiB, beside the window's (DEBTS.md, "The
+paint caches of a page's frames have no ceiling together", F.8, and "A
+frame's paint cache holds 8 MiB whatever the frame's size"). A cache
+that finds no memory is not asked for again until the frame's next
+layout, so a short machine's paints make no attempt each. Until
+F.9.4 the MARK IS COARSE: a frame's layout, one of its pictures coming in
+and its tree going mark the whole view (`frames_mark_whole`,
+counted as `WHOLE_FRAME` in the record's whole-view line), and only for
+a frame that can show: laid out, at an area, and some of it painted in
+the view (`frame_on_screen`, which places its content box as the painter
+does, the scroll under a fixed box and every matrix included, through
+every frame up to the page on screen, and answers yes where it cannot
+say), so the frames nobody sees, hidden, empty or scrolled away, spoil no
+kept drawing. A page with
+no frame, or with `frames = off`, paints what it did, the verb table one
+pointer longer and `paint_box` reading it only for a frame box; a repaint
+that does not meet a frame's box paints no frame, and a scroll of the
+parent repaints the frames in view and lays none out. THE DEPTH is the
+paint's own: the pane carries how many frames deep it paints, and a
+frame deeper than `FRAME_PAINT_DEPTH` (16, twice `WAY_FRAME_DEPTH_MAX`)
+draws nothing. `way_frame_bounds` bounds what a load reaches, not where a
+frame is born, and a script can build frames inside frames past it.
+Measured 2026-12-06 at `-O2` with the
+stack painted (`-fstack-usage` agrees): a whole paint of an empty page
+takes 13.9 KB, a typical page of cards 20.4 KB, the stand-in alone 15.3
+KB, an iframe under 100, 250 and 500 nested divs 28.1, 47.3 and 79.3 KB,
+500 opacity contexts 14.4 KB; so a level costs about 10 KB plus 128 bytes
+for each box above the frame's box, and a layout's boxes nest no deeper
+than libflow's `F_DEPTH_MAX` (512), so a level is 75 KB at worst. Sixteen
+levels take about 0.3 to 0.35 MB on typical pages and about 1.3 MB at
+worst, against the window thread's 4 MiB; layout's own worst (740 KB,
+SCRIPT_STACK.md § 2) runs at the same depth of the loop and never inside
+a paint. Not built, each a DEBTS.md row: a frame's
+animations and moving pictures (F.8), a video in a frame (before F.11's
+acceptance), the paint caches' ceiling (F.8), replaced content cut to its
+box's `border-radius`, a frame laid out while its document streams, and a
+backdrop inside a transparent frame, which reads its parent's pixels
+under the frame's box where other browsers read the frame's alone. A
+canvas in a frame draws nothing (its Page's `scripts` is no host; the
+frame's member is, F9f's). Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
+(`YONDER_FRAMES_ONLY=paint`, `tools/test_yonder_frames_paint.inc`), read
+from `view_paint`'s own pixels: a frame not laid out transparent, its
+layout marking the whole view, a repaint away from it painting no frame,
+its document filling its content box from its top and cut to it, a
+scroll of the parent laying nothing out and leaving the frame at its own
+scroll, a picture of the frame's coming in and drawn, a transparent frame
+light and dark, a frame of another origin inside a frame, a turned frame
+box turning its document, a sandboxed frame's stand-in, the chain at the depth bound
+painting its deepest document, two sibling frames each drawing its own,
+a frame cut by an `overflow:hidden` box round it and by a repaint's part,
+a committed navigation marking the whole view and emptying the cache, a
+layer refused before a frame still counted after it, an opacity group
+round a frame, a hidden frame's picture and a frame laid out out of view
+marking nothing, a refused cache asked for once, a script's chain of
+frames stopped at `FRAME_PAINT_DEPTH`, a frame's canvas drawing nothing
+and a script's change drawn, and a page with no frame painting the same
+pixels, allocations and clock reads with the switch off and on.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A

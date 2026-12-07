@@ -694,7 +694,7 @@ static yonder_verbs_t verbs_of(Rec *rec)
                             rec_through_close, rec_clip_open, rec_clip_fill, rec_clip_close,
                             s_canvas_verb ? rec_canvas : NULL,
                             rec_layer_open, rec_layer_close, rec_backdrop_filter,
-                            rec_layer_take};
+                            rec_layer_take, NULL};
 }
 
 // The oracle's caches: the suite's, which every page painted before fills,

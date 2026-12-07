@@ -1157,6 +1157,13 @@ typedef struct Page {
     // this subdivision. Document/cascade memory is accounted separately.
     size_t svg_bytes, svg_peak;
     yonder_svg_cache_t *svg_cache; // Created by window painting after page installation.
+    // A frame's paint cache (paint.h), made at its first paint and freed
+    // with its Page (page_child_free); the page on screen's is the window's
+    // (g.paint_cache), so a root's is NULL. `frame_paint_cache_refused`:
+    // making it found no memory, so the paints go without it, asking again
+    // only after the frame's next layout (pane_frame).
+    yonder_paint_cache_t *frame_paint_cache;
+    bool frame_paint_cache_refused;
     // The form whose reply this is, when the reply was to a POST: what
     // Reload sends again. Its url is NULL otherwise.
     os64_page_request_t sent;
@@ -3765,6 +3772,8 @@ static void sheets_start(Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
+static void frames_mark_whole(Page *c);
+static flow_point_t page_scroll(const Page *p);
 static void frame_parse_over(Page *c);
 static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
@@ -3822,6 +3831,8 @@ static void page_child_free(Page *child)
         child->way.doc = NULL;
         child->state = NULL;
     }
+    yonder_paint_cache_free(child->frame_paint_cache);
+    child->frame_paint_cache = NULL;
     page_clear(child);
     os64_free(child);
 }
@@ -5230,11 +5241,15 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // names its sheet table's sheets, so a frame whose table goes while it
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
-// laid out is.
+// laid out is; what it painted goes with the tree, the whole view marked
+// if it could show (frames_mark_whole) and its paint cache emptied.
 static void frame_tree_drop(Page *c)
 {
+    if (c->tree != NULL)
+        frames_mark_whole(c);
     tree_free(c->tree);
     c->tree = NULL;
+    yonder_paint_cache_empty(c->frame_paint_cache);
     garb_cascade_free(c->cascade);
     c->cascade = NULL;
     c->frame_laid_at = 0;
@@ -5462,21 +5477,46 @@ static void frame_document_leave(Page *c)
 
 typedef enum { FRAME_LAYOUT_NONE, FRAME_LAYOUT_WAITS, FRAME_LAYOUT_OWED } FrameLayout;
 
-// Whether `c` is on screen: its frame, or the frame of its root's holding
-// it, meets the view of the page on screen. A frame under any other root
-// is not, and a box inside a scrolled box is judged where it lies, not
-// where it is scrolled to.
+// Whether any of `c` can be seen, judged where it is PAINTED: its view at
+// its scroll (page_scroll), cut to its frame's content box, placed where
+// the painter puts that box in its parent's document (flow_box_doc_rect_of:
+// the scroll under a fixed box, sticky pushes, scroll containers' scrolls
+// and every matrix), and so up the frames to the page on screen, meeting
+// its view. A frame under any other root cannot be seen, nor one whose
+// box, or an ancestor frame's, is missing from its parent's tree, nor one
+// that is going or inside one (its box draws the stand-in). What
+// clips a box from outside is not asked, so a frame scrolled out of a box
+// that clips it answers true. Where the boxes' places do not say where it
+// is painted, the top layer drawing the full screen element's boxes alone
+// (fs_layer), it answers true: a wrong "yes" costs a repaint or an early
+// layout, a wrong "no" leaves stale pixels.
 static bool frame_on_screen(Page *c)
 {
-    Page *top = c;
-    while (top->parent != NULL && top->parent->parent != NULL)
-        top = top->parent;
-    if (top->parent != &g.page || g.page.tree == NULL)
+    if (page_root(c) != &g.page || g.page.tree == NULL)
         return false;
-    const flow_box_t *b = flow_box_for(g.page.tree, top->frame);
+    if (fs_layer())
+        return true;
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    for (; c->parent != NULL; c = c->parent) {
+        Page *up = c->parent;
+        const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
+        if (b == NULL)
+            return false;
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t s = page_scroll(c);
+        x0 -= s.x, x1 -= s.x, y0 -= s.y, y1 -= s.y;
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+        x1 = x1 > content.w ? content.w : x1, y1 = y1 > content.h ? content.h : y1;
+        if (x1 <= x0 || y1 <= y0)
+            return false;
+        os64_gui_rect_t local = {(int32_t)(content.x + x0), (int32_t)(content.y + y0), (int32_t)(x1 - x0),
+                                 (int32_t)(y1 - y0)};
+        os64_gui_rect_t at = flow_box_doc_rect_of(b, local, page_scroll(up));
+        x0 = at.x, y0 = at.y;
+        x1 = (int64_t)at.x + at.w, y1 = (int64_t)at.y + at.h;
+    }
     os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    return b != NULL && (int64_t)b->rect.x < (int64_t)view.x + view.w && (int64_t)b->rect.x + b->rect.w > view.x &&
-           (int64_t)b->rect.y < (int64_t)view.y + view.h && (int64_t)b->rect.y + b->rect.h > view.y;
+    return x0 < (int64_t)view.x + view.w && x1 > view.x && y0 < (int64_t)view.y + view.h && y1 > view.y;
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
@@ -5618,7 +5658,9 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
+    c->frame_paint_cache_refused = false;
     s_frames_laid++;
+    frames_mark_whole(c);
 }
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
@@ -5718,9 +5760,14 @@ static void frames_orphaned(void)
 // are whole marks of their own: the canvas's background (a frame of its
 // picture, a tick of its style), and one part as big as the view (mark_part
 // says so: a starfield on a body whose html has a background of its own).
+// A frame's document that can show marks the whole view when it is laid
+// out, when one of its pictures comes in and when its tree goes
+// (frames_mark_whole):
+// marking only its frame's box needs the box's place on the view, which
+// frame damage (IFRAME_TRACKER.csv, F.9.4) keeps.
 typedef enum {
     WHOLE_PARTS, WHOLE_REFUSED, WHOLE_LAYOUT, WHOLE_SCRIPT, WHOLE_SCROLL, WHOLE_PICTURE, WHOLE_FACE, WHOLE_WINDOW,
-    WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_COUNT
+    WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_FRAME, WHOLE_COUNT
 } WholeBy;
 
 // The first thing to mark the whole view since the last paint (glass_paint),
@@ -5758,6 +5805,19 @@ static void mark_whole(WholeBy by, bool root)
     if (s_whole_by == WHOLE_PARTS)
         s_whole_by = by;
     os64_ui_mark_dirty(&g.ui, root ? &g.root : &g.view);
+}
+
+// What frame `c`'s document shows changed (WholeBy's comment): the whole
+// view marked when `c` can show: laid out, at an area, and in the page on
+// screen where some of it is painted in the view (frame_on_screen, which
+// answers true where it cannot say). A frame hidden, empty or out of view marks
+// nothing, so the pictures and layouts of frames nobody sees spoil no kept
+// drawing; what brings one into view (its parent's layout, a scroll) marks
+// what it shows.
+static void frames_mark_whole(Page *c)
+{
+    if (c->parent != NULL && c->tree != NULL && c->laid_width > 0 && c->laid_height > 0 && frame_on_screen(c))
+        mark_whole(WHOLE_FRAME, false);
 }
 
 static yonder_diag_t *layout_profile_diag(const Page *p)
@@ -6903,6 +6963,7 @@ static const char *const kWholeBy[WHOLE_COUNT] = {
     "scripts' changes", "scrolls", "pictures that came in", "faces that came in",
     "the window, its bars, a page shown and settings", "the page's background moving behind the whole view",
     "a moving part as big as the view", "the toolkit's own marks",
+    "a frame's document laid out, its pictures or its leaving",
 };
 
 // Why a layout for the animations refused its parts (s_parts.why), as the
@@ -8380,6 +8441,14 @@ static int32_t page_width(void)
 static flow_point_t scroll_now(void)
 {
     return (flow_point_t){g.sx, g.sy};
+}
+
+// Where `p`'s view is scrolled to: the page on screen's scroll, and a
+// frame's document at its top, the frame having no scroll of its own
+// (a frame's scroll and its bars: IFRAME_TRACKER.csv, F.9.4).
+static flow_point_t page_scroll(const Page *p)
+{
+    return p == &g.page ? scroll_now() : (flow_point_t){0, 0};
 }
 
 // What keeps the shown page moving, on its record at each write
@@ -11503,8 +11572,9 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
             picture_resampled(job, product);
         return;
     }
-    // Shown, failed or refused, a frame's picture marks the frame
-    // (frame_owes), never the page on screen.
+    // Shown, failed or refused, a frame's picture marks the frame for its
+    // layout (frame_owes), never the page on screen's; one shown in a frame
+    // that can show marks the whole view as well (frames_mark_whole, below).
     if (p->parent != NULL)
         frame_owes(p);
     p->waiting--;
@@ -11575,8 +11645,10 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
         pic->due = yonder_now_ms() + frame_delay(pic);
         pictures_schedule();
     }
-    if (p != &g.page)
+    if (p != &g.page) {
+        frames_mark_whole(p);
         return;
+    }
     if (picture_moves_page(p, job->index))
         g.pictures_moved = true;
     if (pic->kind == YONDER_PICTURE_RASTER)
@@ -25158,16 +25230,15 @@ static void glass_group_close(void *ctx, uint8_t alpha)
 // met with what is being painted.
 #define TEXT_INK_REACH 8
 
-static void glass_text(void *ctx, const flow_box_t *b, int32_t x, int32_t baseline,
+static void glass_text(const Glass *gl, const Page *page, const flow_box_t *b, int32_t x, int32_t baseline,
                        os64_gui_rect_t clip, uint32_t colour)
 {
-    const Glass *gl = ctx;
     os64_gui_rect_t cut = glass_cut(gl, clip);
     if (cut.w <= 0 || cut.h <= 0)
         return;
     // The run's own box, grown by TEXT_INK_REACH for what a face draws past
     // it (an italic's overhang, a descender), is what it may ink.
-    os64_gui_rect_t run = flow_box_doc_rect(b, scroll_now()), inked;
+    os64_gui_rect_t run = flow_box_doc_rect(b, page_scroll(page)), inked;
     run = (os64_gui_rect_t){run.x + gl->dx - TEXT_INK_REACH, run.y + gl->dy - TEXT_INK_REACH,
                             run.w + 2 * TEXT_INK_REACH, run.h + 2 * TEXT_INK_REACH};
     if (os64_rect_intersect(run, cut, &inked))
@@ -25208,13 +25279,13 @@ static void svg_free(void *ctx, void *bytes, size_t size)
 }
 
 // Eight MiB of variants stays inside the shared 64 MiB geometry ledger.
-static yonder_svg_cache_t *svg_window_cache(void)
+static yonder_svg_cache_t *svg_window_cache(Page *p)
 {
-    if (!g.page.svg_cache) {
-        os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
-        g.page.svg_cache = yonder_svg_cache_create(&memory, 8u << 20, 32, 256u << 10);
+    if (!p->svg_cache) {
+        os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
+        p->svg_cache = yonder_svg_cache_create(&memory, 8u << 20, 32, 256u << 10);
     }
-    return g.page.svg_cache;
+    return p->svg_cache;
 }
 
 // SVG CSS work is serialized on the window, separate from the worker pool
@@ -25228,10 +25299,10 @@ _Static_assert(YONDER_SVG_CASCADE_BYTES + YONDER_SVG_READ_BYTES +
                "SVG window allowance must leave room for CSS scratch");
 // A repaint is not another omission. Keep the largest count seen in one
 // successful root/image render; this is not a page-wide subtree census.
-static void svg_partial_diagnostic(const yonder_svg_pixels_t *pixels, bool image)
+static void svg_partial_diagnostic(Page *p, const yonder_svg_pixels_t *pixels, bool image)
 {
     if (pixels->omitted_subtrees)
-        yonder_diag_missing_seen(g.page.diag, image ? "svg image" : "svg",
+        yonder_diag_missing_seen(frames_diag(p), image ? "svg image" : "svg",
             "unsupported drawing subtrees omitted (maximum per render)", pixels->omitted_subtrees);
 }
 // One window-side decode fits beside the pool's reduced reservation cap.
@@ -25378,31 +25449,32 @@ static void canvas_source_release(void *opaque,os64_dom_image_view_t *view)
     os64_free(loan);view->token=NULL;
 }
 
-static bool svg_picture_pixels(const Picture *pic, os64_gui_rect_t at, yonder_svg_pixels_t *out)
+// `p` is the Page the picture is of: its zoom, its SVG memory and cache.
+static bool svg_picture_pixels(Page *p, const Picture *pic, os64_gui_rect_t at, yonder_svg_pixels_t *out)
 {
     *out = (yonder_svg_pixels_t){0};
-    if (!g.page.modern || at.w <= 0 || at.h <= 0)
+    if (!p->modern || at.w <= 0 || at.h <= 0)
         return false;
-    uint32_t zoom = g.page.laid_zoom ? g.page.laid_zoom : 1000;
+    uint32_t zoom = p->laid_zoom ? p->laid_zoom : 1000;
     yonder_svg_image_view_t view = {
         .width = (double)at.w * 1000 / zoom, .height = (double)at.h * 1000 / zoom,
         .pixel_width = (uint32_t)at.w, .pixel_height = (uint32_t)at.h,
-        .dark = s_dark, .reduced_motion = s_reduce_motion, .cache = svg_window_cache()};
-    os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
+        .dark = s_dark, .reduced_motion = s_reduce_motion, .cache = svg_window_cache(p)};
+    os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
     svg_status_t status = yonder_svg_document_render(pic->svg, &view, &memory,
                                                      os64_freetype_geometry_v1(), out);
     if (status != SVG_OK)
-        yonder_diag_failed_seen(g.page.diag, "svg image",
+        yonder_diag_failed_seen(frames_diag(p), "svg image",
             status == SVG_UNSUPPORTED ? "SVG image uses an unsupported feature" :
             status == SVG_MALFORMED ? "SVG image contains malformed geometry" :
                                      "SVG image rendering failed or exceeded its limits");
     else
-        svg_partial_diagnostic(out, true);
+        svg_partial_diagnostic(p, out, true);
     return status == SVG_OK;
 }
-static void svg_picture_pixels_free(yonder_svg_pixels_t *out)
+static void svg_picture_pixels_free(Page *p, yonder_svg_pixels_t *out)
 {
-    os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
+    os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
     yonder_svg_pixels_free(&memory, out);
 }
 
@@ -25413,13 +25485,11 @@ static void svg_picture_pixels_free(yonder_svg_pixels_t *out)
 // attribute's natural size at the page zoom, from (ox, oy). A mask layer's
 // (YONDER_MASK_LAYER) is drawn as a sheet layer's is; one not yet arrived
 // draws nothing, so its coverage hides the box until it comes (MASKS.md
-// § 10, ruling 2).
-static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
-                           const os64_gui_rect_t *area, os64_gui_rect_t origin, int32_t ox,
-                           int32_t oy, os64_gui_rect_t clip)
+// § 10, ruling 2). `p` is the Page whose tree `b` is of.
+static bool glass_backdrop_of(const Glass *gl, Page *p, const flow_box_t *b, int32_t layer,
+                              const os64_gui_rect_t *area, os64_gui_rect_t origin, int32_t ox,
+                              int32_t oy, os64_gui_rect_t clip)
 {
-    const Glass *gl = ctx;
-    const Page *p = &g.page;
     int32_t k = -1;
     flow_layer_t l = {0};
     if (area == NULL) {
@@ -25454,7 +25524,7 @@ static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
     const uint32_t *px = picture_pixels(&p->pics[k], &w, &h);
     yonder_svg_pixels_t vector_pixels = {0};
     if (p->pics[k].kind == YONDER_PICTURE_SVG) {
-        if (!svg_picture_pixels(&p->pics[k], tile.at, &vector_pixels))
+        if (!svg_picture_pixels(p, &p->pics[k], tile.at, &vector_pixels))
             return true;
         px = vector_pixels.pixels;
         w = (uint32_t)vector_pixels.rect.w;
@@ -25469,8 +25539,17 @@ static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
     if (cut.w > 0 && cut.h > 0)
         yonder_tile_picture(gl->surf->pixels, gl->surf->pitch_px, cut, on, tile.at, tile.repeat_x,
                             tile.repeat_y, !b->style->pixelated, px, w, h);
-    svg_picture_pixels_free(&vector_pixels);
+    svg_picture_pixels_free(p, &vector_pixels);
     return true;
+}
+
+// The backdrop verb of the tables that only ask (yonder_canvas_owner's),
+// answering from the page on screen's model and pictures.
+static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
+                           const os64_gui_rect_t *area, os64_gui_rect_t origin, int32_t ox,
+                           int32_t oy, os64_gui_rect_t clip)
+{
+    return glass_backdrop_of(ctx, &g.page, b, layer, area, origin, ox, oy, clip);
 }
 
 // Draws the page's shown picture `k` in box `b` (content `c`) on glass
@@ -25478,7 +25557,7 @@ static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
 // object-position, scaled and blended (scale.c), cut to the content box.
 // False when it could not be drawn (an SVG that would not rasterize); a
 // cut that misses the content box draws nothing and is true.
-static bool glass_picture(const Glass *gl, const Page *p, int32_t k, const flow_box_t *b, os64_gui_rect_t c,
+static bool glass_picture(const Glass *gl, Page *p, int32_t k, const flow_box_t *b, os64_gui_rect_t c,
                           os64_gui_rect_t cut)
 {
     uint32_t w, h;
@@ -25490,7 +25569,7 @@ static bool glass_picture(const Glass *gl, const Page *p, int32_t k, const flow_
         return true;
     yonder_svg_pixels_t vector_pixels = {0};
     if (p->pics[k].kind == YONDER_PICTURE_SVG) {
-        if (!svg_picture_pixels(&p->pics[k], at, &vector_pixels))
+        if (!svg_picture_pixels(p, &p->pics[k], at, &vector_pixels))
             return false;
         px = vector_pixels.pixels;
         w = (uint32_t)vector_pixels.rect.w;
@@ -25500,19 +25579,17 @@ static bool glass_picture(const Glass *gl, const Page *p, int32_t k, const flow_
     if (os64_rect_intersect(cut, box, &drawn))
         plane_note_over(gl, drawn);
     yonder_draw_picture(gl->surf->pixels, gl->surf->pitch_px, cut, box, !b->style->pixelated, px, w, h);
-    svg_picture_pixels_free(&vector_pixels);
+    svg_picture_pixels_free(p, &vector_pixels);
     return true;
 }
 
-// A picture that arrived is drawn in its box (glass_picture); one on its
-// way, or that will not come, keeps its frame.
-static void glass_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+// A picture of `p`'s that arrived is drawn in its box (glass_picture); one
+// on its way, or that will not come, keeps its frame.
+static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
-    const Glass *gl = ctx;
     os64_gui_rect_t cut = glass_cut(gl, clip);
     if (cut.w <= 0 || cut.h <= 0)
         return;
-    const Page *p = &g.page;
     int32_t i = p->pic_of != NULL ? os64_page_image_for(page_model(p), b->node) : -1;
     if (i >= 0 && i < p->nimage_map && p->pic_of[i] >= 0 && p->pics[p->pic_of[i]].state == PIC_SHOWN &&
         glass_picture(gl, p, p->pic_of[i], b, c, cut))
@@ -25534,16 +25611,18 @@ static FormWidget *form_widget(int32_t control);
 
 // A control whose widget is showing draws itself; one hidden (out of the
 // view, or covered), or with no widget, is drawn inert: a white well with a
-// sunken edge.
-static void glass_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+// sunken edge. The widgets are the page on screen's, so a control in a
+// frame's document (`p` another Page) has none.
+static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, os64_gui_rect_t c,
+                          os64_gui_rect_t clip)
 {
-    const FormWidget *fw = form_widget(os64_page_control_for(page_model(&g.page), b->node));
+    const FormWidget *fw = p == &g.page ? form_widget(os64_page_control_for(page_model(p), b->node)) : NULL;
     if (fw != NULL && !fw->w->hidden)
         return;
     // The stand-in is drawn whole, so it is cut like a run or a picture: a
     // control scrolled out of its box, or past an `overflow: hidden` edge,
     // is not drawn there.
-    Glass cut = *(const Glass *)ctx;
+    Glass cut = *gl;
     cut.clip = glass_cut(&cut, clip);    // a clip: the fills below note what they draw
     if (cut.clip.w <= 0 || cut.clip.h <= 0)
         return;
@@ -25575,10 +25654,10 @@ typedef struct {
 // The labels stand_in_label has laid out, for the bound cases.
 static uint64_t s_stand_in_labels;
 
-// What a stand-in's label says, into `text`.
-static void stand_in_text(const flow_box_t *b, char *text, size_t cap)
+// What a stand-in's label says, into `text`; `b` is of `p`'s tree.
+static void stand_in_text(const Page *p, const flow_box_t *b, char *text, size_t cap)
 {
-    const os64_page_link_t *l = os64_page_link(flow_model(g.page.tree), b->link);
+    const os64_page_link_t *l = os64_page_link(flow_model(p->tree), b->link);
     if (b->node != NULL && b->node->tag == OS64_HTML_TAG_CANVAS)
         os64_strcopy(text, cap, "Canvas: not supported");
     else if (l != NULL && l->href.url != NULL)
@@ -25587,12 +25666,12 @@ static void stand_in_text(const flow_box_t *b, char *text, size_t cap)
         os64_strcopy(text, cap, "Frame (it names no document)");
 }
 
-static StandInLabel stand_in_label(const flow_box_t *b)
+static StandInLabel stand_in_label(const Page *p, const flow_box_t *b)
 {
     s_stand_in_labels++;
     StandInLabel fl = {NULL, 0, 0};
     char text[STAND_IN_LABEL_MAX];
-    stand_in_text(b, text, sizeof(text));
+    stand_in_text(p, b, text, sizeof(text));
     const flow_family_list_t sans = {.generic = FLOW_GENERIC_SANS};
     os64_text_font_t *const *fonts;
     size_t nfonts;
@@ -25804,6 +25883,15 @@ typedef struct {
     // answered under: the open that follows it is that group's (paint.h).
     yonder_keep_key_t asked;
     uint64_t asked_face;
+    // The Page whose tree is painted through this pane, whose pictures,
+    // model and document the verbs read: the page on screen, or a frame's
+    // inside it (pane_frame). And the verbs it is painted with, which a
+    // frame's document is painted with too.
+    Page *page;
+    const yonder_verbs_t *verbs;
+    // How many frames deep `page` is painted inside the page on screen's
+    // paint (pane_frame, which stops at FRAME_PAINT_DEPTH).
+    int32_t frames_deep;
 } GlassPane;
 
 static void pane_fill(void *ctx, os64_gui_rect_t r, uint32_t colour)
@@ -25818,28 +25906,29 @@ static void pane_text(void *ctx, const flow_box_t *b, int32_t x, int32_t baselin
 {
     GlassPane *gp = ctx;
     for (int32_t k = 0; k < gp->n; k++)
-        glass_text(gp->now[k], b, x, baseline, clip, colour);
+        glass_text(gp->now[k], gp->page, b, x, baseline, clip, colour);
 }
 
 static void pane_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
+    Page *p = gp->page;
     if (flow_svg_root(b->node)) {
-        os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
+        os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
         yonder_svg_pixels_t pixels;
         svg_status_t status =
-            yonder_svg_render(page_doc(&g.page), g.page.cascade, b, c, clip, g.page.laid_zoom,
+            yonder_svg_render(page_doc(p), p->cascade, b, c, clip, p->laid_zoom,
                               s_env.ink ^ 0xff000000u, &memory, os64_freetype_geometry_v1(),
-                              svg_window_cache(), &pixels);
+                              svg_window_cache(p), &pixels);
         if (status == SVG_OK) {
-            svg_partial_diagnostic(&pixels, false);
+            svg_partial_diagnostic(p, &pixels, false);
             if (pixels.pixels)
                 for (int32_t k = 0; k < gp->n; ++k)
                     glass_pixels(gp->now[k], pixels.rect, pixels.pixels);
             yonder_svg_pixels_free(&memory, &pixels);
         } else {
             yonder_diag_failed_seen(
-                g.page.diag, "svg",
+                frames_diag(p), "svg",
                 status == SVG_UNSUPPORTED ? "inline SVG uses an unsupported feature"
                 : status == SVG_MALFORMED ? "inline SVG has malformed viewport or transform data"
                                           : "inline SVG rendering failed or exceeded its limits");
@@ -25847,7 +25936,7 @@ static void pane_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
         return;
     }
     for (int32_t k = 0; k < gp->n; k++)
-        glass_image(gp->now[k], b, c, clip);
+        glass_image(gp->now[k], p, b, c, clip);
 }
 
 // A <video controls>' buffering mark shown (strip.h), painted in the middle
@@ -26032,6 +26121,11 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
 {
     GlassPane *gp = ctx;
     if (is_video_node(b->node)) {
+        // The videos, their planes and their posters are the page on
+        // screen's: a frame's video box shows its background and border
+        // alone (DEBTS.md, a video in a frame).
+        if (gp->page != &g.page)
+            return;
         pane_video(gp, b, c, clip);
         video_mark(gp, b, c, clip);
         return;
@@ -26039,15 +26133,15 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
     canvas_bitmap_t bitmap;
     s_canvas_last = (__typeof__(s_canvas_last)){0};
     uint64_t asked = cycles();
-    bool got = yonder_scripts_canvas_bitmap(g.page.scripts, b->node, &bitmap);
+    bool got = yonder_scripts_canvas_bitmap(gp->page->scripts, b->node, &bitmap);
     s_canvas_last.got_cycles = cycles_since(asked);
     if (!got) return;
     s_canvas_last.bitmap_w = bitmap.width;
     s_canvas_last.bitmap_h = bitmap.height;
     draw2d_surface_t source = {(void *)bitmap.pixels, bitmap.width, bitmap.height,
         bitmap.stride, bitmap.capacity, DRAW2D_ARGB8_PREMULTIPLIED};
-    os64_gui_rect_t at = yonder_object_rect(b->style, c, zoomed_px(bitmap.width, g.page.laid_zoom),
-                                            zoomed_px(bitmap.height, g.page.laid_zoom));
+    os64_gui_rect_t at = yonder_object_rect(b->style, c, zoomed_px(bitmap.width, gp->page->laid_zoom),
+                                            zoomed_px(bitmap.height, gp->page->laid_zoom));
     // yonder_draw_surface's choice: a box the bitmap's own size is copied.
     s_canvas_last.smoothed = !b->style->pixelated && ((uint32_t)at.w != bitmap.width || (uint32_t)at.h != bitmap.height);
     bool consumed = gp->n > 0;
@@ -26070,14 +26164,14 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
                                             !b->style->pixelated, &source);
     }
     // A layer pass's draw is thrown away: the canvas's damage is the render's to take.
-    if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(g.page.scripts, b->node);
+    if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(gp->page->scripts, b->node);
 }
 
 static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
     for (int32_t k = 0; k < gp->n; k++)
-        glass_control(gp->now[k], b, c, clip);
+        glass_control(gp->now[k], gp->page, b, c, clip);
 }
 
 // Asked with no area, it draws nothing, so one target answers.
@@ -26088,7 +26182,7 @@ static bool pane_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
     GlassPane *gp = ctx;
     bool any = false;
     for (int32_t k = 0; k < (area == NULL ? 1 : gp->n); k++)
-        any = glass_backdrop(gp->now[k], b, layer, area, origin, ox, oy, clip) || any;
+        any = glass_backdrop_of(gp->now[k], gp->page, b, layer, area, origin, ox, oy, clip) || any;
     return any;
 }
 
@@ -26160,10 +26254,10 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
     const StandInLabel *fl = &own;
     if (os64_rect_intersect(top, clip, &seen) && seen.w > 0 && seen.h > 0) {
         if (!canvas) {
-            own = stand_in_label(b);
+            own = stand_in_label(gp->page, b);
         } else {
             if (!gp->canvas_label_made) {
-                gp->canvas_label = stand_in_label(b);
+                gp->canvas_label = stand_in_label(gp->page, b);
                 gp->canvas_label_made = true;
             }
             fl = &gp->canvas_label;
@@ -26173,6 +26267,89 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
         glass_stand_in(gp->now[k], c, clip, ink, paper, !canvas, fl);
     if (own.run != NULL)
         os64_text_run_release(own.run);
+}
+
+// A frame's paper: transparent (a flow colour's top byte is how
+// transparent it is), so its parent shows wherever its document paints
+// nothing, as other browsers draw a frame whose root and body have no
+// background.
+#define FRAME_PAPER 0xff000000u
+// The most one frame's paint cache holds (paint.h's cache): a frame's view
+// is a part of the window's, so a fraction of the window's floor.
+#define FRAME_PAINT_CACHE_BUDGET (YONDER_PAINT_CACHE_FLOOR / 4)
+// The deepest a frame is painted inside the page on screen: twice the
+// chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
+// fill is drawn, and so are frames a script builds below them, down to
+// this depth. Each level costs the window thread's stack a paint (IFRAME.md
+// § The Page tree, F.9.3's paragraph, has the measure).
+#define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
+
+// A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
+// tree painted onto the targets open now, its document's corner at the
+// content box's, cut to the content box and to what the parent is painting,
+// on FRAME_PAPER, with the parent's verbs, through a pane of its own whose
+// targets are the parent's moved by the content box's corner. So every
+// group, layer and laid matrix open round the frame box composes over the
+// frame's pixels as it does over a picture's, and a frame inside it is
+// painted the same way. The frame's view is its document's top
+// (page_scroll), and its pictures, model and paint cache are its own Page's.
+// A Page with no tree yet draws nothing, as does one deeper than
+// FRAME_PAINT_DEPTH, the bound on this verb's nesting: the Page links it
+// follows reach as deep as frames are born, and a script can build a frame
+// inside a frame deeper than any load reaches. False for a box with no
+// Page, a going Page's box among them (frames_child_of passes it over),
+// which the painter gives the stand-in. With frames off the verb tables carry no
+// frame verb, so every frame is one.
+static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+{
+    GlassPane *gp = ctx;
+    Page *child = frames_child_of(gp->page, b->node);
+    if (child == NULL)
+        return false;
+    // `room`: the frame's box cut by the clip the painter hands the verb,
+    // which holds what clips the box and the part being painted.
+    os64_gui_rect_t room;
+    if (child->tree == NULL || gp->n == 0 || gp->frames_deep >= FRAME_PAINT_DEPTH ||
+        !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
+        return true;
+    if (child->frame_paint_cache == NULL && !child->frame_paint_cache_refused) {
+        child->frame_paint_cache = yonder_paint_cache_new(FRAME_PAINT_CACHE_BUDGET);
+        child->frame_paint_cache_refused = child->frame_paint_cache == NULL;
+    }
+    Glass inner[2];
+    for (int32_t k = 0; k < gp->n; k++) {
+        const Glass *gl = gp->now[k];
+        os64_gui_rect_t box = {c.x + gl->dx, c.y + gl->dy, c.w, c.h};
+        inner[k] = *gl;
+        inner[k].dx = box.x;
+        inner[k].dy = box.y;
+        // On the glass, and cut to the glass's own part as every verb's
+        // drawing is.
+        inner[k].clip = glass_cut(gl, room);
+        // A backdrop inside the frame reads no further than the frame's
+        // box, the parent's pixels under it included (DEBTS.md, "A
+        // backdrop-filter inside a transparent frame").
+        if (!os64_rect_intersect(gl->whole, box, &inner[k].whole))
+            inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
+    }
+    GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL,
+                      gp->frames_deep + 1};
+    yonder_verbs_t verbs = *gp->verbs;
+    verbs.ctx = &pane;
+    pane.verbs = &verbs;
+    // The painter's counts of the paint in progress are the parent's: the
+    // frame's paint starts them afresh, so they are put back after it, the
+    // layers it drew plain added to the parent's.
+    int32_t groups_open = yonder_paint_groups_open;
+    uint32_t refused = yonder_paint_layers_refused;
+    os64_gui_rect_t view = {room.x - c.x, room.y - c.y, room.w, room.h};
+    yonder_paint(child->tree, view, (os64_gui_rect_t){0, 0, c.w, c.h}, page_scroll(child), FRAME_PAPER,
+                 s_dark ? &kDark : NULL, child->frame_paint_cache, g.paint_scratch, &verbs);
+    yonder_paint_layers_refused += refused;
+    yonder_paint_groups_open = groups_open;
+    if (pane.canvas_label.run != NULL)
+        os64_text_run_release(pane.canvas_label.run);
+    return true;
 }
 
 static void through_free(GlassThrough *t)
@@ -27378,7 +27555,8 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
     yonder_diag_summary_fact(g.page.diag, "damage check", said);
 }
 
-// The view's verbs, timed, painting through `pane`.
+// The view's verbs, timed, painting through `pane`: all but the frame's,
+// which paints its document with these, so its time is theirs.
 static yonder_verbs_t view_verbs(GlassPane *pane)
 {
     return (yonder_verbs_t){pane,        timed_fill,    timed_text,       timed_image,
@@ -27387,7 +27565,7 @@ static yonder_verbs_t view_verbs(GlassPane *pane)
                             timed_through_close, timed_clip_open, timed_clip_fill, timed_clip_close,
                             g.page.modern ? timed_canvas : NULL,
                             timed_layer_open, timed_layer_close, timed_backdrop_filter,
-                            timed_layer_take};
+                            timed_layer_take, s_frames_switch ? pane_frame : NULL};
 }
 
 // `--damage-check`'s turn, once a render has painted every part it was
@@ -27408,8 +27586,9 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     }
     GlassGroups groups = {.depth = 0};
     Glass gl = {&ctx->surf, w->bounds.x - g.sx, w->bounds.y - g.sy, w->bounds, &groups, w->bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
+    pane.verbs = &v;
     os64_gui_rect_t whole = {w->bounds.x - gl.dx, w->bounds.y - gl.dy, w->bounds.w, w->bounds.h};
     damage_check(&gl, &v, w->bounds, whole);
     if (pane.canvas_label.run != NULL)
@@ -27428,7 +27607,7 @@ static yonder_verbs_t layer_verbs(GlassPane *pane)
                             pane_through_close, pane_clip_open, pane_clip_fill, pane_clip_close,
                             g.page.modern ? pane_canvas : NULL,
                             pane_layer_open, pane_layer_close, pane_backdrop_filter,
-                            pane_layer_take};
+                            pane_layer_take, s_frames_switch ? pane_frame : NULL};
 }
 
 // `part` (window coordinates, inside `v`'s clip) filled with `paper` and
@@ -27444,8 +27623,9 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
     os64_draw_fill_rect(surf, part, paper);
     GlassGroups groups = {.depth = 0};
     Glass gl = {surf, g.view.bounds.x - g.sx, g.view.bounds.y - g.sy, {0, 0, 0, 0}, &groups, g.view.bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t verbs = layer_verbs(&pane);
+    pane.verbs = &verbs;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
     os64_gui_rect_t whole = {g.view.bounds.x - gl.dx, g.view.bounds.y - gl.dy, g.view.bounds.w, g.view.bounds.h};
     s_layer = (__typeof__(s_layer)){v, part, false};
@@ -27477,8 +27657,9 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
         os64_draw_fill_rect(&ctx->surf, part, 0xff000000u | (s_dark ? kDark.paper : PAGE_PAPER));
         return;
     }
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
+    pane.verbs = &v;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
     cost_begin(PS_VIEW);
     yonder_paint_stage = cost_painter;
