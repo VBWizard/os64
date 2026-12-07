@@ -11,6 +11,7 @@ iframe{width:160px;height:50px}
 <main>
 <p class="eyebrow">YONDER / FRAMES / A FRAME'S LOAD</p>
 <h1>Frames that load, fail, leave and dawdle</h1>
+<ol id="out"></ol>
 <p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> and
 open this page from it, with <code>frames = on</code> in
 <code>yonder.conf</code>. Five frames: one with a frame of its own, one this
@@ -27,7 +28,6 @@ console too; with frames off they read <code>FAIL</code>.</p>
 <iframe id="fail" src="http://10.0.2.2:1/nothing.html"></iframe>
 <iframe id="gone" src="frames-load-child.html?who=gone"></iframe>
 <iframe id="slow" src="frames-load-child.html?who=slow&amp;delay=12000"></iframe>
-<ol id="out"></ol>
 <script>
 var started = Date.now(), log = [], at = {};
 function note(s) {

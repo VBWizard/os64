@@ -154,8 +154,11 @@ mutants = [
      '    document->parsed = c->load == NULL || c->load->parser == NULL;',
      '    document->parsed = c->load == NULL || c->load->has_head == false;', CASES),
     ('frame-made-after-parse-interactive', SCRIPTS,
-     '    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;',
-     '    m->readiness = OS64_DOM_LOADING;', CASES),
+     '                 : document->parsed  ? OS64_DOM_INTERACTIVE',
+     '                 : document->parsed  ? OS64_DOM_LOADING', CASES),
+    ('frame-made-after-load-complete', SCRIPTS,
+     '                 : document->loaded  ? OS64_DOM_COMPLETE',
+     '                 : document->loaded  ? OS64_DOM_INTERACTIVE', CASES),
     # A frame's navigation cancels its document's script fetches, and the
     # superseded document asks for no script more.
     ('frame-navigation-supersedes', SCRIPTS,
@@ -181,18 +184,15 @@ mutants = [
     ('frame-parse-end-owes-load', YONDER,
      '    c->frame_events_owed |= FRAME_OWES_LOAD;\n    frames_wait_begin(',
      '    frames_wait_begin(', CASES),
-    ('frame-load-after-dom-loaded', YONDER,
-     '    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 && c->frames_loading == 0 &&',
-     '    return c->frames_loading == 0 &&', CASES),
     ('frame-load-waits-for-its-frames', YONDER,
-     '    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 && c->frames_loading == 0 &&',
-     '    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 &&', CASES),
+     '    return c->frames_loading == 0 && !frame_sheets_coming(c, now);',
+     '    return !frame_sheets_coming(c, now);', CASES),
     ('frame-load-waits-for-sheets', YONDER,
      '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)\n        return false;\n    for',
      '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due || true)\n        return false;\n    for', CASES),
     ('frame-sheets-wait-bounded', YONDER,
      '    if (c->frame_sheets_due == 0 || now >= c->frame_sheets_due)\n        return false;\n    for',
-     '    if (c->frame_sheets_due == 0)\n        return false;\n    for', CASES),
+     '    if (c->frame_sheets_due == 0 || now == UINT64_MAX)\n        return false;\n    for', CASES),
     # Its load step owes its iframe's load; a refusal or a failure owes it
     # too, and the starting blank of an iframe with no src.
     ('frame-load-owes-element-load', YONDER,
@@ -207,20 +207,18 @@ mutants = [
     ('frame-blank-commit-owes-load', YONDER,
      '            frame_blank(c, NULL);\n            c->frame_events_owed |= FRAME_OWES_LOAD;',
      '            frame_blank(c, NULL);', CASES),
-    # The iframe's load is the parent's, and fires for a frame still in
-    # the document only.
+    # The iframe's load is the parent's. (Its guard for a frame no longer
+    # in the document has no mutant: a pass runs one task and then the
+    # frames' turn, which marks such a frame going and frees it, so no
+    # loop of today's reaches the guard; it stays for a turn that might.)
     ('frame-element-load-in-the-frame', YONDER,
-     '    if (p->parent == NULL) {\n        yonder_scripts_t *host = page_scripts(p);',
-     '    if (p->parent == (void *)1) {\n        yonder_scripts_t *host = page_scripts(p);', CASES),
-    ('frame-element-load-for-a-removed-frame', YONDER,
-     '    if (c->frame_going || page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL ||\n'
-     '        !frames_connected(c->frame_doc, element))',
-     '    if (page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL)', CASES),
+     '    if (p->parent == NULL) {\n        // A root',
+     '    if (p->parent == (void *)1) {\n        // A root', CASES),
     # THE COUNT: a frame joins before its parent's load, leaves by its
     # iframe's load unless loading again, by its departure and by the wait.
     ('frame-count-no-join', YONDER,
      '    frame_load_end(c, true);\n    frame_count_join(c);\n    switch (verdict) {',
-     '    frame_load_end(c, true);\n    switch (verdict) {', CASES),
+     '    frame_load_end(c, true);\n    (void)frame_count_join;\n    switch (verdict) {', CASES),
     ('frame-count-joins-after-load', YONDER,
      '    if (c->frame_counted || p->load_begun || page_scripts(page_root(p)) == NULL)',
      '    if (c->frame_counted || page_scripts(page_root(p)) == NULL)', CASES),
@@ -230,15 +228,16 @@ mutants = [
     ('frame-count-leaves-while-loading-again', YONDER,
      '    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)\n        frame_count_leave(',
      '    if (true)\n        frame_count_leave(', CASES),
+    # A departure leaves when the frame is marked going. (page_child_free's
+    # own leave has no mutant: a frame it frees whose parent lives on was
+    # marked going first, and a parent freed with it is zeroed, so no case
+    # can see the count it keeps.)
     ('frame-count-departure-keeps', YONDER,
      'static void frames_going(Page *c)\n{\n    frame_count_leave(c, FRAME_LEAVES_DEPARTED);',
      'static void frames_going(Page *c)\n{', CASES),
-    ('frame-count-free-keeps', YONDER,
-     'static void page_child_free(Page *child)\n{\n    frame_count_leave(child, FRAME_LEAVES_DEPARTED);',
-     'static void page_child_free(Page *child)\n{', CASES),
     ('frame-count-last-owes-root-load', YONDER,
      '        p->frames_wait_due = 0;\n        page_load_owe(p);',
-     '        p->frames_wait_due = 0;', CASES),
+     '        p->frames_wait_due = 0;\n        (void)page_load_owe;', CASES),
     ('frame-element-load-survives-navigation', YONDER,
      '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)',
      '#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD | FRAME_OWES_ELEMENT_LOAD)', CASES),
@@ -262,9 +261,15 @@ mutants = [
     ('record-no-frames-line', YONDER,
      '    reading_key_fact(p);\n    diag_frames(p);',
      '    reading_key_fact(p);', CASES),
+    ('record-departure-after-frames-go', YONDER,
+     '        yonder_scripts_depart(p->scripts);\n        diag_frames(p);',
+     '        yonder_scripts_depart(p->scripts);', CASES),
+    ('record-zeroed-with-no-frame', YONDER,
+     '    if (p->diag == NULL || p->first_child == NULL)\n        return;\n    uint32_t loaded',
+     '    if (p->diag == NULL)\n        return;\n    uint32_t loaded', CASES),
     ('record-forgets-the-held', YONDER,
      '    c->frame_held = why == FRAME_LEAVES_WAIT_RAN_OUT;',
-     '    c->frame_held = false;', CASES),
+     '    c->frame_held = why == (frame_leaves_t)99;', CASES),
     # A member made after the load has begun reads complete.
     ('frame-made-after-load-complete', SCRIPTS,
      '                 : document->loaded  ? OS64_DOM_COMPLETE\n',

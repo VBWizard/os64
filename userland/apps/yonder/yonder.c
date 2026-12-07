@@ -1569,14 +1569,18 @@ static void pictures_free(Page *p)
     p->sizes_said = false;
 }
 
+static void diag_frames(Page *p);
 static void page_clear(Page *p)
 {
     // Its frames first, each with its own, while its document still is;
     // a page with frames departs before they go, since its retire is what
     // ends their hosts (scripts.c, children_end). Its frames' leaving owes
-    // it no `load`: its wait ends here.
-    if (p->first_child != NULL)
+    // it no `load`: its wait ends here. The departure write's frames line
+    // is taken now, while they still are.
+    if (p->first_child != NULL) {
         yonder_scripts_depart(p->scripts);
+        diag_frames(p);
+    }
     p->frames_wait_due = 0;
     page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
@@ -8278,10 +8282,12 @@ static void diag_mse(Page *p)
 // refusal or a failure, how many are still loading, and whether the
 // page's `load` stopped waiting for some of its own (FRAMES_WAIT_MS), with
 // the first three of their addresses.
-// A page that never held a frame has no line.
+// A page holding no frame now leaves the line as it last stood: none at
+// all for one that never held a frame, and for a page being left the line
+// page_clear took before its frames went.
 static void diag_frames(Page *p)
 {
-    if (p->diag == NULL || (p->first_child == NULL && yonder_diag_fact_value(p->diag, "frames") == NULL))
+    if (p->diag == NULL || p->first_child == NULL)
         return;
     uint32_t loaded = 0, failed = 0, loading = 0, held = 0;
     char named[3 * 96] = "";
@@ -21720,13 +21726,14 @@ static bool frame_wait_over(const Page *c, uint64_t now)
     return c->parent->frames_wait_due != 0 && c->parent->frames_wait_due <= now;
 }
 
-// Whether `c`'s load step can run (FRAME_OWES_LOAD): its DOMContentLoaded
-// has been dispatched, its sheets are in or their wait has run out, and no
-// frame of its own holds it.
+// Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
+// DOMContentLoaded, can run once that has been dispatched: its sheets are
+// in or their wait has run out, and no frame of its own holds it. Asked
+// only after FRAME_OWES_DOM_LOADED has been, which comes first in a
+// frame's owed steps.
 static bool frame_load_ready(const Page *c, uint64_t now)
 {
-    return (c->frame_events_owed & FRAME_OWES_DOM_LOADED) == 0 && c->frames_loading == 0 &&
-           !frame_sheets_coming(c, now);
+    return c->frames_loading == 0 && !frame_sheets_coming(c, now);
 }
 
 // Whether something `c`'s turn owes (Page.frame_events_owed) can be done

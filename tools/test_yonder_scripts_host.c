@@ -17621,6 +17621,32 @@ static void frames_load_event_cases(void) {
           "frame load: the count is zero after the frame's load");
     check(load_record_says("frames: 1 loaded, 0 refused or failed, 0 loading"),
           "frame load: the record's frames line, written by hand, says the frame loaded");
+    /* Navigated to about:blank after its load: a blank document committed
+     * loads at once, and its iframe hears a load again; the listener the
+     * old document's script added to its window is not called again. */
+    check(frames_js("document.getElementById('a').src='about:blank'"),"frame load: the loaded frame sent to about:blank");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"f,a,page,a") && a!=NULL && a->loaded &&
+          a->frame_events_owed==0 && !a->frame_counted && load_root()->frames_loading==0,
+          "frame load: a frame navigated to about:blank loads at once, and its iframe hears load again, uncounted");
+    load_drop();
+
+    /* A frame born once the page's load is owed (here, by its iframe's
+     * load handler, which runs after the last frame left the count) never
+     * joins: the page's load does not wait for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold.js></script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');document.getElementById('a')."
+              "addEventListener('load',function(){var b=document.createElement('iframe');b.id='b';b.src='g.html';"
+              "document.body.appendChild(b)})</script>");
+    fload_settle();
+    Page *born=frames_of(load_root(),"b");
+    check(os64_streq(load_log(),"f,a,page") && born!=NULL && born->load!=NULL && !born->frame_counted &&
+          load_root()->frames_loading==0 && load_count_true(load_root()),
+          "frame load: a frame born after the page's load was owed is not counted");
+    check(script_land("/hold.js",""),"frame load: the late frame's held script lands");
+    fload_settle();
     load_drop();
 
     /* NESTED: a frame's load waits for its own frame's. */
@@ -17683,14 +17709,54 @@ static void frames_load_event_cases(void) {
     check(os64_streq(load_log(),"page,f,a") && load_count_true(load_root()),
           "frame load: the late frame fires its own load and its iframe's, the page's not again");
     load_drop();
+    /* A frame born while the wait is on is held by it too. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<script src=hold.js></script>" FRAME_NOTES("f"));
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold2.js></script>" FRAME_NOTES("g"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');setTimeout(function(){"
+              "var g=document.createElement('iframe');g.id='g';g.src='g.html';document.body.appendChild(g);hear('g')},5)</script>");
+    fload_settle();
+    due=load_root()->frames_wait_due;
+    now_ms+=10;
+    fload_settle();
+    Page *late=frames_of(load_root(),"g");
+    check(due!=0 && late!=NULL && late->frame_counted && (late->frame_events_owed&FRAME_HOLDS_WAIT) &&
+          load_root()->frames_loading==2 && os64_streq(load_log(),"-"),
+          "frame load: a frame born while the page's load waits joins the count, held by the wait");
+    now_ms=due;
+    fload_settle();
+    check(os64_streq(load_log(),"page") && load_root()->frames_loading==0 && load_count_true(load_root()),
+          "frame load: at the deadline the page's load fires, neither frame holding it");
+    check(script_land("/hold.js","") && script_land("/hold2.js",""),"frame load: both held scripts land");
+    fload_settle();
+    load_drop();
+    /* A frame whose parse is over but whose deferred script is out, when
+     * the wait runs out on it: its DOMContentLoaded still waits for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script defer src=d.js></script>" FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    due=load_root()->frames_wait_due;
+    now_ms=due;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(due!=0 && os64_streq(load_log(),"page") && a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED),
+          "frame load: the wait running out on a frame with a deferred script out leaves its DOMContentLoaded owed");
+    check(script_land("/d.js",""),"frame load: the deferred script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"page,f,a") && load_count_true(load_root()),
+          "frame load: then its DOMContentLoaded, its load and its iframe's");
+    load_drop();
 
     /* THE EXITS (Add 2), the count zero after each. Its departure: a
      * frame removed while it loads lets the page's load go. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<script src=hold.js></script>" FRAME_NOTES("f"));
     load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
     fload_settle();
-    check(os64_streq(load_log(),"-") && frames_js("document.getElementById('a').remove()"),
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frame_counted && frames_js("document.getElementById('a').remove()"),
           "frame load exits: a loading frame removed");
+    frames_follow(load_root());
+    check(load_root()->first_child==a && a->frame_going && !a->frame_counted && load_root()->frames_loading==0,
+          "frame load exits: it leaves the count when it is marked going, before it is freed");
     fload_settle();
     check(os64_streq(load_log(),"page") && load_root()->frames_loading==0 && load_count_true(load_root()),
           "frame load exits: its departure lets the page's load go, the count zero");
@@ -17851,6 +17917,27 @@ static void frames_load_event_cases(void) {
     check(owed && probe_text_is("out","r|r|r") && p->frame_events_owed==0,
           "frame load: an iframe's load the root cannot hear takes no turn, its timers one a pass");
     probe_drop();
+
+    /* THE DEPARTURE WRITE carries the frames line as the frames stood
+     * (page_clear takes it before they go), not as the empty tree after. */
+    {
+        __typeof__(s_diag) diag_was=s_diag;
+        snprintf(saved_diagnostics,sizeof(saved_diagnostics),"/tmp/diag/");
+        (void)diag_dir_open();
+        saved_diagnostics[0]='\0';
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+        load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe>");
+        fload_settle();
+        char file[64];
+        yonder_diag_file_name(load_root()->diag,file,sizeof(file));
+        bool loaded=os64_streq(load_log(),"f,page");
+        load_drop();
+        const char *text=diag_file("/tmp/diag",file);
+        check(loaded && has(text,"\nwritten: when the page was left\n") &&
+              has(text,"\nframes: 1 loaded, 0 refused or failed, 0 loading\n"),
+              "frame load: the departure write's frames line says what the frames were when the page was left");
+        s_diag=diag_was;
+    }
 }
 
 /* The Sec-Fetch-Site a picture's fetch writes from its job's metadata: the
