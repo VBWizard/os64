@@ -160,6 +160,15 @@ mutants = [
     ('frame-request-origin-table', YONDER,
      '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
      '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);', CASES),
+    # ... and not as its root: its requests and its cookies; its storage,
+    # keyed by its binding's address.
+    ('frame-asks-not-as-its-root', SCRIPTS,
+     '    if (origin != NULL)\n        *origin = s->origin;\n    *address = requester_address(s);\n    return true;',
+     '    *address = s->root->url;\n    if (origin != NULL)\n        way_origin_of(*address, 0, origin);\n    return true;',
+     CASES),
+    ('frame-storage-not-its-roots', SCRIPTS,
+     '    options->url = s->url;',
+     '    options->url = s->frame != NULL ? s->root->url : s->url;', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
