@@ -800,9 +800,9 @@ size_t yonder_scripts_adopted(const yonder_scripts_t *scripts, const os64_html_n
 // with os64_dom_storage_settle, which commits what is due; `due` is when
 // the next commit is (UINT64_MAX for none, yonder_now_ms' clock), and
 // `settle` commits it when no task has. A page's host answers for its
-// frames' too: the members a task left with a commit pending are kept on
-// its list (scripts.c Scripts.storage_owed), so neither call walks every
-// frame. `forget` drops the page's maps and its frames', and the changes
+// frames' too: the members whose storage a task touched, whichever realm's
+// task, are kept on its list until a settle finds nothing pending
+// (scripts.c Scripts.storage_owed), so neither call walks every frame. `forget` drops the page's maps and its frames', and the changes
 // none has committed: "Clear page storage". What is left is
 // committed as the runtime is retired (yonder_scripts_depart, or the
 // host's teardown), the last of the page's commits.

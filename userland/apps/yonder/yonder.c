@@ -22682,7 +22682,7 @@ static bool script_followup(bool scripts_ready, bool painted_frame)
 }
 
 // PAGE STORAGE'S TURN: each page's storage, and its frames' (the page's
-// host answers for those a task left with a commit pending), commits what
+// host answers for those whose storage a task touched), commits what
 // is due when no task has (a task's own end commits what is due then), and
 // a store that could not be kept is said on the status line, once.
 static void storage_turn(void)

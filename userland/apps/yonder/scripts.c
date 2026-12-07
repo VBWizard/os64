@@ -225,14 +225,17 @@ struct yonder_scripts {
     // host's retire, so its member is freed when this host is, after
     // retire, chained through `orphan_next`.
     yonder_scripts_t *orphans, *orphan_next;
-    // The members whose storage has a commit pending, so the window asks
-    // this host for its storage's next commit and settles it
-    // (yonder_scripts_storage_due, _settle) without a walk of every frame:
-    // a member joins, through `storage_next`, when a task of its ends with
-    // a commit pending (settled, storage_follow), and leaves when a settle
-    // finds none pending or when it ends (member_end; its binding's finish
-    // commits the rest). A page whose frames have nothing pending has an
-    // empty list.
+    // The members whose storage may have a commit pending, so the window
+    // asks this host for its storage's next commit and settles it
+    // (yonder_scripts_storage_due, _settle) without a walk of every frame.
+    // A member joins, through `storage_next`, when a task touches its
+    // storage, whichever realm's task it is: libdom asks the area's
+    // provider at its first touch in a task, a write's or a read's, before
+    // the write (local_identity, session_identity: storage_list). Each
+    // task's end settles the listed members (judged), and a member leaves
+    // when a settle finds nothing pending (storage_follow) or when it ends
+    // (member_end; its binding's finish commits the rest). A page whose
+    // frames have nothing pending has an empty list.
     yonder_scripts_t *storage_owed, *storage_next;
     bool storage_listed;
     // A FRAME'S MEMBER HOST (`frames`; F7C2's note § 1): the host of one
@@ -437,16 +440,19 @@ static void release_item(yonder_scripts_t *s, Item *it)
     it->state = STATE_DONE;
 }
 
-// A MEMBER ENDS: its items released (their fetches cancelled, their nodes
-// let go), its owed events' nodes released, its module map's fetches and
-// handles dropped, and nothing of it runs again (dead), so whatever it
-// holds of the engine goes before its binding is departed or the engine
-// is. Its binding is its frame's, which departs and finishes it; the
-// member forgets it. A second call finds it dead and does nothing, so
-// every path that may end it may call this without asking whether
-// another already has.
-// Member `m` off its root's list of members with a storage commit pending
-// (Scripts.storage_owed), if it is on it.
+// Member `m` on its root's list of members whose storage a task touched
+// (Scripts.storage_owed), if it is not on it: no allocation, one flag. A
+// root's own storage is asked of it directly.
+static void storage_list(yonder_scripts_t *m)
+{
+    if (m->frame == NULL || m->root == NULL || m->storage_listed)
+        return;
+    m->storage_next = m->root->storage_owed;
+    m->root->storage_owed = m;
+    m->storage_listed = true;
+}
+
+// Member `m` off that list, if it is on it.
 static void storage_unlist(yonder_scripts_t *m)
 {
     if (!m->storage_listed)
@@ -461,23 +467,33 @@ static void storage_unlist(yonder_scripts_t *m)
     m->storage_listed = false;
 }
 
-// After member `m`'s storage settled: on its root's list of members with a
-// commit pending (Scripts.storage_owed) while its storage has one, off it
-// once it has none. A root's own storage is asked of it directly.
+// After member `m`'s storage settled: off its root's list once it has no
+// commit pending.
 static void storage_follow(yonder_scripts_t *m)
 {
-    if (m->frame == NULL || m->root == NULL)
-        return;
-    bool pending = m->dom != NULL && os64_dom_storage_due(m->dom) != UINT64_MAX;
-    if (pending && !m->storage_listed) {
-        m->storage_next = m->root->storage_owed;
-        m->root->storage_owed = m;
-        m->storage_listed = true;
-    } else if (!pending) {
+    if (m->dom == NULL || os64_dom_storage_due(m->dom) == UINT64_MAX)
         storage_unlist(m);
+}
+
+// Every member on root `s`'s list settled (a task's end for each, and the
+// commit of what is due) and followed, so one with nothing pending leaves.
+static void storage_listed_settle(yonder_scripts_t *s)
+{
+    for (yonder_scripts_t *m = s->storage_owed, *next; m != NULL; m = next) {
+        next = m->storage_next;
+        os64_dom_storage_settle(m->dom);
+        storage_follow(m);
     }
 }
 
+// A MEMBER ENDS: its items released (their fetches cancelled, their nodes
+// let go), its owed events' nodes released, its module map's fetches and
+// handles dropped, and nothing of it runs again (dead), so whatever it
+// holds of the engine goes before its binding is departed or the engine
+// is. Its binding is its frame's, which departs and finishes it; the
+// member forgets it. A second call finds it dead and does nothing, so
+// every path that may end it may call this without asking whether
+// another already has.
 static void member_end(yonder_scripts_t *m)
 {
     if (m == NULL || m->dead)
@@ -674,8 +690,7 @@ static void drain_after_exception(yonder_scripts_t *s, os64_js_outcome_t *out)
 }
 
 // A task is over for one binding: for its storage (its next touch asks the
-// store again, and what is due commits; a member left with a commit
-// pending goes on its root's list, storage_follow), and for the responses its bytes
+// store again, and what is due commits), and for the responses its bytes
 // could not be kept for (XHR_BYTES.md), which failed as a network error
 // the page heard; the record says so in one FAILED line counted once a
 // response, so a page that met its body bound is never a clean one. The
@@ -684,7 +699,6 @@ static void drain_after_exception(yonder_scripts_t *s, os64_js_outcome_t *out)
 static void settled(yonder_scripts_t *s)
 {
     os64_dom_storage_settle(s->dom);
-    storage_follow(s);
     uint64_t refused = 0;
     os64_dom_body_stats(s->dom, NULL, &refused);
     if (s->refused_said >= refused)
@@ -702,7 +716,9 @@ static void settled(yonder_scripts_t *s)
 
 // A task's outcome, judged: counted, the task over for its binding and,
 // for a frame's task, for the root's too (a same-origin frame's script
-// reaches its parent's storage and requests), and a sticky outcome retires
+// reaches its parent's storage and requests), and for every member whose
+// storage a task has touched (Scripts.storage_owed: a task in one realm
+// may write another's), and a sticky outcome retires
 // the runtime. One runtime is the page's: a frame's runaway task retires
 // the root, whose retire ends every frame (DEBTS.md, a frame's runaway
 // script ends the page's scripts).
@@ -713,6 +729,7 @@ static void judged(yonder_scripts_t *s, const os64_js_outcome_t *out)
     if (s != root)
         settled(s);
     settled(root);
+    storage_listed_settle(root);
     if (sticky(out->status))
         retire(root);
 }
@@ -817,10 +834,13 @@ static bool entropy(void *opaque, uint8_t *out, size_t length)
 }
 
 // The page's storage providers: the window's store (storage.h), with the
-// page's record for a commit the store was too full to keep.
+// page's record for a commit the store was too full to keep. The identity
+// is asked at a task's first touch of the area, whichever realm's task it
+// is, so a member is listed with its root there (storage_list).
 static uint64_t local_identity(void *opaque, const char *origin)
 {
     yonder_scripts_t *s = opaque;
+    storage_list(s);
     return yonder_storage_identity(s->options.storage, OS64_DOM_STORAGE_LOCAL, origin);
 }
 
@@ -841,6 +861,7 @@ static os64_dom_storage_status_t local_commit(void *opaque, const char *origin, 
 static uint64_t session_identity(void *opaque, const char *origin)
 {
     yonder_scripts_t *s = opaque;
+    storage_list(s);
     return yonder_storage_identity(s->options.storage, OS64_DOM_STORAGE_SESSION, origin);
 }
 
@@ -3747,11 +3768,7 @@ void yonder_scripts_storage_settle(yonder_scripts_t *s)
         return;
     if (s->dom != NULL)
         os64_dom_storage_settle(s->dom);
-    for (yonder_scripts_t *m = s->storage_owed, *next; m != NULL; m = next) {
-        next = m->storage_next;
-        os64_dom_storage_settle(m->dom);
-        storage_follow(m);
-    }
+    storage_listed_settle(s);
 }
 
 void yonder_scripts_depart(yonder_scripts_t *s)

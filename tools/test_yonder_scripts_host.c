@@ -16978,6 +16978,66 @@ static void frames_script_cases(void) {
     fake_reset();
     }
 
+    /* A FRAME'S STORAGE WRITTEN BY ANOTHER REALM'S TASK is the loop's too
+     * (scripts.c Scripts.storage_owed: listed at the touch): the page's
+     * task writes its frame's localStorage, and a frame's timer writes its
+     * sibling's; with no task of the written frame's, the first write is
+     * committed at the writing task's end and the second, inside the
+     * debounce, at its deadline, which another document of the origin
+     * then reads. */
+    {
+    static const char frame_store[]="/tmp/profile/storage/https%3A%2F%2Ffixture.test";
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    now_ms=100;
+    fake_answer(NULL,"https://fixture.test/a.html",200,html_type,"<p id=x>-</p><script>var k=1</script>");
+    fake_answer(NULL,"https://fixture.test/b.html",200,html_type,
+                "<script>var w=parent.document.getElementById('a').contentWindow;"
+                "setTimeout(function(){w.localStorage.setItem('s','1')},2500);"
+                "setTimeout(function(){w.localStorage.setItem('s2','2')},2550)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=a.html></iframe><iframe id=b src=b.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.localStorage.setItem('r','1')") &&
+          store_holds_in(frame_store,"r","1"),
+          "frame scripts: the page's task writes its frame's storage, committed at the task's end");
+    now_ms+=50;
+    check(frames_js("document.getElementById('a').contentWindow.localStorage.setItem('r2','2')") &&
+          store_holds_in(frame_store,"r2",NULL),
+          "frame scripts: a second write inside the debounce waits");
+    uint64_t due=yonder_scripts_storage_due(g.page.scripts);
+    check(due!=UINT64_MAX && due>now_ms,"frame scripts: and the page's host says when it is due");
+    now_ms=due;
+    storage_turn();
+    check(store_holds_in(frame_store,"r2","2") && yonder_scripts_storage_due(g.page.scripts)==UINT64_MAX,
+          "frame scripts: the storage turn commits it then, with no task of the written frame's");
+    now_ms=100+2500;
+    frames_scripts_settle();
+    check(store_holds_in(frame_store,"s","1") && store_holds_in(frame_store,"s2",NULL),
+          "frame scripts: a frame's timer writes its sibling's storage, committed at the timer's end");
+    now_ms+=60;
+    frames_scripts_settle();
+    due=yonder_scripts_storage_due(g.page.scripts);
+    check(store_holds_in(frame_store,"s2",NULL) && due!=UINT64_MAX && due>now_ms,
+          "frame scripts: its second write inside the debounce waits, and is due");
+    now_ms=due;
+    storage_turn();
+    check(store_holds_in(frame_store,"s2","2"),"frame scripts: and the storage turn commits it then");
+    unsigned asks=storage_due_asks;
+    (void)yonder_scripts_storage_due(g.page.scripts);
+    check(storage_due_asks==asks+1,"frame scripts: with nothing pending the page's host asks once");
+    frames_load_drop();
+    probe_url="https://fixture.test/other";
+    probe_page("<p id=out>-</p><script>out.textContent=localStorage.getItem('r2')+localStorage.getItem('s2')</script>",true);
+    probe_url=NULL;
+    check(script_turn() && probe_text_is("out","22"),"frame scripts: another document of the origin reads both");
+    probe_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+    fake_reset();
+    }
+
     /* An about:blank frame made after an https page has finished its parse
      * inherits the page's encryption, which the page's arrival carried
      * (stream_finish): its document.cookie writes and reads as an
