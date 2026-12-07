@@ -615,38 +615,54 @@ top (`page_scroll`; its own scroll and bars are F.9.4's), with no bars,
 on a TRANSPARENT paper (`FRAME_PAPER`, alpha 0, whose fills draw nothing
 and which stays transparent on a dark page), so a frame whose root
 and body have no background shows its parent, relit when dark, as other
-browsers do; a frame not laid out yet, or one that gave up its tree (its
-sheets restaged with no box, or a layout refused after restaging them,
-F.9.2), draws nothing and shows its parent too. The stand-in is for `frames = off` and for a frame with no Page (a
-sandboxed or srcdoc one); every Page draws its document or nothing. Each
+browsers do; a frame not laid out yet, or one that gave up its tree (a
+committed navigation to its next document, its sheets restaged with no
+box, or a layout refused after restaging them, F.9.2), draws nothing and
+shows its parent too. A box with no Page draws the stand-in: every frame
+box with `frames = off`, a sandboxed or srcdoc frame, and a GOING Page's
+box (`frame_going`, waiting for its host to depart), which
+`frames_child_of` passes over. Each
 frame's Page keeps its own paint cache (`frame_paint_cache`, made at its
 first paint, `FRAME_PAINT_CACHE_BUDGET`, 8 MiB, emptied when its tree
 goes, freed with the Page), since a cache ages its entries at each
 paint's start and a frame's paint runs inside its parent's: one holds 8
 MiB at most and 64 frames 512 MiB, beside the window's (DEBTS.md, "The
-paint caches of a page's frames have no ceiling together", F.8). Until
+paint caches of a page's frames have no ceiling together", F.8, and "A
+frame's paint cache holds 8 MiB whatever the frame's size"). A cache
+that finds no memory is not asked for again until the frame's next
+layout, so a short machine's paints make no attempt each. Until
 F.9.4 the MARK IS COARSE: a frame's layout, one of its pictures coming in
 and its tree going mark the whole view (`frames_mark_whole`,
-counted as `WHOLE_FRAME` in the record's whole-view line). A page with
+counted as `WHOLE_FRAME` in the record's whole-view line), and only for
+a frame that can show: laid out, at an area, its frame or the outermost
+frame holding it in view (`frame_on_screen`), so the frames nobody sees,
+hidden, empty or scrolled away, spoil no kept drawing. A page with
 no frame, or with `frames = off`, paints what it did, the verb table one
 pointer longer and `paint_box` reading it only for a frame box; a repaint
 that does not meet a frame's box paints no frame, and a scroll of the
-parent repaints the frames in view and lays none out. THE DEPTH needs no
-guard: the nesting follows Page links, which `way_frame_bounds` lets
-reach no deeper than `WAY_FRAME_DEPTH_MAX` (8), and a paint runs from the
-loop, never inside a script's call. Measured 2026-12-06 at `-O2` with the
+parent repaints the frames in view and lays none out. THE DEPTH is the
+paint's own: the pane carries how many frames deep it paints, and a
+frame deeper than `FRAME_PAINT_DEPTH` (16, twice `WAY_FRAME_DEPTH_MAX`)
+draws nothing. `way_frame_bounds` bounds what a load reaches, not where a
+frame is born, and a script can build frames inside frames past it.
+Measured 2026-12-06 at `-O2` with the
 stack painted (`-fstack-usage` agrees): a whole paint of an empty page
 takes 13.9 KB, a typical page of cards 20.4 KB, the stand-in alone 15.3
 KB, an iframe under 100, 250 and 500 nested divs 28.1, 47.3 and 79.3 KB,
 500 opacity contexts 14.4 KB; so a level costs about 10 KB plus 128 bytes
-for each box above the frame's box, eight levels about 150 to 180 KB on
-typical pages and about 0.7 MB at worst, against the window thread's 4
-MiB, under layout's own worst (740 KB, SCRIPT_STACK.md § 2), which runs
-at the same depth of the loop. Not built, each a DEBTS.md row: a frame's
+for each box above the frame's box, and a layout's boxes nest no deeper
+than libflow's `F_DEPTH_MAX` (512), so a level is 75 KB at worst. Sixteen
+levels take about 0.3 to 0.35 MB on typical pages and about 1.3 MB at
+worst, against the window thread's 4 MiB; layout's own worst (740 KB,
+SCRIPT_STACK.md § 2) runs at the same depth of the loop and never inside
+a paint. Not built, each a DEBTS.md row: a frame's
 animations and moving pictures (F.8), a video in a frame (before F.11's
 acceptance), the paint caches' ceiling (F.8), replaced content cut to its
-box's `border-radius`, and a frame laid out while its document streams.
-Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
+box's `border-radius`, a frame laid out while its document streams, and a
+backdrop inside a transparent frame, which reads its parent's pixels
+under the frame's box where other browsers read the frame's alone. A
+canvas in a frame draws nothing (its Page's `scripts` is no host; the
+frame's member is, F9f's). Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
 (`YONDER_FRAMES_ONLY=paint`, `tools/test_yonder_frames_paint.inc`), read
 from `view_paint`'s own pixels: a frame not laid out transparent, its
 layout marking the whole view, a repaint away from it painting no frame,
@@ -655,7 +671,14 @@ scroll of the parent laying nothing out and leaving the frame at its own
 scroll, a picture of the frame's coming in and drawn, a transparent frame
 light and dark, a frame of another origin inside a frame, a turned frame
 box turning its document, a sandboxed frame's stand-in, the chain at the depth bound
-painting its deepest document, and a page with no frame painting the same
+painting its deepest document, two sibling frames each drawing its own,
+a frame cut by an `overflow:hidden` box round it and by a repaint's part,
+a committed navigation marking the whole view and emptying the cache, a
+layer refused before a frame still counted after it, an opacity group
+round a frame, a hidden frame's picture and a frame laid out out of view
+marking nothing, a refused cache asked for once, a script's chain of
+frames stopped at `FRAME_PAINT_DEPTH`, a frame's canvas drawing nothing
+and a script's change drawn, and a page with no frame painting the same
 pixels, allocations and clock reads with the switch off and on.
 
 **Context identity is not a Page address.** Pages are copied and replaced

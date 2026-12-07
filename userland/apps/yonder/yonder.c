@@ -5190,7 +5190,8 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // names its sheet table's sheets, so a frame whose table goes while it
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
-// laid out is; what it painted goes with the tree, its box marked.
+// laid out is; what it painted goes with the tree, the whole view marked
+// (frames_mark_whole) and its paint cache emptied.
 static void frame_tree_drop(Page *c)
 {
     if (c->tree != NULL)
@@ -26191,7 +26192,9 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
         inner[k].dx = box.x;
         inner[k].dy = box.y;
         inner[k].clip = glass_cut(gl, room);
-        // A backdrop inside the frame reads its document's pixels alone.
+        // A backdrop inside the frame reads no further than the frame's
+        // box, the parent's pixels under it included (DEBTS.md, "A
+        // backdrop-filter inside a transparent frame").
         if (!os64_rect_intersect(gl->whole, box, &inner[k].whole))
             inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
     }

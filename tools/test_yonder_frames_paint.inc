@@ -39,6 +39,7 @@ static void frames_paint_settle(void) {
     (void)frames_lay_all();
 }
 static void frames_paint_round(void);
+static void frames_paint_more(const char *html_type);
 static void frames_paint_cases(void) {
     uint64_t started_cycles=s_started_cycles;
     int64_t started_us=s_started_us, step_was=clock_step;
@@ -220,6 +221,8 @@ static void frames_paint_round(void) {
     os64_free(px);
     frames_load_drop();
 
+    frames_paint_more(html_type);
+
     /* A page with no frame paints as it did: the same pixels, allocations
      * and clock reads with the switch off and on. */
     frames_load_page("<style>body{margin:0;background:#fff}div{width:300px;height:80px;background:"
@@ -242,5 +245,228 @@ static void frames_paint_round(void) {
           now_reads-now_was==now_off && frames_micros_reads==micros_off,
           "frames paint: a page with no frame paints the same pixels, allocations and clock reads, frames on or off");
     os64_free(off); os64_free(on);
+    frames_load_drop();
+}
+
+/* The box's own Page, the two cuts, the marks a frame makes and those it
+ * does not, its cache refused, the depth the paint stops at, and what a
+ * frame's canvas and a script's change draw. */
+static void frames_paint_more(const char *html_type) {
+    /* Two sibling frames: each box draws its own Page's document. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    fake_answer(NULL,"https://fixture.test/m.html",200,html_type,"<style>html{background:#ff00ff}</style>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe><iframe id=b src=m.html style=left:400px>"
+                     "</iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    uint32_t *px=stand_in_shot();
+    check(frames_px(px,150,120)==0x00ff00u && frames_px(px,450,120)==0xff00ffu,
+          "frames paint: two sibling frames each draw their own document in their own box");
+    os64_free(px);
+    frames_load_drop();
+
+    /* Cut to what holds it: a frame half inside an overflow:hidden box;
+     * past the box's edge is the parent's. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page("<style>html,body{margin:0;background:#0000ff}#o{position:absolute;left:100px;top:50px;"
+                     "width:100px;height:100px;overflow:hidden}iframe{display:block;width:200px;height:100px;"
+                     "border:0}</style><div id=o><iframe id=a src=f.html></iframe></div>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    px=stand_in_shot();
+    check(frames_px(px,150,120)==0x00ff00u && frames_px(px,199,120)==0x00ff00u && frames_px(px,200,120)==0x0000ffu &&
+          frames_px(px,250,120)==0x0000ffu,
+          "frames paint: a frame inside an overflow:hidden box is cut at the box's edge");
+    os64_free(px);
+    frames_load_drop();
+
+    /* Cut to the part painted: a repaint of a part through the frame's box
+     * leaves what lies outside the part, the frame's strip above it
+     * included, as it was (the screen starts black). */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    px=frames_shot_part((os64_gui_rect_t){0,100,800,500});
+    check(frames_px(px,150,60)==0 && frames_px(px,150,99)==0 && frames_px(px,50,20)==0 &&
+          frames_px(px,150,120)==0x00ff00u && frames_px(px,50,120)==0x0000ffu,
+          "frames paint: a repaint of a part through a frame draws the frame inside the part alone");
+    os64_free(px);
+    frames_load_drop();
+
+    /* A committed navigation lets the frame's tree go: the whole view is
+     * marked, its paint cache emptied, and its box shows the parent until
+     * the next document is laid out. */
+    fake_answer(NULL,"https://fixture.test/gr.html",200,html_type,
+                "<style>body{margin:0}div{height:100px;background:linear-gradient(#ff0000,#0000ff)}</style><div></div>");
+    fake_answer(NULL,"https://fixture.test/t2.html",200,html_type,"<p>x</p>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=gr.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    Page *a=frames_of(&g.page,"a");
+    os64_free(stand_in_shot());
+    check(a!=NULL && yonder_paint_cache_counts(a->frame_paint_cache).entries>0,
+          "frames paint: a frame's gradient is kept in its own cache");
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    check(frames_js("document.getElementById('a').src='t2.html'"),"frames paint: the parent navigates its frame");
+    (void)frames_load_settle(NULL);
+    a=frames_of(&g.page,"a");
+    px=stand_in_shot();
+    check(a!=NULL && a->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1 &&
+          yonder_paint_cache_counts(a->frame_paint_cache).entries==0 && frames_px(px,150,100)==0x0000ffu,
+          "frames paint: a committed navigation marks the whole view, empties the cache, and shows the parent");
+    os64_free(px);
+    frames_load_drop();
+
+    /* The painter's counts are the parent's after a frame: a layer refused
+     * before the frame is still counted; an opacity group round a frame is
+     * laid over its parent. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>.m{position:absolute;left:0;top:0;width:800px;height:600px;"
+                     "mask:linear-gradient(#000 0 0)}</style><div class=m>m</div><div class=m>m</div>"
+                     "<div class=m>m</div><div class=m>m</div><div class=m>m</div><div class=m>m</div>"
+                     "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    px=stand_in_shot();
+    check(yonder_paint_layers_refused>0 && frames_px(px,150,120)==0x00ff00u,
+          "frames paint: a layer refused before a frame is still counted after the frame's paint");
+    os64_free(px);
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style=opacity:0.5></iframe>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    px=stand_in_shot();
+    uint32_t half=frames_px(px,150,120);
+    check((half>>16)==0 && ((half>>8)&0xff)>=0x70 && ((half>>8)&0xff)<=0x90 && (half&0xff)>=0x70 && (half&0xff)<=0x90,
+          "frames paint: an opacity group round a frame lays it at half over its parent");
+    os64_free(px);
+    frames_load_drop();
+
+    /* A frame that cannot show marks nothing: a hidden frame's picture
+     * coming in, and a frame laid out out of view. */
+    fake_answer(NULL,"https://fixture.test/p.html",200,html_type,
+                "<style>body{margin:0}img{display:block;width:20px;height:20px}</style><img src=a.png>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=p.html style=display:none></iframe>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    yonder_picture_job_t *job=(yonder_picture_job_t *)frames_picture_out();
+    if (a!=NULL && a->npics==1 && job!=NULL && job->generation==a->identity) {
+        uint32_t *red=os64_calloc(20*20,4);
+        yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
+            .image={.width=20,.height=20,.pixels=red}};
+        marked=s_damage_since.whole[WHOLE_FRAME];
+        picture_arrived(job,&product);
+        pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
+        check(a->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked,
+              "frames paint: a hidden frame's picture coming in marks nothing");
+    } else {
+        check(false,"frames paint: the hidden frame's picture is waiting");
+    }
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html style=top:2000px></iframe>"
+                     "<div style=height:3000px></div>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    marked=s_damage_since.whole[WHOLE_FRAME];
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked,
+          "frames paint: a frame laid out out of view marks nothing");
+    frames_load_drop();
+
+    /* A paint cache that finds no memory is asked for once, then again
+     * only after the frame's next layout. Every allocation of the cache's
+     * own size is refused (fail_size), and that size is found by refusing
+     * each in turn until one makes the cache fail. */
+    size_t cache_size=0;
+    for (size_t n=1;n<=4096 && cache_size==0;n++) {
+        fail_size=n;
+        yonder_paint_cache_t *t=yonder_paint_cache_new(1);
+        fail_size=0;
+        if (t==NULL) cache_size=n;
+        else yonder_paint_cache_free(t);
+    }
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    size_t asked[4];
+    fail_size=cache_size;
+    for (int i=0;i<4;i++) { asked[i]=attempts; os64_free(stand_in_shot()); }
+    size_t shot_end=attempts;
+    fail_size=0;
+    check(cache_size!=0 && a!=NULL && a->frame_paint_cache==NULL && asked[1]-asked[0]==shot_end-asked[3]+1 &&
+          asked[2]-asked[1]==shot_end-asked[3] && asked[3]-asked[2]==shot_end-asked[3],
+          "frames paint: a paint cache that found no memory is asked for once, not at every paint");
+    check(frames_js("document.getElementById('a').contentDocument.getElementById('r').style.height='20px'"),
+          "frames paint: a parent script changes the frame's document");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    os64_free(stand_in_shot());
+    check(a!=NULL && a->frame_paint_cache!=NULL,"frames paint: after the frame's next layout its cache is asked for again");
+    frames_load_drop();
+
+    /* THE PAINT'S OWN DEPTH: a script builds frames inside frames past any
+     * load's bound, each filling the last, each its own colour; the paint
+     * stops at FRAME_PAINT_DEPTH, so that level's colour is what shows. */
+    frames_load_page("<style>html,body{margin:0;background:#0000ff}</style><p></p>","https://fixture.test/page",true);
+    frames_paint_settle();
+    const int deep=FRAME_PAINT_DEPTH+4;
+    char chain[600];
+    snprintf(chain,sizeof(chain),
+             "var d=document;for(var i=1;i<=%d;i++){var f=d.createElement('iframe');f.id='k';"
+             "f.style.cssText='display:block;border:0;width:300px;height:200px';"
+             "(d.body||d.documentElement).appendChild(f);d=f.contentDocument;"
+             "d.documentElement.style.backgroundColor='#00'+(256+i*12).toString(16).slice(1)+'00';"
+             "if(d.body)d.body.style.margin='0'}",deep);
+    check(frames_js(chain),"frames paint: a script builds a chain of frames");
+    frames_paint_settle();
+    /* The load's bound says so on the record; the badge it raises lays the
+     * window out, which in this host has no size, so the view is put back. */
+    static char record[4096];
+    (void)yonder_diag_render(g.page.diag,record,sizeof(record));
+    check(strstr(record,"FAILED frame: too-deep")!=NULL,"frames paint: the chain past a load's bound is on the record");
+    g.view.bounds=(os64_gui_rect_t){0,0,800,600};
+    int depth=0, laid=0;
+    for (Page *k=frames_of(&g.page,"k");k!=NULL;k=frames_of(k,"k")) {
+        depth++;
+        if (k->tree!=NULL) laid=depth;
+    }
+    px=stand_in_shot();
+    check(depth==deep && laid==deep && frames_px(px,10,10)==(uint32_t)(FRAME_PAINT_DEPTH*12)<<8,
+          "frames paint: the paint stops at its own depth bound, the levels within it drawn");
+    os64_free(px);
+    frames_load_drop();
+
+    /* A frame's canvas, drawn by the frame's own script, draws nothing in
+     * the frame's box (F.9's canvas is F9f's): its box shows the frame's
+     * own document, never another Page's pixels. A parent script's change
+     * to the frame's document is drawn at its next layout. */
+    fake_answer(NULL,"https://fixture.test/cv.html",200,html_type,
+                "<style>html{background:#00ff00}body{margin:0}canvas{display:block}</style>"
+                "<canvas id=c width=50 height=50></canvas><script>var x=document.getElementById('c')"
+                ".getContext('2d');x.fillStyle='#ff0000';x.fillRect(0,0,50,50)</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=cv.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    canvas_bitmap_t bitmap;
+    const os64_html_node_t *cv=a!=NULL ? probe_id_in(a->way.doc,"c") : NULL;
+    bool drawn=cv!=NULL && yonder_scripts_canvas_bitmap(page_host(a),cv,&bitmap) && bitmap.pixels!=NULL &&
+               (bitmap.pixels[0]&0xffffffu)==0xff0000u;
+    px=stand_in_shot();
+    check(drawn && frames_px(px,120,70)==0x00ff00u && frames_px(px,200,120)==0x00ff00u,
+          "frames paint: a canvas the frame's script drew draws nothing in the frame's box");
+    os64_free(px);
+    check(frames_js("document.getElementById('a').contentDocument.documentElement.style.background='#ff00ff'"),
+          "frames paint: a parent script restyles the frame's document");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    px=stand_in_shot();
+    check(frames_px(px,200,120)==0xff00ffu,"frames paint: a script's change to a frame's document is drawn");
+    os64_free(px);
     frames_load_drop();
 }

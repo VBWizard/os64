@@ -17753,6 +17753,7 @@ static void frames_layout_round(bool measure) {
                 frames_load_drop();
                 break;
             }
+            uint32_t whole=s_damage_since.whole[WHOLE_FRAME];
             fail_at=attempts+cut;
             (void)frames_lay_out();
             fail_at=0;
@@ -17760,6 +17761,8 @@ static void frames_layout_round(bool measure) {
                 found=true;
                 check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
                       "frames layout: refused after its restage, it keeps the new table and gives its tree up");
+                check(s_damage_since.whole[WHOLE_FRAME]==whole+1,
+                      "frames layout: the tree it gave up marks the whole view");
                 check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the restaged table's sheet lands");
                 (void)frames_lay_all();
                 x=frames_box_in(a,"x");
