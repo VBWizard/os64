@@ -122,7 +122,7 @@ static void picture_svg_window_cases(void)
     yonder_svg_cache_trim(g.page.svg_cache);
     size_t retained=g.page.svg_bytes;
     g.page.svg_bytes=YONDER_SVG_MEMORY_MAX;
-    check(!svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,256,128},&refused) &&
+    check(!svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,256,128},&refused) &&
           !refused.pixels && g.page.svg_bytes==YONDER_SVG_MEMORY_MAX,
           "SVG image exhausted render ledger refuses without stealing another owner's bytes");
     g.page.svg_bytes=retained;
