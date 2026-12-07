@@ -1152,8 +1152,11 @@ typedef struct Page {
     yonder_svg_cache_t *svg_cache; // Created by window painting after page installation.
     // A frame's paint cache (paint.h), made at its first paint and freed
     // with its Page (page_child_free); the page on screen's is the window's
-    // (g.paint_cache), so a root's is NULL.
+    // (g.paint_cache), so a root's is NULL. `frame_paint_cache_refused`:
+    // making it found no memory, so the paints go without it, asking again
+    // only after the frame's next layout (pane_frame).
     yonder_paint_cache_t *frame_paint_cache;
+    bool frame_paint_cache_refused;
     // The form whose reply this is, when the reply was to a POST: what
     // Reload sends again. Its url is NULL otherwise.
     os64_page_request_t sent;
@@ -5578,6 +5581,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
     c->frame_owed = false;
+    c->frame_paint_cache_refused = false;
     s_frames_laid++;
     frames_mark_whole(c);
 }
@@ -26175,8 +26179,10 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
     if (child->tree == NULL || gp->n == 0 || gp->frames_deep >= FRAME_PAINT_DEPTH ||
         !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
         return true;
-    if (child->frame_paint_cache == NULL)
+    if (child->frame_paint_cache == NULL && !child->frame_paint_cache_refused) {
         child->frame_paint_cache = yonder_paint_cache_new(FRAME_PAINT_CACHE_BUDGET);
+        child->frame_paint_cache_refused = child->frame_paint_cache == NULL;
+    }
     Glass inner[2];
     for (int32_t k = 0; k < gp->n; k++) {
         const Glass *gl = gp->now[k];
