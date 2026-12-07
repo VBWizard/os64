@@ -191,8 +191,19 @@ mutants = [
     # THE COUNT IS TRUE BEFORE IT IS JUDGED: the iframes a frame's
     # document holds are born before its load step can be judged.
     ('frame-parse-over-judged-before-births', YONDER,
-     '    frames_follow(c);\n    frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);',
-     '    frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);', CASES),
+     '    frames_follow(c);\n    if (!c->frame_going && !page_root(c)->frames_departed)\n        frame_gather(c);',
+     '    if (!c->frame_going && !page_root(c)->frames_departed)\n        frame_gather(c);', CASES),
+    # EVERYTHING A FRAME'S LOAD WAITS FOR IS KNOWN BEFORE IT IS JUDGED: the
+    # sheets a frame's document names are gathered at the end of its parse.
+    ('frame-sheets-gathered-after-judgment', YONDER,
+     '    if (!c->frame_going && !page_root(c)->frames_departed)\n        frame_gather(c);\n', '', CASES),
+    # A HOLDER WITH A DEADLINE OFFERS IT WHILE IT HOLDS, and not after.
+    ('frame-load-sheets-wake-missing', YONDER,
+     '        if ((p->frame_events_owed & FRAME_OWES_LOAD) && frame_sheets_coming(p, planned))\n'
+     '            deadline_offer(&d, p->frame_sheets_due, PAST_TIMERS);\n', '', CASES),
+    ('frame-load-sheets-wake-outlives-its-hold', YONDER,
+     '        if ((p->frame_events_owed & FRAME_OWES_LOAD) && frame_sheets_coming(p, planned))\n',
+     '        if (p->frame_sheets_due != 0)\n', CASES),
     ('frame-load-waits-for-its-frames', YONDER,
      '    return c->frames_loading == 0 && !frame_sheets_coming(c, now);',
      '    return !frame_sheets_coming(c, now);', CASES),
