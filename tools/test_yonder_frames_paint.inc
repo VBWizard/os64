@@ -248,6 +248,46 @@ static void frames_paint_round(void) {
     frames_load_drop();
 }
 
+/* A frame judged where it is painted (frame_on_screen): frame `a`, styled
+ * `style`, on a page scrolled to `sy`, is painted in the view though its
+ * box lies out of it. With a budget for one layout it is laid out before
+ * `b`, an earlier frame out of view, and its layout and a picture landing
+ * in it each mark the view. */
+static void frames_seen_where_painted(const char *html_type, const char *style, int32_t sy, const char *what) {
+    char html[512], line[160];
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    fake_answer(NULL,"https://fixture.test/p.html",200,html_type,
+                "<style>body{margin:0}img{display:block;width:20px;height:20px}</style><img src=a.png>");
+    snprintf(html,sizeof(html),FRAMES_PAINT_PARENT "<iframe id=b src=f.html style=top:2000px></iframe>"
+             "<iframe id=a src=p.html style='%s'></iframe><div style=height:4000px></div>",style);
+    frames_load_page(html,"https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    scroll_to(0,sy);
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    frames_budget(true);
+    (void)frames_lay_out();
+    frames_budget(false);
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+    snprintf(line,sizeof(line),"frames paint: %s is laid out first and marks the view",what);
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1,line);
+    yonder_picture_job_t *job=(yonder_picture_job_t *)frames_picture_out();
+    snprintf(line,sizeof(line),"frames paint: a picture landing in %s marks the view",what);
+    if (a!=NULL && a->npics==1 && job!=NULL && job->generation==a->identity) {
+        uint32_t *red=os64_calloc(20*20,4);
+        yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
+            .image={.width=20,.height=20,.pixels=red}};
+        marked=s_damage_since.whole[WHOLE_FRAME];
+        picture_arrived(job,&product);
+        pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
+        check(s_damage_since.whole[WHOLE_FRAME]==marked+1,line);
+    } else {
+        check(false,line);
+    }
+    scroll_to(0,0);
+    frames_load_drop();
+}
+
 /* The box's own Page, the two cuts, the marks a frame makes and those it
  * does not, its cache refused, the depth the paint stops at, and what a
  * frame's canvas and a script's change draw. */
@@ -373,6 +413,8 @@ static void frames_paint_more(const char *html_type) {
     check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked,
           "frames paint: a frame laid out out of view marks nothing");
     frames_load_drop();
+    frames_seen_where_painted(html_type,"position:fixed;top:10px",1000,"a fixed frame on a page scrolled past its box");
+    frames_seen_where_painted(html_type,"top:2000px;transform:translateY(-1900px)",0,"a frame a transform moves into view");
 
     /* A paint cache that finds no memory is asked for once, then again
      * only after the frame's next layout. Every allocation of the cache's

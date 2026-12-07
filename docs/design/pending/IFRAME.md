@@ -634,9 +634,12 @@ layout, so a short machine's paints make no attempt each. Until
 F.9.4 the MARK IS COARSE: a frame's layout, one of its pictures coming in
 and its tree going mark the whole view (`frames_mark_whole`,
 counted as `WHOLE_FRAME` in the record's whole-view line), and only for
-a frame that can show: laid out, at an area, its frame or the outermost
-frame holding it in view (`frame_on_screen`), so the frames nobody sees,
-hidden, empty or scrolled away, spoil no kept drawing. A page with
+a frame that can show: laid out, at an area, and some of it painted in
+the view (`frame_on_screen`, which places its content box as the painter
+does, the scroll under a fixed box and every matrix included, through
+every frame up to the page on screen, and answers yes where it cannot
+say), so the frames nobody sees, hidden, empty or scrolled away, spoil no
+kept drawing. A page with
 no frame, or with `frames = off`, paints what it did, the verb table one
 pointer longer and `paint_box` reading it only for a frame box; a repaint
 that does not meet a frame's box paints no frame, and a scroll of the

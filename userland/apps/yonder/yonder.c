@@ -3766,6 +3766,7 @@ static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_load_end(Page *c, bool keep);
 static void frames_mark_whole(Page *c);
+static flow_point_t page_scroll(const Page *p);
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
@@ -5426,21 +5427,46 @@ static void frame_document_leave(Page *c)
 
 typedef enum { FRAME_LAYOUT_NONE, FRAME_LAYOUT_WAITS, FRAME_LAYOUT_OWED } FrameLayout;
 
-// Whether `c` is on screen: its frame, or the frame of its root's holding
-// it, meets the view of the page on screen. A frame under any other root
-// is not, and a box inside a scrolled box is judged where it lies, not
-// where it is scrolled to.
+// Whether any of `c` can be seen, judged where it is PAINTED: its view at
+// its scroll (page_scroll), cut to its frame's content box, placed where
+// the painter puts that box in its parent's document (flow_box_doc_rect_of:
+// the scroll under a fixed box, sticky pushes, scroll containers' scrolls
+// and every matrix), and so up the frames to the page on screen, meeting
+// its view. A frame under any other root cannot be seen, nor one whose
+// box, or an ancestor frame's, is missing from its parent's tree, nor one
+// that is going or inside one (its box draws the stand-in). What
+// clips a box from outside is not asked, so a frame scrolled out of a box
+// that clips it answers true. Where the boxes' places do not say where it
+// is painted, the top layer drawing the full screen element's boxes alone
+// (fs_layer), it answers true: a wrong "yes" costs a repaint or an early
+// layout, a wrong "no" leaves stale pixels.
 static bool frame_on_screen(Page *c)
 {
-    Page *top = c;
-    while (top->parent != NULL && top->parent->parent != NULL)
-        top = top->parent;
-    if (top->parent != &g.page || g.page.tree == NULL)
+    if (page_root(c) != &g.page || g.page.tree == NULL)
         return false;
-    const flow_box_t *b = flow_box_for(g.page.tree, top->frame);
+    if (fs_layer())
+        return true;
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    for (; c->parent != NULL; c = c->parent) {
+        Page *up = c->parent;
+        const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
+        if (b == NULL)
+            return false;
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t s = page_scroll(c);
+        x0 -= s.x, x1 -= s.x, y0 -= s.y, y1 -= s.y;
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+        x1 = x1 > content.w ? content.w : x1, y1 = y1 > content.h ? content.h : y1;
+        if (x1 <= x0 || y1 <= y0)
+            return false;
+        os64_gui_rect_t local = {(int32_t)(content.x + x0), (int32_t)(content.y + y0), (int32_t)(x1 - x0),
+                                 (int32_t)(y1 - y0)};
+        os64_gui_rect_t at = flow_box_doc_rect_of(b, local, page_scroll(up));
+        x0 = at.x, y0 = at.y;
+        x1 = (int64_t)at.x + at.w, y1 = (int64_t)at.y + at.h;
+    }
     os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    return b != NULL && (int64_t)b->rect.x < (int64_t)view.x + view.w && (int64_t)b->rect.x + b->rect.w > view.x &&
-           (int64_t)b->rect.y < (int64_t)view.y + view.h && (int64_t)b->rect.y + b->rect.h > view.y;
+    return x0 < (int64_t)view.x + view.w && x1 > view.x && y0 < (int64_t)view.y + view.h && y1 > view.y;
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
@@ -5733,8 +5759,8 @@ static void mark_whole(WholeBy by, bool root)
 
 // What frame `c`'s document shows changed (WholeBy's comment): the whole
 // view marked when `c` can show: laid out, at an area, and in the page on
-// screen with its frame, or the outermost frame holding it, meeting the
-// view (frame_on_screen). A frame hidden, empty or out of view marks
+// screen where some of it is painted in the view (frame_on_screen, which
+// answers true where it cannot say). A frame hidden, empty or out of view marks
 // nothing, so the pictures and layouts of frames nobody sees spoil no kept
 // drawing; what brings one into view (its parent's layout, a scroll) marks
 // what it shows.
