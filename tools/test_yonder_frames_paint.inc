@@ -2,9 +2,10 @@
  * pane_frame): its document drawn in its box's content box, cut to it, at
  * its top; a transparent paper showing its parent, dark or not; a frame
  * inside a frame, and one at the depth bound; the stand-in for frames off
- * and for a frame with no Page; the whole view marked by a frame's layout
- * and picture; and the costs: a page with no frame paints as it did, a
- * repaint away from a frame paints no frame, and a scroll lays none out.
+ * and for a frame with no Page; a frame's layout and picture marking its
+ * content box; and the costs: a page with no frame paints as it did, a
+ * repaint away from a frame paints no frame, and a scroll of the parent
+ * paints the frame again and lays none out.
  * Pixels are read from view_paint's own surface (stand_in_shot), 800 by
  * 600 at zoom 1000, so a CSS pixel is a pixel. */
 static uint32_t frames_px(const uint32_t *px, int32_t x, int32_t y) {
@@ -73,11 +74,15 @@ static void frames_paint_round(void) {
     check(a!=NULL && a->tree==NULL && frames_px(px,150,100)==0x0000ffu && frames_px(px,102,80)==0x000000u,
           "frames paint: a frame not laid out yet is transparent over its parent, its border drawn");
     os64_free(px);
-    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME], parts=s_damage_since.parts_frame;
     s_whole_by=WHOLE_PARTS;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
     (void)frames_lay_all();
-    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1 && s_whole_by==WHOLE_FRAME,
-          "frames paint: a frame's layout marks the whole view, as a frame's");
+    os64_gui_rect_t v=g.view.bounds;
+    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]==marked &&
+          s_damage_since.parts_frame>parts && s_whole_by==WHOLE_PARTS && s_parts_reach.x==v.x+104 &&
+          s_parts_reach.y==v.y+54 && s_parts_reach.w==200 && s_parts_reach.h==100,
+          "frames paint: a frame's layout marks its content box, as a frame's part");
     /* A repaint of a part away from the frame paints no frame (its paint
      * cache is made at its first paint). */
     px=frames_shot_part((os64_gui_rect_t){0,300,800,300});
@@ -97,11 +102,12 @@ static void frames_paint_round(void) {
     /* A scroll of the parent moves the frame and lays out no frame; the
      * frame's own scroll stays 0,0, so its fixed square moves with it. */
     s_frames_layout_owed=false;
-    uint64_t laid=s_frames_laid, walks=s_frames_layout_walks;
+    uint64_t laid=s_frames_laid, walks=s_frames_layout_walks, painted=s_frames_painted;
     scroll_to(0,20);
     (void)frames_lay_out();
     px=stand_in_shot();
-    check(g.sy==20 && s_frames_laid==laid && s_frames_layout_walks==walks && frames_px(px,106,36)==0xff0000u &&
+    check(g.sy==20 && s_frames_laid==laid && s_frames_layout_walks==walks && s_frames_painted==painted+1 &&
+          frames_px(px,106,36)==0xff0000u &&
           frames_px(px,106,59)==0xff0000u && frames_px(px,150,140)==0x0000ffu &&
           frames_px(px,108,98)==0xffff00u && frames_px(px,108,118)==0x00ff00u,
           "frames paint: a scroll of the parent repaints the frame where it went and lays no frame out");
@@ -123,10 +129,13 @@ static void frames_paint_round(void) {
         for (int i=0;i<20*20;i++) red[i]=0xffff0000u;
         yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
             .image={.width=20,.height=20,.pixels=red}};
-        marked=s_damage_since.whole[WHOLE_FRAME];
+        marked=s_damage_since.whole[WHOLE_FRAME]; parts=s_damage_since.parts_frame;
+        s_parts_reach=(os64_gui_rect_t){0,0,0,0};
         picture_arrived(job,&product);
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
-        check(s_damage_since.whole[WHOLE_FRAME]==marked+1,"frames paint: a frame's picture coming in marks the whole view");
+        check(s_damage_since.whole[WHOLE_FRAME]==marked && s_damage_since.parts_frame>parts &&
+              s_parts_reach.x==v.x+104 && s_parts_reach.y==v.y+54 && s_parts_reach.w==200 && s_parts_reach.h==100,
+              "frames paint: a frame's picture coming in marks its content box");
         (void)frames_lay_all();
         px=stand_in_shot();
         check(frames_px(px,110,60)==0xff0000u && frames_px(px,130,60)==0x0000ffu,

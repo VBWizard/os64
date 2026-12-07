@@ -610,8 +610,8 @@ pixels as over a picture's, and a frame inside it is painted the same
 way. The face's verbs read their Page from the pane (`GlassPane.page`)
 where they read the page on screen: its pictures, SVG, model, canvases
 and a stand-in's label; a control in a frame draws inert (the widgets
-are the page on screen's, F.10). A frame is painted from its document's
-top (`page_scroll`; its own scroll and bars are F.9.4's), with no bars,
+are the page on screen's, F.10). A frame is painted at its own scroll
+(`page_scroll`), its bars over it (both F.9.4's, below),
 on a TRANSPARENT paper (`FRAME_PAPER`, alpha 0, whose fills draw nothing
 and which stays transparent on a dark page), so a frame whose root
 and body have no background shows its parent, relit when dark, as other
@@ -624,10 +624,8 @@ first paint, `FRAME_PAINT_CACHE_BUDGET`, 8 MiB, emptied when its tree
 goes, freed with the Page), since a cache ages its entries at each
 paint's start and a frame's paint runs inside its parent's: one holds 8
 MiB at most and 64 frames 512 MiB, beside the window's (DEBTS.md, "The
-paint caches of a page's frames have no ceiling together", F.8). Until
-F.9.4 the MARK IS COARSE: a frame's layout, one of its pictures coming in
-and its tree going mark the whole view (`frames_mark_whole`,
-counted as `WHOLE_FRAME` in the record's whole-view line). A page with
+paint caches of a page's frames have no ceiling together", F.8). What a
+frame marks is marked on its box (F.9.4). A page with
 no frame, or with `frames = off`, paints what it did, the verb table one
 pointer longer and `paint_box` reading it only for a frame box; a repaint
 that does not meet a frame's box paints no frame, and a scroll of the
@@ -649,7 +647,7 @@ box's `border-radius`, and a frame laid out while its document streams.
 Cases: `tools/test_yonder_scripts_host.sh`'s frames paint cases
 (`YONDER_FRAMES_ONLY=paint`, `tools/test_yonder_frames_paint.inc`), read
 from `view_paint`'s own pixels: a frame not laid out transparent, its
-layout marking the whole view, a repaint away from it painting no frame,
+layout marking its content box, a repaint away from it painting no frame,
 its document filling its content box from its top and cut to it, a
 scroll of the parent laying nothing out and leaving the frame at its own
 scroll, a picture of the frame's coming in and drawn, a transparent frame
