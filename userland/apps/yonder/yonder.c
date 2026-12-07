@@ -15068,8 +15068,9 @@ static void pictures_schedule(void)
         // The end of a frame's sheets' wait while they hold its load
         // (frame_load_ready), which its turn meets: a sheet whose media does
         // not apply holds the load and not the layout, so the layouts' own
-        // offer (s_frames_sheets_due) does not cover it, nor does a parent's
-        // wait for a frame navigated after the parent's load. One compare a
+        // offer (s_frames_sheets_due) does not cover it, and a frame
+        // navigated after its parent's load has no parent's wait to end
+        // it. One compare a
         // Page while its load step is not owed; while it is, its sheets are
         // looked at, and nothing is offered once none holds it, so no past
         // deadline is left behind.
