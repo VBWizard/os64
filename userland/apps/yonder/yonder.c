@@ -5825,7 +5825,8 @@ static void frames_orphaned(void)
 // says so: a starfield on a body whose html has a background of its own).
 // A change in a frame that can show marks the whole view where its box, or
 // a box round it in any frame up the chain, draws as a group or through a
-// matrix (frames_mark).
+// matrix or may start to, or where the part lands past what 32 bits can
+// say (frames_mark).
 typedef enum {
     WHOLE_PARTS, WHOLE_REFUSED, WHOLE_LAYOUT, WHOLE_SCRIPT, WHOLE_SCROLL, WHOLE_PICTURE, WHOLE_FACE, WHOLE_WINDOW,
     WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_FRAME, WHOLE_COUNT
@@ -5897,9 +5898,9 @@ static bool damage_unbounded(const flow_box_t *box)
 // bits say, marks the whole view (WHOLE_FRAME). Only a frame that can show
 // marks: laid out, at an area, and in the page on screen where some of it
 // is painted in the view (frame_on_screen, which answers true where it
-// cannot say). A
-// frame hidden, empty or out of view marks nothing, so the pictures and
-// layouts of frames nobody sees spoil no kept drawing, even under a group;
+// cannot say). A frame hidden, empty or out of view marks nothing, so the
+// pictures and layouts of frames nobody sees spoil no kept drawing, even
+// under a group;
 // what brings one into view (its parent's layout, a scroll) marks what it
 // shows.
 static void frames_mark(Page *c, const os64_gui_rect_t *r)
