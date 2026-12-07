@@ -17711,6 +17711,8 @@ static void frames_load_event_cases(void) {
     uint64_t due=load_root()->frames_wait_due;
     check(os64_streq(load_log(),"-") && due!=0 && load_root()->frames_loading==1 && load_count_true(load_root()),
           "frame load: a frame still loading holds the page's load, which waits under a deadline");
+    pictures_schedule();
+    check(ticker_due==due,"frame load: the wait's deadline is the ticker's, so the loop comes round at it");
     now_ms=due-1;
     fload_settle();
     check(os64_streq(load_log(),"-"),"frame load: the page's load still waits a millisecond before its deadline");

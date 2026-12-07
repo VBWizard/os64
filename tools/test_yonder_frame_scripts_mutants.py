@@ -229,6 +229,10 @@ mutants = [
     # becomes the shown one).
     ('frame-count-stays-on-the-stream', YONDER,
      '    to->frames_loading = from->frames_loading;\n', '', CASES),
+    # The wait's deadline wakes the loop.
+    ('frame-wait-deadline-wakes-nobody', YONDER,
+     '        deadline_offer(&d, p->frames_wait_due != 0 ? p->frames_wait_due : YONDER_NEVER, PAST_TIMERS);\n',
+     '', CASES),
     # A departure leaves when the frame is marked going. (page_child_free's
     # own leave has no mutant: a frame it frees whose parent lives on was
     # marked going first, and a parent freed with it is zeroed, so no case

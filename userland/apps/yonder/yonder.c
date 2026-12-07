@@ -14716,6 +14716,10 @@ static void pictures_schedule(void)
         // Its storage's next commit, its frames' included, which the loop
         // meets (storage_turn).
         deadline_offer(&d, yonder_scripts_storage_due(host), PAST_TIMERS);
+        // The end of its wait for its frames (FRAMES_WAIT_MS), which the
+        // turn of a frame it holds meets (frame_wait_over): nothing else may
+        // bring the loop round then.
+        deadline_offer(&d, p->frames_wait_due != 0 ? p->frames_wait_due : YONDER_NEVER, PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
     deadline_offer(&d, yonder_cookies_due(s_cookies), PAST_TIMERS);
