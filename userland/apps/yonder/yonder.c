@@ -3869,6 +3869,7 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
 static void sheets_leave(Page *p);
 static void pictures_leave(Page *p);
 static void pictures_start(Page *p);
+static void css_pictures(Page *p);
 static void preloads_start(Page *p);
 static bool sheet_add(void *page, const os64_page_sheet_t *one);
 static void sheets_start(Page *p);
@@ -6049,8 +6050,12 @@ static void frame_scroll_to_fragment(Page *c)
 }
 
 // `c` laid out in `box`, its marks brought level with what it was laid out
-// from, its scroll held inside the new tree, and its fragment, if its
-// commit kept one, scrolled to. A layout refused (no memory, the cascade's
+// from, its scroll held inside the new tree, its fragment, if its commit
+// kept one, scrolled to, and the pictures its boxes' layers name, a
+// background's or a mask's, sent for (css_pictures, as after the page on
+// screen's layouts): libpage's lists, which pictures_start gathers, hold
+// no sheet's picture, and a mask whose picture is never asked for hides
+// its box (MASKS.md § 10). A layout refused (no memory, the cascade's
 // ceiling) keeps the tree it has, as the page on screen's does, unless the
 // layout restaged its sheets, and marks what it was tried at
 // (frame_judged), so the walks that follow pass it over until one of those
@@ -6106,6 +6111,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
         c->frame_fragment[0] = '\0';
     }
     frames_mark(c, NULL);
+    css_pictures(c);
 }
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
@@ -7339,17 +7345,23 @@ static void diag_abandon(yonder_diag_t *d, const char *line)
 // its retained bitmap. Enabled inline SVG reports render refusals
 // at the paint boundary instead of declaring every SVG missing. A frame
 // is not a failure here: its stand-in takes a click to
-// its document.
+// its document, and one that has a document of its own is shown. Page `p`
+// is the one whose document is counted.
 #define DIAG_CUSTOM_MAX 64
-static void diag_elements(yonder_diag_t *d, const os64_html_document_t *doc, const yonder_scripts_t *scripts,
-                          bool scripting, bool modern)
+static void diag_elements(yonder_diag_t *d, Page *p)
 {
-    // A frame's document is not loaded into its box (it is offered as a
-    // link instead), and an embed makes no box: both are asked for and not
-    // shown. An object shows its fallback, as a browser does for what it
-    // cannot play, and is not counted. The Modern Web surface draws a
-    // canvas and an svg, and with scripts on plays an audio and a video
-    // (its picture too, VIDEO.md § 5).
+    const os64_html_document_t *doc = page_doc(p);
+    bool scripting = p->scripting, modern = p->modern;
+    // An iframe with a frame of its own (frames_child_of) has its document
+    // drawn in its box, whatever became of the document's load (the
+    // record's frames line says that); one with none (frames off, a
+    // sandboxed one, one with `srcdoc`, frames_iframe) is a stand-in that
+    // offers its document as a link, and is counted as asked for and not
+    // shown. So is a frameset's frame, always, and an embed, which makes no
+    // box. An object shows
+    // its fallback, as a browser does for what it cannot play, and is not
+    // counted. The Modern Web surface draws a canvas and an svg, and with
+    // scripts on plays an audio and a video (its picture too, VIDEO.md § 5).
     static const char *const kNothing[] = {"canvas", "video", "audio", "svg", "iframe", "frame", "embed"};
     enum { NOTHING = sizeof(kNothing) / sizeof(kNothing[0]) };
     uint32_t nothing[NOTHING] = {0}, canvases = 0;
@@ -7359,10 +7371,13 @@ static void diag_elements(yonder_diag_t *d, const os64_html_document_t *doc, con
     const os64_html_node_t *top = doc != NULL ? doc->document : NULL;
     for (const os64_html_node_t *n = top; n != NULL; n = os64_html_shadow_including_next(top, n)) {
         if (n->kind == OS64_HTML_ELEMENT && n->name != NULL) {
+            bool framed = n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&
+                          frames_child_of(p, n) != NULL;
             for (int k = 0; k < NOTHING; k++) {
-                bool shown = modern && (os64_streq(kNothing[k], "svg") || os64_streq(kNothing[k], "canvas") ||
-                                        (scripting && (os64_streq(kNothing[k], "audio") ||
-                                                       os64_streq(kNothing[k], "video"))));
+                bool shown = framed ||
+                             (modern && (os64_streq(kNothing[k], "svg") || os64_streq(kNothing[k], "canvas") ||
+                                         (scripting && (os64_streq(kNothing[k], "audio") ||
+                                                        os64_streq(kNothing[k], "video")))));
                 nothing[k] += os64_streq(n->name, kNothing[k]) && !shown;
             }
             canvases += n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_CANVAS;
@@ -7391,7 +7406,7 @@ static void diag_elements(yonder_diag_t *d, const os64_html_document_t *doc, con
         char why[256], line[sizeof(why) + 80];
         if (!custom[c].failed)
             yonder_diag_missing_seen(d, "element", custom[c].name, custom[c].n);
-        else if (yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {
+        else if (yonder_scripts_custom_failure(p->scripts, custom[c].name, why, sizeof(why))) {
             os64_snprintf(line, sizeof(line), "%s: %s", custom[c].name, why);
             yonder_diag_failed_most(d, "element", line, custom[c].n);
         } else
@@ -8753,7 +8768,7 @@ static void diag_observe(Page *p, const char *when)
     reading_key_fact(p);
     diag_frames(p);
     diag_mse(p);
-    diag_elements(d, page_doc(p), p->scripts, p->scripting, p->modern);
+    diag_elements(d, p);
     if (p->cascade != NULL)
         diag_cascade(d, p->cascade);
     char v[128];
