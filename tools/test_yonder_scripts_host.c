@@ -17055,6 +17055,28 @@ static void frames_script_cases(void) {
     }
     frames_load_drop();
 
+    /* Before DOMContentLoaded: a timer due by the parse's end, and an async
+     * script ready at it. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';setTimeout(function(){heard+='t'},0);"
+                "document.addEventListener('DOMContentLoaded',function(){heard+='d'})</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","td"),
+          "frame scripts: a timer due by the parse's end runs before DOMContentLoaded");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('DOMContentLoaded',function(){heard+='d'})"
+                "</script><script async src=as.js></script><script src=b.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(script_land("/as.js","heard+='a'") && script_land("/b.js","heard+='b'"),
+          "frame scripts: an async script and a blocking one land together");
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","bad"),
+          "frame scripts: an async script ready at the parse's end runs before DOMContentLoaded");
+    frames_load_drop();
+
     /* A frame has no modules by any door (IFRAME.md F.7.20): a module its
      * script connects, inline or from an address, runs in neither realm
      * and asks for nothing, one MISSING line each; and the frame's

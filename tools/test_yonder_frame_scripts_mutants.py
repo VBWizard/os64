@@ -128,6 +128,12 @@ mutants = [
     ('frame-loaded-waits-for-defer', YONDER,
      '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
      '    if (yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
+    ('frame-loaded-after-ready-scripts', YONDER,
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_deferring(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
+    ('frame-loaded-after-due-timers', YONDER,
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m))', CASES),
     # What a document is owed goes with it: one a navigation will replace,
     # and one a commit replaced.
     ('frame-navigation-drops-loaded-owed', YONDER,
