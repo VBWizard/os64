@@ -17009,6 +17009,48 @@ static void frames_layout_round(bool measure) {
           "frames layout: given area, it is laid out with the sheet");
     frames_load_drop();
 
+    /* A layout refused after it restaged (an allocation failed): the new
+     * table stays with the request it made, the old cascade and tree go
+     * with the old table, and the sheet's arrival lays the frame out. */
+    {
+        bool found=false;
+        for (int cut=1;cut<600 && !found;cut++) {
+            fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                        "<link rel=stylesheet href=s.css><p id=x>one</p>");
+            frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'>"
+                             "</iframe>","https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            a=frames_of(&g.page,"a");
+            (void)sheet_land("s.css","#x{height:40px;margin:0}");
+            (void)frames_lay_all();
+            (void)frames_js("var d=document.getElementById('a').contentDocument,l=d.createElement('link');"
+                            "l.rel='stylesheet';l.href='t.css';d.head.appendChild(l)");
+            s_frames_owed=true;
+            frames_resources();
+            if (a==NULL || a->tree==NULL || !a->frame_restage_owed) {
+                frames_load_drop();
+                break;
+            }
+            fail_at=attempts+cut;
+            (void)frames_lay_out();
+            fail_at=0;
+            if (a->tree==NULL && a->frame_tried.on && sheet_asked("t.css")) {
+                found=true;
+                check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
+                      "frames layout: refused after its restage, it keeps the new table and gives its tree up");
+                check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the restaged table's sheet lands");
+                (void)frames_lay_all();
+                x=frames_box_in(a,"x");
+                check(a->tree!=NULL && !a->frame_tried.on && x!=NULL && x->rect.h==(int32_t)zoomed_px(30,g.page.laid_zoom),
+                      "frames layout: its arrival ends the pass-over, and the frame is laid out with it");
+            }
+            while (sheet_land("t.css",NULL)) {}
+            frames_load_drop();
+        }
+        check(found,"frames layout: an allocation failure refuses a frame's restaged layout");
+    }
+
     /* A frame found with no box or an empty one is looked at again only
      * when its parent has a new tree: thirty hidden frames and one shown,
      * the shown one's picture arrives, and the walk looks up one frame's

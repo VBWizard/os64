@@ -1706,7 +1706,6 @@ typedef struct {
     uint64_t serial;
 } SheetTable;
 static void sheets_restage(Page *p, SheetTable *kept);
-static SheetTable sheets_swap(Page *p, SheetTable t);
 static void sheets_rejudge(Page *p);
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out);
@@ -5181,17 +5180,20 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
 
 // `c` laid out in `box`, its marks brought level with what it was laid out
 // from. A layout refused (no memory, the cascade's ceiling) keeps the tree
-// it has, as the page on screen's does, and marks what it was tried at
-// (frame_tried), so the walks that follow pass it over until one of those
-// moves and the frames after it are laid out; its record says so once
-// until a layout of it succeeds.
+// it has, as the page on screen's does, unless the layout restaged its
+// sheets, and marks what it was tried at (frame_tried), so the walks that
+// follow pass it over until one of those moves, or a sheet or a picture of
+// its own arrives, and the frames after it are laid out; its record says
+// so once until a layout of it succeeds.
 static void frame_lay_out(Page *c, os64_gui_rect_t box)
 {
     uint32_t zoom = page_root(c)->laid_zoom;
     // A restage owed is made here, the old table kept until the layout has
-    // replaced the cascade naming its sheets; refused, the old table is put
-    // back with the cascade and tree that index it, and the restage stays
-    // owed.
+    // replaced the cascade naming its sheets, then freed. Refused, the new
+    // table stays with the requests it made, and the old cascade and tree,
+    // which name the old table's sheets, go before it does
+    // (frame_tree_drop): the frame then draws nothing until a layout of it
+    // succeeds.
     SheetTable kept = {0};
     bool restaged = c->frame_restage_owed;
     if (restaged)
@@ -5199,10 +5201,9 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     bool laid = page_lay_out(c, box.w, box.h, zoom, c);
     if (restaged) {
         if (!laid)
-            sheets_leave(c);
-        SheetTable gone = laid ? kept : sheets_swap(c, kept);
-        sheet_table_free(page_doc(c), gone.sheets, gone.nsheets);
-        c->frame_restage_owed = !laid;
+            frame_tree_drop(c);
+        sheet_table_free(page_doc(c), kept.sheets, kept.nsheets);
+        c->frame_restage_owed = false;
     }
     if (!laid) {
         if (!c->frame_tried.on) {

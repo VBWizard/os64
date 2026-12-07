@@ -545,7 +545,10 @@ the deadline offered to the ticker (`pictures_schedule`), after which they
 lapse as the page's do (`stream_sheets_hold`'s rule); the wait reads the
 clock once a walk. A layout refused (no memory, the cascade's ceiling) is
 marked with what it was tried at (`frame_tried`) and passed over until one
-of those moves, the record saying so once. A laid-out frame's sheet table
+of those moves or a sheet or picture of its own arrives, the record saying
+so once; one refused after restaging its sheets keeps the new table and
+the requests it made and gives up its tree and cascade, which name the old
+table's sheets, so it draws nothing until a layout of it succeeds. A laid-out frame's sheet table
 is restaged at its next layout, the old table kept until the new cascade
 replaces the one naming its sheets; one with no box to be laid out in is
 restaged at once and gives up its tree and cascade for it
@@ -570,7 +573,8 @@ idle pass walking nothing, reading no clock and allocating nothing, a walk
 with nothing owed laying nothing out, a commit dropping the tree, empty
 and absent boxes, the sheets' wait ended by an arrival and by its
 deadline, a nested frame, the settings and a control's value, a refused
-layout, a restage under a live cascade and one in a frame with no box,
+layout and one refused after its restage, a restage under a live cascade
+and one in a frame with no box,
 thirty hidden frames costing no
 lookups, sixty-four waiting frames reading the clock once a walk, a
 frame's sheets judged in its viewport and its wait counted from the ask,
