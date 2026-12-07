@@ -728,7 +728,10 @@ scrolling the frame then its parent and back, the frame painted at its
 scroll with its bar, `scrolling=no` and a hidden root left still and
 barless, a turned frame passing the wheel on, a relayout holding the
 scroll inside a shorter document, and a fragment scrolling the frame to
-its target and the parent not.
+its target and the parent not. For the eye, `tools/pages/frames-scrolled.html`,
+judged from screendumps by `tools/frames_scrolled_probe.py`: a frame
+with its bar, one opened at its fragment, and one with `scrolling=no`,
+before and after the wheel over each of the two that differ.
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
