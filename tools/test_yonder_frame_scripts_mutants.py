@@ -85,10 +85,17 @@ mutants = [
     ('frame-blank-cookies-inherited', SCRIPTS,
      '    m->origin = *bound;\n    if (!inherits)\n        return true;',
      '    m->origin = *bound;\n    if (inherits || !inherits)\n        return true;', CASES),
+    # A page's arrival keeps whether it came encrypted, which an
+    # about:blank frame made after it inherits.
+    ('frame-blank-inherits-encryption-after-parse', YONDER,
+     '    fresh.encrypted = found->encrypted;\n', '', CASES),
     # A member's pending storage commit is the loop's, through its root.
-    ('frame-storage-pending-listed', SCRIPTS,
-     '    if (pending && !m->storage_listed) {',
-     '    if (pending && m == NULL) {', CASES),
+    ('frame-storage-touched-listed', SCRIPTS,
+     '    yonder_scripts_t *s = opaque;\n    storage_list(s);\n    return yonder_storage_identity(s->options.storage, OS64_DOM_STORAGE_LOCAL',
+     '    yonder_scripts_t *s = opaque;\n    return yonder_storage_identity(s->options.storage, OS64_DOM_STORAGE_LOCAL', CASES),
+    ('frame-storage-listed-settled-at-task-end', SCRIPTS,
+     '    settled(root);\n    storage_listed_settle(root);\n',
+     '    settled(root);\n', CASES),
     ('frame-storage-pending-settled', SCRIPTS,
      '        next = m->storage_next;\n        os64_dom_storage_settle(m->dom);\n',
      '        next = m->storage_next;\n', CASES),

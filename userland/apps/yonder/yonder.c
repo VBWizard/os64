@@ -22776,7 +22776,7 @@ static bool script_followup(bool scripts_ready, bool painted_frame)
 }
 
 // PAGE STORAGE'S TURN: each page's storage, and its frames' (the page's
-// host answers for those a task left with a commit pending), commits what
+// host answers for those whose storage a task touched), commits what
 // is due when no task has (a task's own end commits what is due then), and
 // a store that could not be kept is said on the status line, once.
 static void storage_turn(void)
@@ -23764,8 +23764,11 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
-    // owes, a scroll it asked for. So do its frames.
+    // owes, a scroll it asked for. So do its frames, and whether it arrived
+    // encrypted, which an about:blank frame admitted after this inherits
+    // (page_encrypted).
     page_children_move(&fresh, found);
+    fresh.encrypted = found->encrypted;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
