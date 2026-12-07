@@ -128,6 +128,10 @@ mutants = [
     ('frame-loaded-waits-for-defer', YONDER,
      '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
      '    if (yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
+    # A navigation that loads nothing ends nothing.
+    ('frame-javascript-ends-nothing', YONDER,
+     '    if (verdict == WAY_FRAME_JAVASCRIPT)\n        return;\n    frame_load_end(c, true);',
+     '    frame_load_end(c, true);\n    if (verdict == WAY_FRAME_JAVASCRIPT)\n        return;', CASES),
     ('frame-made-after-parse-interactive', SCRIPTS,
      '    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;',
      '    m->readiness = OS64_DOM_LOADING;', CASES),

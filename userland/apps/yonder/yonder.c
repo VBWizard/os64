@@ -4504,17 +4504,21 @@ static void frames_loads_end(Page *p)
 
 // `c` NAVIGATES to its element's `src`, resolved in its parent's document
 // as it stands (that document's `<base href>`, else its fallback base,
-// page_base_address), the load in hand ending first (frame_load_end):
-// judged, then committed now or QUEUED (this section's head), a QUEUED
-// load superseding the document shown meanwhile. Under a
-// page that has departed (page_departs) it does nothing more: its scripts
-// are retired, so no `src` changes, but the pass's frames' turn can still
-// birth a frame of it before it goes, and that birth asks for nothing.
+// page_base_address): judged, then committed now or QUEUED (this section's
+// head), a QUEUED load superseding the document shown meanwhile. The load
+// in hand ends (frame_load_end) after the judgement, for a navigation that
+// takes its place, so a `javascript:` address, which loads nothing, ends
+// nothing: the load and its parse go on. Under a page that has
+// departed (page_departs) it ends the load and does nothing more: its
+// scripts are retired, so no `src` changes, but the pass's frames' turn
+// can still birth a frame of it before it goes, and that birth asks for
+// nothing.
 static void frame_navigate(Page *c)
 {
-    frame_load_end(c, true);
-    if (page_root(c)->frames_departed)
+    if (page_root(c)->frames_departed) {
+        frame_load_end(c, true);
         return;
+    }
     const os64_html_attr_t *src = os64_html_attr(c->frame, "src");
     char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
     bool resolved = src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
@@ -4527,12 +4531,13 @@ static void frame_navigate(Page *c)
         verdict = way_frame_address(resolved ? url : NULL, urls, origins, depth);
     const char *asked = resolved ? url : src != NULL ? src->value : "about:blank";
     char line[64 + OS64_FETCH_URL_MAX];
+    if (verdict == WAY_FRAME_JAVASCRIPT)
+        return;
+    frame_load_end(c, true);
     switch (verdict) {
     case WAY_FRAME_BLANK:
         if (c->frame_navigated)
             frame_blank(c, NULL);
-        return;
-    case WAY_FRAME_JAVASCRIPT:
         return;
     case WAY_FRAME_ALLOWED:
     case WAY_FRAME_LOCAL:

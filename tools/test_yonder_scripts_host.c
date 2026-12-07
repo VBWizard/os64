@@ -16996,6 +16996,27 @@ static void frames_script_cases(void) {
         frames_load_drop();
     }
 
+    /* A javascript: address loads nothing and so ends nothing: a frame's
+     * script sets its own src to one mid-parse, and the parse goes on to
+     * its end and its DOMContentLoaded. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('DOMContentLoaded',"
+                "function(){heard+='d'});frameElement.src='javascript:void 0'</script>"
+                "<script src=hold.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped,
+          "frame scripts: a frame that set its src to javascript: still parses, waiting for its next script");
+    check(script_land("/hold.js","heard+='h'"),"frame scripts: that script lands");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"y"),"after") &&
+          frames_js("var w=document.getElementById('a');out.textContent=w.contentWindow.heard+' '+w.contentDocument.readyState") &&
+          probe_text_is("out","hd interactive"),
+          "frame scripts: its parse ends, DOMContentLoaded fires once, and it reads interactive");
+    frames_load_drop();
+
     /* A frame has no modules by any door (IFRAME.md F.7.20): a module its
      * script connects, inline or from an address, runs in neither realm
      * and asks for nothing, one MISSING line each; and the frame's
