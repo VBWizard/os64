@@ -656,6 +656,51 @@ box turning its document, a sandboxed frame's stand-in, the chain at the depth b
 painting its deepest document, and a page with no frame painting the same
 pixels, allocations and clock reads with the switch off and on.
 
+**As built, F.9.4: a frame's damage, its own scroll and its bars.** What
+a frame's document marks is marked where it shows (`frames_mark`): in its
+document's coordinates, less the frame's scroll, cut to its content box,
+moved to where the painter puts that box in its parent's document
+(`yonder_content_rect` at `flow_box_doc_offset`, at the parent's scroll),
+and so up the frames to the page on screen, where `mark_part` takes it as
+a part, counted as a frame's in the record's parts. The painter's own
+marks reach it through `doc_mark`, which sends a Page's part to
+`mark_part` or `frames_mark`; a frame's layout, a picture of its coming
+in, its tree going, and its scroll or a scrolled box's moving mark its
+whole view. A frame whose box, or an ancestor frame's, draws as a group,
+through a matrix, or may start to (`damage_unbounded`, the rule a
+canvas's damage keeps), marks the whole view (`WHOLE_FRAME`); one whose box is missing
+from its parent's tree marks nothing. A frame has a SCROLL of its own
+(`frame_scroll`, read through `page_scroll`, 0,0 at each new document),
+held inside its document by `frame_scroll_set` at every move and after
+every layout; `pane_frame` paints the child at it. A fragment in the
+frame's address (the final address's, else the one asked for) is kept at
+its commit and scrolled to after its first layout (`page_reveal`, the
+page on screen's rule), which scrolls the frame and not its parent. THE
+WHEEL (`wheel_in`, from `wheel_box` for the page on screen) is offered
+first to the frame under the pointer, when that frame is laid out, its
+box is not drawn through a matrix and the point is inside its content
+box, and so down the frames; then to the page's scrolled boxes, innermost
+outward; then, for a frame, to its own view on the axes a person may
+scroll (`frame_person_scrolls`: not for `scrolling` no, off or noscroll,
+nor for an axis its root, or its body under a visible root, hides or
+clips). What cannot move passes the notch out, which is CSS Overscroll's
+chaining, chained afresh at each notch (DEBTS.md, "A wheel's notches are
+chained one at a time"). Its BARS (`frame_bars`) are drawn over its paint
+into every target, inside the same cut: one on each axis a person may
+scroll where its document reaches past its view, then its scrolled
+boxes' (`box_bars`, per Page); like overlay bars they take no room from
+the content (DEBTS.md, "A frame's scroll bars are drawn over its
+content"). A scroll of the parent repaints the frames in view and lays
+none out. Cases: `tools/test_yonder_frames_scroll.inc`, beside the paint
+cases (`YONDER_FRAMES_ONLY=paint`): a part mapped through the frame's
+scroll and its parent's and cut to its content box, a part out of view
+marking nothing, a part under an effect marking the whole view, the wheel
+scrolling the frame then its parent and back, the frame painted at its
+scroll with its bar, `scrolling=no` and a hidden root left still and
+barless, a turned frame passing the wheel on, a relayout holding the
+scroll inside a shorter document, and a fragment scrolling the frame to
+its target and the parent not.
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a
