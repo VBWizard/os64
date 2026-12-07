@@ -45,6 +45,13 @@ CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_script
 # saying no button is down, whose own sample ends the gesture at once
 # (gesture_end in pointer_frames), or a page whose scripts stopped
 # mid-gesture, which no case makes. With the line gone a case cannot tell.
+#
+# Nor has input_going's forms_scrub: a frame going for input is freed in
+# the same frames' turn once its host departs in one step, which every
+# host the cases make does, and its document's leaving scrubs its widgets
+# (input_scrub). The scrub at the mark is for a host whose departure
+# takes more turns; until then its widgets would sit hidden in the list
+# (the climb refuses a going frame), which no case makes.
 mutants = [
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
@@ -208,9 +215,6 @@ mutants = [
     ('forms-count-not-moved', YONDER,
      '    root->frames_with_controls += (n > 0) - (c->form_controls > 0);\n',
      '    root->frames_with_controls += 0 * ((n > 0) - (c->form_controls > 0));\n', CASES),
-    # A going frame's widgets go at its mark.
-    ('forms-scrub-not-at-going', FRAMES,
-     '    input_treeless(c);\n    forms_scrub(c, true);\n', '    input_treeless(c);\n', CASES),
     # A cancelled click on a frame's checkbox is put back in the frame's
     # model, not the root's.
     ('forms-check-cancel-root-model', YONDER,

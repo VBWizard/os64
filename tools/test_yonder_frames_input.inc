@@ -1224,7 +1224,7 @@ static void fi_widgets(bool modern) {
      * focus is the view's, and nothing it held is read again. */
     check(frames_js("document.getElementById('a').remove()"),fi_name(name,sizeof(name),"the focused frame is removed"));
     frames_scripts_settle();
-    check(g.nfw==3,fi_name(name,sizeof(name),"a removed frame's widgets go when it goes for input, before its free"));
+    check(g.nfw==3,fi_name(name,sizeof(name),"a removed frame's widgets are gone after the frames' turn that marks it going"));
     fi_settle();
     static const char *const left[]={"r:p1","r:p2","r:p3"};
     check(fi_widgets_are(a,NULL,left,3) && g.ui.focus==&g.view && g.focus_node==NULL && g.page.frames_with_controls==0,
