@@ -127,21 +127,17 @@ mutants = [
      '        yonder_scripts_parse_ended(m);\n        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;',
      '        yonder_scripts_parse_ended(m);', CASES),
     ('frame-loaded-waits-for-defer', YONDER,
-     '    if (yonder_scripts_alive(m) && (yonder_scripts_deferring(m) || yonder_scripts_pending(m) ||',
-     '    if (yonder_scripts_alive(m) && (yonder_scripts_pending(m) ||', CASES),
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
     ('frame-loaded-after-ready-scripts', YONDER,
-     '    if (yonder_scripts_alive(m) && (yonder_scripts_deferring(m) || yonder_scripts_pending(m) ||',
-     '    if (yonder_scripts_alive(m) && (yonder_scripts_deferring(m) ||', CASES),
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_deferring(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
     ('frame-loaded-after-due-timers', YONDER,
-     ' ||\n                                    yonder_frame_timer_next(f) <= c->frame_ended_ms))',
-     '))', CASES),
-    # A member that serves no more runs nothing before its DOMContentLoaded,
-    # which goes unheard. (The unheard turn's stop at a step that changes
-    # nothing has no mutant: it bounds the turn's work, and the mark that
-    # stays up while something is owed is what a case can see.)
-    ('frame-loaded-waits-on-a-retired-member', YONDER,
-     '    if (yonder_scripts_alive(m) && (yonder_scripts_deferring(m) || yonder_scripts_pending(m) ||',
-     '    if ((yonder_scripts_deferring(m) || yonder_scripts_pending(m) ||', CASES),
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m))', CASES),
+    # (The unheard turn's stop at a step that changes nothing has no
+    # mutant: it bounds the turn's work, and the mark that stays up while
+    # something is owed is what a case can see.)
     # What a document is owed goes with it: one a navigation will replace,
     # and one a commit replaced.
     ('frame-navigation-drops-loaded-owed', YONDER,

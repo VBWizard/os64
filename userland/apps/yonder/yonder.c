@@ -21963,8 +21963,7 @@ static bool frame_load_ready(const Page *c, uint64_t now)
 
 // Whether something `c`'s turn owes (Page.frame_events_owed) can be done
 // now: its iframe's load, its parent's wait running out, its
-// DOMContentLoaded once its deferred scripts have all run (or its member
-// serves no more), its load step.
+// DOMContentLoaded once its deferred scripts have all run, its load step.
 // A frame owed nothing costs one compare.
 static bool frame_owed_due(const Page *c, uint64_t now)
 {
@@ -21973,10 +21972,8 @@ static bool frame_owed_due(const Page *c, uint64_t now)
         return false;
     if ((owed & FRAME_OWES_ELEMENT_LOAD) || ((owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now)))
         return true;
-    if (owed & FRAME_OWES_DOM_LOADED) {
-        const yonder_scripts_t *m = yonder_frame_member(c->frame_host);
-        return !yonder_scripts_alive(m) || !yonder_scripts_deferring(m);
-    }
+    if (owed & FRAME_OWES_DOM_LOADED)
+        return !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
     return (owed & FRAME_OWES_LOAD) && frame_load_ready(c, now);
 }
 
@@ -21997,15 +21994,14 @@ static bool frame_task_due(const Page *c, uint64_t now)
 // so does whatever falls due while a deferred script's source is out;
 // then DOMContentLoaded, dispatched at its document, which moves its
 // readiness to "interactive" and fires readystatechange as a root's does
-// (yonder_frame_dispatch_fire). A member that serves no more (its root
-// retired) runs none of them, and its DOMContentLoaded goes unheard. True
-// when a task ran.
+// (yonder_frame_dispatch_fire). A member ended with its root's retire
+// answers that none of them is left (member_end marks it dead), so its
+// DOMContentLoaded goes unheard at once. True when a task ran.
 static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     yonder_frame_t *f = c->frame_host;
     yonder_scripts_t *m = yonder_frame_member(f);
-    if (yonder_scripts_alive(m) && (yonder_scripts_deferring(m) || yonder_scripts_pending(m) ||
-                                    yonder_frame_timer_next(f) <= c->frame_ended_ms))
+    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)
         return frame_queued_task(f, now, what, out);
     c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOM_LOADED;
     *what = "DOMContentLoaded";
