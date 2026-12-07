@@ -16974,6 +16974,28 @@ static void frames_script_cases(void) {
         frames_load_drop();
     }
 
+    /* A superseded document asks for no script more: its timer inserts a
+     * src script after the navigation is queued, before the commit, and
+     * nothing is fetched. */
+    {
+        fake_answer(NULL,"https://a.test/f.html",200,html_type,
+                    "<p id=x>-</p><script>setTimeout(function(){var s=document.createElement('script');"
+                    "s.src='late.js';document.body.appendChild(s);x.textContent='inserted'},50)</script>");
+        fake_answer(NULL,"https://a.test/g.html",200,html_type,"<p id=x>new</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        bool set=frames_js("document.getElementById('a').src='https://a.test/g.html'");
+        frames_turn();
+        now_ms+=100;
+        for (int i=0;i<10;i++) (void)script_turn();
+        a=frames_of(&g.page,"a");
+        check(set && a!=NULL && a->load!=NULL && os64_streq(frames_text_in(a,"x"),"inserted") &&
+              !script_land("/late.js","parent.postMessage('late','*')"),
+              "frame scripts: a superseded document's inserted src script is fetched from nowhere");
+        frames_scripts_settle();
+        frames_load_drop();
+    }
+
     /* A frame has no modules by any door (IFRAME.md F.7.20): a module its
      * script connects, inline or from an address, runs in neither realm
      * and asks for nothing, one MISSING line each; and the frame's

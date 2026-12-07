@@ -4542,10 +4542,12 @@ static void frame_navigate(Page *c)
         frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY);
         return;
     }
-    // THE SUPERSEDE: the document shown until the load commits fetches no
-    // script more and is owed no DOMContentLoaded; what it has ready, its
-    // timers and its messages run until then (DIVERGENCES.md: other
-    // browsers let a script already on its way land until the commit).
+    // THE SUPERSEDE: the document shown until the load commits asks for no
+    // script more, its fetches cancelled, and is owed no DOMContentLoaded;
+    // its ready async and script-inserted scripts, its timers and its
+    // messages run until then (yonder_scripts_supersede says the whole of
+    // it; DIVERGENCES.md: HTML lets that document go on loading until the
+    // commit).
     yonder_scripts_supersede(yonder_frame_member(c->frame_host));
     c->frame_loaded_owed = false;
     FrameLoad *l = os64_calloc(1, sizeof(*l));

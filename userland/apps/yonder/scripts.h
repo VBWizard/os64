@@ -466,9 +466,13 @@ bool yonder_scripts_run_blocking(yonder_scripts_t *scripts, os64_js_outcome_t *o
 // scripts may run, in order.
 void yonder_scripts_parse_ended(yonder_scripts_t *scripts);
 // A navigation will replace the host's document: every script it is
-// fetching is cancelled and never runs, a parser-blocking or a deferred
-// one among them. What is ready, and the timers and messages, still run
-// until the new document commits.
+// fetching is cancelled and never runs, and it asks for no script more (a
+// src script it prepares from now on fails as one whose address cannot be
+// fetched). Of what is ready, an async or a script-inserted script still
+// runs, as do the timers and messages, until the new document commits; a
+// ready `defer` script runs only if its document's parse had ended, since
+// a parse the navigation cuts never ends, and a parser-blocking one has no
+// parse to resume.
 void yonder_scripts_supersede(yonder_scripts_t *scripts);
 // Whether a `defer` script has yet to run (DOMContentLoaded waits for it).
 bool yonder_scripts_deferring(const yonder_scripts_t *scripts);

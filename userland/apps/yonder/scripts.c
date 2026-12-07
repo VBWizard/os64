@@ -123,6 +123,10 @@ struct yonder_scripts {
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
+    // A navigation will replace this host's document (yonder_scripts_supersede):
+    // it asks for no script more, and a src script it prepares fails as
+    // one whose address cannot be fetched (src_fetch).
+    bool superseded;
     bool parse_ended;
     Item *items;
     uint32_t count, cap;
@@ -2019,6 +2023,8 @@ static bool src_fetch(yonder_scripts_t *s, Item *it)
     os64_strcopy(it->name, sizeof(it->name), url);
     os64_free(it->address);
     it->address = keep(url);
+    if (s->superseded)
+        return false;
     const os64_html_attr_t *charset = os64_html_attr(it->node, "charset");
     const char *fallback = charset != NULL ? charset->value : s->doc->charset;
     it->state = STATE_FETCHING;
@@ -2656,6 +2662,7 @@ void yonder_scripts_supersede(yonder_scripts_t *s)
 {
     if (s == NULL || s->dead)
         return;
+    s->superseded = true;
     for (uint32_t i = 0; i < s->count; i++)
         if (s->items[i].state == STATE_FETCHING)
             release_item(s, &s->items[i]);

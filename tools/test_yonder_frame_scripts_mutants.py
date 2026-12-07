@@ -131,10 +131,13 @@ mutants = [
     ('frame-made-after-parse-interactive', SCRIPTS,
      '    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;',
      '    m->readiness = OS64_DOM_LOADING;', CASES),
-    # A frame's navigation cancels its document's script fetches.
+    # A frame's navigation cancels its document's script fetches, and the
+    # superseded document asks for no script more.
     ('frame-navigation-supersedes', SCRIPTS,
      '        if (s->items[i].state == STATE_FETCHING)\n            release_item(s, &s->items[i]);\n}',
      '        if (s->items[i].state == (State)99)\n            release_item(s, &s->items[i]);\n}', CASES),
+    ('frame-superseded-asks-for-nothing', SCRIPTS,
+     '    if (s->superseded)\n        return false;\n', '', CASES),
     # A member's requests ask as its frame's origin (the origin table).
     ('frame-request-origin-table', YONDER,
      '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
