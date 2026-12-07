@@ -8,8 +8,9 @@
   page from the first with frames = on: the left frame is this page's
   origin, the right one the other port's. Then:
     1. click the left frame's top field and type "abc";
-    2. press Tab (its second field), Tab again (this page's AFTER field),
-       then Shift+Tab (back to the frame's second field);
+    2. press Tab four times (its second field, its box, its send button,
+       this page's AFTER field), then Shift+Tab (back to the frame's send
+       button);
     3. click the left frame's top field again and press Enter;
     4. click the left frame's box;
     5. click the right frame's field and type "xyz".
@@ -33,8 +34,8 @@ input{font:16px sans-serif;width:120px}
 </style>
 <main>
 <h1>A frame's form controls</h1>
-<p>Type in the left frame's top field, Tab, Tab, Shift+Tab; Enter in the
-top field; tick the box; type in the right frame's field.</p>
+<p>Type in the left frame's top field, Tab four times, Shift+Tab; Enter
+in the top field; tick the box; type in the right frame's field.</p>
 <div class="row">
 <label>BEFORE <input id="before"></label>
 <figure><figcaption>LEFT: same origin</figcaption><iframe id="same" title="same-origin frame"></iframe></figure>
@@ -51,8 +52,8 @@ top field; tick the box; type in the right frame's field.</p>
     var lines = [
         "the left frame's field, clicked into and typed in, is read back by its own script",
         "Tab from the left frame's top field reaches its second field",
-        "Tab from the frame's last field reaches this page's field after the frame",
-        "Shift+Tab from that field goes back to the frame's last field",
+        "Tab from the frame's last control reaches this page's field after the frame",
+        "Shift+Tab from that field goes back to the frame's last control",
         "Enter in the frame's field fires its form's submit, and this page stays",
         "the frame's box, clicked, is ticked and its change heard",
         "the right frame's field, typed in, is read back by its own script"
@@ -82,13 +83,10 @@ top field; tick the box; type in the right frame's field.</p>
         var m = e.data || {};
         if (m.who === 'same') {
             if (m.type === 'input' && m.id === 'f1' && m.value === 'abc') pass(0);
-            if (m.type === 'focus' && m.id === 'f2') {
-                if (passed[0]) pass(1);
-                if (afterHeld) pass(3);
-                leftLast = true;
-            }
-            if (m.type === 'blur' && m.id === 'f2') leftLast = true;
-            if (m.type === 'focus' && m.id !== 'f2') leftLast = false;
+            // The send button is the frame's last control: Tab leaves from it.
+            if (m.type === 'focus' && m.id === 'f2' && passed[0]) pass(1);
+            if (m.type === 'focus' && m.id === 'go' && afterHeld) pass(3);
+            if (m.type === 'focus') leftLast = m.id === 'go';
             if (m.type === 'submit') pass(4);
             if (m.type === 'change' && m.id === 'box' && m.checked) pass(5);
         } else if (m.who === 'cross' && m.type === 'input' && m.id === 'f1' && m.value === 'xyz') {

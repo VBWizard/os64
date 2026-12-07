@@ -2,9 +2,10 @@
 <meta charset="utf-8">
 <title>Frames - forms, the frame</title>
 <!--
-  The frame of frames-forms.html: two fields in a form that submits to
-  nowhere (its submit event is cancelled, and a frame's form sends nothing
-  either way), and a box. It tells its parent, by postMessage, each input,
+  The frame of frames-forms.html: two fields, a box and a send button in a
+  form that submits to nowhere (its submit event is cancelled, and a
+  frame's form sends nothing either way; the button is what lets Enter in
+  a field submit a form of two fields, HTML's implicit submission). It tells its parent, by postMessage, each input,
   focus, change and submit its controls hear, and shows the last one.
   ?who= names it in what it posts.
 -->
@@ -18,6 +19,7 @@ input{font:16px sans-serif;width:140px;display:block;margin:4px 0}
 <input id="f1" placeholder="type here">
 <input id="f2" placeholder="then Tab">
 <label><input id="box" type="checkbox" style="display:inline;width:auto"> tick</label>
+<button id="go">send</button>
 </form>
 <div id="said">nothing heard yet</div>
 <script>
@@ -30,7 +32,7 @@ input{font:16px sans-serif;width:140px;display:block;margin:4px 0}
         o.who = who;
         if (window.parent && parent.postMessage) parent.postMessage(o, '*');
     }
-    ['f1', 'f2', 'box'].forEach(function (id) {
+    ['f1', 'f2', 'box', 'go'].forEach(function (id) {
         var e = document.getElementById(id);
         e.addEventListener('input', function () { tell({type: 'input', id: id, value: e.value}, id + ' = ' + e.value); });
         e.addEventListener('focus', function () { tell({type: 'focus', id: id}, id + ' focused'); });
