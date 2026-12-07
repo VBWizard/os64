@@ -1522,7 +1522,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 // A MEMBER HOST for a frame of `root`'s page, its document `doc` at `url`
 // (F7C2's note § 1), acting for `document`: the root's options, copied,
 // with the frame's serial, referrer, encryption and Last-Modified, its
-// readiness "interactive" for a document already parsed, and every provider the
+// readiness "interactive" for a document already parsed and "complete" for
+// one whose load has begun, and every provider the
 // root gives its page's document (`options.opaque`, and the view's, the
 // images' and the canvas text's when they are that document) given the
 // frame's, the view's size told by what its scripts read
@@ -1547,7 +1548,10 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.serial = document != NULL ? document->serial : 0;
     m->options.encrypted = document != NULL && document->encrypted;
     m->options.last_modified = document != NULL ? document->last_modified : 0;
-    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;
+    m->readiness = document == NULL  ? OS64_DOM_LOADING
+                 : document->loaded  ? OS64_DOM_COMPLETE
+                 : document->parsed  ? OS64_DOM_INTERACTIVE
+                                     : OS64_DOM_LOADING;
     void *page = root->options.opaque;
     m->options.opaque = doc;
     if (m->options.view.opaque == page)
