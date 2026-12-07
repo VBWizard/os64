@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's own scripts</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:260px;height:70px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FRAME'S OWN SCRIPTS</p>
+<h1>Two frames that run their own scripts</h1>
+<p>Serve <code>tools/pages</code> twice with <code>tools/pages_serve.py</code>,
+on a port and on the port after it, and open this page from the first. The
+first frame is this page's own origin: its inline script writes a line into
+its own document, which this page reads after a timer. The second frame is
+the same kind of page from the second port, another origin: its inline
+script posts a message, which this page shows with the origin it came from,
+and it cannot read this page's document. With <code>frames = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>; with it
+off a frame loads nothing and runs nothing, so every line reads
+<code>FAIL</code>. The lines go to the console too, after at most five
+seconds.</p>
+<iframe id="same" src="frames-scripts-child.html?who=same"></iframe>
+<iframe id="cross"></iframe>
+<ol id="out"></ol>
+<script>
+var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+document.getElementById('cross').src = other + '/frames-scripts-child.html?who=cross';
+var got = {line: '', message: '', origin: ''}, said = false;
+onmessage = function (e) {
+    got.message = String(e.data);
+    got.origin = e.origin;
+    check();
+};
+function sameLine() {
+    var doc = document.getElementById('same').contentDocument;
+    var line = doc !== null ? doc.getElementById('line') : null;
+    return line !== null ? line.textContent : '';
+}
+function say() {
+    if (said) return;
+    said = true;
+    var results = [
+        ["the same-origin frame's script wrote its line", got.line === 'same: the frame ran its own script'],
+        ["the cross-origin frame's script posted a message", got.message.indexOf('cross: ') === 0],
+        ['the message came from the second origin', got.origin === other],
+        ["the cross-origin frame could not read this page's document", / SecurityError$/.test(got.message)]
+    ];
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    var line = document.createElement('li');
+    line.textContent = 'read: "' + got.line + '"; heard: "' + got.message + '" from ' + (got.origin || 'nobody');
+    out.appendChild(line);
+    console.log(line.textContent);
+    document.title = 'frames scripts ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+function check() {
+    if (got.line !== '' && got.message !== '') say();
+}
+var polls = 0, poll = setInterval(function () {
+    got.line = sameLine();
+    if (++polls === 20) {
+        clearInterval(poll);
+        say();
+    }
+    check();
+}, 250);
+</script>
+</main>

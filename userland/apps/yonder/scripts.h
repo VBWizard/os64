@@ -309,19 +309,29 @@ typedef struct {
     // not: never freed by their own frees nor yonder_scripts_document_free.
     bool consumed;
 } yonder_frame_admission_t;
+// What a frame's document is to the window, which its member host acts
+// for: the window's providers are given the document as their opaque, as a
+// root's are given the page's.
+typedef struct {
+    uint64_t serial;        // names the document to a script's fetch and request (the frame Page's)
+    const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
+    bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
+    int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
+} yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
 // the frame of `element`, in the document of `holder`'s binding (NULL: the
-// root's own). Its origin is `origin`, a new opaque one of the cluster's
-// for an opaque `origin`, and with NULL its holder's (an about:blank
-// document's). Made from the host's hook
-// (yonder_scripts_options_t.frame_wanted), with script on the stack, as
-// libdom allows a child to be.
+// root's own), its member host acting for `document`. Its origin is
+// `origin`, a new opaque one of the cluster's for an opaque `origin`, and
+// with NULL its holder's (an about:blank document's). Made from the host's
+// hook (yonder_scripts_options_t.frame_wanted), with script on the stack,
+// as libdom allows a child to be.
 yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame_t *holder, os64_html_document_t *doc,
                                             os64_page_state_t *state, const os64_html_node_t *element,
-                                            const char *url, const way_origin_t *origin);
-// The admitted frame navigates: `doc` and `state` (as admit's, `url` and
-// `origin` too) become its document, through a binding made for them that
+                                            const char *url, const way_origin_t *origin,
+                                            const yonder_frame_document_t *document);
+// The admitted frame navigates: `doc` and `state` (as admit's, `url`,
+// `origin` and `document` too) become its document, through a binding made for them that
 // replaces the frame's in its context (frames.h, os64_dom_context_replace),
 // the window object the same, the old binding finished. `frame` is the
 // frame itself when that worked. Refused by the cluster (its windows
@@ -334,7 +344,8 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *root, yonder_frame
 // are the cluster's even so. Called with the engine idle, never with
 // script on the stack.
 yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *frame, yonder_frame_t *holder, os64_html_document_t *doc,
-                                               os64_page_state_t *state, const char *url, const way_origin_t *origin);
+                                               os64_page_state_t *state, const char *url, const way_origin_t *origin,
+                                               const yonder_frame_document_t *document);
 // Whether the frame's context reads removed (its element, or one above it,
 // left or moved in its holder's document) while it is still to be discarded.
 bool yonder_frame_removed(const yonder_frame_t *frame);
@@ -351,8 +362,9 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
-// The earlier of the frame's next timer and oldest message, from one look
-// at whether it is served: when its turn has a task.
+// When the frame's turn has a task: 0 while a script of its document is
+// ready (yonder_scripts_pending), else the earlier of its next timer and
+// oldest message; never for a frame not served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
 const char *yonder_frame_message_kind(const yonder_frame_t *frame);
@@ -365,6 +377,12 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+// A ready script of the frame's document (yonder_scripts_step), one a
+// script connected (yonder_scripts_step_connected), or the one its parse
+// waits for (yonder_scripts_run_blocking), as those fires run one.
+bool yonder_frame_script_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_connected_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // The frame's MEMBER HOST: a yonder_scripts_t for the frame's current
 // document, whose per-task records (yonder_scripts_task_address,
 // yonder_scripts_task_us, yonder_scripts_written) are its tasks', whose
@@ -425,6 +443,14 @@ yonder_stop_t yonder_scripts_parser_stop(yonder_scripts_t *scripts, os64_html_no
 // Whether the script the parse is stopped at can run now: its source is in
 // hand, or its fetch failed (it is then skipped).
 bool yonder_scripts_blocking_ready(const yonder_scripts_t *scripts);
+// Whether the parse waits at a script of this host's that has not run.
+bool yonder_scripts_blocked(const yonder_scripts_t *scripts);
+// A root's runtime and binding made now, as its first need of script makes
+// them (a frame's first script joins the root's context): false when they
+// could not be, the host retired as a run's failure retires it, with why
+// in `outcome` for the caller to say as a task's failure is said (status
+// OK when the host was already dead).
+bool yonder_scripts_bind(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 // Runs the script the parse is stopped at (one task), the one task whose
 // document.write reaches the parser. False when there is none to run; a
 // failed fetch is said in the outcome and runs nothing.
@@ -689,6 +715,14 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 // holds only its start — a cut address would name a page that is not this
 // one, so such a request names none.
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
+
+// Who a frame's document asks as, for a member host: its frame's origin as
+// bound (an about:blank document's the one it inherited) in `origin` when
+// that is not NULL, and in `address` the address its document.cookie is of
+// (its own, or an about:blank document's the address of the document it
+// inherits from). False, both untouched, for any other host, which asks as
+// its address says.
+bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // The page's own document.referrer (the options' referrer, kept): what a
 // Reload of the page keeps for the page that replaces it. "" for none.
 const char *yonder_scripts_document_referrer(const yonder_scripts_t *scripts);
@@ -765,8 +799,11 @@ size_t yonder_scripts_adopted(const yonder_scripts_t *scripts, const os64_html_n
 // The page's storage (dom.h § Web storage): every task the host runs ends
 // with os64_dom_storage_settle, which commits what is due; `due` is when
 // the next commit is (UINT64_MAX for none, yonder_now_ms' clock), and
-// `settle` commits it when no task has. `forget` drops the page's maps and
-// the changes it has not committed: "Clear page storage". What is left is
+// `settle` commits it when no task has. A page's host answers for its
+// frames' too: the members whose storage a task touched, whichever realm's
+// task, are kept on its list until a settle finds nothing pending
+// (scripts.c Scripts.storage_owed), so neither call walks every frame. `forget` drops the page's maps and its frames', and the changes
+// none has committed: "Clear page storage". What is left is
 // committed as the runtime is retired (yonder_scripts_depart, or the
 // host's teardown), the last of the page's commits.
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *scripts);
