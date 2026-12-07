@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - frames met before the script</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:160px;height:50px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / FRAMES MET BEFORE THE SCRIPT</p>
+<h1>Frames that load before anybody listens</h1>
+<ol id="out"></ol>
+<iframe id="early" src="frames-load-child.html?who=early"></iframe>
+<iframe id="wrap" src="frames-load-wrap.html"></iframe>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> and
+open this page from it, with <code>frames = on</code> in
+<code>yonder.conf</code>, as <code>frames-load-early.html?rate=1500</code>:
+the server then sends this page slowly, so the two frames above are met,
+and the first of them loads, before the script below has arrived. One
+frame is a plain document, the other wraps a frame that answers after 2
+seconds in a document with no script. A frame's window notes its load in
+<code>top.early</code> while this page has no script yet, and in this
+page's log after. This page's load waits for both frames, though no
+script of this page existed when they were met. The lines come 8 seconds
+after the script runs, every one reading <code>pass</code>, and go to the
+console too; with frames off they read <code>FAIL</code>. With scripts
+off, the record's <code>frames</code> line says 3 loaded and that the
+page's load did not stop waiting.</p>
+<script>
+var started = Date.now(), log = (window.early || []).slice(), at = {};
+function note(s) {
+    log.push(s);
+    at[s] = (Date.now() - started) / 1000;
+}
+addEventListener('load', function () { note('page'); });
+function before(a, b) {
+    var i = log.indexOf(a), j = log.indexOf(b);
+    return i >= 0 && j >= 0 && i < j;
+}
+function say() {
+    var results = [
+        ['the frames met before this script each loaded before this page did',
+         before('early window complete', 'page') && before('wrapped window complete', 'page')],
+        ['this page\'s load did not wait out the 10 seconds',
+         at.page !== undefined && at.page < 9]
+    ];
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    var line = document.createElement('li');
+    line.textContent = 'heard: ' + log.map(function (s) {
+        return s + (s in at ? ' @' + at[s].toFixed(1) : ' (before the script)');
+    }).join(', ');
+    out.appendChild(line);
+    console.log(line.textContent);
+    document.title = 'frames early ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+setTimeout(say, 8000);
+</script>
+</main>

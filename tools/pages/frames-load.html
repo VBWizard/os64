@@ -14,24 +14,23 @@ iframe{width:160px;height:50px}
 <ol id="out"></ol>
 <p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> and
 open this page from it, with <code>frames = on</code> in
-<code>yonder.conf</code>, as <code>frames-load.html?rate=1500</code> to
-have the frames below met over several passes before this page's script
-is, as a slow server's page has them. Six frames: one with a frame of its
-own, one wrapping a frame in a document with no script, one this page
-itself (refused: a frame may not load a document it sits in), one at an
-address nothing answers (it fails), one that removes itself in its own
-window's load, and one the server answers after 14 seconds. A frame's
-window hears its load, then its iframe hears one in this page, and this
-page's own load comes after every frame's, but waits 10 seconds at most:
-the slow frame arrives after it and still fires its own two. The lines
-come after 18 seconds, every one reading <code>pass</code>, and go to the
-console too; with frames off they read <code>FAIL</code>.</p>
+<code>yonder.conf</code>. Six frames: one with a frame of its own, one
+wrapping a frame in a document with no script, one this page itself
+(refused: a frame may not load a document it sits in), one at an address
+nothing answers (it fails), one that removes itself in its own window's
+load, and one the server answers after 12 seconds. A frame's window hears
+its load, then its iframe hears one in this page, and this page's own load
+comes after every frame's, but waits 10 seconds at most: the slow frame
+arrives after it and still fires its own two. The lines come after 16
+seconds, every one reading <code>pass</code>, and go to the console too;
+with frames off they read <code>FAIL</code>.
+<code>frames-load-early.html</code> has frames met before its script.</p>
 <iframe id="nest" src="frames-load-child.html?who=nest"></iframe>
 <iframe id="wrap" src="frames-load-wrap.html"></iframe>
-<iframe id="rec" src="#"></iframe>
+<iframe id="rec" src="frames-load.html"></iframe>
 <iframe id="fail" src="http://10.0.2.2:1/nothing.html"></iframe>
 <iframe id="gone" src="frames-load-child.html?who=gone"></iframe>
-<iframe id="slow" src="frames-load-child.html?who=slow&amp;delay=14000"></iframe>
+<iframe id="slow" src="frames-load-child.html?who=slow&amp;delay=12000"></iframe>
 <script>
 var started = Date.now(), log = [], at = {};
 function note(s) {
@@ -81,6 +80,6 @@ function say() {
     document.title = 'frames load ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
     console.log('RESULT ' + document.title);
 }
-setTimeout(say, 18000);
+setTimeout(say, 16000);
 </script>
 </main>
