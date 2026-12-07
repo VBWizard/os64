@@ -17017,6 +17017,44 @@ static void frames_script_cases(void) {
           "frame scripts: its parse ends, DOMContentLoaded fires once, and it reads interactive");
     frames_load_drop();
 
+    /* What a document is owed goes with it. Navigated with its deferred
+     * script out, a parsed document hears no DOMContentLoaded and no
+     * readystatechange before the new one commits; navigated to about:blank
+     * while it is owed one, the blank document hears none. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>new</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && a->frame_loaded_owed;
+    bool set=frames_js("document.getElementById('a').src='g.html'");
+    frames_turn();
+    for (int i=0;i<10;i++) (void)script_turn();
+    a=frames_of(&g.page,"a");
+    check(owed && set && a!=NULL && a->load!=NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","loading,"),
+          "frame scripts: a document a navigation will replace hears no DOMContentLoaded it was owed");
+    }
+    frames_scripts_settle();
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && a->frame_loaded_owed;
+    bool set=frames_js("document.getElementById('a').src='about:blank'");
+    frames_turn();
+    bool heard=frames_js("document.getElementById('a').contentDocument.addEventListener('DOMContentLoaded',"
+                         "function(){out.textContent='heard'})");
+    for (int i=0;i<10;i++) (void)script_turn();
+    a=frames_of(&g.page,"a");
+    check(owed && set && heard && a!=NULL && os64_streq(a->way.url,"about:blank") && probe_text_is("out","-"),
+          "frame scripts: a blank document that replaced one owed DOMContentLoaded hears none");
+    }
+    frames_load_drop();
+
     /* A frame has no modules by any door (IFRAME.md F.7.20): a module its
      * script connects, inline or from an address, runs in neither realm
      * and asks for nothing, one MISSING line each; and the frame's
