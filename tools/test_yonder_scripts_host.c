@@ -16922,6 +16922,66 @@ static void frames_script_cases(void) {
     }
     frames_load_drop();
 
+    /* WHO A FRAME'S DOCUMENT ASKS AS (yonder.c script_requester): a script
+     * the page inserts into its about:blank frame asks as the page's
+     * origin, so its same-origin fetch of the page's own address goes out,
+     * same-origin, and its document.cookie is the page's address's; under
+     * an opaque page it stays opaque; a frame navigated cross-origin asks as
+     * its own. */
+    {
+    char field[64];
+    const yonder_fetch_job_t *asked=NULL;
+    fake_cookie_url[0]=0;
+    fake_answer(NULL,"https://fixture.test/page",200,html_type,"<p>again</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"fetch('https://fixture.test/page',{mode:'same-origin'});"
+                    "parent.document.getElementById('out').textContent=document.cookie\";"
+                    "(d.body||d.documentElement).appendChild(s)"),
+          "frame scripts: the page inserts a script into its about:blank frame");
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://fixture.test/page")) asked=request_jobs[i].job;
+    check(asked!=NULL && !asked->request.origin.opaque && os64_streq(asked->request.origin.host,"fixture.test"),
+          "frame scripts: an about:blank frame's fetch is made from the origin it inherited");
+    bool landed=request_land("fixture.test/page");
+    int sent=request_sent("fixture.test/page");
+    check(landed && sent>=0 && os64_streq(fake_field(sent,"Sec-Fetch-Site",field,sizeof(field)),"same-origin"),
+          "frame scripts: its same-origin fetch of the page's address goes out, same-origin");
+    check(probe_text_is("out",fake_cookie_read) && os64_streq(fake_cookie_url,"https://fixture.test/page"),
+          "frame scripts: its document.cookie is the address of the page it inherits from");
+    frames_scripts_settle();
+    frames_load_drop();
+
+    /* (The heap is counted from here: a landed request leaves what the
+     * fetch path keeps past its page, which is not this case's subject.) */
+    size_t before_asks=live;
+    asked=NULL;
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","data:text/html,opaque",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"fetch('https://fixture.test/x.json')\";(d.body||d.documentElement).appendChild(s)"),
+          "frame scripts: an opaque page inserts a script into its about:blank frame");
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://fixture.test/x.json")) asked=request_jobs[i].job;
+    check(asked!=NULL && asked->request.origin.opaque,
+          "frame scripts: an about:blank frame of an opaque page asks as an opaque origin");
+    frames_load_drop();
+    check(live==before_asks,"frame scripts: and the drop returns the heap, the inherited address with it");
+
+    asked=NULL;
+    fake_cookie_url[0]=0;
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><script>fetch('x.json');x.textContent=document.cookie</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://b.test/x.json")) asked=request_jobs[i].job;
+    check(asked!=NULL && !asked->request.origin.opaque && os64_streq(asked->request.origin.host,"b.test") &&
+          os64_streq(fake_cookie_url,"https://b.test/f.html"),
+          "frame scripts: a frame navigated cross-origin asks as its own origin and address");
+    frames_load_drop();
+    }
+
     /* A frame's document.lastModified is its own response's, and its
      * document.referrer the parent's address. */
     fake_answer(NULL,"https://b.test/f.html",200,"Content-Type: text/html\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\n",

@@ -9444,6 +9444,25 @@ static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
         way_origin_of(p->way.url, document, out);
 }
 
+// WHO `host`'s DOCUMENT ASKS AS, for its scripts' requests (a src script's,
+// fetch's, XMLHttpRequest's) and its document.cookie: the address its
+// cookies are of, the answer, and the origin its requests are made from in
+// `origin` unless that is NULL. A frame's document asks as its member says
+// (yonder_scripts_requester: its frame's origin as bound, an about:blank
+// document's the one it inherited, its cookies the address of the document
+// it inherits from); a page's document as the address its scripts run at,
+// an opaque origin named by `document`.
+static const char *script_requester(const yonder_scripts_t *host, uint64_t document, way_origin_t *origin)
+{
+    const char *address;
+    if (yonder_scripts_requester(host, origin, &address))
+        return address;
+    address = yonder_scripts_url(host);
+    if (origin != NULL)
+        way_origin_of(address, document, origin);
+    return address;
+}
+
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked);
 static void picture_fact(const Page *p, const Picture *pic, const char *what);
@@ -18937,7 +18956,8 @@ static yonder_scripts_t *scripts_for(uint64_t serial)
     return NULL;
 }
 
-// A `src` script's fetch, its Referer the address its page's scripts run
+// A `src` script's fetch, asked from the origin its document asks as
+// (script_requester), its Referer the address its page's scripts run
 // at (none when that address was too long to keep whole:
 // yonder_scripts_referrer). A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
@@ -18967,7 +18987,9 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     job->hooks.cache = g.cache;
     const char *referrer = yonder_scripts_referrer(host);
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), referrer != NULL ? referrer : "");
-    hooks_ask(&job->hooks, yonder_scripts_url(host), WAY_DEST_SCRIPT);
+    way_origin_t from;
+    (void)script_requester(host, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0)
@@ -19025,17 +19047,19 @@ static const char *script_user_agent(void *opaque)
     return g.way.agent != NULL ? g.way.agent : YONDER_AGENT;
 }
 
-// document.cookie: the browser's jar, for the page's own address
-// (libway's script door, which keeps HttpOnly cookies from scripts).
+// document.cookie: the browser's jar, for the address the document asks
+// as (script_requester: the page's own; an about:blank frame's, the one it
+// inherits from), through libway's script door, which keeps HttpOnly
+// cookies from scripts.
 static size_t script_cookies_get(void *opaque, char *out, size_t cap, bool *whole)
 {
-    return way_script_cookies(g.way.jar, yonder_scripts_url(opaque), yonder_scripts_encrypted(opaque),
+    return way_script_cookies(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque),
                               out, cap, whole);
 }
 
 static void script_cookies_set(void *opaque, const char *text, size_t length)
 {
-    way_script_cookie(g.way.jar, yonder_scripts_url(opaque), yonder_scripts_encrypted(opaque), text,
+    way_script_cookie(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque), text,
                       length);
 }
 
@@ -19784,10 +19808,10 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     yonder_scripts_t *host = scripts_for(serial);
     if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
         return NULL;
-    // The page's origin, from the address its scripts run at; an opaque
+    // The origin the document asks as (script_requester); a page's opaque
     // one is this page's own, named by its serial.
     way_origin_t origin;
-    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);
+    (void)script_requester(host, serial != 0 ? serial : 1, &origin);
     yonder_fetch_job_t *job = os64_calloc(1, sizeof(*job));
     if (job == NULL)
         return NULL;

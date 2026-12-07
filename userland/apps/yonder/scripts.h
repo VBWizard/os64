@@ -715,6 +715,14 @@ bool yonder_scripts_encrypted(const yonder_scripts_t *scripts);
 // holds only its start — a cut address would name a page that is not this
 // one, so such a request names none.
 const char *yonder_scripts_referrer(const yonder_scripts_t *scripts);
+
+// Who a frame's document asks as, for a member host: its frame's origin as
+// bound (an about:blank document's the one it inherited) in `origin` when
+// that is not NULL, and in `address` the address its document.cookie is of
+// (its own, or an about:blank document's the address of the document it
+// inherits from). False, both untouched, for any other host, which asks as
+// its address says.
+bool yonder_scripts_requester(const yonder_scripts_t *scripts, way_origin_t *origin, const char **address);
 // The page's own document.referrer (the options' referrer, kept): what a
 // Reload of the page keeps for the page that replaces it. "" for none.
 const char *yonder_scripts_document_referrer(const yonder_scripts_t *scripts);

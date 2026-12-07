@@ -77,6 +77,14 @@ mutants = [
     # A member's document facts are its own, not its root's.
     ('frame-own-last-modified', SCRIPTS,
      '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),
+    # A frame's document asks as its frame's origin as bound, and an
+    # about:blank one's cookies are of the address it inherits from.
+    ('frame-asks-as-its-member', SCRIPTS,
+     '    if (s == NULL || s->frame == NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;',
+     '    if (s == NULL || s != NULL)\n        return false;\n    if (origin != NULL)\n        *origin = s->origin;', CASES),
+    ('frame-blank-cookies-inherited', SCRIPTS,
+     '    m->origin = *bound;\n    if (!inherits)\n        return true;',
+     '    m->origin = *bound;\n    if (inherits || !inherits)\n        return true;', CASES),
     # A member has no module map by any door.
     ('frame-module-not-prepared', SCRIPTS,
      '    if (modular && s->options.modern && s->frame != NULL) {',

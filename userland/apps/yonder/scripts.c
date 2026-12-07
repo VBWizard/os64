@@ -179,6 +179,11 @@ struct yonder_scripts {
     // made with it. And the options' referrer, the host's own copy.
     os64_dom_readiness_t readiness;
     char *referrer;
+    // A member whose document inherits its origin (about:blank): the
+    // address of the document it inherits from, its holder's, a copy, which
+    // its document.cookie is of (requester_address); NULL for any other
+    // host, whose cookies are its own address's.
+    char *requester;
     // The page's module map, made with its runtime when the Modern Web
     // surface is on. A member has none (module_map_new refuses one): the
     // map is the runtime's loader, and its modules compile and run in the
@@ -202,7 +207,8 @@ struct yonder_scripts {
     // The binding's origin (`frames`), which frame_origin gives a frame of
     // this page's document admitted with no origin of its own (the host
     // passes none for an about:blank document, whose origin is its
-    // parent's).
+    // parent's). A member's is its frame's as bound (member_asks_as): the
+    // origin its document's requests are made from.
     way_origin_t origin;
     // Its frames' hosts (yonder_frame_t), in the order they were admitted:
     // ended by retire before anything else (children_end), detached from
@@ -1387,6 +1393,29 @@ static bool frame_origin(yonder_scripts_t *s, const yonder_frame_t *holder, cons
     return !out->opaque || os64_dom_cluster_opaque_origin(s->kept->cluster, out);
 }
 
+// The address a host's document.cookie is of: a member's that inherits its
+// origin, the address of the document it inherits from (Scripts.requester);
+// any other's, its own.
+static const char *requester_address(const yonder_scripts_t *s)
+{
+    return s->requester != NULL ? s->requester : s->url;
+}
+
+// Member `m` of root `s`'s page asks as its frame's origin `bound`
+// (frame_origin's): its requests are made from it, and a document that
+// `inherits` its origin (about:blank) has its cookies of the address of
+// the document it inherits from, `holder`'s or the root's. False on no
+// memory for that address.
+static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const yonder_frame_t *holder,
+                           bool inherits, const way_origin_t *bound)
+{
+    m->origin = *bound;
+    if (!inherits)
+        return true;
+    m->requester = keep(requester_address(holder != NULL ? holder->own : s));
+    return m->requester != NULL;
+}
+
 // A binding for member `m`'s document, a frame of root `s`'s page, bound
 // with `origin` (frame_origin's), made with the member's options
 // (binding_options), its clocks the window's and its navigation timing the
@@ -1424,7 +1453,9 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 // root gives its page's document (`options.opaque`, and the view's, the
 // images' and the canvas text's when they are that document) given the
 // frame's; its cookies the root's door with the member in the root host's
-// place, so they are the frame's own address's; its navigation timing
+// place, so they are of the address the frame's document asks as
+// (yonder_scripts_requester, set once its origin is bound: member_asks_as);
+// its navigation timing
 // begun now. Its binding is made by frame_binding and its context given it
 // when its frame's is made. NULL on no memory, before anything is bound.
 static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, os64_html_document_t *doc,
@@ -1498,6 +1529,7 @@ static void member_free(yonder_scripts_t *m)
     os64_free(m->owed);
     os64_free(m->entry_state);
     os64_free(m->referrer);
+    os64_free(m->requester);
     os64_free(m);
 }
 
@@ -1513,7 +1545,8 @@ yonder_frame_admission_t yonder_frame_admit(yonder_scripts_t *s, yonder_frame_t 
     if (f == NULL)
         return result;
     f->own = member_new(s, f, doc, state, url, document);
-    if (f->own == NULL || !frame_origin(s, holder, origin, &f->origin)) {
+    if (f->own == NULL || !frame_origin(s, holder, origin, &f->origin) ||
+        !member_asks_as(f->own, s, holder, origin == NULL, &f->origin)) {
         member_free(f->own);
         os64_free(f);
         return result;
@@ -1576,7 +1609,8 @@ yonder_frame_admission_t yonder_frame_navigate(yonder_frame_t *f, yonder_frame_t
     way_origin_t bound;
     os64_dom_child_t child = {0};
     yonder_scripts_t *next = member_new(s, f, doc, state, url, document);
-    if (next != NULL && frame_origin(s, holder, origin, &bound))
+    if (next != NULL && frame_origin(s, holder, origin, &bound) &&
+        member_asks_as(next, s, holder, origin == NULL, &bound))
         child = frame_binding(s, next, &bound, &result.why);
     result.consumed = child.consumed;
     os64_js_outcome_t out;
@@ -3453,6 +3487,16 @@ void yonder_scripts_set_cookies(yonder_scripts_t *s, const os64_dom_cookies_t *c
 const char *yonder_scripts_url(const yonder_scripts_t *s)
 {
     return s != NULL ? s->url : NULL;
+}
+
+bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, const char **address)
+{
+    if (s == NULL || s->frame == NULL)
+        return false;
+    if (origin != NULL)
+        *origin = s->origin;
+    *address = requester_address(s);
+    return true;
 }
 
 const char *yonder_scripts_referrer(const yonder_scripts_t *s)
