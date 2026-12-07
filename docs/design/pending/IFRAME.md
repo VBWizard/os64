@@ -597,7 +597,7 @@ the counter's rate unknown (one frame a pass), 40 frames on a spent
 budget and on an unspent one, and the 64-frame script-busy pass's cost
 (host nanoseconds).
 
-**As built, F.9.3: a frame is painted in its box.** The painter asks a
+**As built, F.9.3 (#859): a frame is painted in its box.** The painter asks a
 `frame` verb (paint.h, the table's last) for a frame box after its
 background and border, in the painter's order, before the stand-in; the
 face's (`pane_frame`, yonder.c) finds the box's frame Page among its
