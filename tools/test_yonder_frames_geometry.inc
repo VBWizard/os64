@@ -82,8 +82,15 @@ static void frames_geometry_round(void) {
     check(s_damage_since.parts_canvas==parts+1 && s_damage_since.whole[WHOLE_FRAME]==whole &&
           frames_reach_is(122,72,14,14),
           "frames canvas: a parent script's drawing on a frame's canvas is marked where it shows");
-    check(s_canvas_page_walks==walks+1,"frames canvas: a frame's damaged canvas finds its Page by one walk");
+    check(s_canvas_page_walks<=walks+1 && s_canvas_frame==a,
+          "frames canvas: a frame's damaged canvas finds its Page by one walk at most, and keeps it");
     walks=s_canvas_page_walks;
+    parts=s_damage_since.parts_canvas;
+    for (int i=0;i<100;i++)
+        (void)frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
+                        ".fillRect(10,10,5,5)");
+    check(s_damage_since.parts_canvas==parts+100 && s_canvas_page_walks==walks,
+          "frames canvas: a frame's canvas damaged in 100 passes in a row is marked in each and walks for none");
     parts=s_damage_since.parts_canvas;
     check(frames_js("document.getElementById('k').getContext('2d').fillRect(0,0,5,5)") &&
           s_damage_since.parts_canvas==parts+1 && s_canvas_page_walks==walks,
@@ -166,7 +173,9 @@ static void frames_geometry_round(void) {
                     "document.getElementById('a').remove();x.fillRect(0,0,5,5)") &&
           s_damage_since.parts_canvas==parts,
           "frames canvas: a canvas drawn in a going frame marks nothing");
+    check(s_canvas_frame==a,"frames canvas: the memo still names the going frame, which is alive");
     frames_load_drop();
+    check(s_canvas_frame==NULL,"frames canvas: the memo forgets a frame when its Page is freed");
     /* The unseen list is the program's and lives as long as it does:
      * freed here for the heap's count. */
     os64_free(s_unseen_canvases);

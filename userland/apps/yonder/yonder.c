@@ -1566,6 +1566,13 @@ static void pictures_free(Page *p)
     p->sizes_said = false;
 }
 
+// The frame whose canvas was last marked (canvas_damage_mark), kept so a
+// frame's canvas damaged at every display frame (a game's) finds its Page
+// by a compare: trusted only while that Page still holds the document, and
+// forgotten when the Page is cleared (page_clear), so it never names a
+// Page that has gone.
+static Page *s_canvas_frame;
+
 static void page_clear(Page *p)
 {
     // Its frames first, each with its own, while its document still is;
@@ -1574,6 +1581,8 @@ static void page_clear(Page *p)
     if (p->first_child != NULL)
         yonder_scripts_depart(p->scripts);
     page_children_free(p);
+    if (s_canvas_frame == p)
+        s_canvas_frame = NULL;
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
     fs_page_going(p);
@@ -19258,16 +19267,15 @@ static bool unseen_canvas_keep(const os64_html_node_t *node, CanvasUnseen why)
     return true;
 }
 
-// The Pages page_of_doc walked to find a frame's canvas's Page: one walk a
-// damaged canvas of a frame's, over the roots and their frames, so at most
-// the frames a page may hold (WAY_FRAME_TREE_MAX) and the roots, compared.
+// The walks page_of_doc made for a frame's canvas the memo did not hold,
+// each over the roots and their frames (at most WAY_FRAME_TREE_MAX).
 static uint64_t s_canvas_page_walks;
 
 // A canvas's damage, visited from the root `opaque`, whose binding's visit
 // takes its frames' canvases too (os64_dom_canvas_visit_damage): each is
 // marked in the Page whose document holds it, the root's found by one
-// compare and a frame's by page_of_doc's walk (s_canvas_page_walks). A
-// canvas a going frame or one with no box holds is seen by no view
+// compare, a frame's by the memo (s_canvas_frame) or else page_of_doc's
+// walk. A canvas a going frame or one with no box holds is seen by no view
 // (frame_on_screen) and marks nothing.
 static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_t width,uint32_t height,
                                const draw2d_damage_t *damage)
@@ -19276,8 +19284,13 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
     const os64_html_document_t *doc=os64_html_node_owner(node);
     Page *p=root;
     if(doc!=page_doc(root)){
-        s_canvas_page_walks++;
-        p=page_of_doc(doc);
+        if(s_canvas_frame!=NULL && page_doc(s_canvas_frame)==doc){
+            p=s_canvas_frame;
+        }else{
+            s_canvas_page_walks++;
+            p=page_of_doc(doc);
+            if(p!=NULL && p->parent!=NULL)s_canvas_frame=p;
+        }
     }
     const flow_box_t *box=p!=NULL && p->tree?flow_box_for(p->tree,node):NULL;
     if(!box || !box->replaced || box->style->visibility!=FLOW_VISIBLE)return;

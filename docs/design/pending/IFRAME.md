@@ -822,10 +822,12 @@ root's one visit after a pass finds every member's canvases, a parent's
 script drawing on its child's canvas included. The visit takes the
 canvases listed with damage, as the root's alone did, so a pass with no
 canvas damage costs what it did. `canvas_damage_mark` routes each to its
-document's Page, the root's by one compare and a frame's by
-`page_of_doc`'s walk over the roots and their frames (at most
-`WAY_FRAME_TREE_MAX` frames, compared; `s_canvas_page_walks` counts
-them), which marks it through `frames_mark`; a canvas the frame cannot
+document's Page, the root's by one compare and a frame's by a one-entry
+memo (`s_canvas_frame`, trusted while its Page holds the document and
+forgotten when the Page is cleared), else `page_of_doc`'s walk over the
+roots and their frames (`s_canvas_page_walks` counts them), so a game's
+canvas damaged at every display frame walks once, which marks it through
+`frames_mark`; a canvas the frame cannot
 show (`frame_on_screen`, false for a going frame and one with no box,
 then the frame's own view) is acknowledged unseen and marks nothing;
 `pane_canvas` reads the frame's host and keeps what a smoothed draw
@@ -839,8 +841,9 @@ shortcut for a frame's box reads, and a scroll into view carried to the
 parent. `scrollIntoView` is built in no document. Cases:
 `tools/test_yonder_frames_geometry.inc` (`YONDER_FRAMES_ONLY=geometry`):
 a frame's canvas drawn by its own script, by its parent's and by its own
-task, each marked where it shows, a frame's found by one walk and the
-root's by none; its keeps in the frame's cache; a canvas out of the
+task, each marked where it shows, a frame's found by one walk at most
+and then for 100 passes by none, the root's by none, and the memo
+forgotten with the frame; its keeps in the frame's cache; a canvas out of the
 frame's view, a frame out of the page's and one with no box acknowledged
 unseen, and a going frame's marking nothing; a part joined with a backdrop and
 one out of its reach not; the view at two zooms; a box read with nothing
