@@ -23,6 +23,7 @@ h1{font-size:26px;margin:4px 0 8px}
 ol{line-height:1.5}
 .row{display:flex;gap:16px;align-items:flex-start;margin:10px 0}
 iframe{width:300px;height:150px;border:2px solid #7a6f5c;background:#fff}
+figure{margin:0}figcaption{font-weight:bold;font-size:18px;margin-bottom:4px}
 input{font:16px sans-serif;width:150px}
 textarea{width:100%;height:340px;font:12px monospace}
 </style>
@@ -42,12 +43,12 @@ frame and once for the right one, then copy the log.</p>
 </ol>
 <div class="row">
 <label>A <input id="a" value="parent A"></label>
-<iframe id="same" title="same-origin frame"></iframe>
+<figure><figcaption>LEFT: same origin</figcaption><iframe id="same" title="same-origin frame"></iframe></figure>
 <label>B <input id="b" value="parent B"></label>
-<iframe id="cross" title="cross-origin frame"></iframe>
+<figure><figcaption>RIGHT: other origin</figcaption><iframe id="cross" title="cross-origin frame"></iframe></figure>
 <label>C <input id="c" value="parent C"></label>
 </div>
-<p><button id="clear" type="button">Clear</button></p>
+<p><button id="clear" type="button">Clear</button> <button id="copy" type="button">Copy log</button></p>
 <textarea id="log" readonly></textarea>
 <script>
 (function () {
@@ -106,6 +107,24 @@ frame and once for the right one, then copy the log.</p>
     document.getElementById('clear').addEventListener('click', function () {
         entries = [];
         render();
+    });
+    // Copy log: the clipboard API where the browser offers it, else the
+    // textarea selected and copied; the button says "copied" for a second.
+    document.getElementById('copy').addEventListener('click', function () {
+        var button = this, text = document.getElementById('log');
+        function said() {
+            button.textContent = 'copied';
+            setTimeout(function () { button.textContent = 'Copy log'; }, 1000);
+        }
+        function fallback() {
+            text.focus();
+            text.select();
+            try { if (document.execCommand('copy')) said(); } catch (e) {}
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText)
+            navigator.clipboard.writeText(text.value).then(said, fallback);
+        else
+            fallback();
     });
     render();
 })();
