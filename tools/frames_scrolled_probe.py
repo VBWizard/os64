@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Judge screendumps of tools/pages/frames-scrolled.html in yonder (F.9.4).
 
-    tools/frames_scrolled_probe.py <load.png> <frame.png> <page.png>
+    tools/frames_scrolled_probe.py <load.png> <frame.png> <moved.png> <page.png>
 
-Three shots with frames = on: the page as loaded; then after the wheel over
-frame #a; then after the wheel over frame #c (scrolling=no). The page's red
-strip is found in the first shot and the frames are judged at their places
-from it, at the page's 1:1 scale (the black border where it should be says
-the scale is right). Loaded: #a green with its bar over its right edge, #b
-opened at #far (orange, no green), #c green to its right edge (no bar).
-After the wheel over #a: the page has not moved and #a's yellow begins
-higher than it did. After the wheel over #c: the page has scrolled (its
-strip is gone from its place) and #c still shows green under its top
-border. Prints one line a judgement and exits 1 if any fails.
+Four shots with frames = on: the page as loaded; then after the wheel over
+frame #a; then after the wheel over frame #d, in a box moved by translate;
+then after a notch over frame #c (scrolling=no). The page's red strip is
+found in the first shot and the frames are judged at their places from it,
+at the page's 1:1 scale (the black border where it should be says the
+scale is right). Loaded: #a green with its bar over its right edge, #b
+opened at #far (orange, no green), #c green to its right edge (no bar),
+#d's border where the translate puts it and its bar. After the wheel over
+#a: the page has not moved and #a's yellow begins higher than it did.
+After the wheel over #d: the page has not moved, #d's yellow has come into
+its view, and #a is as it was. After the notch over #c: the page has
+scrolled (its strip is gone from its place) and #c still shows green
+under its top border. Prints one line a judgement and exits 1 if any
+fails.
 """
 import sys
 from PIL import Image
@@ -22,7 +26,8 @@ GREEN, YELLOW, CYAN = (0x20, 0xc0, 0x20), (0xf0, 0xc0, 0x20), (0x20, 0xc0, 0xc0)
 ORANGE, VIOLET = (0xff, 0x80, 0x00), (0x80, 0x20, 0xff)
 BANDS = (GREEN, YELLOW, CYAN, ORANGE, VIOLET)
 # Each frame's content box, from the page's origin: x, y, w, h.
-A, B, C = (24, 34, 380, 400), (434, 34, 380, 180), (434, 244, 380, 190)
+# #d's is its wrapper's corner (430, 270) moved by (-10, 10), within its border.
+A, B, C, D = (24, 34, 380, 400), (434, 34, 380, 100), (434, 154, 380, 100), (424, 284, 380, 160)
 
 results = []
 
@@ -56,7 +61,7 @@ def first_not_green(px, o, box, dx):
 
 
 def main():
-    load, frame, page = (Image.open(p).convert('RGB') for p in sys.argv[1:4])
+    load, frame, moved, page = (Image.open(p).convert('RGB') for p in sys.argv[1:5])
     o = origin(load)
     judge(o is not None, 'loaded: the page is drawn, its red strip found')
     if o is None:
@@ -70,23 +75,33 @@ def main():
           '#a: unscrolled, its yellow 300px down')
     judge(at(p, o, B, 100, 20) == ORANGE and at(p, o, B, 100, B[3] - 20) == ORANGE,
           '#b: opened at its fragment, #far filling its view')
-    judge(at(p, o, C, 100, 100) == GREEN and at(p, o, C, C[2] - 2, 100) == GREEN,
+    judge(at(p, o, C, 100, 50) == GREEN and at(p, o, C, C[2] - 2, 50) == GREEN,
           '#c: scrolling=no, green to its right edge, no bar')
+    judge(at(p, o, D, -1, 50) == BLACK and at(p, o, D, 0, 50) == GREEN and at(p, o, D, D[2] - 2, 50) not in BANDS
+          and first_not_green(p, o, D, 100) == D[3],
+          '#d: where the translate moves its box, green through its view, its bar over its right edge')
 
     f = frame.load()
     judge(origin(frame) == o, 'wheel over #a: the page did not move')
     turned = first_not_green(f, o, A, 100)
     judge(turned < 300 and at(f, o, A, 100, turned + 2) in BANDS[1:],
           '#a: scrolled by the wheel, its yellow now %dpx down' % turned)
-    judge(at(f, o, B, 100, 20) == ORANGE and at(f, o, C, 100, 100) == GREEN,
+    judge(at(f, o, B, 100, 20) == ORANGE and at(f, o, C, 100, 50) == GREEN,
           'wheel over #a: #b and #c unchanged')
+
+    m = moved.load()
+    judge(origin(moved) == o, 'wheel over #d: the page did not move')
+    judge(first_not_green(m, o, D, 100) < D[3] and at(m, o, D, 100, D[3] - 4) in BANDS[1:],
+          '#d: scrolled by the wheel through the translated box, its yellow now %dpx down'
+          % first_not_green(m, o, D, 100))
+    judge(first_not_green(m, o, A, 100) == turned, 'wheel over #d: #a unchanged')
 
     g = page.load()
     judge(page.load()[o[0] + 100, o[1] + 4][:3] != RED, 'wheel over #c: the page scrolled')
     # #c's content is the last band colour below a black run in a column
-    # through #b and #c: below #b's bottom border is the page's blue, below
-    # #c's bottom border the page's blue again.
-    x = o[0] + C[0] + 100
+    # through #b and #c, past #d's right edge: below #b's bottom border is
+    # the page's blue, below #c's bottom border the page's blue again.
+    x = o[0] + C[0] + C[2] - 5
     last, prev = None, None
     for y in range(page.size[1]):
         c = g[x, y][:3]
