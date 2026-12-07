@@ -16845,6 +16845,44 @@ static void frames_script_cases(void) {
     }
     frames_load_drop();
 
+    /* THE WRITER'S OWN PARSER, with others live: a frame writes while the
+     * page itself is still arriving, its parse stopped at a script whose
+     * source never comes; and while a cross-origin frame born before it is
+     * parsing too, stopped the same way. Only the writer's document gains
+     * the markup. */
+    {
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>document.write('<p id=w>written</p>')</script>");
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+    loop_page("<p id=out>-</p><iframe id=a src=f.html></iframe><script src=hold.js></script><p id=tail>t</p>");
+    (void)loop_settle();
+    frames_scripts_settle();
+    (void)loop_settle();
+    Page *root=g.stream.active ? &g.stream.page : &g.page;
+    a=frames_of(root,"a");
+    check(g.stream.active && g.stream.parser!=NULL && a!=NULL && a->load==NULL &&
+          os64_streq(frames_text_in(a,"w"),"written") &&
+          probe_id_in(os64_html_parser_document(g.stream.parser),"w")==NULL,
+          "frame scripts: a frame's write while its page still arrives goes into the frame's document, not the page's");
+    loop_drop();
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+    }
+    fake_answer(NULL,"https://b.test/b.html",200,html_type,"<p id=x>b</p><script src=hold.js></script><p id=y>after</p>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>document.write('<p id=w>written</p>')</script>");
+    frames_load_page("<p id=out>-</p><iframe id=b src=https://b.test/b.html></iframe><iframe id=a src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    Page *b=frames_of(&g.page,"b");
+    check(b!=NULL && b->load!=NULL && b->load->parser!=NULL && b->load->stopped && a!=NULL &&
+          os64_streq(frames_text_in(a,"w"),"written") && probe_id_in(b->way.doc,"w")==NULL,
+          "frame scripts: a frame's write while another frame parses goes into the writer's document alone");
+    }
+    frames_load_drop();
+
     /* A frame's document: "loading" while it is parsed; a timer due while
      * its deferred script is out runs before its DOMContentLoaded; its
      * deferred script runs after the parse, then readystatechange and

@@ -107,10 +107,19 @@ mutants = [
      '        yonder_diag_missing(s->options.diag, "script",\n'
      '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
      '', CASES),
-    # A frame's document.write during its parse writes into its own parser.
+    # A frame's document.write during its parse writes into its own parser,
+    # and into no other parser that is live: the page's while it arrives,
+    # or another frame's.
     ('frame-write-into-its-parser', YONDER,
      '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)',
      '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) != doc)', CASES),
+    ('frame-write-not-into-another-frame', YONDER,
+     '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)',
+     '        if (c != NULL && c->load->parser != NULL && (os64_html_parser_document(c->load->parser) == doc || doc != NULL))',
+     CASES),
+    ('frame-write-not-into-the-arriving-page', YONDER,
+     '    os64_html_parser_t *parser = g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == opaque',
+     '    os64_html_parser_t *parser = g.stream.parser != NULL', CASES),
     # A frame's parse end owes its DOMContentLoaded, which waits for its
     # deferred scripts; a member made after the parse reads interactive.
     ('frame-parse-end-owes-loaded', YONDER,
