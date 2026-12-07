@@ -210,6 +210,20 @@ static void fi_hover(bool modern) {
     if (!fi_log_is(a,"mouseover:t|mouseout:t")) fi_report("hover out",a);
     frames_load_drop();
 
+    /* Two deep: the frame round the inner frame hears its frame element
+     * entered at its own point, never at the inner frame's. */
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,FI_CHILD_HEAD);
+    a=fi_page("","https://fixture.test/f.html",FI_CHILD_HEAD "<style>iframe{position:absolute;left:20px;top:10px;"
+              "width:100px;height:50px;border:0}</style><iframe id=g src=g.html></iframe>"
+              "<script>document.addEventListener('mouseover',e=>{if(e.target.id==='g')L('g:'+e.clientX+','+e.clientY)})</script>",
+              modern);
+    fi_settle();
+    fi_move(134,74,0);
+    check(a!=NULL && frames_of(a,"g")!=NULL && fi_log_is(a,"g:30,20"),
+          fi_name(name,sizeof(name),"two deep: the frame round the inner frame hears its element entered at its own point"));
+    if (a!=NULL && !fi_log_is(a,"g:30,20")) fi_report("two deep hover",a);
+    frames_load_drop();
+
     /* The gesture: pressed in the frame, dragged out, released outside;
      * heard at the windows, where a sample outside the document goes. */
     child=FI_CHILD_HEAD "<script>for(const t of ['mousedown','mousemove','mouseup'])"
