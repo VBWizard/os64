@@ -14,10 +14,13 @@ iframe{width:260px;height:70px}
 <p>Serve <code>tools/pages</code> twice with <code>tools/pages_serve.py</code>,
 on a port and on the port after it, and open this page from the first. The
 first frame is this page's own origin: its inline script writes a line into
-its own document, which this page reads after a timer. The second frame is
-the same kind of page from the second port, another origin: its inline
-script posts a message, which this page shows with the origin it came from,
-and it cannot read this page's document. With <code>frames = on</code> in
+its own document and keeps a value in localStorage, both of which this page
+reads after a timer. The second frame is the same kind of page from the
+second port, another origin: it cannot read this page's document, and its
+fetch() of this page's origin is refused, since the server allows no other
+origin; it posts a message saying so, which this page shows with the origin
+it came from. Each frame writes a paragraph with document.write during its
+parse, and hears its own DOMContentLoaded, reading "interactive". With <code>frames = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code>; with it
 off a frame loads nothing and runs nothing, so every line reads
 <code>FAIL</code>. The lines go to the console too, after at most five
@@ -27,8 +30,9 @@ seconds.</p>
 <ol id="out"></ol>
 <script>
 var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
-document.getElementById('cross').src = other + '/frames-scripts-child.html?who=cross';
-var got = {line: '', message: '', origin: ''}, said = false;
+document.getElementById('cross').src = other + '/frames-scripts-child.html?who=cross&from=' +
+    encodeURIComponent(location.protocol + '//' + location.host);
+var got = {line: '', loaded: '', message: '', origin: ''}, said = false;
 onmessage = function (e) {
     got.message = String(e.data);
     got.origin = e.origin;
@@ -37,15 +41,21 @@ onmessage = function (e) {
 function sameLine() {
     var doc = document.getElementById('same').contentDocument;
     var line = doc !== null ? doc.getElementById('line') : null;
+    if (line !== null) got.loaded = line.getAttribute('data-loaded') || '';
     return line !== null ? line.textContent : '';
 }
 function say() {
     if (said) return;
     said = true;
+    var loaded = 'DOMContentLoaded interactive; written yes';
     var results = [
-        ["the same-origin frame's script wrote its line", got.line === 'same: the frame ran its own script'],
+        ["the same-origin frame's script wrote its line, and read back what it stored", got.line === 'same: the frame ran its own script; stored kept'],
+        ["this page reads the same-origin frame's storage", localStorage.getItem('frames-scripts') === 'kept'],
+        ["the same-origin frame wrote during its parse and heard its DOMContentLoaded", got.loaded === loaded],
         ["the cross-origin frame's script posted a message", got.message.indexOf('cross: ') === 0],
         ['the message came from the second origin', got.origin === other],
+        ["the cross-origin frame wrote during its parse and heard its DOMContentLoaded", got.message.indexOf('cross: ' + loaded + ';') === 0],
+        ["the cross-origin frame's fetch of this page's origin was refused", got.message.indexOf("fetch TypeError;") >= 0],
         ["the cross-origin frame could not read this page's document", / SecurityError$/.test(got.message)]
     ];
     var out = document.getElementById('out');
@@ -57,14 +67,15 @@ function say() {
         console.log(item.textContent);
     }
     var line = document.createElement('li');
-    line.textContent = 'read: "' + got.line + '"; heard: "' + got.message + '" from ' + (got.origin || 'nobody');
+    line.textContent = 'read: "' + got.line + '" (' + (got.loaded || 'no DOMContentLoaded') + '); heard: "' +
+        got.message + '" from ' + (got.origin || 'nobody');
     out.appendChild(line);
     console.log(line.textContent);
     document.title = 'frames scripts ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
     console.log('RESULT ' + document.title);
 }
 function check() {
-    if (got.line !== '' && got.message !== '') say();
+    if (got.loaded !== '' && got.message !== '') say();
 }
 var polls = 0, poll = setInterval(function () {
     got.line = sameLine();
