@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's load (the frame)</title>
+<p id="line">-</p>
+<script>
+// frames-load.html's frame, ?who=<name> naming it in the page's log.
+// ?who=nest writes a frame of its own during its parse and listens for
+// that frame's iframe load; ?who=gone removes its own iframe in its
+// window's load handler. Every one notes its window's load, with its
+// readiness then, in the page's log (top.note: the page is this file's
+// origin).
+var who = (location.search.match(/[?&]who=([^&]*)/) || ['', 'leaf'])[1];
+document.getElementById('line').textContent = who;
+if (who === 'nest') {
+    document.write('<iframe id="inner" src="frames-load-child.html?who=inner"></iframe>');
+    document.getElementById('inner').addEventListener('load', function () { top.note('inner iframe'); });
+}
+addEventListener('load', function () {
+    top.note(who + ' window ' + document.readyState);
+    if (who === 'gone') frameElement.remove();
+});
+</script>
