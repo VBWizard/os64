@@ -378,8 +378,9 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
-// One of the view's events for the frame's document (yonder_scripts_view_step
-// over its member), run as those fires run a task.
+// One of the view's events for the frame's document (os64_dom_view_step on
+// its member's binding: the root's door, yonder_scripts_view_step, refuses
+// a member), run as those fires run a task.
 bool yonder_frame_view_step(yonder_frame_t *frame, os64_js_outcome_t *out);
 // A ready script of the frame's document (yonder_scripts_step), one a
 // script connected (yonder_scripts_step_connected), or the one its parse

@@ -1839,9 +1839,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame
     return frame_task_begin(f, out) && yonder_scripts_animation_fire(f->own, now, frame_us, out);
 }
 
+static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out);
+
 bool yonder_frame_view_step(yonder_frame_t *f, os64_js_outcome_t *out)
 {
-    return frame_task_begin(f, out) && yonder_scripts_view_step(f->own, out);
+    return frame_task_begin(f, out) && view_step(f->own, out);
 }
 
 bool yonder_frame_script_fire(yonder_frame_t *f, os64_js_outcome_t *out)
@@ -3675,18 +3677,29 @@ bool yonder_scripts_history_event(yonder_scripts_t *s, const os64_dom_history_ev
     return true;
 }
 
-bool yonder_scripts_view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
+// `s`'s view step, a root's or a member's. The root's door
+// (yonder_scripts_view_step) refuses a member and keeps the root's cadence;
+// a frame's is asked when its view moved (yonder_frame_view_step).
+static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
-    if (s == NULL || member_refused(s) || s->dead || s->dom == NULL)
+    if (s == NULL || s->dead || s->dom == NULL)
         return false;
-    s->view_asked_ms = now_ms(s);
     s->written = 0;
     s->task_address = NULL;
     if (!os64_dom_view_step(s->dom, out))
         return false;
     judged(s, out);
     return true;
+}
+
+bool yonder_scripts_view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
+{
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || member_refused(s) || s->dead || s->dom == NULL)
+        return false;
+    s->view_asked_ms = now_ms(s);
+    return view_step(s, out);
 }
 
 bool yonder_scripts_view_due(const yonder_scripts_t *s)
