@@ -25748,6 +25748,9 @@ typedef struct {
     // frame's document is painted with too.
     Page *page;
     const yonder_verbs_t *verbs;
+    // How many frames deep `page` is painted inside the page on screen's
+    // paint (pane_frame, which stops at FRAME_PAINT_DEPTH).
+    int32_t frames_deep;
 } GlassPane;
 
 static void pane_fill(void *ctx, os64_gui_rect_t r, uint32_t colour)
@@ -26133,6 +26136,12 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // The most one frame's paint cache holds (paint.h's cache): a frame's view
 // is a part of the window's, so a fraction of the window's floor.
 #define FRAME_PAINT_CACHE_BUDGET (YONDER_PAINT_CACHE_FLOOR / 4)
+// The deepest a frame is painted inside the page on screen: twice the
+// chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
+// fill is drawn, and so are frames a script builds below them, down to
+// this depth. Each level costs the window thread's stack a paint (IFRAME.md
+// § The Page tree, F.9.3's paragraph, has the measure).
+#define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
 
 // A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
 // tree painted onto the targets open now, its document's corner at the
@@ -26143,14 +26152,13 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
 // frame's pixels as it does over a picture's, and a frame inside it is
 // painted the same way. The frame's view is its document's top
 // (page_scroll), and its pictures, model and paint cache are its own Page's.
-// A Page with no tree yet draws nothing; false for a box with no Page (a
-// sandboxed or srcdoc frame), which the painter gives the stand-in. With
-// frames off the verb tables carry no frame verb, so every frame is one.
-// NO DEPTH GUARD: the nesting follows Page links, which way_frame_bounds
-// lets reach no deeper than WAY_FRAME_DEPTH_MAX, and a paint runs from the
-// loop and not inside a script's call, so the deepest chain's paints share
-// the window thread's stack with nothing but the loop, which holds them
-// with room (IFRAME.md § The Page tree, F.9.3's paragraph, has the measure).
+// A Page with no tree yet draws nothing, as does one deeper than
+// FRAME_PAINT_DEPTH, the bound on this verb's nesting: the Page links it
+// follows reach as deep as frames are born, and a script can build a frame
+// inside a frame deeper than any load reaches. False for a box with no
+// Page, a going Page's box among them (frames_child_of passes it over),
+// which the painter gives the stand-in. With frames off the verb tables carry no
+// frame verb, so every frame is one.
 static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
@@ -26158,7 +26166,8 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
     if (child == NULL)
         return false;
     os64_gui_rect_t room;
-    if (child->tree == NULL || gp->n == 0 || !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
+    if (child->tree == NULL || gp->n == 0 || gp->frames_deep >= FRAME_PAINT_DEPTH ||
+        !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
         return true;
     if (child->frame_paint_cache == NULL)
         child->frame_paint_cache = yonder_paint_cache_new(FRAME_PAINT_CACHE_BUDGET);
@@ -26174,7 +26183,8 @@ static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
         if (!os64_rect_intersect(gl->whole, box, &inner[k].whole))
             inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
     }
-    GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL};
+    GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL,
+                      gp->frames_deep + 1};
     yonder_verbs_t verbs = *gp->verbs;
     verbs.ctx = &pane;
     pane.verbs = &verbs;
@@ -27427,7 +27437,7 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     }
     GlassGroups groups = {.depth = 0};
     Glass gl = {&ctx->surf, w->bounds.x - g.sx, w->bounds.y - g.sy, w->bounds, &groups, w->bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t whole = {w->bounds.x - gl.dx, w->bounds.y - gl.dy, w->bounds.w, w->bounds.h};
@@ -27464,7 +27474,7 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
     os64_draw_fill_rect(surf, part, paper);
     GlassGroups groups = {.depth = 0};
     Glass gl = {surf, g.view.bounds.x - g.sx, g.view.bounds.y - g.sy, {0, 0, 0, 0}, &groups, g.view.bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t verbs = layer_verbs(&pane);
     pane.verbs = &verbs;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
@@ -27498,7 +27508,7 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
         os64_draw_fill_rect(&ctx->surf, part, 0xff000000u | (s_dark ? kDark.paper : PAGE_PAPER));
         return;
     }
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
     pane.verbs = &v;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
