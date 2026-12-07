@@ -992,8 +992,8 @@ typedef struct Page {
     // Its sheet table is restaged from a model gathered since its cascade
     // was built, at its next layout (frame_lay_out): until a new cascade
     // replaces it, that cascade names the old table's sheets. Found with
-    // no box to be laid out in, it is restaged at once instead, its tree
-    // and cascade given up (frame_restage_now).
+    // no layout sure to come (frame_stalled), it is restaged at once
+    // instead, its tree and cascade given up (frame_restage_now).
     bool frame_restage_owed;
     // Its box was last found absent or empty, in the parent's tree named
     // by frame_parent_tree: looked up again only in another.
@@ -4962,13 +4962,55 @@ static void frame_restage_now(Page *c)
     c->frame_restage_owed = false;
 }
 
+// Whether no layout of `c` comes until something outside the frames' walks
+// moves: its box was found absent or empty in its parent's tree, which is
+// still the parent's, or a frame round it has no tree, has such a box, or
+// had its layout refused at what it reads now. A restage is put off to the
+// frame's layout only so that no cascade outlives a sheet it names, which
+// is sound only while that layout is sure to come; a frame owing one
+// restages now when it is stalled (frame_restage_stalled).
+static bool frame_stalled(Page *c)
+{
+    if (c->frame_boxless && c->frame_parent_tree == c->parent->tree_given)
+        return true;
+    for (Page *up = c->parent; up->parent != NULL; up = up->parent) {
+        if (up->tree == NULL || (up->frame_boxless && up->frame_parent_tree == up->parent->tree_given))
+            return true;
+        if (up->frame_judged.refused && !up->frame_owed && !frame_moved(up, page_root(up)->laid_zoom))
+            return true;
+    }
+    return false;
+}
+
+// `c`'s owed restage made now if it is stalled (frame_stalled), its tree
+// and cascade given up for it.
+static void frame_restage_stalled(Page *c)
+{
+    if (c->frame_restage_owed && frame_stalled(c))
+        frame_restage_now(c);
+}
+
+// Every frame inside `p` owing a restage, restaged now: `p`'s layout was
+// refused, which stalls them all.
+static void frames_restage_inside(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        if (c->frame_going)
+            continue;
+        if (c->frame_restage_owed)
+            frame_restage_now(c);
+        frames_restage_inside(c);
+    }
+}
+
 // What `c`'s document names, gathered when it has changed since the last
 // look: during its parse, the sheets revealed so far; once parsed, the
 // model, the sheets (the parse's table kept the first time and the
 // model's list added to it, as the page's are at its arrival, sheets_start;
-// restaged from the model after: at its next layout while it has a
-// cascade and a box with area, at once otherwise, giving up its tree and
-// cascade for it when it has them, frame_restage_now) and the pictures. A model refused for
+// restaged from the model after: at once while it has no cascade; with
+// one, at its next layout, unless no layout of it is sure to come
+// (frame_stalled), when it restages at once, giving up its tree and
+// cascade for it, frame_restage_now) and the pictures. A model refused for
 // memory is said once a document, and tried again at the next change.
 // With its document unchanged, a frame the walk has judged whose form
 // state, zoom or settings moved since (frame_moved) sets the walk's mark.
@@ -5007,10 +5049,10 @@ static void frame_gather(Page *c)
         sheets_start(c);
     else if (c->cascade == NULL)
         sheets_restage(c, NULL);
-    else if (c->frame_boxless && c->frame_parent_tree == c->parent->tree_given)
-        frame_restage_now(c);
-    else
+    else {
         c->frame_restage_owed = true;
+        frame_restage_stalled(c);
+    }
     frame_sheets_asked(c);
     c->frame_gathered_at = version;
     pictures_start(c);
@@ -5157,7 +5199,8 @@ static bool frame_on_screen(Page *c)
 // is marked as having seen that tree, so the next walk costs it compares;
 // one that owes keeps its marks until it is laid out or refused. Whatever
 // the walk passes it over at is recorded (frame_passed), so the gathering
-// asks for the walk again only when that moves. `now` is
+// asks for the walk again only when that moves; one passed over while
+// stalled (frame_stalled) makes the restage it owes now. `now` is
 // the walk's clock for the sheets' wait, UINT64_MAX until a frame first
 // needs it, read then and kept for the rest of the walk.
 static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *now)
@@ -5175,9 +5218,7 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     if (up->parent != NULL &&
         (up->tree == NULL || up->frame_judged.refused || up->frame_owed || up->frame_restage_owed ||
          up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL)) {
-        // With no tree to be found in, or none coming, it has no box.
-        if (c->frame_restage_owed && (up->tree == NULL || up->frame_boxless))
-            frame_restage_now(c);
+        frame_restage_stalled(c);
         frame_passed(c, zoom, moved);
         return FRAME_LAYOUT_NONE;
     }
@@ -5189,6 +5230,7 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     int32_t seen_w = refused ? c->frame_judged.w : c->laid_width;
     int32_t seen_h = refused ? c->frame_judged.h : c->laid_height;
     if (c->frame_parent_tree == c->parent->tree_given && (!changed || c->frame_boxless)) {
+        frame_restage_stalled(c);
         frame_passed(c, zoom, moved);
         return FRAME_LAYOUT_NONE;
     }
@@ -5200,13 +5242,11 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     if (b != NULL)
         *box = yonder_content_rect(b);
     // No box or an empty one is marked seen whatever else the frame owes:
-    // only the parent's next tree can give it area. A restage it owes is
-    // made now, no layout being due to make it.
+    // only the parent's next tree can give it area.
     c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0;
-    if (c->frame_boxless && c->frame_restage_owed)
-        frame_restage_now(c);
     if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
         c->frame_parent_tree = c->parent->tree_given;
+        frame_restage_stalled(c);
         frame_passed(c, zoom, moved);
         return FRAME_LAYOUT_NONE;
     }
@@ -5249,7 +5289,8 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
 // sheets, and marks what it was tried at (frame_judged), so the walks that
 // follow pass it over until one of those moves, or a sheet or a picture of
 // its own arrives, and the frames after it are laid out; its record says
-// so once until a layout of it succeeds.
+// so once until a layout of it succeeds. The frames inside it are stalled
+// by the refusal (frame_stalled), so those owing a restage make it now.
 static void frame_lay_out(Page *c, os64_gui_rect_t box)
 {
     uint32_t zoom = page_root(c)->laid_zoom;
@@ -5282,6 +5323,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
         c->frame_judged.said = true;
         c->frame_parent_tree = c->parent->tree_given;
         c->frame_owed = false;
+        frames_restage_inside(c);
         return;
     }
     c->frame_judged.said = false;
