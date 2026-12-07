@@ -16867,6 +16867,32 @@ static void frames_layout_round(bool measure) {
         frames_load_drop();
     }
 
+    /* Dark pages switched on during the first layout's wait judge its
+     * sheets again: the wait is for the dark sheet now, not the light. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=light.css media='(prefers-color-scheme: light)'>"
+                "<link rel=stylesheet href=dark.css media='(prefers-color-scheme: dark)'><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    (void)frames_lay_all();
+    check(a!=NULL && a->tree==NULL && a->sheets_waiting==1 && sheet_asked("light.css") && sheet_asked("dark.css"),
+          "frames layout: light, the first layout waits for the light sheet alone");
+    dark_use(true);
+    (void)frames_lay_all();
+    check(sheet_land("light.css","#x{height:10px;margin:0}"),"frames layout: the light sheet lands");
+    (void)frames_lay_all();
+    check(a->tree==NULL && a->sheets_waiting==1,"frames layout: dark switched on in the wait, it waits for the dark sheet");
+    check(sheet_land("dark.css","#x{height:20px;margin:0}"),"frames layout: the dark sheet lands");
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(a->tree!=NULL && x!=NULL && x->rect.h==(int32_t)zoomed_px(20,g.page.laid_zoom),
+          "frames layout: laid out with the dark sheet");
+    dark_use(false);
+    (void)frames_lay_all();
+    frames_load_drop();
+
     /* A frame inside a frame is laid out in its box in its parent's tree,
      * after its parent. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,

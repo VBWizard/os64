@@ -1002,9 +1002,11 @@ typedef struct Page {
     // (frames_lay_out), set and cleared within one walk.
     bool frame_later;
     // The viewport its sheets' media were last judged in (sheet_holds):
-    // its box's content box and its root's zoom, 0 before it was found.
+    // its box's content box and its root's zoom, 0 before it was found,
+    // and the settings the media queries read then.
     int32_t frame_view_w, frame_view_h;
     uint32_t frame_view_zoom;
+    bool frame_view_dark, frame_view_reduced_motion;
     // What the layouts' walk last judged it at, whatever came of it (laid
     // out, refused, or found with no box or an empty one), once `on`: its
     // document's version, its form state's, its root's zoom and the
@@ -5199,12 +5201,16 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
         return FRAME_LAYOUT_NONE;
     }
     // Which sheets the first layout waits for is judged in the viewport it
-    // will be laid out in, and for as long as frame_gather's deadline,
-    // counted from when they were asked for, leaves.
-    if (c->tree == NULL && (box->w != c->frame_view_w || box->h != c->frame_view_h || zoom != c->frame_view_zoom)) {
+    // will be laid out in, with the settings it will be laid out at, and
+    // for as long as frame_gather's deadline, counted from when they were
+    // asked for, leaves.
+    if (c->tree == NULL && (box->w != c->frame_view_w || box->h != c->frame_view_h || zoom != c->frame_view_zoom ||
+                            s_dark != c->frame_view_dark || s_reduce_motion != c->frame_view_reduced_motion)) {
         c->frame_view_w = box->w;
         c->frame_view_h = box->h;
         c->frame_view_zoom = zoom;
+        c->frame_view_dark = s_dark;
+        c->frame_view_reduced_motion = s_reduce_motion;
         sheets_rejudge(c);
     }
     if (c->tree == NULL && c->sheets_waiting > 0) {

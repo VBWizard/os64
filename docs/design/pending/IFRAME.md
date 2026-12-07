@@ -544,7 +544,8 @@ document is parsed and gathered, and not while its parent frame owes a
 layout of its own; a frame with no box or an empty content box is never
 laid out, is when its box gains area, and keeps its tree when the area
 goes unless its sheets are restaged meanwhile (below). Its first layout waits for the sheets it found whose media hold in
-its own viewport, `SHEETS_WAIT_MS` at most from when they were asked for,
+its own viewport at the settings it will be laid out at (judged again when
+either moves in the wait), `SHEETS_WAIT_MS` at most from when they were asked for,
 the deadline offered to the ticker (`pictures_schedule`), after which they
 lapse as the page's do (`stream_sheets_hold`'s rule); the wait reads the
 clock once a walk. A layout refused (no memory, the cascade's ceiling) is
@@ -581,7 +582,8 @@ layout and one refused after its restage, a restage under a live cascade
 and one in a frame with no box,
 thirty hidden frames costing no
 lookups, sixty-four waiting frames reading the clock once a walk, a
-frame's sheets judged in its viewport and its wait counted from the ask,
+frame's sheets judged in its viewport and again when dark pages switch on
+in the wait, its wait counted from the ask,
 a frame waiting for its parent frame's own layout, a box empty in one
 axis, a frame with no linked sheet and a sheet that fails, layouts again
 after a zoom, a window resize and a parent script's write, a commit
