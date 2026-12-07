@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - input, the frame</title>
+<!--
+  The frame of frames-input.html: it tells its parent, by postMessage, each
+  press, click and key it hears, with the point in its own viewport, and
+  each focus and blur of its window. ?who= names it in what it posts.
+-->
+<style>
+html,body{margin:0;height:100%;background:#fffdf5;font:16px sans-serif}
+#pad{height:100%;display:flex;align-items:center;justify-content:center;color:#7a6f5c}
+</style>
+<div id="pad">click here, then press a key</div>
+<script>
+(function () {
+    var who = (location.search.match(/who=(\w+)/) || [])[1] || '?';
+    var heard = 0;
+    function tell(o) {
+        o.who = who;
+        parent.postMessage(o, '*');
+    }
+    function said(text) { heard++; document.getElementById('pad').textContent = who + ' heard ' + heard + ': ' + text; }
+    document.addEventListener('click', function (e) {
+        said('click at ' + e.clientX + ',' + e.clientY);
+        tell({type: 'click', x: e.clientX, y: e.clientY, w: innerWidth, h: innerHeight});
+    });
+    document.addEventListener('keydown', function (e) {
+        said('key ' + e.key);
+        tell({type: 'key', key: e.key});
+    });
+    addEventListener('focus', function (e) { if (e.target === window) tell({type: 'focus', has: document.hasFocus()}); });
+    addEventListener('blur', function (e) { if (e.target === window) tell({type: 'blur'}); });
+})();
+</script>

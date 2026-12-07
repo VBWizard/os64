@@ -1,0 +1,125 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames input 0/8</title>
+<!--
+  Input reaches a frame (IFRAME_TRACKER.csv F.10.1). Serve tools/pages
+  twice with tools/pages_serve.py, on a port and on the port after it, and
+  open this page from the first with frames = on: the left frame is this
+  page's origin, the right one the other port's. Click each frame, then
+  press a key; then click this page's background. The page judges itself:
+  each line turns to pass when what it says has happened, and the title
+  counts them ("frames input N/8"). A frame tells its parent by postMessage
+  what it heard, so the cross-origin one is judged as the same-origin one.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:16px sans-serif}
+main{max-width:980px;margin:18px auto;padding:0 20px}
+h1{font-size:26px;margin:4px 0 8px}
+.row{display:flex;gap:24px;margin:10px 0}
+figure{margin:0}figcaption{font-weight:bold;margin-bottom:4px}
+iframe{width:320px;height:160px;border:3px solid #7a6f5c}
+#out{font-family:monospace;font-size:14px;padding-left:22px}
+.pass{color:#2f6b3a}.fail{color:#a4302a}
+</style>
+<main>
+<h1>Input reaches a frame</h1>
+<p>Click the left frame and press a key, click the right frame and press a
+key, then click this page's background.</p>
+<div class="row">
+<figure><figcaption>LEFT: same origin</figcaption><iframe id="same" title="same-origin frame"></iframe></figure>
+<figure><figcaption>RIGHT: other origin</figcaption><iframe id="cross" title="cross-origin frame"></iframe></figure>
+</div>
+<ul id="out"></ul>
+<script>
+(function () {
+    var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+    var self = location.protocol + '//' + location.host;
+    document.getElementById('same').src = 'frames-input-child.html?who=same';
+    document.getElementById('cross').src = other + '/frames-input-child.html?who=cross';
+    var parentClicksInFrames = 0, parentKeys = 0, focusIn = false, blurAt = '', back = false;
+    var lines = [
+        ['same', 'click', 'the left frame hears its click, at a point in its own viewport'],
+        ['same', 'key', 'the left frame hears a key after its click'],
+        ['cross', 'click', 'the right frame hears its click, at a point in its own viewport'],
+        ['cross', 'key', 'the right frame hears a key after its click'],
+        ['', 'focus', "a frame's window hears focus, and says it has it"],
+        ['', 'blur', "this page's window hears blur as focus goes into a frame, its active element the frame"],
+        ['', 'quiet', 'this page hears none of the clicks and keys in its frames'],
+        ['', 'back', "a click on this page's background brings the focus back to this page's window"]
+    ];
+    var passed = [];
+    var out = document.getElementById('out'), items = [];
+    for (var i = 0; i < lines.length; i++) {
+        var li = document.createElement('li');
+        li.className = 'fail';
+        li.textContent = 'wait  ' + lines[i][2];
+        out.appendChild(li);
+        items.push(li);
+        passed.push(false);
+    }
+    function pass(i) {
+        if (passed[i]) return;
+        passed[i] = true;
+        items[i].className = 'pass';
+        items[i].textContent = 'pass  ' + lines[i][2];
+        console.log(items[i].textContent);
+        judge();
+    }
+    function fail(i, why) {
+        passed[i] = false;
+        items[i].className = 'fail';
+        items[i].textContent = 'FAIL  ' + lines[i][2] + ' (' + why + ')';
+        judge();
+    }
+    function judge() {
+        var n = 0;
+        for (var i = 0; i < passed.length; i++) if (passed[i]) n++;
+        document.title = 'frames input ' + n + '/' + passed.length;
+        console.log('RESULT ' + document.title);
+    }
+    var clicked = {same: false, cross: false}, keyed = {same: false, cross: false};
+    function quiet() {
+        if (clicked.same && clicked.cross && keyed.same && keyed.cross) {
+            if (parentClicksInFrames === 0 && parentKeys === 0) pass(6);
+            else fail(6, 'it heard ' + parentClicksInFrames + ' click(s) and ' + parentKeys + ' key(s)');
+        }
+    }
+    window.addEventListener('message', function (e) {
+        if (e.origin !== self && e.origin !== other) return;
+        var d = e.data || {};
+        var base = d.who === 'same' ? 0 : d.who === 'cross' ? 2 : -1;
+        if (base < 0) return;
+        if (d.type === 'click') {
+            clicked[d.who] = true;
+            if (d.x >= 0 && d.y >= 0 && d.x < d.w && d.y < d.h) pass(base);
+            else fail(base, 'at ' + d.x + ',' + d.y + ' in ' + d.w + 'x' + d.h);
+        } else if (d.type === 'key' && clicked[d.who]) {
+            keyed[d.who] = true;
+            pass(base + 1);
+        } else if (d.type === 'focus') {
+            focusIn = true;
+            if (d.has) pass(4); else fail(4, 'hasFocus() said false');
+        }
+        quiet();
+    });
+    // What this page hears: a click inside a frame never reaches it (a
+    // click on this page itself is judged by where it is).
+    document.addEventListener('click', function (e) {
+        if (e.target && e.target.tagName === 'IFRAME') parentClicksInFrames++;
+        quiet();
+    });
+    document.addEventListener('keydown', function () { parentKeys++; quiet(); });
+    window.addEventListener('blur', function (e) {
+        if (e.target !== window) return;
+        var a = document.activeElement;
+        if (a && a.tagName === 'IFRAME' && document.hasFocus()) pass(5);
+        else fail(5, 'active element ' + (a ? a.tagName : 'null') + ', hasFocus ' + document.hasFocus());
+    });
+    window.addEventListener('focus', function (e) {
+        if (e.target !== window || !focusIn) return;
+        if (document.activeElement && document.activeElement.tagName !== 'IFRAME') pass(7);
+    });
+    judge();
+})();
+</script>
+</main>

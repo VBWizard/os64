@@ -1,0 +1,406 @@
+// ── Input in frames (IFRAME.md § The Page tree, as built F.10.1) ────────
+//
+// A person's pointer and keys reach the document they are in, whichever
+// frame of the page on screen's tree that is. Three things say where:
+// - THE DEEP HIT (page_hit_deep): the window point taken down through each
+//   laid-out frame whose content box holds it, to the document it lands in.
+// - THE HOVER CHAIN (s_hover): what each document from the root down was
+//   last told the pointer is over. A document hears its own boundary events
+//   when its own entry changes, and a parent hears only those at the frame
+//   element (E), never a move, a press or a coordinate inside the frame.
+// - THE GESTURE'S DOCUMENT: in the Modern Web's input (s_gesture), a press
+//   in a frame gives that frame every sample until every button is up, its
+//   hit cut at its own document (other browsers' implicit capture across
+//   documents), and a press in the root is the root binding's own gesture,
+//   which it keeps itself. The classic input follows no drag: a press in a
+//   frame is held there (s_press_page) for its release alone.
+// And focus is in one document at a time (s_focus_page), whose window hears
+// focus and blur as focus enters and leaves it; keys go to it.
+//
+// A page with no frame pays a few compares an input (frames_count and the
+// states below, all empty) and none of this runs. Every Page and node these
+// hold is let go by input_scrub before
+// the Page is freed or its document leaves it, which is what keeps each of
+// them pointing at live memory.
+
+// One level of the deep hit: a document of the tree, the box the point is
+// in there, and the point in its viewport and in its document, in its
+// tree's pixels.
+typedef struct {
+    Page *page;
+    const flow_box_t *box;      // NULL for none (outside the view, or nothing there)
+    int32_t view_x, view_y;
+    int32_t doc_x, doc_y;       // the viewport point plus page_scroll
+} HitLevel;
+
+// The levels from the root (at[0]) to the document the point lands in
+// (at[n - 1]); n is 1 for the root alone, whose box is NULL outside the view.
+typedef struct {
+    HitLevel at[FRAME_PAINT_DEPTH + 1];
+    int32_t n;
+} PageHit;
+
+// The last frame the hit went into: its parent, element and Page, so a
+// pointer resting in a frame finds it without walking the parent's frames.
+// Cleared by input_scrub before the frame or its parent is freed; a frame
+// marked going is never answered from it.
+static struct {
+    const Page *parent;
+    const os64_html_node_t *element;
+    Page *frame;
+} s_hit_memo;
+
+// The frame Page `b` in `p`'s tree is the element of, laid out or not:
+// NULL for any other box and for a stand-in (a box with no Page, or a
+// going Page's).
+static Page *frame_page_at(const Page *p, const flow_box_t *b)
+{
+    if (b == NULL || b->node == NULL || p->first_child == NULL)
+        return NULL;
+    Page *c = s_hit_memo.frame;
+    if (c == NULL || s_hit_memo.parent != p || s_hit_memo.element != b->node || c->frame_going) {
+        c = frames_child_of((Page *)p, b->node);
+        if (c == NULL)
+            return NULL;
+        s_hit_memo.parent = p;
+        s_hit_memo.element = b->node;
+        s_hit_memo.frame = c;
+    }
+    return c;
+}
+
+// The frame `b` in `p`'s tree shows, when it is a laid-out frame's element
+// (frame_page_at with a tree): what the pointer may go down into.
+static Page *frame_at(const Page *p, const flow_box_t *b)
+{
+    Page *c = frame_page_at(p, b);
+    return c != NULL && c->tree != NULL ? c : NULL;
+}
+
+// The window point (x, y) taken down the tree: at each level the box under
+// it, and when that box is a laid-out frame's and its content box holds the
+// point (the box's own coordinates, through every matrix it is drawn
+// through: flow_box_point), the frame's viewport point is that point less
+// the content box's corner, as pane_frame paints it, and its document point
+// adds the frame's scroll. A frame deeper than FRAME_PAINT_DEPTH is not
+// painted, so the hit stops above it.
+static void page_hit_deep(int32_t x, int32_t y, PageHit *h)
+{
+    os64_gui_rect_t v = g.view.bounds;
+    HitLevel *l = &h->at[0];
+    h->n = 1;
+    *l = (HitLevel){&g.page, NULL, x - v.x, y - v.y, x - v.x + g.sx, y - v.y + g.sy};
+    if (g.page.tree == NULL || x < v.x || y < v.y || x >= v.x + v.w || y >= v.y + v.h)
+        return;
+    l->box = page_hit(l->doc_x, l->doc_y, scroll_now());
+    if (g.page.frames_count == 0)
+        return;
+    while (h->n <= FRAME_PAINT_DEPTH) {
+        Page *c = frame_at(l->page, l->box);
+        flow_point_t at;
+        if (c == NULL || !flow_box_point(l->box, page_scroll(l->page), l->doc_x, l->doc_y, &at))
+            return;
+        os64_gui_rect_t content = yonder_content_rect(l->box);
+        int64_t vx = (int64_t)at.x - content.x, vy = (int64_t)at.y - content.y;
+        if (vx < 0 || vy < 0 || vx >= content.w || vy >= content.h)
+            return;
+        flow_point_t scroll = page_scroll(c);
+        HitLevel *next = &h->at[h->n++];
+        *next = (HitLevel){c, NULL, (int32_t)vx, (int32_t)vy, (int32_t)vx + scroll.x, (int32_t)vy + scroll.y};
+        next->box = flow_hit(c->tree, next->doc_x, next->doc_y, scroll);
+        l = next;
+    }
+}
+
+// The level `p` is at in `h`, -1 when the point is not in its viewport.
+static int32_t hit_level_of(const PageHit *h, const Page *p)
+{
+    for (int32_t k = 0; k < h->n; k++)
+        if (h->at[k].page == p)
+            return k;
+    return -1;
+}
+
+// The window point taken down to frame `c` whether or not its viewport
+// holds it, for a gesture's samples once the pointer has left the frame: at
+// each level the frame element's box (flow_box_for) and the same steps as
+// page_hit_deep. False when a frame on the way has no box or no tree.
+static bool page_point_down(const Page *c, int32_t x, int32_t y, HitLevel *out)
+{
+    const Page *chain[FRAME_PAINT_DEPTH + 1];
+    int32_t n = 0;
+    for (const Page *p = c; p != NULL && n <= FRAME_PAINT_DEPTH; p = p->parent)
+        chain[n++] = p;
+    if (chain[n - 1] != &g.page)
+        return false;
+    os64_gui_rect_t v = g.view.bounds;
+    *out = (HitLevel){&g.page, NULL, x - v.x, y - v.y, x - v.x + g.sx, y - v.y + g.sy};
+    for (int32_t k = n - 2; k >= 0; k--) {
+        const Page *p = chain[k + 1], *f = chain[k];
+        const flow_box_t *b = flow_box_for(p->tree, f->frame);
+        flow_point_t at;
+        if (b == NULL || f->tree == NULL || !flow_box_point(b, page_scroll(p), out->doc_x, out->doc_y, &at))
+            return false;
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t scroll = page_scroll(f);
+        out->page = (Page *)f;
+        out->view_x = at.x - content.x;
+        out->view_y = at.y - content.y;
+        out->doc_x = out->view_x + scroll.x;
+        out->doc_y = out->view_y + scroll.y;
+    }
+    return true;
+}
+
+// THE HOVER CHAIN, one level a document from the root down, as the last
+// sample left it. In the Modern Web's input (pointer_frames), `told` is the
+// frame element a level's document was last told as a boundary, NULL for
+// the document the pointer was in, which its binding follows itself. In
+// the classic input (hover_frames), it is the node the document was last
+// told the pointer is over, at every level but the root's, whose node is
+// g.hover_node as it always was. Each `told` is held in its level's
+// document, and every level from s_nhover up is empty.
+typedef struct {
+    Page *page;
+    const os64_html_node_t *told;
+} HoverLevel;
+static HoverLevel s_hover[FRAME_PAINT_DEPTH + 1];
+static int32_t s_nhover;
+
+// Level `k` forgotten: its node let go.
+static void hover_level_clear(int32_t k)
+{
+    if (s_hover[k].told != NULL)
+        os64_html_release(page_doc(s_hover[k].page), s_hover[k].told);
+    s_hover[k] = (HoverLevel){NULL, NULL};
+}
+
+// Level `k` is `p`, told `node` (held now). Every level from s_nhover up
+// is empty, so the chain grows to take it.
+static void hover_level_set(int32_t k, Page *p, const os64_html_node_t *node)
+{
+    if (node != NULL)
+        os64_html_hold(page_doc(p), node);
+    hover_level_clear(k);
+    s_hover[k] = (HoverLevel){p, node};
+    if (k >= s_nhover)
+        s_nhover = k + 1;
+}
+
+// The chain forgotten, from level `from` down.
+static void hover_chain_clear(int32_t from)
+{
+    for (int32_t k = from; k < s_nhover; k++)
+        hover_level_clear(k);
+    if (s_nhover > from)
+        s_nhover = from;
+}
+
+// The frame a press began in, which takes every sample until every button
+// is up; NULL when no press is, or when the root's binding has it.
+static Page *s_gesture;
+
+// THE FOCUSED DOCUMENT: the Page whose document holds the focus while the
+// view has it, NULL for the root. A press in a document, or focus reaching a
+// root control, asks for it (s_focus_want, &g.page naming the root), and
+// focus_follow moves it, with the events, after the input that asked.
+static Page *s_focus_page, *s_focus_want;
+
+static Page *focus_page(void)
+{
+    return s_focus_page != NULL ? s_focus_page : &g.page;
+}
+
+static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
+                           int32_t x, int32_t y, const HitLevel *at, uint8_t was);
+
+// The focused document is `to` now: the window of the one left hears blur,
+// then the window of the one reached hears focus, neither naming another
+// node. No frame element hears focus or blur, and no document either: what
+// tools/pages/frames-focus-capture.html records in other browsers, Chrome's
+// order where they differ. Queued, so they run after the input that moved
+// the focus (inputs_run); with no page scripts the focus moves and nobody
+// is told.
+static void focus_page_move(Page *to)
+{
+    Page *from = focus_page();
+    if (to == from)
+        return;
+    s_focus_page = to == &g.page ? NULL : to;
+    if (!scripts_live())
+        return;
+    input_queue_in(from, IN_WBLUR, NULL, NULL, 0, 0, NULL, 0);
+    input_queue_in(to, IN_WFOCUS, NULL, NULL, 0, 0, NULL, 0);
+}
+
+// document.activeElement's and hasFocus()'s answer for the document
+// `opaque` (script_focus): a document on the focus chain, the focused one
+// or one of its frames' ancestors, has the focus, and its active element
+// is the focused control (the root's alone has controls that take focus)
+// or, above the focused document, the frame element the focus is inside.
+// Any other document has neither.
+static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
+{
+    *focused = NULL;
+    for (const Page *p = focus_page(), *below = NULL; p != NULL; below = p, p = p->parent)
+        if (page_doc(p) == opaque) {
+            if (below != NULL)
+                *focused = below->frame;
+            else if (g.focus_node != NULL && g.focus_doc == opaque)
+                *focused = g.focus_node;
+            return true;
+        }
+    return false;
+}
+
+// A press in a frame is held from its mousedown until its mouseup, in its
+// frame's document, where yonder makes the click: the classic input's, and
+// the Modern Web's in a frame no script serves. The root's press is
+// g.pressed_node.
+static Page *s_press_page;
+static const os64_html_node_t *s_press_node;
+
+// The frame press is `node` of `p`'s document now (held), or none for a
+// NULL `p`; the one before is let go.
+static void frame_press_hold(Page *p, const os64_html_node_t *node)
+{
+    if (s_press_page != NULL && s_press_node != NULL)
+        os64_html_release(page_doc(s_press_page), s_press_node);
+    s_press_page = p;
+    s_press_node = p != NULL ? node : NULL;
+    if (s_press_node != NULL)
+        os64_html_hold(page_doc(p), s_press_node);
+}
+
+static void input_release(const Input *in);
+
+// `c`'s document is going (it is freed, or a navigation commits another):
+// every input state naming `c` or a node of its document lets go. The hit's
+// memo forgets it; the hover chain forgets its level and the levels under
+// it, which name its frames; a gesture in it ends, the rest of the
+// gesture draining as a page replaced under it drains (s_pointer_draining);
+// its classic press and queued inputs are let go. A FREED frame that holds
+// the focus gives it to its parent's document with no event (HTML's focus
+// fixup fires none); one whose document only changes keeps it.
+static void input_scrub(Page *c, bool freed)
+{
+    if (s_hit_memo.frame == c || s_hit_memo.parent == c)
+        s_hit_memo.frame = NULL;
+    for (int32_t k = 1; k < s_nhover; k++)
+        if (s_hover[k].page == c) {
+            hover_chain_clear(k);
+            break;
+        }
+    if (s_gesture == c) {
+        s_gesture = NULL;
+        if (s_pointer_buttons)
+            s_pointer_draining = true;
+    }
+    if (s_press_page == c)
+        frame_press_hold(NULL, NULL);
+    for (int32_t i = 0; i < g.ninputs; i++)
+        if (g.inputs[i].page == c) {
+            input_release(&g.inputs[i]);
+            g.inputs[i].page = NULL;
+            g.inputs[i].node = g.inputs[i].related = NULL;
+        }
+    if (freed && s_focus_want == c)
+        s_focus_want = c->parent;
+    if (freed && s_focus_page == c)
+        s_focus_page = c->parent == &g.page ? NULL : c->parent;
+    c->frame_handlers_scanned = false;
+}
+
+// The press types: a press of a button, its release and the click it makes.
+// A person's press admits an untouched frame whose handler attributes name
+// one of them (frame_door), and so does a key one of the key types names;
+// a move never does.
+static os64_dom_handler_mask_t press_types(void)
+{
+    static os64_dom_handler_mask_t mask;
+    if (mask == 0) {
+        static const char *const types[] = {"pointerdown", "mousedown", "pointerup", "mouseup",
+                                            "click", "auxclick", "dblclick", "contextmenu"};
+        for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
+            mask |= os64_dom_handler_bit(types[i]);
+    }
+    return mask;
+}
+
+static os64_dom_handler_mask_t key_types(void)
+{
+    static os64_dom_handler_mask_t mask;
+    if (mask == 0)
+        mask = os64_dom_handler_bit("keydown") | os64_dom_handler_bit("keypress") | os64_dom_handler_bit("keyup");
+    return mask;
+}
+
+// Which types `c`'s document's on<type> attributes name (libdom's own
+// walk): once per version of the document, and asked only for a frame no
+// script has admitted.
+static os64_dom_handler_mask_t frame_handler_types(Page *c)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    uint64_t version = os64_html_version(doc);
+    if (!c->frame_handlers_scanned || c->frame_handlers_version != version) {
+        c->frame_handlers = os64_dom_handler_attributes(doc);
+        c->frame_handlers_version = version;
+        c->frame_handlers_scanned = true;
+    }
+    return c->frame_handlers;
+}
+
+// The frame host a person's input in `c` runs through: its own while it
+// serves, else, for an input of the types `names` (a press's or a key's,
+// none for anything else), one admitted now when its document's handler
+// attributes name one of them, as its first script would admit it
+// (frame_join: its parent first, the window cap and a refusal on the
+// record). NULL when nothing in it can hear the input. A frame still
+// parsing is admitted by its parse, not by input.
+static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
+{
+    if (c->frame_host == NULL) {
+        if (names == 0 || !c->scripting || c->load != NULL || c->frame_refused || c->frame_windowless ||
+            c->frame_going || page_doc(c) == NULL || (frame_handler_types(c) & names) == 0)
+            return NULL;
+        (void)frame_join(c);
+    }
+    return c->frame_host != NULL && yonder_frame_serves(c->frame_host) ? c->frame_host : NULL;
+}
+
+// A person pressed or typed in frame `c`: HTML's activation notification,
+// which reaches the frame's ancestors. Each frame Page on the way up is
+// touched, and the host of each ancestor's document noted as activated;
+// `c`'s own is noted by the dispatch its input goes through
+// (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's Page
+// by page_touch_note.
+static void frames_touch(Page *c)
+{
+    for (Page *p = c; p->parent != NULL; p = p->parent) {
+        p->touched = true;
+        yonder_scripts_activate(page_host(p->parent));
+    }
+}
+
+// A click nobody cancelled in frame `c` at `node`, on a link or a control
+// that sends its form: the frame's own navigation, which needs a frame to
+// navigate by address (IFRAME_TRACKER.csv, F.10.3; DEBTS.md). The click
+// does nothing, and the root's record says so; the window's own address
+// never follows a frame's link or form.
+static void frame_click_record(Page *c, const os64_html_node_t *node)
+{
+    const os64_page_t *model = page_model(c);
+    const os64_html_document_t *doc = page_doc(c);
+    for (const os64_html_node_t *n = node; n != NULL && model != NULL; n = os64_html_flat_parent(doc, n)) {
+        if (os64_page_link_for(model, n) >= 0) {
+            yonder_diag_missing(frames_diag(c), "frame", "link in a frame", 1);
+            return;
+        }
+        const os64_page_control_t *control = os64_page_control(model, os64_page_control_for(model, n));
+        if (control != NULL) {
+            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
+                yonder_diag_missing(frames_diag(c), "frame", "form in a frame", 1);
+            return;
+        }
+    }
+}

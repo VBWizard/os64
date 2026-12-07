@@ -19400,6 +19400,7 @@ static void frames_member_cases(void) {
         if (left!=0) printf("  left %zu\n",left);
     }
 }
+#include "test_yonder_frames_input.inc"
 
 int main(void)
 {
@@ -19416,9 +19417,11 @@ int main(void)
          * alone; =turns the turns alone; =load the loads, subresources,
          * layouts and paints alone; =layout the layouts alone; =paint the
          * paints alone; =member the member hosts alone; =scripts a frame's
-         * scripts alone. */
+         * scripts alone; =input the input a frame takes alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
-        if (os64_streq(only,"layout")) {
+        if (os64_streq(only,"input")) {
+            frames_input_cases();
+        } else if (os64_streq(only,"layout")) {
             frames_layout_cases();
         } else if (os64_streq(only,"paint")) {
             frames_paint_cases();
@@ -19721,6 +19724,7 @@ int main(void)
     frames_paint_cases();
     frames_member_cases();
     frames_script_cases();
+    frames_input_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
