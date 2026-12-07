@@ -317,6 +317,7 @@ typedef struct {
     const char *referrer;   // document.referrer, copied: its parent's address; NULL for none
     bool encrypted;         // it arrived encrypted: what its scripts may do with Secure cookies
     bool parsed;            // its parse is over: its readiness starts "interactive", not "loading"
+    int64_t last_modified;  // its response's Last-Modified, epoch seconds; 0 for none
 } yonder_frame_document_t;
 // Admits `doc` and `state` (the frame's document, at `url`, and its state,
 // with whatever borrows them; a document still being parsed may be one) as
@@ -452,8 +453,10 @@ bool yonder_scripts_blocking_ready(const yonder_scripts_t *scripts);
 bool yonder_scripts_blocked(const yonder_scripts_t *scripts);
 // A root's runtime and binding made now, as its first need of script makes
 // them (a frame's first script joins the root's context): false when they
-// could not be, the host retired as a run's failure retires it.
-bool yonder_scripts_bind(yonder_scripts_t *scripts);
+// could not be, the host retired as a run's failure retires it, with why
+// in `outcome` for the caller to say as a task's failure is said (status
+// OK when the host was already dead).
+bool yonder_scripts_bind(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 // Runs the script the parse is stopped at (one task), the one task whose
 // document.write reaches the parser. False when there is none to run; a
 // failed fetch is said in the outcome and runs nothing.

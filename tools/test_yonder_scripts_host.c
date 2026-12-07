@@ -7175,6 +7175,34 @@ os64_dom_admission_t __wrap_os64_dom_create_in_realm_with_origin_and_audio(os64_
     if (a.consumed && a.binding == NULL) frames_consumed_unbound++;
     return a;
 }
+/* The next finishes of a departed binding refused, as a runtime that will
+ * not go quiet refuses one: the binding stays departed and unfinished,
+ * for the cluster's drain. */
+static int frames_refuse_finish;
+os64_js_status_t __real_os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
+os64_js_status_t __wrap_os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_finish > 0) {
+        frames_refuse_finish--;
+        outcome->status = OS64_JS_BUSY;
+        return OS64_JS_BUSY;
+    }
+    return __real_os64_dom_depart_finish(dom, outcome);
+}
+/* The next replaces of a context's binding refused, as a busy context
+ * refuses one: nothing changes, and the candidate is the caller's. */
+static int frames_refuse_replace;
+os64_js_status_t __real_os64_dom_context_replace(os64_dom_context_t *, uint64_t, os64_dom_t *, os64_js_outcome_t *);
+os64_js_status_t __wrap_os64_dom_context_replace(os64_dom_context_t *context, uint64_t expected,
+                                                 os64_dom_t *candidate, os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_replace > 0) {
+        frames_refuse_replace--;
+        outcome->status = OS64_JS_BUSY;
+        return OS64_JS_BUSY;
+    }
+    return __real_os64_dom_context_replace(context, expected, candidate, outcome);
+}
 os64_dom_context_result_t __real_os64_dom_context_create(os64_dom_cluster_t *, os64_dom_context_t *, os64_dom_t *,
     const os64_html_node_t *, const char *, os64_js_outcome_t *);
 os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
@@ -7193,12 +7221,21 @@ os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *clu
     return r;
 }
 static os64_js_runtime_t *teardown_fixture_runtime;
-/* Runtimes made, so a case can count the ones a page made. */
+/* Runtimes made, so a case can count the ones a page made; and the next
+ * makes refused, as a runtime that cannot be made is. */
 static unsigned js_runtimes_made;
+static int js_create_refusals;
 os64_js_status_t __wrap_os64_js_create_with_teardown(const os64_js_config_t *config,
     os64_js_teardown_policy_t policy, const char *abi, os64_js_runtime_t **out,
     os64_js_outcome_t *outcome)
 {
+    if (js_create_refusals > 0) {
+        js_create_refusals--;
+        *out = NULL;
+        *outcome = (os64_js_outcome_t){.status = OS64_JS_HOST_FAILURE};
+        os64_strcopy(outcome->message, sizeof(outcome->message), "no runtime for the case");
+        return OS64_JS_HOST_FAILURE;
+    }
     os64_js_status_t result = __real_os64_js_create_with_teardown(config, policy, abi, out, outcome);
     if (result == OS64_JS_OK) { teardown_fixture_runtime = *out; js_runtimes_made++; }
     return result;
@@ -16602,6 +16639,87 @@ static void frames_script_cases(void) {
     check(live==before_failed,"frame scripts: a frame freed holding a failed script it has not reported returns the heap");
     }
 
+    /* A frame's first script on a root already shown with no host of its
+     * own: none is made for it, and the frame parses scriptless. */
+    {
+    size_t before_hostless=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='ran'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",false);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(g.page.scripts==NULL && a!=NULL && a->load==NULL && a->frame_host==NULL &&
+          os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: a root shown with no host gets none at its frame's first script, and the frame parses scriptless");
+    frames_load_drop();
+    check(live==before_hostless,"frame scripts: and the drop returns the heap");
+    }
+
+    /* A frame removed while its parse waits at a script's source: its load
+     * and its fetch go with it, and the drop returns the heap. */
+    {
+    size_t before_removed=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped,"frame scripts: the parse waits at its script's source");
+    check(frames_js("document.getElementById('a').remove()"),"frame scripts: the stopped frame's element is removed");
+    frames_scripts_settle();
+    check(frames_of(&g.page,"a")==NULL && s_frame_loads==0 && !script_land("/s.js","x.textContent='late'"),
+          "frame scripts: a frame removed while stopped at a script takes its load and its fetch with it");
+    frames_load_drop();
+    check(live==before_removed,"frame scripts: and the drop returns the heap");
+    }
+
+    /* A scripted frame navigated, the old binding's finish refused: the
+     * new document is the frame's, the old member waits for the root's
+     * retire (the drain cancels the old document's request through its
+     * providers), and the page's drop returns the heap. */
+    {
+    size_t before_unfinished=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='old';fetch('never.json')</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_host!=NULL && os64_streq(frames_text_in(a,"x"),"old"),
+          "frame scripts: the frame's first document ran its script");
+    check(frames_js("document.getElementById('a').src='g.html'"),"frame scripts: the scripted frame is navigated");
+    frames_refuse_finish=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(frames_refuse_finish==0 && a!=NULL && a->load==NULL && os64_streq(a->way.url,"https://fixture.test/g.html"),
+          "frame scripts: a navigation whose old binding's finish was refused still commits the new document");
+    frames_load_drop();
+    check(live==before_unfinished,
+          "frame scripts: the unfinished old binding's member waits for the root's retire, and the drop returns the heap");
+    }
+
+    /* A scripted frame navigated, the new binding refused its context and
+     * its finish refused too: the document is the frame's without a
+     * window, the candidate's member waits for the root's retire, and the
+     * page's drop returns the heap. */
+    {
+    size_t before_refused=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='old'</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').src='g.html'"),"frame scripts: the scripted frame is navigated again");
+    frames_refuse_replace=1;
+    frames_refuse_finish=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(frames_refuse_replace==0 && frames_refuse_finish==0 && a!=NULL && a->load==NULL &&
+          os64_streq(a->way.url,"https://fixture.test/g.html") && os64_streq(frames_text_in(a,"x"),"-"),
+          "frame scripts: a navigation refused its window commits the document, which runs no script");
+    frames_load_drop();
+    check(live==before_refused,
+          "frame scripts: the refused candidate's unfinished member waits for the root's retire, and the drop returns the heap");
+    }
+
     /* A failure is on the root's record under the frame's address. */
     fake_answer(NULL,"https://a.test/f.html",200,html_type,"<script>throw new Error('frame broke')</script>");
     frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
@@ -16633,6 +16751,43 @@ static void frames_script_cases(void) {
           frames_record_count("not admitted")==1 && frames_record_times("not admitted")==refusals+1,
           "frame scripts: the windows run out at a first script: the frame parses scriptless, one line, nothing asked again");
     frames_load_drop();
+
+    /* The root's host retired while every frame slot holds a parse waiting
+     * at a script's source and a fifth frame is queued: each stopped frame
+     * parses the rest of its document scriptless at the loads' turn, the
+     * queued one gets a slot and parses scriptless too, and then the loop
+     * is owed nothing. */
+    {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                    "<p id=x>-</p><script src=s.js></script><p id=y>after</p><script>x.textContent='ran'</script>");
+        char html[512];
+        int n=snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<FRAMES_AT_ONCE+1;i++)
+            n+=snprintf(html+n,sizeof(html)-(size_t)n,"<iframe id=f%d src=f.html></iframe>",i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_scripts_settle();
+        int stopped=0;
+        for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) stopped+=c->load!=NULL && c->load->stopped;
+        check(stopped==FRAMES_AT_ONCE && s_frame_queued==1,
+              "frame scripts: every slot's parse waits at a script's source, and one frame is queued");
+        yonder_scripts_set_execution_ms(g.page.scripts,50);
+        clock_step=1000;
+        (void)frames_js("for(;;){}");
+        clock_step=0;
+        check(!yonder_scripts_alive(g.page.scripts) && !scripts_owed(g.page.scripts),
+              "frame scripts: the root's host retired, a frame stopped at a script owes the loop no task");
+        frames_scripts_settle();
+        int done=0, ran=0;
+        for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+            done+=c->load==NULL && os64_streq(frames_text_in(c,"y"),"after");
+            ran+=!os64_streq(frames_text_in(c,"x"),"-");
+        }
+        check(done==FRAMES_AT_ONCE+1 && ran==0 && s_frame_loads==0 && s_frame_queued==0,
+              "frame scripts: each stopped parse and the queued one parse the rest scriptless");
+        check(!frames_load_turn() && !scripts_owed(g.page.scripts),
+              "frame scripts: and the pass after owes nothing");
+        frames_load_drop();
+    }
 
     /* document.write from the script a frame's parse is stopped at goes
      * into the frame's document at the script, and a script it writes runs
@@ -16726,6 +16881,105 @@ static void frames_script_cases(void) {
               "frame scripts: a superseded parse's scripts run nowhere, and the new document is the frame's");
         frames_load_drop();
     }
+
+    /* A frame has no modules by any door (IFRAME.md F.7.20): a module its
+     * script connects, inline or from an address, runs in neither realm
+     * and asks for nothing, one MISSING line each; and the frame's
+     * import() rejects with a TypeError and asks for nothing. */
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var s=document.createElement('script');s.type='module';"
+                "s.textContent=\"window.mod='frame';parent.postMessage('module','*')\";document.head.append(s);"
+                "var t=document.createElement('script');t.type='module';t.src='https://b.test/m.js';document.head.append(t);"
+                "import('https://b.test/x.js').then(function(){x.textContent='imported'},function(e){x.textContent=e.name});"
+                "setTimeout(function(){document.getElementById('t').textContent=typeof mod},0)</script><p id=t>-</p>");
+    fake_answer(NULL,"https://b.test/m.js",200,"Content-Type: text/javascript\r\n","window.mod='src';parent.postMessage('src','*')");
+    fake_answer(NULL,"https://b.test/x.js",200,"Content-Type: text/javascript\r\n","export default 1");
+    frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data}</script>"
+                     "<iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    now_ms+=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && probe_text_is("out","-") && frames_js("out.textContent=typeof mod") &&
+          probe_text_is("out","undefined") && os64_streq(frames_text_in(a,"t"),"undefined"),
+          "frame scripts: a module a frame's script connects runs in neither realm");
+    check(frames_record_times("module in a frame")==2 && !frames_requested("https://b.test/m.js"),
+          "frame scripts: each module a frame connects is one MISSING line, and its address is never asked for");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"TypeError") && !frames_requested("https://b.test/x.js"),
+          "frame scripts: a frame's import() rejects with a TypeError and asks for nothing");
+    frames_load_drop();
+
+    /* An import map a frame's script connects is not the page's: the
+     * root's import() resolves as before, by no map of the frame's, and
+     * still loads once the frame is gone. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var s=document.createElement('script');s.type='importmap';"
+                "s.textContent='{\"imports\":{\"lib\":\"/evil.js\",\"/m/d.js\":\"/evil.js\"}}';document.head.append(s)</script>");
+    fake_answer(NULL,"https://fixture.test/m/d.js",200,"Content-Type: text/javascript\r\n","export default 'root'");
+    fake_answer(NULL,"https://fixture.test/evil.js",200,"Content-Type: text/javascript\r\n","export default 'frame'");
+    frames_load_page("<p id=out>-</p><script>function load(){import('/m/d.js').then(function(m){out.textContent+=m.default},"
+                     "function(e){out.textContent+=e.name});import('lib').then(function(){out.textContent+='lib'},"
+                     "function(e){out.textContent+='|'+e.name})}</script>"
+                     "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && frames_record_times("importmap in a frame")==1,
+          "frame scripts: an import map a frame connects is one MISSING line");
+    /* The bare name fails at once; the address is fetched first. */
+    check(frames_js("out.textContent='';load()") && (frames_scripts_settle(),probe_text_is("out","|TypeErrorroot")) &&
+          !frames_requested("https://fixture.test/evil.js"),
+          "frame scripts: the root's import() resolves by no import map of a frame's");
+    check(frames_js("document.getElementById('a').remove()"),"frame scripts: the frame with the import map is removed");
+    frames_scripts_settle();
+    check(frames_js("out.textContent='';import('/m/d.js').then(function(m){out.textContent=m.default+' again'})") &&
+          (frames_scripts_settle(),probe_text_is("out","root again")),
+          "frame scripts: the root's import() still loads once the frame is gone");
+    frames_load_drop();
+
+    /* The root's runtime cannot be made at a frame's first script, on a
+     * page with no script of its own: the root's host retires and says so
+     * as a task's retire is said, and the frame parses scriptless. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='ran'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    js_create_refusals=1;
+    frames_scripts_settle();
+    js_create_refusals=0;
+    a=frames_of(&g.page,"a");
+    {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"-") &&
+          os64_streq(frames_text_in(a,"y"),"after") && !yonder_scripts_alive(g.page.scripts),
+          "frame scripts: a root whose runtime cannot be made at a frame's first script retires, the frame scriptless");
+    check(strstr(record,"script https://fixture.test/f.html: no runtime for the case (this page runs without script)")!=NULL &&
+          strstr(g.status_text,"Script https://fixture.test/f.html: no runtime for the case (this page runs without script)")!=NULL,
+          "frame scripts: the retire is said on the record and the status line, as a task's is");
+    }
+    frames_load_drop();
+
+    /* A frame's document.lastModified is its own response's, and its
+     * document.referrer the parent's address. */
+    fake_answer(NULL,"https://b.test/f.html",200,"Content-Type: text/html\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\n",
+                "<p id=x>-</p><p id=r>-</p><script>x.textContent=document.lastModified;"
+                "document.getElementById('r').textContent=document.referrer</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    /* The time of day is the zone's: the date is enough to tell it from
+     * the parent's, which is undated and so reads now. */
+    check(a!=NULL && strncmp(frames_text_in(a,"x"),"10/21/2015 ",11)==0,
+          "frame scripts: a frame's document.lastModified is its own response's");
+    check(a!=NULL && os64_streq(frames_text_in(a,"r"),"https://fixture.test/"),
+          "frame scripts: a cross-origin frame's document.referrer is its parent's origin, by the default policy");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.referrer") &&
+          probe_text_is("out","https://fixture.test/page"),
+          "frame scripts: the page reads a same-origin frame's document.referrer as its own address");
+    frames_load_drop();
 
     /* Scripts off: the frame parses without them. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");

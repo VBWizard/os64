@@ -36,8 +36,16 @@ mutants = [
      '        if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {',
      '        if (frame_stop(c, os64_html_parser_script(l->parser)) == 99) {', CASES),
     ('frame-stopped-load-takes-no-step', YONDER,
-     'c->frame_going || c->load->stopped ||',
-     'c->frame_going ||', CASES),
+     '        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))',
+     '        if ((c->load->mail != NULL && !frame_left(c->load)))', CASES),
+    # A parse stopped for a member that serves no more goes on scriptless
+    # at the loads' turn, and owes the loop's tasks nothing.
+    ('frame-orphaned-stop-goes-on', YONDER,
+     '        if (frame_stop_orphaned(c)) {',
+     '        if (frame_stop_orphaned(c) && c == NULL) {', CASES),
+    ('frame-orphaned-stop-owes-no-task', YONDER,
+     '    return yonder_scripts_alive(m) && (!yonder_scripts_blocked(m)',
+     '    return (!yonder_scripts_blocked(m)', CASES),
     ('frame-stop-due-needs-a-stop', YONDER,
      '    if (c->load == NULL || !c->load->stopped)',
      '    if (c->load == NULL)', CASES),
@@ -58,6 +66,25 @@ mutants = [
     ('frame-member-releases-its-items', SCRIPTS,
      '    for (uint32_t i = 0; i < m->count; i++) {\n        release_item(m, &m->items[i]);\n',
      '    for (uint32_t i = 0; i < m->count; i++) {\n', CASES),
+    # A navigation's old member outlives an old binding it could not finish.
+    ('frame-navigate-unfinished-orphaned', SCRIPTS,
+     '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK) {',
+     '        if (os64_dom_depart_finish(old, &out) == OS64_JS_OK || gone != NULL) {', CASES),
+    # A root retired at a frame's first script says so.
+    ('frame-bind-failure-said', YONDER,
+     '    if (out.status != OS64_JS_OK)\n        frame_bind_failed(host, c, &out);\n',
+     '    if (out.status == (os64_js_status_t)-99)\n        frame_bind_failed(host, c, &out);\n', CASES),
+    # A member's document facts are its own, not its root's.
+    ('frame-own-last-modified', SCRIPTS,
+     '    m->options.last_modified = document != NULL ? document->last_modified : 0;\n', '', CASES),
+    # A member has no module map by any door.
+    ('frame-module-not-prepared', SCRIPTS,
+     '    if (modular && s->options.modern && s->frame != NULL) {',
+     '    if (modular && s->options.modern && s->frame == (void *)1) {', CASES),
+    ('frame-module-said-missing', SCRIPTS,
+     '        yonder_diag_missing(s->options.diag, "script",\n'
+     '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
+     '', CASES),
     # What C2b-2 builds is refused or absent meanwhile.
     ('frame-write-refused', YONDER,
      '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
