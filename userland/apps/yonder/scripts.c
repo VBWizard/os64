@@ -1802,6 +1802,7 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *f)
 
 static bool dispatch_event(yonder_scripts_t *s, const os64_html_node_t *node, const os64_dom_event_t *event,
                            bool *prevented, os64_js_outcome_t *out);
+static void activation_note(yonder_scripts_t *s, const os64_dom_event_t *event);
 
 // A frame's tasks run through its member, as a root's run through the
 // root: the member's per-task records start again, the task runs in the
@@ -1867,6 +1868,34 @@ bool yonder_frame_dispatch_fire(yonder_frame_t *f, const os64_html_node_t *node,
     if (!dispatch_event(m, node, event, NULL, out))
         return false;
     judged(m, out);
+    return true;
+}
+
+bool yonder_frame_input_fire(yonder_frame_t *f, const os64_html_node_t *node, const os64_dom_event_t *event,
+                             bool *prevented, os64_js_outcome_t *out)
+{
+    if (prevented != NULL)
+        *prevented = false;
+    if (!frame_task_begin(f, out))
+        return false;
+    yonder_scripts_t *m = f->own;
+    activation_note(m, event);
+    m->task_address = NULL;
+    m->task_us = -1;
+    m->written = 0;
+    if (!dispatch_event(m, node, event, prevented, out))
+        return false;
+    judged(m, out);
+    return true;
+}
+
+bool yonder_frame_pointer_fire(yonder_frame_t *f, const os64_dom_pointer_sample_t *sample,
+                               os64_dom_pointer_default_t action, void *opaque, bool *ran, os64_js_outcome_t *out)
+{
+    *ran = false;
+    if (!frame_task_begin(f, out))
+        return false;
+    (void)yonder_scripts_pointer(f->own, sample, action, opaque, ran, out);
     return true;
 }
 
@@ -3969,6 +3998,15 @@ void yonder_scripts_activate(yonder_scripts_t *s)
     if (s != NULL) {
         s->activated = true;
         s->activated_us = yonder_now_us();
+    }
+}
+
+void yonder_scripts_activate_since(yonder_scripts_t *s, int64_t at_us)
+{
+    if (s != NULL) {
+        s->activated = true;
+        if (at_us > s->activated_us)
+            s->activated_us = at_us;
     }
 }
 

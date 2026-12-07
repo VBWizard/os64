@@ -1052,7 +1052,9 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     /* window.focus() and blur(): the window a page is shown in is the
      * person's to raise or leave, so both do nothing here (HTML: blur()'s
      * steps are to do nothing; focus() on a top-level window only
-     * encourages the browser to bring it forward). */
+     * encourages the browser to bring it forward). A frame's window does
+     * nothing either, where other browsers move the focus into its
+     * document: a DEBTS.md row. */
     if (magic == V_FOCUS) return JS_UNDEFINED;
     if (magic == V_SCROLLING_ELEMENT) {
         const os64_html_node_t *node = d_node(dom, ctx, self);

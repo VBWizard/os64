@@ -12,6 +12,12 @@ static void pointer_move(int x, int y, unsigned buttons)
 {
     pointer_window(OS64_GUI_EVENT_MOUSE_MOVE,x,y,0,buttons);
 }
+/* An iframe's click: a stand-in (a box with no Page: frames off, or an
+ * iframe refused a Page, a sandboxed one) opens its source after the DOM
+ * click, a script's navigation and a cancel or removal taking precedence;
+ * with frames on, a framed iframe (a box with a Page, laid out or not,
+ * loading or not) is in no link, and its click opens nothing but what the
+ * parent's script asks. */
 static void pointer_frame_cases(void)
 {
     const char *handlers[] = {
@@ -20,16 +26,23 @@ static void pointer_frame_cases(void)
         "e.target.removeAttribute('src')", "e.target.setAttribute('src','')"
     };
     const char *destinations[] = {"/frame-source",NULL,NULL,"/changed","/chosen",NULL,NULL};
+    for (unsigned sandboxed=0;sandboxed<2;sandboxed++)
     for (unsigned i=0;i<sizeof(handlers)/sizeof(handlers[0]);i++) {
         char html[1024];
-        snprintf(html,sizeof(html),"<iframe id=f width=200 height=100 src=/frame-source></iframe>"
+        snprintf(html,sizeof(html),"<iframe id=f width=200 height=100 src=/frame-source%s></iframe>"
             "<p id=out>0</p><script>var n=0;document.getElementById('f').onclick=e=>{"
-            "document.getElementById('out').textContent=String(++n);%s};</script>",handlers[i]);
+            "document.getElementById('out').textContent=String(++n);%s};</script>",sandboxed ? " sandbox" : "",handlers[i]);
         loop_page(html);
         check(loop_settle() && g.page.tree!=NULL,"pointer frame: fixture arrives");
+        bool framed=s_frames_switch && !sandboxed;
+        check(framed ? g.page.first_child!=NULL : g.page.first_child==NULL,
+              "pointer frame: an iframe has a Page with frames on unless it is sandboxed");
         input_click_at("f");
         check(probe_text_is("out","1"),"pointer frame: exactly one DOM click");
-        if(destinations[i]) {
+        if(framed && i!=4) {
+            check(!g.stream.active && g.asker!=ASK_REQUEST,
+                  "pointer frame: a framed iframe's click opens nothing, frames on");
+        } else if(destinations[i]) {
             char expected[128];snprintf(expected,sizeof(expected),"http://fixture.test%s",destinations[i]);
             const yonder_trip_t *trip=pool_work.job;
             check(g.stream.active && trip && os64_streq(trip->url,expected),
@@ -49,12 +62,20 @@ static void pointer_frame_cases(void)
         loop_drop();
     }
     loop_modern_off=false;
-    loop_page("<iframe id=f src=#destination></iframe><p id=destination>here</p>");
-    check(loop_settle() && g.page.tree!=NULL,"pointer frame: same-document source arrives");
-    input_click_at("f");
-    check(!g.stream.active && strstr(g.page.way.url,"#destination") && scripts_live(),
-          "pointer frame: fragment source runs outside the completed input task");
-    loop_drop();
+    for (unsigned sandboxed=0;sandboxed<2;sandboxed++) {
+        loop_page(sandboxed ? "<iframe id=f sandbox src=#destination></iframe><p id=destination>here</p>"
+                            : "<iframe id=f src=#destination></iframe><p id=destination>here</p>");
+        check(loop_settle() && g.page.tree!=NULL,"pointer frame: same-document source arrives");
+        bool framed=s_frames_switch && !sandboxed;
+        input_click_at("f");
+        if(framed)
+            check(!g.stream.active && strstr(g.page.way.url,"#destination")==NULL && scripts_live(),
+                  "pointer frame: a framed fragment source's click moves the parent nowhere, frames on");
+        else
+            check(!g.stream.active && strstr(g.page.way.url,"#destination") && scripts_live(),
+                  "pointer frame: fragment source runs outside the completed input task");
+        loop_drop();
+    }
 }
 static void pointer_disabled_fieldsets(void)
 {
@@ -100,20 +121,27 @@ static void pointer_disabled_fieldsets(void)
 }
 static void pointer_link_policy(void)
 {
-    for (int mode=0;mode<4;mode++) {
+    /* Mode 3 is an iframe, mode 4 a sandboxed one, which is a stand-in in
+     * both modes: with frames on, mode 3 is a frame and opens nothing,
+     * and mode 4 keeps the stand-in's downgrade judged. */
+    for (int mode=0;mode<5;mode++) {
         loop_asked=loop_final="https://fixture.test/page";
         loop_encrypted=true;
         const char *scripts[]={"", "setTimeout(()=>document.getElementById('link').click(),100)",
-            "document.getElementById('link').onclick=e=>{e.preventDefault();location.href='http://fixture.test/script'}", ""};
+            "document.getElementById('link').onclick=e=>{e.preventDefault();location.href='http://fixture.test/script'}", "", ""};
         char html[600];
         snprintf(html,sizeof(html),"%s<script>%s</script>",mode==3 ?
-            "<iframe id=link width=200 height=100 src=http://fixture.test/source></iframe>" :
+            "<iframe id=link width=200 height=100 src=http://fixture.test/source></iframe>" : mode==4 ?
+            "<iframe id=link sandbox width=200 height=100 src=http://fixture.test/source></iframe>" :
             "<a id=link href=http://fixture.test/destination>Go</a>",scripts[mode]);
         loop_page(html);
         check(loop_settle() && g.page.tree!=NULL,"pointer: encrypted link fixture arrives");
         if(mode==1) { now_ms+=200;script_turn(); }
         if(mode!=1) input_click_at("link");
-        if(mode==1 || mode==2) {
+        if(mode==3 && s_frames_switch) {
+            check(g.page.first_child!=NULL && g.asker!=ASK_REQUEST && !g.stream.active,
+                  "pointer: a framed iframe's click asks nothing and opens nothing, frames on");
+        } else if(mode==1 || mode==2) {
             if(g.asker!=ASK_REQUEST || g.stream.active)
                 fprintf(stderr,"link policy mode=%d asker=%d stream=%d url=%s\n",mode,g.asker,g.stream.active,
                         pool_work.job ? ((const yonder_trip_t *)pool_work.job)->url : "-");
@@ -122,7 +150,7 @@ static void pointer_link_policy(void)
         } else {
             const yonder_trip_t *trip=pool_work.job;
             check(g.asker!=ASK_REQUEST && g.stream.active && trip && trip->metadata.activation &&
-                  os64_streq(trip->url,mode==3 ? "http://fixture.test/source" : "http://fixture.test/destination"),
+                  os64_streq(trip->url,mode>=3 ? "http://fixture.test/source" : "http://fixture.test/destination"),
                   "pointer: native link/frame downgrade follows without a script-navigation prompt");
         }
         bar_forget();

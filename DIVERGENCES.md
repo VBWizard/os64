@@ -318,10 +318,10 @@ page's script can see them.
   Web Animations stay pending, its CSS animations never tick, and
   its `ResizeObserver` and `IntersectionObserver` callbacks are never
   called, until a frame has a layout (F.9); its window hears no `resize`,
-  `scroll`, media list change, `popstate` or `hashchange`; and no input
-  reaches it, since the pointer and the keys over its box are its
-  parent's (F.10). Each is a DEBTS.md row booked with F.7.5; other
-  browsers deliver all of them.
+  `scroll`, media list change, `popstate` or `hashchange`; and of the
+  input that reaches it (F.10.1), its form controls take none and Tab
+  never enters it (F.10.2), and a link or a form's sender clicked in it does nothing
+  (F.10.3). Each is a DEBTS.md row; other browsers deliver all of them.
 - **A frame never offers to save what it was sent.** A frame's address
   that answers with something no page is made of (a download, an archive)
   fails the frame: an empty document, and a FAILED line on the page's
