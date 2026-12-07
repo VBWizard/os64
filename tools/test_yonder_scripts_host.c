@@ -16978,6 +16978,27 @@ static void frames_script_cases(void) {
     fake_reset();
     }
 
+    /* An about:blank frame made after an https page has finished its parse
+     * inherits the page's encryption, which the page's arrival carried
+     * (stream_finish): its document.cookie writes and reads as an
+     * encrypted page's, so its Secure cookies are its to see and set. */
+    loop_asked="https://fixture.test/p"; loop_encrypted=true;
+    loop_page("<p id=out>-</p>");
+    check(loop_settle() && !g.stream.active && g.page.scripts!=NULL,"frame scripts: an https page arrives");
+    loop_asked=NULL; loop_encrypted=false;
+    check(frames_js("document.body.appendChild(document.createElement('iframe'))"),
+          "frame scripts: the page appends an about:blank frame after its parse");
+    frames_scripts_settle();
+    fake_cookie_encrypted=-1; fake_cookie_set[0]=0;
+    check(frames_js("var d=document.querySelector('iframe').contentDocument;d.cookie='s=1; Secure'") &&
+          os64_streq(fake_cookie_set,"s=1; Secure") && fake_cookie_encrypted==1,
+          "frame scripts: its Secure cookie is written as an encrypted page's");
+    fake_cookie_encrypted=-1;
+    check(frames_js("out.textContent=document.querySelector('iframe').contentDocument.cookie") &&
+          probe_text_is("out",fake_cookie_read) && fake_cookie_encrypted==1,
+          "frame scripts: and read as one");
+    loop_drop();
+
     /* WHO A FRAME'S DOCUMENT ASKS AS (yonder.c script_requester): a script
      * the page inserts into its about:blank frame asks as the page's
      * origin, so its same-origin fetch of the page's own address goes out,
