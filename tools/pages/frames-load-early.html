@@ -21,7 +21,7 @@ the server then sends this page slowly, so the two frames above are met,
 and the first of them loads, before the script below has arrived. One
 frame is a plain document, the other wraps a frame that answers after 2
 seconds in a document with no script. A frame's window notes its load in
-<code>top.early</code> while this page has no script yet, and in this
+<code>top.notesBefore</code> while this page has no script yet, and in this
 page's log after. This page's load waits for both frames, though no
 script of this page existed when they were met. The lines come 8 seconds
 after the script runs, every one reading <code>pass</code>, and go to the
@@ -29,7 +29,7 @@ console too; with frames off they read <code>FAIL</code>. With scripts
 off, the record's <code>frames</code> line says 3 loaded and that the
 page's load did not stop waiting.</p>
 <script>
-var started = Date.now(), log = (window.early || []).slice(), at = {};
+var started = Date.now(), log = (window.notesBefore || []).slice(), at = {};
 function note(s) {
     log.push(s);
     at[s] = (Date.now() - started) / 1000;

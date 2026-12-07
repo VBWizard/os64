@@ -8,12 +8,12 @@
 // that frame's iframe load; ?who=gone removes its own iframe in its
 // window's load handler. Every one notes its window's load, with its
 // readiness then, in the page's log (top.note: the page is this file's
-// origin), or in top.early when the page's script has not run yet
+// origin), or in top.notesBefore when the page's script has not run yet
 // (frames-load-early.html's frames load before it does).
 var who = (location.search.match(/[?&]who=([^&]*)/) || ['', 'leaf'])[1];
 function tell(s) {
     if (typeof top.note === 'function') top.note(s);
-    else (top.early = top.early || []).push(s);
+    else (top.notesBefore = top.notesBefore || []).push(s);
 }
 document.getElementById('line').textContent = who;
 if (who === 'nest') {
