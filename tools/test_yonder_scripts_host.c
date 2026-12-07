@@ -16674,11 +16674,13 @@ static void frames_script_cases(void) {
 
     /* A scripted frame navigated, the old binding's finish refused: the
      * new document is the frame's, the old member waits for the root's
-     * retire (the drain finishes the old binding through it), and the
-     * page's drop returns the heap. */
+     * retire (the drain finishes the old binding through it: the storage
+     * change the old document left is committed through its providers),
+     * and the page's drop returns the heap. */
     {
     size_t before_unfinished=live;
-    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='old'</script>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='old';localStorage.setItem('left','behind')</script>");
     fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
