@@ -261,7 +261,8 @@ static void frames_paint_round(void) {
  * `style`, on a page scrolled to `sy`, is painted in the view though its
  * box lies out of it. With a budget for one layout it is laid out before
  * `b`, an earlier frame out of view, and its layout and a picture landing
- * in it each mark the view. */
+ * in it each mark the view: its box, or the whole view for a frame under a
+ * transform (damage_unbounded). */
 static void frames_seen_where_painted(const char *html_type, const char *style, int32_t sy, const char *what) {
     char html[512], line[160];
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
@@ -273,23 +274,28 @@ static void frames_seen_where_painted(const char *html_type, const char *style, 
     (void)frames_load_settle(NULL);
     frames_resources();
     scroll_to(0,sy);
-    uint32_t marked=s_damage_since.whole[WHOLE_FRAME];
+    uint32_t marked=s_damage_since.whole[WHOLE_FRAME], parts=s_damage_since.parts_frame;
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
     frames_budget(true);
     (void)frames_lay_out();
     frames_budget(false);
     Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+    os64_gui_rect_t v=g.view.bounds, r=s_parts_reach;
+    bool part_in_view=s_damage_since.parts_frame>parts && r.w>0 && r.h>0 &&
+                      r.x<v.x+v.w && r.x+r.w>v.x && r.y<v.y+v.h && r.y+r.h>v.y;
     snprintf(line,sizeof(line),"frames paint: %s is laid out first and marks the view",what);
-    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree==NULL && s_damage_since.whole[WHOLE_FRAME]==marked+1,line);
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree==NULL &&
+          (s_damage_since.whole[WHOLE_FRAME]==marked+1 || part_in_view),line);
     yonder_picture_job_t *job=(yonder_picture_job_t *)frames_picture_out();
     snprintf(line,sizeof(line),"frames paint: a picture landing in %s marks the view",what);
     if (a!=NULL && a->npics==1 && job!=NULL && job->generation==a->identity) {
         uint32_t *red=os64_calloc(20*20,4);
         yonder_picture_t product={.status=OS64_IMAGE_OK,.width=20,.height=20,
             .image={.width=20,.height=20,.pixels=red}};
-        marked=s_damage_since.whole[WHOLE_FRAME];
+        marked=s_damage_since.whole[WHOLE_FRAME]; parts=s_damage_since.parts_frame;
         picture_arrived(job,&product);
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
-        check(s_damage_since.whole[WHOLE_FRAME]==marked+1,line);
+        check(s_damage_since.whole[WHOLE_FRAME]==marked+1 || s_damage_since.parts_frame>parts,line);
     } else {
         check(false,line);
     }
