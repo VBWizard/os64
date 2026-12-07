@@ -68,7 +68,8 @@ typedef enum {
     YONDER_TR_RESIZES,          // observers: resize observers
     YONDER_TR_BEFORE_PAINT,     // observers: the work before a paint
     YONDER_TR_INTERSECTIONS,    // observers: intersection observers
-    YONDER_TR_IFRAMES,          // observers: iframes born and departed
+    YONDER_TR_IFRAMES,          // observers: iframes born and departed, and their subresources gathered
+    YONDER_TR_FRAME_LAYOUTS,    // observers: frames laid out
     YONDER_TR_PAINT,            // paint: the paint, and a second one the cost rule asks for
     YONDER_TR_MOTION_PAINTED,   // paint: what the animations hear of the paint
     YONDER_TR_BELLS,            // the turn's close: the bells the loop rings itself
