@@ -271,7 +271,7 @@ mutants = [
      '    if (p->frames_loading != 0)\n        return;\n    p->frames_wait_due = 0;\n',
      '    if (p->frames_loading != 0)\n        return;\n', CASES),
     ('frame-wait-outlives-departure', YONDER,
-     '    frames_wait_end(&g.page);\n', '', CASES),
+     '    frames_wait_end(&g.page);\n', '    (void)frames_wait_end;\n', CASES),
     # A COUNT REACHING ZERO MAKES SOMEBODY LOOK AGAIN, in a heard tree and
     # in one nobody hears.
     ('frame-count-zero-rings-nobody', YONDER,

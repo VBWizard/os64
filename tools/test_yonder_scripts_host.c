@@ -18218,6 +18218,31 @@ static void frames_load_event_cases(void) {
           load_count_true(&g.page),
           "frame load host gone: the frame loads unheard, the page is loaded, nothing waits");
     load_drop();
+    /* The same with the frame's load step already owed when the host goes
+     * (it waits for its sheet), so nothing new is owed after: the host's
+     * going is what puts up the page's mark (s_frames_hosts_moved). */
+    char *gone_body=frames_long_body("f</p><link rel=stylesheet href=s.css><p>",64*1024);
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,gone_body);
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    for (int i=0;i<60;i++) {
+        (void)loop_settle(); frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn();
+    }
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->nsheets==1 && a->sheets[0].waiting &&
+          g.page.frames_loading==1,
+          "frame load host gone: a frame's load step waits for its sheet, the page for the frame");
+    yonder_scripts_free(g.page.scripts);
+    g.page.scripts=NULL;
+    s_frames_hosts_moved=true;
+    frames_turn();
+    check(sheet_land("s.css","p{color:red}"),"frame load host gone: the sheet lands");
+    fload_settle();
+    check(a->loaded && g.page.loaded && g.page.frames_wait_due==0 && !g.page.frames_owed && load_count_true(&g.page),
+          "frame load host gone: the step owed before the host went is done unheard, and the page is loaded");
+    load_drop();
+    free(gone_body);
     /* The page's host retired by its budget while its wait is on: the
      * same, the frame's deferred script still out and its member serving
      * no more. */
