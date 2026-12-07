@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's scripts (IFRAME.md F.7.18,
-the as-built paragraph for C2b-1), against the scripted-page host's frame
+the as-built paragraphs for C2b-1 and C2b-2), against the scripted-page host's frame
 script cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 
@@ -107,15 +107,73 @@ mutants = [
      '        yonder_diag_missing(s->options.diag, "script",\n'
      '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
      '', CASES),
-    # What C2b-2 builds is refused or absent meanwhile.
-    ('frame-write-refused', YONDER,
-     '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
-     '        return OS64_HTML_BAD_ARGUMENT;',
-     '    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)\n'
-     '        return 0;', CASES),
-    ('frame-reads-loading', SCRIPTS,
-     '    timing_begun(&m->timing);',
-     '    timing_begun(&m->timing);\n    m->readiness = OS64_DOM_INTERACTIVE;', CASES),
+    # A frame's document.write during its parse writes into its own parser,
+    # and into no other parser that is live: the page's while it arrives,
+    # or another frame's.
+    ('frame-write-into-its-parser', YONDER,
+     '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)',
+     '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) != doc)', CASES),
+    ('frame-write-not-into-another-frame', YONDER,
+     '        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)',
+     '        if (c != NULL && c->load->parser != NULL && (os64_html_parser_document(c->load->parser) == doc || doc != NULL))',
+     CASES),
+    ('frame-write-not-into-the-arriving-page', YONDER,
+     '    os64_html_parser_t *parser = g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == opaque',
+     '    os64_html_parser_t *parser = g.stream.parser != NULL', CASES),
+    # A frame's parse end owes its DOMContentLoaded, which waits for its
+    # deferred scripts; a member made after the parse reads interactive.
+    ('frame-parse-end-owes-loaded', YONDER,
+     '    yonder_scripts_parse_ended(m);\n    c->frame_loaded_owed = true;',
+     '    yonder_scripts_parse_ended(m);', CASES),
+    ('frame-loaded-waits-for-defer', YONDER,
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
+    ('frame-loaded-after-ready-scripts', YONDER,
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_deferring(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)', CASES),
+    ('frame-loaded-after-due-timers', YONDER,
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)',
+     '    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m))', CASES),
+    # What a document is owed goes with it: one a navigation will replace,
+    # and one a commit replaced.
+    ('frame-navigation-drops-loaded-owed', YONDER,
+     '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));\n    c->frame_loaded_owed = false;',
+     '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));', CASES),
+    ('frame-commit-drops-loaded-owed', YONDER,
+     '    c->frame_navigated = true;\n    c->frame_loaded_owed = false;',
+     '    c->frame_navigated = true;', CASES),
+    # A navigation that loads nothing ends nothing.
+    ('frame-javascript-ends-nothing', YONDER,
+     '    if (verdict == WAY_FRAME_JAVASCRIPT)\n        return;\n    frame_load_end(c, true);',
+     '    frame_load_end(c, true);\n    if (verdict == WAY_FRAME_JAVASCRIPT)\n        return;', CASES),
+    # A window made while a load awaits its head or a text body's first
+    # bytes reads the shown document as parsed.
+    ('frame-parsed-while-no-parser', YONDER,
+     '    document->parsed = c->load == NULL || c->load->parser == NULL;',
+     '    document->parsed = c->load == NULL || c->load->has_head == false;', CASES),
+    ('frame-made-after-parse-interactive', SCRIPTS,
+     '    m->readiness = document != NULL && document->parsed ? OS64_DOM_INTERACTIVE : OS64_DOM_LOADING;',
+     '    m->readiness = OS64_DOM_LOADING;', CASES),
+    # A frame's navigation cancels its document's script fetches, and the
+    # superseded document asks for no script more.
+    ('frame-navigation-supersedes', SCRIPTS,
+     '        if (s->items[i].state == STATE_FETCHING)\n            release_item(s, &s->items[i]);\n}',
+     '        if (s->items[i].state == (State)99)\n            release_item(s, &s->items[i]);\n}', CASES),
+    ('frame-superseded-asks-for-nothing', SCRIPTS,
+     '    if (s->superseded)\n        return false;\n', '', CASES),
+    # A member's requests ask as its frame's origin (the origin table).
+    ('frame-request-origin-table', YONDER,
+     '    (void)script_requester(host, serial != 0 ? serial : 1, &origin);',
+     '    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);', CASES),
+    # ... and not as its root: its requests and its cookies; its storage,
+    # keyed by its binding's address.
+    ('frame-asks-not-as-its-root', SCRIPTS,
+     '    if (origin != NULL)\n        *origin = s->origin;\n    *address = requester_address(s);\n    return true;',
+     '    *address = s->root->url;\n    if (origin != NULL)\n        way_origin_of(*address, 0, origin);\n    return true;',
+     CASES),
+    ('frame-storage-not-its-roots', SCRIPTS,
+     '    options->url = s->url;',
+     '    options->url = s->frame != NULL ? s->root->url : s->url;', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []
