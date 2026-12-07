@@ -684,6 +684,75 @@ frames stopped at `FRAME_PAINT_DEPTH`, a frame's canvas drawing nothing
 and a script's change drawn, and a page with no frame painting the same
 pixels, allocations and clock reads with the switch off and on.
 
+**As built, F.10.1 (#863): input reaches a frame.** A person's pointer and
+keys reach the document they are in, whichever frame of the page on
+screen's tree that is (`frames_input.inc`, beside `pointer_input.inc`).
+THE DEEP HIT (`page_hit_deep`) takes the window point down through each
+laid-out frame whose content box holds it, through the scroll and every
+matrix its box is painted through, to the document it lands in, with the
+point in each level's viewport and document, as deep as the paint
+(`FRAME_PAINT_DEPTH`); a memo of the last frame entered (`s_hit_memo`)
+finds a resting pointer's frame without walking its parent's. THE HOVER
+CHAIN (`s_hover`) is what each document from the root down was last told
+the pointer is over: a parent hears its frame element entered and left
+and never a move, a press or a point inside, and a frame hears its own
+boundary events at its own coordinates. The Modern Web's input sends each
+document's samples through that document's own pointer state
+(`pointer_frames`, `hover_chain_modern`), the boundary samples saying no
+button is down, since a binding takes a sample's buttons for its own
+pressed state; a press in a frame keeps every sample in that frame until
+every button is up, its hit cut at the frame's document (`s_gesture`),
+which is other browsers' implicit capture across documents. The classic
+input queues the same boundaries as `mouseover` and `mouseout`, as it
+does at the root (no `mouseenter` or `mouseleave` there either), and
+follows no drag: a press in a frame is held for its release alone
+(`frame_press_hold`, `s_press_page`), and the click is the frame's when
+the release is on the node pressed. THE FOCUSED DOCUMENT (`s_focus_page`)
+is moved by a press: the window left hears `blur`, then the window
+reached hears `focus`, and no frame element hears either, which is
+Chrome's order in both directions (the capture logs
+F10_FOCUS_CAPTURE_chrome.txt and F10_FOCUS_CAPTURE_firefox.txt, taken
+with `tools/pages/frames-focus-capture.html`, agree on the elements and
+differ only in Firefox's way out, which also fires at the document).
+`activeElement` up the chain is the frame element and `hasFocus()` is
+true along the chain and false off it (`focus_chain_answer`); a
+cross-origin frame behaves as a same-origin one, `relatedTarget` null.
+Keys go to the focused document. Each input in a frame is one frame task
+judged at the root, F.7.5's accounting (`yonder_frame_input_fire`,
+`yonder_frame_pointer_fire`); a press or a key whose type the frame
+document's handler attributes name admits an untouched frame
+(`frame_door`, then `frame_join`), a move never does, and a press is the
+frame's and its ancestors' activation (`frames_touch`). A frame with a
+Page owns its click, so only a box with none keeps the stand-in's door
+to the source. `input_scrub` lets go of every state naming a frame or
+its document before the Page is freed or its document leaves it; a
+freed frame holding the focus gives it to its parent's document with no
+event. A page with no frame pays a few compares an input, and none of
+this runs. A move measured on the host's ASan build, mean of 2000
+(`YONDER_FRAMES_MOVE_NS=1`), takes about 8.5, 10.5 and 12.4 us in the
+Modern Web's input with no frame, in a frame and two deep, and 3.4, 5.0
+and 6.7 us in the classic, with no allocation and no clock read more
+than the frameless move's. Not built, each a DEBTS.md row: a frame's
+form controls and Tab (F.10.2), the scroll keys while a frame holds the
+focus (F.10.2, after F.9.4), a link or a form's sender clicked in a frame
+(F.10.3, which writes a MISSING line, `frame_click_record`), and a
+frame's `window.focus()`; the wheel into a frame is F.9.4's. Cases:
+`tools/test_yonder_scripts_host.sh`'s frames input cases
+(`YONDER_FRAMES_ONLY=input`, `tools/test_yonder_frames_input.inc`), in
+both input modes: a click in a same-origin and a cross-origin frame at
+its own point and none in its parent, a frame in a frame's click leaving
+no document above it pressed, a transformed frame hit where it is drawn,
+the hover chain into and out of a frame, a gesture dragged out of its
+frame and released outside, the focus moved in and out with its events
+and readings and a cross-origin frame's, keys to the focused document
+and the scroll keys scrolling nothing, admission by a press and none by
+a move, a link and a form's sender clicked in a frame and a click on its
+border, the scrub of a frame removed under the pointer, its press and
+the focus, and of one navigated under them, and the move's cost at
+depths 0, 1 and 2. QEMU pages: `tools/pages/frames-input.html` (served on two
+ports, `frames input 8/8`) and `frames-lamplighter.html` (line 4, WASD
+moves the keeper in its frame).
+
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
 browsing context owns its stable WindowProxy and target name, with a
