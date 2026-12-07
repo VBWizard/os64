@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - focus capture, a frame</title>
+<!--
+  The frame of frames-focus-capture.html: it reports every focus, blur,
+  focusin and focusout heard at its window, document and field to the page
+  holding it by postMessage, with the time on one clock, so the page can put
+  the lines of both documents in one order. Which frame it is comes from the
+  address (?who=same or ?who=cross).
+-->
+<style>
+html,body{height:100%;margin:0}
+body{background:#fff;font:15px sans-serif}
+input{font:15px sans-serif;width:120px;margin:10px}
+</style>
+<label><input id="f" value="frame field"></label>
+<script>
+(function () {
+    var who = (location.search.match(/who=(\w+)/) || [, 'frame'])[1], timer = 0;
+    function now() {
+        if (window.performance && performance.timeOrigin)
+            return performance.timeOrigin + performance.now();
+        return Date.now();
+    }
+    function name(node) {
+        if (node === null || node === undefined) return 'null';
+        if (node === window) return 'window';
+        if (node === document) return 'document';
+        if (node.nodeType === 1) return node.tagName.toLowerCase() + (node.id ? '#' + node.id : '');
+        return String(node);
+    }
+    function state() {
+        return 'active=' + name(document.activeElement) + ' hasFocus=' + document.hasFocus();
+    }
+    function say(line) {
+        parent.postMessage({time: now(), line: who + '    ' + line}, '*');
+    }
+    function heard(e) {
+        say(e.type + '  target=' + name(e.target) + '  related=' + name(e.relatedTarget) +
+            '  phase=' + e.eventPhase + '  | ' + state());
+        clearTimeout(timer);
+        timer = setTimeout(function () { say('settled  | ' + state()); }, 60);
+    }
+    var types = ['focus', 'blur', 'focusin', 'focusout'];
+    // The window in the capture phase hears each of them once: its own, and
+    // every one on its way to this document or any element of it.
+    for (var i = 0; i < types.length; i++)
+        window.addEventListener(types[i], heard, true);
+})();
+</script>
