@@ -984,7 +984,11 @@ int main(int argc, char **argv)
         if(dom_part("p2b-sweeps")){dom_p2b_sweep_cases();}
         if(dom_part("importmap-sweeps")){dom_import_map_sweep_cases();}
         if(dom_part("allocation-sweeps")){dom_allocation_cases();}
-        if(dom_part("allocation-full-sweeps")){dom_allocation_full_cases();}
+        if(dom_part("allocation-full-sweeps-0")){dom_allocation_full_cases(0,4);}
+        if(dom_part("allocation-full-sweeps-1")){dom_allocation_full_cases(1,4);}
+        if(dom_part("allocation-full-sweeps-2")){dom_allocation_full_cases(2,4);}
+        if(dom_part("allocation-full-sweeps-3")){dom_allocation_full_cases(3,4);}
+        if(dom_part("allocation-operation-sweeps")){dom_allocation_operation_cases();}
         if(dom_part("clone-allocation-sweeps")){dom_clone_allocation_cases();}
         if(dom_part("view-allocation-sweeps")){dom_view_allocation_cases();}
         if(dom_part("view-host-allocation-sweeps")){dom_view_host_allocation_cases();}
