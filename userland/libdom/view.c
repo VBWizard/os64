@@ -65,12 +65,20 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view)
     if (dom == NULL || dom->closed || dom->departure_finishing || dom->departure_finished) return;
     if (view != NULL) dom->view = *view;
     else os64_memset(&dom->view, 0, sizeof(dom->view));
+    dom->view_stepped = false;
+    // A view told by reads is not asked for here: its size is untold until
+    // a script reads it or a step takes it (os64_dom_view_step), so a size
+    // it never read owes no resize, and its lists are judged at the first
+    // step. Its provider may lay out to answer, which is a read's business,
+    // not a binding's.
+    if (dom->view.told_by_reads) {
+        os64_memset(&dom->view_seen, 0, sizeof(dom->view_seen));
+        dom->view_seen.width = dom->view_seen.height = -1;
+        dom->media_judged = dom->view_seen;
+        return;
+    }
     dom->view_seen = view_now(dom);
     dom->media_judged = dom->view_seen;
-    dom->view_stepped = false;
-    // A size told by reads is untold until a script reads it or a step
-    // takes it (os64_dom_view_step), so a size it never read owes no resize.
-    if (dom->view.told_by_reads) dom->view_seen.width = dom->view_seen.height = -1;
 }
 
 /* The members, by magic: each accessor's name, which a page's assignment

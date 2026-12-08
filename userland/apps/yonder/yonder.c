@@ -1075,12 +1075,18 @@ typedef struct Page {
     // (frames_lay_out), set and cleared within one walk.
     bool frame_later;
     // The viewport its sheets' media were last judged in (sheet_holds),
-    // and its view before its first layout (frame_view): its box's content
-    // box and the zoom it was found at (frame_view_found), 0 before it was
-    // found, and the settings the media queries read then.
+    // which is its view (frame_view): its box's content box in its
+    // parent's layout and the zoom that layout is at (frame_view_found),
+    // 0 before it was found, and the settings the media queries read then.
+    // A view read refreshes it when the parent's layout is not the one it
+    // was found in (frame_view_box): `frame_view_tree`, that layout's count
+    // among the trees given, and `frame_view_ticks`, the boxes' moves
+    // without a new tree then (s_trees_given, s_ticks_moved); both 0 until
+    // a view read finds it.
     int32_t frame_view_w, frame_view_h;
     uint32_t frame_view_zoom;
     bool frame_view_dark, frame_view_reduced_motion;
+    uint64_t frame_view_tree, frame_view_ticks;
     // What the layouts' walk last judged it at, whatever came of it (laid
     // out, refused, or found with no box or an empty one), once `on`: its
     // document's version, its form state's, its root's zoom and the
@@ -6045,9 +6051,11 @@ static int32_t frame_depth(const Page *c)
     return depth;
 }
 
-// `c`, before its first layout, found in content box `box` at `zoom`: the
-// viewport its view reads (frame_view) and its sheets' media are judged in
-// (sheet_holds), its sheets judged again when that or a setting moved.
+// `c` found in content box `box` at `zoom` (by the layouts' walk or a read
+// before its first layout, by a view read whenever its parent's layout is
+// newer: frame_view_box): the viewport its view reads (frame_view) and its
+// sheets' media are judged in (sheet_holds), its sheets judged again when
+// that or a setting moved.
 static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
     if (box.w == c->frame_view_w && box.h == c->frame_view_h && zoom == c->frame_view_zoom &&
@@ -6502,6 +6510,9 @@ static struct {
     os64_page_t *model;
     garb_cascade_t *cascade;
     flow_tree_t *tree;
+    // The tree's count among the trees given (s_trees_given), which a
+    // frame's view compares (frame_view_box).
+    uint64_t tree_given;
     Sheet *sheets;
     int32_t nsheets, ready;
     flow_reuse_inputs_t inputs;
@@ -6629,6 +6640,7 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     s_measured.dark = s_dark; s_measured.reduced_motion = s_reduce_motion;
     s_measured.cascade = s_measuring.cascade;
     s_measured.tree = s_measuring.tree;
+    s_measured.tree_given = s_measuring.tree_given;
     s_measured.sheets = s_measuring.sheets;
     s_measured.nsheets = s_measuring.nsheets;
     s_measured.ready = s_measuring.sheets_ready;
@@ -24210,59 +24222,101 @@ static int32_t css_whole(int32_t device, uint32_t zoom)
     return css > INT32_MAX ? INT32_MAX : (int32_t)css;
 }
 
-// FRAME `p`'s view, read with no layout (view_read). Under the page on
-// screen: its content box in CSS pixels at its root's zoom, as it was last
-// laid out (0 by 0 for one a read laid out with no box), else as its box
-// was last found while it waited for its first layout, else 0 by 0; and
-// its own scroll. Under a root not on screen: as it was last laid out, by
-// a read (frame_current), at that layout's zoom and its own scroll; else
-// as a read last found its box before its first layout (frame_view_found),
-// at the scroll asked for; else, for a frame of the root itself, its box
-// in the root's measured layout
-// when that layout stands for the root's document as it is now (made by
-// the root's own reads), at the scroll asked for; otherwise the window's
-// view stands, which a `resize` corrects once the frame's box is known,
-// since the frame's binding compares what a script last read
-// (told_by_reads).
+// The box lookups a frame's view made because its parent's layout was not
+// the one its view was found in (frame_view_box; the host's cases read it).
+static uint64_t s_frames_view_lookups;
+
+// `c`'s view found 0 by 0 at `zoom` in no layout of its parent's: the next
+// view read looks its box up again.
+static void frame_view_none(Page *c, uint32_t zoom)
+{
+    frame_view_found(c, (os64_gui_rect_t){0, 0, 0, 0}, zoom);
+    c->frame_view_tree = c->frame_view_ticks = 0;
+}
+
+// FRAME `c`'s view box: its iframe's content box in its parent's CURRENT
+// layout (device pixels) and the zoom that layout is at, in
+// c->frame_view_w, _h and _zoom; false when it has none to give. The
+// parent is made current through the door a box read takes, up to the
+// parent and no further (the frame's own layout is not its view): the
+// root by its own rule (script_current on screen, measured_for off it),
+// then a parent frame by frame_current. A frame with no box in that
+// layout or an empty one, past the paint's depth, or below a parent frame
+// that is boxless or still being parsed (which frame_current reads as laid
+// out at 0 by 0) has a box of 0 by 0; one whose parent could not be made
+// current (a root that could not be laid out or measured, a parent going
+// or refused) has none, which reads as 0 by 0 too. The box is looked up
+// only when the parent's layout is not the one it was last found in
+// (frame_view_tree, frame_view_ticks), so with nothing owed a view read
+// costs the door's compares and these.
+static bool frame_view_box(Page *c, int32_t width, int32_t height)
+{
+    Page *up = c->parent, *root = page_root(c);
+    const flow_tree_t *tree = NULL;
+    uint64_t given = 0;
+    uint32_t zoom = 0;
+    if (up == root && root == &g.page) {
+        if (!script_current(width, height, READ_RECTS))
+            return false;
+        tree = g.page.tree;
+        given = g.page.tree_given;
+        zoom = g.page.laid_zoom;
+    } else if (up == root) {
+        const os64_html_document_t *rd = root_doc(root);
+        if (rd == NULL || !measured_for(rd, width, height))
+            return false;
+        tree = s_measured.tree;
+        given = s_measured.tree_given;
+        zoom = s_measured.zoom;
+    } else {
+        FrameRead fr;
+        if (up->load != NULL && up->load->parser != NULL) {
+            frame_view_none(c, c->frame_view_zoom != 0 ? c->frame_view_zoom : g.zoom);
+            return true;
+        }
+        frame_current(up, width, height, READ_RECTS, &fr);
+        if (fr.tree == NULL || up->tree != fr.tree)
+            return false;
+        if (fr.width <= 0 || fr.height <= 0) {
+            frame_view_none(c, fr.zoom);
+            return true;
+        }
+        tree = fr.tree;
+        given = up->tree_given;
+        zoom = fr.zoom;
+    }
+    if (tree == NULL || given == 0)
+        return false;
+    if (given == c->frame_view_tree && s_ticks_moved == c->frame_view_ticks && zoom == c->frame_view_zoom)
+        return true;
+    s_frames_view_lookups++;
+    const flow_box_t *b = frame_depth(c) <= FRAME_PAINT_DEPTH ? flow_box_for(tree, c->frame) : NULL;
+    os64_gui_rect_t box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
+    if (box.w <= 0 || box.h <= 0)
+        box = (os64_gui_rect_t){0, 0, 0, 0};
+    frame_view_found(c, box, zoom);
+    c->frame_view_tree = given;
+    c->frame_view_ticks = s_ticks_moved;
+    return true;
+}
+
+// FRAME `p`'s view (view_read): its box in its parent's current layout in
+// CSS pixels at that layout's zoom (frame_view_box), 0 by 0 when it has
+// none; its own scroll once it is laid out, else the scroll asked for.
+// `outerWidth`, `devicePixelRatio` and `screen` stay the window's
+// (view_read), as in other browsers. A size read before the frame's box
+// was known is corrected by one `resize`, since the frame's binding
+// compares what a script read before its first view step (told_by_reads).
 static void frame_view(Page *p, os64_dom_view_t *out)
 {
-    Page *root = page_root(p);
-    if (root != &g.page && p->laid_zoom != 0) {
-        out->width = css_whole(p->laid_width, p->laid_zoom);
-        out->height = css_whole(p->laid_height, p->laid_zoom);
+    int32_t w = g.view.bounds.w > 0 ? g.view.bounds.w : 1, h = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
+    bool boxed = frame_view_box(p, w, h);
+    out->width = boxed ? css_whole(p->frame_view_w, p->frame_view_zoom) : 0;
+    out->height = boxed ? css_whole(p->frame_view_h, p->frame_view_zoom) : 0;
+    if (p->tree != NULL) {
         out->scroll_x = css_px(p->frame_scroll.x, p->laid_zoom);
         out->scroll_y = css_px(p->frame_scroll.y, p->laid_zoom);
-        return;
-    }
-    if (root != &g.page && p->frame_view_zoom != 0) {
-        out->width = css_whole(p->frame_view_w, p->frame_view_zoom);
-        out->height = css_whole(p->frame_view_h, p->frame_view_zoom);
-        if (p->scroll_asked) {
-            out->scroll_x = p->ask_x;
-            out->scroll_y = p->ask_y;
-        }
-        return;
-    }
-    if (root == &g.page) {
-        uint32_t zoom = root->laid_zoom != 0 ? root->laid_zoom : g.zoom;
-        bool laid = p->laid_zoom != 0;
-        out->width = css_whole(laid ? p->laid_width : p->frame_view_w, zoom);
-        out->height = css_whole(laid ? p->laid_height : p->frame_view_h, zoom);
-        out->scroll_x = css_px(p->frame_scroll.x, zoom);
-        out->scroll_y = css_px(p->frame_scroll.y, zoom);
-        return;
-    }
-    const os64_html_document_t *doc = root_doc(root);
-    const flow_box_t *b = p->parent == root && doc != NULL && s_measured.doc == doc && s_measured.tree != NULL &&
-                                  s_measured.version == os64_html_version(doc)
-                              ? flow_box_for(s_measured.tree, p->frame)
-                              : NULL;
-    if (b != NULL) {
-        os64_gui_rect_t content = yonder_content_rect(b);
-        out->width = css_whole(content.w, s_measured.zoom);
-        out->height = css_whole(content.h, s_measured.zoom);
-    }
-    if (p->scroll_asked) {
+    } else if (p->scroll_asked) {
         out->scroll_x = p->ask_x;
         out->scroll_y = p->ask_y;
     }

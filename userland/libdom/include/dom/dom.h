@@ -812,7 +812,7 @@ typedef struct {
 } os64_dom_view_t;
 
 typedef struct {
-    /* The view as it is now: no layout. */
+    /* The view as it is now: no layout, but for a view `told_by_reads`. */
     void (*read)(void *opaque, os64_dom_view_t *out);
     /* scrollTo's door: the page's layout made current, then the view
      * scrolled to (x, y), clamped as the host clamps any scroll; what the
@@ -840,8 +840,11 @@ typedef struct {
      * not announced by a `resize`, and a size the view then leaves is; an
      * axis it never read is taken by the step with no event. Once the step
      * has run, it compares with its own last run and a read records
-     * nothing, so a read never swallows a `resize`. A frame's host sets
-     * it, since a frame's first answers may come before its box is known. */
+     * nothing, so a read never swallows a `resize`. Such a view is not
+     * read by os64_dom_set_view, only by a script's read or a step, so its
+     * `read` may lay out to answer. A frame's host sets it, since a
+     * frame's first answers may come before its box is known, and its
+     * view is its box in its parent's current layout. */
     bool told_by_reads;
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a

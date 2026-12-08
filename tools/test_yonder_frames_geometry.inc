@@ -43,6 +43,7 @@ static void frames_reads_many(const char *html_type);
 static void frames_reads_unshown(const char *html_type);
 static void frames_reads_owed(const char *html_type);
 static void frames_view_cadence(const char *html_type);
+static void frames_view_rule(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
         return;
@@ -504,6 +505,7 @@ static void frames_reads_round(const char *html_type) {
     frames_reads_unshown(html_type);
     frames_reads_owed(html_type);
     frames_view_cadence(html_type);
+    frames_view_rule(html_type);
 }
 
 /* A FRAME'S VIEW STEP BESIDE ITS LOAD'S (realms_frame): a load held by a
@@ -607,6 +609,61 @@ static void frames_view_cadence(const char *html_type) {
     frames_scripts_settle();
     check(s_frames_view_steps==steps+1 && os64_streq(frames_read("A.n"),"2") && !a->frame_view_owed,
           "frames cadence: the view step owed after it runs once the clock reaches it");
+    frames_load_drop();
+}
+
+/* THE VIEW IS THE FRAME'S BOX IN ITS PARENT'S CURRENT LAYOUT
+ * (frame_view_box): read before any walk laid the frame out, it is the
+ * box; the parent's write is read back in the same task; the frame's own
+ * media queries agree with matchMedia there; a frame widened and then
+ * navigated reads the new width while its new document is parsed; and a
+ * thousand reads with nothing owed lay nothing out, look up no box and
+ * allocate nothing. */
+#define FRAMES_VIEW_CHILD "<style>body{margin:0}#b{width:50px;height:20px}</style><div id=b></div>" \
+    "<script>var w0=innerWidth</script>"
+static void frames_view_rule(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/v.html",200,html_type,FRAMES_VIEW_CHILD);
+    fake_answer(NULL,"https://fixture.test/n.html",200,html_type,FRAMES_VIEW_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>body{height:3000px}#a{top:2000px}</style><p id=r hidden></p>"
+                     "<iframe id=a src=v.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *a=frames_of(&g.page,"a");
+    if (a==NULL || a->frame_host==NULL) {
+        check(false,"frames view: the frame has a host");
+        frames_load_drop();
+        return;
+    }
+    check(a->tree==NULL && os64_streq(frames_read("[A.w0,A.innerWidth,A.innerHeight]"),"200,200,100") && a->tree==NULL,
+          "frames view: a frame off screen that no walk laid out reads its box, at its parse and after, "
+          "and a view read lays it out no more than that");
+    frames_reads_settle();
+    (void)frames_read("A.innerWidth");
+    uint64_t laid=s_frames_laid, total=geometry_layout_total, lookups=s_frames_view_lookups;
+    size_t made=attempts;
+    check(os64_streq(frames_read("(function(){var w=0;for(var i=0;i<10;i++)w+=A.innerWidth;return w})()"),"2000"),
+          "frames view: ten view reads");
+    size_t ten=attempts-made;
+    made=attempts;
+    check(os64_streq(frames_read("(function(){var w=0;for(var i=0;i<1000;i++)w+=A.innerWidth;return w})()"),"200000") &&
+          attempts-made==ten && s_frames_laid==laid && geometry_layout_total==total &&
+          s_frames_view_lookups==lookups,
+          "frames view: a thousand view reads with nothing owed lay nothing out, look up no box and allocate "
+          "nothing more than ten");
+    check(os64_streq(frames_read("(fa.style.width='260px',A.innerWidth)"),"260"),
+          "frames view: the parent widens the frame and reads its innerWidth in the same task: the new width");
+    check(os64_streq(frames_read("(fa.style.width='350px',(function(){var s=D.createElement('style');"
+                                 "s.textContent='@media (min-width:300px){#b{width:77px}}';D.head.appendChild(s);"
+                                 "return [A.matchMedia('(min-width:300px)').matches,"
+                                 "A.getComputedStyle(D.getElementById('b')).width]})())"),"true,77px") &&
+          os64_streq(frames_read("(fa.style.width='280px',[A.matchMedia('(min-width:300px)').matches,"
+                                 "A.getComputedStyle(D.getElementById('b')).width])"),"false,50px"),
+          "frames view: in the task that resized the frame, matchMedia in it agrees with its own media queries");
+    check(frames_js("var f=document.getElementById('a');f.style.width='240px';f.src='n.html'"),
+          "frames view: the parent widens the frame and navigates it");
+    frames_reads_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_read("[A.location.pathname,A.w0]"),"/n.html,240"),
+          "frames view: the new document's script reads the new width while it is parsed");
     frames_load_drop();
 }
 
@@ -816,6 +873,7 @@ static void frames_reads_unshown(const char *html_type) {
                       : shape==1 ? "<link rel=stylesheet href=late.css>" FRAMES_START_ROOT "<iframe id=a src=s.html></iframe>"
                       : FRAMES_START_ROOT "<iframe id=a src=s.html></iframe><iframe id=b src=o.html></iframe>"
                         "<iframe id=z src=s3.html style=display:none></iframe><iframe id=w src=s4.html></iframe>"
+                        "<iframe id=y src=o.html style=display:none></iframe>"
                         "<script src=slow.js></script><p>after</p>");
         }
         frames_start_settle();
@@ -830,6 +888,27 @@ static void frames_reads_unshown(const char *html_type) {
             Page *z=frames_start_frame("z");
             check(z!=NULL && os64_streq(frames_text_in(z,"o"),"0,0,0"),
                   "frames start: a frame with no box under a root not on screen reads zeros, not an exception");
+            /* A frame with no box holding one: after the inner frame's
+             * start-up box read, the outer frame's view is 0 by 0 (its box
+             * in the root's measured layout), never the window's, and the
+             * inner frame's is too (frame_view_box). */
+            Page *y=frames_start_frame("y"), *yi=y!=NULL ? frames_of(y,"i") : NULL;
+            check(yi!=NULL && os64_streq(frames_text_in(yi,"o"),"0,0,0") &&
+                  frames_in_js(y,"var p=document.createElement('p');p.id='o';document.body.appendChild(p);"
+                                 "p.textContent=innerWidth+','+innerHeight") &&
+                  os64_streq(frames_text_in(y,"o"),"0,0"),
+                  "frames start: under a root not on screen, a frame with no box holding one reads its view 0 by 0");
+            /* A frame two deep whose first layout is refused: its boxes
+             * read zeros, its view is its box in its parent's layout. */
+            Page *ib=frames_start_frame("b"), *ii=ib!=NULL ? frames_of(ib,"i") : NULL;
+            bool fresh=ii!=NULL && ii->tree==NULL;
+            geometry_refuse_doc=ii!=NULL ? page_doc(ii) : NULL;
+            check(fresh && frames_in_js(ii,"var r=document.getElementById('c').getBoundingClientRect();"
+                                           "document.getElementById('o').textContent=[r.width,innerWidth,innerHeight].join(',')") &&
+                  os64_streq(frames_text_in(ii,"o"),"0,120,60") && ii->frame_judged.refused,
+                  "frames start: two deep under a root not on screen, a frame whose first layout is refused reads "
+                  "zeros for its boxes and its box in its parent for its view");
+            geometry_refuse_doc=NULL;
             Page *w=frames_start_frame("w");
             check(w!=NULL && os64_streq(frames_text_in(w,"o"),"200,150"),
                   "frames start: under a root not on screen, a frame whose box was narrowed is laid out again at it");
