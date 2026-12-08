@@ -221,7 +221,8 @@ static yonder_cookies_mode_t s_cookies_asked;
 
 // THE ANIMATIONS' FRAMES (PILE3.md § The animation model): a frame is a
 // layout for an animation and the paint after it, on a frame of the
-// display (frame_plan.h). A page whose last frame — before it has had one,
+// display (frame_plan.h), the paint charged unless something else forced
+// it whole (whole_forced). A page whose last frame — before it has had one,
 // its last layout — took more than MOTION_COST_MS lays out for no
 // animation. Otherwise the next frame waits until twice the last one's
 // cost has passed since it ended — at most a third of the window's time
@@ -1001,7 +1002,8 @@ typedef enum {
 // the page's own work in it took on the counter (`own`, its tick, its
 // layout, or a tick not taken and the layout standing in for it,
 // motion_own); and what it cost in microseconds, that work and the
-// paint that shows it. `had` is false until the page has had one of that
+// paint that shows it unless something else forced that paint whole
+// (whole_forced). `had` is false until the page has had one of that
 // half; `painting` while its paint is to come, when `us` is its own work
 // alone. `us` is UINT64_MAX after one that failed: a layout out of memory,
 // or a tick that found no room with no layout to stand in.
@@ -2256,6 +2258,9 @@ static const char *s_marking_named;
 // says a mark is one.
 static uint64_t s_face_stamp;
 static bool s_tick_marking;
+// A frame's layout its animations asked for is marking what it shows
+// (frame_lay_out), for whole_forced.
+static bool s_motion_marking;
 // A video's new picture marks its box: no group holding a video is kept
 // (paint.c spoil), so no kept drawing changed and the stamp holds.
 static bool s_video_marking;
@@ -6632,7 +6637,11 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
         frame_scroll_to_fragment(c);
         c->frame_fragment[0] = '\0';
     }
+    // What a layout its animations asked for shows is their own mark
+    // (whole_forced).
+    s_motion_marking = for_motion;
     frames_mark(c, NULL);
+    s_motion_marking = false;
     css_pictures(c);
 }
 
@@ -6753,6 +6762,61 @@ typedef enum {
 static WholeBy s_whole_by;
 static os64_gui_rect_t s_parts_reach;
 
+// Whether a mark of the whole view by `by` FORCES the paint (s_whole_forced):
+// the whole view is something else's to paint, a scroll's, a layout's, and
+// no animation's frame is charged for it (motion_painted; PILE3.md § Before
+// a whole view is painted: "its paint is the scroll's"). Every reason, and
+// whether the animations that share the paint are charged for it:
+//   parts that reached across the view (WHOLE_PARTS)      charged
+//   an animations' layout that could not repaint only
+//     what it changed (WHOLE_REFUSED)                     charged
+//   one part as big as the view (WHOLE_BIG_PART)          charged
+//   the canvas's background (WHOLE_BACKDROP)              charged when a tick
+//     marks it (s_tick_marking), forced when a picture's frame does
+//   a frame's change under a group or a matrix, or past
+//     32 bits (WHOLE_FRAME)                               charged when the
+//     frame's tick or its animations' layout marks it (s_tick_marking,
+//     s_motion_marking), forced when anything else of the frame's does
+//   the page's layout (WHOLE_LAYOUT)                      forced
+//   a script's rebuild (WHOLE_SCRIPT)                     forced
+//   a scroll, the page's or a box's (WHOLE_SCROLL)        forced
+//   a picture arriving or moving (WHOLE_PICTURE)          forced
+//   a face arriving (WHOLE_FACE)                          forced
+//   the window: its size, its bars, a page arriving, the
+//     settings (WHOLE_WINDOW)                             forced
+//   libui's own marks: a hover, a focus (WHOLE_TOOLKIT)   forced, said by
+//     the paint (paint_counted), since libui marks without mark_whole
+// The three that grew from parts stay charged, so an animation too costly
+// by its own parts is still paused. A page whose every display frame is
+// forced whole (a scroll held down) is charged no paint while that lasts,
+// and is measured again at its first frame of parts.
+static bool whole_forced(WholeBy by)
+{
+    switch (by) {
+    case WHOLE_PARTS:
+    case WHOLE_REFUSED:
+    case WHOLE_BIG_PART:
+        return false;
+    case WHOLE_BACKDROP:
+    case WHOLE_FRAME:
+        return !s_tick_marking && !s_motion_marking;
+    case WHOLE_LAYOUT:
+    case WHOLE_SCRIPT:
+    case WHOLE_SCROLL:
+    case WHOLE_PICTURE:
+    case WHOLE_FACE:
+    case WHOLE_WINDOW:
+    case WHOLE_TOOLKIT:
+    case WHOLE_COUNT:
+        break;
+    }
+    return true;
+}
+
+// Whether a mark since the last paint forced the whole view (whole_forced),
+// taken by the paint (glass_paint).
+static bool s_whole_forced;
+
 // What changed the view from one `--damage-check` to the next (the
 // second's own rebuild or tick included), for a check that differs: a
 // stale part is one the change that made it did not mark, and that change
@@ -6774,8 +6838,9 @@ static bool s_damage_marking;
 // A frame's change is being marked (frames_mark), for the parts' count.
 static bool s_marking_frame;
 
-// The whole view marked for repainting, and by what (s_whole_by): `root`
-// marks the window's every widget, the view among them.
+// The whole view marked for repainting, by what (s_whole_by), and whether
+// that forces the paint (s_whole_forced): `root` marks the window's every
+// widget, the view among them.
 static void mark_whole(WholeBy by, bool root)
 {
     if (!s_tick_marking)
@@ -6783,6 +6848,7 @@ static void mark_whole(WholeBy by, bool root)
     s_damage_since.whole[by]++;
     if (s_whole_by == WHOLE_PARTS)
         s_whole_by = by;
+    s_whole_forced = s_whole_forced || whole_forced(by);
     os64_ui_mark_dirty(&g.ui, root ? &g.root : &g.view);
 }
 
@@ -14698,6 +14764,27 @@ static bool paint_lines(DiagText *t, DiagText *u)
                (unsigned long)(kept.bytes / 1024), (unsigned long)kept.entries, (unsigned long)(kept.budget / 1024));
     else
         dt_put(t, "; no paint cache");
+    // The frames' own caches (Page.frame_paint_cache), summed over the
+    // frames the page holds now: what a frame's paint found is in none of
+    // the window's counts above.
+    yonder_paint_cache_counts_t framed = {0};
+    uint32_t caches = 0;
+    PageWalk walk;
+    for (Page *c = page_walk_first(&walk); c != NULL; c = page_walk_next(&walk)) {
+        if (c->parent == NULL || c->frame_paint_cache == NULL || page_root(c) != &g.page)
+            continue;
+        yonder_paint_cache_counts_t k = yonder_paint_cache_counts(c->frame_paint_cache);
+        framed.hits += k.hits;
+        framed.made += k.made;
+        framed.evicted += k.evicted;
+        framed.bytes += k.bytes;
+        framed.entries += k.entries;
+        caches++;
+    }
+    if (caches > 0)
+        dt_put(t, "; the frames' paint caches (%u): %lu blocks found, %lu made, %lu let go for room; %lu KiB held "
+               "in %lu blocks", (unsigned)caches, (unsigned long)framed.hits, (unsigned long)framed.made,
+               (unsigned long)framed.evicted, (unsigned long)(framed.bytes / 1024), (unsigned long)framed.entries);
     // What the canvases' smoothed draws kept, among those blocks (canvas_keep.h).
     yonder_canvas_keep_counts_t canvases = yonder_canvas_keep_counts(g.canvas_keeps);
     if (canvases.kept + canvases.found + canvases.dropped + canvases.refused > 0)
@@ -15910,12 +15997,13 @@ static void picture_flags_free(bool *flags, bool *small)
 // one is under way (`on`), the counter's rate found when it began
 // (counter_per_ms_at, os64_micros' one read for them all before the
 // paint), and `paint`, the counter's ticks the window's paint took,
-// measured around it (motion_paint_counted): the one cost they share.
-// Each page's own work is its frame's alone (motion_own), so nothing a
-// page did, and nothing the loop did beside the paint, is charged to
-// another page.
+// measured around it (motion_paint_counted): the one cost they share,
+// unless `forced`, the paint forced whole by something else (whole_forced),
+// whose cost is that thing's and none of theirs. Each page's own work is
+// its frame's alone (motion_own), so nothing a page did, and nothing the
+// loop did beside the paint, is charged to another page.
 static struct {
-    bool on;
+    bool on, forced;
     uint64_t paint;
 } s_motion;
 
@@ -15924,6 +16012,7 @@ static void motion_begin(void)
     if (s_motion.on)
         return;
     s_motion.on = true;
+    s_motion.forced = false;
     s_motion.paint = 0;
     (void)counter_per_ms_at(os64_micros());
 }
@@ -15937,12 +16026,15 @@ static void motion_own(MotionFrame *f, uint64_t ticks)
     f->us = counter_us(ticks);
 }
 
-// The window's paint took `ticks` of the counter: while a display frame's
-// motion is under way, its frames share it (motion_painted).
-static void motion_paint_counted(uint64_t ticks)
+// The window's paint took `ticks` of the counter, `forced` whole or not
+// (glass_paint): while a display frame's motion is under way, its frames
+// share it (motion_painted).
+static void motion_paint_counted(uint64_t ticks, bool forced)
 {
-    if (s_motion.on)
-        s_motion.paint += ticks;
+    if (!s_motion.on)
+        return;
+    s_motion.paint += ticks;
+    s_motion.forced = s_motion.forced || forced;
 }
 
 // What page `p`'s animation frames are held to (MOTION_COST_MS), in
@@ -16072,7 +16164,8 @@ static bool ticks_run(const Page *p)
 
 // When page `p`'s animations next tick: when libflow says what its view
 // shows of them next changes (flow_motion_tick_due) and, after the last
-// tick ended, as long again as it and its painting took — so ticking
+// tick ended, as long again as it and the painting charged to it took
+// (motion_painted) — so ticking
 // spends at most half the time (frame_plan_half_due) — and never while a
 // frame waits for its paint (motion_unpainted) or a frame's layout its
 // animations asked for waits for the frames' walk (motion_owed). The tick
@@ -16883,7 +16976,8 @@ static void motion_tick(void)
 
 // A frame for an animation whose paint is done ends at `ended` and costs
 // its page's own work in it, its layout or its tick, and `paint_us`, the
-// paint that shows it.
+// paint that shows it as motion_painted charges it (none when something
+// else forced it whole).
 static void motion_frame_painted(MotionFrame *f, uint64_t ended, uint64_t paint_us)
 {
     if (!f->painting)
@@ -16897,7 +16991,8 @@ static void motion_frame_painted(MotionFrame *f, uint64_t ended, uint64_t paint_
 // it the shown page's frame for an animation and each of its moving
 // frames' (motion_frame_painted). Each is charged its own page's work and
 // the paint as it was measured (motion_paint_counted), which all of them
-// share whole. A frame that cost too much is its half's last
+// share whole, or no paint at all when it was forced whole
+// (whole_forced). A frame that cost too much is its half's last
 // (motion_pause_said says so).
 static void motion_painted(void)
 {
@@ -16912,7 +17007,7 @@ static void motion_painted(void)
     if (!painting)
         return;
     uint64_t ended = yonder_now_ms();
-    uint64_t paint_us = began ? counter_us(s_motion.paint) : 0;
+    uint64_t paint_us = began && !s_motion.forced ? counter_us(s_motion.paint) : 0;
     motion_frame_painted(&g.page.motion.layout, ended, paint_us);
     motion_frame_painted(&g.page.motion.tick, ended, paint_us);
     for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
@@ -16988,8 +17083,9 @@ static void frames_pause_said(void)
 // pixels each covers, and when one covers the whole view, what marked it —
 // `by`, else the parts when what they reach (`reach`) spans the view (a
 // full list that became one rectangle, or one part as big as the view),
-// else libui's own marks.
-static void paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy by,
+// else libui's own marks. True when libui's own marks covered the whole
+// view: they force the paint (whole_forced) without passing mark_whole.
+static bool paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy by,
                           os64_gui_rect_t reach)
 {
     bool whole = false;
@@ -17014,6 +17110,7 @@ static void paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy
     s_cost.rects += count;
     if (count > s_cost.rects_most)
         s_cost.rects_most = count;
+    return whole && by == WHOLE_TOOLKIT;
 }
 
 // A backdrop blurs what lies within its reach of anything that changed,
@@ -17067,8 +17164,10 @@ static void videos_glass_published(void);
 // (paint_counted). What marked the view is this paint's, so it starts
 // again here. Each part is first widened to the backdrops it reaches. The
 // videos on planes decide their places around the render (the Videos on
-// planes section), and the publish carries them.
-static void glass_paint(void)
+// planes section), and the publish carries them. True when the paint was
+// forced whole (whole_forced), for the display frame's motion
+// (motion_paint_counted).
+static bool glass_paint(void)
 {
     // The load's timeline and the thread reading time the whole of it as
     // drawing: the backdrops' marks, the kept drawings, the render and the
@@ -17079,8 +17178,10 @@ static void glass_paint(void)
     os64_gui_rect_t damage[PAINT_DAMAGE_MAX];
     WholeBy by = s_whole_by;
     os64_gui_rect_t reach = s_parts_reach;
+    bool forced = s_whole_forced;
     s_whole_by = WHOLE_PARTS;
     s_parts_reach = (os64_gui_rect_t){0, 0, 0, 0};
+    s_whole_forced = false;
     // One paint of the kept drawings for every part the view paints in it
     // (keep.h): a group asked about in two parts of one paint is not
     // asked about twice. One paint of the kept canvas pictures too
@@ -17112,7 +17213,7 @@ static void glass_paint(void)
         if (s_lt.on)
             yonder_lt_inside(&s_lt, YONDER_LT_IN_DRAWING, (uint64_t)(os64_micros() - drawn_from));
         tr_inside(YONDER_TR_IN_DRAWING, tr_drawn);
-        return;
+        return forced;
     }
     planes_hole(damage, count);
     planes_hides_let_go();
@@ -17122,11 +17223,12 @@ static void glass_paint(void)
     videos_glass_published();
     planes_release();
     lt_mark(g.page.diag, YONDER_LT_MARK_PAINT);
-    paint_counted(damage, count, by, reach);
+    forced = paint_counted(damage, count, by, reach) || forced;
     cost_fold(PS_RENDER, PS_PUBLISH);
     if (s_lt.on)
         yonder_lt_inside(&s_lt, YONDER_LT_IN_DRAWING, (uint64_t)(os64_micros() - drawn_from));
     tr_inside(YONDER_TR_IN_DRAWING, tr_drawn);
+    return forced;
 }
 
 // What the window loop does before each paint: a whole view's paint shows
@@ -34172,7 +34274,7 @@ int main(int argc, char **argv)
     // only a turn that finds nothing arms it.
     g.running = true;
     frame_follow();
-    glass_paint();
+    (void)glass_paint();
     g.native = os64_ui_dispatcher_native();
     os64_ui_window_backend_t backend = g.native;
     backend.poll = window_poll;
@@ -34235,7 +34337,7 @@ int main(int argc, char **argv)
             looking = false;
             yonder_bar_settled(&g.bar);
             bar_show(true);
-            glass_paint();
+            (void)glass_paint();
             continue;
         }
         if (g.relayout_due) {
@@ -34313,14 +34415,14 @@ int main(int argc, char **argv)
         tr_call(YONDER_TR_PAINT);
         // The paint the display frame's animations share, measured.
         uint64_t painted_from = cycles();
-        glass_paint();
-        motion_paint_counted(cycles_since(painted_from));
+        bool forced = glass_paint();
+        motion_paint_counted(cycles_since(painted_from), forced);
         bool painted_frame = frame_unpainted() || g.raf_painting;
         tr_call(YONDER_TR_MOTION_PAINTED);
         motion_painted();
         if (motion_pause_said()) {
             tr_call(YONDER_TR_PAINT);
-            glass_paint();
+            (void)glass_paint();
         }
         lt_step(YONDER_LT_CLOSE);
         tr_call(YONDER_TR_BELLS);

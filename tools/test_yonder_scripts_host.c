@@ -489,10 +489,13 @@ uint64_t yonder_now_ms(void) { now_reads++; uint64_t t=now_ms; now_ms+=now_step;
 uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_step; return t; }
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
- * (frame_answered), for the case's next turn of frame work. */
+ * (frame_answered), for the case's next turn of frame work. The window
+ * painted since anything marked before it, so no mark made then forces
+ * this frame's paint (s_whole_forced). */
 static void host_frame(void)
 {
     frame_close();
+    s_whole_forced = false;
     s_frames.asked = true;
     uint64_t number = s_frames.number + 1, blank = yonder_now_us();
     os64_gui_event_t ev = {.type = OS64_GUI_EVENT_FRAME,
@@ -1080,10 +1083,13 @@ static void layout_delay_spend(void) {
 }
 /* The window loop's paint, `us` long: on the clock, and on the counter as
  * the loop measures it (motion_paint_counted), at the rate last found,
- * rounded up as layout_delay_spend rounds. */
+ * rounded up as layout_delay_spend rounds; forced whole when a mark since
+ * the last one forced it, taken as glass_paint takes it. */
 static void host_paint(int64_t us) {
     clock_us+=us;
-    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000);
+    bool forced=s_whole_forced;
+    s_whole_forced=false;
+    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000,forced);
 }
 /* A tick refused as one whose lists find no room is (flow_motion_tick):
  * every tree's with `tick_refuse`, `tick_refuse_tree`'s alone. */
@@ -2138,6 +2144,54 @@ static void tick_cases(void) {
     (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
     clock_step=0;
+}
+
+/* A FORCED WHOLE VIEW IS NO TICK'S COST, THE PAGE'S OWN (whole_forced): a
+ * paint over MOTION_COST_MS in a display frame where the page ticked, the
+ * page scrolled or laid out in it, is charged to no tick, and the page
+ * ticks on; the same paint of the tick's own parts stops it (tick_cases).
+ * The frames' are frames_motion_forced. */
+static void forced_root_scroll(void) { scroll_to(0,40); }
+static void forced_root_layout(void) { (void)relayout(true); }
+static void tick_forced_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    void (*const forced[])(void)={forced_root_scroll,forced_root_layout};
+    const WholeBy by[]={WHOLE_SCROLL,WHOLE_LAYOUT};
+    const char *const said[]={
+        "ticks: the page scrolled in a display frame it ticked in: the paint past the rule is charged to no tick",
+        "ticks: the page laid out in a display frame it ticked in: the paint past the rule is charged to no tick"};
+    for (int i=0;i<2;i++) {
+        now_ms=100;
+        probe_page(kTickPage,false);
+        relayout(true);
+        now_ms=600;
+        frame_tick();
+        bool ticked=g.page.motion.tick.painting;
+        uint64_t marked=s_damage_since.whole[by[i]];
+        forced[i]();
+        host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+        motion_painted();
+        check(ticked && s_damage_since.whole[by[i]]>marked && ticks_run(&g.page) && tick_next()!=YONDER_NEVER &&
+              g.page.motion.tick.us<10000,said[i]);
+        if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+        now_ms=900;
+        frame_tick();
+        host_paint(2000); now_ms=902;
+        motion_painted();
+        check(g.page.motion.tick.began==900 && ticks_run(&g.page),
+              i==0 ? "ticks: after the scroll, the page ticks at its next display frame"
+                   : "ticks: after the layout, the page ticks at its next display frame");
+        probe_drop();
+    }
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
 /* A LAYOUT REPAINTS WHAT IT CHANGED (YONDER_PERF.md § perf-4): a layout
@@ -10488,13 +10542,20 @@ static void whole_view_cases(void) {
     mark_whole(WHOLE_SCRIPT,false);
     mark_whole(WHOLE_SCROLL,true);
     check(s_whole_by==WHOLE_SCRIPT && g.ui.any_dirty,"whole views: the first whole mark since the paint names it");
+    check(s_whole_forced,"whole views: a whole mark by a script forces the paint");
+    s_whole_forced=false;
     cost_reset();
-    paint_counted(&view,1,WHOLE_SCRIPT,(os64_gui_rect_t){0,0,0,0});
-    paint_counted(&view,1,WHOLE_PARTS,view);
-    paint_counted(&view,1,WHOLE_PARTS,small);
-    paint_counted(&view,1,WHOLE_PARTS,(os64_gui_rect_t){0,0,0,0});
-    paint_counted(&small,1,WHOLE_SCROLL,small);
-    paint_counted(&(os64_gui_rect_t){0,0,800,600},1,WHOLE_PARTS,(os64_gui_rect_t){-5,0,900,700});
+    /* The paint says when libui's own marks covered the view, which force
+       it too (whole_forced) without passing mark_whole. */
+    bool toolkit[6];
+    toolkit[0]=paint_counted(&view,1,WHOLE_SCRIPT,(os64_gui_rect_t){0,0,0,0});
+    toolkit[1]=paint_counted(&view,1,WHOLE_PARTS,view);
+    toolkit[2]=paint_counted(&view,1,WHOLE_PARTS,small);
+    toolkit[3]=paint_counted(&view,1,WHOLE_PARTS,(os64_gui_rect_t){0,0,0,0});
+    toolkit[4]=paint_counted(&small,1,WHOLE_SCROLL,small);
+    toolkit[5]=paint_counted(&(os64_gui_rect_t){0,0,800,600},1,WHOLE_PARTS,(os64_gui_rect_t){-5,0,900,700});
+    check(!toolkit[0] && !toolkit[1] && toolkit[2] && toolkit[3] && !toolkit[4] && !toolkit[5],
+          "whole views: a paint whose whole view is libui's own marks says so, and no other paint does");
     check(s_cost.paints==6 && s_cost.whole==5 && s_cost.whole_by[WHOLE_SCRIPT]==1 &&
           s_cost.whole_by[WHOLE_PARTS]==2 && s_cost.whole_by[WHOLE_TOOLKIT]==2 && s_cost.whole_by[WHOLE_SCROLL]==0 &&
           s_cost.pixels==5ull*800*560+400,
@@ -20757,6 +20818,7 @@ int main(void)
     motion_cases();
     motion_part_cases();
     tick_cases();
+    tick_forced_cases();
     edit_and_kind_changes();
     field_selection_hook();
     field_selection_click();

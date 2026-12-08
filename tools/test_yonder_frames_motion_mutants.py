@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's motion (IFRAME.md F.8, its
-as-built paragraph), against the scripted-page host's frames motion cases:
-a mutant is CAUGHT when they fail, and MISSED when they pass, which means a
-test is missing and gets written. A build failure is neither.
+as-built paragraph, and F.9.7's forced paints and paint line), against the
+scripted-page host's frames motion cases, or the page on screen's own cases
+or the frames' paint cases where a mutant names those: a mutant is CAUGHT
+when they fail, and MISSED when they pass, which means a test is missing
+and gets written. A build failure is neither.
 
 The shape is test_yonder_frame_scripts_mutants.py's: each mutant is applied
-to the worktree's copy of its file, the cases are run with the frames switch
-on (YONDER_FRAMES_ONLY=motion runs them alone), and the file is put back
+to the worktree's copy of its file, its cases are run (the frames switch on
+and YONDER_FRAMES_ONLY=motion for most, which runs them alone), and the file is put back
 from the bytes read before the change, checked byte for byte, whatever
 happens. Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -28,6 +30,11 @@ SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 FLOW = 'userland/libflow/flow.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=motion bash tools/test_yonder_scripts_host.sh'
+# The page on screen's own cases (tick_forced_cases among them) are the
+# suite's, run with frames off; the record's paint line is the frames'
+# paint cases'.
+ROOT = 'YONDER_FRAMES=off bash tools/test_yonder_scripts_host.sh'
+PAINT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=paint bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's motion
 # keeps; none supplies a replacement expectation.
@@ -199,8 +206,8 @@ mutants = [
     # Each page is charged its own work and the paint, measured, which they
     # share (s_motion, motion_paint_counted, motion_painted).
     ('paint-not-measured', YONDER,
-     '        s_motion.paint += ticks;',
-     '        (void)ticks;', CASES),
+     '    s_motion.paint += ticks;',
+     '    (void)ticks;', CASES),
     ('paint-carried-to-the-next-motion', YONDER,
      '    s_motion.paint = 0;',
      '', CASES),
@@ -360,6 +367,81 @@ mutants = [
     ('new-document-keeps-the-layout-time', YONDER,
      '    c->laid_ticks = 0;\n',
      '', CASES),
+    # A paint something else forced whole is no animation's cost (F.9.7,
+    # whole_forced), the frames' and the root's.
+    ('forced-paint-charged', YONDER,
+     '    uint64_t paint_us = began && !s_motion.forced ? counter_us(s_motion.paint) : 0;',
+     '    uint64_t paint_us = began ? counter_us(s_motion.paint) : 0;', CASES),
+    ('forced-paint-charged-root', YONDER,
+     '    uint64_t paint_us = began && !s_motion.forced ? counter_us(s_motion.paint) : 0;',
+     '    uint64_t paint_us = began ? counter_us(s_motion.paint) : 0;', ROOT),
+    ('forced-not-carried-to-the-motion', YONDER,
+     '    s_motion.forced = s_motion.forced || forced;',
+     '    (void)forced;', CASES),
+    ('forced-not-taken-at-the-mark', YONDER,
+     '    s_whole_forced = s_whole_forced || whole_forced(by);',
+     '', CASES),
+    ('forced-kept-into-the-next-frame', YONDER,
+     '    s_motion.on = true;\n    s_motion.forced = false;',
+     '    s_motion.on = true;', CASES),
+    # The three that grew from parts stay charged.
+    ('parts-forced', YONDER,
+     '    case WHOLE_PARTS:\n    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n        return false;',
+     '    case WHOLE_PARTS:\n        return true;\n    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n        return false;',
+     CASES),
+    ('refused-forced', YONDER,
+     '    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n        return false;',
+     '    case WHOLE_REFUSED:\n        return true;\n    case WHOLE_BIG_PART:\n        return false;', CASES),
+    ('big-part-forced', YONDER,
+     '    case WHOLE_BIG_PART:\n        return false;',
+     '    case WHOLE_BIG_PART:\n        return true;', CASES),
+    # A tick's or an animations' layout's own whole mark stays charged.
+    ('tick-marked-frame-forced', YONDER,
+     '        return !s_tick_marking && !s_motion_marking;',
+     '        return !s_motion_marking;', CASES),
+    ('motion-layout-marked-frame-forced', YONDER,
+     '        return !s_tick_marking && !s_motion_marking;',
+     '        return !s_tick_marking;', CASES),
+    ('motion-marking-not-set', YONDER,
+     '    s_motion_marking = for_motion;\n',
+     '', CASES),
+    ('backdrop-frame-always-charged', YONDER,
+     '        return !s_tick_marking && !s_motion_marking;',
+     '        return false;', CASES),
+    # Each of the reasons that force the paint.
+    ('scroll-charged', YONDER,
+     '    case WHOLE_SCROLL:\n', '    case WHOLE_SCROLL:\n        return false;\n', CASES),
+    ('scroll-charged-root', YONDER,
+     '    case WHOLE_SCROLL:\n', '    case WHOLE_SCROLL:\n        return false;\n', ROOT),
+    ('layout-charged', YONDER,
+     '    case WHOLE_LAYOUT:\n', '    case WHOLE_LAYOUT:\n        return false;\n', CASES),
+    ('layout-charged-root', YONDER,
+     '    case WHOLE_LAYOUT:\n', '    case WHOLE_LAYOUT:\n        return false;\n', ROOT),
+    ('script-charged', YONDER,
+     '    case WHOLE_SCRIPT:\n', '    case WHOLE_SCRIPT:\n        return false;\n', CASES),
+    ('picture-charged', YONDER,
+     '    case WHOLE_PICTURE:\n', '    case WHOLE_PICTURE:\n        return false;\n', CASES),
+    ('face-charged', YONDER,
+     '    case WHOLE_FACE:\n', '    case WHOLE_FACE:\n        return false;\n', CASES),
+    ('window-charged', YONDER,
+     '    case WHOLE_WINDOW:\n', '    case WHOLE_WINDOW:\n        return false;\n', CASES),
+    # libui's own whole marks force the paint, said by the paint.
+    ('toolkit-charged', YONDER,
+     '    return whole && by == WHOLE_TOOLKIT;',
+     '    return false;', ROOT),
+    ('toolkit-forces-every-whole-paint', YONDER,
+     '    return whole && by == WHOLE_TOOLKIT;',
+     '    return whole;', ROOT),
+    # The frames' paint caches on the record's paint line.
+    ('frames-caches-not-said', YONDER,
+     '        caches++;\n',
+     '', PAINT),
+    ('frames-caches-hits-not-summed', YONDER,
+     '        framed.hits += k.hits;\n',
+     '', PAINT),
+    ('frames-caches-made-not-summed', YONDER,
+     '        framed.made += k.made;\n',
+     '', PAINT),
 ]
 
 caught, missed, unbuilt = [], [], []

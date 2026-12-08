@@ -2153,8 +2153,14 @@ that marks it all — brings the ticking animations the view shows to now
 when any is behind (`flow_motion_tick_due`, unpaced): a scroll may bring
 an animation into view whose last tick is long past, since nothing out
 of view was due. So such a paint shows every ticking animation at the
-time it is painted. It is no tick's frame: its paint is the scroll's. A
-paint of a part (a picture's frame) does not tick: what it repaints of
+time it is painted. It is no tick's frame: its paint is the scroll's.
+As built (F.9.7, yonder `whole_forced`): a whole view marked by anything
+but the animations' own parts, or parts that grew to it, forces the
+paint, and no page that ticked or was laid out for its animations in that
+display frame is charged for it, the root and its frames alike; a page
+whose every display frame is forced whole (a scroll held down) is
+charged no paint while that lasts, and is measured again at its first
+frame of parts. A paint of a part (a picture's frame) does not tick: what it repaints of
 an animation is what is on the glass beside it already, and a tick would
 join its marks to the part's.
 
