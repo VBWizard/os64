@@ -1673,39 +1673,8 @@ static void fi_forms_cost(bool modern) {
         fprintf(stderr,"typing: %llu builds, %llu compares, %llu places of the frame, %llu of the others\n",
                 (unsigned long long)(s_forms_lists-lists),(unsigned long long)(s_forms_tree_compares-compares),
                 (unsigned long long)(a->fw_places-own),(unsigned long long)(others_now-others));
-    {
-        FormWidget *pw=fi_widget(&g.page,"p1");
-        fprintf(stderr,"TEMPDIAG before: p1 w=%p hidden %d bounds %d,%d clip %d,%d %dx%d clipped %d focus=%p view=%p\n",
-                pw?(void*)pw->w:NULL,pw?pw->w->hidden:-1,pw?pw->w->bounds.x:0,pw?pw->w->bounds.y:0,
-                pw?pw->w->clip.x:0,pw?pw->w->clip.y:0,pw?pw->w->clip.w:0,pw?pw->w->clip.h:0,pw?(int)pw->w->clipped:-1,
-                (void*)g.ui.focus,(void*)&g.view);
-        fi_ui_click(410,25);
-        int idx=-1;
-        for (int32_t i=0;i<g.nfw;i++) if (g.fw[i]->w==g.ui.focus) idx=i;
-        const os64_html_attr_t *id=idx>=0&&g.fw[idx]->node?os64_html_attr(g.fw[idx]->node,"id"):NULL;
-        fprintf(stderr,"TEMPDIAG after typing: p1 focused %d, focus widget %d (%s, %s), grab %p, focus page %p\n",
-                (int)fi_focused(&g.page,"p1"),idx,idx>=0&&g.fw[idx]->page==&g.page?"root":"frame",id?id->value:"-",
-                (void*)g.ui.grab,(void*)s_focus_page);
-    }
     fi_paint_end();
     frames_load_drop();
-    for (int v=0;v<8;v++) {
-        for (int i=0;i<16;i++)
-            fake_answer(NULL,urls[i],200,FI_HTML_TYPE,(v&4) ? "<p>none</p>" : "<style>input{width:10px}</style><input id=q>");
-        Page *b=fi_page_around(FI_W_BEFORE,(v&1) ? fi_sixteen("iframe") : "","https://fixture.test/f.html",
-                               FI_W_CHILD "<input id=f1><p id=log></p>",modern);
-        if (v&2) { fi_pass(); fi_pass(); }
-        fi_ui_click(110,60);
-        if (v&2) fi_pass();
-        int inframe=fi_focused(b,"f1");
-        fi_ui_click(410,25);
-        if (v&2) fi_pass();
-        int a1=fi_focused(&g.page,"p1");
-        fprintf(stderr,"TEMPDIAG v%d (sixteen %d passes %d controls-in-sixteen %d): frame %d, p1 after click %d, fwc %d\n",
-                v,v&1,(v>>1)&1,!((v>>2)&1),inframe,a1,(int)g.page.frames_with_controls);
-        fi_paint_end();
-        frames_load_drop();
-    }
 
     /* A task that writes a form state makes the compare's walk: one visit a
      * frame of the tree, sixteen here, building, laying out and allocating
