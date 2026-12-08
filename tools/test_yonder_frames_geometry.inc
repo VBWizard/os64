@@ -524,6 +524,17 @@ static void frames_reads_owed(const char *html_type) {
           "frames owed: the frames' turn after the retire clears the frame's mark and the root's count");
     check(!frame_task_due(a,yonder_now_ms()) && !scripts_owed_at(g.page.scripts,&g.page,yonder_now_ms()),
           "frames owed: an idle pass after it owes nothing");
+    /* After the retire nothing can hear the frame's view: a layout at a
+     * new zoom (what a window resize does to its box) and a scroll of it
+     * mark nothing (frame_view_owe), so an idle pass still owes nothing. */
+    g.zoom=1500;
+    (void)page_lay_out(&g.page,800,600,g.zoom,&g.page);
+    (void)frames_lay_all();
+    (void)frame_scroll_set(a,(flow_point_t){0,10});
+    g.zoom=1000;
+    check(a->laid_zoom==1500 && !a->frame_view_owed && g.page.frames_view_owed==0 &&
+          !frame_task_due(a,yonder_now_ms()) && !scripts_owed_at(g.page.scripts,&g.page,yonder_now_ms()),
+          "frames owed: after the retire, a layout and a scroll of the frame mark no view step");
     frames_load_drop();
     free(framed);
 }

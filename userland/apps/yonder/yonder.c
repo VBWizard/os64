@@ -4078,10 +4078,12 @@ static uint64_t s_frames_view_reads, s_frames_view_steps;
 // laid size, zoom or settings (frame_lay_out), or its scroll
 // (frame_scroll_set). Marked here and counted at its root, so its view
 // step runs in a turn of its once due (frame_view_due, frame_view_turn),
-// and a tree with nothing marked asks no frame's view.
+// and a tree with nothing marked asks no frame's view. A frame whose host
+// cannot take a turn (none, or ended with its root's retire) is never
+// marked, so no mark waits for a turn that will not come.
 static void frame_view_owe(Page *c)
 {
-    if (c->frame_view_owed || c->frame_host == NULL)
+    if (c->frame_view_owed || !yonder_scripts_alive(yonder_frame_member(c->frame_host)))
         return;
     c->frame_view_owed = true;
     page_root(c)->frames_view_owed++;
