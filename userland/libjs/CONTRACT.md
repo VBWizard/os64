@@ -592,7 +592,8 @@ classes. It is independent of script-provenance presence and incumbent
 suppression. C-function-data and optimized-iterator bodies retain their
 incoming `ctx` argument while CURRENT reports their defining realm; a data
 function made with `JS_NewCFunctionDataOwnRealm` (patch 0051) is handed its
-defining context instead, and CURRENT and NATIVE_CALLER read the same. Bound and
+defining context instead, while CURRENT still reports the defining realm and
+NATIVE_CALLER the incoming one. Bound and
 proxy dispatch preserve current until a target or trap enters its own context.
 Unknown custom call classes mask CURRENT; the wrapper refuses the query
 instead of assigning the surrounding caller's realm to unclassified code.
@@ -646,7 +647,8 @@ setter retains its FAILED_RUNTIME entry refusal. Script hosts, loaders, module l
 Promise `then` belong to each realm. A borrowed script function's dynamic
 import uses its code realm's loader. Output handles, console group depth,
 counts, timers and Intl belong to the installing realm. QuickJS data-bearing
-native callbacks receive the caller's context, so console methods and module
+native callbacks made with `JS_NewCFunctionData` receive the caller's context
+(an own-realm one, patch 0051, receives its own), so console methods and module
 watchers retain their owner's slot explicitly in their function data.
 
 Rejection lookup is keyed by promise identity across the engine. Each record
