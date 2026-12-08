@@ -206,6 +206,48 @@ static size_t frames_motion_events(bool scrolled) {
     frames_load_drop();
     return live-before;
 }
+/* THE MOVING LIST (Page.frames_moving): a frame whose layout leaves motion
+ * to show is on its root's list, a still one is not; the list moves with
+ * the root's frames when the root changes slots (page_move), the frame
+ * still naming the root it is under; a frame navigated to a still
+ * document, and one removed, leave it. */
+static size_t frames_motion_list(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>@keyframes k{to{margin-left:5px}}#b{animation:k 1s infinite}</style><div id=b>b</div>");
+    fake_answer(NULL,"https://fixture.test/s.html",200,html_type,"<div id=b>still</div>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<div id=b>still too</div>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>"
+                     "<iframe id=s src=s.html style=top:200px></iframe>","https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a"), *s=frames_of(&g.page,"s");
+    check(a!=NULL && s!=NULL && a->tree!=NULL && s->tree!=NULL && g.page.frames_moving==a && a->moving &&
+          a->moving_next==NULL && !s->moving,
+          "frames motion: a frame with motion to show is on its root's list, a still one is not");
+    Page held;
+    page_move(&held,&g.page);
+    bool moved=held.frames_moving==a && g.page.frames_moving==NULL && a->parent==&held;
+    page_move(&g.page,&held);
+    check(moved && g.page.frames_moving==a && a->parent==&g.page && held.frames_moving==NULL,
+          "frames motion: the list moves with the root's frames between slots");
+    check(frames_js("document.getElementById('a').src='g.html'"),"frames motion: the parent navigates the frame");
+    frames_motion_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && !a->moving && g.page.frames_moving==NULL,
+          "frames motion: a frame navigated to a still document leaves the list");
+    check(frames_js("document.getElementById('a').src='f.html'"),"frames motion: the parent navigates it back");
+    frames_motion_settle();
+    check(frames_of(&g.page,"a")!=NULL && g.page.frames_moving==frames_of(&g.page,"a"),
+          "frames motion: back to a moving document, it joins again");
+    check(frames_js("document.getElementById('a').remove()"),"frames motion: the parent removes the frame");
+    frames_motion_settle();
+    check(frames_of(&g.page,"a")==NULL && g.page.frames_moving==NULL,
+          "frames motion: a removed frame leaves the list");
+    frames_load_drop();
+    return live-before;
+}
+
 static size_t frames_motion_events_shown(void) { return frames_motion_events(false); }
 static size_t frames_motion_events_scrolled(void) { return frames_motion_events(true); }
 
@@ -222,13 +264,14 @@ static void frames_motion_cases(void) {
     }
     frames_budget(false);
     static size_t (*const cases[])(void)={frames_motion_effects,frames_motion_navigated,frames_motion_buried,
-        frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled};
+        frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled,frames_motion_list};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
         "frames motion: the gone frame's drop returns the heap",
         "frames motion: the events' drop returns the heap",
-        "frames motion: the scrolled events' drop returns the heap"};
+        "frames motion: the scrolled events' drop returns the heap",
+        "frames motion: the moving list's drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

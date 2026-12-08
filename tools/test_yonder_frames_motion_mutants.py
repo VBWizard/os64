@@ -80,6 +80,19 @@ mutants = [
     ('frame-timeline-kept-across-documents', YONDER,
      '    frame_tree_drop(c);\n    flow_timeline_free(c->timeline);\n    c->timeline = NULL;\n',
      '    frame_tree_drop(c);\n', CASES),
+    # A root's list holds its frames with motion to show, and no others.
+    ('list-joined-whatever-the-layout', YONDER,
+     '    frame_moving_set(c, flow_motion_pending(c->tree));',
+     '    frame_moving_set(c, true);', CASES),
+    ('list-kept-past-the-tree', YONDER,
+     '    c->tree = NULL;\n    frame_moving_set(c, false);\n',
+     '    c->tree = NULL;\n', CASES),
+    ('list-leave-unlinks-nothing', YONDER,
+     '        if (*at == c)\n            *at = c->moving_next;\n',
+     '', CASES),
+    ('list-left-behind-in-a-move', YONDER,
+     '    to->frames_moving = from->frames_moving;\n',
+     '', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

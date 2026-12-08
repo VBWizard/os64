@@ -1168,8 +1168,18 @@ typedef struct Page {
     // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
     // What its animations' frames last cost (Motion). A page that arrives
-    // starts with none (arrive_now).
+    // starts with none (arrive_now), and so does a frame's next document
+    // (frame_document_leave).
     Motion motion;
+    // A root's frames whose trees have motion to show, the first of them
+    // (`frames_moving`), linked through each frame's `moving_next`, and
+    // whether a frame is on the list (`moving`): a frame joins at a layout
+    // that leaves motion to show and leaves at one that leaves none, when
+    // it leaves its document and when it is freed (frame_moving_set). The
+    // links are on the frames, on the heap, so nothing points into a root,
+    // and a root's list moves with its frames (page_children_move).
+    struct Page *frames_moving, *moving_next;
+    bool moving;
     int32_t laid_width, laid_height;    // device pixels
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
     // The form state's version the tree was laid out with (layout_inputs):
@@ -3833,18 +3843,21 @@ static Page *page_of_identity(uint64_t identity)
 // `to` takes `from`'s frames, which name it as their parent from now on,
 // with the counts that go with them: the frames in its tree, and those its
 // `load` waits for (frame_count_join; frames born while the page streamed
-// joined the stream's Page), and the mark of its steps nobody heard
-// (Page.frames_owed); `from` holds none.
+// joined the stream's Page), the mark of its steps nobody heard
+// (Page.frames_owed), and the list of those with motion to show
+// (Page.frames_moving); `from` holds none.
 static void page_children_move(Page *to, Page *from)
 {
     to->first_child = from->first_child;
     to->frames_count = from->frames_count;
     to->frames_loading = from->frames_loading;
     to->frames_owed = from->frames_owed;
+    to->frames_moving = from->frames_moving;
     from->first_child = NULL;
     from->frames_count = 0;
     from->frames_loading = 0;
     from->frames_owed = false;
+    from->frames_moving = NULL;
     for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
         c->parent = to;
 }
@@ -3864,6 +3877,28 @@ static Page *page_root(Page *p)
     while (p->parent != NULL)
         p = p->parent;
     return p;
+}
+
+// Frame `c` put on its root's list of frames with motion to show (`on`),
+// first, or taken off it (Page.frames_moving). Taking it off walks the
+// list, which holds the frames that move and no others.
+static void frame_moving_set(Page *c, bool on)
+{
+    if (c->parent == NULL || c->moving == on)
+        return;
+    Page *root = page_root(c);
+    if (on) {
+        c->moving_next = root->frames_moving;
+        root->frames_moving = c;
+    } else {
+        Page **at = &root->frames_moving;
+        while (*at != NULL && *at != c)
+            at = &(*at)->moving_next;
+        if (*at == c)
+            *at = c->moving_next;
+        c->moving_next = NULL;
+    }
+    c->moving = on;
 }
 
 // A new frame of `parent`'s, last among its frames, filling `frame`, a
@@ -5662,8 +5697,9 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
 // laid out is; what it painted goes with the tree, its box marked if it
-// could show (frames_mark) and its paint cache emptied, and the pointer's
-// states in it and in its frames let go (input_treeless).
+// could show (frames_mark) and its paint cache emptied, the pointer's
+// states in it and in its frames let go (input_treeless), and with no tree
+// it has no motion to show (frame_moving_set).
 static void frame_tree_drop(Page *c)
 {
     if (c->tree != NULL) {
@@ -5672,6 +5708,7 @@ static void frame_tree_drop(Page *c)
     }
     tree_free(c->tree);
     c->tree = NULL;
+    frame_moving_set(c, false);
     (void)frame_person_decide(c);
     yonder_paint_cache_empty(c->frame_paint_cache);
     garb_cascade_free(c->cascade);
@@ -5838,10 +5875,10 @@ static void frames_resources(void)
 // the tree, then the cascade it borrows from, the timeline the tree points
 // into, then the tables whose sheets the cascade names, freed, and a new
 // serial keeps a finished sheet job of the old table out of the next
-// (sheets_restage's reason). The next document
-// is gathered and laid out from nothing, at its top, with no fragment
-// until its commit keeps one (frame_open), and the input states holding
-// the old one's nodes let them go (input_scrub).
+// (sheets_restage's reason). The next document is gathered and laid out
+// from nothing, at its top, with no fragment until its commit keeps one
+// (frame_open) and no animation frame's cost (Motion), and the input
+// states holding the old one's nodes let them go (input_scrub).
 static void frame_document_leave(Page *c)
 {
     input_scrub(c, false);
@@ -5856,6 +5893,7 @@ static void frame_document_leave(Page *c)
     frame_tree_drop(c);
     flow_timeline_free(c->timeline);
     c->timeline = NULL;
+    c->motion = (Motion){0};
     c->frame_scroll = (flow_point_t){0, 0};
     c->frame_fragment[0] = '\0';
     sheets_free(c);
@@ -6133,6 +6171,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     c->frame_owed = false;
     c->frame_paint_cache_refused = false;
     s_frames_laid++;
+    frame_moving_set(c, flow_motion_pending(c->tree));
     (void)frame_scroll_set(c, c->frame_scroll);
     if (c->frame_fragment[0] != '\0') {
         frame_scroll_to_fragment(c);
