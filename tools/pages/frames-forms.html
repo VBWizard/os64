@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames forms 0/8</title>
+<!--
+  A frame's form controls take input, and Tab enters and leaves a frame
+  (IFRAME_TRACKER.csv F.10.2). Serve tools/pages twice with
+  tools/pages_serve.py, on a port and on the port after it, and open this
+  page from the first with frames = on: the left frame is this page's
+  origin, the right one the other port's. Then:
+    1. click the left frame's top field and type "abc";
+    2. press Tab four times (its second field, its box, its send button,
+       this page's AFTER field), then Shift+Tab (back to the frame's send
+       button);
+    3. click the left frame's top field again and press Enter;
+    4. click the left frame's box;
+    5. click the right frame's field and type "xyz";
+    6. click the lower frame's field (it has no script), type "ok", press
+       Tab, then Space;
+    7. press CHECK.
+  The page judges itself: each line turns to pass when what it says has
+  happened, and the title counts them ("frames forms N/8"). A frame tells
+  its parent by postMessage what it heard, so the cross-origin one is
+  judged as the same-origin one; the frame with no script tells nothing,
+  and CHECK reads its fields. With modern = off the classic DOM has no
+  postMessage and reaches no frame's document, so the lines stay at wait,
+  each scripted frame's own text is the verdict, and the lower frame's is
+  what it shows: "ok" typed and the box ticked.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:16px sans-serif}
+main{max-width:980px;margin:18px auto;padding:0 20px}
+h1{font-size:26px;margin:4px 0 8px}
+.row{display:flex;gap:24px;margin:10px 0;align-items:center}
+figure{margin:0}figcaption{font-weight:bold;margin-bottom:4px}
+iframe{width:320px;height:170px;border:3px solid #7a6f5c}
+input{font:16px sans-serif;width:120px}
+#out{font-family:monospace;font-size:14px;padding-left:22px}
+.pass{color:#2f6b3a}.fail{color:#a4302a}
+</style>
+<main>
+<h1>A frame's form controls</h1>
+<p>Type in the left frame's top field, Tab four times, Shift+Tab; Enter
+in the top field; tick the box; type in the right frame's field; type in
+the lower frame's field, Tab, Space; press CHECK.</p>
+<div class="row">
+<label>BEFORE <input id="before"></label>
+<figure><figcaption>LEFT: same origin</figcaption><iframe id="same" title="same-origin frame"></iframe></figure>
+<label>AFTER <input id="after"></label>
+<figure><figcaption>RIGHT: other origin</figcaption><iframe id="cross" title="cross-origin frame"></iframe></figure>
+</div>
+<div class="row">
+<figure><figcaption>LOWER: no script</figcaption><iframe id="plain" title="frame with no script" style="height:90px"></iframe></figure>
+<button id="check">CHECK</button>
+</div>
+<ul id="out"></ul>
+<script>
+(function () {
+    var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+    // setAttribute, because the classic DOM reflects src on images alone.
+    document.getElementById('same').setAttribute('src', 'frames-forms-child.html?who=same');
+    document.getElementById('cross').setAttribute('src', other + '/frames-forms-child.html?who=cross');
+    document.getElementById('plain').setAttribute('src', 'frames-forms-plain.html');
+    var lines = [
+        "the left frame's field, clicked into and typed in, is read back by its own script",
+        "Tab from the left frame's top field reaches its second field",
+        "Tab from the frame's last control reaches this page's field after the frame",
+        "Shift+Tab from that field goes back to the frame's last control",
+        "Enter in the frame's field fires its form's submit, and this page stays",
+        "the frame's box, clicked, is ticked and its change heard",
+        "the right frame's field, typed in, is read back by its own script",
+        "the lower frame, with no script, kept what was typed and ticked, read back by CHECK"
+    ];
+    var passed = [], items = [], out = document.getElementById('out');
+    for (var i = 0; i < lines.length; i++) {
+        var li = document.createElement('li');
+        li.className = 'fail';
+        li.textContent = 'wait  ' + lines[i];
+        out.appendChild(li);
+        items.push(li);
+        passed.push(false);
+    }
+    function pass(i) {
+        if (passed[i]) return;
+        passed[i] = true;
+        items[i].className = 'pass';
+        items[i].textContent = 'pass  ' + lines[i];
+        console.log(items[i].textContent);
+        var n = 0;
+        for (var k = 0; k < passed.length; k++) if (passed[k]) n++;
+        document.title = 'frames forms ' + n + '/' + passed.length;
+    }
+    document.getElementById('check').addEventListener('click', function () {
+        var d = document.getElementById('plain').contentDocument;
+        var said = d ? d.getElementById('p1').value + ':' + d.getElementById('pbox').checked : 'no document';
+        console.log('CHECK read ' + said);
+        if (said === 'ok:true') pass(7);
+    });
+    var after = document.getElementById('after'), leftLast = false, afterHeld = false;
+    after.addEventListener('focus', function () { if (leftLast) { pass(2); afterHeld = true; } });
+    addEventListener('message', function (e) {
+        var m = e.data || {};
+        if (m.who === 'same') {
+            if (m.type === 'input' && m.id === 'f1' && m.value === 'abc') pass(0);
+            // The send button is the frame's last control: Tab leaves from it.
+            if (m.type === 'focus' && m.id === 'f2' && passed[0]) pass(1);
+            if (m.type === 'focus' && m.id === 'go' && afterHeld) pass(3);
+            if (m.type === 'focus') leftLast = m.id === 'go';
+            if (m.type === 'submit') pass(4);
+            if (m.type === 'change' && m.id === 'box' && m.checked) pass(5);
+        } else if (m.who === 'cross' && m.type === 'input' && m.id === 'f1' && m.value === 'xyz') {
+            pass(6);
+        }
+    });
+})();
+</script>
