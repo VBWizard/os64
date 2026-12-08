@@ -224,6 +224,16 @@ static void frames_fonts_cases(void) {
     check(text_font_of("p")!=root_sys && text_font_of("q")==root_sys && frames_text_font(b,"y")!=text_font_of("p") && frames_text_font(b,"y")!=0 && frames_text_font(a,"x")==mine,
           "frames fonts: the parent draws in its face, not the frame's; the frame naming the parent's family draws in neither");
 
+    /* A frame's lookup short of memory is said on no record: not the page
+     * on screen's, not a page arriving's (a frame's own record is F.11's). */
+    s_arriving.families.short_of_memory=false; s_web.laying.short_of_memory=false;
+    uint64_t short_rev=s_layout_resources.fonts;
+    fail_at=attempts+1;
+    webfonts_layout_copied(a,a->tree);
+    fail_at=0;
+    check(s_layout_resources.fonts>short_rev && !s_arriving.families.short_of_memory && !s_web.laying.short_of_memory,
+          "frames fonts: a frame's lookup short of memory flags neither the page's record nor an arriving one's");
+
     /* THE COUNTING CASES. A frame laid out between two of its root's
      * layouts: the root's next layout grafts, its digest, met set and the
      * revision unmoved (6); and asked again between them, the root counts
