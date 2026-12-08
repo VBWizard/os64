@@ -70,13 +70,13 @@ mutants = [
      '    if (m->options.css_animations.opaque == page)\n        m->options.css_animations.opaque = doc;\n',
      '', CASES),
     ('frame-css-animations-none', YONDER,
-     '    if (p != NULL && p != &g.page && p->parent != NULL)\n        return p->timeline;\n',
-     '', CASES),
+     '    if (p == NULL || (p != &g.page && p->parent == NULL))\n        return NULL;\n',
+     '    if (p == NULL || p != &g.page)\n        return NULL;\n', CASES),
     # A frame is laid out with a timeline of its own, which goes with its
     # document.
     ('frame-laid-out-without-timeline', YONDER,
-     '    page_timeline(c);\n    bool laid = page_lay_out(c, box.w, box.h, zoom, c);',
-     '    bool laid = page_lay_out(c, box.w, box.h, zoom, c);', CASES),
+     '    page_timeline(c);\n    // Its first layout owes the view step too',
+     '    // Its first layout owes the view step too', CASES),
     ('frame-timeline-kept-across-documents', YONDER,
      '    frame_tree_drop(c);\n    flow_timeline_free(c->timeline);\n    c->timeline = NULL;\n',
      '    frame_tree_drop(c);\n', CASES),
@@ -93,6 +93,83 @@ mutants = [
     ('list-left-behind-in-a-move', YONDER,
      '    to->frames_moving = from->frames_moving;\n',
      '', CASES),
+    # A frame leaving the list owes its animations nothing.
+    ('list-left-still-painting', YONDER,
+     '        c->motion.layout.painting = c->motion.tick.painting = false;\n',
+     '', CASES),
+    # The frames' motion runs in the display's frames, and asks for them.
+    ('frames-motion-not-run', YONDER,
+     '        tick_page(animation_time_ms(), true);\n    frames_motion(now);\n',
+     '        tick_page(animation_time_ms(), true);\n', CASES),
+    ('frames-motion-not-asked-for', YONDER,
+     '    if ((next = frames_motion_next()) < due)\n        due = next;\n',
+     '', CASES),
+    # A frame that cannot be seen is not ticked and asks for nothing.
+    ('hidden-frame-ticked', YONDER,
+     '        next = c->moving_next;\n        if (!frame_place(c))\n            continue;\n',
+     '        next = c->moving_next;\n', CASES),
+    ('hidden-frame-asks', YONDER,
+     '        if (!frame_place(c))\n            continue;\n        if ((next = motion_next_of(c)) < due)',
+     '        if ((next = motion_next_of(c)) < due)', CASES),
+    # A moving frame's place is judged again only when the stamp moved, and
+    # the stamp moves with the boxes' moves and the scrolls.
+    ('place-judged-every-time', YONDER,
+     '    if (pl->judged && place_stamp_same(&pl->at, &now))\n        return pl->shown;\n',
+     '', CASES),
+    ('place-stamp-misses-ticks', YONDER,
+     '    return a->trees == b->trees && a->ticks == b->ticks && a->scrolls == b->scrolls',
+     '    return a->trees == b->trees && a->scrolls == b->scrolls', CASES),
+    ('place-stamp-misses-the-scroll', YONDER,
+     ' && a->sx == b->sx &&\n           a->sy == b->sy && ',
+     ' && a->sx == b->sx &&\n           ', CASES),
+    ('frame-tick-moves-nothing-inside', YONDER,
+     '    if (moved && c->first_child != NULL)\n        s_ticks_moved++;\n    c->motion.tick.had = true;',
+     '    c->motion.tick.had = true;', CASES),
+    # A frame's tick marks where it shows, and nothing else.
+    ('frame-tick-marks-the-window', YONDER,
+     '        frame_place_mark(c, &meet);\n    s_tick_marking = false;',
+     '        mark_whole(WHOLE_FRAME, false);\n    s_tick_marking = false;', CASES),
+    # The clock: once before the frames' ticks, once after each but the last.
+    ('frames-clock-read-after-the-last', YONDER,
+     '        if (next != NULL)\n            at_us = os64_micros();\n',
+     '        at_us = os64_micros();\n', CASES),
+    # The budget, and its rotation.
+    ('frames-budget-ignored', YONDER,
+     '        if (began && at_us - from_us >= (int64_t)FRAMES_TICK_BUDGET_MS * 1000) {',
+     '        if (false) {', CASES),
+    ('frames-budget-no-rotation', YONDER,
+     '            frames_motion_rotate(&g.page, c);\n',
+     '', CASES),
+    # A frame's tick is its frame, its paint added; the paint is charged to
+    # the frames that moved.
+    ('frame-tick-not-a-frame', YONDER,
+     '    c->motion.tick.had = true;\n    c->motion.tick.painting = true;\n',
+     '    c->motion.tick.had = true;\n', CASES),
+    ('frames-paint-not-charged', YONDER,
+     '        motion_frame_painted(&c->motion.layout, ended, now_us);\n'
+     '        motion_frame_painted(&c->motion.tick, ended, now_us);\n',
+     '', CASES),
+    # A frame's pause is said on the root's record.
+    ('frames-pause-not-said', YONDER,
+     '    frames_pause_said();\n    char why[64]',
+     '    char why[64]', CASES),
+    # A frame's layout for its animations is the walk's, and their frame.
+    ('motion-layout-not-owed', YONDER,
+     'c->frame_owed || c->motion_owed || c->frame_laid_at',
+     'c->frame_owed || c->frame_laid_at', CASES),
+    ('motion-layout-unrecorded', YONDER,
+     '    bool for_motion = c->motion_owed;',
+     '    bool for_motion = false;', CASES),
+    ('motion-owed-still-due', YONDER,
+     '|| motion_unpainted(p) ||\n        p->motion_owed)\n        return YONDER_NEVER;\n    // The rule first',
+     '|| motion_unpainted(p))\n        return YONDER_NEVER;\n    // The rule first', CASES),
+    ('frame-tick-refused-not-laid', YONDER,
+     '        frame_motion_owe(c, true, now);\n        return;\n    }\n    if (moved && c->first_child',
+     '        return;\n    }\n    if (moved && c->first_child', CASES),
+    # A frame come into view is brought to now before the paint.
+    ('frames-came-in-not-ticked', YONDER,
+     '    frames_ticks_before_paint();\n    const os64_gui_rect_t v = g.view.bounds;',
+     '    const os64_gui_rect_t v = g.view.bounds;', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

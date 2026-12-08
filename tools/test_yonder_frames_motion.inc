@@ -5,8 +5,11 @@
  * cluster waits for them and their buried effects are released as they
  * go. Its Web Animations update step runs after the page's, and its
  * document's CSS animations are its frame's timeline (css_animations_of).
- * Pixels are read from view_paint's own surface (stand_in_shot), as the
- * frames' paint cases read them. */
+ * A frame whose layout leaves motion to show is on its root's moving list,
+ * and while it can be seen its animations tick, or ask for its layout, in
+ * the display's frames, held to the page's cost rule and a budget for the
+ * frames' ticks (frames_motion). Pixels are read from view_paint's own
+ * surface (stand_in_shot), as the frames' paint cases read them. */
 
 /* A frame filled by one box, `b`, green, under its frame's own script. */
 #define FRAMES_MOTION_CHILD(script) \
@@ -20,6 +23,8 @@ static void frames_motion_settle(void) {
     frames_resources();
     (void)frames_lay_all();
 }
+static uint64_t frames_motion_start(const Page *c);
+static void frames_motion_one(uint64_t at, int64_t paint_us);
 
 /* A frame's script animation drawn, then the frame removed by its parent
  * and the page dropped: the heap it took returned. */
@@ -231,6 +236,10 @@ static size_t frames_motion_list(void) {
     page_move(&g.page,&held);
     check(moved && g.page.frames_moving==a && a->parent==&g.page && held.frames_moving==NULL,
           "frames motion: the list moves with the root's frames between slots");
+    uint64_t owed=s_frames_motion_owed, start=frames_motion_start(a);
+    frames_motion_one(start+500,0);
+    check(start!=0 && s_frames_motion_owed==owed+1 && a->motion.layout.had,
+          "frames motion: moved between slots and back, the frame's animations still move");
     check(frames_js("document.getElementById('a').src='g.html'"),"frames motion: the parent navigates the frame");
     frames_motion_settle();
     a=frames_of(&g.page,"a");
@@ -244,6 +253,321 @@ static size_t frames_motion_list(void) {
     frames_motion_settle();
     check(frames_of(&g.page,"a")==NULL && g.page.frames_moving==NULL,
           "frames motion: a removed frame leaves the list");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A frame's ticking animation (a transform of `b`, 100px a second) and one
+ * for its layouts (a margin of `b`, likewise). */
+#define FRAMES_MOTION_GO "<style>@keyframes go{to{transform:translateX(100px)}}#b{animation:go 1s linear infinite}</style>"
+#define FRAMES_MOTION_SLIDE "<style>@keyframes go{to{margin-left:100px}}#b{animation:go 1s linear infinite}</style>"
+#define FRAMES_MOTION_MOVING(n) "<iframe id=" n " src=go.html></iframe>"
+
+/* The time a frame's first CSS animation started, on the window's clock. */
+static uint64_t frames_motion_start(const Page *c) {
+    flow_css_animation_t css={0};
+    return c!=NULL && flow_timeline_at(c->timeline,0,&css) ? (uint64_t)css.clock.start_ms : 0;
+}
+/* One display frame at `at`: the frame answered, its motion run, its paint
+ * ended `paint_us` later. */
+static void frames_motion_one(uint64_t at, int64_t paint_us) {
+    now_ms=at;
+    host_frame();
+    motion_tick();
+    (void)frames_lay_all();
+    clock_us+=paint_us;
+    motion_painted();
+    frame_close();
+}
+
+/* THE FRAME'S TICK: a frame's ticking animation moves in an open frame of
+ * the display, at the frame's time, marking where it shows in the page on
+ * screen and nothing outside the frame; the paint's time is charged to the
+ * frame's tick and not to a page that did not move; the clock is read once
+ * for it. Its place is judged once and not again while nothing moves
+ * around it. */
+static size_t frames_motion_ticks(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a);
+    check(a!=NULL && a->moving && start!=0 && frames_motion_next()!=YONDER_NEVER &&
+          frame_work_due()!=YONDER_NEVER && motion_next()==YONDER_NEVER && tick_next()==YONDER_NEVER,
+          "frames motion: a frame's ticking animation asks for the display's frames, the page's own asking none");
+    uint64_t ticked=s_frames_ticked, places=s_frames_places, now_was;
+    g.ui.any_dirty=false;
+    micros_hook=frames_micros_count; frames_micros_reads=0;
+    now_ms=start+500;
+    host_frame();
+    now_was=now_reads;
+    motion_tick();
+    unsigned reads=frames_micros_reads;
+    uint64_t now_used=now_reads-now_was;
+    micros_hook=NULL;
+    os64_gui_rect_t d=g.ui.dirty;
+    check(s_frames_ticked==ticked+1 && a->motion.tick.painting && a->motion.tick.began==start+500 &&
+          !g.page.motion.tick.had && !g.page.motion.layout.had,
+          "frames motion: a frame's tick runs in the display's frame, the page beside it untouched");
+    check(g.ui.any_dirty && d.x>=104 && d.y>=54 && d.x+d.w<=304 && d.y+d.h<=154,
+          "frames motion: a frame's tick marks where it shows in the page on screen, inside the frame");
+    check(reads==1 && now_used==1,"frames motion: one frame's tick reads the clock once, beside the page's one read");
+    if (reads!=1 || now_used!=1) printf("  micros %u, window clock %lu\n",reads,(unsigned long)now_used);
+    clock_us+=3000;
+    motion_painted();
+    check(!a->motion.tick.painting && a->motion.tick.us==3000 && !g.page.motion.tick.had,
+          "frames motion: the paint is charged to the frame that ticked, and not to the page that did not");
+    uint32_t *px=stand_in_shot();
+    check(frames_px(px,120,100)!=0x00ff00u && frames_px(px,200,100)==0x00ff00u,
+          "frames motion: the frame's animation is drawn where its tick moved it");
+    os64_free(px);
+    frame_close();
+    /* Steady, with nothing moving around it: its place is not judged again. */
+    for (int i=1;i<=5;i++)
+        frames_motion_one(start+500+i*40,1000);
+    check(s_frames_ticked==ticked+6 && s_frames_places==places,
+          "frames motion: a steady frame's place, judged before its first tick, is not judged again at its ticks");
+    if (s_frames_places!=places) printf("  places judged %lu\n",(unsigned long)(s_frames_places-places));
+    /* Off the list with its paint to come, it owes its animations nothing:
+     * back on it, it ticks again. */
+    now_ms=start+800;
+    host_frame();
+    motion_tick();
+    bool painting=a->motion.tick.painting;
+    frame_moving_set(a,false);
+    check(painting && !a->moving && !a->motion.tick.painting,
+          "frames motion: a frame leaving the list with its paint to come ends that frame");
+    frame_moving_set(a,true);
+    frame_close();
+    frames_motion_one(start+840,0);
+    check(s_frames_ticked==ticked+8,"frames motion: back on the list, the frame ticks again");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A tick its lists find no room for is a layout instead, asked of the
+ * frames' walk, which with its paint is the tick's frame. */
+static size_t frames_motion_refused(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a), owed=s_frames_motion_owed, laid=s_frames_laid, ticked=s_frames_ticked;
+    check(a!=NULL && a->moving && start!=0,"frames motion: the frame moves");
+    tick_refuse=true;
+    now_ms=start+500;
+    host_frame();
+    motion_tick();
+    tick_refuse=false;
+    (void)frames_lay_all();
+    check(s_frames_ticked==ticked && s_frames_motion_owed==owed+1 && s_frames_laid==laid+1 &&
+          a->motion.tick.had && a->motion.tick.painting && a->motion.tick.began==start+500 && !a->motion.layout.had,
+          "frames motion: a frame's tick not taken lays it out instead, which is the tick's frame");
+    clock_us+=1000;
+    motion_painted();
+    frame_close();
+    uint32_t *px=stand_in_shot();
+    check(!a->motion.tick.painting && frames_px(px,120,100)!=0x00ff00u && frames_px(px,200,100)==0x00ff00u,
+          "frames motion: the layout standing in for the tick draws the animation at the frame's time");
+    os64_free(px);
+    frames_load_drop();
+    return live-before;
+}
+
+/* A frame holding a frame inside the box its animation moves: its ticks
+ * move what lies inside it, as a box that moved does (s_ticks_moved). */
+static size_t frames_motion_nested(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,
+                "<style>html,body{margin:0}iframe{width:50px;height:30px;border:0}</style>" FRAMES_MOTION_GO
+                "<div id=b><iframe src=in.html></iframe></div>");
+    fake_answer(NULL,"https://fixture.test/in.html",200,html_type,"<p>in</p>");
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a), ticked=s_frames_ticked, moves=s_ticks_moved;
+    check(a!=NULL && a->moving && a->first_child!=NULL && start!=0,
+          "frames motion: a moving frame holds a frame");
+    frames_motion_one(start+500,0);
+    check(s_frames_ticked==ticked+1 && s_ticks_moved==moves+1,
+          "frames motion: a frame's tick that moves boxes moves what lies inside it");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A frame's animation for its layouts asks the frames' walk for a layout
+ * in the display's frame, its frame of the layouts' half, and its paint
+ * ends that frame. */
+static size_t frames_motion_layouts(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_SLIDE);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a), owed=s_frames_motion_owed, laid=s_frames_laid;
+    check(a!=NULL && a->moving && start!=0,"frames motion: a frame with an animation for its layouts moves");
+    now_ms=start+500;
+    host_frame();
+    motion_tick();
+    check(a->motion_owed && s_frames_motion_owed==owed+1 && frames_motion_next()==YONDER_NEVER,
+          "frames motion: a frame's layout for its animations is asked of the walk, and nothing more while it waits");
+    (void)frames_lay_all();
+    check(!a->motion_owed && s_frames_laid==laid+1 && a->motion.layout.had && a->motion.layout.painting &&
+          a->motion.layout.began==start+500,
+          "frames motion: the walk lays the frame out for its animations, the layouts' frame begun in the display's");
+    clock_us+=2000;
+    motion_painted();
+    frame_close();
+    uint32_t *px=stand_in_shot();
+    check(!a->motion.layout.painting && a->motion.layout.us>=2000 &&
+          frames_px(px,120,100)!=0x00ff00u && frames_px(px,200,100)==0x00ff00u,
+          "frames motion: the frame is drawn at its layout, and the paint ends its frame");
+    os64_free(px);
+    frames_load_drop();
+    return live-before;
+}
+
+/* Three moving frames: one clock read before their ticks and one after
+ * each tick with another after it; and the budget: once their ticks have
+ * taken FRAMES_TICK_BUDGET_MS, the rest wait for the next display frame,
+ * which begins with the first put off, so each is ticked in its turn. */
+static size_t frames_motion_three(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>#b{top:200px}#c{top:350px}</style>"
+                     FRAMES_MOTION_MOVING("a") FRAMES_MOTION_MOVING("b") FRAMES_MOTION_MOVING("c"),
+                     "https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b"), *c=frames_of(&g.page,"c");
+    uint64_t start=frames_motion_start(a);
+    check(a!=NULL && b!=NULL && c!=NULL && a->moving && b->moving && c->moving && start!=0,
+          "frames motion: three moving frames are on the list");
+    uint64_t ticked=s_frames_ticked;
+    micros_hook=frames_micros_count; frames_micros_reads=0;
+    now_ms=start+500;
+    host_frame();
+    motion_tick();
+    unsigned reads=frames_micros_reads;
+    micros_hook=NULL;
+    check(s_frames_ticked==ticked+3 && reads==3,
+          "frames motion: three frames' ticks read the clock before the first and after each but the last");
+    if (reads!=3) printf("  micros %u\n",reads);
+    clock_us+=1000;
+    motion_painted();
+    frame_close();
+    /* Each read now finds 5 ms gone: one tick a display frame. */
+    Page *first=g.page.frames_moving, *second=first->moving_next, *third=second->moving_next;
+    uint64_t put_off=s_frames_ticks_put_off;
+    clock_step=5000;
+    frames_motion_one(start+600,0);
+    bool one=s_frames_ticked==ticked+4 && s_frames_ticks_put_off==put_off+1 && g.page.frames_moving==second;
+    frames_motion_one(start+700,0);
+    bool two=s_frames_ticked==ticked+5 && g.page.frames_moving==third;
+    frames_motion_one(start+800,0);
+    clock_step=0;
+    check(one && two && s_frames_ticked==ticked+6 && g.page.frames_moving==first &&
+          first->motion.tick.began==start+600 && second->motion.tick.began==start+700 &&
+          third->motion.tick.began==start+800,
+          "frames motion: past the budget, the rest wait, and the next display frame begins with them");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A frame scrolled out of view is not ticked and asks for no frame; back
+ * in view, it is brought to now before the paint. */
+static size_t frames_motion_hidden(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a") "<div style=height:3000px></div>",
+                     "https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a);
+    check(a!=NULL && a->moving && start!=0,"frames motion: the frame moves");
+    frames_motion_one(start+1250,0);
+    uint64_t ticked=s_frames_ticked;
+    scroll_to(0,1500);
+    check(!frame_place(a) && frames_motion_next()==YONDER_NEVER,
+          "frames motion: a frame scrolled out of view asks for no display frame");
+    g.ui.any_dirty=false;
+    frames_motion_one(start+1500,0);
+    frames_motion_one(start+1600,0);
+    check(s_frames_ticked==ticked && !g.ui.any_dirty,
+          "frames motion: a frame out of view is not ticked and marks nothing");
+    scroll_to(0,0);
+    now_ms=start+1750;
+    ticks_before_paint();
+    uint32_t *px=stand_in_shot();
+    check(frames_px(px,164,100)!=0x00ff00u && frames_px(px,200,100)==0x00ff00u,
+          "frames motion: back in view, a frame's animation is brought to now before the paint");
+    os64_free(px);
+    frames_load_drop();
+    return live-before;
+}
+
+/* A frame's tick that, with its paint, costs more than MOTION_COST_MS is
+ * its ticks' last: the page's record names the frame, the status row stays
+ * the page's, and the page, which did not move, is charged nothing. */
+static size_t frames_motion_over(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a);
+    check(a!=NULL && a->moving && start!=0,"frames motion: the frame moves");
+    frames_motion_one(start+500,(int64_t)(MOTION_COST_MS+50)*1000);
+    (void)motion_pause_said();
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    check(!ticks_run(a) && tick_next_of(a)==YONDER_NEVER && frames_motion_next()==YONDER_NEVER &&
+          strstr(record,"animations in frame https://fixture.test/go.html: paused: a tick's frame took")!=NULL,
+          "frames motion: a frame's tick over the cost rule stops its ticks, said on the page's record");
+    check(!g.page.motion.tick.had && g.motion_pause[0]=='\0',
+          "frames motion: the page that did not move is charged nothing, and its status row says nothing");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A root animation that moves a box each tick, beside a moving frame: each
+ * of its ticks moves the place stamp, so the frame's place is judged once
+ * a display frame (the DEBTS row on a root animation beside moving
+ * frames). Also the host time of one judgement. */
+static size_t frames_motion_root_moves(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>@keyframes r{to{transform:translateX(50px)}}"
+                     "#r{width:10px;height:10px;margin-top:300px;background:#fff;animation:r 1s linear infinite}</style>"
+                     FRAMES_MOTION_MOVING("a") "<div id=r></div>","https://fixture.test/page",true);
+    relayout(true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a), ticked=s_frames_ticked;
+    check(a!=NULL && a->moving && start!=0,"frames motion: the frame moves beside the page's animation");
+    frames_motion_one(start+500,0);
+    uint64_t places=s_frames_places;
+    for (int i=1;i<=4;i++)
+        frames_motion_one(start+500+i*40,0);
+    check(s_frames_ticked==ticked+5 && s_frames_places==places+4,
+          "frames motion: a page animation that moves boxes has the moving frame's place judged each display frame");
+    if (s_frames_places!=places+4) printf("  places judged %lu\n",(unsigned long)(s_frames_places-places));
+    struct timespec t0,t1;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    for (int i=0;i<1000;i++) { s_scrolls_moved++; (void)frame_place(a); }
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    printf("frames motion: a moving frame's place judged again, one level: %.0f ns (host)\n",
+           ((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/1000.0);
     frames_load_drop();
     return live-before;
 }
@@ -264,14 +588,24 @@ static void frames_motion_cases(void) {
     }
     frames_budget(false);
     static size_t (*const cases[])(void)={frames_motion_effects,frames_motion_navigated,frames_motion_buried,
-        frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled,frames_motion_list};
+        frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled,frames_motion_list,
+        frames_motion_ticks,frames_motion_layouts,frames_motion_three,frames_motion_hidden,frames_motion_over,
+        frames_motion_root_moves,frames_motion_refused,frames_motion_nested};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
         "frames motion: the gone frame's drop returns the heap",
         "frames motion: the events' drop returns the heap",
         "frames motion: the scrolled events' drop returns the heap",
-        "frames motion: the moving list's drop returns the heap"};
+        "frames motion: the moving list's drop returns the heap",
+        "frames motion: the ticks' drop returns the heap",
+        "frames motion: the layouts' drop returns the heap",
+        "frames motion: the three frames' drop returns the heap",
+        "frames motion: the hidden frame's drop returns the heap",
+        "frames motion: the paused frame's drop returns the heap",
+        "frames motion: the page's moving boxes' drop returns the heap",
+        "frames motion: the refused tick's drop returns the heap",
+        "frames motion: the nested frame's drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
