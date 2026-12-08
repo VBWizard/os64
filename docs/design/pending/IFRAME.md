@@ -949,10 +949,14 @@ one document (`focus_follow`). A script's `focus()`, `blur()`, `reset()`
 and `reportValidity()` act for any document of the shown tree
 (`shown_page_of_doc`), and a frame's task that changed its form state,
 or a parent's that changed a same-origin child's, is seen after the task:
-`script_rebuild` compares every counted frame's version, at most the
-tree's 64, when a page state or a document anywhere in the program moved
-since it last compared (`os64_page_state_epoch`, `os64_html_versions_moved`,
-one compare of two counters otherwise). A frame's widgets go before its document does
+`script_rebuild` compares every counted frame's version when a page state
+was written (by a task, or by a person's tick or choice in a list) or a
+document changed anywhere in the program since it last compared (`os64_page_state_epoch`, `os64_html_versions_moved`; one compare
+of two counters otherwise). That walk visits every frame of the tree, at
+most its 64, each a compare or two for a frame with nothing new (DEBTS.md,
+"a task's change visits every frame"). A person's typing is no such move:
+`forms_flush` counts its own write out, so a key in a frame's field or the
+page's own visits no frame. A frame's widgets go before its document does
 (`forms_scrub`, from `input_scrub`) and when it goes for input
 (`input_going`), the focus passing to the view. Not built, each a DEBTS.md
 row: a frame's player widget, and a frame's form sent anywhere (F.10.3).
@@ -968,8 +972,12 @@ scriptless frame's controls with scripts on and off, validation by
 Enter, key and click, a full-width field clipped short of the frame's
 bar, a frame in a going frame hearing and sending nothing, a navigation ending only
 its own frame's press; ten Tabs making no compare, ten keys in a frame's
-field beside sixteen frames making no build, no compare and at most a
-place a key of that frame alone, an idle pass of the loop over 64 frames
+field beside sixteen frames making no build, no compare, no frame visit
+and at most a place a key of that frame alone, ten keys in the page's own
+field visiting no frame, a timer writing the page's field visiting
+each of sixteen frames once a task and building, laying out and
+allocating nothing more than the page whose frames hold no control, an
+idle pass of the loop over 64 frames
 with controls building, placing and climbing nothing and allocating
 nothing outside its paint (the paint the same as the frames' with no
 controls), one place and one climb for a frame's scroll and for the

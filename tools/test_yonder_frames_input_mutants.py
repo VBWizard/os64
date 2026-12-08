@@ -257,6 +257,14 @@ mutants = [
      '(os64_page_state_epoch() != s_forms_epoch);', CASES),
     ('forms-epoch-not-at-birth', LIBPAGE_STATE,
      '    state->version = 1;\n    p_state_epoch_moved();\n', '    state->version = 1;\n', CASES),
+    # A person's write is counted out of the epoch the compare sees, in a
+    # frame's field and in the page's own, so a key visits no frame.
+    ('forms-flush-frame-write-moves', YONDER,
+     '            if (seen)\n                s_forms_epoch = os64_page_state_epoch();\n',
+     '            if (seen && fw->page == &g.page)\n                s_forms_epoch = os64_page_state_epoch();\n', CASES),
+    ('forms-flush-page-write-moves', YONDER,
+     '            if (seen)\n                s_forms_epoch = os64_page_state_epoch();\n',
+     '            if (seen && fw->page != &g.page)\n                s_forms_epoch = os64_page_state_epoch();\n', CASES),
     ('forms-versions-not-moved', LIBHTML_CORE,
      '    if (d->group) d->group->epoch++;\n    d_versions_moved();\n', '    if (d->group) d->group->epoch++;\n', CASES),
     # A frame's widgets are clipped to its view less its own bars.

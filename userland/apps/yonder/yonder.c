@@ -16432,9 +16432,19 @@ static void forms_pull_selections(void)
             field_selection_pull(g.fw[i]);
 }
 
+// The program's form state and document counts (os64_page_state_epoch,
+// os64_html_versions_moved) when script_rebuild last compared the frames'
+// form states, and how many frames that compare has visited.
+static uint64_t s_forms_epoch, s_forms_docs, s_forms_frame_visits;
+
 // Flush before script and activation so the binding observes a person's edit
 // and where the person left the caret. A stale/refused edit keeps its buffer
-// and reports the native refusal.
+// and reports the native refusal. The person's write is not a move the
+// frames' compare must look for: the widget it came from already shows it,
+// and the flush notes what the model holds (model_text). So when the
+// compare had seen every move before the write, the epoch it last saw is
+// taken again after it, which leaves script_rebuild no frame to visit for
+// a key, in a frame's field or the page's own.
 static void forms_flush(void)
 {
     for (int32_t i = 0; i < g.nfw; i++) {
@@ -16449,7 +16459,10 @@ static void forms_flush(void)
         // change, but its selection still is.
         bool written = false;
         if (!c->readonly && !c->disabled && (n != fw->synced_len || os64_memcmp(v, fw->synced, n) != 0)) {
+            bool seen = os64_page_state_epoch() == s_forms_epoch;
             int64_t result = os64_page_set_text(model, widget_control(fw), v, n);
+            if (seen)
+                s_forms_epoch = os64_page_state_epoch();
             if (result < 0) {
                 status_rest(os64_page_reason_name((os64_page_reason_t)-result));
                 continue;
@@ -20606,11 +20619,6 @@ static bool rebuild_unchanged(Page *p)
     return true;
 }
 
-// The program's form state and document counts (os64_page_state_epoch,
-// os64_html_versions_moved) when script_rebuild last compared the frames'
-// form states.
-static uint64_t s_forms_epoch, s_forms_docs;
-
 static bool script_rebuild(void)
 {
     Page *p = &g.page;
@@ -20787,14 +20795,21 @@ static bool script_rebuild(void)
     // One compare first: while no form state and no document of the
     // program has moved since the frames were last compared
     // (os64_page_state_epoch, os64_html_versions_moved), no frame's state
-    // or model has anything new. Otherwise every frame counting controls is
-    // compared, at most the tree's 64, its model first brought up to its
-    // document (frame_model), as the root's is above, so a person's next
-    // edit there is not refused as stale.
+    // or model has anything new. A person's typing is not such a move
+    // (forms_flush counts its own write out); what makes the walk is any
+    // other write to a form state, a task's or a person's tick or choice in
+    // a list, or a task's change to a document, in any document of the
+    // program. Then every frame of the tree is visited,
+    // at most its 64, each costing a compare or two (DEBTS.md, "a task's
+    // change visits every frame"), and one counting controls is compared,
+    // its model first brought up to its document (frame_model), as the
+    // root's is above, so a person's next edit there is not refused as
+    // stale.
     bool frames_moved = g.page.frames_with_controls > 0 && (os64_page_state_epoch() != s_forms_epoch ||
                                                            os64_html_versions_moved() != s_forms_docs);
     for (Page *c = frames_moved ? (Page *)frames_next_in(p, p) : NULL; c != NULL;
          c = (Page *)frames_next_in(p, c)) {
+        s_forms_frame_visits++;
         const os64_page_t *model =
             c->form_controls > 0 && !page_gone_for_input(c) && frame_model(c) ? page_model(c) : NULL;
         uint64_t v = model != NULL ? os64_page_state_version(os64_page_shared_state(model)) : c->form_state;

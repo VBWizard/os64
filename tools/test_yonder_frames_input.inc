@@ -1604,12 +1604,15 @@ static const char *fi_sixteen(const char *tag) {
     return html;
 }
 
-/* What typing and a scroll of the page cost the frames' controls. Ten keys
- * in a scripted frame's field, sixteen other frames with a control each:
- * no build of the list (whose allocations are the build's), no tree-order
- * compare, and at most a place a key, all of them that frame's. A scroll
- * of the page with twenty frames with a field, five on screen: five
- * climbs, the frames off screen staying off unclimbed. */
+/* What typing, a task and a scroll of the page cost the frames' controls.
+ * Ten keys in a scripted frame's field, sixteen other frames with a
+ * control each: no build of the list (whose allocations are the build's),
+ * no tree-order compare, at most a place a key, all of them that frame's,
+ * and no frame visited by script_rebuild's compare; ten keys in the page's
+ * own field visit none either. A task writing the page's field: one
+ * visit a frame. A scroll of the page with twenty frames with a field,
+ * five on screen: five climbs, the frames off screen staying off
+ * unclimbed. */
 static void fi_forms_cost(bool modern) {
     char name[240];
     static char urls[16][48];
@@ -1617,7 +1620,8 @@ static void fi_forms_cost(bool modern) {
         snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/f%d.html",i);
         fake_answer(NULL,urls[i],200,FI_HTML_TYPE,"<style>input{width:10px}</style><input id=q>");
     }
-    Page *a=fi_page_around("",fi_sixteen("iframe"),"https://fixture.test/f.html",
+    Page *a=fi_page_around(FI_W_BEFORE "<script>document.getElementById('p1').addEventListener('input',"
+                           "function(){window.n=(window.n||0)+1})</script>",fi_sixteen("iframe"),"https://fixture.test/f.html",
                            FI_W_CHILD "<input id=f1><p id=log></p><script>"
                            "document.getElementById('f1').addEventListener('input',function(){window.n=(window.n||0)+1})"
                            "</script>",modern);
@@ -1629,14 +1633,36 @@ static void fi_forms_cost(bool modern) {
     check(born!=NULL && os64_page_state_epoch()!=epoch,
           fi_name(name,sizeof(name),"a form state born moves the epoch the frames' compare is gated on"));
     os64_page_state_free(born);
+    fi_ui_click(410,25);
+    fi_pass();
+    FormWidget *p1=fi_widget(&g.page,"p1");
+    check(fi_focused(&g.page,"p1"),fi_name(name,sizeof(name),"the page's own field has the focus"));
+    uint64_t visits=s_forms_frame_visits;
+    for (int i=0;i<10;i++) {
+        fi_key((char)('a'+i));
+        fi_pass();
+    }
+    check(p1!=NULL && os64_streq(p1->text,"abcdefghij") && s_forms_frame_visits==visits,
+          fi_name(name,sizeof(name),"ten keys in the page's own field, its frames holding controls, visit no frame in the compare"));
+    if (p1==NULL || !os64_streq(p1->text,"abcdefghij") || s_forms_frame_visits!=visits)
+        fprintf(stderr,"page typing: [%s], %llu frame visits\n",p1!=NULL ? p1->text : "",
+                (unsigned long long)(s_forms_frame_visits-visits));
     fi_ui_click(110,60);
     fi_pass();
     uint64_t lists=s_forms_lists, compares=s_forms_tree_compares, own=a!=NULL ? a->fw_places : 0, others=0;
+    visits=s_forms_frame_visits;
     for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) others+=c!=a ? c->fw_places : 0;
     for (int i=0;i<10;i++) {
         fi_key((char)('a'+i));
         fi_pass();
     }
+    /* The compare's walk visits every frame when it runs, so a key that
+     * owed it anything would cost seventeen visits; the person's own write
+     * owes it nothing. */
+    check(s_forms_frame_visits==visits,
+          fi_name(name,sizeof(name),"ten keys in a frame's field beside sixteen frames with controls visit no frame in the compare"));
+    if (s_forms_frame_visits!=visits)
+        fprintf(stderr,"frame typing: %llu frame visits\n",(unsigned long long)(s_forms_frame_visits-visits));
     uint64_t others_now=0;
     for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) others_now+=c!=a ? c->fw_places : 0;
     FormWidget *f1=fi_widget(a,"f1");
@@ -1647,8 +1673,88 @@ static void fi_forms_cost(bool modern) {
         fprintf(stderr,"typing: %llu builds, %llu compares, %llu places of the frame, %llu of the others\n",
                 (unsigned long long)(s_forms_lists-lists),(unsigned long long)(s_forms_tree_compares-compares),
                 (unsigned long long)(a->fw_places-own),(unsigned long long)(others_now-others));
+    {
+        FormWidget *pw=fi_widget(&g.page,"p1");
+        fprintf(stderr,"TEMPDIAG before: p1 w=%p hidden %d bounds %d,%d clip %d,%d %dx%d clipped %d focus=%p view=%p\n",
+                pw?(void*)pw->w:NULL,pw?pw->w->hidden:-1,pw?pw->w->bounds.x:0,pw?pw->w->bounds.y:0,
+                pw?pw->w->clip.x:0,pw?pw->w->clip.y:0,pw?pw->w->clip.w:0,pw?pw->w->clip.h:0,pw?(int)pw->w->clipped:-1,
+                (void*)g.ui.focus,(void*)&g.view);
+        fi_ui_click(410,25);
+        int idx=-1;
+        for (int32_t i=0;i<g.nfw;i++) if (g.fw[i]->w==g.ui.focus) idx=i;
+        const os64_html_attr_t *id=idx>=0&&g.fw[idx]->node?os64_html_attr(g.fw[idx]->node,"id"):NULL;
+        fprintf(stderr,"TEMPDIAG after typing: p1 focused %d, focus widget %d (%s, %s), grab %p, focus page %p\n",
+                (int)fi_focused(&g.page,"p1"),idx,idx>=0&&g.fw[idx]->page==&g.page?"root":"frame",id?id->value:"-",
+                (void*)g.ui.grab,(void*)s_focus_page);
+    }
     fi_paint_end();
     frames_load_drop();
+    for (int v=0;v<8;v++) {
+        for (int i=0;i<16;i++)
+            fake_answer(NULL,urls[i],200,FI_HTML_TYPE,(v&4) ? "<p>none</p>" : "<style>input{width:10px}</style><input id=q>");
+        Page *b=fi_page_around(FI_W_BEFORE,(v&1) ? fi_sixteen("iframe") : "","https://fixture.test/f.html",
+                               FI_W_CHILD "<input id=f1><p id=log></p>",modern);
+        if (v&2) { fi_pass(); fi_pass(); }
+        fi_ui_click(110,60);
+        if (v&2) fi_pass();
+        int inframe=fi_focused(b,"f1");
+        fi_ui_click(410,25);
+        if (v&2) fi_pass();
+        int a1=fi_focused(&g.page,"p1");
+        fprintf(stderr,"TEMPDIAG v%d (sixteen %d passes %d controls-in-sixteen %d): frame %d, p1 after click %d, fwc %d\n",
+                v,v&1,(v>>1)&1,!((v>>2)&1),inframe,a1,(int)g.page.frames_with_controls);
+        fi_paint_end();
+        frames_load_drop();
+    }
+
+    /* A task that writes a form state makes the compare's walk: one visit a
+     * frame of the tree, sixteen here, building, laying out and allocating
+     * nothing more than the same page whose frames hold no control (which
+     * makes no walk at all). A task changing a document makes the same walk
+     * and lays the document out too, which rebuilds the list. */
+    size_t walked[2];
+    for (int twin=0;twin<2;twin++) {
+        for (int i=0;i<16;i++)
+            fake_answer(NULL,urls[i],200,FI_HTML_TYPE,twin ? "<p>no control</p>" : "<style>input{width:10px}</style><input id=q>");
+        static char ticking[4096];
+        snprintf(ticking,sizeof(ticking),FI_PARENT "<input id=n value=0>%s<script>var k=0;setInterval(function(){"
+                 "document.getElementById('n').value=++k},10)</script>",fi_sixteen("iframe"));
+        probe_modern_off=!modern;
+        frames_load_page(ticking,"https://fixture.test/page",true);
+        probe_modern_off=false;
+        fi_settle();
+        fi_settle();
+        fi_pass();
+        fi_pass();
+        uint64_t v0=s_forms_frame_visits, l0=s_forms_lists, laid0=s_frames_laid;
+        size_t before=attempts;
+        FormWidget *n=fi_widget(&g.page,"n");
+        long ran=-atol(n!=NULL ? n->text : "0");
+        for (int i=0;i<10;i++) {
+            now_ms+=10;
+            fi_pass();
+        }
+        ran+=atol(n!=NULL ? n->text : "0");
+        walked[twin]=attempts-before;
+        if (!twin) {
+            check(g.page.frames_with_controls==16 && ran>0 && s_forms_frame_visits-v0<=16*(uint64_t)ran &&
+                  s_forms_lists==l0 && s_frames_laid==laid0,
+                  fi_name(name,sizeof(name),"a timer writing the page's field each task, sixteen frames with controls: "
+                          "at most sixteen frame visits a task, no list built, no frame laid out"));
+            if (s_forms_frame_visits-v0>16*(uint64_t)ran || s_frames_laid!=laid0 || s_forms_lists!=l0 || ran<=0)
+                fprintf(stderr,"task walk: %ld tasks, %llu visits, %llu lists, %llu frames laid\n",ran,
+                        (unsigned long long)(s_forms_frame_visits-v0),(unsigned long long)(s_forms_lists-l0),
+                        (unsigned long long)(s_frames_laid-laid0));
+        } else
+            check(g.page.frames_with_controls==0 && ran>0,
+                  fi_name(name,sizeof(name),"and the same page whose frames hold no control runs the same tasks"));
+        fi_paint_end();
+        frames_load_drop();
+    }
+    check(walked[0]==walked[1],
+          fi_name(name,sizeof(name),"and its walk allocates nothing: the same allocations as the page whose frames hold no control"));
+    if (walked[0]!=walked[1])
+        fprintf(stderr,"task walk allocations: %zu with controls, %zu without\n",walked[0],walked[1]);
 
     static char html[8192];
     static char qurls[20][48];
