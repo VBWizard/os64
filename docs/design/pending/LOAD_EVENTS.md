@@ -147,13 +147,14 @@ while the sheet table is being changed.
   `load` listener, which most pages have, would otherwise make every
   element's `load` heard (window never hears it) and a turn of its own. It
   answers whether a task ran (one was heard, or the dispatch failed), and
-  judges that task; it is drained at the two sites that drain image
-  events (`scripts_task`, and the shown page's turn), right after them;
-  the loop's "has a task" test asks for owed events too, or the loop would
-  sleep on one.
-- **Which host:** the page's own, else the one serving its serial
-  (`page_scripts(p)` then `scripts_for(p->serial)`, which is what
-  `adoptions_host` already does). No host: nothing is owed, and the Sheet
+  judges that task; it is drained where a root's image events are
+  (`scripts_task`, and the shown page's turn), and a frame's in the
+  frame's turn through its member (`yonder_frame_owed_fire`, IFRAME.md
+  F.9.6); the loop's "has a task" test asks for owed events too
+  (a frame's in `yonder_frame_task_next`), or the loop would sleep on one.
+- **Which host:** the page's own, a frame's member for a frame's Page
+  (`page_host(p)`; a Page's serial names its sheet table and moves at a
+  restage, so it is never the way to its host). No host: nothing is owed, and the Sheet
   keeps its verdict (`settled`, `failed`) untold. A stream has no host
   until its first script stops the parser, or until it finishes (for its
   handler attributes); both places that make one tell every sheet that

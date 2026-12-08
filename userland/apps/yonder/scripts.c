@@ -1866,7 +1866,7 @@ uint64_t yonder_frame_task_next(const yonder_frame_t *f)
 {
     if (!yonder_frame_serves(f))
         return UINT64_MAX;
-    if (yonder_scripts_pending(f->own))
+    if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count)
         return 0;
     uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
     return timer < message ? timer : message;
@@ -1937,6 +1937,11 @@ bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame
 bool yonder_frame_web_animations_update(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_web_animations_update(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_owed_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_owed_fire(f->own, out);
 }
 
 static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out);

@@ -154,8 +154,12 @@ otherwise stated; function names are search anchors.
   in yonder.c, which gives an opaque origin the page's serial). Every
   script request carries its page's origin and serial (`request_job`);
   pictures and web fonts name their page by `Page.identity`, and a web
-  font naming any Page but the one on screen is let go; web fonts and
-  navigations read their referrer from `g.page`'s way.
+  font's job names its document's table too (`table`: 0 for the page on
+  screen's, a frame table's serial otherwise, F.9.6): a root's job naming
+  a Page no longer on screen is let go, and so is a frame's naming a
+  table that is gone; navigations, and the page on screen's web fonts,
+  read their referrer from `g.page`'s way, a frame's web fonts from the
+  frame's own address.
   **Since 10/23:** WIRE.md's `Sec-Fetch-Dest`, `-Site`, `-Mode` and `-User`
   are sent (agent.c's header orders per request kind), computed from the
   requesting page; a frame's navigation needs `Sec-Fetch-Dest: iframe`
@@ -290,8 +294,9 @@ the preload lookup walk it, and so do the timer and storage scans
 compares the roots and reads a frame's document's slot (F.9.5.1, As
 built). `g.stream` is a
 `Stream`, the window's one; a frame's own is F.7's. What still addresses
-`g.page` by design: the web-font table `s_web`, one table for the shown
-root (a font naming any other Page is let go; F.9), a picture's effects
+`g.page` by design: the web-font table `s_web`, the shown root's (a font
+of any other root is let go; a frame's document keeps a table of its own,
+F.9.6), a picture's effects
 on the window (marks, the layout's picture revision, a layout or a
 judging owed, the badge, and resamples, which
 `pictures_judge` asks for the shown page alone), the intersection and
@@ -762,6 +767,97 @@ judged from screendumps by `tools/frames_scrolled_probe.py`: a frame
 with its bar, one opened at its fragment, one with `scrolling=no`, and
 one in a box moved by translate, before and after the wheel over each of
 the three that differ.
+
+**As built, F.9.6 (#868): a frame's document keeps its own web fonts.** The
+page on screen's table is `s_web`, static as it was; a frame's document's
+is on the heap (`struct WebFonts`, `Page.web`), made on the Page
+`page_of_doc` names by that document's first layout whose cascade has an
+`@font-face` rule, from the layout's font dependencies
+(`frame_font_dependencies`, `webfonts_table_make`), so it is there before
+the layout's first lookup, and a copy laid out for a measurement borrows
+it. `page_web` says which table a Page's lookups read and makes nothing:
+`s_web` for the root on screen, a frame's own, and none for another root
+or a frame with no table, whose text draws in the system's faces. The
+web-font functions take the Page and its table. A frame's table keeps its
+own digest of its rules and its own met characters, so a frame's layout
+moves the window's fonts revision only for a change of its own (the
+revision is still the window's: DEBTS.md), and the page on screen's
+characters are counted again only at a layout of the root
+(`webfonts_layout_now`: `s_root_layouts` for `s_web`, every layout's
+count for a frame's table), so a frame laid out between two of its root's
+layouts leaves the root's graft as it was. A table's character sets
+(`WebFontSets`, 340 KiB) are made when one of its faces first has a range
+to meet (`webfonts_sets_make`). A frame's source is asked for as its
+document: its origin (`request_origin`), its blob store (`page_blobs`,
+through its member, `page_host`, since a restage gives the frame's Page a
+serial its member does not have; a frame's pictures and sheets take theirs
+the same way), its own address as the referrer (`hooks_ask_from`).
+`page_host` is the one door from a Page to its host: a sheet's and a
+preload's `load` and `error` are owed through it (`sheet_owe`,
+`preloads_tell`), and its adoptions are read through it (`sheets_adopted`,
+the layout's scopes), so a frame's restaged Page reaches its member; the
+serial lookup, `scripts_for`, stays where an answer carries a host's
+serial and no Page is at hand. A frame's turn runs the sheets' events owed
+its member (`frame_queued_task`, `yonder_frame_owed_fire`), after a ready
+script and before its timers and messages; its pictures' events it does
+not run (DEBTS.md). Its job names the
+table's serial (`yonder_webfont_job_t.table`, from `s_web_tables`, a
+window-wide count, so no serial is given twice), and a job that comes
+back reaches a table only while its frame's table has that serial
+(`webfont_frame_reaped`): a job of a document a commit replaced, or of a
+frame gone, touches nothing. A frame's face arriving, failing or held
+marks the frame for a layout (`webfonts_move`, `frame_owes`), not the
+root's settle; its failures stay in its table, with no badge and no line
+on the root's record (DEBTS.md, a frame's web fonts on no record). After
+each layout of a frame, its table is fed and, for a layout refused, its
+held files failed (`frame_lay_out`), as the root's layout does for
+`s_web`; the layout consumes what the frame owed BEFORE the feed, so a
+held file the feed opens, or a size refused for room, is owed the next
+layout, and the walk keeps its mark for it (`frames_lay_out`). The workers stopping fail what every frame's table had out
+(`webfonts_orphaned`). The table goes with its document (`frame_document_leave`
+calls `webfonts_table_free`: its jobs cancelled, its files and faces let
+go, its counts given back), and the frame's next document makes its own.
+A page's frames together keep at most `WEBFONT_FILES_MAX` files and
+`WEBFONT_HELD_MAX` held bytes, beside the page on screen's own (the
+root's `frame_font_files` and `frame_font_held`; a source past the files
+is refused with one line on the root's record, `frames_diag`), and the
+bytes of their tables and sets are counted in `frame_font_bytes`, bounded
+by nothing until F.8 (DEBTS.md). The counts move with the frames when a
+page arrives (`page_children_move`), and an arriving page's frames fetch
+their faces from their first layout. A face the page and a frame both
+name is fetched and held by each (ruled: no adoption across tables;
+DEBTS.md), the text engine sharing one open face for the same bytes. A
+page with no frame, and `frames = off`, run as before: a lookup
+(`page_fonts`) on the host's ASan build, three interleaved runs before
+and after, took 3.65 to 3.84 µs before and 3.70 to 3.79 after, and a
+canvas text measure 6.3 to 7.7 µs both ways, which is noise. Cases:
+`tools/test_yonder_frames_fonts.inc` (`YONDER_FRAMES_ONLY=fonts`, and
+`=fonts-cost` for the timings): a frameless page makes no table, and its
+lookups allocate only the system family's own, read no clock and move
+no revision; a frame's
+layout makes its table and a frame with no face has none; its face asked
+for under its identity and serial, arriving into its table and marking
+the frame and not the page on screen; the parent drawing in its own face
+and the frame naming the parent's family in neither; a frame's lookup
+short of memory said on no record; a frame laid out between two of its
+root's layouts leaving the root's graft, digest, met set and revision and
+counting no root character; the workers stopping; a failure in the
+frame's table and on no record of the page's; a file held for room, its
+refused layout failing it and the next layout opening it and the layout
+after drawing in it; a size refused for room drawn in the face by the
+layout after; a blob: face and a blob: picture a frame's script inserts
+after a restage, each taking its entry from the frame's store; a
+stylesheet `<link>`, a failing one and a style preload a frame's script
+inserts, its Page restaged by the first, each heard by the frame's
+script, and a sheet its
+document adopts found after the restage; a commit
+freeing the table and the next document's made under a new serial, with
+jobs of the tables one and two commits gone touching nothing; a
+departure; two frames naming one file; a cross-origin frame's request; the
+tree's ceiling over three frames; and an arrived page's frame keeping its
+table. Mutants: the F.9.6 group of `tools/test_fonts_mutants.py`. QEMU
+page: `tools/pages/frames-fonts.html` (`tools/pages/fonts.sh` first),
+whose frame's two checks read its layout from its script, F.9.5's.
 
 **As built, F.9.5.1: what a frame's script reads, and its canvas.** A
 frame answers its script's geometry from its own layout, under the page
