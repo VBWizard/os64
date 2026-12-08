@@ -1078,14 +1078,26 @@ static void layout_delay_spend(void) {
     if(layout_delay_counted && geometry_layout_delay>0)
         s_cost.now[PS_LAYOUTS]+=((uint64_t)geometry_layout_delay*s_counter_per_ms+999)/1000;
 }
-/* A tick refused as one whose lists find no room is (flow_motion_tick). */
+/* The window loop's paint, `us` long: on the clock, and on the counter as
+ * the loop measures it (motion_paint_counted), at the rate last found,
+ * rounded up as layout_delay_spend rounds. */
+static void host_paint(int64_t us) {
+    clock_us+=us;
+    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000);
+}
+/* A tick refused as one whose lists find no room is (flow_motion_tick):
+ * every tree's with `tick_refuse`, `tick_refuse_tree`'s alone. */
 static bool tick_refuse;
+static const flow_tree_t *tick_refuse_tree;
 bool __real_flow_motion_tick(flow_tree_t *,uint64_t,flow_point_t,
     void (*)(void *,const flow_box_t *,os64_gui_rect_t),void *,bool *);
 bool __wrap_flow_motion_tick(flow_tree_t *tree,uint64_t now,flow_point_t scroll,
     void (*mark)(void *,const flow_box_t *,os64_gui_rect_t),void *ctx,bool *moved) {
     if(cost_every_tick || (cost_tree!=NULL && tree==cost_tree)) cost_spend(PS_TICKS);
-    if(tick_refuse) { if(moved!=NULL) *moved=false; return false; }
+    if(tick_refuse || (tick_refuse_tree!=NULL && tree==tick_refuse_tree)) {
+        if(moved!=NULL) *moved=false;
+        return false;
+    }
     return __real_flow_motion_tick(tree,now,scroll,mark,ctx,moved);
 }
 /* What the frames' motion asks, counted: libflow's walks of a tree's
@@ -1928,6 +1940,14 @@ static void tick_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A frame costs its page's own work on the counter and the paint as
+     * the loop measures it (host_paint): the counter's rate pinned as
+     * motion_cases pins it, a slow layout slow on the counter too. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kTickPage,false);
     relayout(true);
@@ -1947,7 +1967,7 @@ static void tick_cases(void) {
     os64_gui_rect_t d=g.ui.dirty, v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.x+d.w>=v.x+90 && d.w<v.w && d.y+d.h<=v.y+40,
         "ticks: a tick marks where its element was and is, cut to the view, and none of what is out of it");
-    clock_us+=3000; now_ms=603;
+    host_paint(3000); now_ms=603;
     motion_painted();
     check(g.page.motion.tick.us==3000 && g.page.motion.tick.ended==603 && !g.page.motion.tick.painting &&
           tick_next()==606,
@@ -1957,7 +1977,7 @@ static void tick_cases(void) {
     now_ms=616;
     host_frame(); now_ms=619; motion_tick(); frame_close();
     check(g.page.motion.tick.began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
-    clock_us+=30000; now_ms=646;
+    host_paint(30000); now_ms=646;
     motion_painted();
     check(tick_next()==676,"ticks: a costlier tick waits as long again after it ends");
     /* A tick not taken is a layout instead, which is that tick's frame. */
@@ -1967,7 +1987,7 @@ static void tick_cases(void) {
     tick_refuse=false; geometry_layout_delay=0;
     check(s_cost.layouts_motion==for_motion+1,
         "ticks: the record counts a tick's layout as one for animations");
-    clock_us+=2000; now_ms=678;
+    host_paint(2000); now_ms=678;
     motion_painted();
     check(g.page.motion.layout.began==laid_was && tick_x("t")==58 && g.page.motion.tick.began==676 &&
           g.page.motion.tick.us==6000 &&
@@ -1991,7 +2011,7 @@ static void tick_cases(void) {
     g.page.diag=diag_new_claimed("http://t.test/",1);
     now_ms=710;
     frame_tick();
-    clock_us+=201000; now_ms=911;
+    host_paint(201000); now_ms=911;
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -2055,7 +2075,7 @@ static void tick_cases(void) {
     motion_painted();
     geometry_layout_delay=201000; now_ms=1200;
     frame_tick();
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     geometry_layout_delay=0;
     g.page.diag=diag_new_claimed("http://t.test/",2);
@@ -2075,7 +2095,7 @@ static void tick_cases(void) {
     d=g.ui.dirty; v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.y<=v.y && d.x+d.w>=v.x+v.w && d.y+d.h>=v.y+v.h,
         "ticks: the canvas's owner repaints the whole view");
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     now_ms=1700;
     g.ui.any_dirty=false;
@@ -2113,6 +2133,9 @@ static void tick_cases(void) {
         "ticks: with the layouts stopped, a tick not taken stops the ticks and says so");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
     clock_step=0;
 }
@@ -2270,17 +2293,17 @@ static void motion_cases(void) {
     frame_tick();
     check(g.page.motion.layout.began==616,"motion: a ring before an animation's layout is due lays nothing out");
     /* A frame's paint is part of its cost: a layout of 5 ms at 700 whose
-     * paint ends at 730, 30 ms of micros later, costs 35 ms and ends at
-     * 730, so the next waits until 800. */
+     * paint takes 30 ms and ends at 730 costs 35 ms and ends at 730, so
+     * the next waits until 800. */
     geometry_layout_delay=5000; now_ms=700;
     frame_tick();
-    clock_us+=30000; now_ms=730;
+    host_paint(30000); now_ms=730;
     motion_painted();
     check(g.page.motion.layout.began==700 && g.page.motion.layout.us==35000 &&
           g.page.motion.layout.ended==730 && !g.page.motion.layout.painting &&
           motion_next()==800,
         "motion: a frame costs its layout and its paint, and ends when it is painted");
-    clock_us+=10000; now_ms=740;
+    host_paint(10000); now_ms=740;
     motion_painted();
     check(g.page.motion.layout.us==35000 && g.page.motion.layout.ended==730,
         "motion: a paint with no frame before it costs nothing");
@@ -2296,7 +2319,7 @@ static void motion_cases(void) {
     say_laid_out(g.laid_ms);
     check(!motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: a frame is judged when its paint ends, not before, whatever says the line meanwhile");
-    clock_us+=30000;
+    host_paint(30000);
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];

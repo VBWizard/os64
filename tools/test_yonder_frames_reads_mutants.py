@@ -74,8 +74,8 @@ mutants = [
     ('view-due-reads-clock', Y, '                                  yonder_scripts_view_due(m, now));',
                                   '                                  yonder_scripts_view_due(m, ((void)now, yonder_now_ms())));', CASES),
     # Codex R2 2: one door for every layout attempt, refusals standing.
-    ('lay-out-no-refusal-door', Y, '    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {\n        c->motion_owed = c->motion_owed_tick = false;\n        return;\n    }\n    // The box',
-                                     '    if (0) {\n        c->motion_owed = c->motion_owed_tick = false;\n        return;\n    }\n    // The box', CASES),
+    ('lay-out-no-refusal-door', Y, '    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {\n        c->motion_owed = c->motion_owed_tick = false;\n        c->motion_carried = 0;\n        return;\n    }\n    // The box',
+                                     '    if (0) {\n        c->motion_owed = c->motion_owed_tick = false;\n        c->motion_carried = 0;\n        return;\n    }\n    // The box', CASES),
     # Codex R2 3: one place decides a frame's view changed.
     ('view-found-owes-nothing', Y, '    sheets_rejudge(c);\n    frame_view_owe(c);\n    frames_view_inside(c, zoom);\n}',
                                      '    sheets_rejudge(c);\n    frames_view_inside(c, zoom);\n}', CASES),

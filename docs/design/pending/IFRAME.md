@@ -1453,7 +1453,10 @@ the frames above it and no `flow_box_for`. The stamp's counts are the
 whole page's, so any Page's new tree has every moving frame's place
 judged again (DEBTS: "A root animation that moves boxes has every moving
 frame's place judged again each display frame"). A
-frame that cannot be seen is neither ticked nor asks for a display frame;
+frame that cannot be seen (out of view, or not drawn for its own box's
+`visibility` or a frame's above it, the painter's own test; one under
+`opacity: 0` can be seen, as other browsers render it) is neither ticked
+nor asks for a display frame;
 coming into view, it is brought to now before the paint, which is what
 brought it in (a scroll's, its first layout's) and not charged to its
 animations, and its ticks begin in the next display frame; a tick not
@@ -1462,11 +1465,13 @@ no room in turn, has its layout stand in. The frames'
 ticks share a budget of 4 ms a display frame on the counter, past which
 the rest wait for the next, which begins with the first put off. The
 clock is read once for a display frame's animations, at the first page
-that ticks or is laid out for them (`motion_begin`), and once at the
-paint's end. Each page is charged its own tick or layout as the counter
-measured it, and the paint, what is left of that time, which every page
-that moved in the display frame shares whole (DEBTS: "A display frame's
-paint is charged whole to every page that moved in it"). Before its
+that ticks or is laid out for them (`motion_begin`). Each page is charged
+its own tick or layout as the counter measured it (a layout standing in
+for a tick not taken costs that tick's work too), and the window's paint,
+measured on the counter around it, which every page that moved in the
+display frame shares whole (DEBTS: "A display frame's paint is charged
+whole to every page that moved in it"); nothing is found by subtraction,
+so work no page recorded is charged to none. Before its
 first layout's frame, a frame's animations are held to its own last
 layout, on the counter. A frame's layout refused, while the refusal
 holds, holds its layouts' half still, said as "its layout was refused",

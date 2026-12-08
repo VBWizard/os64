@@ -196,17 +196,28 @@ mutants = [
     ('frames-came-in-not-ticked', YONDER,
      '    frames_ticks_before_paint();\n    const os64_gui_rect_t v = g.view.bounds;',
      '    const os64_gui_rect_t v = g.view.bounds;', CASES),
-    # Each page is charged its own work and the paint, which they share
-    # (s_motion, motion_painted).
-    ('paint-charged-with-every-page', YONDER,
-     '                            ? (uint64_t)(now_us - s_motion.from_us) - own_us\n',
-     '                            ? (uint64_t)(now_us - s_motion.from_us)\n', CASES),
+    # Each page is charged its own work and the paint, measured, which they
+    # share (s_motion, motion_paint_counted, motion_painted).
+    ('paint-not-measured', YONDER,
+     '        s_motion.paint += ticks;',
+     '        (void)ticks;', CASES),
+    ('paint-carried-to-the-next-motion', YONDER,
+     '    s_motion.paint = 0;',
+     '', CASES),
     ('own-work-not-charged', YONDER,
      '    f->us = counter_us(f->own) + paint_us;',
      '    f->us = paint_us;', CASES),
     ('frame-layout-own-not-counted', YONDER,
-     '        motion_own(laid ? f : NULL, c->laid_ticks);',
-     '        motion_own(laid ? f : NULL, 0);', CASES),
+     '            motion_own(f, c->laid_ticks + c->motion_carried);',
+     '            motion_own(f, c->motion_carried);', CASES),
+    # A tick not taken is charged to the layout standing in for it
+    # (motion_carried), the page's and a frame's.
+    ('frame-tick-not-carried', YONDER,
+     '        c->motion_carried = own;\n        frame_motion_owe(c, true, now);',
+     '        frame_motion_owe(c, true, now);', CASES),
+    ('root-tick-not-carried', YONDER,
+     '        g.page.motion_carried = cost_so_far(PS_TICKS) - own_from;',
+     '        g.page.motion_carried = 0;', CASES),
     ('frame-tick-own-not-counted', YONDER,
      '    motion_own(&c->motion.tick, own);\n    s_frames_ticked++;',
      '    motion_own(&c->motion.tick, 0);\n    s_frames_ticked++;', CASES),
@@ -240,8 +251,8 @@ mutants = [
     # Backstop: nothing owes a layout while a refusal holds, so this is
     # expected to be equivalent.
     ('refusal-return-keeps-owed', YONDER,
-     '        c->motion_owed = c->motion_owed_tick = false;\n        return;\n    }',
-     '        return;\n    }', CASES),
+     '        c->motion_owed = c->motion_owed_tick = false;\n        c->motion_carried = 0;\n        return;\n    }',
+     '        c->motion_carried = 0;\n        return;\n    }', CASES),
     ('owed-layout-keeps-its-old-time', YONDER,
      '        if (c->motion_owed) {\n            c->motion_owed_at = now;\n            continue;\n        }\n',
      '        if (c->motion_owed)\n            continue;\n', CASES),
@@ -291,6 +302,11 @@ mutants = [
     ('place-past-the-depth', YONDER,
      '        if (b == NULL || pl->depth == FRAME_PAINT_DEPTH) {',
      '        if (b == NULL) {', CASES),
+    # A frame the painter does not draw for its box's visibility, or a
+    # frame's above it, is not shown.
+    ('hidden-frame-is-shown', YONDER,
+     '        if (b == NULL || !yonder_box_visible(b))\n            return false;\n        os64_gui_rect_t content',
+     '        if (b == NULL)\n            return false;\n        os64_gui_rect_t content', CASES),
     # A tick not taken as a frame comes in asks for nothing.
     ('came-in-refused-owes', YONDER,
      '            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved && c->first_child != NULL)\n'
@@ -331,8 +347,8 @@ mutants = [
      '    c->motion = (Motion){0};\n    c->motion_pause[0]',
      '    c->motion_pause[0]', CASES),
     ('list-leave-keeps-the-ask', YONDER,
-     '        c->motion_owed = c->motion_owed_tick = false;\n        c->motion.layout.painting',
-     '        c->motion.layout.painting', CASES),
+     '        c->motion_owed = c->motion_owed_tick = false;\n        c->motion_carried = 0;\n        c->motion.layout.painting',
+     '        c->motion_carried = 0;\n        c->motion.layout.painting', CASES),
     # Expected to be equivalent: a new document's first layout sets it
     # before anything reads it.
     ('new-document-keeps-the-layout-time', YONDER,

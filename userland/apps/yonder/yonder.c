@@ -998,8 +998,9 @@ typedef enum {
 // in place, What a tick may cost): a layout for its animations, or a tick
 // of those that tick between layouts. When it began and ended (its paint
 // included, motion_frame_painted), in yonder_now_ms's milliseconds; what
-// the page's own work in it took on the counter (`own`, its tick or its
-// layout, motion_own); and what it cost in microseconds, that work and the
+// the page's own work in it took on the counter (`own`, its tick, its
+// layout, or a tick not taken and the layout standing in for it,
+// motion_own); and what it cost in microseconds, that work and the
 // paint that shows it. `had` is false until the page has had one of that
 // half; `painting` while its paint is to come, when `us` is its own work
 // alone. `us` is UINT64_MAX after one that failed: a layout out of memory,
@@ -1303,10 +1304,12 @@ typedef struct Page {
     // the frames' walk, frames_lay_out): `motion_owed`, for the layouts'
     // half or, `motion_owed_tick`, standing in for a tick that found no
     // room; `motion_owed_at`, the display frame's time it was asked at,
-    // which begins its frame. And what the root's record last said of its
-    // pause (motion_pause_said), empty for nothing.
+    // which begins its frame. `motion_carried`, any page's: the counter's
+    // ticks of a tick not taken, carried into the layout standing in for it,
+    // whose frame costs both (motion_own). And what the root's record last
+    // said of its pause (motion_pause_said), empty for nothing.
     bool motion_owed, motion_owed_tick;
-    uint64_t motion_owed_at;
+    uint64_t motion_owed_at, motion_carried;
     char motion_pause[64];
     int32_t laid_width, laid_height;    // device pixels
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
@@ -4126,6 +4129,7 @@ static void frame_moving_set(Page *c, bool on)
             *at = c->moving_next;
         c->moving_next = NULL;
         c->motion_owed = c->motion_owed_tick = false;
+        c->motion_carried = 0;
         c->motion.layout.painting = c->motion.tick.painting = false;
     }
     c->place.judged = c->place.came_in = false;
@@ -6256,12 +6260,17 @@ typedef enum { FRAME_LAYOUT_NONE, FRAME_LAYOUT_WAITS, FRAME_LAYOUT_OWED } FrameL
 // and every matrix), and so up the frames to the page on screen, meeting
 // its view. A frame under any other root cannot be seen, nor one whose
 // box, or an ancestor frame's, is missing from its parent's tree, nor one
-// that is going or inside one (its box draws the stand-in). What
-// clips a box from outside is not asked, so a frame scrolled out of a box
-// that clips it answers true. Where the boxes' places do not say where it
-// is painted, the top layer drawing the full screen element's boxes alone
-// (fs_layer), it answers true: a wrong "yes" costs a repaint or an early
-// layout, a wrong "no" leaves stale pixels.
+// that is going or inside one (its box draws the stand-in), nor one whose
+// box, or an ancestor frame's, the painter does not draw for its
+// visibility (yonder_box_visible, the painter's own test: `visibility:
+// hidden` inherits within a document, and a frame's document is drawn only
+// inside its box). A frame under `opacity: 0` can be seen: other browsers
+// render it and run its animations, though the painter draws nothing of a
+// group laid at alpha 0. What clips a box from outside is not asked, so a
+// frame scrolled out of a box that clips it answers true. Where the boxes'
+// places do not say where it is painted, the top layer drawing the full
+// screen element's boxes alone (fs_layer), it answers true: a wrong "yes"
+// costs a repaint or an early layout, a wrong "no" leaves stale pixels.
 static bool frame_on_screen(Page *c)
 {
     if (page_root(c) != &g.page || g.page.tree == NULL)
@@ -6272,7 +6281,7 @@ static bool frame_on_screen(Page *c)
     for (; c->parent != NULL; c = c->parent) {
         Page *up = c->parent;
         const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
-        if (b == NULL)
+        if (b == NULL || !yonder_box_visible(b))
             return false;
         os64_gui_rect_t content = yonder_content_rect(b);
         flow_point_t s = page_scroll(c);
@@ -6525,6 +6534,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
     if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {
         c->motion_owed = c->motion_owed_tick = false;
+        c->motion_carried = 0;
         return;
     }
     // The box it is laid out in is its view (frame_view_found, which owes
@@ -6546,11 +6556,12 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
     // A layout its animations asked for (motion_owed), whoever makes it, is
     // their frame of the half that asked, begun at the display frame it was
     // asked in (frames_motion keeps that time current), its own work the
-    // layout's (motion_own): its paint is added when it is done
-    // (motion_painted). Refused, it is no frame of the layouts' half, which
-    // the refusal holds still while it stands (motion_next_of, said by
-    // motion_paused_why); one standing in for a tick is the ticks' last,
-    // its cost past every limit.
+    // layout's and, standing in for a tick, that tick's (motion_carried,
+    // motion_own): its paint is added when it is done (motion_painted).
+    // Refused, it is no frame of the layouts' half, which the refusal holds
+    // still while it stands (motion_next_of, said by motion_paused_why);
+    // one standing in for a tick is the ticks' last, its cost past every
+    // limit.
     bool for_motion = c->motion_owed;
     if (for_motion)
         motion_begin();
@@ -6564,8 +6575,10 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
             if (!laid)
                 f->us = UINT64_MAX;
         }
-        motion_own(laid ? f : NULL, c->laid_ticks);
+        if (laid)
+            motion_own(f, c->laid_ticks + c->motion_carried);
         c->motion_owed = c->motion_owed_tick = false;
+        c->motion_carried = 0;
     }
     if (restaged) {
         if (!laid)
@@ -6796,8 +6809,9 @@ static bool damage_unbounded(const flow_box_t *box)
 // under a box damage_unbounded holds, at any level, or placed past what 32
 // bits say, marks the whole view (WHOLE_FRAME). Only a frame that can show
 // marks: laid out, at an area, and in the page on screen where some of it
-// is painted in the view (frame_on_screen, which answers true where it
-// cannot say). A frame hidden, empty or out of view marks nothing, so the
+// is painted in the view, its box and those above it drawn for their
+// `visibility` (frame_on_screen, which answers true where it cannot say).
+// A frame hidden, empty or out of view marks nothing, so the
 // pictures and layouts of frames nobody sees spoil no kept drawing, even
 // under a group;
 // what brings one into view (its parent's layout, a scroll) marks what it
@@ -6872,8 +6886,10 @@ static uint64_t s_frames_places;
 // its place (FramePlace) while the place stamp has not moved and it is not
 // going, else judged again, with the levels frame_place_mark reads. A
 // frame above it going, or losing its tree, strikes the stamp
-// (s_places_struck). A frame found shown where it was not came in
-// (`came_in`).
+// (s_places_struck); a restyle that hides or shows a box gives its page a
+// tree, which moves it, and a tick that does moves it only when a box
+// moved too (DEBTS: "A CSS animation of `visibility` on an iframe"). A
+// frame found shown where it was not came in (`came_in`).
 static bool frame_place(Page *c)
 {
     FramePlace *pl = &c->place;
@@ -10358,16 +10374,18 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     s_parts.page = NULL;
     s_cost.layouts_parts += parts;
     os64_ticks(&t1);
-    // A frame's layout, its own work the layouts' (motion_own); its paint is
-    // added when it is done (motion_painted). One that fails is its half's
-    // last: its cost reads as past every limit (motion_next, ticks_run).
+    // A frame's layout, its own work the layout's and, standing in for a
+    // tick, that tick's (motion_carried, motion_own); its paint is added
+    // when it is done (motion_painted). One that fails is its half's last:
+    // its cost reads as past every limit (motion_next, ticks_run).
     if (for_motion) {
         MotionFrame *f = laid_for == LAID_FOR_MOTION ? &g.page.motion.layout : &g.page.motion.tick;
         f->had = true;
         f->painting = laid;
         f->began = began_ms;
         f->ended = yonder_now_ms();
-        motion_own(f, cost_layout_ticks() - own_from);
+        motion_own(f, cost_layout_ticks() - own_from + g.page.motion_carried);
+        g.page.motion_carried = 0;
         if (!laid)
             f->us = UINT64_MAX;
     }
@@ -15885,16 +15903,16 @@ static void picture_flags_free(bool *flags, bool *small)
 
 // THE DISPLAY FRAME'S MOTION, every page that ticked or was laid out for
 // its animations in it, until its paint ends it (motion_painted): whether
-// one is under way (`on`); when the first of their frames began, on
-// os64_micros' clock, the one read for them all before the paint, the
-// counter's rate found at it (counter_per_ms_at); and the counter's ticks
-// of every page's own work since, their ticks and their layouts, whatever
-// came of them (motion_own). What is left of the time to the paint's end
-// is the paint, the one cost they share.
+// one is under way (`on`), the counter's rate found when it began
+// (counter_per_ms_at, os64_micros' one read for them all before the
+// paint), and `paint`, the counter's ticks the window's paint took,
+// measured around it (motion_paint_counted): the one cost they share.
+// Each page's own work is its frame's alone (motion_own), so nothing a
+// page did, and nothing the loop did beside the paint, is charged to
+// another page.
 static struct {
     bool on;
-    int64_t from_us;
-    uint64_t own;
+    uint64_t paint;
 } s_motion;
 
 static void motion_begin(void)
@@ -15902,21 +15920,25 @@ static void motion_begin(void)
     if (s_motion.on)
         return;
     s_motion.on = true;
-    s_motion.from_us = os64_micros();
-    s_motion.own = 0;
-    (void)counter_per_ms_at(s_motion.from_us);
+    s_motion.paint = 0;
+    (void)counter_per_ms_at(os64_micros());
 }
 
 // `ticks` of a page's own work on the counter in the display frame's
-// motion (s_motion), charged to its frame `f` (NULL for work that made
-// none), whose cost until its paint is that work alone.
+// motion (s_motion), charged to its frame `f`, whose cost until its paint
+// is that work alone.
 static void motion_own(MotionFrame *f, uint64_t ticks)
 {
-    s_motion.own += ticks;
-    if (f != NULL) {
-        f->own = ticks;
-        f->us = counter_us(ticks);
-    }
+    f->own = ticks;
+    f->us = counter_us(ticks);
+}
+
+// The window's paint took `ticks` of the counter: while a display frame's
+// motion is under way, its frames share it (motion_painted).
+static void motion_paint_counted(uint64_t ticks)
+{
+    if (s_motion.on)
+        s_motion.paint += ticks;
 }
 
 // What page `p`'s animation frames are held to (MOTION_COST_MS), in
@@ -16483,7 +16505,8 @@ static void tick_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
 // (motion_painted). A tick that is no frame — before a whole
 // view is painted for something else — marks nothing: the whole view is.
 // One not taken, either way — its lists found no room — is a layout
-// instead, the ticks' frame with its paint (LAID_FOR_TICK); with the
+// instead, the ticks' frame with its paint, costing the tick's work too
+// (LAID_FOR_TICK, motion_carried); with the
 // layouts stopped by what they cost, the ticks stop too, said where they
 // failed (say_failed).
 static void tick_page_run(uint64_t now, bool frame);
@@ -16584,9 +16607,12 @@ static void tick_page_run(uint64_t now, bool frame)
                        "No room to move the page's animations between layouts; they stop here.");
             return;
         }
+        // The layout standing in for the tick costs the tick's work too.
+        g.page.motion_carried = cost_so_far(PS_TICKS) - own_from;
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_MOTION);
         (void)lay_out_shown(true, LAID_FOR_TICK);
         lt_why_end(why_was);
+        g.page.motion_carried = 0;
         return;
     }
     if (moved) {
@@ -16666,7 +16692,8 @@ static void frame_motion_owe(Page *c, bool tick, uint64_t now)
 // frame's own (motion_own), its paint added when it is done
 // (motion_painted). One that moved a box of a frame holding frames moved
 // what lies inside it (s_ticks_moved). One not taken is a layout instead
-// (frame_motion_owe), unless its layouts are stopped, by what they cost or
+// (frame_motion_owe), whose frame costs this tick's work too
+// (motion_carried), unless its layouts are stopped, by what they cost or
 // a refusal that holds (motion_refused): then its ticks stop too, said on
 // the root's record with the frame's address. What it took on the counter
 // is returned, for the frames' budget.
@@ -16681,7 +16708,6 @@ static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
     cost_fold(PS_TICKS, PS_TICKS);
     uint64_t own = cost_so_far(PS_TICKS) - own_from;
     if (!ticked) {
-        motion_own(NULL, own);
         if (motion_cost_us(c) > (uint64_t)MOTION_COST_MS * 1000 || motion_refused(c)) {
             c->motion.tick.had = true;
             c->motion.tick.began = now;
@@ -16693,6 +16719,7 @@ static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
             yonder_diag_failed(frames_diag(c), "animations", line);
             return own;
         }
+        c->motion_carried = own;
         frame_motion_owe(c, true, now);
         return own;
     }
@@ -16864,10 +16891,9 @@ static void motion_frame_painted(MotionFrame *f, uint64_t ended, uint64_t paint_
 
 // The window painted: the display frame's motion ends (s_motion), and with
 // it the shown page's frame for an animation and each of its moving
-// frames' (motion_frame_painted), the clock read once for them all when
-// any was painting. Each is charged its own page's work and the paint:
-// the time since the motion began less every page's own work in it, which
-// all of them share whole. A frame that cost too much is its half's last
+// frames' (motion_frame_painted). Each is charged its own page's work and
+// the paint as it was measured (motion_paint_counted), which all of them
+// share whole. A frame that cost too much is its half's last
 // (motion_pause_said says so).
 static void motion_painted(void)
 {
@@ -16882,11 +16908,7 @@ static void motion_painted(void)
     if (!painting)
         return;
     uint64_t ended = yonder_now_ms();
-    int64_t now_us = os64_micros();
-    uint64_t own_us = counter_us(s_motion.own);
-    uint64_t paint_us = began && now_us - s_motion.from_us > (int64_t)own_us
-                            ? (uint64_t)(now_us - s_motion.from_us) - own_us
-                            : 0;
+    uint64_t paint_us = began ? counter_us(s_motion.paint) : 0;
     motion_frame_painted(&g.page.motion.layout, ended, paint_us);
     motion_frame_painted(&g.page.motion.tick, ended, paint_us);
     for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
@@ -34285,7 +34307,10 @@ int main(int argc, char **argv)
         bool frames_owed = frames_lay_out();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
+        // The paint the display frame's animations share, measured.
+        uint64_t painted_from = cycles();
         glass_paint();
+        motion_paint_counted(cycles_since(painted_from));
         bool painted_frame = frame_unpainted() || g.raf_painting;
         tr_call(YONDER_TR_MOTION_PAINTED);
         motion_painted();
