@@ -147,6 +147,22 @@ mutants = [
 ]
 
 
+# A build that failed, read from the suite's log: the suites exit 1 for a
+# failed build and for a failed case alike, so the log is all there is.
+# WHEN IN DOUBT IT READS AS "did not build", NEVER AS CAUGHT: a mutant that
+# never built has proved nothing, and counting it caught hides that. So it
+# takes every form a compiler, the linker or make gives a failure: a
+# diagnostic with a file and a line, with or without a column (not a
+# sanitizer's "runtime error:"), the compiler driver's and the linker's
+# own, make's "***" (the suites run make only to build), an unresolved
+# symbol, a refused patch, a missing file. A case's message may say
+# "error:" too ("its own realm's error: status=2"); its line starts with
+# words, never with a file and a line number.
+BUILD_FAILED = re.compile(
+    r'^\S+:\d+(?::\d+)?: (?:fatal )?error:|collect2: error:|cc1: (?:fatal )?error:|\bld: |'
+    r'make(?:\[\d+\])?: \*\*\*|undefined reference|QuickJS patch failed|No such file', re.M)
+
+
 def manifest_with_digest(text, data):
     manifest = json.loads(text)
     old = next(e['sha256'] for e in manifest['patches'] if e['path'] == PATCH.split('libjs/', 1)[1])
@@ -181,9 +197,7 @@ for name, path, old, new, suite in mutants:
                 failed = True
                 continue
         output = (args.logs / f'{name}.log').read_text(errors='replace')
-        # A compiler's error carries its file, line and column; a case's
-        # name may say "error:" too ("its own realm's error: status=2").
-        if re.search(r':\d+:\d+: (?:fatal )?error:|undefined reference|QuickJS patch failed|No such file', output):
+        if BUILD_FAILED.search(output):
             verdict = 'did not build'
         elif result.returncode == 0:
             verdict = 'MISSED'
