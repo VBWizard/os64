@@ -307,6 +307,12 @@ mutants = [
     ('hidden-frame-is-shown', YONDER,
      '        if (b == NULL || !yonder_box_visible(b))\n            return false;\n        os64_gui_rect_t content',
      '        if (b == NULL)\n            return false;\n        os64_gui_rect_t content', CASES),
+    # No tick changes `visibility`: it inherits, so it is outside the tick
+    # set, and an animation of it is the page's layout, which gives a tree
+    # and moves the place stamp. Ticked in place, it would move no stamp.
+    ('visibility-ticks-in-place', 'userland/libflow/motion.c',
+     '    case GARB_BORDER_LEFT_COLOR: case GARB_BOX_SHADOW:\n        return true;',
+     '    case GARB_BORDER_LEFT_COLOR: case GARB_BOX_SHADOW: case GARB_VISIBILITY:\n        return true;', CASES),
     # A tick not taken as a frame comes in asks for nothing.
     ('came-in-refused-owes', YONDER,
      '            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved && c->first_child != NULL)\n'

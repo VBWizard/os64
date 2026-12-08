@@ -718,6 +718,74 @@ static size_t frames_motion_unseen(void) {
     return live-before;
 }
 
+/* AN ANIMATION of `visibility`, on the iframe and on an element around it
+ * (a menu or a dialog shown by one; a CSS transition of it, when yonder
+ * runs transitions, is the same animation): hidden to visible, the value
+ * is visible from the animation's first moment, so the frame comes in and
+ * ticks in its first display frames; visible to hidden, the value stays
+ * visible until the animation's end, so the frame ticks until then and
+ * stops when it flips. Each flip is the parent's layout (visibility is
+ * outside libflow's tick set, since it inherits), which gives the parent a
+ * tree and so moves the place stamp. */
+#define FRAMES_MOTION_SHOW_HIDE "<style>@keyframes show{from{visibility:hidden}to{visibility:visible}}" \
+    "@keyframes hide{from{visibility:visible}to{visibility:hidden}}</style>"
+static size_t frames_motion_unseen_animated(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    for (int around=0; around<2; around++) {
+        const char *who=around ? "an element around the frame" : "the frame";
+        fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+        frames_load_page(around ? FRAMES_PAINT_PARENT FRAMES_MOTION_SHOW_HIDE
+                                  "<div id=w style=visibility:hidden>" FRAMES_MOTION_MOVING("a") "</div>"
+                                : FRAMES_PAINT_PARENT FRAMES_MOTION_SHOW_HIDE
+                                  "<iframe id=a src=go.html style=visibility:hidden></iframe>",
+                         "https://fixture.test/page",true);
+        frames_motion_settle();
+        Page *a=frames_of(&g.page,"a");
+        uint64_t start=frames_motion_start(a);
+        char name[200];
+        snprintf(name,sizeof(name),"frames motion: a moving frame hidden by %s asks for no display frame",who);
+        check(a!=NULL && a->moving && start!=0 && !frame_place(a) && frames_motion_next()==YONDER_NEVER,name);
+        uint64_t ticked=s_frames_ticked, t0=now_ms+1000;
+        now_ms=t0;
+        snprintf(name,sizeof(name),"frames motion: the parent shows %s by an animation",who);
+        check(frames_js(around ? "document.getElementById('w').style.animation='show 400ms linear forwards'"
+                               : "document.getElementById('a').style.animation='show 400ms linear forwards'"),name);
+        frames_motion_settle();
+        /* The display frame that paints the write's layout makes no other
+         * (frame_unpainted); the next lays the parent's animation out, which
+         * shows the frame: it comes in there, and ticks in the one after. */
+        frames_motion_one(t0+40,1000);
+        bool hidden_still=!frame_place(a);
+        frames_motion_one(t0+80,1000);
+        bool came=frame_place(a) && s_frames_ticked==ticked;
+        frames_motion_one(t0+120,1000);
+        snprintf(name,sizeof(name),"frames motion: shown by an animation on %s, the frame comes in at its first layout and ticks in the next display frame",who);
+        check(hidden_still && came && s_frames_ticked==ticked+1 && a->motion.tick.began==t0+120,name);
+        /* Hidden by an animation: visible until its end. */
+        uint64_t t1=t0+1000;
+        frames_motion_one(t1-40,1000);
+        now_ms=t1;
+        check(frames_js(around ? "document.getElementById('w').style.animation='hide 400ms linear forwards'"
+                               : "document.getElementById('a').style.animation='hide 400ms linear forwards'"),
+              "frames motion: the parent hides the frame by an animation");
+        frames_motion_settle();
+        frames_motion_one(t1+200,1000);
+        snprintf(name,sizeof(name),"frames motion: hidden by an animation on %s, the frame ticks until the animation's end",who);
+        check(frame_place(a) && a->motion.tick.began==t1+200,name);
+        frames_motion_one(t1+440,1000);
+        frames_motion_one(t1+480,1000);
+        ticked=s_frames_ticked;
+        g.ui.any_dirty=false;
+        frames_motion_one(t1+520,1000);
+        frames_motion_one(t1+560,1000);
+        snprintf(name,sizeof(name),"frames motion: hidden by an animation on %s, the frame stops when the value flips",who);
+        check(!frame_place(a) && frames_motion_next()==YONDER_NEVER && s_frames_ticked==ticked && !g.ui.any_dirty,name);
+        frames_load_drop();
+    }
+    return live-before;
+}
+
 /* A frame's tick that, with its paint, costs more than MOTION_COST_MS is
  * its ticks' last: the page's record names the frame, the status row stays
  * the page's, and the page, which did not move, is charged nothing. */
@@ -1572,7 +1640,7 @@ static void frames_motion_cases(void) {
     static size_t (*const cases[])(void)={frames_motion_effects,frames_motion_navigated,frames_motion_buried,
         frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled,frames_motion_list,
         frames_motion_ticks,frames_motion_layouts,frames_motion_three,frames_motion_hidden,frames_motion_unseen,
-        frames_motion_over,
+        frames_motion_unseen_animated,frames_motion_over,
         frames_motion_root_moves,frames_motion_refused,frames_motion_nested,frames_motion_part,
         frames_motion_steady,frames_motion_settings,frames_motion_own_root,frames_motion_own_frames,
         frames_motion_unrecorded,frames_motion_own_last,frames_motion_refused_layout,frames_motion_owed_later,frames_motion_counts,
@@ -1591,6 +1659,7 @@ static void frames_motion_cases(void) {
         "frames motion: the three frames' drop returns the heap",
         "frames motion: the hidden frame's drop returns the heap",
         "frames motion: the frame hidden by its visibility's drop returns the heap",
+        "frames motion: the frame shown and hidden by an animation's drop returns the heap",
         "frames motion: the paused frame's drop returns the heap",
         "frames motion: the page's moving boxes' drop returns the heap",
         "frames motion: the refused tick's drop returns the heap",

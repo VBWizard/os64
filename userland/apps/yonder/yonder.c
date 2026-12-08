@@ -1032,7 +1032,12 @@ typedef struct {
 // scrolls of frames and boxes and the places struck (s_trees_given,
 // s_ticks_moved, s_scrolls_moved, s_places_struck), the window's view and
 // scroll, and whether the full screen element's layer is up. Whatever
-// moves a frame's place moves one of them.
+// moves a frame's place, or changes what frame_on_screen reads, moves one
+// of them: a box moved by a tick, a tree given (any layout or restyle,
+// which is where a `visibility` changes: no tick changes it, since it
+// inherits and is outside libflow's tick set, so an animation of it is
+// the page's layout), a scroll, a frame above going or losing its tree,
+// the window's view.
 typedef struct {
     uint64_t trees, ticks, scrolls, struck;
     int32_t sx, sy, w, h;
@@ -6886,10 +6891,9 @@ static uint64_t s_frames_places;
 // its place (FramePlace) while the place stamp has not moved and it is not
 // going, else judged again, with the levels frame_place_mark reads. A
 // frame above it going, or losing its tree, strikes the stamp
-// (s_places_struck); a restyle that hides or shows a box gives its page a
-// tree, which moves it, and a tick that does moves it only when a box
-// moved too (DEBTS: "A CSS animation of `visibility` on an iframe"). A
-// frame found shown where it was not came in (`came_in`).
+// (s_places_struck); a box hidden or shown gives its page a tree, which
+// moves it (PlaceStamp). A frame found shown where it was not came in
+// (`came_in`).
 static bool frame_place(Page *c)
 {
     FramePlace *pl = &c->place;
