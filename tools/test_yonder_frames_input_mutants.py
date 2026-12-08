@@ -269,10 +269,10 @@ mutants = [
     # A tick and a choice are counted out the same way.
     ('forms-tick-moves', YONDER,
      '    if (seen)\n        s_forms_epoch = os64_page_state_epoch();\n    forms_sync_from_model(false);\n    // The box',
-     '    forms_sync_from_model(false);\n    // The box', CASES),
+     '    (void)seen;\n    forms_sync_from_model(false);\n    // The box', CASES),
     ('forms-choice-moves', YONDER,
      '    if (seen)\n        s_forms_epoch = os64_page_state_epoch();\n    forms_sync_from_model(false);\n    if (chosen',
-     '    forms_sync_from_model(false);\n    if (chosen', CASES),
+     '    (void)seen;\n    forms_sync_from_model(false);\n    if (chosen', CASES),
     # A gesture's door is chosen at its press: a primary press that may
     # move the focus or press a control admits by every control type, and
     # a press that reached no binding keeps its release native.
