@@ -44,6 +44,7 @@ static void frames_reads_unshown(const char *html_type);
 static void frames_reads_owed(const char *html_type);
 static void frames_view_cadence(const char *html_type);
 static void frames_view_rule(const char *html_type);
+static void frames_view_lost(const char *html_type);
 static void frames_doc_slot(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
@@ -499,6 +500,7 @@ static void frames_reads_round(const char *html_type) {
     frames_reads_owed(html_type);
     frames_view_cadence(html_type);
     frames_view_rule(html_type);
+    frames_view_lost(html_type);
 }
 
 /* A FRAME'S VIEW STEP BESIDE ITS LOAD'S (realms_frame): a load held by a
@@ -753,6 +755,40 @@ static void frames_view_rule(const char *html_type) {
     a=frames_of(&g.page,"a");
     check(a!=NULL && os64_streq(frames_read("[A.location.pathname,A.w0]"),"/n.html,240"),
           "frames view: the new document's script reads the new width while it is parsed");
+    frames_load_drop();
+}
+
+/* A FRAME'S VIEW LOST AND FOUND (frame_view_found): a laid-out frame that
+ * loses its box hears one resize to 0 by 0 and its media list's change,
+ * and one more each at its box's size when it has a box again, whether or
+ * not it is laid out again; a frame born with no box hears nothing while
+ * it has none. */
+#define FRAMES_HEAR_CHILD "<script>var log=[],m=matchMedia('(min-width:100px)');" \
+    "onresize=function(){log.push('r'+innerWidth+'x'+innerHeight)};" \
+    "m.addEventListener('change',function(){log.push('m'+m.matches)})</script>"
+static void frames_view_lost(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/h.html",200,html_type,FRAMES_HEAR_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=h.html></iframe>"
+                     "<iframe id=b src=h.html style=display:none></iframe>","https://fixture.test/page",true);
+    frames_reads_settle();
+    frames_scripts_settle();
+    char base[256];
+    snprintf(base,sizeof(base),"%s",frames_read("A.log.join('|')"));
+    check(os64_streq(frames_read("B.log.join('|')"),""),"frames view lost: a frame born with no box hears nothing");
+    char want[320];
+    check(frames_js("document.getElementById('a').style.display='none'"),"frames view lost: the parent hides the frame");
+    frames_reads_settle();
+    snprintf(want,sizeof(want),"%s%sr0x0|mfalse",base,base[0]!='\0'?"|":"");
+    const char *heard=frames_read("A.log.join('|')");
+    check(os64_streq(heard,want),"frames view lost: the hidden frame hears one resize to 0 by 0 and its media list's change");
+    if (!os64_streq(heard,want)) fprintf(stderr,"frames view lost: heard '%s', wanted '%s'\n",heard,want);
+    check(frames_js("document.getElementById('a').style.display=''"),"frames view lost: the parent shows it again");
+    frames_reads_settle();
+    snprintf(want+strlen(want),sizeof(want)-strlen(want),"|r200x100|mtrue");
+    heard=frames_read("A.log.join('|')");
+    check(os64_streq(heard,want),"frames view lost: shown again, it hears one resize at its box's size and the change back");
+    if (!os64_streq(heard,want)) fprintf(stderr,"frames view lost: heard '%s', wanted '%s'\n",heard,want);
+    check(os64_streq(frames_read("B.log.join('|')"),""),"frames view lost: and the frame born with no box still hears nothing");
     frames_load_drop();
 }
 
@@ -1027,6 +1063,18 @@ static void frames_reads_unshown(const char *html_type) {
                                "catch(e){return e.name}})()") &&
                   os64_streq(frames_text_in(a,"o"),"[]"),
                   "frames start: and getComputedStyle there answers every property empty, not an exception");
+            /* A frame with no box is tried through the same door
+             * (frame_lay_out): hidden by its parent, a hundred reads lay
+             * it out at 0 by 0 once, refused, and once more after its
+             * document changes. */
+            geometry_refused_doc_tries=0;
+            check(frames_in_js(a,"parent.document.getElementById('a').style.display='none';" FRAMES_READ_C_100) &&
+                  os64_streq(frames_text_in(a,"o"),"0,0") && geometry_refused_doc_tries==1,
+                  "frames start: under a root not on screen, a hidden frame's hundred reads try its refused layout once");
+            check(frames_in_js(a,FRAMES_READ_C_100) && geometry_refused_doc_tries==2,
+                  "frames start: and a hundred more after its document changes try it once more");
+            check(frames_in_js(a,"parent.document.getElementById('a').style.display=''"),
+                  "frames start: the parent shows the frame again");
             geometry_refuse_doc=NULL;
             check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"20000,4000") && !a->frame_judged.refused,
                   "frames start: and a read after the frame changes lays it out");
@@ -1057,11 +1105,14 @@ static void frames_reads_unshown(const char *html_type) {
             frames_start_settle();
             frames_reads_settle();
             a=frames_start_frame("a");
-            const char *want=shape==2 ? "250,resize:250,250" : "200,,200";
+            /* Waiting on the script, the frame was hidden and shown again
+             * (frame_view_found): it heard 0 by 0, then its box, then the
+             * width the script gave it. */
+            const char *want=shape==2 ? "250,resize:0 resize:200 resize:250,250" : "200,,200";
             snprintf(name,sizeof(name),"frames start: under a root %s, once shown the frame reads %s",shapes[shape],want);
-            check(a!=NULL && page_root(a)==&g.page &&
-                  os64_streq(frames_read("[A.innerWidth,A.heard.join(' '),D.getElementById('c').getBoundingClientRect().width]"),
-                             want),name);
+            const char *got=a!=NULL ? frames_read("[A.innerWidth,A.heard.join(' '),D.getElementById('c').getBoundingClientRect().width]") : "";
+            check(a!=NULL && page_root(a)==&g.page && os64_streq(got,want),name);
+            if (!os64_streq(got,want)) fprintf(stderr,"%s: read '%s'\n",name,got);
         }
         loop_drop();
         fake_fetch_reset();

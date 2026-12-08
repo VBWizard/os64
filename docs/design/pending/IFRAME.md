@@ -790,8 +790,9 @@ script that sizes its canvas from its box never meets an exception, as
 in other browsers (F9F_RULINGS.md, F9f-1's three deviations, question
 3). Under any root a refused layout of the frame stands for every read
 after it until what that layout was tried at moves
-(`frame_refusal_holds`, asked by a read and by the layouts' walk alike),
-each read answering zeros. A frame with no box in its parent's layout, an
+(`frame_refusal_holds`, asked by `frame_lay_out`, the door every attempt
+at a frame's layout goes through: the walk's, a read's, and a read's at
+0 by 0 for a frame with no box), each read answering zeros. A frame with no box in its parent's layout, an
 empty one, or one past `FRAME_PAINT_DEPTH`, and every frame below such a
 one, reads as laid out at 0 by 0 (`frame_boxless_current`: laid out then,
 once, and kept until its box has area; `pane_frame` paints no tree of no
@@ -831,13 +832,20 @@ paint's depth, which makes nothing above it current. Its scroll is its own;
 `screen`, as in other browsers. What its view announces (`resize`,
 `scroll`, a media list's `change`) runs in the frame's turn
 (`frame_view_turn`) when something it could hear moved: its first layout
-or a new size, zoom or setting (`frame_lay_out`), or its scroll
+(`frame_lay_out`), its view found at a new size, zoom or setting
+(`frame_view_found`, the one place that decides a frame's view changed,
+asked wherever its box is found: by the layouts' walk in each parent's
+tree it looks in, by a layout, by a read; so a frame whose box goes,
+laid out or not, hears one `resize` to 0 by 0 and its media lists'
+changes, and hears its box's size when it has one again, while a frame
+born with no box hears nothing until it has one), or its scroll
 (`frame_scroll_set`) marks it (`frame_view_owe`, which marks no frame
 whose member is not alive, since nothing would pay it) and counts it at
 its root (`frames_view_owed`), and the mark goes when its binding has no
 event left, so display frames with nothing moved ask no frame's view. A
 frame's view step is paced as the root's (`frame_view_due`, the root's
-pacing of its member): an owed step not yet due is a deadline the loop
+pacing of its member, judged by the pass's own reading of the clock, so
+a pass reads no clock for any frame it judges): an owed step not yet due is a deadline the loop
 wakes for, so a scroll listener that scrolls at every event does not run
 ahead of the frame's timers. In
 the frame's turn (`realms_frame`) the view step comes after the script

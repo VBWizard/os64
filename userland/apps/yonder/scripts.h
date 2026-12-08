@@ -802,8 +802,10 @@ bool yonder_scripts_view_step(yonder_scripts_t *scripts, os64_js_outcome_t *outc
 // scroll and media events run, as HTML's event loop updates the rendering
 // between tasks.
 // A frame's view steps are paced by the same question, asked of its member.
+// `now` is the asker's time on that clock (a pass's reading), so asking
+// reads no clock: a pass asks it of every frame it judges.
 #define YONDER_SCRIPTS_VIEW_CADENCE_MS 16
-bool yonder_scripts_view_due(const yonder_scripts_t *scripts);
+bool yonder_scripts_view_due(const yonder_scripts_t *scripts, uint64_t now);
 // When the view's events fall due again on yonder_now_ms' clock: the
 // schedule's wake for a frame's owed view step. YONDER_NEVER's value,
 // UINT64_MAX, for a host with none.

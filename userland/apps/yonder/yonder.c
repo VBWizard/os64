@@ -4137,11 +4137,12 @@ static void frame_view_paid(Page *c)
 // twice running. One that is owed and not yet due is a deadline the loop
 // wakes for (yonder_scripts_view_due_at). A mark whose frame has no live
 // host to ask is due at once, so its turn pays it (frame_view_turn).
-static bool frame_view_due(const Page *c)
+// `now` is the pass's reading (pass_ms): judging a frame reads no clock.
+static bool frame_view_due(const Page *c, uint64_t now)
 {
     const yonder_scripts_t *m = yonder_frame_member(c->frame_host);
     return c->frame_view_owed && (!yonder_scripts_alive(m) || yonder_scripts_view_due_at(m) == UINT64_MAX ||
-                                  yonder_scripts_view_due(m));
+                                  yonder_scripts_view_due(m, now));
 }
 
 // The document holding `p`'s frames: the parse's while the page arrives
@@ -5731,8 +5732,9 @@ static bool frame_moved(Page *c, uint32_t zoom)
 // Whether `c`'s last layout was refused and still stands at `zoom`: nothing
 // it was tried from has moved (frame_moved) and it owes no layout. A
 // standing refusal is not tried again until its box moves too, under any
-// root: the walk compares the box with the one it was tried in
-// (frame_layout_owes), and so does a read (frame_current).
+// root: frame_lay_out, which every attempt goes through, compares the box
+// with the one it was tried in, and the walk judges by it as well
+// (frame_layout_owes).
 static bool frame_refusal_holds(Page *c, uint32_t zoom)
 {
     return c->frame_judged.refused && !c->frame_owed && !frame_moved(c, zoom);
@@ -6076,11 +6078,17 @@ static int32_t frame_depth(const Page *c)
     return depth;
 }
 
-// `c` found in content box `box` at `zoom` (by the layouts' walk or a read
-// before its first layout, by a view read whenever its parent's layout is
-// newer: frame_view_box): the viewport its view reads (frame_view) and its
-// sheets' media are judged in (sheet_holds), its sheets judged again when
-// that or a setting moved.
+// `c` found in content box `box` at `zoom`, 0 by 0 for no box or an empty
+// one (by the layouts' walk whenever it looks the box up in its parent's
+// tree, by a read before its first layout, by a view read whenever its
+// parent's layout is newer: frame_view_box): the viewport its view reads
+// (frame_view) and its sheets' media are judged in (sheet_holds). When that
+// or a setting moved, its sheets are judged again and its view step is
+// owed (frame_view_owe): the one place a frame's view is decided changed,
+// so a frame that loses its box hears a resize to 0 by 0 and its media
+// lists' changes, and one that gains a box hears its size, whether or not
+// it is laid out. A frame born with no box hears nothing until it has one:
+// a step owed then finds its view as its binding was first told it.
 static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
     if (box.w == c->frame_view_w && box.h == c->frame_view_h && zoom == c->frame_view_zoom &&
@@ -6092,6 +6100,7 @@ static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
     c->frame_view_dark = s_dark;
     c->frame_view_reduced_motion = s_reduce_motion;
     sheets_rejudge(c);
+    frame_view_owe(c);
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
@@ -6099,7 +6108,8 @@ static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
 // parent's tree it has not seen, or when it has changed and its box was
 // not found empty in this one. Found with no box or an empty one, or with
 // nothing changed and its box the size it was laid out (or tried) at, it
-// is marked as having seen that tree, so the next walk costs it compares;
+// is marked as having seen that tree, so the next walk costs it compares.
+// The box it finds, or 0 by 0 for none, is its view (frame_view_found);
 // one that owes keeps its marks until it is laid out or refused. Whatever
 // the walk passes it over at is recorded (frame_passed), so the gathering
 // asks for the walk again only when that moves; one passed over while
@@ -6149,6 +6159,10 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     // paint's depth is never drawn, so it is boxless as well, and its
     // reads answer as one with no box does (frame_current).
     c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0 || frame_depth(c) > FRAME_PAINT_DEPTH;
+    // The view is the box in the parent's layout, laid out or not: found
+    // here whenever the parent has a tree to find it in.
+    if (c->parent->tree != NULL)
+        frame_view_found(c, c->frame_boxless ? (os64_gui_rect_t){0, 0, 0, 0} : *box, zoom);
     if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
         c->frame_parent_tree = c->parent->tree_given;
         frame_restage_stalled(c);
@@ -6159,8 +6173,6 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     // will be laid out in, with the settings it will be laid out at, and
     // for as long as frame_gather's deadline, counted from when they were
     // asked for, leaves.
-    if (c->tree == NULL)
-        frame_view_found(c, *box, zoom);
     if (c->tree == NULL && c->sheets_waiting > 0) {
         if (*now == UINT64_MAX)
             *now = yonder_now_ms();
@@ -6209,8 +6221,8 @@ static void frame_scroll_to_fragment(Page *c)
 
 // `c` laid out in `box` at `zoom` (its root's laid zoom, or the zoom a root
 // not on screen is measured at, frame_current), its marks brought level
-// with what it was laid out from, its view step owed when its first layout or a new size, zoom or
-// setting moved what its view says (frame_view_owe), its scroll held inside
+// with what it was laid out from, its view step owed at its first layout
+// and when its box found a new view (frame_view_found), its scroll held inside
 // the new tree, its fragment, if its commit kept one, scrolled to, and the
 // pictures its boxes' layers name, a background's or a mask's, sent for
 // (css_pictures, as after the page on screen's layouts): libpage's lists,
@@ -6223,9 +6235,18 @@ static void frame_scroll_to_fragment(Page *c)
 // moves, or a sheet or a picture of its own arrives, and the frames after
 // it are laid out; its record says so once until a layout of it succeeds.
 // The frames inside it are stalled by the refusal (frame_stalled), so
-// those owing a restage make it now.
+// those owing a restage make it now. It is the door every attempt at a
+// frame's layout goes through, the walk's, a read's and a read's at 0 by
+// 0 for a frame with no box (frame_boxless_current): one refused that
+// still stands (frame_refusal_holds) in a box of the same size is not
+// tried again, so a refusal stands under any root by construction.
 static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
+    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h)
+        return;
+    // The box it is laid out in is its view (frame_view_found, which owes
+    // the view step when that moved), found before its sheets are restaged.
+    frame_view_found(c, box, zoom);
     // A restage owed is made here, the old table kept until the layout has
     // replaced the cascade naming its sheets, then freed. Refused, the new
     // table stays with the requests it made, and the old cascade and tree,
@@ -6236,11 +6257,8 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
     bool restaged = c->frame_restage_owed;
     if (restaged)
         sheets_restage(c, &kept);
-    // What its view says, before: a layout that moves it owes the view step.
+    // Its first layout owes the view step too, whatever its view was found.
     bool first = c->tree == NULL;
-    int32_t was_w = c->laid_width, was_h = c->laid_height;
-    uint32_t was_zoom = c->laid_zoom;
-    bool was_dark = c->laid_dark, was_reduced = c->laid_reduced_motion;
     bool laid = page_lay_out(c, box.w, box.h, zoom, c);
     if (restaged) {
         if (!laid)
@@ -6270,8 +6288,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
     c->frame_owed = false;
     c->frame_paint_cache_refused = false;
     s_frames_laid++;
-    if (first || c->laid_width != was_w || c->laid_height != was_h || c->laid_zoom != was_zoom ||
-        c->laid_dark != was_dark || c->laid_reduced_motion != was_reduced)
+    if (first)
         frame_view_owe(c);
     (void)frame_scroll_set(c, c->frame_scroll);
     if (c->frame_fragment[0] != '\0') {
@@ -6711,7 +6728,8 @@ static const os64_html_document_t *root_doc(const Page *p)
 // `c` laid out at 0 by 0, at `zoom`, for a read, as other browsers lay out
 // a frame with no box (not captured): its document gathered if it moved,
 // then laid out unless its tree already stands at 0 by 0 from what it holds
-// now. It is never painted (pane_frame draws a tree with no area as none)
+// now, through frame_lay_out's door, where a refusal at 0 by 0 that still
+// stands is not tried again. It is never painted (pane_frame draws a tree with no area as none)
 // and is kept until a walk or a read finds its box with area and lays it
 // out there. True when it has a tree.
 static bool frame_boxless_current(Page *c, uint32_t zoom)
@@ -6838,8 +6856,6 @@ static void frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
             frame_view_found(k, boxless ? (os64_gui_rect_t){0, 0, 0, 0} : box, zoom);
         if (boxless)
             break;
-        if (frame_refusal_holds(k, zoom) && box.w == k->frame_judged.w && box.h == k->frame_judged.h)
-            return;
         if (k->tree == NULL || k->laid_width != box.w || k->laid_height != box.h || k->laid_zoom != zoom ||
             k->frame_owed || k->frame_restage_owed || k->frame_laid_at != k->frame_gathered_at ||
             laid_view_moved(k) != NULL) {
@@ -22731,7 +22747,7 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 static bool frame_task_due(const Page *c, uint64_t now)
 {
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
-           frame_owed_due(c, now) || frame_view_due(c);
+           frame_owed_due(c, now) || frame_view_due(c, now);
 }
 
 // A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
@@ -22973,7 +22989,7 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
                                                                               : yonder_frame_member(frame->frame_host);
         ran = stop   ? frame_resume(frame, what, out)
             : owed   ? frame_owed_task(frame, pass_ms(clock), what, out)
-                     : (frame_view_due(frame) && frame_view_turn(frame, what, out)) ||
+                     : (frame_view_due(frame, pass_ms(clock)) && frame_view_turn(frame, what, out)) ||
                            frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
         if (!owed)
             break;
@@ -23059,7 +23075,7 @@ static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, b
         root->turn_last = 0;
         pass_after_task(clock);
         return REALMS_SAID;
-    } else if (view && yonder_scripts_view_due(host) && (s_view_ran = yonder_scripts_view_step(host, out))) {
+    } else if (view && yonder_scripts_view_due(host, pass_ms(clock)) && (s_view_ran = yonder_scripts_view_step(host, out))) {
         // The rendering step's events (MODERN_WEB.md § Slice 1b): the
         // view's resize and scroll, and the media lists' changes, one a
         // turn, after the page's tasks, and the loop comes back for the

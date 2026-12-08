@@ -3739,10 +3739,9 @@ bool yonder_scripts_view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     return view_step(s, out);
 }
 
-bool yonder_scripts_view_due(const yonder_scripts_t *s)
+bool yonder_scripts_view_due(const yonder_scripts_t *s, uint64_t now)
 {
-    return s != NULL && !s->dead && s->dom != NULL &&
-           now_ms((void *)s) - s->view_asked_ms >= YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    return yonder_scripts_view_due_at(s) <= now;
 }
 
 uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *s)

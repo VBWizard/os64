@@ -15774,6 +15774,30 @@ static void frames_turns_cases(void) {
         return;
     handon_cases();
 
+    /* Sixteen frames each owing a view step not yet due: a pass judges
+     * every one by the pass's own reading (frame_view_due), so its script
+     * steps read the clock as often as with none owed, and no step runs. */
+    probe_page("<p id=out>-</p><script>for(var i=0;i<16;i++){var f=document.createElement('iframe');"
+               "document.body.appendChild(f);f.contentWindow}</script>",true);
+    script_turn(); frames_turn(); frames_loads_drain();
+    turns_cost_t unowed=turns_cost(200);
+    int owing=0;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+        os64_js_outcome_t vout;
+        if (c->frame_host==NULL) continue;
+        (void)yonder_frame_view_step(c->frame_host,&vout);
+        frame_view_owe(c);
+        owing+=c->frame_view_owed;
+    }
+    turns_cost_t owed16=turns_cost(200);
+    int still=0;
+    for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) still+=c->frame_view_owed;
+    printf("turns: sixteen frames owing a view step not yet due: %.2f clock reads by a pass's script steps "
+           "(%.2f with none owed)\n",owed16.script_reads,unowed.script_reads);
+    check(owing==16 && still==16 && owed16.script_reads==unowed.script_reads,
+          "turns: sixteen frames owing a view step not yet due add no clock read to a pass");
+    probe_drop();
+
     /* Each of a frame's sources runs, in its own turn: a message and a
      * queued task (a port's) at once, then its timer and interval beside
      * the root's timer as they fall due, the rotation taking them root,
@@ -16639,7 +16663,7 @@ static uint64_t frames_view_waits(void) {
     for (int i=0;i<3;i++) {
         if (roots[i]==NULL) continue;
         for (const Page *c=frames_next_in(roots[i],roots[i]);c!=NULL;c=frames_next_in(roots[i],c))
-            if (c->frame_view_owed && !frame_view_due(c)) {
+            if (c->frame_view_owed && !frame_view_due(c,now_ms)) {
                 uint64_t due=yonder_scripts_view_due_at(yonder_frame_member(c->frame_host));
                 if (due<at) at=due;
             }
