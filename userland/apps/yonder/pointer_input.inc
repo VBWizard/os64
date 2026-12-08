@@ -21,26 +21,100 @@ typedef struct {
     bool replayed;
     const os64_html_node_t *frame; // held until the task's navigation/default is chosen
     Page *page;                    // the document of the tree the sample is for
+    // A frame's Page identity and document when the sample was routed to it
+    // (pointer_route_to), which its defaults ask after (frame_input_still).
+    uint64_t identity;
+    const os64_html_document_t *doc;
 } PointerDefault;
 
-// A frame's defaults, for a sample its own pointer state dispatched: an
-// uncancelled primary press gives the view the focus and the frame's
-// document the focused one (focus_follow moves it after the task); a click
-// on a link, a form's sender or a stand-in is recorded and does nothing
-// (frame_click_record). Nothing is replayed into libui: a frame's controls
-// have no widgets, and a press in it is no root control's.
+// The sample's defaults are for document `p` of the tree from now on.
+static void pointer_route_to(PointerDefault *action, Page *p)
+{
+    if (action == NULL)
+        return;
+    action->page = p;
+    action->identity = p->identity;
+    action->doc = page_doc(p);
+}
+
+// The widget of frame `c`'s holding libui's grab (a press held on it), NULL
+// for none: looked for in `c`'s run of the list (forms_spans).
+static const FormWidget *frame_widget_held(const Page *c)
+{
+    int32_t end = c->fw_first + c->fw_count < g.nfw ? c->fw_first + c->fw_count : g.nfw;
+    for (int32_t i = c->fw_first; g.ui.grab != NULL && i < end; i++)
+        if (g.fw[i]->w == g.ui.grab && g.fw[i]->page == c)
+            return g.fw[i];
+    return NULL;
+}
+
+// The widget of frame `c`'s a primary press on `node` at window point (x,
+// y) lands on: the widget of the nearest control holding `node` (a span in
+// a button is the button's), when it is showing, its control enabled, and
+// `node` is still what the pointer is on (element_at_in), so a listener
+// that removed or moved the hit focuses no control under the cursor; NULL
+// otherwise. The root's own press reaches its widget the same way, libui
+// hitting the widget at the point once the hit is found unchanged
+// (pointer_default).
+static const FormWidget *frame_widget_pressed(Page *c, const os64_html_node_t *node, int32_t x, int32_t y)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    int32_t end = c->fw_first + c->fw_count < g.nfw ? c->fw_first + c->fw_count : g.nfw;
+    for (const os64_html_node_t *n = node; n != NULL && c->fw_own > 0; n = os64_html_flat_parent(doc, n))
+        for (int32_t i = c->fw_first; i < end; i++) {
+            const FormWidget *fw = g.fw[i];
+            if (fw->node != n || fw->page != c)
+                continue;
+            if (fw->w->hidden || os64_html_attr(n, "disabled") || element_at_in(c, x, y) != node)
+                return NULL;
+            return fw;
+        }
+    return NULL;
+}
+
+// A frame's defaults, for a sample its own pointer state dispatched: a
+// click on a link, a form's sender or a stand-in is recorded and does
+// nothing (frame_click_record), and a click's activation of a control is
+// libdom's. An uncancelled primary press on a control of the frame's, or
+// inside one, whose widget is showing (frame_widget_pressed) is replayed
+// into libui as the root's is (pointer_default), which gives the widget
+// the focus, the caret and its pressed state, the widget's own callbacks
+// suppressed; and while that widget holds the press, the frame's moves and
+// its release are replayed too. Any other uncancelled primary press gives
+// the view the focus and the frame's document the focused one
+// (focus_follow moves it after the task). A listener may have marked the
+// frame going or navigated it during the sample: nothing is done for a
+// frame that no longer stands for the sample (frame_input_still), asked
+// only where something would be done.
 static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *node,
                                   const os64_dom_event_t *event, bool prevented)
 {
-    if (os64_streq(event->type, "click")) {
-        if (!prevented && node != NULL)
-            frame_click_record(p->page, node);
+    bool click = os64_streq(event->type, "click");
+    if (click || os64_streq(event->type, "auxclick")) {
+        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))
+            frame_click_record(p->page, node, true);
         return true;
     }
-    if (!prevented && event->button == 0 && os64_streq(event->type, "mousedown")) {
-        os64_ui_set_focus(&g.ui, &g.view);
-        s_focus_want = p->page;
+    bool down = os64_streq(event->type, "mousedown");
+    const FormWidget *held = down ? NULL : frame_widget_held(p->page);
+    if (prevented) {
+        if (held != NULL && os64_streq(event->type, "mouseup"))
+            pointer_native_release();
+        return true;
     }
+    if ((held == NULL && !(down && event->button == 0)) ||
+        !frame_input_still(p->page, p->identity, p->doc))
+        return true;
+    if (held != NULL ||
+        frame_widget_pressed(p->page, node, p->native.mouse.x, p->native.mouse.y) != NULL) {
+        s_pointer_replay = true;
+        ui_dispatch(&p->native);
+        s_pointer_replay = false;
+        p->replayed = true;
+        return p->serial == g.page_serial;
+    }
+    os64_ui_set_focus(&g.ui, &g.view);
+    s_focus_want = p->page;
     return true;
 }
 
@@ -160,15 +234,48 @@ static os64_dom_event_t pointer_coordinates_at(const Page *p, const HitLevel *at
     return e;
 }
 
+// The types a person's press in frame `c` (`s`, `action` its defaults) may
+// make heard there, which decide whether it admits the frame no script has
+// (frame_door): its own and its click's (press_types), and when it is
+// primary and may move the focus or activate a control, every type a
+// control's input sends (control_types): a press on a control's widget
+// (frame_widget_pressed: its focus, its input and change, its activation),
+// a press while the focus is in another document (this window's focus), and
+// a press while a control of this document holds the focus (its change and
+// blur). The handler attributes a frame is admitted by are its document's,
+// whichever element holds them, so which node the press would focus does
+// not narrow it further.
+static os64_dom_handler_mask_t press_door_types(Page *c, const os64_dom_pointer_sample_t *s,
+                                                const PointerDefault *action)
+{
+    if (action == NULL || s->event.button != 0)
+        return press_types();
+    if (focus_page() != c || (g.focus_node != NULL && g.focus_doc == page_doc(c)) ||
+        frame_widget_pressed(c, s->hit, action->native.mouse.x, action->native.mouse.y) != NULL)
+        return control_types();
+    return press_types();
+}
+
 // pointer_packet for document `p` of the tree. A frame's sample runs
 // through its own pointer state (yonder_frame_pointer_fire), one task of
 // the frame's judged at the root as every frame's task is, its asks
-// reaching the page on screen as the root's do. A press or a release may
-// admit a frame no script has (frame_door's press types); with nothing to
-// hear it, a primary press's defaults are the frame's own all the same: the
-// focus, and a click's record when its release lands on the node pressed
-// (held meanwhile as the frame's press, s_press_page). A press is the
-// person's activation of the frame and its ancestors (frames_touch).
+// reaching the page on screen as the root's do. A gesture's door is decided
+// at its press: the press admits a frame no script has when its document
+// can hear anything the press may cause (press_door_types), before the
+// press is dispatched, so its binding hears the press and the release
+// alike; a press that reaches no binding leaves the whole gesture to the
+// frame's native defaults (s_gesture_native), whatever admits the frame
+// before its release; any other release asks by the press types. With nothing to hear it, a primary press's defaults are the
+// frame's own all the same: on
+// a control of the frame's, or inside one, whose widget is showing
+// (frame_widget_pressed), the sample goes to libui as the Classic Web's
+// does, the widget's own callbacks live, since no binding ran the
+// activation they would repeat, and so do the moves and the release while
+// that widget holds the press; anywhere else the focus, and a click's
+// record when its release lands on the node pressed (held meanwhile as the
+// frame's press, s_press_page). A press is the person's activation of the
+// frame and its ancestors (frames_touch). A frame gone for input
+// (page_gone_for_input) takes nothing.
 static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, PointerDefault *action)
 {
     if (p == &g.page) {
@@ -176,19 +283,32 @@ static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, 
         return;
     }
     yonder_scripts_t *root = g.page.scripts;
-    if (!g.modern || !scripts_live()) return;
-    bool press = sample->action == OS64_DOM_POINTER_DOWN || sample->action == OS64_DOM_POINTER_UP;
-    if (sample->action == OS64_DOM_POINTER_DOWN && action != NULL) frames_touch(p);
-    yonder_frame_t *f = frame_door(p, press ? press_types() : 0);
+    if (!g.modern || !scripts_live() || page_gone_for_input(p)) return;
+    bool down = sample->action == OS64_DOM_POINTER_DOWN;
+    bool press = down || sample->action == OS64_DOM_POINTER_UP;
+    if (down && action != NULL) frames_touch(p);
+    bool native = p == s_gesture && s_gesture_native;
+    yonder_frame_t *f = native ? NULL : frame_door(p, down ? press_door_types(p, sample, action) : press ? press_types() : 0);
+    if (f == NULL && down && p == s_gesture)
+        s_gesture_native = true;
     if (f == NULL) {
-        if (action == NULL || sample->event.button != 0) return;
+        if (action == NULL)
+            return;
+        if ((!down && frame_widget_held(p) != NULL) ||
+            (down && sample->event.button == 0 &&
+             frame_widget_pressed(p, sample->hit, action->native.mouse.x, action->native.mouse.y) != NULL)) {
+            ui_dispatch(&action->native);
+            action->replayed = true;
+            return;
+        }
+        if (sample->event.button != 0) return;
         if (sample->action == OS64_DOM_POINTER_DOWN) {
             os64_ui_set_focus(&g.ui, &g.view);
             s_focus_want = p;
             frame_press_hold(p, sample->hit);
         } else if (sample->action == OS64_DOM_POINTER_UP) {
             if (s_press_page == p && sample->hit != NULL && sample->hit == s_press_node)
-                frame_click_record(p, sample->hit);
+                frame_click_record(p, sample->hit, false);
             frame_press_hold(NULL, NULL);
         }
         return;
@@ -260,7 +380,11 @@ static void pointer_out_owed(Page *p, const os64_dom_event_t *at)
 // boundary samples say no button is down: a binding takes a sample's
 // buttons for its own pressed state, and only the document the sample
 // itself goes to is pressed in. The hit is found before any task runs, and
-// held across them.
+// held across them: after a task a level's Page and points are read only
+// while pointer_still says the page on screen is the one the hit was found
+// in, its scripts live (a navigation a task asks departs the page at once,
+// its scripts no longer live, and the page that replaces it, freeing its
+// frames' Pages, comes under a new g.page_serial), and a level's box never.
 static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, os64_dom_pointer_action_t act,
                                int button, PointerDefault *action, int32_t x, int32_t y)
 {
@@ -302,7 +426,7 @@ static void hover_chain_modern(const PageHit *h, const os64_html_node_t *inner, 
         os64_dom_pointer_sample_t sample = {.action = act,
             .event = pointer_coordinates_at(in, &h->at[k], x, y, s_pointer_modifiers), .hit = inner};
         sample.event.button = button;
-        if (action) action->page = in;
+        pointer_route_to(action, in);
         pointer_out_owed(in, &sample.event);
         if (pointer_still(serial))
             pointer_packet_in(in, &sample, action);
@@ -331,7 +455,10 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     const os64_html_node_t *inner = element_deep(&h, NULL);
     Page *gesture = s_gesture != NULL ? s_gesture : yonder_scripts_pointer_active(g.page.scripts) ? &g.page : NULL;
     if (gesture == NULL) {
-        if (act == OS64_DOM_POINTER_DOWN && h.at[h.n - 1].page != &g.page) s_gesture = h.at[h.n - 1].page;
+        if (act == OS64_DOM_POINTER_DOWN && h.at[h.n - 1].page != &g.page) {
+            s_gesture = h.at[h.n - 1].page;
+            s_gesture_native = false;
+        }
         hover_chain_modern(&h, inner, act, button, action, x, y);
         return;
     }
@@ -354,10 +481,11 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
         .event = pointer_coordinates_at(gesture, where, x, y, s_pointer_modifiers),
         .hit = element_cut(&h, gesture, inner)};
     sample.event.button = button;
-    if (action) action->page = gesture;
+    pointer_route_to(action, gesture);
     pointer_packet_in(gesture, &sample, action);
     if (act != OS64_DOM_POINTER_UP || s_pointer_buttons != 0 || !pointer_still(serial)) return;
     s_gesture = NULL;
+    s_gesture_native = false;
     page_hit_deep(x, y, &h);
     hover_chain_modern(&h, element_deep(&h, NULL), OS64_DOM_POINTER_BOUNDARY, -1, NULL, x, y);
 }

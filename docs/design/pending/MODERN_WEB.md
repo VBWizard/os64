@@ -4273,7 +4273,7 @@ with no `validity` it threw on every press.
   `oninvalid` (the handler mask is 64 bits now: the 33rd event kind).
 - **Submission validates before `submit`**: `requestSubmit()` and a
   submit button's `click()` (window.c's `submit`), and a person's button
-  and Enter (yonder's `page_validates`, through `os64_dom_form_validate`
+  and Enter (yonder's `page_validates_in`, through `os64_dom_form_validate`
   as a task whose validation is one call through the wrapper, so the
   pattern and the invalid listeners run under the task's budget, as a
   script's `checkValidity()` runs them; by the submitter libpage would
