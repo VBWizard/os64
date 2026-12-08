@@ -133,6 +133,7 @@ static void dom_stream_callback_failure_cases(int sweep_policy, int sweep_family
 {
     /* Both capture and invocation allocate engine-traced holders/promises.
      * Compile outside the seam; sweep the whole operation, then root teardown. */
+    dom_warm_process("stream callback failure sweep");
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
     for(unsigned family=0;family<3;family++) {
         if((sweep_policy>=0&&sweep_policy!=policy)||(sweep_family>=0&&sweep_family!=(int)family))continue;
