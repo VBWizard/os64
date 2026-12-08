@@ -30,7 +30,7 @@ static void graft_browser_cases(void)
           "graft browser: hidden cache and geometry both reject changed shared form state");
     layouts=geometry_layout_total;
     uint64_t font_revision=s_layout_resources.fonts;
-    webfonts_move();s_web.moved=false;
+    webfonts_move(&g.page,&s_web);s_web.moved=false;
     check(s_layout_resources.fonts>font_revision && measured_layout(&g.page,state,g.page.way.url,800,600) &&
           geometry_layout_total>layouts && !last_graft_profile.reused,
           "graft browser: font producer invalidates even after the batching flag clears");

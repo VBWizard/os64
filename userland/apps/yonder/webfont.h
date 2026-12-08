@@ -22,8 +22,12 @@
 
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_FONT
-    int32_t index;                  // which of the window's font files
+    int32_t index;                  // which of its table's font files
     uint64_t generation;            // the page it belongs to (Page.identity)
+    // Which table asked: 0 for the page on screen's, else a frame's table's
+    // serial, never given twice, so a job outliving its table (the frame
+    // committed or went) names none and is let go.
+    uint64_t table;
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     way_hooks_t hooks;              // cookies, the Referer, who asks, the cache: as a picture's

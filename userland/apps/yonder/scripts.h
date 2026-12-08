@@ -376,7 +376,8 @@ uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // When the frame's turn has a task: 0 while a script of its document is
-// ready (yonder_scripts_pending), else the earlier of its next timer and
+// ready (yonder_scripts_pending) or a sheet's event is owed it
+// (yonder_scripts_owed_pending), else the earlier of its next timer and
 // oldest message; never for a frame not served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
@@ -390,6 +391,10 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+// The sheets' `load` and `error` owed the frame's elements, as
+// yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
+// or its dispatch failed).
+bool yonder_frame_owed_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // One of the view's events for the frame's document (os64_dom_view_step on
 // its member's binding: the root's door, yonder_scripts_view_step, refuses
 // a member), run as those fires run a task. It stamps the member's view
