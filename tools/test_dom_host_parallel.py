@@ -305,7 +305,11 @@ def run(args, expect, work):
     print(f"DOM host parallel: build {build_seconds:.0f}s, parts {run_seconds:.0f}s, total "
           f"{time.monotonic() - began:.0f}s; most resident at once {peak[0] // 1024} MiB; largest part "
           f"{max(r[4] for r in results) // 1024} MiB")
-    times.update({f"{r[0]} {r[1]}": round(r[3], 1) for r in results if r[2] == "PASS"})
+    # A part killed at its deadline took that long at least, and its next
+    # deadline is that times the factor; a part that failed early says
+    # nothing about how long it takes.
+    times.update({f"{r[0]} {r[1]}": round(r[3], 1) for r in results
+                  if r[2] == "PASS" or r[2].startswith("TIMEOUT")})
     try:
         TIMES.write_text(json.dumps(times, indent=0, sort_keys=True) + "\n")
     except OSError as error:
