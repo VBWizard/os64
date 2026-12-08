@@ -480,6 +480,29 @@ js-bench.html's start is 1.01x off. The P5 showed a page with no script
 arriving in 49 ms with the switch on against 22 ms off; that page is not
 yet measured on the P5 with this change.
 
+**As built, F.7.21: a member runs in its own realm, whoever calls it.**
+libdom's operations and attributes are made with
+`JS_NewCFunctionDataOwnRealm` (libjs patch 0051): the engine hands the
+body the context the function was made in, as WebIDL's operations and
+attributes run in their relevant realm, and records the caller's as
+`NATIVE_CALLER` for the checks that ask. So a parent calling
+`w.matchMedia`, `w.getComputedStyle`, a frame canvas's `getContext`, `new
+w.Image`, `new w.Event` or `w.AbortSignal.timeout` gets the frame's
+objects, measured against the frame's view, and a refusal is the frame's
+`DOMException` or `TypeError`; a member refused to a cross-origin
+receiver throws its own realm's `SecurityError`. What a member leaves
+behind follows its owner (captured in Firefox 161): a promise the frame's
+`fetch` rejects for its parent is the frame's, its rejection told to the
+frame's window and to nobody once the frame has gone, and a signal a frame
+makes from its parent's `AbortSignal.timeout` is the parent's and aborts
+after the frame has gone. The probe in `native_call_contexts.h` holds the
+engine half; `test_dom_host.sh --own-realm` holds each family both ways
+and what is left behind, and `test_own_realm_mutants.py` breaks each
+converted site a case can see. Measured on the host bench (six
+interleaved runs a build, one CPU): a getter, a method, an object made and
+a throw cost the same per call before and after within the runs' spread,
+frameless and framed, with the same allocations and clock reads.
+
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its
 own serial and identity, so every arrival finds the frame
