@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to input reaching a frame (IFRAME.md
 F.10.1's and F.10.2's as-built paragraphs; yonder's frames_input.inc, the
-frame paths of pointer_input.inc and yonder.c, and a frame's controls'
-widgets in yonder.c's forms section), against the scripted-page host's frames
+frame paths of pointer_input.inc and yonder.c, a frame's controls'
+widgets in yonder.c's forms section, and the counters libpage and libhtml
+keep of states and documents moved, which gate the frames' compare), against the scripted-page host's frames
 input cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 Each verdict names the first case that failed, so a catch says which rule's
@@ -31,6 +32,8 @@ args.logs.mkdir(parents=True, exist_ok=True)
 FRAMES = 'userland/apps/yonder/frames_input.inc'
 POINTER = 'userland/apps/yonder/pointer_input.inc'
 YONDER = 'userland/apps/yonder/yonder.c'
+LIBPAGE_STATE = 'userland/libpage/state.c'
+LIBHTML_CORE = 'userland/libhtml/core.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule input in a frame
@@ -46,12 +49,13 @@ CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_script
 # (gesture_end in pointer_frames), or a page whose scripts stopped
 # mid-gesture, which no case makes. With the line gone a case cannot tell.
 #
-# Nor has input_going's forms_scrub: a frame going for input is freed in
-# the same frames' turn once its host departs in one step, which every
-# host the cases make does, and its document's leaving scrubs its widgets
-# (input_scrub). The scrub at the mark is for a host whose departure
-# takes more turns; until then its widgets would sit hidden in the list
-# (the climb refuses a going frame), which no case makes.
+# Nor has inputs_run's return when g.page_serial moved during an input:
+# the page is replaced under a run only by a navigation arriving inside
+# it, and a navigation a task asks departs the page at once and arrives
+# at a later turn of the loop (fi_still's file page departing in the
+# middle of a frame's input), while a frame's task may not navigate the
+# page round it at all (fi_still's other cases are each such an ask,
+# refused). With the return gone no case can reach it.
 mutants = [
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
@@ -94,8 +98,8 @@ mutants = [
      '            frame_click_record(p->page, node);',
      '            follow_link(os64_page_link_for(page_model(p->page), node));', CASES),
     ('frame-link-navigates-window-classic', YONDER,
-     '            frame_click_record(in->page, in->node);\n        break;',
-     '            follow_link(os64_page_link_for(page_model(in->page), in->node));\n        break;', CASES),
+     '            frame_click_record(p, in->node);\n        break;',
+     '            follow_link(os64_page_link_for(page_model(p), in->node));\n        break;', CASES),
     ('frame-stand-in-not-recorded', FRAMES,
      '        (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME)) {',
      '        (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME) && false) {', CASES),
@@ -125,7 +129,7 @@ mutants = [
     ('frame-going-not-gone', YONDER,
      '        input_going(c);\n    }\n}', '        (void)input_going;\n    }\n}', CASES),
     ('frame-going-input-run', YONDER,
-     '            if (in.doc == page_doc(in.page) && !in.page->frame_going)',
+     '            if (in.doc == page_doc(in.page) && !page_gone_for_input(in.page))',
      '            if (in.doc == page_doc(in.page))', CASES),
     ('frame-scrub-keeps-stale', FRAMES,
      '    c->frame_handlers_scanned = false;\n    c->frame_pointer_stale = false;\n',
@@ -136,14 +140,14 @@ mutants = [
     # An unprevented primary press moves the focused document, in both
     # inputs; a cancelled one and another button's do not.
     ('frame-focus-cancelled-press-classic', YONDER,
-     '        if (in->kind == IN_MOUSEDOWN && !prevented)\n            s_focus_want = in->page;',
-     '        if (in->kind == IN_MOUSEDOWN && (prevented || !prevented))\n            s_focus_want = in->page;', CASES),
+     '        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))\n            s_focus_want = p;',
+     '        if (in->kind == IN_MOUSEDOWN && frame_input_still(p, id, doc))\n            s_focus_want = p;', CASES),
     ('frame-focus-press-up-front-classic', YONDER,
      '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
      '    s_focus_want = inner;', CASES),
     ('frame-focus-any-button', POINTER,
-     '    if (event->button == 0 && down) {\n        os64_ui_set_focus(&g.ui, &g.view);',
-     '    if (down) {\n        os64_ui_set_focus(&g.ui, &g.view);', CASES),
+     '    if ((held == NULL && !(down && event->button == 0)) ||',
+     '    if ((held == NULL && !down) ||', CASES),
     ('frame-focus-root-cancelled-press-classic', YONDER,
      '            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)',
      '            if ((page_event(&ev, in.node) || true) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)', CASES),
@@ -215,6 +219,10 @@ mutants = [
     ('forms-count-not-moved', YONDER,
      '    root->frames_with_controls += (n > 0) - (c->form_controls > 0);\n',
      '    root->frames_with_controls += 0 * ((n > 0) - (c->form_controls > 0));\n', CASES),
+    # A going frame's widgets go at its mark, not at its free: the case
+    # holds its host's departure for turns.
+    ('forms-scrub-not-at-going', FRAMES,
+     '    input_treeless(c);\n    forms_scrub(c, true);\n', '    input_treeless(c);\n', CASES),
     # A cancelled click on a frame's checkbox is put back in the frame's
     # model, not the root's.
     ('forms-check-cancel-root-model', YONDER,
@@ -237,6 +245,62 @@ mutants = [
     # A task's change to a frame's form state is synced into its widgets.
     ('forms-frame-sync-skipped', YONDER,
      '        sync |= v != c->form_state;\n', '', CASES),
+    # The frames' compare runs when a state or a document anywhere moved,
+    # a new state counted as a move.
+    ('forms-epoch-ignores-documents', YONDER,
+     '(os64_page_state_epoch() != s_forms_epoch ||\n'
+     '                                                           os64_html_versions_moved() != s_forms_docs);',
+     '(os64_page_state_epoch() != s_forms_epoch);', CASES),
+    ('forms-epoch-not-at-birth', LIBPAGE_STATE,
+     '    state->version = 1;\n    p_state_epoch_moved();\n', '    state->version = 1;\n', CASES),
+    ('forms-versions-not-moved', LIBHTML_CORE,
+     '    if (d->group) d->group->epoch++;\n    d_versions_moved();\n', '    if (d->group) d->group->epoch++;\n', CASES),
+    # A frame's widgets are clipped to its view less its own bars.
+    ('forms-climb-ignores-bars', YONDER,
+     '        if (bars)\n            frame_view_unbarred(c, &w, &h);\n', '', CASES),
+    # Going is the chain's: a frame inside a going frame is gone for input.
+    ('frame-going-own-only', YONDER,
+     '    for (; p != NULL && p->parent != NULL; p = p->parent)\n        if (p->frame_going)\n            return true;\n    return false;',
+     '    if (p != NULL && p->parent != NULL && p->frame_going)\n        return true;\n    return false;', CASES),
+    # A widget going cancels its own gesture, no other widget's.
+    ('forms-destroy-cancels-every-gesture', YONDER,
+     '    if (g.ui.grab == fw->w)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)',
+     '    if (g.ui.grab != NULL)\n        os64_ui_cancel_gestures(&g.ui);\n    else if (g.ui.hover == fw->w)', CASES),
+    # What follows a frame's dispatch asks whether the frame is still the
+    # input's (frame_input_still): Enter's steps after its change handler,
+    # and the click's record after the click's task.
+    ('frame-still-implicit', YONDER,
+     ('        change_if_edited(p, in->node);\n        if (!frame_input_still(p, id, doc))\n            break;\n'
+      '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
+      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n            !frame_input_still(p, id, doc))',
+      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||\n            !frame_input_still(p, id, doc))'),
+     ('        change_if_edited(p, in->node);\n'
+      '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
+      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
+      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT))'), CASES),
+    ('frame-still-click-record', POINTER,
+     '        if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))',
+     '        if (!prevented && node != NULL && click)', CASES),
+    # The click's record reads the frame's model brought up to its document.
+    ('frame-click-record-stale-model', FRAMES,
+     '    const os64_page_t *model = frame_model(c) ? page_model(c) : NULL;\n    const os64_html_document_t *doc = page_doc(c);',
+     '    const os64_page_t *model = page_model(c);\n    const os64_html_document_t *doc = page_doc(c);', CASES),
+    # A press inside a frame's control is the control's.
+    ('frame-pressed-no-climb', POINTER,
+     '    for (const os64_html_node_t *n = node; n != NULL && c->fw_own > 0; n = os64_html_flat_parent(doc, n))',
+     '    for (const os64_html_node_t *n = node; n != NULL && c->fw_own > 0; n = NULL)', CASES),
+    # A scriptless frame's control takes the press replayed into libui.
+    ('frame-scriptless-no-replay', POINTER,
+     '            ui_dispatch(&action->native);\n            action->replayed = true;\n            return;\n        }\n'
+     '        if (sample->event.button != 0) return;',
+     '            (void)0;\n        }\n        if (sample->event.button != 0) return;', CASES),
+    # A submit control's keyboard activation and Enter validate first.
+    ('frame-button-unvalidated', YONDER,
+     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||',
+     '            if (!(validated = true) ||', CASES),
+    ('frame-implicit-unvalidated', YONDER,
+     '            !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '            !(validated = true) ||', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

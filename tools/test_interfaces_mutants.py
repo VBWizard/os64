@@ -686,13 +686,13 @@ mutants = [
      (DOM,)),
     # P4a. yonder: a person's submission validated, the report, the refusal's sentence
     ('person-submit-unvalidated', YONDER_C,
-     '                if (!page_validates(control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
-     '                if (false && !page_validates(control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n'
+     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
+     '                if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n'
      '                    break;', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '            if (!page_validates(control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     '            if (false && !page_validates(control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     (SCRIPTS,)),
+     '            if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
+     '            if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n'
+     '                break;', (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'
      '                if (yonder_scripts_report_message',
@@ -974,10 +974,11 @@ mutants = [
     ('focus-related-dropped', YONDER_C,
      '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, in.related);',
      '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, NULL);', (SCRIPTS,)),
-    ('blur-related-dropped', YONDER_C, '        input_queue(IN_BLUR, left, reached, 0, 0, false);',
-     '        input_queue(IN_BLUR, left, NULL, 0, 0, false);', (SCRIPTS,)),
-    ('submit-no-submitter', YONDER_C, '                      by != NULL ? by->node : NULL);',
-     '                      (by != NULL && false) ? by->node : NULL);', (SCRIPTS,)),
+    ('blur-related-dropped', YONDER_C,
+     '            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);',
+     '            input_queue_in(lp, IN_BLUR, left, NULL, 0, 0, NULL, 0);', (SCRIPTS,)),
+    ('submit-no-submitter', YONDER_C, '                           .related = by != NULL ? by->node : NULL};',
+     '                           .related = (by != NULL && false) ? by->node : NULL};', (SCRIPTS,)),
     ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),
     ('input-plain', YONDER_C, '            kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);',
      '            plain_event("input", true, false, in.node);', (SCRIPTS,)),

@@ -79,13 +79,16 @@ mutants = [
     ('the-pointer-passes-invisible-boxes', FLOW, '    return hit_at(tree, x, y, scroll, cuts, NULL);',
      '    return hit_at(tree, x, y, scroll, cuts, (const flow_box_t *)(uintptr_t)1);', LIBFLOW),
     ('a-half-seen-control-is-hidden', YONDER,
-     '        bool shown = x < (int64_t)v.x + v.w && y < (int64_t)v.y + v.h && x + at.w > v.x && y + at.h > v.y &&',
-     '        bool shown = x >= v.x && y >= v.y && x + at.w <= (int64_t)v.x + v.w && y + at.h <= (int64_t)v.y + v.h &&',
+     '    bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&\n'
+     '                 y + h > clip.y &&',
+     '    bool shown = x >= clip.x && y >= clip.y && x + w <= (int64_t)clip.x + clip.w &&\n'
+     '                 y + h <= (int64_t)clip.y + clip.h &&',
      WINDOW),
     ('an-unseen-control-is-shown', YONDER,
-     '        bool shown = x < (int64_t)v.x + v.w && y < (int64_t)v.y + v.h && x + at.w > v.x && y + at.h > v.y &&',
-     '        bool shown = (x < (int64_t)v.x + v.w || true) && y < (int64_t)v.y + v.h + 1000 && x + at.w > v.x &&'
-     ' y + at.h > v.y &&', WINDOW),
+     '    bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&\n'
+     '                 y + h > clip.y &&',
+     '    bool shown = (x < (int64_t)clip.x + clip.w || true) && y < (int64_t)clip.y + clip.h + 1000 && x + w > clip.x &&\n'
+     '                 y + h > clip.y &&', WINDOW),
     ('a-widget-is-not-clipped', YONDER, '        fw->w->clipped = true;\n', '', WINDOW),
     ('a-widget-is-clipped-elsewhere', YONDER, '        fw->w->clip = v;\n', '', WINDOW),
 ]

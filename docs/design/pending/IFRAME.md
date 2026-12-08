@@ -895,30 +895,47 @@ iframe and leaves to the one after, Shift+Tab the other way, a frame with
 no controls adding nothing, a frame inside a frame the same at its place
 in its parent's run (to the paint's depth). The order of a frame element
 and a control is a walk up both to one parent (`node_precedes`), asked
-only where the list is rebuilt, never per key, paint or pass; a frame in
-a shadow tree is judged to precede nothing (a DEBTS.md row). THE PLACE
-(`frame_controls_place`): a frame's widgets share one climb of the frames
-above it (`frame_climb_take`, the same steps `frame_on_screen` takes and,
-pinned equal by a case, `frames_mark`'s), which gives the window rect the
-frame's view shows in, the widgets' clip, and each control's place
-(`frame_climb_place`); a widget is hidden where nothing of it is in the
-clip, or where the deep hit at the centre of what is seen of it lands on
-something else (`frame_control_reachable`). It is placed when something
-may have moved it: a layout, a scroll of any level, a forms build
-(`frame_forms_moved` marks a frame's, `forms_frames_turn`, a loop step
-after the frames' layouts, answers it with two flags compared while
-nothing is owed). THE INPUTS: a frame's widget queues its input in its
+only where the list is rebuilt: a key, a paint or a pass rebuilds it only
+when a tree's controls changed (a listener adding one, a frame's layout
+counting anew); a frame in a shadow tree is judged to precede nothing (a
+DEBTS.md row). THE PLACE (`frame_controls_place`): a frame's widgets
+share one climb of the frames above it (`frame_climb_take`, the same
+steps `frame_on_screen` takes and, pinned equal by a case, `frames_mark`'s),
+which gives the window rect the frame's view shows in, the widgets' clip,
+and each control's place (`frame_climb_place`); each level's view is taken
+less the bars it shows (`frame_view_unbarred`, which asks the function
+the bars' paint asks, `frame_bars_shown`), so a widget stops short of a
+frame's bar; a
+widget is hidden where nothing of it is in the clip, or where the deep hit
+at the centre of what is seen of it lands on something else
+(`frame_control_reachable`). It is placed when something may have moved
+it: a layout, a scroll of any level, a forms build (`frame_forms_moved`
+marks a frame's, `forms_frames_turn`, a loop step after the frames'
+layouts, answers it with two flags compared while nothing is owed); at a
+scroll of the root's view alone, a frame found outside the window's view
+at its last place is not climbed while that scroll cannot have brought it
+in (`frame_view_still_off`). THE INPUTS: a frame's widget queues its input in its
 own document (`widget_input`), at the frame point a pointer activation
 took down to it (`page_point_down`) or at 0,0 for a key's, and
 `frame_input_run` sends what the root's widget would: `input`, `change`,
 `focus` and `blur`, a tick put back in the frame's model when its click
 is cancelled, a reset button's `reset` and its form's reset in the
-frame's model, a submit control's and Enter's `submit`, after which
-nothing is sent and the root's record says so once a kind ("submit
-control clicked in a frame", "form sent by Enter in a frame's field",
-F.10.3's row). With the Modern Web's input a press on a frame control's
-widget is replayed into libui, as the root's is, for its focus, caret and
-pressed state. THE FOCUS crosses documents in Chrome's order: the
+frame's model, a submit control's and Enter's `submit`, each validated
+first as the root's is (`page_validates_in`: an invalid form fires
+`invalid` and no `submit`), after which nothing is sent and the root's
+record says so once a kind ("submit control clicked in a frame", "form
+sent by Enter in a frame's field", F.10.3's row). THE TREE A DISPATCH
+LEAVES: a frame's listeners may mark it going or navigate it, so after
+every dispatch the step that follows asks `frame_input_still` (the Page's
+identity, compared before the Page is read, its document, and the chain)
+and finds its control again by node, as the root's default actions do;
+`inputs_run` returns at once if the window's page was replaced during an
+input. With the Modern Web's input a press on a frame control's widget,
+or on anything inside it (a button's span), is replayed into libui, as
+the root's is, for its focus, caret and pressed state, also in a frame
+with no script; with the classic input libui hits the widget itself.
+GOING IS THE CHAIN'S (`page_gone_for_input`): a frame inside a frame that
+goes is gone for input with it, its host still serving. THE FOCUS crosses documents in Chrome's order: the
 control's `blur`, the window blur of the document left, the window focus
 of the one reached, the control's `focus`, `relatedTarget` only within
 one document (`focus_follow`). A script's `focus()`, `blur()`, `reset()`
@@ -926,7 +943,9 @@ and `reportValidity()` act for any document of the shown tree
 (`shown_page_of_doc`), and a frame's task that changed its form state,
 or a parent's that changed a same-origin child's, is seen after the task:
 `script_rebuild` compares every counted frame's version, at most the
-tree's 64. A frame's widgets go before its document does
+tree's 64, when a page state or a document anywhere in the program moved
+since it last compared (`os64_page_state_epoch`, `os64_html_versions_moved`,
+one compare of two counters otherwise). A frame's widgets go before its document does
 (`forms_scrub`, from `input_scrub`) and when it goes for input
 (`input_going`), the focus passing to the view. Not built, each a DEBTS.md
 row: a frame's player widget, and a frame's form sent anywhere (F.10.3).
@@ -934,13 +953,25 @@ Cases (`YONDER_FRAMES_ONLY=input`, both input modes): the list's order
 with a frame of none skipped, the widget's place and clip, Tab and
 Shift+Tab into and out of a frame and a frame in a frame with the queued
 events' order, a key, a press, the frame going with its field focused,
-reset, Enter, a script's value and `focus()` in a frame, ten Tabs making
-no compare, an idle pass over 64 frames with controls doing nothing and
-allocating nothing, one place and one climb for a frame's scroll and for
-the page's; and in the frames scroll cases, the climb and `frames_mark`
+reset, Enter, a script's value and `focus()` in a frame, a frame's
+handler for each kind of input asking the window to a local file
+(refused, the input ending in its tree, under ASan), a frame re-inserted
+by its own handler sending nothing, a press on a button's span, a
+scriptless frame's controls with scripts on and off, validation by
+Enter, key and click, a full-width field clipped short of the frame's
+bar, a frame in a going frame hearing nothing, a navigation ending only
+its own frame's press; ten Tabs making no compare, ten keys in a frame's
+field beside sixteen frames making no build, no compare and at most a
+place a key of that frame alone, an idle pass of the loop over 64 frames
+with controls building, placing and climbing nothing and allocating
+nothing outside its paint (the paint the same as the frames' with no
+controls), one place and one climb for a frame's scroll and for the
+page's, and five climbs for a page scroll with twenty frames, five on
+screen; and in the frames scroll cases, the climb and `frames_mark`
 placing one rect of a frame in a frame in a scrolled container alike.
 QEMU page: `tools/pages/frames-forms.html` (served on two ports, `frames
-forms 7/7`).
+forms 8/8`, its last line a frame with no script read back by the
+parent).
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A

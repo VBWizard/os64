@@ -336,7 +336,7 @@ static void frames_scroll_round(void) {
     int64_t cut[4]={0,0,0,0};
     FrameClimb climb;
     bool climbed=b!=NULL && b->tree!=NULL && frame_climb_take(b,&climb)==CLIMB_TAKEN &&
-                 frame_climb_rect(&climb,&r,cut);
+                 frame_climb_rect(&climb,&r,cut,false);
     if (climbed) place=frame_climb_place(&climb,r);
     s_parts_reach=(os64_gui_rect_t){0,0,0,0};
     if (b!=NULL) doc_mark(b,r);

@@ -70,6 +70,10 @@ size_t os64_page_state_bytes(const os64_page_state_t *state);
 // Failed operations and getter-only cache fills leave it alone.
 // HTML mutations have their own document version.
 uint64_t os64_page_state_version(const os64_page_state_t *state);
+// How many times any state of this program has been made or has moved its
+// version: one compare tells a reader holding many states that none of
+// them has a version it has not seen.
+uint64_t os64_page_state_epoch(void);
 
 // ── What a rule can say no with ─────────────────────────────────────────
 //

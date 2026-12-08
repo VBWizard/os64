@@ -453,8 +453,9 @@ static os64_dom_handler_mask_t press_types(void)
 }
 
 // The types a control's input sends: what its widget's edit, choice, focus
-// and activation fire. Its input admits an untouched frame whose handler
-// attributes name one of them, as a press's does.
+// and activation fire, a submission's validation (`invalid`,
+// page_validates_in) among them. Its input admits an untouched frame whose
+// handler attributes name one of them, as a press's does.
 static os64_dom_handler_mask_t control_types(void)
 {
     static os64_dom_handler_mask_t mask;
@@ -496,13 +497,17 @@ static os64_dom_handler_mask_t frame_handler_types(Page *c)
 // none for anything else), one admitted now when its document's handler
 // attributes name one of them, as its first script would admit it
 // (frame_join: its parent first, the window cap and a refusal on the
-// record). NULL when nothing in it can hear the input. A frame still
-// parsing is admitted by its parse, not by input.
+// record). NULL when nothing in it can hear the input, and for a frame gone
+// for input (page_gone_for_input), whose host may serve while a frame round
+// it is the one going. A frame still parsing is admitted by its parse, not
+// by input.
 static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 {
+    if (page_gone_for_input(c))
+        return NULL;
     if (c->frame_host == NULL) {
         if (names == 0 || !c->scripting || c->load != NULL || c->frame_refused || c->frame_windowless ||
-            c->frame_going || page_doc(c) == NULL || (frame_handler_types(c) & names) == 0)
+            page_doc(c) == NULL || (frame_handler_types(c) & names) == 0)
             return NULL;
         (void)frame_join(c);
     }
@@ -533,11 +538,16 @@ static void frames_touch(Page *c)
 // click in the root opens its source): the frame's own navigation,
 // which needs a frame to navigate by address (IFRAME_TRACKER.csv, F.10.3;
 // DEBTS.md). The window's address and the frame's stay where they are, and
-// the root's record says what was clicked. With the Modern Web's input the
-// frame's binding has run the click's activation first (a submit control's
+// the root's record says what was clicked: a submit control's click only
+// when the model would send its form (frame_form_sends), so an invalid
+// form's records nothing. With the Modern Web's input the frame's binding
+// has run the click's activation first (its validation, a submit control's
 // `submit`, which the page may cancel, and a navigation its context
 // refuses); the record's line names the click, since nothing here sees
-// whether a navigation was asked.
+// whether a listener cancelled the submit. The frame's model is brought up
+// to its document first (frame_model): this may run inside the click's own
+// task, whose listeners may have changed the document.
+static bool frame_form_sends(Page *c, int32_t control, os64_page_activation_t how, bool validated, bool say);
 static void frame_click_record(Page *c, const os64_html_node_t *node)
 {
     if (node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
@@ -546,16 +556,18 @@ static void frame_click_record(Page *c, const os64_html_node_t *node)
             yonder_diag_missing(frames_diag(c), "frame", "stand-in clicked in a frame", 1);
         return;
     }
-    const os64_page_t *model = page_model(c);
+    const os64_page_t *model = frame_model(c) ? page_model(c) : NULL;
     const os64_html_document_t *doc = page_doc(c);
     for (const os64_html_node_t *n = node; n != NULL && model != NULL; n = os64_html_flat_parent(doc, n)) {
         if (os64_page_link_for(model, n) >= 0) {
             yonder_diag_missing(frames_diag(c), "frame", "link in a frame", 1);
             return;
         }
-        const os64_page_control_t *control = os64_page_control(model, os64_page_control_for(model, n));
+        int32_t at = os64_page_control_for(model, n);
+        const os64_page_control_t *control = os64_page_control(model, at);
         if (control != NULL) {
-            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
+            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled &&
+                frame_form_sends(c, at, OS64_PAGE_ACTIVATE_CONTROL, false, false))
                 frame_form_record(c, "submit control clicked in a frame");
             return;
         }
@@ -569,4 +581,37 @@ static void frame_click_record(Page *c, const os64_html_node_t *node)
 static void frame_form_record(Page *c, const char *what)
 {
     yonder_diag_missing(frames_diag(c), "frame", what, 1);
+}
+
+// Whether the model would send frame `c`'s form for a submission by
+// `control` (`how`; `validated`: the scripts validated it already, so the
+// model does not), its refusal said as the root's is when `say`
+// (form_refusal_say). What a frame's record line waits on: a submission
+// the model refuses, an invalid one among them, is not one asked.
+static bool frame_form_sends(Page *c, int32_t control, os64_page_activation_t how, bool validated, bool say)
+{
+    forms_flush();
+    os64_page_what_t what = {how, control, 0, 0};
+    os64_page_request_t request;
+    os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(c), what, &request)
+                                            : os64_page_activate(page_model(c), what, &request);
+    bool sends = verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT;
+    if (!sends && say)
+        form_refusal_say(c, &request);
+    os64_page_request_free(&request);
+    return sends;
+}
+
+// Whether frame Page `p`, its Page identity `identity` and its document
+// `doc` taken before a dispatch, still stands for the input after it: the
+// same Page, showing the same document, and not gone for input
+// (page_gone_for_input). A task's listeners may mark a frame going (an
+// iframe removed or re-inserted) or have it navigate, so what follows a
+// frame's dispatch reads its Page, model, widgets and nodes only after
+// asking this, and finds its control again by node, as the root's default
+// actions find theirs after a dispatch. The identity is compared before
+// `p` is read, so a Page freed meanwhile is never read.
+static bool frame_input_still(const Page *p, uint64_t identity, const os64_html_document_t *doc)
+{
+    return page_of_identity(identity) == p && page_doc(p) == doc && !page_gone_for_input(p);
 }
