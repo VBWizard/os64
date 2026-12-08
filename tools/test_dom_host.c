@@ -261,6 +261,34 @@ static char *native_serialized(const os64_html_node_t *node)
           "native serialization sized independently");
     return text;
 }
+
+/* A FAMILY THAT COUNTS A BINDING'S ALLOCATIONS COUNTS THEM WARM. libdom
+ * learns its shorthand table once per process, at the first binding
+ * (view.c shorts_learn), through allocations no later binding makes. A
+ * family that measures a binding's allocations and then refuses each in
+ * turn measures that first binding differently when it runs first in its
+ * process: the binding's own count has the scratch allocation in it, and a
+ * script run in that binding's runtime finds the engine's arenas filled
+ * differently, so it makes another number of engine allocations. Such a
+ * family makes and frees one binding first, so it measures the same alone
+ * as after any other family. That is setup, not a case: the fixture's
+ * assertions are not counted as checks, and one that fails stops the
+ * probe. */
+static void dom_warm_process(const char *family)
+{
+    unsigned counted = checks, failed = failures;
+    DomFixture warm = fixture_new(NULL);
+    if (warm.binding == NULL) {
+        fprintf(stderr, "%s: the binding made to warm the process failed\n", family);
+        abort();
+    }
+    fixture_free(&warm);
+    if (failures != failed) {
+        fprintf(stderr, "%s: the binding made to warm the process failed\n", family);
+        abort();
+    }
+    checks = counted;
+}
 #include "test_dom_cases.inc"
 #include "test_libpage_clone.inc"
 #include "test_dom_reclaim.inc"

@@ -780,6 +780,7 @@ static size_t p2b_port_detach_run(size_t cut, bool engine)
 
 static void dom_p2b_sweep_cases(void)
 {
+    dom_warm_process("p2b sweeps");
     size_t points = p2b_detach_run(0);
     printf("p2b detach allocation points: %zu\n", points);
     for (size_t cut = 1; cut <= points; cut++) {

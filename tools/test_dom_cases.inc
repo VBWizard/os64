@@ -593,6 +593,7 @@ static void dom_budget_cases(void)
 }
 static void dom_allocation_cases(void)
 {
+    dom_warm_process("binding construction sweep");
     DomFixture baseline=fixture_base(0,0,0);os64_js_outcome_t outcome;
     size_t start=dom_attempts;
     baseline.binding=os64_dom_create(baseline.runtime,baseline.document,baseline.state,NULL,&outcome);

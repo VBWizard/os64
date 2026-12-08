@@ -17,9 +17,15 @@ run is written as PARTS (main() in tools/test_dom_host.c): `--parts` lists
 them and `--part NAME` runs one. Each part of each profile is one process
 here, with the environment this script was given (ASAN_OPTIONS and
 UBSAN_OPTIONS included), its own log and a deadline, killed by its process
-group at the deadline. The longest parts start first: each part's time is
-kept in userland/obj/ and read back by the next run; a part with no time
-yet starts before every timed one.
+group at the deadline. Each part's time is kept in userland/obj/ and read
+back by the next run, which starts the longest parts first (a part with no
+time yet before every timed one) and gives each a deadline of its time
+several times over (DEADLINE_FACTOR, within DEADLINE_FLOOR and
+DEADLINE_CAP), unless --deadline names one for all.
+
+Every part runs alone, and must come to the same counts alone as after any
+other family: a family that measures a process's state (dom_warm_process
+in tools/test_dom_host.c) makes that state first.
 
 THE PROOF that this is the whole run, each check once: every part prints
 the whole run's summary line, and the sums of its counts, for each profile,
@@ -53,6 +59,9 @@ ROOT = Path(__file__).resolve().parent.parent
 PROFILES = ("target-core-probe", "sanitized-core-probe")
 SUMMARY = re.compile(r"^DOM host: (\d+) checks, (\d+) failed; binding allocation sweeps=(\d+)$", re.M)
 TIMES = ROOT / "userland" / "obj" / "dom-host-parallel-times.json"
+# A deadline catches a part that hangs, not one slowed by a busy machine: it
+# is the part's recorded time several times over, never under ten minutes.
+DEADLINE_FACTOR, DEADLINE_FLOOR, DEADLINE_CAP = 4, 600, 5400
 
 live = {}               # pid -> (profile, part), the parts running now
 live_lock = threading.Lock()
@@ -119,7 +128,7 @@ def run_part(probe, profile, part, logs, deadline):
     found = SUMMARY.findall(text)
     counts = tuple(int(n) for n in found[0]) if len(found) == 1 else None
     if expired.is_set():
-        verdict = f"TIMEOUT past {deadline}s"
+        verdict = f"TIMEOUT, killed at its deadline of {deadline}s"
     elif proc.returncode != 0:
         verdict = f"FAIL exit {proc.returncode}"
     elif counts is None:
@@ -156,7 +165,9 @@ def serial_counts(text):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--jobs", type=int, default=16, help="parts at once, and compiles at once (default 16)")
-    ap.add_argument("--deadline", type=int, default=1800, help="seconds a part may take (default 1800)")
+    ap.add_argument("--deadline", type=int, help="seconds any part may take (default: each part's "
+                    f"recorded time times {DEADLINE_FACTOR}, at least {DEADLINE_FLOOR}, at most "
+                    f"{DEADLINE_CAP}; {DEADLINE_CAP} for a part with none)")
     ap.add_argument("--against", help="the output of tools/test_dom_host.sh on this tree; each profile's "
                     "sums must be what it printed")
     args = ap.parse_args()
@@ -216,8 +227,15 @@ def run(args, expect, work):
     # Longest first; a part with no time yet is taken as the longest.
     jobs = sorted(((profile, part) for profile in PROFILES for part in parts),
                   key=lambda job: -times.get(f"{job[0]} {job[1]}", float("inf")))
+    def deadline(job):
+        if args.deadline:
+            return args.deadline
+        recorded = times.get(f"{job[0]} {job[1]}")
+        if recorded is None:
+            return DEADLINE_CAP
+        return int(min(DEADLINE_CAP, max(DEADLINE_FLOOR, DEADLINE_FACTOR * recorded)))
     print(f"DOM host parallel: {len(parts)} parts x {len(PROFILES)} profiles, {args.jobs} at a time, "
-          f"{args.deadline}s each, logs in {logs}", flush=True)
+          f"logs in {logs}", flush=True)
 
     stop, peak = threading.Event(), [0]
     sampler = threading.Thread(target=sample_memory, args=(stop, peak), daemon=True)
@@ -226,7 +244,7 @@ def run(args, expect, work):
     results = []
     pool = ThreadPoolExecutor(max_workers=args.jobs)
     try:
-        futures = [pool.submit(run_part, build / profile, profile, part, logs, args.deadline)
+        futures = [pool.submit(run_part, build / profile, profile, part, logs, deadline((profile, part)))
                    for profile, part in jobs]
         for future in futures:
             results.append(future.result())
