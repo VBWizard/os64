@@ -34,7 +34,10 @@ typedef struct DRTarget {
     double last[2];
     /* The last gather's answer, read by the broadcast that follows it. */
     os64_dom_resize_t now;
-    bool active, skipped;
+    /* `deferred`: the last gather passed its refusing document over.
+     * `counted`: the cluster's frames_observing counts it
+     * (d_observing_add). */
+    bool active, skipped, deferred, counted;
 } DRTarget;
 
 typedef struct DRObserver {
@@ -61,10 +64,14 @@ struct DResizes {
      * step owes, whether or not anything is laid out again. */
     size_t owed, skipped;
     /* The last step left work undone: the provider refused a gather,
-     * first or later, or a callback's entries could not be made. What it
-     * did not measure or deliver is owed to the next step, which the host
-     * cannot tell from "nothing moved" by the step's answer alone. */
+     * first or later, a gather passed a refusing member's targets over, or
+     * a callback's entries could not be made. What it did not measure or
+     * deliver is owed to the next step, which the host cannot tell from
+     * "nothing moved" by the step's answer alone. */
     bool undone;
+    /* Gathers in a row a member's provider refused (D_OBSERVER_PATIENCE),
+     * up to UINT8_MAX; a gather that passes nothing over starts it again. */
+    uint8_t refusals;
     /* An observer has died since the last sweep; the broadcast is walking
      * the observers, and no sweep may run. */
     bool has_dead, walking;
@@ -120,6 +127,7 @@ static void target_remove(os64_dom_t *dom, DRTarget *t)
     else o->targets_last = t->prev;
     o->ntargets--;
     s->observed--;
+    d_observing_remove(dom, t->counted);
     if (t->last[0] < 0) s->owed--;
     os64_html_release(dom->document, t->node);
     JS_FreeValueRT(dom->engine, t->wrapper);
@@ -183,8 +191,9 @@ bool os64_dom_resizes_owed(const os64_dom_t *dom)
 static size_t node_depth(os64_dom_t *dom, const os64_html_node_t *node)
 {
     dom = d_owner(dom, node);
+    const os64_html_document_t *document = dom != NULL ? dom->document : os64_html_node_owner(node);
     size_t depth = 0;
-    for (; node != NULL; node = os64_html_flat_parent(dom->document, node)) depth++;
+    for (; node != NULL; node = os64_html_flat_parent(document, node)) depth++;
     return depth;
 }
 
@@ -201,13 +210,21 @@ static void observed_size(const os64_dom_resize_t *a, uint8_t box, double out[2]
 /* "Gather active resize observations at depth": each current-document
  * provider is asked once for its targets. After every batch succeeds, a
  * target is marked active when its observed size moved and it
- * is deeper than `depth`, skipped when it moved and is not. -1 when the
- * provider refused; else how many are active, and `*skipped` how many were
- * passed over. */
-static int64_t gather(os64_dom_t *dom, size_t depth, size_t *skipped)
+ * is deeper than `depth`, skipped when it moved and is not. A target whose
+ * document has no live binding (its frame removed, or never in a window)
+ * has no box, a size of 0 by 0. -1 when a provider refused: the binding's
+ * own document's, or another's within D_OBSERVER_PATIENCE refused gathers
+ * in a row. Past that, a refusing member's targets are passed over
+ * (`deferred`: neither active nor skipped, their last size kept) and
+ * `*deferred` says so. Else how many are active, and `*skipped` how many
+ * were passed over for their depth. */
+static int64_t gather(os64_dom_t *dom, size_t depth, size_t *skipped, bool *deferred)
 {
     struct DResizes *s = dom->resizes;
     *skipped = 0;
+    *deferred = false;
+    for (DRObserver *o = s->observers; o != NULL; o = o->next)
+        for (DRTarget *t = o->targets; t != NULL; t = t->next) t->deferred = false;
     if (s->batch_cap < s->observed) {
         os64_dom_resize_t *grown = d_alloc_kind(dom, s->observed * sizeof(*grown), OS64_DOM_MEM_RESIZE);
         if (grown == NULL) return -1;
@@ -237,21 +254,33 @@ static int64_t gather(os64_dom_t *dom, size_t depth, size_t *skipped)
         owner->geometry_stats.elapsed_us += cost.elapsed_us;
         if (!d_delivery_active(dom)) return 0;
         if (!d_delivery_active(owner)) continue;
-        if (!answered) return -1;
+        bool pass = false;
+        if (!answered) {
+            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {
+                if (s->refusals < UINT8_MAX) s->refusals++;
+                return -1;
+            }
+            pass = *deferred = true;
+        }
         size_t at = 0;
         for (DRObserver *o = s->observers; o != NULL; o = o->next) {
             if (o->dead) continue;
             for (DRTarget *t = o->targets; t != NULL; t = t->next)
-                if (os64_html_node_owner(t->node) == owner->document) t->now = s->batch[at++];
+                if (os64_html_node_owner(t->node) == owner->document) {
+                    if (pass) t->deferred = true;
+                    else t->now = s->batch[at++];
+                }
         }
     }
+    if (!*deferred) s->refusals = 0;
     int64_t active = 0;
     for (DRObserver *o = s->observers; o != NULL; o = o->next) {
         if (o->dead) continue;
         for (DRTarget *t = o->targets; t != NULL; t = t->next) {
             double size[2];
             t->active = t->skipped = false;
-            if (!d_delivery_active(d_owner(dom, t->node))) continue;
+            if (t->deferred) continue;
+            if (!d_delivery_active(d_owner(dom, t->node))) t->now = (os64_dom_resize_t){.target = t->node};
             observed_size(&t->now, t->box, size);
             if (size[0] == t->last[0] && size[1] == t->last[1]) continue;
             if (node_depth(dom, t->node) > depth) {
@@ -356,7 +385,10 @@ static size_t broadcast(os64_dom_t *dom, JSContext *ctx, os64_js_outcome_t *out)
         DRObserver *next = o == last ? NULL : o->next;
         bool any = false;
         for (DRTarget *t = o->targets; t != NULL; t = t->next) {
-            if (!d_delivery_active(d_owner(dom, t->node))) t->active = false;
+            /* Measured with a box in a document a callback has since taken
+             * out of service: that size is gone, and a later gather finds
+             * it with no box. */
+            if (t->now.boxed && !d_delivery_active(d_owner(dom, t->node))) t->active = false;
             any = any || t->active;
         }
         if (any && !o->dead && JS_IsObject(o->object)) {
@@ -456,8 +488,9 @@ bool os64_dom_resizes_step(os64_dom_t *dom, os64_js_outcome_t *out)
     sweep(dom);
     if (s->observed == 0) return false;
     size_t skipped;
-    int64_t active = gather(dom, 0, &skipped);
-    s->undone = active < 0;
+    bool deferred;
+    int64_t active = gather(dom, 0, &skipped, &deferred);
+    s->undone = active < 0 || deferred;
     if (active < 0) return false;
     s->skipped = 0;
     if (active == 0) return false;
@@ -473,8 +506,8 @@ bool os64_dom_resizes_step(os64_dom_t *dom, os64_js_outcome_t *out)
         while (ctx != NULL && active > 0 && d_delivery_active(dom) && !sticky(out)) {
             size_t depth = broadcast(dom, ctx, out);
             if (sticky(out) || !d_delivery_active(dom)) break;
-            active = gather(dom, depth, &skipped);
-            if (active < 0) s->undone = true;
+            active = gather(dom, depth, &skipped, &deferred);
+            if (active < 0 || deferred) s->undone = true;
         }
         if (ctx != NULL && skipped != 0 && d_delivery_active(dom) && !sticky(out)) loop_error(dom, ctx, out);
         s->skipped = skipped;
@@ -646,6 +679,7 @@ static JSValue observer_member(JSContext *ctx, JSValueConst self, int argc, JSVa
     o->targets_last = t;
     o->ntargets++;
     s->observed++;
+    t->counted = d_observing_add(dom);
     s->owed++;
     hold_update(dom, ctx, o);
     return JS_UNDEFINED;

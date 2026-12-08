@@ -445,6 +445,12 @@ os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
 
 #define D_REALMS 65
+/* How many steps in a row an intersection or resize step waits, whole,
+ * for another member's refusing provider before it passes that member's
+ * targets over and commits the rest (intersection.c, resize.c): a frame
+ * that owes a layout answers by the next step, and one that never answers
+ * holds the others no longer than this. */
+#define D_OBSERVER_PATIENCE 2
 /* Stable native identity; descendant links describe the published tree.
  * Discard keeps ancestry and the copied name, but removes the live child link. */
 struct os64_dom_context {
@@ -515,6 +521,10 @@ struct os64_dom_cluster {
     bool recovery_enabled, recovering, recovery_running, recovery_completed;
     bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
     uint64_t recovery_generation;
+    /* Targets observed by the intersection and resize observers of the
+     * members that are frames (os64_dom_frames_observing): a host steps
+     * the frames' observers only while it is not 0. */
+    size_t frames_observing;
     /* Contexts marked frame_removed, ever (os64_dom_cluster_frames_removed):
      * rises by one for each, so a host that saw the same number last time
      * knows no context of the cluster has been removed since. */
@@ -1020,6 +1030,12 @@ struct os64_dom {
     size_t resizes_held;
     os64_dom_resizes_provider_t resizes_provider;
     void *resizes_opaque;
+    /* The targets this binding's intersection and resize observers observe
+     * that its cluster's frames_observing counts (d_observing_add), and
+     * whether its count is let go (d_observing_release), after which it
+     * counts nothing more. */
+    size_t frame_observing;
+    bool frame_observing_released;
     /* Bytes the page keeps outside the engine (kept.c): every response
      * body and Blob's, what they hold against options.max_body_bytes, and
      * how many responses failed because their bytes could not be kept. */
@@ -1157,6 +1173,15 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
 bool d_delivery_active(const os64_dom_t *dom);
+/* A target added to one of `dom`'s intersection or resize observers:
+ * true when the cluster's frames_observing counts it (`dom` is a frame,
+ * its context has a parent, and its count is not let go), which the
+ * target keeps and hands back to d_observing_remove. */
+bool d_observing_add(os64_dom_t *dom);
+void d_observing_remove(os64_dom_t *dom, bool counted);
+/* `dom`'s counted targets taken off its cluster's count at once: a binding
+ * whose departure finished, or that was drained, steps no observer again. */
+void d_observing_release(os64_dom_t *dom);
 /* THE OWN-REALM RULE, on which every fast path that skips an access check
  * rests: the asking realm IS the target's own realm, and that realm's
  * document is its browsing context's ACTIVE one. Same realm is same origin

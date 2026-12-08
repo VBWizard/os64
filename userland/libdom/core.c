@@ -199,6 +199,36 @@ bool d_delivery_active(const os64_dom_t *dom)
     return d_activity_eligible(dom) && !(dom->cluster && dom->cluster->recovering);
 }
 
+bool d_observing_add(os64_dom_t *dom)
+{
+    if (dom->cluster == NULL || dom->frame_observing_released || dom->browsing_context == NULL ||
+        dom->browsing_context->parent == NULL)
+        return false;
+    dom->frame_observing++;
+    dom->cluster->frames_observing++;
+    return true;
+}
+
+void d_observing_remove(os64_dom_t *dom, bool counted)
+{
+    if (!counted || dom->frame_observing_released) return;
+    dom->frame_observing--;
+    dom->cluster->frames_observing--;
+}
+
+void d_observing_release(os64_dom_t *dom)
+{
+    if (dom->frame_observing_released) return;
+    dom->frame_observing_released = true;
+    if (dom->cluster != NULL) dom->cluster->frames_observing -= dom->frame_observing;
+    dom->frame_observing = 0;
+}
+
+size_t os64_dom_frames_observing(const os64_dom_t *dom)
+{
+    return dom != NULL && dom->cluster != NULL ? dom->cluster->frames_observing : 0;
+}
+
 bool d_require_active(os64_dom_t *dom, JSContext *ctx)
 {
     if (d_delivery_active(dom)) return true;
@@ -1404,6 +1434,7 @@ static bool departure_busy(const os64_dom_t *dom)
 
 static void departure_detach(os64_dom_t *dom)
 {
+    d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host
      * callbacks or opaque pointers may outlive a successful finish. */
     dom->options.alert = NULL;
@@ -1679,6 +1710,7 @@ static void binding_drain(os64_dom_t *dom)
 {
     if (dom == NULL || dom->closed) return;
     dom->closed = true;
+    d_observing_release(dom);
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);
