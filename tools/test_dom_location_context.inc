@@ -56,17 +56,24 @@ static void dom_location_context_cases(void)
         check(f.cluster->bytes==charge,"Location: lookup adds no retained native allocation");
         realm_script(ce_realms[0],"denied(()=>C.assign.call(oldLoc,'next'));Reflect.apply(C.assign,oldLoc,['next'])","Location: old assign targets replacement");
         check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.seen.target==same.binding&&
-            n.seen.source==f.bindings[0]&&n.seen.entry==f.bindings[0]&&n.seen.target_generation==2&&
+            n.enqueued.source==f.bindings[0]&&n.enqueued.entry==f.bindings[0]&&n.seen.target_generation==2&&
+            !strcmp(n.seen.snapshot.source_url,"https://source-a.test/")&&
             !strcmp(n.seen.url,"https://base-a.test/folder/next"),"Location: new target, original source and entry base");
         realm_script(ce_realms[0],"Reflect.apply(C.setHash,oldLoc,['new hash'])","Location: retained hash setter");
         check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&
             !strcmp(n.seen.url,"https://url-only.test/new?query#new%20hash"),"Location: hash uses current target URL");
         realm_script(ce_realms[0],"oldLoc.reload()","Location: retained reload");
-        check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.seen.source==same.binding&&
+        check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.enqueued.source==same.binding&&
             n.seen.target==same.binding&&n.seen.kind==OS64_DOM_NAVIGATE_RELOAD,"Location: reload current document source");
+        realm_script(ce_realms[0],"oldLoc.reload()","Location: a reload whose source is its target, asked");
+        check(n.enqueued.source==same.binding&&n.enqueued.target==same.binding,
+            "Location: the waiting reload's source is its target");
         os64_dom_child_t cross=location_candidate(&f,1,"https://other-url.test/private");
         check(cross.binding&&d_browsing_context_replace(c[2],2,cross.binding,&out)==OS64_JS_OK,
             "Location: cross-origin replacement committed");
+        unsigned delivered=n.deliveries;
+        check(!d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.deliveries==delivered,
+            "Location: a request whose source is its target goes with the target's replacement");
         realm_script(ce_realms[0],"denied(()=>oldLoc.href);denied(()=>oldLoc.origin);denied(()=>String(oldLoc));"
             "denied(()=>oldLoc.reload());denied(()=>oldLoc.assign('next'));denied(()=>oldLoc.hash='x')",
             "Location: matching original global does not authorize current document");

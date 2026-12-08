@@ -148,7 +148,7 @@ static void dom_navigation_authority_cases(void)
         ce_close(&f);
     }
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
-    for(unsigned mode=0;mode<11;mode++) {
+    for(unsigned mode=0;mode<10;mode++) {
         CeFixture f;DBrowsingContext *c[5];if(!navigation_open(&f,policy,c)){ce_close(&f);continue;}
         NavigationFixture n={.fixture=&f,.permit=true,.loaded=true,.retire_snapshot=-1,.retire_allow=-1,.retire_dispatch=-1};
         DNavigationPolicy host={&n,navigation_snapshot,navigation_allow};os64_js_outcome_t out;
@@ -180,18 +180,13 @@ static void dom_navigation_authority_cases(void)
             if(mode==6)check(d_browsing_context_discard(c[0],1,&out)==OS64_JS_OK,"navigation: source discarded before dispatch");
         }
         /* A REQUEST OUTLIVES ITS SOURCE: a source replaced after the ask
-         * voids nothing; a source that is the target goes with the target. */
+         * voids nothing. (A source that is its target goes with the target:
+         * the Location context cases.) */
         if(mode==9) {
             realm_script(ce_realms[0],"B.loc.href='next'","navigation: queue before the source is replaced");
             os64_dom_child_t child=context_candidate_prepare(&f,0,&out);
             check(child.state==OS64_DOM_CHILD_ACTIVE&&d_browsing_context_replace(c[0],1,child.binding,&out)==OS64_JS_OK,
                   "navigation: source replaced before dispatch");
-        }
-        if(mode==10) {
-            realm_script(ce_realms[0],"B.loc.reload()","navigation: queue a request whose source is its target");
-            os64_dom_child_t child=context_candidate_prepare(&f,0,&out);
-            check(child.state==OS64_DOM_CHILD_ACTIVE&&d_browsing_context_replace(c[1],1,child.binding,&out)==OS64_JS_OK,
-                  "navigation: source and target replaced before dispatch");
         }
         if(mode<=1)check(!n.snapshots&&!n.authorizations,"navigation: conversion retirement never calls a detached policy provider");
         if(mode==2)check(!n.authorizations,"navigation: snapshot retirement prevents authorization callback");
