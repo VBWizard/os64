@@ -3900,6 +3900,10 @@ void yonder_scripts_canvas_visit_damage(yonder_scripts_t *s,os64_dom_canvas_dama
 {
     if(s)os64_dom_canvas_visit_damage(s->dom,visit,opaque);
 }
+uint64_t yonder_scripts_canvas_touches(const yonder_scripts_t *s)
+{
+    return s ? os64_dom_canvas_touches(s->dom) : 0;
+}
 void yonder_scripts_canvas_painted(yonder_scripts_t *s, const os64_html_node_t *node)
 {
     if (s) os64_dom_canvas_painted(s->dom, node);

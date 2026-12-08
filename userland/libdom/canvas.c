@@ -130,6 +130,8 @@ void d_canvas_touch(DValue *e)
 {
     DValueMore *more = e->more;
     if (more == NULL || more->canvas_object == NULL) return;
+    if (e->dom->cluster) e->dom->cluster->canvas_touches++;
+    else e->dom->canvas_touches++;
     if (more->canvas_away) {
         more->canvas_away = false;
         --*canvases_away(e->dom);
@@ -566,6 +568,11 @@ void os64_dom_canvas_visit_damage(os64_dom_t *dom,os64_dom_canvas_damage_fn visi
     }
     dom->checks_visited+=visited;
     d_provider_leave(dom);
+}
+uint64_t os64_dom_canvas_touches(const os64_dom_t *dom)
+{
+    if (dom == NULL) return 0;
+    return dom->cluster ? dom->cluster->canvas_touches : dom->canvas_touches;
 }
 void os64_dom_canvas_painted(os64_dom_t *dom, const os64_html_node_t *node)
 {

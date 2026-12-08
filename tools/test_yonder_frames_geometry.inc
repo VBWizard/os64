@@ -91,8 +91,7 @@ static void frames_geometry_round(void) {
     for (int i=0;i<100;i++)
         (void)frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
                         ".fillRect(10,10,5,5)");
-    /* Damage not yet painted is visited again after each pass's tasks, so a
-     * pass may mark a canvas more than once. */
+    /* Each pass draws, so each pass's visit marks the canvas again. */
     check(s_cost.canvas_marks>=marks+100 && s_canvas_page_walks==walks,
           "frames canvas: a frame's canvas damaged in 100 passes in a row is marked in each and walks for none");
     marks=s_cost.canvas_marks;
@@ -103,6 +102,18 @@ static void frames_geometry_round(void) {
     check(frames_px(px,129,79)==0xffff00u && frames_px(px,114,64)==0xff0000u,
           "frames canvas: a parent script's drawing is drawn in the frame");
     os64_free(px);
+    /* A draw, then a hundred reads of the frame in the same task: the
+     * damage is visited once and marked once, whatever the reads make
+     * current (yonder_scripts_canvas_touches), and the covered paint's
+     * acknowledgement stays on. */
+    uint64_t visits=s_canvas_visits;
+    marks=s_cost.canvas_marks;
+    check(frames_js("var D=document.getElementById('a').contentDocument,c=D.getElementById('c');"
+                    "c.getContext('2d').fillRect(10,10,5,5);"
+                    "for(var i=0;i<100;i++)c.getBoundingClientRect()") &&
+          s_canvas_visits==visits+1 && s_cost.canvas_marks==marks+1 && !s_marked_canvases_lost,
+          "frames canvas: a draw then a hundred reads of the frame visits its damage once and marks it once");
+    os64_free(stand_in_shot());
 
     /* The frame's own task draws: marked and drawn the same way. */
     parts=s_damage_since.parts_canvas;
@@ -112,8 +123,6 @@ static void frames_geometry_round(void) {
                     "x.fillRect(30,30,5,5)},0)\")"),
           "frames canvas: the frame sets a timer that draws");
     frames_scripts_settle();
-    /* Damage not yet painted is visited again after each pass's tasks, so
-     * the settle's passes may mark it more than once, always there. */
     check(s_damage_since.parts_canvas>parts && frames_reach_is(162,112,14,14),
           "frames canvas: a frame's task's drawing is marked where it shows");
     px=stand_in_shot();
@@ -215,6 +224,28 @@ static void frames_geometry_round(void) {
     }
     check(memo_follows,"frames canvas: two frames' canvases drawn in turn each find their own frame, one walk a turn");
     frames_load_drop();
+
+    /* A frame that never had a tree (display:none from the start): its
+     * canvas's damage is acknowledged unseen, so a later visit has nothing
+     * of it left to visit. */
+    fake_answer(NULL,"https://fixture.test/cv.html",200,html_type,FRAMES_CANVAS_CHILD);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=cv.html style=display:none></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    uint32_t parts_none=s_damage_since.parts_canvas;
+    uint64_t offview_none=s_cost.unseen_offview;
+    check(a!=NULL && a->tree==NULL &&
+          frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
+                    ".fillRect(0,0,5,5)") &&
+          s_damage_since.parts_canvas==parts_none && s_cost.unseen_offview==offview_none+1,
+          "frames canvas: a canvas in a frame that never had a tree is acknowledged unseen and marks nothing");
+    frames_load_drop();
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
 
     /* A part of a frame's document is joined with each backdrop of that
      * document it reaches, the backdrop's box and what it paints. */

@@ -77,6 +77,11 @@ bool os64_dom_canvas_bitmap(os64_dom_t *, const os64_html_node_t *, canvas_bitma
 typedef void (*os64_dom_canvas_damage_fn)(void *,const os64_html_node_t *,uint32_t,uint32_t,
                                          const draw2d_damage_t *);
 void os64_dom_canvas_visit_damage(os64_dom_t *,os64_dom_canvas_damage_fn,void *);
+/* How many times a canvas of the cluster (or of the binding, outside one)
+ * was drawn on, given a new size or reset, or put back in the tree: every
+ * way a canvas comes onto the visit's list or gains damage there. While it
+ * has not moved since a visit, another finds nothing that visit did not. */
+uint64_t os64_dom_canvas_touches(const os64_dom_t *);
 /* After synchronous successful consumption of this canvas, with no script
  * or DOM mutation between the bitmap lookup and acknowledgement. Failure
  * leaves damage pending. */

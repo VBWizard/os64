@@ -111,6 +111,8 @@ bool yonder_scripts_owed_pending(const yonder_scripts_t *);
 bool yonder_scripts_owed_fire(yonder_scripts_t *, os64_js_outcome_t *);
 bool yonder_scripts_canvas_bitmap(yonder_scripts_t *, const os64_html_node_t *, canvas_bitmap_t *);
 void yonder_scripts_canvas_visit_damage(yonder_scripts_t *,os64_dom_canvas_damage_fn,void *);
+// os64_dom_canvas_touches for the host's cluster: what a visit is owed by.
+uint64_t yonder_scripts_canvas_touches(const yonder_scripts_t *);
 void yonder_scripts_canvas_painted(yonder_scripts_t *, const os64_html_node_t *);
 
 typedef struct {

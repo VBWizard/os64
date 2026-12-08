@@ -483,6 +483,9 @@ struct os64_dom_cluster {
     os64_html_group_t *html;
     os64_page_state_group_t *page;
     os64_dom_cluster_limits_t limits;
+    /* Every member's canvases' touches (d_canvas_touch,
+     * os64_dom_canvas_touches). */
+    uint64_t canvas_touches;
     size_t bytes, kept_bytes, canvas_bytes, count;
     os64_dom_t *members[D_REALMS];
     DBrowsingContext *contexts;
@@ -726,6 +729,9 @@ struct os64_dom {
     DValue **images, **canvases, **sweeps;
     size_t nimages, images_cap, ncanvases, canvases_cap, contexts, nsweeps, sweeps_cap;
     bool sweeps_all;
+    /* This binding's canvases' touches, outside a cluster (inside one the
+     * cluster counts them: os64_dom_canvas_touches). */
+    uint64_t canvas_touches;
     /* Listeners a host's dispatch has called, ever (os64_dom_listener_calls). */
     uint64_t listener_calls;
     /* The import map os64_dom_import_map is parsing, while it does

@@ -1232,6 +1232,9 @@ typedef struct Page {
     // does not look again once they have gone, which would count every
     // iframe as a stand-in.
     bool elements_seen_leaving;
+    // At a root: its cluster's canvas touches when its canvases' damage was
+    // last visited (script_rebuild, yonder_scripts_canvas_touches).
+    uint64_t canvas_visited_at;
     size_t kept_bytes, picture_url_bytes;
     size_t picture_kept_peak;       // retained products only; excludes worker scratch
     uint64_t image_metadata_reads, image_pixel_reads;
@@ -19738,13 +19741,16 @@ static bool unseen_canvas_keep(const os64_html_node_t *node, CanvasUnseen why)
 // The walks page_of_doc made for a frame's canvas the memo did not hold,
 // each over the roots and their frames (at most WAY_FRAME_TREE_MAX).
 static uint64_t s_canvas_page_walks;
+// The damage visits script_rebuild made (the host's cases read it).
+static uint64_t s_canvas_visits;
 
 // A canvas's damage, visited from the root `opaque`, whose binding's visit
 // takes its frames' canvases too (os64_dom_canvas_visit_damage): each is
 // marked in the Page whose document holds it, the root's found by one
 // compare, a frame's by the memo (s_canvas_frame) or else page_of_doc's
 // walk. A canvas a going frame or one with no box holds is seen by no view
-// (frame_on_screen) and marks nothing.
+// (frame_on_screen), and one in a frame that has no tree shows nothing:
+// each marks nothing and is acknowledged unseen.
 static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_t width,uint32_t height,
                                const draw2d_damage_t *damage)
 {
@@ -19759,6 +19765,13 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
             p=page_of_doc(doc);
             if(p!=NULL && p->parent!=NULL)s_canvas_frame=p;
         }
+    }
+    // A frame with no tree shows nothing of its canvases, and its first
+    // layout marks its whole view (frames_mark): their damage is
+    // acknowledged unseen, or it would be visited after every touch.
+    if(p!=NULL && p->parent!=NULL && p->tree==NULL){
+        (void)unseen_canvas_keep(node,CANVAS_OUT_OF_VIEW);
+        return;
     }
     const flow_box_t *box=p!=NULL && p->tree?flow_box_for(p->tree,node):NULL;
     if(!box || !box->replaced || box->style->visibility!=FLOW_VISIBLE)return;
@@ -19780,17 +19793,20 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
     // on screen: a scroll round it, its box moved or resized, or its
     // layout. A canvas partly in view is marked as ever, and only the
     // paint that draws it acknowledges it. Left pending, it would be
-    // visited again after every script task, and under a group its mark is
-    // the whole view (canvas_damage_part).
+    // visited again whenever any canvas of the cluster is touched, and
+    // under a group its mark is the whole view (canvas_damage_part).
     CanvasUnseen why=canvas_unseen(p,box);
     if(why!=CANVAS_SEEN && unseen_canvas_keep(node,why))
         return;
     s_cost.canvas_marks++;
     // The shown page's and its frames', which a covered paint acknowledges
-    // (canvases_acknowledge).
+    // (canvases_acknowledge): each once, however often it is visited
+    // before that paint.
     if(root==&g.page){
-        if(s_nmarked_canvases<MARKED_CANVASES)s_marked_canvases[s_nmarked_canvases++]=node;
-        else s_marked_canvases_lost=true;
+        bool listed=false;
+        for(int32_t i=0;i<s_nmarked_canvases && !listed;i++)listed=s_marked_canvases[i]==node;
+        if(!listed && s_nmarked_canvases<MARKED_CANVASES)s_marked_canvases[s_nmarked_canvases++]=node;
+        else if(!listed)s_marked_canvases_lost=true;
     }
     s_marking_canvas=node;
     canvas_damage_part(p,box,width,height,damage);
@@ -20569,9 +20585,17 @@ static bool script_rebuild(void)
     forms_pull_selections();
     // Pixel-only changes reuse layout. Plain canvases invalidate mapped pixel
     // damage; resets and effects retain the conservative viewport fallback.
-    s_nunseen_canvases=0;
-    yonder_scripts_canvas_visit_damage(p->scripts,canvas_damage_mark,p);
-    canvases_unseen_acknowledge(p);
+    // A read's rebuild meets this too (script_current), so the visit runs
+    // only when a canvas of the cluster was touched since the last one: a
+    // script that draws and then reads a hundred boxes is visited once.
+    uint64_t touches = yonder_scripts_canvas_touches(p->scripts);
+    if (touches != p->canvas_visited_at) {
+        p->canvas_visited_at = touches;
+        s_canvas_visits++;
+        s_nunseen_canvases=0;
+        yonder_scripts_canvas_visit_damage(p->scripts,canvas_damage_mark,p);
+        canvases_unseen_acknowledge(p);
+    }
     return true;
 }
 
