@@ -107,10 +107,83 @@ static void dom_window_proxy_cases(void)
             !d_navigation_dispatch(c[0],navigation_consume,&nav,&out)&&
             !d_navigation_dispatch(c[2],navigation_consume,&nav,&out)&&
             !os64_dom_take_navigation(f.bindings[2],&own),"WindowProxy: bound Window owns navigation target");
+        /* WHAT A CROSS-ORIGIN READER CAN OBTAIN (IFRAME.md, F.7.21, the
+         * table): through the proxy and the guarded Location, only a
+         * primitive, a proxy, or an object made in the reader's own realm,
+         * whatever the target stored under a key. Each target first stores
+         * its own objects and replacement functions under the four method
+         * names (a global var `close`, an object holding another origin's
+         * method copy or Location copy, a replacement function, a
+         * primitive); then each reader walks the whole surface, children
+         * reading their parent and the parent reading its children, with
+         * some readers' caches cold and one's warm. */
+        for(unsigned r=0;r<5;r++) if(r!=2) realm_script(ce_realms[r],
+            "globalThis.readersOwn=function(v){"
+            "if(v===null||(typeof v!=='object'&&typeof v!=='function'))return true;"
+            "if([PA,PB,PC,PD,PE].includes(v)||[A.loc,B.loc,C.loc,D.loc,E.loc].includes(v))return true;"
+            "let p=v,last=null;while(p!==null){last=p;p=Object.getPrototypeOf(p)}return last===Object.prototype};"
+            "globalThis.crossSurface=function(w){"
+            "const ok=(v,what)=>assert(readersOwn(v),what);"
+            "const refused=(f,what)=>{let e;try{f()}catch(x){e=x}assert(e&&e.name==='SecurityError',what);ok(e,what+' error')};"
+            "const keys=['window','self','location','close','closed','focus','blur','frames','length','top','opener',"
+            "'parent','postMessage','then',Symbol.toStringTag,Symbol.hasInstance,Symbol.isConcatSpreadable];"
+            "for(const k of keys){const d=Object.getOwnPropertyDescriptor(w,k);const name=String(k);"
+            "ok(d,name+' descriptor');ok(d.value,name+' value');ok(d.get,name+' getter');ok(d.set,name+' setter');"
+            "ok(w[k],name+' get');assert((k in w)===true,name+' in');if(d.get)ok(d.get.call(w),name+' getter result')}"
+            "for(const k of ['close','focus','blur','postMessage']){const f=w[k];"
+            "assert(typeof f==='function'&&f.name===k&&f.length===(k==='postMessage'?1:0)&&f.secret===undefined&&f.f===undefined,k+' is the operation')}"
+            "ok(w.close(),'close result');ok(w.focus(),'focus result');ok(w.blur(),'blur result');"
+            "const own=Reflect.ownKeys(w);ok(own,'own keys');for(const k of own)ok(k,'own key');"
+            "ok(Object.getPrototypeOf(w),'prototype');ok(Object.keys(w),'enumerable keys');"
+            "for(let i=0;i<w.length;i++)ok(w[i],'index '+i);"
+            "refused(()=>w.secretThing,'an unlisted key');refused(()=>{w.close=1},'a set');"
+            "refused(()=>Object.defineProperty(w,'x',{value:1}),'a define');"
+            "const l=w.location;ok(l,'location');ok(Object.getPrototypeOf(l),'location prototype');"
+            "const lkeys=Reflect.ownKeys(l);ok(lkeys,'location keys');"
+            "for(const k of lkeys){const d=Object.getOwnPropertyDescriptor(l,k);const name='location '+String(k);"
+            "ok(d,name+' descriptor');ok(d.value,name+' value');ok(d.get,name+' getter');ok(d.set,name+' setter');"
+            "assert((k in l)===true,name+' in');if(!d.get&&!d.set)ok(l[k],name+' get')}"
+            "assert(typeof l.replace==='function','location replace');"
+            "refused(()=>l.href,'location href read');refused(()=>l.hash,'location hash read');"
+            "refused(()=>Object.defineProperty(l,'x',{value:1}),'location define')};",
+            "WindowProxy: the cross-origin surface walker");
         realm_script(ce_realms[0],
-            "D.close=17;assert(PD.close===17);D.close=18;assert(PD.close===17);"
-            "E.close=()=>{throw Error('author replacement')};PE.close();",
-            "WindowProxy: noncallable original method value is cached; callable replacement does not replace IDL steps");
+            "var close={secret:1};globalThis.focus={f:PB.location.replace,secret:2};"
+            "globalThis.postMessage={f:PB.postMessage,secret:3};globalThis.blur=function mine(){throw Error('author replacement')};",
+            "WindowProxy: the parent stores its own objects and a replacement under the method names");
+        realm_script(ce_realms[1],
+            "var close={secret:1};globalThis.focus={f:PA.postMessage,secret:2};"
+            "globalThis.postMessage={secret:3};globalThis.blur=function mine(){throw Error('author replacement')};",
+            "WindowProxy: a child stores its own objects and a replacement under the method names");
+        realm_script(ce_realms[3],
+            "globalThis.close=17;globalThis.focus=()=>{throw Error('author replacement')};"
+            "globalThis.postMessage=function mine(){throw Error('author replacement')};",
+            "WindowProxy: another child stores a primitive and replacements under the method names");
+        const char *const stored =
+            "function stored(w,raw){for(const k of ['close','focus','blur','postMessage']){const f=w[k];"
+            "assert(typeof f==='function'&&readersOwn(f)&&f.name===k&&f!==raw[k]&&f.secret===undefined&&f.f===undefined,"
+            "k+': the reader\\'s function, not what the target stored')}"
+            "assert(w.blur()===undefined&&w.focus()===undefined&&w.close()===undefined);"
+            "assert(w.postMessage(1,'*')===undefined)}";
+        char script[1024];
+        snprintf(script,sizeof script,"%s;crossSurface(PA);stored(PA,A);",stored);
+        realm_script(ce_realms[1],script,
+            "WindowProxy: a child reads its parent's methods as its own functions, its cache warm");
+        check(os64_dom_message_next(f.bindings[0])!=UINT64_MAX,"WindowProxy: the original postMessage reaches the parent");
+        d_message_cancel(f.bindings[0]);
+        realm_script(ce_realms[3],script,
+            "WindowProxy: a child reads its parent's methods as its own functions, its cache cold");
+        check(os64_dom_message_next(f.bindings[0])!=UINT64_MAX,"WindowProxy: the original postMessage reaches the parent again");
+        d_message_cancel(f.bindings[0]);
+        snprintf(script,sizeof script,"%s;crossSurface(PB);stored(PB,B);crossSurface(PD);stored(PD,D);"
+            "assert(PD.close===PD.close&&PD.focus===PD.focus,'one function a read');",stored);
+        realm_script(ce_realms[0],script,
+            "WindowProxy: the parent reads its children's methods as its own functions");
+        check(os64_dom_message_next(f.bindings[1])!=UINT64_MAX&&os64_dom_message_next(f.bindings[3])!=UINT64_MAX,
+            "WindowProxy: the original postMessage reaches each child");
+        d_message_cancel(f.bindings[1]);d_message_cancel(f.bindings[3]);
+        realm_script(ce_realms[4],"crossSurface(PA);crossSurface(PB)",
+            "WindowProxy: a realm that stored nothing sees the same surface");
         /* Same target/global/key, distinct source globals even when origins match. */
         realm_script(ce_realms[3],"globalThis.firstGet=Object.getOwnPropertyDescriptor(PA,'location').get;assert(firstGet!==B.cachedGet)",
             "WindowProxy: distinct source realm cache");

@@ -493,12 +493,22 @@ other libdom function a page can hold: the `[CEReactions]` trampoline
 custom elements put over a member (custom.c), and the cross-origin
 descriptors' functions, which are made in the reader's realm, so a
 cross-origin caller's error is its own and a same-origin sibling calling
-another reader's copy gets that reader's. No realm of another origin
-can hold such a copy: one is made for the realm current at the read, and
-functions cross an origin only by a reference one realm can reach in the
-other, which a cross-origin realm reaches only through proxies whose
-answers are proxies, primitives or copies made for the reader, and which
-`postMessage` refuses to clone. So a parent calling
+another reader's copy gets that reader's. A copy is made for the realm
+current at the read and handed to it alone, and everything a cross-origin
+reader can obtain through the proxy and the guarded Location is a
+primitive, a proxy, or an object made in its own realm (the table after
+this paragraph), whichever window reads which. In particular a
+cross-origin method's function performs the ORIGINAL operation and is
+named for it, whatever the target holds under that name (captured in
+Firefox 161): `window_cross_descriptor` never reads the target's own
+property, because a page may store any object of its realm there (a
+global `var close` is enough), and from any object a realm can reach the
+`Function` and the global of the realm that made it. So a copy never
+reaches a realm of another origin: an object crosses an origin through
+that surface, which hands over nothing a page stored, or through
+`postMessage`, on a window or a port, which clones what it carries and
+refuses a function (`frameElement` and `contentDocument` answer `null`
+across origins). So a parent calling
 `w.matchMedia`, `w.getComputedStyle`, a frame canvas's `getContext`, `new
 w.Image`, `new w.Event` or `w.AbortSignal.timeout` gets the frame's
 objects, measured against the frame's view, and a refusal is the frame's
@@ -525,11 +535,35 @@ see it; F.15, which closes them, owes the question. The probe in `native_call_co
 holds the engine half, a call and a construction; `test_dom_host.sh
 --own-realm` holds each family both ways, what is left behind, the
 trampoline's own refusal and a realm outside the cluster calling a
-frame's members; `--window-proxy` holds the cross-origin copies; and
+frame's members; `--window-proxy` holds the cross-origin copies and
+walks the table below for children reading their parent and the parent
+its children, after each target stored objects, another origin's copies
+and replacement functions under the method names; and
 `test_own_realm_mutants.py` breaks each converted site a case can see. Measured on the host bench (six
 interleaved runs a build, one CPU): a getter, a method, an object made and
 a throw cost the same per call before and after within the runs' spread,
 frameless and framed, with the same allocations and clock reads.
+
+What a reader of another origin can obtain, through a WindowProxy
+(`window_proxy.inc`) and the guarded Location (`location_exotic.inc`).
+"The reader's" is the realm current at the access, or, for a copy a
+same-origin sibling handed it, that sibling's:
+
+| The reader | Gets | Because |
+|---|---|---|
+| reads `window`, `self`, `frames`, `top`, `parent`, `opener`, `closed`, `length` | the reader's getter; its result a WindowProxy, `null`, a boolean or a number | `window_cross_descriptor` makes the getter; `window_cross_call` answers with `d_window_identity`, `d_window_proxy`, `JS_NULL` or a number |
+| reads `location` | the reader's getter; its result the target's guarded Location | a window a proxy compares has an origin, so `d_location_exotic_install` replaced its Location |
+| sets `location` | the reader's setter; `undefined` or the reader's error | `location_member`, run in the setter's realm |
+| reads `close`, `focus`, `blur`, `postMessage` | the reader's function, named for the operation, never what the target stored | `window_cross_descriptor` makes it for the key alone |
+| calls one | `undefined`, or the reader's error | `window_cross_call`, `d_window_post_message` |
+| reads an index or a child's name | a WindowProxy, or the reader's `SecurityError` | `window_child_descriptor`, `window_denied(ctx)` |
+| reads `then` or the three symbols | `undefined` | `window_get_own`'s last loop |
+| reads anything else; defines, deletes, sets any key but `location` | the reader's `SecurityError` | `window_denied(ctx)`: the hook is handed the accessing realm |
+| asks for a descriptor | an object of the reader's realm holding the answers above | the engine makes it in the calling function's realm |
+| asks `Reflect.ownKeys`, `in`, `Object.getPrototypeOf`, `Object.isExtensible` | an array of the reader's realm of strings and symbols; a boolean; `null`; a boolean | `window_proxy_keys`, `window_proxy_has`, `window_proxy_prototype` |
+| reads Location's `href` setter or `replace` | the reader's function; calling it, `undefined` or the reader's error | `location_cached_function`, made in `source->realm` |
+| reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
+| reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
 
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its

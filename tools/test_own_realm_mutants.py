@@ -61,6 +61,13 @@ NAMED = ('magic = d_window_member_magic(dom, ctx, target, name, magic, 0);\n    
          '    name_host_function((const void *)fn, magic, "", name);\n    JSValue text')
 NAMED_OWN = NAMED.format(OWN)
 NAMED_PLAIN = NAMED.format(PLAIN)
+# window_cross_descriptor's maker, and the read of the target's own property
+# a mutant puts back in front of it, keeping what it read when {} holds.
+CROSS_MAKER = ('                value = ' + OWN + 'realm, window_cross_call,\n'
+               '                    key == 12 || i == 2 ? 1 : 0, (int)key | (i == 2 ? D_SET : 0), 1, &target->anchor->value);')
+CROSS_STORED = ('                JSValue held = method ? JS_GetProperty(ctx, target->window->value, proxy->keys[key]) : JS_UNDEFINED;\n'
+                '                value = {} ? held : (JS_FreeValue(ctx, held), ' + OWN + 'realm, window_cross_call,\n'
+                '                    key == 12 || i == 2 ? 1 : 0, (int)key | (i == 2 ? D_SET : 0), 1, &target->anchor->value));')
 
 mutants = [
     # The engine: the flag reaches the body on both of the dispatcher's
@@ -116,6 +123,21 @@ mutants = [
      OWN + 'realm, window_cross_call,', PLAIN + 'realm, window_cross_call,', PROXY),
     ('proxy-cross-location-runs-in-the-caller', LOCATION_EXOTIC,
      OWN + 'realm, location_cross_call,', PLAIN + 'realm, location_cross_call,', PROXY),
+    # What a cross-origin reader obtains is a primitive, a proxy or its own
+    # realm's (IFRAME.md F.7.21, the table): never what the target stored
+    # under a method's name, an object or a replacement function; a method
+    # named for its operation; every copy made in the reader's realm.
+    ('proxy-cross-method-gives-the-stored-object', WINDOW_PROXY, CROSS_MAKER,
+     CROSS_STORED.format('JS_IsObject(held) && !JS_IsFunction(ctx, held)'), PROXY),
+    ('proxy-cross-method-gives-the-stored-function', WINDOW_PROXY, CROSS_MAKER,
+     CROSS_STORED.format('JS_IsFunction(ctx, held)'), PROXY),
+    ('proxy-cross-method-unnamed', WINDOW_PROXY,
+     'if (method && !JS_IsException(value)) {', 'if (false && method && !JS_IsException(value)) {', PROXY),
+    ('proxy-cross-copy-made-in-the-target', WINDOW_PROXY,
+     OWN + 'realm, window_cross_call,', OWN + 'target->own_context, window_cross_call,', PROXY),
+    ('proxy-cross-location-made-in-the-target', LOCATION_EXOTIC,
+     'os64_js_realm_context(source->realm, OS64_JS_ABI_ID, &out);',
+     'os64_js_realm_context(e->dom->realm, OS64_JS_ABI_ID, &out);', PROXY),
     # The two the other suites hold: the refusal of a cross-origin receiver
     # and the parent's matchMedia through a frame's window.
     ('authority-refusal-runs-in-the-caller', CORE,
