@@ -608,9 +608,17 @@ static void dom_allocation_cases(void)
         JSValue pending=JS_GetException(ctx);check(JS_IsNull(pending)||JS_VALUE_GET_TAG(pending)==JS_TAG_UNINITIALIZED,"failed installation consumes pending exception");JS_FreeValue(ctx,pending);
         fixture_free(&f);
     }
-    baseline=fixture_base(0,0,0);start=attempts;
+}
+/* The full installer's engine and native allocations refused in turn, then
+ * each operation's binding allocations: dom_allocation_cases' second half,
+ * a family of its own so the two installer sweeps can run side by side. */
+static void dom_allocation_full_cases(void)
+{
+    dom_warm_process("full installer sweep");
+    DomFixture baseline=fixture_base(0,0,0);os64_js_outcome_t outcome;
+    size_t start=attempts;
     baseline.binding=os64_dom_create(baseline.runtime,baseline.document,baseline.state,NULL,&outcome);
-    count=attempts-start;check(baseline.binding&&count>0,"measure full installer allocation points");printf("Full installer engine/native allocation points: %zu\n",count);fixture_free(&baseline);
+    size_t count=attempts-start;check(baseline.binding&&count>0,"measure full installer allocation points");printf("Full installer engine/native allocation points: %zu\n",count);fixture_free(&baseline);
     for(size_t cut=1;cut<=count;cut++){
         DomFixture f=fixture_base(0,0,0);size_t target=attempts+cut;fail_at=target;
         f.binding=os64_dom_create(f.runtime,f.document,f.state,NULL,&outcome);fail_at=0;dom_sweeps++;check(attempts>=target,"full installer injection point reached");

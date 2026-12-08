@@ -127,12 +127,15 @@ static void dom_stream_callback_settings_cases(void)
     }
 }
 
-static void dom_stream_callback_failure_cases(void)
+/* One teardown policy and one operation family, or every one of either
+ * given -1, so the whole run can give each pair a part of its own. */
+static void dom_stream_callback_failure_cases(int sweep_policy, int sweep_family)
 {
     /* Both capture and invocation allocate engine-traced holders/promises.
      * Compile outside the seam; sweep the whole operation, then root teardown. */
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
     for(unsigned family=0;family<3;family++) {
+        if((sweep_policy>=0&&sweep_policy!=policy)||(sweep_family>=0&&sweep_family!=(int)family))continue;
         size_t inventory=0;
         for(size_t cut=0;cut<=inventory;cut++) {
             CeFixture f;if(!sc_open(&f,policy,2,true)){ce_close(&f);continue;}
