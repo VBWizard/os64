@@ -942,6 +942,27 @@ typedef enum {
     TS_SCRIPT, TS_IMAGE, TS_MEDIA, TS_SHEET, TS_INTERSECTION, TS_QUEUED, TS_VIEW, TS_CLEANUP, TS_COUNT
 } TaskSource;
 
+// A page's last frame for an animation of one half (PILE3.md § Animations
+// in place, What a tick may cost): a layout for its animations, or a tick
+// of those that tick between layouts. When it began and ended (its paint
+// included, motion_frame_painted), in yonder_now_ms's milliseconds, and what it
+// cost in microseconds, `began_us` on os64_micros' clock. `had` is false
+// until the page has had one of that half; `painting` while its paint is
+// to come. `us` is UINT64_MAX after one that failed: a layout out of
+// memory, or a tick that found no room with no layout to stand in.
+typedef struct {
+    bool had, painting;
+    uint64_t began, ended, us;
+    int64_t began_us;
+} MotionFrame;
+
+// What the cost rule holds a page's animations to (MOTION_COST_MS): its
+// last layout's frame and its last tick's, judged apart
+// (motion_paused_why).
+typedef struct {
+    MotionFrame layout, tick;
+} Motion;
+
 // A page as the window holds it: libway's page (the tree, what it means,
 // the reader's flips) and its layout at the size it was laid out at. A
 // text/plain page has no tree of its own, so it is given one.
@@ -1144,6 +1165,9 @@ typedef struct Page {
     // whose elements it holds. A struct copy of a Page borrows it; only
     // page_show and page_clear free it.
     flow_timeline_t *timeline;
+    // What its animations' frames last cost (Motion). A page that arrives
+    // starts with none (arrive_now).
+    Motion motion;
     int32_t laid_width, laid_height;    // device pixels
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
     // The form state's version the tree was laid out with (layout_inputs):
@@ -3690,25 +3714,10 @@ static struct {
     // pictures_settle, and when it finished.
     uint64_t laid_ms;
     os64_ticks_t laid_at;
-    // The shown page's last frame for an animation (motion_tick, then
-    // motion_painted): when its layout began and when it ended, in
-    // yonder_now_ms's milliseconds, and what it cost in microseconds,
-    // `motion_began_us` on os64_micros' clock. `motion_laid` is false until
-    // the page has had one; `motion_painting` while its paint is to come.
-    // `motion_pause`: what the status row says the cost rule stopped, before
-    // whatever it says (status_set) — empty while it stops nothing
-    // (motion_paused_why, motion_pause_said).
-    bool motion_laid, motion_painting;
+    // What the status row says the cost rule stopped of the shown page's
+    // animations (Page.motion), before whatever it says (status_set) —
+    // empty while it stops nothing (motion_paused_why, motion_pause_said).
     char motion_pause[96];
-    uint64_t motion_began, motion_ended, motion_us;
-    int64_t motion_began_us;
-    // The same of its last tick (tick_page, then motion_painted): what the
-    // animations that tick between layouts cost, held to the cost rule apart
-    // from the layouts (PILE3.md § Animations in place). `tick_us` is
-    // UINT64_MAX after a tick that found no room and no layout to stand in.
-    bool ticked, tick_painting;
-    uint64_t tick_began, tick_ended, tick_us;
-    int64_t tick_began_us;
     // A script frame includes callbacks, their rebuild and the final paint;
     // its successor waits for another frame of the display. Missed frames
     // do not accumulate.
@@ -9019,6 +9028,17 @@ static flow_point_t page_scroll(const Page *p)
     return p == &g.page ? scroll_now() : p->parent != NULL ? p->frame_scroll : (flow_point_t){0, 0};
 }
 
+// What of `p`'s document its view shows, in its page coordinates, as its
+// animations are asked what they show next: a frame's own view, its laid
+// size at its scroll; a root's, the window's view at page_scroll.
+static os64_gui_rect_t motion_view(const Page *p)
+{
+    flow_point_t s = page_scroll(p);
+    if (p->parent != NULL)
+        return (os64_gui_rect_t){s.x, s.y, p->laid_width, p->laid_height};
+    return (os64_gui_rect_t){s.x, s.y, g.view.bounds.w, g.view.bounds.h};
+}
+
 // What keeps the shown page moving, on its record at each write
 // (flow_motion_entries): how many elements its animations run on, how many
 // of those draw nothing (no box in or under them), how many the view
@@ -9501,20 +9521,14 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     // A frame's layout; its paint is added when it is done (motion_painted).
     // One that fails is its half's last: its cost reads as past every limit
     // (motion_next, ticks_run).
-    if (laid_for == LAID_FOR_MOTION) {
-        g.motion_laid = true;
-        g.motion_painting = laid;
-        g.motion_began = began_ms;
-        g.motion_began_us = began_us;
-        g.motion_ended = yonder_now_ms();
-        g.motion_us = laid ? (uint64_t)(os64_micros() - began_us) : UINT64_MAX;
-    } else if (laid_for == LAID_FOR_TICK) {
-        g.ticked = true;
-        g.tick_painting = laid;
-        g.tick_began = began_ms;
-        g.tick_began_us = began_us;
-        g.tick_ended = yonder_now_ms();
-        g.tick_us = laid ? (uint64_t)(os64_micros() - began_us) : UINT64_MAX;
+    if (laid_for == LAID_FOR_MOTION || laid_for == LAID_FOR_TICK) {
+        MotionFrame *f = laid_for == LAID_FOR_MOTION ? &g.page.motion.layout : &g.page.motion.tick;
+        f->had = true;
+        f->painting = laid;
+        f->began = began_ms;
+        f->began_us = began_us;
+        f->ended = yonder_now_ms();
+        f->us = laid ? (uint64_t)(os64_micros() - began_us) : UINT64_MAX;
     }
     // The attempt consumes the moves whether or not it fits: kept, they
     // would retry a layout that just failed at every event batch.
@@ -9871,8 +9885,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     }
     g.settle_due = YONDER_NEVER;       // the deadline goes with the moves it was for
     g.laid_at = t1;
-    g.motion_laid = false;             // a new page's own layout stands for its cost
-    g.ticked = false;
+    g.page.motion = (Motion){0};       // a new page's own layout stands for its cost
     g.raf_painting = false;
     g.script_painting = false;
     g.resize_paced = false;
@@ -14801,42 +14814,43 @@ static void picture_flags_free(bool *flags, bool *small)
         os64_free(flags);
 }
 
-// What the shown page's frames are held to (MOTION_COST_MS), in
-// microseconds: its last frame's cost, or before it has had one, its last
-// layout's.
-static uint64_t motion_cost_us(void)
+// What page `p`'s animation frames are held to (MOTION_COST_MS), in
+// microseconds: its last layout's frame's cost, or before it has had one,
+// the shown page's last layout's.
+static uint64_t motion_cost_us(const Page *p)
 {
-    return g.motion_laid ? g.motion_us : g.laid_ms * 1000;
+    return p->motion.layout.had ? p->motion.layout.us : g.laid_ms * 1000;
 }
 
-// Whether the cost rule is what keeps some of the shown page's animations
-// still, and if so, in `out`, what cost too much, and in `*some`, whether
-// others still move. Each half is held apart (PILE3.md § Animations in
-// place, What a tick may cost): the layouts stop when their last frame —
-// before the page has had one, its own layout — took more than
-// MOTION_COST_MS and a change is left for a layout to show
-// (flow_motion_pending_in); the ticks stop when theirs did and one is left
-// for a tick. The other half still moves when it has a change to show and
-// nothing stops it. It is the page's state at its tree's time, not the
-// view's: scrolling changes nothing about it. A frame that failed is said
-// where it failed (say_failed), and a page with nothing to show has
-// nothing paused. A frame whose paint is still to come is not judged until
-// it is whole (motion_painted): its cost so far is its layout's or its
-// tick's alone. Its half was running when the frame began, and is taken to
-// run until then; the other half is judged as it stands, so a pause said
-// stays said while the other half paints.
-static bool motion_paused_why(char *out, size_t cap, bool *some)
+// Whether the cost rule is what keeps some of page `p`'s animations still,
+// and if so, in `out`, what cost too much, and in `*some`, whether others
+// still move. Each half is held apart (PILE3.md § Animations in place,
+// What a tick may cost): the layouts stop when their last frame — before
+// the page has had one, its own layout — took more than MOTION_COST_MS and
+// a change is left for a layout to show (flow_motion_pending_in); the
+// ticks stop when theirs did and one is left for a tick. The other half
+// still moves when it has a change to show and nothing stops it. It is the
+// page's state at its tree's time, not the view's: scrolling changes
+// nothing about it. A frame that failed is said where it failed
+// (say_failed), and a page with nothing to show has nothing paused. A
+// frame whose paint is still to come is not judged until it is whole
+// (motion_painted): its cost so far is its layout's or its tick's alone.
+// Its half was running when the frame began, and is taken to run until
+// then; the other half is judged as it stands, so a pause said stays said
+// while the other half paints.
+static bool motion_paused_why(const Page *p, char *out, size_t cap, bool *some)
 {
     out[0] = '\0';
     *some = false;
     if (!s_animations)
         return false;
-    uint64_t lay_us = motion_cost_us(), tick_us = g.ticked ? g.tick_us : 0;
+    const Motion *m = &p->motion;
+    uint64_t lay_us = motion_cost_us(p), tick_us = m->tick.had ? m->tick.us : 0;
     uint64_t limit = (uint64_t)MOTION_COST_MS * 1000;
-    bool lay_owed = flow_motion_pending_in(g.page.tree, false);
-    bool tick_owed = flow_motion_pending_in(g.page.tree, true);
-    bool lay_over = !g.motion_painting && lay_us > limit;
-    bool tick_over = !g.tick_painting && tick_us > limit;
+    bool lay_owed = flow_motion_pending_in(p->tree, false);
+    bool tick_owed = flow_motion_pending_in(p->tree, true);
+    bool lay_over = !m->layout.painting && lay_us > limit;
+    bool tick_over = !m->tick.painting && tick_us > limit;
     bool lay_stopped = lay_us != UINT64_MAX && lay_over && lay_owed;
     bool tick_stopped = tick_us != UINT64_MAX && tick_over && tick_owed;
     if (!lay_stopped && !tick_stopped)
@@ -14844,67 +14858,81 @@ static bool motion_paused_why(char *out, size_t cap, bool *some)
     *some = lay_stopped ? tick_owed && !tick_over : lay_owed && !lay_over;
     uint64_t cost_us = lay_stopped ? lay_us : tick_us;
     os64_snprintf(out, cap, "%s took %lu ms, over %d",
-                  !lay_stopped ? "a tick's frame" : g.motion_laid ? "a layout's frame" : "the layout",
+                  !lay_stopped ? "a tick's frame" : m->layout.had ? "a layout's frame" : "the layout",
                   (unsigned long)((cost_us + 999) / 1000), MOTION_COST_MS);
     return true;
 }
 
-// A CSS animation frame or a script's fresh layout awaits presentation.
-// A script layout already sampled the CSS timeline; sampling it again before
-// that paint would spend a second layout on a frame nobody sees.
+// Page `p`'s CSS animation frame, or the shown page's fresh script layout,
+// awaits presentation. A script layout already sampled the CSS timeline;
+// sampling it again before that paint would spend a second layout on a
+// frame nobody sees.
+static bool motion_unpainted(const Page *p)
+{
+    return p->motion.layout.painting || p->motion.tick.painting || (p == &g.page && g.script_painting);
+}
+
 static bool frame_unpainted(void)
 {
-    return g.motion_painting || g.tick_painting || g.script_painting;
+    return motion_unpainted(&g.page);
 }
 
-// When the shown page is next laid out for an animation: when libflow says
-// what the view shows next changes, held to the cost rules
+// When page `p` is next laid out for an animation: when libflow says what
+// its view (motion_view) shows next changes, held to the cost rules
 // (MOTION_COST_MS, frame_plan_half_due); never while animations are off or
 // the window is covered, nor while a frame waits for its paint
-// (frame_unpainted), nor while a script's change waits for its rebuild — a
-// layout then is script_rebuild's, page_lay_out refuses any other, and a
+// (motion_unpainted), nor while a script's change waits for its rebuild —
+// a layout then is script_rebuild's, page_lay_out refuses any other, and a
 // frame refused would read as one past every limit. The layout itself
 // waits for a frame of the display (motion_tick).
-static uint64_t motion_next(void)
+static uint64_t motion_next_of(Page *p)
 {
-    if (!s_animations || g.covered || g.page.tree == NULL || page_rebuild_owed(&g.page) ||
-        frame_unpainted())
+    if (!s_animations || g.covered || p->tree == NULL || page_rebuild_owed(p) || motion_unpainted(p))
         return YONDER_NEVER;
     // The rule first, so a page it stopped asks libflow nothing.
-    uint64_t cost_us = motion_cost_us();
+    uint64_t cost_us = motion_cost_us(p);
     if (cost_us > (uint64_t)MOTION_COST_MS * 1000)
         return YONDER_NEVER;
-    os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    uint64_t due = flow_motion_due(g.page.tree, view, scroll_now());
-    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, g.motion_laid, g.motion_ended,
-                               cost_us, 2, (uint64_t)MOTION_COST_MS * 1000);
+    uint64_t due = flow_motion_due(p->tree, motion_view(p), page_scroll(p));
+    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, p->motion.layout.had,
+                               p->motion.layout.ended, cost_us, 2, (uint64_t)MOTION_COST_MS * 1000);
 }
 
-// Whether the shown page's ticks may run (PILE3.md § Animations in place):
-// never while animations are off or the window is covered, nor while a
-// script's change waits for its rebuild, nor once a tick's frame cost more
-// than MOTION_COST_MS — or found no room with no layout to stand in.
-static bool ticks_run(void)
+static uint64_t motion_next(void)
 {
-    return s_animations && !g.covered && g.page.tree != NULL && !page_rebuild_owed(&g.page) &&
-           !(g.ticked && g.tick_us > (uint64_t)MOTION_COST_MS * 1000);
+    return motion_next_of(&g.page);
 }
 
-// When the shown page's animations next tick: when libflow says what the
-// view shows of them next changes (flow_motion_tick_due) and, after the
-// last tick ended, as long again as it and its painting took — so ticking
+// Whether page `p`'s ticks may run (PILE3.md § Animations in place): never
+// while animations are off or the window is covered, nor while a script's
+// change waits for its rebuild, nor once a tick's frame cost more than
+// MOTION_COST_MS — or found no room with no layout to stand in.
+static bool ticks_run(const Page *p)
+{
+    return s_animations && !g.covered && p->tree != NULL && !page_rebuild_owed(p) &&
+           !(p->motion.tick.had && p->motion.tick.us > (uint64_t)MOTION_COST_MS * 1000);
+}
+
+// When page `p`'s animations next tick: when libflow says what its view
+// shows of them next changes (flow_motion_tick_due) and, after the last
+// tick ended, as long again as it and its painting took — so ticking
 // spends at most half the time (frame_plan_half_due) — and never while a
-// frame waits for its paint (frame_unpainted). The tick itself waits for
+// frame waits for its paint (motion_unpainted). The tick itself waits for
 // a frame of the display (motion_tick).
+static uint64_t tick_next_of(Page *p)
+{
+    if (!ticks_run(p) || motion_unpainted(p))
+        return YONDER_NEVER;
+    uint64_t due = flow_motion_tick_due(p->tree, motion_view(p), page_scroll(p));
+    // ticks_run already stopped a tick past the limit.
+    const MotionFrame *t = &p->motion.tick;
+    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, t->had, t->ended,
+                               t->had ? t->us : 0, 1, UINT64_MAX);
+}
+
 static uint64_t tick_next(void)
 {
-    if (!ticks_run() || frame_unpainted())
-        return YONDER_NEVER;
-    os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    uint64_t due = flow_motion_tick_due(g.page.tree, view, scroll_now());
-    // ticks_run already stopped a tick past the limit.
-    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, g.ticked, g.tick_ended,
-                               g.ticked ? g.tick_us : 0, 1, UINT64_MAX);
+    return tick_next_of(&g.page);
 }
 
 // Script frames use the rendering loop even when CSS animations are disabled:
@@ -15382,10 +15410,10 @@ static void tick_page_run(uint64_t now, bool frame)
     const os64_gui_rect_t most_was = s_cost.mark_most;
     s_tick_marks = 0;
     if (!flow_motion_tick(g.page.tree, now, scroll_now(), frame ? tick_mark : NULL, &v, &moved)) {
-        if (motion_cost_us() > (uint64_t)MOTION_COST_MS * 1000) {
-            g.ticked = true;
-            g.tick_began = now;
-            g.tick_us = UINT64_MAX;
+        if (motion_cost_us(&g.page) > (uint64_t)MOTION_COST_MS * 1000) {
+            g.page.motion.tick.had = true;
+            g.page.motion.tick.began = now;
+            g.page.motion.tick.us = UINT64_MAX;
             say_failed(g.page.diag, "animations",
                        "No room to move the page's animations between layouts; they stop here.");
             return;
@@ -15400,10 +15428,10 @@ static void tick_page_run(uint64_t now, bool frame)
         s_ticks_moved++;
     }
     if (frame) {
-        g.ticked = true;
-        g.tick_painting = true;
-        g.tick_began = now;
-        g.tick_began_us = began_us;
+        g.page.motion.tick.had = true;
+        g.page.motion.tick.painting = true;
+        g.page.motion.tick.began = now;
+        g.page.motion.tick.began_us = began_us;
         // The record names what the tick changed, with the longhands it
         // animates: when one element changed, the biggest part this tick
         // marked was its. With more, the part keeps the name of the box
@@ -15444,7 +15472,7 @@ static void tick_page_run(uint64_t now, bool frame)
 static void ticks_before_paint(void)
 {
     const os64_gui_rect_t v = g.view.bounds;
-    if (!os64_ui_dirty_covers(&g.ui, v) || !ticks_run() || frame_unpainted())
+    if (!os64_ui_dirty_covers(&g.ui, v) || !ticks_run(&g.page) || frame_unpainted())
         return;
     uint64_t now = animation_time_ms();
     os64_gui_rect_t view = {g.sx, g.sy, v.w, v.h};
@@ -15469,25 +15497,27 @@ static void motion_tick(void)
         tick_page(animation_time_ms(), true);
 }
 
-// The window painted: a frame for an animation costs its layout, or its
-// tick, and the paint that shows it, so the frame ends now and costs all of
-// it. A frame that cost too much is its half's last (motion_pause_said says
-// so).
+// A frame for an animation whose paint is done ends now and costs all of
+// it: its layout, or its tick, and the paint that shows it.
+static void motion_frame_painted(MotionFrame *f)
+{
+    if (!f->painting)
+        return;
+    f->painting = false;
+    f->ended = yonder_now_ms();
+    f->us = (uint64_t)(os64_micros() - f->began_us);
+}
+
+// The window painted: the shown page's frame for an animation ends
+// (motion_frame_painted). A frame that cost too much is its half's last
+// (motion_pause_said says so).
 static void motion_painted(void)
 {
     g.script_painting = false;
     g.raf_painting = false;
     g.resize_paced = false;
-    if (g.motion_painting) {
-        g.motion_painting = false;
-        g.motion_ended = yonder_now_ms();
-        g.motion_us = (uint64_t)(os64_micros() - g.motion_began_us);
-    }
-    if (g.tick_painting) {
-        g.tick_painting = false;
-        g.tick_ended = yonder_now_ms();
-        g.tick_us = (uint64_t)(os64_micros() - g.tick_began_us);
-    }
+    motion_frame_painted(&g.page.motion.layout);
+    motion_frame_painted(&g.page.motion.tick);
 }
 
 // The status row made to say what the cost rule does to the shown page
@@ -15501,7 +15531,7 @@ static bool motion_pause_said(void)
 {
     char why[64], now[sizeof(g.motion_pause)] = "";
     bool some = false;
-    if (motion_paused_why(why, sizeof(why), &some))
+    if (motion_paused_why(&g.page, why, sizeof(why), &some))
         os64_snprintf(now, sizeof(now), "%sANIMATIONS PAUSED: %s | ", some ? "SOME " : "", why);
     if (os64_streq(now, g.motion_pause))
         return false;
