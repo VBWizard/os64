@@ -949,14 +949,22 @@ one document (`focus_follow`). A script's `focus()`, `blur()`, `reset()`
 and `reportValidity()` act for any document of the shown tree
 (`shown_page_of_doc`), and a frame's task that changed its form state,
 or a parent's that changed a same-origin child's, is seen after the task:
-`script_rebuild` compares every counted frame's version when a page state
-was written (by a task, or by a person's tick or choice in a list) or a
-document changed anywhere in the program since it last compared (`os64_page_state_epoch`, `os64_html_versions_moved`; one compare
+`script_rebuild` compares every counted frame's version when a task wrote
+a page state or changed a document anywhere in the program since it last
+compared (`os64_page_state_epoch`, `os64_html_versions_moved`; one compare
 of two counters otherwise). That walk visits every frame of the tree, at
 most its 64, each a compare or two for a frame with nothing new (DEBTS.md,
-"a task's change visits every frame"). A person's typing is no such move:
-`forms_flush` counts its own write out, so a key in a frame's field or the
-page's own visits no frame. A frame's widgets go before its document does
+"a task's change visits every frame"). A person's own write through a
+widget is no such move: typing (`forms_flush`), a tick (`check_changed`)
+and a choice in a list (`option_chosen`) count their write out
+(`s_forms_epoch`), so a key, a tick or a choice in a frame or in the page's
+own visits no frame. A gesture in a frame has one door, chosen at its
+press: the press admits an untouched frame whose handler attributes name
+anything the press may cause (its own types, and for a primary press that
+may move the focus or press a control, every type a control's input sends:
+`press_door_types`), before the press is dispatched; a press that reaches
+no binding leaves its release to the frame's native defaults, whatever
+admits the frame meanwhile (`s_gesture_native`). A frame's widgets go before its document does
 (`forms_scrub`, from `input_scrub`) and when it goes for input
 (`input_going`), the focus passing to the view. Not built, each a DEBTS.md
 row: a frame's player widget, and a frame's form sent anywhere (F.10.3).
@@ -968,13 +976,20 @@ reset, Enter, a script's value and `focus()` in a frame, a frame's
 handler for each kind of input asking the window to a local file
 (refused, the input ending in its tree, under ASan), a frame re-inserted
 by its own handler sending nothing, a press on a button's span, a
-scriptless frame's controls with scripts on and off, validation by
+scriptless frame's controls with scripts on and off, the first click on a
+checkbox, choice in a list, key in a field and click on a button in a
+frame whose handler attributes alone can hear them heard once each (the
+checkbox's frame admitted at the press, its binding hearing the move), a
+release whose press reached no binding staying native when the frame is
+admitted between them, validation by
 Enter, key and click, a full-width field clipped short of the frame's
 bar, a frame in a going frame hearing and sending nothing, a navigation ending only
 its own frame's press; ten Tabs making no compare, ten keys in a frame's
 field beside sixteen frames making no build, no compare, no frame visit
 and at most a place a key of that frame alone, ten keys in the page's own
-field visiting no frame, a timer writing the page's field visiting
+field visiting no frame, nor ten ticks of a frame's checkbox and ten
+choices in its list, a press on the page's own field after the frame's
+taking the focus back, a timer writing the page's field visiting
 each of sixteen frames once a task and building, laying out and
 allocating nothing more than the page whose frames hold no control, an
 idle pass of the loop over 64 frames

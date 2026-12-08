@@ -168,6 +168,7 @@ static void fi_widget_cost(bool modern);
 static void fi_still(bool modern);
 static void fi_span_button(bool modern);
 static void fi_scriptless(bool modern);
+static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
 static void fi_bars(bool modern);
 static void fi_chain(bool modern);
@@ -198,6 +199,7 @@ static void fi_round(bool modern) {
     fi_still(modern);
     fi_span_button(modern);
     fi_scriptless(modern);
+    fi_door_gesture(modern);
     fi_validate(modern);
     fi_bars(modern);
     fi_chain(modern);
@@ -1460,7 +1462,10 @@ static void fi_paint_end(void) {
 }
 /* One pass of the window's loop as far as a page's controls go, in the
  * loop's order: the scripts' step, motion, the frames' turn, their
- * resources, layouts and controls, a paint, and the followup. */
+ * resources, layouts and controls, a paint, and the followup; then the
+ * fixture's view again (fi_view), since a record line the pass's scripts
+ * wrote lays the window out and would leave the view where the window has
+ * it, below and beside the points every later click is aimed at. */
 static void fi_pass(void) {
     bool ready=script_turn();
     motion_tick();
@@ -1470,6 +1475,7 @@ static void fi_pass(void) {
     forms_frames_turn();
     fi_paint();
     (void)script_followup(ready,false);
+    fi_view();
 }
 
 /* What a frame's controls cost: the splice's tree-order compares are made
@@ -1609,10 +1615,11 @@ static const char *fi_sixteen(const char *tag) {
  * control each: no build of the list (whose allocations are the build's),
  * no tree-order compare, at most a place a key, all of them that frame's,
  * and no frame visited by script_rebuild's compare; ten keys in the page's
- * own field visit none either. A task writing the page's field: one
- * visit a frame. A scroll of the page with twenty frames with a field,
- * five on screen: five climbs, the frames off screen staying off
- * unclimbed. */
+ * own field visit none either, nor do ten ticks of a frame's checkbox and
+ * ten choices in its list. A task writing the page's field: one visit a
+ * frame. A scroll of the page with twenty frames with a field, five on
+ * screen: five climbs, the frames off screen staying off unclimbed. */
+static const os64_page_control_t *fi_control(const Page *p, const char *id);
 static void fi_forms_cost(bool modern) {
     char name[240];
     static char urls[16][48];
@@ -1620,10 +1627,11 @@ static void fi_forms_cost(bool modern) {
         snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/f%d.html",i);
         fake_answer(NULL,urls[i],200,FI_HTML_TYPE,"<style>input{width:10px}</style><input id=q>");
     }
-    Page *a=fi_page_around(FI_W_BEFORE "<script>document.getElementById('p1').addEventListener('input',"
-                           "function(){window.n=(window.n||0)+1})</script>",fi_sixteen("iframe"),"https://fixture.test/f.html",
-                           FI_W_CHILD "<input id=f1><p id=log></p><script>"
-                           "document.getElementById('f1').addEventListener('input',function(){window.n=(window.n||0)+1})"
+    Page *a=fi_page_around(FI_W_BEFORE "<script>var n=0;document.getElementById('p1').addEventListener('input',"
+                           "function(){n++})</script>",fi_sixteen("iframe"),"https://fixture.test/f.html",
+                           FI_W_CHILD "<input id=f1><input type=checkbox id=fc><select id=fs size=2><option>a<option>b</select>"
+                           "<p id=log></p><script>var n=0;"
+                           "document.getElementById('f1').addEventListener('input',function(){n++})"
                            "</script>",modern);
     check(a!=NULL && g.page.frames_with_controls==17,fi_name(name,sizeof(name),"seventeen frames with controls"));
     /* The frames' compare is skipped while the epochs stand still, so a
@@ -1673,6 +1681,42 @@ static void fi_forms_cost(bool modern) {
         fprintf(stderr,"typing: %llu builds, %llu compares, %llu places of the frame, %llu of the others\n",
                 (unsigned long long)(s_forms_lists-lists),(unsigned long long)(s_forms_tree_compares-compares),
                 (unsigned long long)(a->fw_places-own),(unsigned long long)(others_now-others));
+    /* A tick and a choice are the person's own writes too: ten of each in
+     * the frame, its sixteen siblings holding controls, visit no frame. */
+    fi_tab(false);
+    check(fi_focused(a,"fc"),fi_name(name,sizeof(name),"Tab reaches the frame's checkbox"));
+    visits=s_forms_frame_visits;
+    int flips=0;
+    bool was=false;
+    for (int i=0;i<10;i++) {
+        fi_key(' ');
+        fi_pass();
+        const os64_page_control_t *fc=fi_control(a,"fc");
+        if (fc!=NULL && fc->checked!=was) { flips++; was=fc->checked; }
+    }
+    check(flips==10 && s_forms_frame_visits==visits,
+          fi_name(name,sizeof(name),"ten ticks of a frame's checkbox beside sixteen frames with controls visit no frame in the compare"));
+    if (flips!=10 || s_forms_frame_visits!=visits)
+        fprintf(stderr,"ticks: %d flips, %llu frame visits\n",flips,(unsigned long long)(s_forms_frame_visits-visits));
+    FormWidget *fs=fi_widget(a,"fs");
+    visits=s_forms_frame_visits;
+    int chosen=0;
+    for (int i=0;i<10 && fs!=NULL;i++) {
+        option_chosen(fs,(i+1)&1);
+        inputs_run();
+        fi_pass();
+        const os64_page_control_t *fsc=fi_control(a,"fs");
+        chosen+=fsc!=NULL && fsc->noptions==2 && fsc->options[(i+1)&1].selected;
+    }
+    check(chosen==10 && s_forms_frame_visits==visits,
+          fi_name(name,sizeof(name),"ten choices in a frame's list beside sixteen frames with controls visit no frame in the compare"));
+    if (chosen!=10 || s_forms_frame_visits!=visits)
+        fprintf(stderr,"choices: %d chosen, %llu frame visits\n",chosen,(unsigned long long)(s_forms_frame_visits-visits));
+    /* The page's own field takes the focus back from the frame's. */
+    fi_ui_click(410,25);
+    fi_pass();
+    check(fi_focused(&g.page,"p1") && s_focus_page==NULL && g.badge_missing==0,
+          fi_name(name,sizeof(name),"a press on the page's own field after typing in a frame's takes the focus back, and the cases record nothing missing"));
     fi_paint_end();
     frames_load_drop();
 
@@ -2084,6 +2128,81 @@ static void fi_scriptless(bool modern) {
         }
         frames_load_drop();
     }
+}
+
+/* ONE DOOR A GESTURE (press_door_types, s_gesture_native): in a frame no
+ * script element serves, each control on a page of its own, untouched
+ * until the person's first use of it, whose handler attributes alone can
+ * hear it. The first click on a checkbox with onchange ticks it and fires
+ * change once, and with the Modern Web's input admits the frame at the
+ * press, so its binding hears the move that follows (onmousemove); the
+ * first choice in a list with onchange, the first key in a field with
+ * oninput and the first click on a button with onclick are heard once
+ * each. A press that reached no binding keeps its release native when the
+ * frame is admitted between the two (a parent's script reading its
+ * document): the box is ticked. */
+#define FI_DOOR_STYLE "<style>html,body{margin:0}input,button{display:block;width:100px;height:25px;margin:0;border:0;padding:0}" \
+    "select{display:block;width:100px;margin:0}</style>"
+#define FI_DOOR_LOG(s) "document.getElementById('log').textContent+='" s "'"
+static void fi_door_gesture(bool modern) {
+    char name[240];
+    Page *a=fi_page_around("","","https://fixture.test/f.html",FI_DOOR_STYLE
+                           "<input type=checkbox id=c onchange=\"" FI_DOOR_LOG("c") "\" onmousemove=\"" FI_DOOR_LOG("m")
+                           "\"><p id=log></p>",modern);
+    check(a!=NULL && a->frame_host==NULL && fi_widget(a,"c")!=NULL,fi_name(name,sizeof(name),"an untouched scriptless frame's checkbox with onchange"));
+    if (modern) {
+        fi_button(true,110,60);
+        fi_move(112,62,1);
+        fi_button(false,112,62);
+    } else {
+        fi_ui_click(110,60);
+    }
+    const os64_page_control_t *c=fi_control(a,"c");
+    const char *want=modern ? "mc" : "c";
+    check(c!=NULL && c->checked && fi_log_is(a,want),
+          fi_name(name,sizeof(name),modern ? "the first click on a scriptless frame's checkbox ticks it, its binding hearing the press's move, and fires change once"
+                                           : "the first click on a scriptless frame's checkbox ticks it and fires change once"));
+    if (c==NULL || !c->checked || !fi_log_is(a,want)) fi_report("first click on a checkbox with onchange",a);
+    frames_load_drop();
+
+    a=fi_page_around("","","https://fixture.test/f.html",FI_DOOR_STYLE
+                     "<select id=s size=3 onchange=\"" FI_DOOR_LOG("s") "\"><option>a<option>b<option>c</select><p id=log></p>",modern);
+    fi_ui_click(110,58);
+    c=fi_control(a,"s");
+    check(c!=NULL && c->noptions==3 && c->options[0].selected && fi_log_is(a,"s"),
+          fi_name(name,sizeof(name),"the first choice in a scriptless frame's list chooses and fires change once"));
+    if (c==NULL || c->noptions!=3 || !c->options[0].selected || !fi_log_is(a,"s")) fi_report("first choice in a list with onchange",a);
+    frames_load_drop();
+
+    a=fi_page_around("","","https://fixture.test/f.html",FI_DOOR_STYLE
+                     "<input id=t oninput=\"" FI_DOOR_LOG("t") "\"><p id=log></p>",modern);
+    fi_ui_click(110,60);
+    fi_key('x');
+    FormWidget *t=fi_widget(a,"t");
+    check(t!=NULL && os64_streq(t->text,"x") && fi_log_is(a,"t"),
+          fi_name(name,sizeof(name),"the first key in a scriptless frame's field with oninput types and fires input once"));
+    if (t==NULL || !os64_streq(t->text,"x") || !fi_log_is(a,"t")) fi_report("first key in a field with oninput",a);
+    frames_load_drop();
+
+    a=fi_page_around("","","https://fixture.test/f.html",FI_DOOR_STYLE
+                     "<button id=b onclick=\"" FI_DOOR_LOG("b") "\">go</button><p id=log></p>",modern);
+    fi_ui_click(110,60);
+    check(fi_log_is(a,"b"),fi_name(name,sizeof(name),"the first click on a scriptless frame's button with onclick is heard once"));
+    if (!fi_log_is(a,"b")) fi_report("first click on a button with onclick",a);
+    frames_load_drop();
+
+    if (!modern)
+        return;
+    a=fi_page_around("","","https://fixture.test/f.html",FI_DOOR_STYLE "<input type=checkbox id=c><p id=log></p>",modern);
+    fi_button(true,110,60);
+    check(a!=NULL && a->frame_host==NULL && frames_js("document.getElementById('a').contentDocument.body") && a->frame_host!=NULL,
+          fi_name(name,sizeof(name),"a frame whose press reached no binding is admitted before its release"));
+    fi_button(false,110,60);
+    c=fi_control(a,"c");
+    check(c!=NULL && c->checked,
+          fi_name(name,sizeof(name),"a release whose press reached no binding stays native when the frame is admitted between: the box is ticked"));
+    if (c==NULL || !c->checked) fi_report("release after a mid-gesture admission",a);
+    frames_load_drop();
 }
 
 /* A frame's submission is validated before its submit event, as the

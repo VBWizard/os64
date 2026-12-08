@@ -234,12 +234,39 @@ static os64_dom_event_t pointer_coordinates_at(const Page *p, const HitLevel *at
     return e;
 }
 
+// The types a person's press in frame `c` (`s`, `action` its defaults) may
+// make heard there, which decide whether it admits the frame no script has
+// (frame_door): its own and its click's (press_types), and when it is
+// primary and may move the focus or activate a control, every type a
+// control's input sends (control_types): a press on a control's widget
+// (frame_widget_pressed: its focus, its input and change, its activation),
+// a press while the focus is in another document (this window's focus), and
+// a press while a control of this document holds the focus (its change and
+// blur). The handler attributes a frame is admitted by are its document's,
+// whichever element holds them, so which node the press would focus does
+// not narrow it further.
+static os64_dom_handler_mask_t press_door_types(Page *c, const os64_dom_pointer_sample_t *s,
+                                                const PointerDefault *action)
+{
+    if (action == NULL || s->event.button != 0)
+        return press_types();
+    if (focus_page() != c || (g.focus_node != NULL && g.focus_doc == page_doc(c)) ||
+        frame_widget_pressed(c, s->hit, action->native.mouse.x, action->native.mouse.y) != NULL)
+        return control_types();
+    return press_types();
+}
+
 // pointer_packet for document `p` of the tree. A frame's sample runs
 // through its own pointer state (yonder_frame_pointer_fire), one task of
 // the frame's judged at the root as every frame's task is, its asks
-// reaching the page on screen as the root's do. A press or a release may
-// admit a frame no script has (frame_door's press types); with nothing to
-// hear it, a primary press's defaults are the frame's own all the same: on
+// reaching the page on screen as the root's do. A gesture's door is decided
+// at its press: the press admits a frame no script has when its document
+// can hear anything the press may cause (press_door_types), before the
+// press is dispatched, so its binding hears the press and the release
+// alike; a press that reaches no binding leaves the whole gesture to the
+// frame's native defaults (s_gesture_native), whatever admits the frame
+// before its release; any other release asks by the press types. With nothing to hear it, a primary press's defaults are the
+// frame's own all the same: on
 // a control of the frame's, or inside one, whose widget is showing
 // (frame_widget_pressed), the sample goes to libui as the Classic Web's
 // does, the widget's own callbacks live, since no binding ran the
@@ -257,13 +284,16 @@ static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, 
     }
     yonder_scripts_t *root = g.page.scripts;
     if (!g.modern || !scripts_live() || page_gone_for_input(p)) return;
-    bool press = sample->action == OS64_DOM_POINTER_DOWN || sample->action == OS64_DOM_POINTER_UP;
-    if (sample->action == OS64_DOM_POINTER_DOWN && action != NULL) frames_touch(p);
-    yonder_frame_t *f = frame_door(p, press ? press_types() : 0);
+    bool down = sample->action == OS64_DOM_POINTER_DOWN;
+    bool press = down || sample->action == OS64_DOM_POINTER_UP;
+    if (down && action != NULL) frames_touch(p);
+    bool native = p == s_gesture && s_gesture_native;
+    yonder_frame_t *f = native ? NULL : frame_door(p, down ? press_door_types(p, sample, action) : press ? press_types() : 0);
+    if (f == NULL && down && p == s_gesture)
+        s_gesture_native = true;
     if (f == NULL) {
         if (action == NULL)
             return;
-        bool down = sample->action == OS64_DOM_POINTER_DOWN;
         if ((!down && frame_widget_held(p) != NULL) ||
             (down && sample->event.button == 0 &&
              frame_widget_pressed(p, sample->hit, action->native.mouse.x, action->native.mouse.y) != NULL)) {
@@ -425,7 +455,10 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     const os64_html_node_t *inner = element_deep(&h, NULL);
     Page *gesture = s_gesture != NULL ? s_gesture : yonder_scripts_pointer_active(g.page.scripts) ? &g.page : NULL;
     if (gesture == NULL) {
-        if (act == OS64_DOM_POINTER_DOWN && h.at[h.n - 1].page != &g.page) s_gesture = h.at[h.n - 1].page;
+        if (act == OS64_DOM_POINTER_DOWN && h.at[h.n - 1].page != &g.page) {
+            s_gesture = h.at[h.n - 1].page;
+            s_gesture_native = false;
+        }
         hover_chain_modern(&h, inner, act, button, action, x, y);
         return;
     }
@@ -452,6 +485,7 @@ static void pointer_frames(int32_t x, int32_t y, os64_dom_pointer_action_t act, 
     pointer_packet_in(gesture, &sample, action);
     if (act != OS64_DOM_POINTER_UP || s_pointer_buttons != 0 || !pointer_still(serial)) return;
     s_gesture = NULL;
+    s_gesture_native = false;
     page_hit_deep(x, y, &h);
     hover_chain_modern(&h, element_deep(&h, NULL), OS64_DOM_POINTER_BOUNDARY, -1, NULL, x, y);
 }

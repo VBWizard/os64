@@ -16042,8 +16042,21 @@ static void field_cancelled(os64_ui_textfield_t *tf, void *user)
 
 static void forms_sync_from_model(bool text);
 
+// The program's form state and document counts (os64_page_state_epoch,
+// os64_html_versions_moved) when script_rebuild last compared the frames'
+// form states, and how many frames that compare has visited. A person's own
+// write through a widget (forms_flush's text, check_changed's tick,
+// option_chosen's choice) is not a move the compare must look for, since
+// the widgets already show it: so when the compare had seen every move
+// before the write, the epoch it last saw is taken again after it, which
+// leaves script_rebuild no frame to visit for that write, in a frame or the
+// page's own.
+static uint64_t s_forms_epoch, s_forms_docs, s_forms_frame_visits;
+
 // A tick: the model's, then every tick's again — a radio's group is
-// libpage's, so picking one may have cleared others.
+// libpage's, so picking one may have cleared others, and every widget is
+// synced from the model, which is what lets the tick be counted out of
+// the frames' compare (s_forms_epoch).
 static void check_changed(os64_ui_checkbox_t *cb, void *user)
 {
     if (s_pointer_replay) { forms_sync_from_model(false); return; }
@@ -16053,8 +16066,11 @@ static void check_changed(os64_ui_checkbox_t *cb, void *user)
     const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
     if (c != NULL)
         was = (c->checked ? WAS_CHECKED : 0) | (c->indeterminate ? WAS_INDETERMINATE : 0);
+    bool seen = os64_page_state_epoch() == s_forms_epoch;
     if (os64_page_set_checked(model, widget_control(fw), cb->checked) < 0)
         status_rest("the page keeps that one as it is");
+    if (seen)
+        s_forms_epoch = os64_page_state_epoch();
     forms_sync_from_model(false);
     // The box changed before its click, as HTML's legacy-pre-activation
     // behaviour has it; the click may still put it back (inputs_run).
@@ -16066,11 +16082,16 @@ static void check_changed(os64_ui_checkbox_t *cb, void *user)
 // then the page's `input` and `change` (IN_LIST). A dropdown calls it only
 // for a new value, never for a commit of the value it had. A choice the
 // model refuses (an option disabled since the list was drawn) changes
-// nothing, and the widget is synced back to what the model holds.
+// nothing, and the widget is synced back to what the model holds. Either
+// way every widget is synced, so the choice is counted out of the frames'
+// compare (s_forms_epoch).
 static void option_chosen(const FormWidget *fw, int selected)
 {
+    bool seen = os64_page_state_epoch() == s_forms_epoch;
     bool chosen = selected >= 0 &&
         os64_page_set_chosen(page_model(fw->page), widget_control(fw), (int32_t)selected, true) >= 0;
+    if (seen)
+        s_forms_epoch = os64_page_state_epoch();
     forms_sync_from_model(false);
     if (chosen && scripts_live())
         widget_input(fw, IN_LIST, NULL, 0, 0, false);
@@ -16432,19 +16453,11 @@ static void forms_pull_selections(void)
             field_selection_pull(g.fw[i]);
 }
 
-// The program's form state and document counts (os64_page_state_epoch,
-// os64_html_versions_moved) when script_rebuild last compared the frames'
-// form states, and how many frames that compare has visited.
-static uint64_t s_forms_epoch, s_forms_docs, s_forms_frame_visits;
-
 // Flush before script and activation so the binding observes a person's edit
 // and where the person left the caret. A stale/refused edit keeps its buffer
 // and reports the native refusal. The person's write is not a move the
-// frames' compare must look for: the widget it came from already shows it,
-// and the flush notes what the model holds (model_text). So when the
-// compare had seen every move before the write, the epoch it last saw is
-// taken again after it, which leaves script_rebuild no frame to visit for
-// a key, in a frame's field or the page's own.
+// frames' compare must look for (s_forms_epoch): the widget it came from
+// already shows it, and the flush notes what the model holds (model_text).
 static void forms_flush(void)
 {
     for (int32_t i = 0; i < g.nfw; i++) {
@@ -20795,12 +20808,11 @@ static bool script_rebuild(void)
     // One compare first: while no form state and no document of the
     // program has moved since the frames were last compared
     // (os64_page_state_epoch, os64_html_versions_moved), no frame's state
-    // or model has anything new. A person's typing is not such a move
-    // (forms_flush counts its own write out); what makes the walk is any
-    // other write to a form state, a task's or a person's tick or choice in
-    // a list, or a task's change to a document, in any document of the
-    // program. Then every frame of the tree is visited,
-    // at most its 64, each costing a compare or two (DEBTS.md, "a task's
+    // or model has anything new. A person's own write through a widget is
+    // not such a move (s_forms_epoch says why); what makes the walk is a
+    // task's: a script that wrote a form state or changed a document, in any
+    // document of the program. Then every frame of the tree is visited, at
+    // most its 64, each costing a compare or two (DEBTS.md, "a task's
     // change visits every frame"), and one counting controls is compared,
     // its model first brought up to its document (frame_model), as the
     // root's is above, so a person's next edit there is not refused as
@@ -25355,8 +25367,8 @@ static bool kind_event(const char *type, bool bubbles, bool cancelable, os64_dom
 
 // page_event for document `p` of the tree (`node` NULL: at its window). A
 // frame's is one task of the frame's, run through its frame host
-// (frame_door: `names` the press or key types an untouched frame may be
-// admitted by, 0 for any other input) and judged at the root as every
+// (frame_door: `names` the press, key or control types an untouched frame
+// may be admitted by, 0 for any other input) and judged at the root as every
 // frame's task is (task_said with s_task_realm); its asks reach the page on
 // screen as a root task's do. True when a listener cancelled the default.
 // A frame gone for input (page_gone_for_input) hears nothing.

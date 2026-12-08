@@ -169,7 +169,8 @@ mutants = [
     # leaving it is told by a boundary, which ends no drain. The two lines
     # that cleared s_gesture alone break it as Codex found them.
     ('frame-gesture-end-no-cancel', FRAMES,
-     '    s_gesture = NULL;\n    yonder_scripts_pointer_cancel(page_host(c));\n', '    s_gesture = NULL;\n', CASES),
+     '    s_gesture_native = false;\n    yonder_scripts_pointer_cancel(page_host(c));\n',
+     '    s_gesture_native = false;\n', CASES),
     ('frame-gesture-end-not-stale', FRAMES,
      '            for (int32_t j = k; j < s_nhover && g.modern; j++)\n                if (s_hover[j].page != NULL)\n'
      '                    s_hover[j].page->frame_pointer_stale = true;\n', '', CASES),
@@ -265,6 +266,22 @@ mutants = [
     ('forms-flush-page-write-moves', YONDER,
      '            if (seen)\n                s_forms_epoch = os64_page_state_epoch();\n',
      '            if (seen && fw->page != &g.page)\n                s_forms_epoch = os64_page_state_epoch();\n', CASES),
+    # A tick and a choice are counted out the same way.
+    ('forms-tick-moves', YONDER,
+     '    if (seen)\n        s_forms_epoch = os64_page_state_epoch();\n    forms_sync_from_model(false);\n    // The box',
+     '    forms_sync_from_model(false);\n    // The box', CASES),
+    ('forms-choice-moves', YONDER,
+     '    if (seen)\n        s_forms_epoch = os64_page_state_epoch();\n    forms_sync_from_model(false);\n    if (chosen',
+     '    forms_sync_from_model(false);\n    if (chosen', CASES),
+    # A gesture's door is chosen at its press: a primary press that may
+    # move the focus or press a control admits by every control type, and
+    # a press that reached no binding keeps its release native.
+    ('press-door-press-types-only', POINTER,
+     '        return control_types();\n    return press_types();\n}',
+     '        return press_types();\n    return press_types();\n}', CASES),
+    ('gesture-native-ignored', POINTER,
+     '    bool native = p == s_gesture && s_gesture_native;',
+     '    bool native = false;', CASES),
     ('forms-versions-not-moved', LIBHTML_CORE,
      '    if (d->group) d->group->epoch++;\n    d_versions_moved();\n', '    if (d->group) d->group->epoch++;\n', CASES),
     # A frame's widgets are clipped to its view less its own bars.

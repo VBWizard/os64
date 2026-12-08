@@ -213,6 +213,14 @@ static void hover_forget(const Page *p)
 // or by gesture_end.
 static Page *s_gesture;
 
+// Whether s_gesture's press reached no binding (pointer_packet_in): its
+// door is decided at its press, for the whole gesture, so the frame's
+// native defaults take its moves and its release too, even when something
+// admits the frame meanwhile. A binding born mid-gesture never saw the
+// press its release would end, and would make no click of it. Set by the
+// press, cleared with s_gesture.
+static bool s_gesture_native;
+
 // A FRAME'S GESTURE THAT ENDS WITHOUT ITS OWN RELEASE ends here (a sample
 // saying no button is down, input lost, its frame unplaceable, its tree or
 // its document gone, the page replaced), and its binding is left agreeing:
@@ -234,6 +242,7 @@ static Page *gesture_end(void)
     if (c == NULL)
         return NULL;
     s_gesture = NULL;
+    s_gesture_native = false;
     yonder_scripts_pointer_cancel(page_host(c));
     hover_forget(c);
     return c;
@@ -438,8 +447,9 @@ static void input_scrub(Page *c, bool freed)
 
 // The press types: a press of a button, its release and the click it makes.
 // A person's press admits an untouched frame whose handler attributes name
-// one of them (frame_door), and so does a key one of the key types names;
-// a move never does.
+// one of them (frame_door), or, for a primary press that may move the focus
+// or press a control, one of the control types (press_door_types); a key
+// admits it by the key types; a move never does.
 static os64_dom_handler_mask_t press_types(void)
 {
     static os64_dom_handler_mask_t mask;
@@ -493,8 +503,8 @@ static os64_dom_handler_mask_t frame_handler_types(Page *c)
 }
 
 // The frame host a person's input in `c` runs through: its own while it
-// serves, else, for an input of the types `names` (a press's or a key's,
-// none for anything else), one admitted now when its document's handler
+// serves, else, for an input of the types `names` (a press's, a key's or a
+// control's input's, none for anything else), one admitted now when its document's handler
 // attributes name one of them, as its first script would admit it
 // (frame_join: its parent first, the window cap and a refusal on the
 // record). NULL when nothing in it can hear the input, and for a frame gone
