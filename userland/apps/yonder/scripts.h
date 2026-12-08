@@ -376,10 +376,12 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
-// When the frame's Web Animations update step is due, as the root's host
-// reads its own (yonder_scripts_web_animations_next): UINT64_MAX for none,
-// and for a frame not served.
-uint64_t yonder_frame_web_animations_next(const yonder_frame_t *frame);
+// Both halves of the frame's rendering step in one ask: when its animation
+// frame callbacks are due (yonder_frame_animation_next's answer), and in
+// `*step` when its Web Animations update step is, as the root's host reads
+// its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
+// both for a frame not served.
+uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
 // When the frame's turn has a task: 0 while a script of its document is
 // ready (yonder_scripts_pending), else the earlier of its next timer and
 // oldest message; never for a frame not served.

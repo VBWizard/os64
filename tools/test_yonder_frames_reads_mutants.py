@@ -74,8 +74,8 @@ mutants = [
     ('view-due-reads-clock', Y, '                                  yonder_scripts_view_due(m, now));',
                                   '                                  yonder_scripts_view_due(m, ((void)now, yonder_now_ms())));', CASES),
     # Codex R2 2: one door for every layout attempt, refusals standing.
-    ('lay-out-no-refusal-door', Y, '    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h)\n        return;\n    // The box',
-                                     '    if (0)\n        return;\n    // The box', CASES),
+    ('lay-out-no-refusal-door', Y, '    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {\n        c->motion_owed = c->motion_owed_tick = false;\n        return;\n    }\n    // The box',
+                                     '    if (0) {\n        c->motion_owed = c->motion_owed_tick = false;\n        return;\n    }\n    // The box', CASES),
     # Codex R2 3: one place decides a frame's view changed.
     ('view-found-owes-nothing', Y, '    sheets_rejudge(c);\n    frame_view_owe(c);\n    frames_view_inside(c, zoom);\n}',
                                      '    sheets_rejudge(c);\n    frames_view_inside(c, zoom);\n}', CASES),
@@ -101,8 +101,8 @@ mutants = [
     ('unshown-size-unchecked', Y, '        if (k->tree == NULL || k->laid_width != box.w || k->laid_height != box.h || k->laid_zoom != zoom ||',
                                     '        if (k->tree == NULL || k->laid_zoom != zoom ||', CASES),
     ('view-owed-not-moved', Y, '    to->frames_view_owed = from->frames_view_owed;\n', '', CASES),
-    ('backdrop-unjoined', Y, '        if (x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {\n            os64_gui_rect_t part',
-                               '        if (0 && x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {\n            os64_gui_rect_t part', CASES),
+    ('backdrop-unjoined', Y, '        if (x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {\n            os64_gui_rect_t part = {(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};\n            os64_gui_rect_t wide = flow_backdrop_damage(c->tree',
+                               '        if (0 && x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {\n            os64_gui_rect_t part = {(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};\n            os64_gui_rect_t wide = flow_backdrop_damage(c->tree', CASES),
     ('canvas-offscreen-seen', Y, '    if (frame && !frame_on_screen(p))\n        return CANVAS_OUT_OF_VIEW;',
                                    '    if (0 && frame && !frame_on_screen(p))\n        return CANVAS_OUT_OF_VIEW;', CASES),
     ('view-turn-skipped', Y, ': (frame_view_due(frame, pass_ms(clock)) && frame_view_turn(frame, what, out)) ||',

@@ -1341,28 +1341,48 @@ A root keeps the list of its frames whose layout left motion to show
 (`Page.frames_moving`, singly linked from the root to heap frames, moved
 with them by `page_children_move`). In an open display frame, after the
 page's own motion, each listed frame that can be seen and has a layout or
-a tick due by its own rule has its layout asked of the frames' walk,
-which makes it before the paint and records it as the frame of the
-layouts' half, or its tick run at the frame's time (`frames_motion`). A
+a tick due by its own rule has its layout asked of the frames' walk, or
+its tick run at the frame's time (`frames_motion`). The walk makes the
+layout before the paint while its budget lasts, recorded as the frame of
+the layouts' half; one it puts off begins in the display frame that
+makes it. A
 tick marks where it shows in the page on screen through the frame's
 PLACE (`frame_place`): whether it is shown and, per level from the frame
 up, its box's size and offset, judged again only when the place stamp
 moved (the trees given, the boxes moved without a new tree, the scrolls,
-the window's view and scroll, the full screen layer), so a steady frame
-animation costs no walk of the frames above it and no `flow_box_for`. A
+the places struck when a frame above goes or loses its tree, the
+window's view and scroll, the full screen layer), so a frame animation
+that only ticks, with nothing else on the page moving, costs no walk of
+the frames above it and no `flow_box_for`. The stamp's counts are the
+whole page's, so any Page's new tree has every moving frame's place
+judged again (DEBTS: "A root animation that moves boxes has every moving
+frame's place judged again each display frame"). A
 frame that cannot be seen is neither ticked nor asks for a display frame;
 coming into view, it is brought to now before the paint, which is what
 brought it in (a scroll's, its first layout's) and not charged to its
-animations, and its ticks begin in the next display frame. The frames'
-ticks share a budget of 4 ms a display frame, past which the rest wait
-for the next, which begins with the first put off. The clock is read once
-before the frames' first tick and once after each tick with another after
-it; the paint's time is read once and charged to every page that ticked
-or was laid out for its animations in that display frame, root and frames
-alike, with no clock read per page (DEBTS: "A display frame's paint is
-charged whole to every page that moved in it"). A frame's pause is said
+animations, and its ticks begin in the next display frame; a tick not
+taken then asks for nothing, and the next display frame's tick, finding
+no room in turn, has its layout stand in. The frames'
+ticks share a budget of 4 ms a display frame on the counter, past which
+the rest wait for the next, which begins with the first put off. The
+clock is read once for a display frame's animations, at the first page
+that ticks or is laid out for them (`motion_begin`), and once at the
+paint's end. Each page is charged its own tick or layout as the counter
+measured it, and the paint, what is left of that time, which every page
+that moved in the display frame shares whole (DEBTS: "A display frame's
+paint is charged whole to every page that moved in it"). Before its
+first layout's frame, a frame's animations are held to its own last
+layout, on the counter. A frame's layout refused, while the refusal
+holds, holds its layouts' half still, said as "its layout was refused",
+and its ticks go on; a tick that then finds no room stops them, since no
+layout can stand in. A frame's pause is said
 on the root's record as a line of its own naming the frame's address
-("animations in frame ..."); the status row stays the root's. Measured on
+("animations in frame ..."); the status row stays the root's. The costs
+are compared before any tree is walked for what is left to show. Each
+frame is asked once a pass whether its callbacks or its update step are
+due, and an open display frame's rendering step asks each once more,
+for both of its parts (DEBTS: "Every LIVE frame is asked whether its
+animations are due"). Measured on
 the host: a moving frame's place judged again costs 560 to 850 ns for one
 level, which a root animation that moves boxes spends at each of its ticks
 for each shown moving frame (DEBTS: "A root animation that moves boxes has

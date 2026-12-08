@@ -961,15 +961,16 @@ typedef enum {
 // A page's last frame for an animation of one half (PILE3.md § Animations
 // in place, What a tick may cost): a layout for its animations, or a tick
 // of those that tick between layouts. When it began and ended (its paint
-// included, motion_frame_painted), in yonder_now_ms's milliseconds, and what it
-// cost in microseconds, `began_us` on os64_micros' clock. `had` is false
-// until the page has had one of that half; `painting` while its paint is
-// to come. `us` is UINT64_MAX after one that failed: a layout out of
-// memory, or a tick that found no room with no layout to stand in.
+// included, motion_frame_painted), in yonder_now_ms's milliseconds; what
+// the page's own work in it took on the counter (`own`, its tick or its
+// layout, motion_own); and what it cost in microseconds, that work and the
+// paint that shows it. `had` is false until the page has had one of that
+// half; `painting` while its paint is to come, when `us` is its own work
+// alone. `us` is UINT64_MAX after one that failed: a layout out of memory,
+// or a tick that found no room with no layout to stand in.
 typedef struct {
     bool had, painting;
-    uint64_t began, ended, us;
-    int64_t began_us;
+    uint64_t began, ended, us, own;
 } MotionFrame;
 
 // What the cost rule holds a page's animations to (MOTION_COST_MS): its
@@ -990,13 +991,13 @@ typedef struct {
 #define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
 
 // What a moving frame's place in the page on screen was judged against,
-// the PLACE STAMP (frame_place): the trees given, the boxes' moves and the
-// scrolls of frames and boxes (s_trees_given, s_ticks_moved,
-// s_scrolls_moved), the window's view and scroll, and whether the full
-// screen element's layer is up. Whatever moves a frame's place moves one
-// of them.
+// the PLACE STAMP (frame_place): the trees given, the boxes' moves, the
+// scrolls of frames and boxes and the places struck (s_trees_given,
+// s_ticks_moved, s_scrolls_moved, s_places_struck), the window's view and
+// scroll, and whether the full screen element's layer is up. Whatever
+// moves a frame's place moves one of them.
 typedef struct {
-    uint64_t trees, ticks, scrolls;
+    uint64_t trees, ticks, scrolls, struck;
     int32_t sx, sy, w, h;
     bool fs;
 } PlaceStamp;
@@ -1240,15 +1241,23 @@ typedef struct Page {
     flow_timeline_t *timeline;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now), and so does a frame's next document
-    // (frame_document_leave).
+    // (frame_document_leave). And what its last layout took on the
+    // counter (page_lay_out), which holds a frame's animations before
+    // their first layout's frame (motion_cost_us).
     Motion motion;
+    uint64_t laid_ticks;
     // A root's frames whose trees have motion to show, the first of them
     // (`frames_moving`), linked through each frame's `moving_next`, and
     // whether a frame is on the list (`moving`): a frame joins at a layout
-    // that leaves motion to show and leaves at one that leaves none, when
-    // it leaves its document and when it is freed (frame_moving_set). The
-    // links are on the frames, on the heap, so nothing points into a root,
-    // and a root's list moves with its frames (page_children_move).
+    // that leaves motion to show and leaves at one that leaves none, and
+    // whenever its tree is dropped, which is how it leaves its document,
+    // is freed, and loses a restaged layout (frame_tree_drop,
+    // frame_moving_set). A layout refused after the old tree was freed to
+    // make room for it (page_lay_out_run's retry) leaves the frame listed
+    // with no tree, which no display frame serves (frame_place) until its
+    // next layout decides. The links are on the frames, on the heap, so
+    // nothing points into a root, and a root's list moves with its frames
+    // (page_children_move).
     struct Page *frames_moving, *moving_next;
     bool moving;
     // A moving frame's place, judged again only when the stamp moved
@@ -2002,13 +2011,15 @@ static bool page_rebuild_owed(const Page *p)
 
 // Counts the trees any Page has been given, so a reader can tell a new
 // layout from the old one even where the new tree has the old one's
-// address; and the times boxes moved in the shown one with no new tree:
-// an animation's tick (tick_page), or a box that only moved, kept in it
-// (restyle_kept_shown), or in a frame that holds frames (frame_animations_tick). What
-// intersections_turn reads for "something moved". And the scrolls that
-// moved a frame's view or a box of any Page, which move what lies under
-// them without a new tree (the place stamp, PlaceStamp).
-static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved;
+// address; and the times boxes moved with no new tree, in the shown page
+// or in a frame that holds frames: an animation's tick, or a box that only
+// moved, kept in the tree it was in. What intersections_turn reads for
+// "something moved". And what moves what lies under it without a new tree
+// (the place stamp, PlaceStamp): the scrolls that moved a frame's view or
+// a box of any Page, and the times a Page lost what places the frames
+// inside it with no tree given in its place, its own tree freed or its
+// frame marked going.
+static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
 
 // The tree a Page holds from now on, and with it the animations its layout
 // built (flow_timeline_commit): the old tree goes first, since it points
@@ -3259,12 +3270,14 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // holds. Then both go, and the page is laid out once more in the whole
     // budget — the discarded tree's animations with it, since it was never
     // shown: the retry reads the timeline the page shows, as the first
-    // attempt did.
+    // attempt did. The old tree placed the moving frames inside it, whose
+    // places it strikes (s_places_struck).
     if (fresh != NULL && flow_incomplete(fresh) && reclaim != NULL && reclaim->tree != NULL) {
         tree_free(fresh);
         if (p->restyle_from == reclaim->tree) p->restyle_from = NULL;
         tree_free(reclaim->tree);
         reclaim->tree = NULL;
+        s_places_struck++;
         if (reclaim != p) {
             garb_cascade_free(reclaim->cascade);
             reclaim->cascade = NULL;
@@ -4078,6 +4091,9 @@ static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
 static uint64_t counter_per_ms(void);
 static uint64_t cost_layout_ticks(void);
+static uint64_t counter_us(uint64_t ticks);
+static void motion_begin(void);
+static void motion_own(MotionFrame *f, uint64_t ticks);
 
 // Pages marked going and not yet freed (frames_going, page_child_free):
 // frames_settle runs while any is.
@@ -4335,13 +4351,15 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
 
 // `c` is going (frames_settle frees it once its host has departed): it
 // leaves its parent's count now, so no `load` waits on a frame that is
-// leaving, and for input it is gone now (input_going).
+// leaving, for input it is gone now (input_going), and what it placed of
+// the moving frames inside it is struck (s_places_struck).
 static void frames_going(Page *c)
 {
     frame_count_leave(c, FRAME_LEAVES_DEPARTED);
     if (!c->frame_going) {
         c->frame_going = true;
         s_frames_going++;
+        s_places_struck++;
         input_going(c);
     }
 }
@@ -5885,13 +5903,15 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
 // a document and no tree, laid out when its box has area, as one never
 // laid out is; what it painted goes with the tree, its box marked if it
 // could show (frames_mark) and its paint cache emptied, the pointer's
-// states in it and in its frames let go (input_treeless), and with no tree
+// states in it and in its frames let go (input_treeless), the places of
+// the moving frames inside it struck (s_places_struck), and with no tree
 // it has no motion to show (frame_moving_set).
 static void frame_tree_drop(Page *c)
 {
     if (c->tree != NULL) {
         frames_mark(c, NULL);
         input_treeless(c);
+        s_places_struck++;
     }
     tree_free(c->tree);
     c->tree = NULL;
@@ -6064,8 +6084,8 @@ static void frames_resources(void)
 // serial keeps a finished sheet job of the old table out of the next
 // (sheets_restage's reason). The next document is gathered and laid out
 // from nothing, at its top, with no fragment until its commit keeps one
-// (frame_open) and no animation frame's cost (Motion) or pause said
-// (motion_pause), and the input
+// (frame_open) and no animation frame's cost (Motion), last layout's time
+// (Page.laid_ticks) or pause said (motion_pause), and the input
 // states holding the old one's nodes let them go (input_scrub).
 static void frame_document_leave(Page *c)
 {
@@ -6091,6 +6111,7 @@ static void frame_document_leave(Page *c)
     c->frame_sheets_at = c->frame_gathered_at = 0;
     c->laid_width = c->laid_height = 0;
     c->laid_zoom = 0;
+    c->laid_ticks = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
     c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
     os64_memset(&c->frame_judged, 0, sizeof(c->frame_judged));
@@ -6406,11 +6427,14 @@ static void frame_scroll_to_fragment(Page *c)
 // frame's layout goes through, the walk's, a read's and a read's at 0 by
 // 0 for a frame with no box (frame_boxless_current): one refused that
 // still stands (frame_refusal_holds) in a box of the same size is not
-// tried again, so a refusal stands under any root by construction.
+// tried again, so a refusal stands under any root by construction, and it
+// answers a layout its animations owe (motion_owed), which is not made.
 static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
-    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h)
+    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {
+        c->motion_owed = c->motion_owed_tick = false;
         return;
+    }
     // The box it is laid out in is its view (frame_view_found, which owes
     // the view step when that moved), found before its sheets are restaged.
     frame_view_found(c, box, zoom);
@@ -6429,19 +6453,26 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
     bool first = c->tree == NULL;
     // A layout its animations asked for (motion_owed), whoever makes it, is
     // their frame of the half that asked, begun at the display frame it was
-    // asked in: its paint is added when it is done (motion_painted), and
-    // one refused is that half's last, its cost past every limit.
+    // asked in (frames_motion keeps that time current), its own work the
+    // layout's (motion_own): its paint is added when it is done
+    // (motion_painted). Refused, it is no frame of the layouts' half, which
+    // the refusal holds still while it stands (motion_next_of, said by
+    // motion_paused_why); one standing in for a tick is the ticks' last,
+    // its cost past every limit.
     bool for_motion = c->motion_owed;
-    int64_t began_us = for_motion ? os64_micros() : 0;
+    if (for_motion)
+        motion_begin();
     bool laid = page_lay_out(c, box.w, box.h, zoom, c);
     if (for_motion) {
         MotionFrame *f = c->motion_owed_tick ? &c->motion.tick : &c->motion.layout;
-        f->had = true;
-        f->painting = laid;
-        f->began = f->ended = c->motion_owed_at;
-        f->began_us = began_us;
-        if (!laid)
-            f->us = UINT64_MAX;
+        if (laid || c->motion_owed_tick) {
+            f->had = true;
+            f->painting = laid;
+            f->began = f->ended = c->motion_owed_at;
+            if (!laid)
+                f->us = UINT64_MAX;
+        }
+        motion_own(laid ? f : NULL, c->laid_ticks);
         c->motion_owed = c->motion_owed_tick = false;
     }
     if (restaged) {
@@ -6714,14 +6745,14 @@ static void frames_mark(Page *c, const os64_gui_rect_t *r)
 // The place stamp as it stands (PlaceStamp).
 static PlaceStamp place_stamp_now(void)
 {
-    return (PlaceStamp){s_trees_given, s_ticks_moved, s_scrolls_moved,
+    return (PlaceStamp){s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck,
                         g.sx, g.sy, g.view.bounds.w, g.view.bounds.h, fs_layer()};
 }
 
 static bool place_stamp_same(const PlaceStamp *a, const PlaceStamp *b)
 {
-    return a->trees == b->trees && a->ticks == b->ticks && a->scrolls == b->scrolls && a->sx == b->sx &&
-           a->sy == b->sy && a->w == b->w && a->h == b->h && a->fs == b->fs;
+    return a->trees == b->trees && a->ticks == b->ticks && a->scrolls == b->scrolls && a->struck == b->struck &&
+           a->sx == b->sx && a->sy == b->sy && a->w == b->w && a->h == b->h && a->fs == b->fs;
 }
 
 // How often a moving frame's place was judged (frame_place; the host's
@@ -6729,10 +6760,12 @@ static bool place_stamp_same(const PlaceStamp *a, const PlaceStamp *b)
 static uint64_t s_frames_places;
 
 // Whether moving frame `c` can be seen (frames_mark's rule: laid out, at
-// an area, and frame_on_screen), from its place (FramePlace) while the
-// place stamp has not moved and it is not going, else judged again, with
-// the levels frame_place_mark reads. A frame found shown where it was not
-// came in (`came_in`).
+// an area, and frame_on_screen, with no frame of its chain going), from
+// its place (FramePlace) while the place stamp has not moved and it is not
+// going, else judged again, with the levels frame_place_mark reads. A
+// frame above it going, or losing its tree, strikes the stamp
+// (s_places_struck). A frame found shown where it was not came in
+// (`came_in`).
 static bool frame_place(Page *c)
 {
     FramePlace *pl = &c->place;
@@ -6749,7 +6782,8 @@ static bool frame_place(Page *c)
     pl->depth = 0;
     pl->shown = c->tree != NULL && c->laid_width > 0 && c->laid_height > 0 && frame_on_screen(c);
     for (Page *k = c; pl->shown && !pl->whole && k->parent != NULL; k = k->parent) {
-        const flow_box_t *b = k->parent->tree != NULL ? flow_box_for(k->parent->tree, k->frame) : NULL;
+        const flow_box_t *b = k->parent->tree != NULL && !k->frame_going ? flow_box_for(k->parent->tree, k->frame)
+                                                                          : NULL;
         if (b == NULL || pl->depth == FRAME_PAINT_DEPTH) {
             pl->shown = false;
             break;
@@ -8404,12 +8438,29 @@ static void tr_call(yonder_tr_call_t call)
 }
 
 // The counter's ticks in a millisecond, from the counter and the clock since
-// yonder started: what the reading's lines turn ticks into time with.
+// yonder started, the clock read at `now_us`: what the reading's lines and
+// the animations' costs turn ticks into time with. The last answer is kept
+// (s_counter_per_ms) for counter_us, which reads no clock.
+static uint64_t s_counter_per_ms;
+
+static uint64_t counter_per_ms_at(int64_t now_us)
+{
+    int64_t us = now_us - s_started_us;
+    uint64_t ticks = os64_js_ledger_now() - s_started_cycles;
+    s_counter_per_ms = us > 0 ? ticks * 1000 / (uint64_t)us : 0;
+    return s_counter_per_ms;
+}
+
 static uint64_t counter_per_ms(void)
 {
-    int64_t us = os64_micros() - s_started_us;
-    uint64_t ticks = os64_js_ledger_now() - s_started_cycles;
-    return us > 0 ? ticks * 1000 / (uint64_t)us : 0;
+    return counter_per_ms_at(os64_micros());
+}
+
+// `ticks` of the counter in microseconds, at the rate last found
+// (counter_per_ms_at): 0 before one is.
+static uint64_t counter_us(uint64_t ticks)
+{
+    return s_counter_per_ms != 0 ? ticks * 1000 / s_counter_per_ms : 0;
 }
 
 // The shown page's collector counts, in the reading's words.
@@ -8481,11 +8532,21 @@ static void cost_end(PaintStage s)
         s_cost.now[s] += cycles_since(s_cost.began[s]);
 }
 
-// The layouts' time in the counter's ticks, folded and not (frames_lay_out's
-// budget: page_lay_out folds its own before it returns).
+// Stage `s`'s time in the counter's ticks, folded and not, the span still
+// open included: what a page's own work took is the difference between
+// two answers (motion_own).
+static uint64_t cost_so_far(PaintStage s)
+{
+    uint64_t t = s_cost.total[s] + s_cost.now[s];
+    if (s_cost.depth[s] > 0)
+        t += cycles_since(s_cost.began[s]);
+    return t;
+}
+
+// The layouts' time so far (frames_lay_out's budget, page_lay_out's own).
 static uint64_t cost_layout_ticks(void)
 {
-    return s_cost.total[PS_LAYOUTS] + s_cost.now[PS_LAYOUTS];
+    return cost_so_far(PS_LAYOUTS);
 }
 
 // The stages `from`..`to` of one paint or tick into the counts.
@@ -8933,8 +8994,9 @@ static uint64_t pointer_cancel_due(void);
 static bool pointer_turn(void);
 static void pointer_cancel_run(void);
 
-// A layout, timed (s_cost): page_lay_out_run is the layout itself. With
-// the profile on, the whole of one goes to the record as well
+// A layout, timed (s_cost) and kept as the page's last (Page.laid_ticks),
+// whatever came of it: page_lay_out_run is the layout itself. With the
+// profile on, the whole of one goes to the record as well
 // (layout_profile_one), when it got as far as its cascade.
 static void layout_profile_one(const Page *p, const yonder_layout_one_t *one);
 static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
@@ -8945,7 +9007,7 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     yonder_scripts_t *forcing = yonder_scripts_ledger_running(page_scripts(p)) ? page_scripts(p) : NULL;
     yonder_scripts_ledger_layout(forcing, true);
     bool in_tick = s_cost.depth[PS_TICKS] != 0;
-    uint64_t layout_began = cycles();
+    uint64_t layout_began = cycles(), own_from = cost_layout_ticks();
     int64_t lt_began = s_lt.on ? os64_micros() : 0;
     cost_begin(PS_LAYOUTS);
     bool profiled = s_layout_profile && layout_profile_diag(p) && !s_one_open;
@@ -8976,6 +9038,7 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     }
     tr_inside(YONDER_TR_IN_LAYOUTS, layout_began);
     cost_end(PS_LAYOUTS);
+    p->laid_ticks = cost_layout_ticks() - own_from;
     if (in_tick && forcing == NULL)
         s_cost.layouts_in_ticks += cycles_since(layout_began);
     yonder_scripts_ledger_layout(forcing, false);
@@ -10162,7 +10225,10 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     }
     os64_ticks_t t0, t1;
     uint64_t began_ms = yonder_now_ms();
-    int64_t began_us = os64_micros();
+    bool for_motion = laid_for == LAID_FOR_MOTION || laid_for == LAID_FOR_TICK;
+    if (for_motion)
+        motion_begin();
+    uint64_t own_from = cost_layout_ticks();
     os64_ticks(&t0);
     page_timeline(&g.page);
     s_cost.layouts_motion += laid_for != LAID_FOR_PAGE;
@@ -10184,17 +10250,18 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     s_parts.page = NULL;
     s_cost.layouts_parts += parts;
     os64_ticks(&t1);
-    // A frame's layout; its paint is added when it is done (motion_painted).
-    // One that fails is its half's last: its cost reads as past every limit
-    // (motion_next, ticks_run).
-    if (laid_for == LAID_FOR_MOTION || laid_for == LAID_FOR_TICK) {
+    // A frame's layout, its own work the layouts' (motion_own); its paint is
+    // added when it is done (motion_painted). One that fails is its half's
+    // last: its cost reads as past every limit (motion_next, ticks_run).
+    if (for_motion) {
         MotionFrame *f = laid_for == LAID_FOR_MOTION ? &g.page.motion.layout : &g.page.motion.tick;
         f->had = true;
         f->painting = laid;
         f->began = began_ms;
-        f->began_us = began_us;
         f->ended = yonder_now_ms();
-        f->us = laid ? (uint64_t)(os64_micros() - began_us) : UINT64_MAX;
+        motion_own(f, cost_layout_ticks() - own_from);
+        if (!laid)
+            f->us = UINT64_MAX;
     }
     // The attempt consumes the moves whether or not it fits: kept, they
     // would retry a layout that just failed at every event batch.
@@ -15480,31 +15547,80 @@ static void picture_flags_free(bool *flags, bool *small)
         os64_free(flags);
 }
 
+// THE DISPLAY FRAME'S MOTION, every page that ticked or was laid out for
+// its animations in it, until its paint ends it (motion_painted): whether
+// one is under way (`on`); when the first of their frames began, on
+// os64_micros' clock, the one read for them all before the paint, the
+// counter's rate found at it (counter_per_ms_at); and the counter's ticks
+// of every page's own work since, their ticks and their layouts, whatever
+// came of them (motion_own). What is left of the time to the paint's end
+// is the paint, the one cost they share.
+static struct {
+    bool on;
+    int64_t from_us;
+    uint64_t own;
+} s_motion;
+
+static void motion_begin(void)
+{
+    if (s_motion.on)
+        return;
+    s_motion.on = true;
+    s_motion.from_us = os64_micros();
+    s_motion.own = 0;
+    (void)counter_per_ms_at(s_motion.from_us);
+}
+
+// `ticks` of a page's own work on the counter in the display frame's
+// motion (s_motion), charged to its frame `f` (NULL for work that made
+// none), whose cost until its paint is that work alone.
+static void motion_own(MotionFrame *f, uint64_t ticks)
+{
+    s_motion.own += ticks;
+    if (f != NULL) {
+        f->own = ticks;
+        f->us = counter_us(ticks);
+    }
+}
+
 // What page `p`'s animation frames are held to (MOTION_COST_MS), in
 // microseconds: its last layout's frame's cost, or before it has had one,
-// the shown page's last layout's.
+// its own last layout's (the shown page's, g.laid_ms; a frame's, on the
+// counter, Page.laid_ticks).
 static uint64_t motion_cost_us(const Page *p)
 {
-    return p->motion.layout.had ? p->motion.layout.us : g.laid_ms * 1000;
+    if (p->motion.layout.had)
+        return p->motion.layout.us;
+    return p->parent == NULL ? g.laid_ms * 1000 : counter_us(p->laid_ticks);
+}
+
+// Whether frame `p`'s last layout was refused and the refusal holds
+// (frame_refusal_holds): its layouts' half is held still until it lifts,
+// whatever its frames cost. Never the page on screen.
+static bool motion_refused(Page *p)
+{
+    return p->parent != NULL && frame_refusal_holds(p, page_root(p)->laid_zoom);
 }
 
 // Whether the cost rule is what keeps some of page `p`'s animations still,
 // and if so, in `out`, what cost too much, and in `*some`, whether others
 // still move. Each half is held apart (PILE3.md § Animations in place,
 // What a tick may cost): the layouts stop when their last frame — before
-// the page has had one, its own layout — took more than MOTION_COST_MS and
-// a change is left for a layout to show (flow_motion_pending_in); the
-// ticks stop when theirs did and one is left for a tick. The other half
-// still moves when it has a change to show and nothing stops it. It is the
-// page's state at its tree's time, not the view's: scrolling changes
-// nothing about it. A frame that failed is said where it failed
-// (say_failed), and a page with nothing to show has nothing paused. A
-// frame whose paint is still to come is not judged until it is whole
-// (motion_painted): its cost so far is its layout's or its tick's alone.
-// Its half was running when the frame began, and is taken to run until
-// then; the other half is judged as it stands, so a pause said stays said
-// while the other half paints.
-static bool motion_paused_why(const Page *p, char *out, size_t cap, bool *some)
+// the page has had one, its own layout — took more than MOTION_COST_MS,
+// or while a frame's refused layout holds (motion_refused), and a change is
+// left for a layout to show (flow_motion_pending_in); the ticks stop when
+// theirs did and one is left for a tick. The other half still moves when
+// it has a change to show and nothing stops it. It is the page's state at
+// its tree's time, not the view's: scrolling changes nothing about it. A
+// frame that failed is said where it failed (say_failed), and a page with
+// nothing to show has nothing paused. A frame whose paint is still to come
+// is not judged until it is whole (motion_painted): its cost so far is its
+// layout's or its tick's alone. Its half was running when the frame began,
+// and is taken to run until then; the other half is judged as it stands,
+// so a pause said stays said while the other half paints. The costs are
+// compared before anything is asked of libflow, so a page whose halves are
+// both within the rule costs compares.
+static bool motion_paused_why(Page *p, char *out, size_t cap, bool *some)
 {
     out[0] = '\0';
     *some = false;
@@ -15513,15 +15629,24 @@ static bool motion_paused_why(const Page *p, char *out, size_t cap, bool *some)
     const Motion *m = &p->motion;
     uint64_t lay_us = motion_cost_us(p), tick_us = m->tick.had ? m->tick.us : 0;
     uint64_t limit = (uint64_t)MOTION_COST_MS * 1000;
+    bool refused = motion_refused(p);
+    bool lay_over = !m->layout.painting && (refused || lay_us > limit);
+    bool tick_over = !m->tick.painting && tick_us > limit;
+    bool lay_may = lay_over && (refused || lay_us != UINT64_MAX);
+    bool tick_may = tick_over && tick_us != UINT64_MAX;
+    if (!lay_may && !tick_may)
+        return false;
     bool lay_owed = flow_motion_pending_in(p->tree, false);
     bool tick_owed = flow_motion_pending_in(p->tree, true);
-    bool lay_over = !m->layout.painting && lay_us > limit;
-    bool tick_over = !m->tick.painting && tick_us > limit;
-    bool lay_stopped = lay_us != UINT64_MAX && lay_over && lay_owed;
-    bool tick_stopped = tick_us != UINT64_MAX && tick_over && tick_owed;
+    bool lay_stopped = lay_may && lay_owed;
+    bool tick_stopped = tick_may && tick_owed;
     if (!lay_stopped && !tick_stopped)
         return false;
     *some = lay_stopped ? tick_owed && !tick_over : lay_owed && !lay_over;
+    if (lay_stopped && refused) {
+        os64_strcopy(out, cap, "its layout was refused");
+        return true;
+    }
     uint64_t cost_us = lay_stopped ? lay_us : tick_us;
     os64_snprintf(out, cap, "%s took %lu ms, over %d",
                   !lay_stopped ? "a tick's frame" : m->layout.had ? "a layout's frame" : "the layout",
@@ -15551,7 +15676,8 @@ static bool frame_unpainted(void)
 // a layout then is script_rebuild's, page_lay_out refuses any other, and a
 // frame refused would read as one past every limit — nor while a frame's
 // layout its animations asked for waits for the frames' walk
-// (motion_owed). The layout itself waits for a frame of the display
+// (motion_owed), nor while a frame's refused layout holds
+// (motion_refused). The layout itself waits for a frame of the display
 // (motion_tick, frames_motion).
 static uint64_t motion_next_of(Page *p)
 {
@@ -15560,7 +15686,7 @@ static uint64_t motion_next_of(Page *p)
         return YONDER_NEVER;
     // The rule first, so a page it stopped asks libflow nothing.
     uint64_t cost_us = motion_cost_us(p);
-    if (cost_us > (uint64_t)MOTION_COST_MS * 1000)
+    if (cost_us > (uint64_t)MOTION_COST_MS * 1000 || motion_refused(p))
         return YONDER_NEVER;
     uint64_t due = flow_motion_due(p->tree, motion_view(p), page_scroll(p));
     return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, p->motion.layout.had,
@@ -15621,12 +15747,12 @@ static uint64_t animation_next(void)
     if (step < due)
         due = step;
     // The frames' steps and callbacks, which run in the root's frames
-    // (script_turn).
+    // (script_turn), each frame asked once for both.
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
         if (c->frame_host == NULL)
             continue;
-        uint64_t asked = yonder_frame_animation_next(c->frame_host);
-        uint64_t stepped = yonder_frame_web_animations_next(c->frame_host);
+        uint64_t stepped;
+        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);
         if (asked < due)
             due = asked;
         if (stepped < due)
@@ -16016,8 +16142,9 @@ static void tick_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
 
 // The shown page's ticking animations moved to `now` (flow_motion_tick),
 // what they repainted marked, and the controls placed again when a frame
-// moved. A `frame` is the ticks' own, timed for the cost rule until its
-// paint ends (motion_painted). A tick that is no frame — before a whole
+// moved. A `frame` is the ticks' own, its work on the counter the page's
+// own (motion_own), timed for the cost rule until its paint ends
+// (motion_painted). A tick that is no frame — before a whole
 // view is painted for something else — marks nothing: the whole view is.
 // One not taken, either way — its lists found no room — is a layout
 // instead, the ticks' frame with its paint (LAID_FOR_TICK); with the
@@ -16106,7 +16233,9 @@ static void tick_page(uint64_t now, bool frame)
 static void tick_page_run(uint64_t now, bool frame)
 {
     os64_gui_rect_t v = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    int64_t began_us = os64_micros();
+    if (frame)
+        motion_begin();
+    uint64_t own_from = cost_so_far(PS_TICKS);
     bool moved = false;
     const os64_gui_rect_t most_was = s_cost.mark_most;
     s_tick_marks = 0;
@@ -16132,7 +16261,6 @@ static void tick_page_run(uint64_t now, bool frame)
         g.page.motion.tick.had = true;
         g.page.motion.tick.painting = true;
         g.page.motion.tick.began = now;
-        g.page.motion.tick.began_us = began_us;
         // The record names what the tick changed, with the longhands it
         // animates: when one element changed, the biggest part this tick
         // marked was its. With more, the part keeps the name of the box
@@ -16158,6 +16286,7 @@ static void tick_page_run(uint64_t now, bool frame)
                               (unsigned)s_tick_marks);
             }
         }
+        motion_own(&g.page.motion.tick, cost_so_far(PS_TICKS) - own_from);
     }
 }
 
@@ -16197,17 +16326,27 @@ static void frame_motion_owe(Page *c, bool tick, uint64_t now)
 
 // Moving frame `c`'s ticking animations moved to `sample`
 // (flow_motion_tick) and what they repainted marked (frame_tick_mark): the
-// frame's tick, begun at `now` and `began_us`, its paint added when it is
-// done (motion_painted). One that moved a box of a frame holding frames
-// moved what lies inside it (s_ticks_moved). One not taken is a layout
-// instead (frame_motion_owe), unless its layouts are stopped by what they
-// cost: then its ticks stop too, said on the root's record with the
-// frame's address.
-static void frame_animations_tick(Page *c, uint64_t sample, uint64_t now, int64_t began_us)
+// frame's tick, begun at `now`, timed as a tick (s_cost) and its work the
+// frame's own (motion_own), its paint added when it is done
+// (motion_painted). One that moved a box of a frame holding frames moved
+// what lies inside it (s_ticks_moved). One not taken is a layout instead
+// (frame_motion_owe), unless its layouts are stopped, by what they cost or
+// a refusal that holds (motion_refused): then its ticks stop too, said on
+// the root's record with the frame's address. What it took on the counter
+// is returned, for the frames' budget.
+static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
 {
     bool moved = false;
-    if (!flow_motion_tick(c->tree, sample, page_scroll(c), frame_tick_mark, c, &moved)) {
-        if (motion_cost_us(c) > (uint64_t)MOTION_COST_MS * 1000) {
+    uint64_t own_from = cost_so_far(PS_TICKS);
+    cost_begin(PS_TICKS);
+    bool ticked = flow_motion_tick(c->tree, sample, page_scroll(c), frame_tick_mark, c, &moved);
+    cost_end(PS_TICKS);
+    s_cost.ticks++;
+    cost_fold(PS_TICKS, PS_TICKS);
+    uint64_t own = cost_so_far(PS_TICKS) - own_from;
+    if (!ticked) {
+        motion_own(NULL, own);
+        if (motion_cost_us(c) > (uint64_t)MOTION_COST_MS * 1000 || motion_refused(c)) {
             c->motion.tick.had = true;
             c->motion.tick.began = now;
             c->motion.tick.us = UINT64_MAX;
@@ -16216,18 +16355,19 @@ static void frame_animations_tick(Page *c, uint64_t sample, uint64_t now, int64_
             os64_snprintf(line, sizeof(line), "No room to move a frame's animations between layouts; they stop here: %s",
                           page_address(c, &have));
             yonder_diag_failed(frames_diag(c), "animations", line);
-            return;
+            return own;
         }
         frame_motion_owe(c, true, now);
-        return;
+        return own;
     }
     if (moved && c->first_child != NULL)
         s_ticks_moved++;
     c->motion.tick.had = true;
     c->motion.tick.painting = true;
     c->motion.tick.began = now;
-    c->motion.tick.began_us = began_us;
+    motion_own(&c->motion.tick, own);
     s_frames_ticked++;
+    return own;
 }
 
 // Moving frame `c` made the first of its root's list, those before it
@@ -16260,35 +16400,40 @@ static void frames_motion_rotate(Page *root, Page *c)
 // (frames_ticks_before_paint), and has neither in that display frame
 // either, since its paint is what brought it in (a scroll's, its first
 // layout's), not its animations' frame, and charged to them it could stop
-// them for a paint they did not make. The clock is read once before the first
-// frame that runs, which begins its frame, and once after each tick with
-// another frame after it on the list, which begins the next one's and
-// keeps the budget: once the frames' ticks have taken
-// FRAMES_TICK_BUDGET_MS of a display frame, the rest wait for the next,
-// which begins with the first put off (frames_motion_rotate). Nothing here
-// runs a script or lays a frame out, so the list holds still under the
-// walk.
+// them for a paint they did not make. A layout owed since an earlier
+// display frame and not made yet (the walk's budget, or a parent's layout
+// it waits for) begins in this one, which is its frame's time from now on.
+// The first frame that runs begins the display frame's motion
+// (motion_begin), which reads the clock once if the page's own did not,
+// and the budget is kept on the counter: once the frames' ticks have taken
+// FRAMES_TICK_BUDGET_MS of a display frame (what frame_animations_tick
+// returns, at the rate found then), the rest wait for the next, which
+// begins with the first put off (frames_motion_rotate). Nothing here runs
+// a script or lays a frame out, so the list holds still under the walk.
 #define FRAMES_TICK_BUDGET_MS 4
 
 static void frames_motion(uint64_t now)
 {
-    int64_t from_us = 0, at_us = 0;
-    uint64_t sample = 0;
+    uint64_t sample = 0, spent = 0;
     bool began = false;
-    for (Page *c = g.page.frames_moving, *next; c != NULL; c = next) {
-        next = c->moving_next;
-        if (!frame_place(c) || c->place.came_in)
+    Page *put_off = NULL;
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
+        if (c->motion_owed) {
+            c->motion_owed_at = now;
+            continue;
+        }
+        if (put_off != NULL || !frame_place(c) || c->place.came_in)
             continue;
         bool lay = motion_next_of(c) <= now;
         if (!lay && tick_next_of(c) > now)
             continue;
-        if (began && at_us - from_us >= (int64_t)FRAMES_TICK_BUDGET_MS * 1000) {
-            frames_motion_rotate(&g.page, c);
+        if (began && spent >= (uint64_t)FRAMES_TICK_BUDGET_MS * s_counter_per_ms) {
+            put_off = c;
             s_frames_ticks_put_off++;
-            return;
+            continue;
         }
         if (!began) {
-            from_us = at_us = os64_micros();
+            motion_begin();
             sample = frame_plan_sample(&s_frames, now * 1000) / 1000;
             began = true;
         }
@@ -16296,18 +16441,20 @@ static void frames_motion(uint64_t now)
             frame_motion_owe(c, false, now);
             continue;
         }
-        frame_animations_tick(c, sample, now, at_us);
-        if (next != NULL)
-            at_us = os64_micros();
+        spent += frame_animations_tick(c, sample, now);
     }
+    if (put_off != NULL)
+        frames_motion_rotate(&g.page, put_off);
 }
 
 // Each moving frame that came into view since it was last judged
 // (frame_place, FramePlace.came_in) brought to now when its ticking
 // animations are behind, unpaced and marking nothing, as the page's are
 // before a whole view's paint (ticks_before_paint): nothing ticked it
-// while it could not be seen. A tick not taken leaves it as it was, its
-// layout asked of the frames' walk (frame_motion_owe).
+// while it could not be seen. A tick not taken leaves it as it was, and
+// asks for nothing: the paint that brought it in is not its animations'
+// frame (frames_motion), so its next display frame's tick, finding no room
+// in turn, has its layout stand in there (frame_animations_tick).
 static void frames_ticks_before_paint(void)
 {
     uint64_t now = UINT64_MAX;
@@ -16321,9 +16468,7 @@ static void frames_ticks_before_paint(void)
             now = animation_time_ms();
         bool moved = false;
         if (flow_motion_tick_due(c->tree, motion_view(c), page_scroll(c)) <= now &&
-            !flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved))
-            frame_motion_owe(c, true, now);
-        else if (moved && c->first_child != NULL)
+            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved && c->first_child != NULL)
             s_ticks_moved++;
     }
 }
@@ -16369,29 +16514,32 @@ static void motion_tick(void)
     frames_motion(now);
 }
 
-// A frame for an animation whose paint is done ends at `ended` and
-// `now_us` and costs all of it: its layout, or its tick, and the paint that
-// shows it.
-static void motion_frame_painted(MotionFrame *f, uint64_t ended, int64_t now_us)
+// A frame for an animation whose paint is done ends at `ended` and costs
+// its page's own work in it, its layout or its tick, and `paint_us`, the
+// paint that shows it.
+static void motion_frame_painted(MotionFrame *f, uint64_t ended, uint64_t paint_us)
 {
     if (!f->painting)
         return;
     f->painting = false;
     f->ended = ended;
-    f->us = (uint64_t)(now_us - f->began_us);
+    f->us = counter_us(f->own) + paint_us;
 }
 
-// The window painted: the shown page's frame for an animation ends, and
-// so does each of its moving frames' (motion_frame_painted), the clock read
-// once for them all when any was painting, so a display frame's paint is
-// charged to every page that ticked or was laid out for its animations in
-// it. A frame that cost too much is its half's last (motion_pause_said
-// says so).
+// The window painted: the display frame's motion ends (s_motion), and with
+// it the shown page's frame for an animation and each of its moving
+// frames' (motion_frame_painted), the clock read once for them all when
+// any was painting. Each is charged its own page's work and the paint:
+// the time since the motion began less every page's own work in it, which
+// all of them share whole. A frame that cost too much is its half's last
+// (motion_pause_said says so).
 static void motion_painted(void)
 {
     g.script_painting = false;
     g.raf_painting = false;
     g.resize_paced = false;
+    bool began = s_motion.on;
+    s_motion.on = false;
     bool painting = motion_unpainted(&g.page);
     for (const Page *c = g.page.frames_moving; c != NULL && !painting; c = c->moving_next)
         painting = motion_unpainted(c);
@@ -16399,11 +16547,15 @@ static void motion_painted(void)
         return;
     uint64_t ended = yonder_now_ms();
     int64_t now_us = os64_micros();
-    motion_frame_painted(&g.page.motion.layout, ended, now_us);
-    motion_frame_painted(&g.page.motion.tick, ended, now_us);
+    uint64_t own_us = counter_us(s_motion.own);
+    uint64_t paint_us = began && now_us - s_motion.from_us > (int64_t)own_us
+                            ? (uint64_t)(now_us - s_motion.from_us) - own_us
+                            : 0;
+    motion_frame_painted(&g.page.motion.layout, ended, paint_us);
+    motion_frame_painted(&g.page.motion.tick, ended, paint_us);
     for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
-        motion_frame_painted(&c->motion.layout, ended, now_us);
-        motion_frame_painted(&c->motion.tick, ended, now_us);
+        motion_frame_painted(&c->motion.layout, ended, paint_us);
+        motion_frame_painted(&c->motion.tick, ended, paint_us);
     }
 }
 
@@ -25414,55 +25566,100 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
 // with the display frame's time (`frame_us`): their Web Animations update
 // steps after the root's (`callbacks` false), then their animation frame
 // callbacks after the root's (`callbacks` true), as HTML runs each step
-// for every document before the next. A step's script can remove a frame,
+// for every document before the next. Which frames are due is asked of
+// each frame once for both (yonder_frame_rendering_next), at the pass's
+// time (`clock`), when the update steps begin, and kept for the callbacks
+// (FramesRendering): asked again for them only when a script ran since, a
+// frame's step or the root's callbacks, which may have asked for a
+// frame's, or a frame Page was freed. A step's script can remove a frame,
 // navigate or close, so the frames to serve are taken before any runs (at
 // most FRAMES_SNAPSHOT of them; the rest wait for the next frame of the
 // display), and each is checked before its turn: its context active as
 // admitted and not removed, its host LIVE, its root the page on screen's
 // host and alive (yonder_frame_serves). A frame Page freed since the
 // snapshot (s_frames_freed) ends the phase, since an entry may name it.
-// Whether a frame's step is due is asked at the pass's time (`clock`),
-// read again after each step that ran. True when one ran.
+// The pass's time is read again after each step that ran. True when one
+// ran.
 #define FRAMES_SNAPSHOT 64
-static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool callbacks)
+
+// Frames' hosts to serve, in tree order.
+typedef struct {
+    yonder_frame_t *f[FRAMES_SNAPSHOT];
+    int n;
+} FramesDue;
+
+// What the frames' part found due for their callbacks in one open frame
+// of the display: the hosts (`callbacks`), whether they were asked
+// (`asked`), the frame Pages freed then (`freed`), and whether a script
+// has run since (`ran`).
+typedef struct {
+    FramesDue callbacks;
+    uint64_t freed;
+    bool asked, ran;
+} FramesRendering;
+
+// The frames due at `now`, each asked once: those whose update step is,
+// into `steps` (NULL: not wanted), and those whose callbacks are, into
+// `callbacks`.
+static void frames_rendering_due(uint64_t now, FramesDue *steps, FramesDue *callbacks)
+{
+    if (steps != NULL)
+        steps->n = 0;
+    callbacks->n = 0;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
+        if (c->frame_host == NULL)
+            continue;
+        uint64_t step;
+        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &step);
+        if (steps != NULL && step <= now && steps->n < FRAMES_SNAPSHOT)
+            steps->f[steps->n++] = c->frame_host;
+        if (asked <= now && callbacks->n < FRAMES_SNAPSHOT)
+            callbacks->f[callbacks->n++] = c->frame_host;
+    }
+}
+
+static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool callbacks, FramesRendering *r)
 {
     yonder_scripts_t *root = g.page.scripts;
-    yonder_frame_t *serve[FRAMES_SNAPSHOT];
-    int n = 0;
-    uint64_t now = pass_ms(clock);
-    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL && n < FRAMES_SNAPSHOT;
-         c = frames_next_in(&g.page, c))
-        if (c->frame_host != NULL && (callbacks ? yonder_frame_animation_next(c->frame_host)
-                                                : yonder_frame_web_animations_next(c->frame_host)) <= now)
-            serve[n++] = c->frame_host;
+    FramesDue steps;
+    const FramesDue *serve = callbacks ? &r->callbacks : &steps;
+    if (!callbacks) {
+        frames_rendering_due(pass_ms(clock), &steps, &r->callbacks);
+        r->asked = true;
+        r->freed = s_frames_freed;
+    } else if (!r->asked || r->ran || r->freed != s_frames_freed) {
+        frames_rendering_due(pass_ms(clock), NULL, &r->callbacks);
+    }
     uint64_t freed = s_frames_freed;
     bool ran = false;
-    for (int i = 0; i < n && s_frames_freed == freed; i++) {
-        if (g.page.scripts != root || !yonder_frame_serves(serve[i]) || yonder_frame_root(serve[i]) != root)
+    for (int i = 0; i < serve->n && s_frames_freed == freed; i++) {
+        yonder_frame_t *f = serve->f[i];
+        if (g.page.scripts != root || !yonder_frame_serves(f) || yonder_frame_root(f) != root)
             continue;
         os64_js_outcome_t out;
         int64_t began = task_begin(root);
-        if (callbacks ? yonder_frame_animation_fire(serve[i], pass_ms(clock), frame_us, &out)
-                      : yonder_frame_web_animations_update(serve[i], pass_ms(clock), frame_us, &out)) {
+        if (callbacks ? yonder_frame_animation_fire(f, pass_ms(clock), frame_us, &out)
+                      : yonder_frame_web_animations_update(f, pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
             if (callbacks)
                 g.raf_painting = true;
             ran = true;
-            s_task_realm = yonder_frame_member(serve[i]);
+            s_task_realm = yonder_frame_member(f);
             task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
         }
     }
+    r->ran = r->ran || ran;
     return ran;
 }
 
-static bool frames_web_animations(PassClock *clock, uint64_t frame_us)
+static bool frames_web_animations(PassClock *clock, uint64_t frame_us, FramesRendering *r)
 {
-    return frames_rendering_part(clock, frame_us, false);
+    return frames_rendering_part(clock, frame_us, false, r);
 }
 
-static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
+static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesRendering *r)
 {
-    return frames_rendering_part(clock, frame_us, true);
+    return frames_rendering_part(clock, frame_us, true, r);
 }
 
 // THE SHOWN PAGE'S TURN: the pass's one ordinary task, the root's or one
@@ -25538,7 +25735,8 @@ static bool script_turn(void)
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
     }
-    if (framing && frames_web_animations(clock, frame_us))
+    FramesRendering rendering = {0};
+    if (framing && frames_web_animations(clock, frame_us, &rendering))
         ran = true;
     if (framing && yonder_scripts_animation_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t frame_began = task_begin(g.page.scripts);
@@ -25546,10 +25744,11 @@ static bool script_turn(void)
             pass_after_task(clock);
             g.raf_painting = true;
             ran = true;
+            rendering.ran = true;
             task_said(g.page.scripts, true, "animation-frame", &out, frame_began);
         }
     }
-    if (framing && frames_animation_frames(clock, frame_us))
+    if (framing && frames_animation_frames(clock, frame_us, &rendering))
         ran = true;
     if (!ran) {
         tr_call(YONDER_TR_POINTER);

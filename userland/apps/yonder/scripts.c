@@ -1883,9 +1883,15 @@ uint64_t yonder_frame_animation_next(const yonder_frame_t *f)
     return yonder_frame_serves(f) ? os64_dom_animation_next(f->binding) : UINT64_MAX;
 }
 
-uint64_t yonder_frame_web_animations_next(const yonder_frame_t *f)
+uint64_t yonder_frame_rendering_next(const yonder_frame_t *f, uint64_t *step)
 {
-    return yonder_frame_serves(f) ? os64_dom_web_animations_next(f->binding) : UINT64_MAX;
+    if (!yonder_frame_serves(f)) {
+        *step = UINT64_MAX;
+        return UINT64_MAX;
+    }
+    uint64_t asked = os64_dom_animation_next(f->binding);
+    *step = os64_dom_web_animations_next(f->binding);
+    return asked;
 }
 
 static bool dispatch_event(yonder_scripts_t *s, const os64_html_node_t *node, const os64_dom_event_t *event,
