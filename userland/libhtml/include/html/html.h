@@ -129,6 +129,9 @@ typedef struct os64_html_document {
     uint64_t work;
     size_t parse_errors;
     os64_html_parse_error_t first_errors[16];
+    /* The embedder's own: zero when the document is made, and never read
+     * or written by libhtml (yonder keeps the frame that shows it here). */
+    void *embedder;
 } os64_html_document_t;
 
 /* NULL options select defaults. For overrides, initialize with options_default;

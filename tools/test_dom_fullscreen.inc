@@ -49,7 +49,7 @@ static DomFixture fs_fixture(bool with_host)
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (fixture_ready(&f)) {
-        os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &fs_view, NULL};
+        os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &fs_view, NULL, false};
         os64_dom_set_view(f.binding, &view);
         if (with_host)
             os64_dom_set_fullscreen(f.binding, &fs_provider);
