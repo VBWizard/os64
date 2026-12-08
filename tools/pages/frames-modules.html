@@ -3,15 +3,15 @@
 <title>Frames - a frame's modules</title>
 <style>
 body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
-main{max-width:900px;margin:24px auto;padding:0 24px}
-h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
-#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
-iframe{width:440px;height:310px;border:2px solid #7a6f5c}
+main{max-width:900px;margin:12px auto;padding:0 24px}
+h1{font-size:26px;margin:4px 0 6px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px;margin:0}
+#out{margin:6px 0}#out li{font-family:monospace;font-size:14px}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:440px;height:250px;border:2px solid #7a6f5c}
 </style>
 <script type="importmap">{"imports": {"engine": "./frames-modules-decoy.js"}}</script>
 <main>
 <p class="eyebrow">YONDER / FRAMES / A FRAME'S MODULES</p>
-<h1>A game made of modules, in a frame of another origin</h1>
+<h1>A game made of modules, in a frame</h1>
 <ol id="out"></ol>
 <iframe id="game"></iframe>
 <p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> on
@@ -21,8 +21,9 @@ The frame comes from 8771 and is a game made of modules: its entry imports
 names <code>engine</code> to a decoy; it loads its levels with a top-level
 <code>await</code>; and it reaches its second level through
 <code>import()</code>. Click the game and steer the paddle with the arrow
-keys to catch the falling blocks: three catches clear the first level, and the
-second arrives. The frame's own strip counts its checks, and the frame tells
+keys, or with a and d (under QEMU, whose PS/2 keyboard sends no arrow a page
+hears), to catch the falling blocks: three catches clear the first level,
+and the second arrives. The frame's own strip counts its checks, and the frame tells
 this page what it found. With <code>frames = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code> once the
 second level is reached; with it off the frame loads nothing, so its lines

@@ -1,7 +1,8 @@
 // The game's engine (frames-modules.html), what the frame's import map
 // names `engine`. A paddle at the foot of the board catches blocks that
-// fall one at a time; each arrow key press moves it a step, and the first
-// press starts the level. A level's blocks fall at fixed places, in order,
+// fall one at a time; each press of an arrow key, or of a and d (QEMU's
+// PS/2 keyboard sends no arrow a page hears), moves it a step, and the
+// first press starts the level. A level's blocks fall at fixed places, in order,
 // and a missed block falls again at the same place, so a level is played
 // the same way every time. `cleared` is called once when a level's goal
 // is met; `load` starts the next.
@@ -17,7 +18,7 @@ export class Engine {
         this.h = canvas.height;
         this.cleared = null;
         this.load(level);
-        window.addEventListener('keydown', e => this.key(e));
+        document.addEventListener('keydown', e => this.key(e));
     }
 
     load(level) {
@@ -40,8 +41,8 @@ export class Engine {
     key(e) {
         const k = e.key || '';
         let dx = 0;
-        if (k === 'ArrowLeft' || e.keyCode === 37) dx = -STEP;
-        else if (k === 'ArrowRight' || e.keyCode === 39) dx = STEP;
+        if (k === 'ArrowLeft' || k === 'a') dx = -STEP;
+        else if (k === 'ArrowRight' || k === 'd') dx = STEP;
         else return;
         e.preventDefault();
         const half = this.level.paddle / 2;
@@ -87,8 +88,9 @@ export class Engine {
         c.fillStyle = '#e8e2d4';
         c.fillRect(this.x - this.level.paddle / 2, this.h - 18, this.level.paddle, 10);
         c.font = '14px monospace';
-        const state = this.done ? 'cleared' : this.playing ? 'playing' : 'press an arrow';
+        const state = this.done ? 'cleared' : this.playing ? 'playing' : 'press an arrow, or a or d';
         c.fillText('level ' + this.level.name + '  caught ' + this.caught + '/' + this.level.goal +
-                   '  missed ' + this.missed + '  ' + state, 8, 18);
+                   '  missed ' + this.missed, 8, 18);
+        c.fillText(state, 8, 36);
     }
 }

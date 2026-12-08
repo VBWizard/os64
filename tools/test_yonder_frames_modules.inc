@@ -57,7 +57,7 @@ static const char *fmod_record(void) {
 }
 
 /* A frame's src modules: fetched by the frame (its origin, its address as
- * Referer, the frame's credentials), a cross-origin one in cors mode with
+ * referrer, the frame's credentials), a cross-origin one in cors mode with
  * the FRAME's Origin, imports resolved against the response's address
  * after a redirect, run in the frame's realm; each failure a FAILED line
  * on the record the frame writes to, a fetch's or a type's an error event
@@ -339,9 +339,9 @@ static void fmod_await_case(void) {
 }
 
 /* import() through a frame function kept past the frame's departure: the
- * call returns its promise, nothing is asked for (a retired realm's loader
- * is let go, and the engine refuses a load there), and the promise never
- * settles for the parent: the retired realm's jobs are dead entries. */
+ * call returns its promise, and nothing is asked for and the promise never
+ * settles: the engine queues the load as a job of the function's realm,
+ * the frame's, and a retired realm's jobs are dead entries. */
 static void fmod_after_departure_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,"<script>function load(){return import('./dyn.js')}</script>");
     fake_answer(NULL,"https://fixture.test/dyn.js",200,FMOD_JS,"export default 1");
