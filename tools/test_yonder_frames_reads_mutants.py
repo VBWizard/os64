@@ -45,8 +45,6 @@ mutants = [
     # B: the view is the box in the parent's current layout.
     ('view-cache-stale', Y, '    if (given == c->frame_view_tree && s_ticks_moved == c->frame_view_ticks && zoom == c->frame_view_zoom)',
                               '    if (c->frame_view_tree != 0)', CASES),
-    ('view-parent-boxless-ignored', Y, '        if (fr.width <= 0 || fr.height <= 0) {\n            frame_view_none(c, fr.zoom);',
-                                         '        if (0) {\n            frame_view_none(c, fr.zoom);', CASES),
     ('view-own-layout', Y, '    out->width = boxed ? css_whole(p->frame_view_w, p->frame_view_zoom) : 0;',
                              '    out->width = p->tree != NULL ? css_whole(p->laid_width, p->laid_zoom) : 0;', CASES),
     ('view-parent-not-current', Y, '        if (!script_current(width, height, READ_RECTS))\n            return false;\n        tree = g.page.tree;',

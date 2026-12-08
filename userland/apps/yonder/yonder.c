@@ -24397,6 +24397,9 @@ static bool frame_view_box(Page *c, int32_t width, int32_t height)
         frame_current(up, width, height, READ_RECTS, &fr);
         if (fr.tree == NULL || up->tree != fr.tree)
             return false;
+        // A parent laid out at 0 by 0 (frame_current lays a frame out at its
+        // view): an early way out, since frame_view_found's clamp below a
+        // parent whose view is 0 by 0 gives the same 0 by 0.
         if (fr.width <= 0 || fr.height <= 0) {
             frame_view_none(c, fr.zoom);
             return true;
