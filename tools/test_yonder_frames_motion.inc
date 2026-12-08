@@ -123,6 +123,94 @@ static size_t frames_motion_buried(void) {
     return live-before;
 }
 
+/* A tree of the member's that its entry found no memory for, standing
+ * while the member's later trees are laid out and go: nothing the binding
+ * buried is released while the member lives (member_marks' `refused_in`),
+ * since that tree may still read it. `fake_tree` stands for it (a tree
+ * of the member's that outlives the frame's later layouts), and `cut` fails the cut-th allocation from its making through
+ * the frame's first layout: 1 is the entry's, 0 none. Whether the frame is
+ * laid out after rounds that bury, and drawn when `held` is asked for (a
+ * refused allocation may cost a frame a sheet, which nothing here mends);
+ * whether those rounds held everything they buried (`held`; NULL: one
+ * round that buries, nothing measured); how many allocations the making
+ * and the first layout asked for; and the blocks live once the frame is
+ * removed with its page still shown (`removed`, when asked). */
+static char frames_motion_fake_tree[1];
+static bool frames_motion_refused_entry(size_t cut, bool *held, size_t *span, size_t *removed) {
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_MOTION_CHILD("var anim=" FRAMES_MOTION_RED));
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    frames_resources();
+    Page *a=frames_of(&g.page,"a");
+    yonder_scripts_t *m=a!=NULL && a->tree==NULL ? page_host(a) : NULL;
+    *span=0;
+    if (m==NULL) {
+        frames_load_drop();
+        return false;
+    }
+    size_t from=attempts;
+    fail_at=attempts+cut;
+    yonder_scripts_tree_made(m,frames_motion_fake_tree);
+    (void)frames_lay_all();
+    fail_at=0;
+    *span=attempts-from;
+    frames_motion_settle();
+    if (held!=NULL) {
+        size_t kept=frames_motion_buried_rounds(false), buried=frames_motion_buried_rounds(true);
+        *held=buried>kept;
+    } else {
+        (void)frames_js("var w=document.getElementById('a').contentWindow;w.anim.effect.setKeyframes("
+                        "[{backgroundColor:'#ff0000',marginLeft:'1px'},{backgroundColor:'#ff0000'}]);"
+                        "w.document.body.className='r1'");
+        frames_motion_settle();
+    }
+    a=frames_of(&g.page,"a");
+    uint32_t *px=stand_in_shot();
+    bool drawn=a!=NULL && a->tree!=NULL && (held==NULL || frames_px(px,150,100)==0xff0000u);
+    if (!drawn)
+        printf("  cut %zu: frame %s, tree %s, refused %d, pixel %06x\n",cut,a!=NULL ? "kept" : "gone",
+               a!=NULL && a->tree!=NULL ? "laid" : "none",a!=NULL && a->frame_judged.refused,frames_px(px,150,100));
+    os64_free(px);
+    /* The tree it stands for goes before its frame, as a frame's trees do. */
+    yonder_scripts_tree_gone(frames_motion_fake_tree);
+    if (removed!=NULL) {
+        check(frames_js("document.getElementById('a').remove()"),"frames motion: the frame removed");
+        frames_motion_settle();
+        *removed=live;
+    }
+    frames_load_drop();
+    return drawn;
+}
+static void frames_motion_refused_entries(void) {
+    bool held=false;
+    size_t span=0, before=live, plain=0, refused=0;
+    /* cut 0 refuses nothing: the same rounds with the entry made, which
+     * follows the standing tree and so holds as much. */
+    check(frames_motion_refused_entry(0,&held,&span,&plain) && held,
+          "frames motion: a member's standing tree holds what the binding buries past its later trees");
+    check(frames_motion_refused_entry(1,&held,&span,&refused) && held,
+          "frames motion: a member's tree with no entry holds what the binding buries past the member's later trees");
+    check(refused==plain,"frames motion: what a member held for a tree with no entry goes when the member is freed");
+    if (refused!=plain) printf("  %zu blocks with the entry refused, %zu with it made\n",refused,plain);
+    check(live==before,"frames motion: and its cluster goes with its page");
+    if (live!=before) printf("  left %zu\n",live-before);
+    /* Every allocation from the fake tree's making through the frame's
+     * first layout refused in turn: the frame is laid out after the burying
+     * rounds each time, and ASan reads nothing freed. */
+    bool all=true;
+    size_t cut=1;
+    for (; cut<4000; cut++) {
+        if (!frames_motion_refused_entry(cut,NULL,&span,NULL)) {
+            all=false;
+            break;
+        }
+        if (span<cut) break;
+    }
+    check(all && cut<4000,"frames motion: every allocation of a frame's first layout with effects refused in turn, it is laid out after");
+    if (cut>=4000) printf("  the sweep stopped at %zu cuts\n",cut);
+}
+
 /* A frame whose trees have all gone holds back none of its page's buried
  * effects: its frame is removed, then the page's own animation is given
  * new keyframes before each of the page's layouts, and those rounds leave
@@ -656,4 +744,5 @@ static void frames_motion_cases(void) {
         check(left==0,names[i]);
         if (left!=0) printf("  left %zu\n",left);
     }
+    frames_motion_refused_entries();
 }

@@ -42,6 +42,14 @@ mutants = [
     ('member-trees-not-followed', SCRIPTS,
      '    TreeMarks *m = s->frame != NULL ? member_marks(s) : &s->marks;',
      '    TreeMarks *m = s->frame != NULL ? ((void)member_marks, (TreeMarks *)NULL) : &s->marks;', CASES),
+    # A member's tree with no entry is followed by none of the member's later
+    # trees, and what its binding held goes when the member is freed.
+    ('refused-entry-then-a-later-one', SCRIPTS,
+     '    if (k == NULL || m->refused_in != NULL)\n        return NULL;',
+     '    if (k == NULL)\n        return NULL;', CASES),
+    ('refused-member-never-releases', SCRIPTS,
+     '        os64_dom_effects_release(m->refused_dom, UINT64_MAX);\n        k->members_refused--;',
+     '        k->members_refused--;', CASES),
     # A binding whose trees have all gone holds back nothing in its cluster.
     ('empty-marks-hold-the-cluster', SCRIPTS,
      '        os64_dom_effects_release(dom, oldest);',
