@@ -195,7 +195,8 @@ typedef struct {
     os64_dom_text_provider_t canvas_text;
     os64_dom_history_t history;
     // The page's CSS animations as its scripts see them (CSSAnimation and
-    // the CSS animation events; dom.h), with their own opaque. Zeroed,
+    // the CSS animation events; dom.h), with their own opaque, which a
+    // frame's member is given as its frame's document. Zeroed,
     // getAnimations answers the page's script animations alone.
     os64_dom_css_animations_t css_animations;
     // The page's record (diag.h), borrowed for the host's life: a global
@@ -373,6 +374,10 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
+// When the frame's Web Animations update step is due, as the root's host
+// reads its own (yonder_scripts_web_animations_next): UINT64_MAX for none,
+// and for a frame not served.
+uint64_t yonder_frame_web_animations_next(const yonder_frame_t *frame);
 // When the frame's turn has a task: 0 while a script of its document is
 // ready (yonder_scripts_pending), else the earlier of its next timer and
 // oldest message; never for a frame not served.
@@ -388,6 +393,8 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
+                                        os64_js_outcome_t *out);
 // A ready script of the frame's document (yonder_scripts_step), one a
 // script connected (yonder_scripts_step_connected), or the one its parse
 // waits for (yonder_scripts_run_blocking), as those fires run one.

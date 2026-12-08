@@ -3,8 +3,10 @@
  * through its member (page_script_effects, page_host), and its trees are
  * followed for the member's binding (scripts.c, MemberTrees), so its
  * cluster waits for them and their buried effects are released as they
- * go. Pixels are read from view_paint's own surface (stand_in_shot), as
- * the frames' paint cases read them. */
+ * go. Its Web Animations update step runs after the page's, and its
+ * document's CSS animations are its frame's timeline (css_animations_of).
+ * Pixels are read from view_paint's own surface (stand_in_shot), as the
+ * frames' paint cases read them. */
 
 /* A frame filled by one box, `b`, green, under its frame's own script. */
 #define FRAMES_MOTION_CHILD(script) \
@@ -42,20 +44,33 @@ static size_t frames_motion_effects(void) {
 }
 
 /* The frame's document replaced while its tree read the old member's
- * effects: the new document's layout reads the new member's alone. */
+ * effects and its timeline held the old document's CSS animation: the new
+ * document's layout reads the new member's effects alone, and a timeline
+ * of its own. */
 static size_t frames_motion_navigated(void) {
     const char *html_type="Content-Type: text/html\r\n";
     size_t before=live;
-    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_MOTION_CHILD(FRAMES_MOTION_RED));
-    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,FRAMES_MOTION_CHILD(""));
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_MOTION_CHILD(FRAMES_MOTION_RED)
+                "<style>@keyframes k{to{margin-left:5px}}#b{animation:k 1000s}</style>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,FRAMES_MOTION_CHILD("")
+                "<style>@keyframes k{to{margin-left:5px}}#b{animation:k 1000s paused}</style>");
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_motion_settle();
+    check(frames_of(&g.page,"a")!=NULL && flow_timeline_size(frames_of(&g.page,"a")->timeline)==1,
+          "frames motion: a frame's layout builds its CSS animation into its own timeline");
     check(frames_js("document.getElementById('a').src='g.html'"),"frames motion: the parent navigates the frame");
-    frames_motion_settle();
+    frames_scripts_settle();
+    frames_resources();
+    check(frames_of(&g.page,"a")!=NULL && frames_of(&g.page,"a")->way.doc!=NULL &&
+          probe_id_in(frames_of(&g.page,"a")->way.doc,"b")!=NULL && frames_of(&g.page,"a")->timeline==NULL,
+          "frames motion: a frame's timeline goes with the document it leaves");
+    (void)frames_lay_all();
     Page *a=frames_of(&g.page,"a");
     uint32_t *px=stand_in_shot();
-    check(a!=NULL && a->tree!=NULL && frames_px(px,150,100)==0x00ff00u,
-          "frames motion: a frame's new document is drawn without its old document's animations");
+    flow_css_animation_t css={0};
+    check(a!=NULL && a->tree!=NULL && frames_px(px,150,100)==0x00ff00u && flow_timeline_size(a->timeline)==1 &&
+          flow_timeline_at(a->timeline,0,&css) && css.node==probe_id_in(a->way.doc,"b") && css.style_paused,
+          "frames motion: a frame's new document is drawn without its old document's animations, its own in its timeline");
     os64_free(px);
     frames_load_drop();
     return live-before;
@@ -135,6 +150,65 @@ static size_t frames_motion_gone_frame(void) {
     return live-before;
 }
 
+/* Passes of the loop in open frames of the display, `ms` apart. */
+static void frames_motion_frames(int n, uint64_t ms) {
+    for (int i=0;i<n;i++) {
+        now_ms+=ms;
+        host_frame();
+        turns_pass();
+        frames_motion_settle();
+    }
+}
+
+/* A frame's Web Animations and CSS animations advance with the page's: its
+ * update step runs after the page's, at the display frame's time, so a
+ * script animation's finish and a CSS animation's animationend fire in the
+ * frame's realm on time, scrolled out of view as in it; and the frame's
+ * document reads its own CSS animations (getAnimations, through the
+ * provider its member is given). */
+static size_t frames_motion_events(bool scrolled) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+        "<style>html,body{margin:0}@keyframes k{to{margin-left:10px}}#c{animation:k 200ms}</style>"
+        "<p id=x>-</p><p id=y>-</p><p id=n>-</p><div id=c>c</div><script>"
+        "c.addEventListener('animationend',function(){y.textContent='ended'});"
+        "x.animate([{opacity:0},{opacity:1}],200).onfinish=function(){x.textContent='finished'}</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe><div style=height:3000px></div>",
+                     "https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL,"frames motion: the frame laid out");
+    check(frames_js("var d=document.getElementById('a').contentWindow.document;"
+                    "d.getElementById('n').textContent=d.getAnimations().length"),
+          "frames motion: the parent asks the frame's animations");
+    check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"n"),"2"),
+          "frames motion: a frame's document sees its CSS animation beside its script animation");
+    if (scrolled)
+        scroll_to(0,1500);
+    frames_motion_frames(4,20);
+    check(yonder_scripts_web_animations_next(g.page.scripts)==UINT64_MAX && frame_work_due()<=now_ms,
+          "frames motion: a frame's running animations ask for the display's frames, the page's asking none");
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"-"),
+          "frames motion: before their end, a frame's animations have sent nothing");
+    frames_motion_frames(12,20);
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"finished"),
+          scrolled ? "frames motion: a frame's script animation finishes on time scrolled out of view"
+                   : "frames motion: a frame's script animation finishes on time, in its own realm");
+    check(a!=NULL && os64_streq(frames_text_in(a,"y"),"ended"),
+          scrolled ? "frames motion: a frame's CSS animation sends animationend on time scrolled out of view"
+                   : "frames motion: a frame's CSS animation sends animationend on time");
+    if (a!=NULL && (!os64_streq(frames_text_in(a,"x"),"finished") || !os64_streq(frames_text_in(a,"y"),"ended")))
+        printf("  x %s, y %s\n",frames_text_in(a,"x"),frames_text_in(a,"y"));
+    scroll_to(0,0);
+    frames_load_drop();
+    return live-before;
+}
+static size_t frames_motion_events_shown(void) { return frames_motion_events(false); }
+static size_t frames_motion_events_scrolled(void) { return frames_motion_events(true); }
+
 static void frames_motion_cases(void) {
     if (!s_frames_switch) {
         /* Frames off: no Page, no member, nothing of it drawn. */
@@ -148,11 +222,13 @@ static void frames_motion_cases(void) {
     }
     frames_budget(false);
     static size_t (*const cases[])(void)={frames_motion_effects,frames_motion_navigated,frames_motion_buried,
-        frames_motion_gone_frame};
+        frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
-        "frames motion: the gone frame's drop returns the heap"};
+        "frames motion: the gone frame's drop returns the heap",
+        "frames motion: the events' drop returns the heap",
+        "frames motion: the scrolled events' drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

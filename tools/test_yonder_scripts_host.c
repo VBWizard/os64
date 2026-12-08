@@ -20205,8 +20205,9 @@ static size_t frames_member_refused(void) {
  * list's listener, an animation, history listeners and a finalization
  * registry; the root runs its loop through every door (idle callbacks, the
  * view, intersections, resizes, Web Animations, history, cleanup, the
- * census, the budget). The frame's work is not served (the rows booked with
- * F.7.5), and no door is asked of it. */
+ * census, the budget). The frame's work behind those doors is not served
+ * (the rows booked with F.7.5), and no door is asked of it; its animation
+ * is, by its own update step (frames_web_animations). */
 static size_t frames_member_doors(void) {
     char code[1024];
     size_t before=live;
@@ -20239,10 +20240,15 @@ static size_t frames_member_doors(void) {
         yonder_census_sheet_t sheet;
         census_fill(&g.page,&sheet,true);
         yonder_scripts_set_execution_ms(g.page.scripts,7000);
-        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL &&
-              strstr(probe_text_of("out"),"a ")==NULL,
-              "member: the root's loop runs through its doors, the frame's work is not served, and no door is asked of a member");
-        if (strstr(probe_text_of("out"),"a ")!=NULL) printf("  saw %s\n",probe_text_of("out"));
+        static const char *const unserved[]={"a idle","a io","a ro","a mq","a pop","a hash","a cleanup"};
+        bool none=true;
+        for (size_t i=0;i<sizeof(unserved)/sizeof(unserved[0]);i++)
+            none=none && strstr(probe_text_of("out"),unserved[i])==NULL;
+        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL && none,
+              "member: the root's loop runs through its doors, the frame's work they serve is not served, and no door is asked of a member");
+        check(strstr(probe_text_of("out"),"a anim")!=NULL,
+              "member: the frame's Web Animations step is the frame's own, run in the root's display frames");
+        if (!none || strstr(probe_text_of("out"),"a anim")==NULL) printf("  saw %s\n",probe_text_of("out"));
         frames_turn();
         probe_drop();
     }
@@ -20254,8 +20260,7 @@ static size_t frames_member_doors(void) {
  * case that happens to pass. */
 static void frames_member_tripwires(void) {
     static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
-        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step",
-        "web_animations_update","free"};
+        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step","free"};
     check(turns_open(),"member tripwires: a page with two frames admitted");
     Page *a=frames_of(&g.page,"a");
     yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
@@ -20279,8 +20284,7 @@ static void frames_member_tripwires(void) {
             case 7: (void)yonder_scripts_view_step(m,&out); break;
             case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
             case 9: (void)yonder_scripts_resizes_step(m,&out); break;
-            case 10: (void)yonder_scripts_web_animations_update(m,0,16666,&out); break;
-            case 11: yonder_scripts_free(m); break;
+            case 10: yonder_scripts_free(m); break;
             }
             _exit(0);
         }

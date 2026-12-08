@@ -46,6 +46,40 @@ mutants = [
     ('empty-marks-hold-the-cluster', SCRIPTS,
      '        os64_dom_effects_release(dom, oldest);',
      '        os64_dom_effects_release(dom, oldest == UINT64_MAX ? os64_dom_effects_mark(dom) : oldest);', CASES),
+    # A frame's Web Animations update step runs in the root's display frames.
+    ('frames-web-animations-skipped', YONDER,
+     '    if (framing && frames_web_animations(clock, frame_us))',
+     '    if (framing && false && frames_web_animations(clock, frame_us))', CASES),
+    ('member-web-animations-refused', SCRIPTS,
+     '    os64_memset(out, 0, sizeof(*out));\n    if (s != NULL) {\n        s->written = 0;\n'
+     '        s->task_address = NULL;\n        s->task_us = -1;\n    }\n'
+     '    if (s == NULL || s->dead || !os64_dom_web_animations_update(',
+     '    os64_memset(out, 0, sizeof(*out));\n    if (member_refused(s))\n        return false;\n'
+     '    if (s != NULL) {\n        s->written = 0;\n'
+     '        s->task_address = NULL;\n        s->task_us = -1;\n    }\n'
+     '    if (s == NULL || s->dead || !os64_dom_web_animations_update(', CASES),
+    # A frame's running animations keep the display's frames coming.
+    ('frames-step-not-asked-for', YONDER,
+     '        uint64_t stepped = yonder_frame_web_animations_next(c->frame_host);',
+     '        uint64_t stepped = UINT64_MAX;', CASES),
+    # A frame's document reads its own CSS animations.
+    ('member-css-animations-root-only', SCRIPTS,
+     '    if (s->options.css_animations.count != NULL)',
+     '    if (root && s->options.css_animations.count != NULL)', CASES),
+    ('member-css-animations-the-roots', SCRIPTS,
+     '    if (m->options.css_animations.opaque == page)\n        m->options.css_animations.opaque = doc;\n',
+     '', CASES),
+    ('frame-css-animations-none', YONDER,
+     '    if (p != NULL && p != &g.page && p->parent != NULL)\n        return p->timeline;\n',
+     '', CASES),
+    # A frame is laid out with a timeline of its own, which goes with its
+    # document.
+    ('frame-laid-out-without-timeline', YONDER,
+     '    page_timeline(c);\n    bool laid = page_lay_out(c, box.w, box.h, zoom, c);',
+     '    bool laid = page_lay_out(c, box.w, box.h, zoom, c);', CASES),
+    ('frame-timeline-kept-across-documents', YONDER,
+     '    frame_tree_drop(c);\n    flow_timeline_free(c->timeline);\n    c->timeline = NULL;\n',
+     '    frame_tree_drop(c);\n', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

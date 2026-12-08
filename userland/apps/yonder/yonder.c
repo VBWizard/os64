@@ -1163,8 +1163,9 @@ typedef struct Page {
     // empty when it is first laid out to be shown (page_timeline), and
     // replaced each time a tree its layout built is (page_show). The tree
     // points into it, so it goes after the tree and before the document
-    // whose elements it holds. A struct copy of a Page borrows it; only
-    // page_show and page_clear free it.
+    // whose elements it holds. The Page owns it: a struct copy borrows it,
+    // and it is freed when replaced (page_show), when a frame leaves its
+    // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
     // What its animations' frames last cost (Motion). A page that arrives
     // starts with none (arrive_now).
@@ -3925,9 +3926,9 @@ static uint64_t cost_layout_ticks(void);
 // Pages marked going and not yet freed (frames_going, page_child_free):
 // frames_settle runs while any is.
 static int32_t s_frames_going;
-// Frame Pages freed, since the program started: the animation-frame
-// phase's sign that a callback freed Pages its snapshot names
-// (frames_animation_frames).
+// Frame Pages freed, since the program started: the frames' rendering
+// phases' sign that a step freed Pages their snapshot names
+// (frames_rendering_part).
 static uint64_t s_frames_freed;
 
 // The Page after `p` among `root`'s frames, depth first (`root` itself
@@ -4013,9 +4014,9 @@ static void page_children_free(Page *p)
 // frames' hosts departed first (discard, then finish; a BUSY waits for a
 // later pass), then the Page freed. One whose element is still connected
 // (it moved) is born again, unless it has since gained a `sandbox` or a
-// `srcdoc`. A LIVE frame's timers, messages and animation frames run in
-// the window's turns (realms_task, frames_animation_frames). With the
-// switch off none of this runs.
+// `srcdoc`. A LIVE frame's timers, messages, animations' update step and
+// animation frames run in the window's turns (realms_task,
+// frames_rendering_part). With the switch off none of this runs.
 
 // frames_match's walks, since the program started (the host's cases count
 // them: a page with no iframe makes none).
@@ -5833,10 +5834,11 @@ static void frames_resources(void)
 
 // What `c` gathered and laid out of the document it is leaving, let go
 // while that document still is (its sheets, preloads, scrolled boxes,
-// cascade and tree hold nodes of it): what is out is cancelled, the tree,
-// then the cascade it borrows from, then the tables whose sheets the
-// cascade names, freed, and a new serial keeps a finished sheet job of the
-// old table out of the next (sheets_restage's reason). The next document
+// cascade, tree and timeline hold nodes of it): what is out is cancelled,
+// the tree, then the cascade it borrows from, the timeline the tree points
+// into, then the tables whose sheets the cascade names, freed, and a new
+// serial keeps a finished sheet job of the old table out of the next
+// (sheets_restage's reason). The next document
 // is gathered and laid out from nothing, at its top, with no fragment
 // until its commit keeps one (frame_open), and the input states holding
 // the old one's nodes let them go (input_scrub).
@@ -5852,6 +5854,8 @@ static void frame_document_leave(Page *c)
         os64_html_release(page_doc(c), c->box_scrolls[i].node);
     c->nbox_scrolls = 0;
     frame_tree_drop(c);
+    flow_timeline_free(c->timeline);
+    c->timeline = NULL;
     c->frame_scroll = (flow_point_t){0, 0};
     c->frame_fragment[0] = '\0';
     sheets_free(c);
@@ -6071,9 +6075,10 @@ static void frame_scroll_to_fragment(Page *c)
         (void)frame_scroll_set(c, to);
 }
 
-// `c` laid out in `box`, its marks brought level with what it was laid out
-// from, its scroll held inside the new tree, its fragment, if its commit
-// kept one, scrolled to, and the pictures its boxes' layers name, a
+// `c` laid out in `box` with its timeline (page_timeline), its marks
+// brought level with what it was laid out from, its scroll held inside the
+// new tree, its fragment, if its commit kept one, scrolled to, and the
+// pictures its boxes' layers name, a
 // background's or a mask's, sent for (css_pictures, as after the page on
 // screen's layouts): libpage's lists, which pictures_start gathers, hold
 // no sheet's picture, and a mask whose picture is never asked for hides
@@ -6098,6 +6103,7 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     bool restaged = c->frame_restage_owed;
     if (restaged)
         sheets_restage(c, &kept);
+    page_timeline(c);
     bool laid = page_lay_out(c, box.w, box.h, zoom, c);
     if (restaged) {
         if (!laid)
@@ -14942,7 +14948,7 @@ static uint64_t tick_next(void)
 // spend no frames. Rebuild retries and unfinished paints precede another batch.
 // Web Animations' update step is on the same rendering step, before the
 // frame callbacks (script_turn), and both wait for a frame of the display;
-// so do the frame callbacks the page's frames asked for.
+// so do the page's frames' update steps and the callbacks they asked for.
 static uint64_t animation_next(void)
 {
     if (!g.scripts_on || g.covered || g.page.tree == NULL ||
@@ -14952,11 +14958,17 @@ static uint64_t animation_next(void)
     uint64_t step = yonder_scripts_web_animations_next(g.page.scripts);
     if (step < due)
         due = step;
-    // The frames' callbacks, which run in the root's frames (script_turn).
+    // The frames' steps and callbacks, which run in the root's frames
+    // (script_turn).
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
-        uint64_t asked = c->frame_host != NULL ? yonder_frame_animation_next(c->frame_host) : YONDER_NEVER;
+        if (c->frame_host == NULL)
+            continue;
+        uint64_t asked = yonder_frame_animation_next(c->frame_host);
+        uint64_t stepped = yonder_frame_web_animations_next(c->frame_host);
         if (asked < due)
             due = asked;
+        if (stepped < due)
+            due = stepped;
     }
     return due;
 }
@@ -22216,8 +22228,9 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 
 // A frame's one task in its turn (realms_task): a ready script of its
 // document's, else its queued task, by queued_task's rule over its
-// binding. What else a frame's loop would run is not served (DEBTS.md, the
-// rows booked with F.7.5).
+// binding. Its animations' update step and animation frames run in the
+// root's display frames (frames_rendering_part); what else a frame's loop
+// would run is not served (DEBTS.md, the rows booked with F.7.5).
 static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     *what = "script";
@@ -24036,13 +24049,18 @@ static bool script_text_style(void *opaque, const os64_html_node_t *element, os6
 
 // A page's CSS animations as its scripts see them (os64_dom_set_css_animations):
 // the timeline the page on screen shows, made current first when a script
-// asks (getAnimations, as a computed style read lays out); a page not on
+// asks (getAnimations, as a computed style read lays out); a frame's, the
+// timeline its last layout built, which a script's ask does not make
+// current (the DEBTS row on a frame's geometry reads); a page not on
 // screen shows none. The version is the trees shown, since a new tree is
 // what brings a new timeline.
 static flow_timeline_t *css_animations_of(void *opaque, bool current)
 {
     const os64_html_document_t *doc = opaque;
-    if (page_of_doc(doc) != &g.page)
+    Page *p = page_of_doc(doc);
+    if (p != NULL && p != &g.page && p->parent != NULL)
+        return p->timeline;
+    if (p != &g.page)
         return NULL;
     if (current) {
         flow_env_t env;
@@ -24157,20 +24175,22 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
     return false;
 }
 
-// THE FRAMES' ANIMATION FRAMES (F7B3_RULINGS.md § 2): in an open frame
-// of the display, after the root's callbacks, each frame's in tree order,
-// one batch a frame, each stamped with the display frame's time
-// (`frame_us`). A callback can remove a frame, navigate or close, so the
-// frames to serve are taken before any runs (at most FRAMES_SNAPSHOT of
-// them; the rest wait for the next frame of the display), and each is
-// checked before its turn: its context active as admitted and not
-// removed, its host LIVE, its root the page on screen's host and alive
-// (yonder_frame_serves). A frame Page freed since the snapshot
-// (s_frames_freed) ends the phase, since an entry may name it. Whether a
-// frame's batch is due is asked at the pass's time (`clock`), read again
-// after each batch that ran. True when a callback ran.
+// THE FRAMES' PART OF A RENDERING STEP (F7B3_RULINGS.md § 2): in an open
+// frame of the display, each frame's in tree order, one a frame, stamped
+// with the display frame's time (`frame_us`): their Web Animations update
+// steps after the root's (`callbacks` false), then their animation frame
+// callbacks after the root's (`callbacks` true), as HTML runs each step
+// for every document before the next. A step's script can remove a frame,
+// navigate or close, so the frames to serve are taken before any runs (at
+// most FRAMES_SNAPSHOT of them; the rest wait for the next frame of the
+// display), and each is checked before its turn: its context active as
+// admitted and not removed, its host LIVE, its root the page on screen's
+// host and alive (yonder_frame_serves). A frame Page freed since the
+// snapshot (s_frames_freed) ends the phase, since an entry may name it.
+// Whether a frame's step is due is asked at the pass's time (`clock`),
+// read again after each step that ran. True when one ran.
 #define FRAMES_SNAPSHOT 64
-static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
+static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool callbacks)
 {
     yonder_scripts_t *root = g.page.scripts;
     yonder_frame_t *serve[FRAMES_SNAPSHOT];
@@ -24178,7 +24198,8 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
     uint64_t now = pass_ms(clock);
     for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL && n < FRAMES_SNAPSHOT;
          c = frames_next_in(&g.page, c))
-        if (c->frame_host != NULL && yonder_frame_animation_next(c->frame_host) <= now)
+        if (c->frame_host != NULL && (callbacks ? yonder_frame_animation_next(c->frame_host)
+                                                : yonder_frame_web_animations_next(c->frame_host)) <= now)
             serve[n++] = c->frame_host;
     uint64_t freed = s_frames_freed;
     bool ran = false;
@@ -24187,22 +24208,35 @@ static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
             continue;
         os64_js_outcome_t out;
         int64_t began = task_begin(root);
-        if (yonder_frame_animation_fire(serve[i], pass_ms(clock), frame_us, &out)) {
+        if (callbacks ? yonder_frame_animation_fire(serve[i], pass_ms(clock), frame_us, &out)
+                      : yonder_frame_web_animations_update(serve[i], pass_ms(clock), frame_us, &out)) {
             pass_after_task(clock);
-            g.raf_painting = true;
+            if (callbacks)
+                g.raf_painting = true;
             ran = true;
             s_task_realm = yonder_frame_member(serve[i]);
-            task_said(root, true, "animation-frame", &out, began);
+            task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
         }
     }
     return ran;
 }
 
+static bool frames_web_animations(PassClock *clock, uint64_t frame_us)
+{
+    return frames_rendering_part(clock, frame_us, false);
+}
+
+static bool frames_animation_frames(PassClock *clock, uint64_t frame_us)
+{
+    return frames_rendering_part(clock, frame_us, true);
+}
+
 // THE SHOWN PAGE'S TURN: the pass's one ordinary task, the root's or one
 // of its frames' (realms_task), or an idle callback when none ran; then,
-// in an open frame of the display, the due animation callbacks, the root's
-// and then its frames'; then one rendering step. Each task and callback
-// has its own microtask checkpoint.
+// in an open frame of the display, the due Web Animations update steps,
+// the root's and then its frames', and the due animation callbacks in the
+// same order; then one rendering step. Each task and callback has its own
+// microtask checkpoint.
 static bool script_turn(void)
 {
     // A font-capacity retry may have released the old tree. Keep retrying
@@ -24270,6 +24304,8 @@ static bool script_turn(void)
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
     }
+    if (framing && frames_web_animations(clock, frame_us))
+        ran = true;
     if (framing && yonder_scripts_animation_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t frame_began = task_begin(g.page.scripts);
         if (yonder_scripts_animation_fire(g.page.scripts, pass_ms(clock), frame_us, &out)) {

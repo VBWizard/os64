@@ -309,15 +309,14 @@ page's script can see them.
   and says which in one FAILED line on the page's record (`frame: not
   admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
   browsers keep making frames past any such count.
-- **A frame runs its timers, messages and animation frames, and nothing
-  else of its loop.** With `frames = on` a frame's window takes turns with
-  the page's in yonder's loop, one task a pass across the page and its
-  frames in tree order (IFRAME.md F.7.5 as built), so a frame's due timer
-  can wait a pass for each realm with work ahead of it. What a frame's
-  script does not get: its `requestIdleCallback` is never called; its
-  Web Animations stay pending, its CSS animations never tick, and
-  its `ResizeObserver` and `IntersectionObserver` callbacks are never
-  called, until a frame has a layout (F.9); its window hears no `resize`,
+- **A frame runs its timers, messages, animation frames and animations'
+  update step, and nothing else of its loop.** With `frames = on` a
+  frame's window takes turns with the page's in yonder's loop, one task a
+  pass across the page and its frames in tree order (IFRAME.md F.7.5 as
+  built), so a frame's due timer can wait a pass for each realm with work
+  ahead of it. What a frame's script does not get: its
+  `requestIdleCallback` is never called; its `ResizeObserver` and
+  `IntersectionObserver` callbacks are never called; its window hears no `resize`,
   `scroll`, media list change, `popstate` or `hashchange`; and of the
   input that reaches it (F.10.1), its form controls take none and Tab
   never enters it (F.10.2), and a link or a form's sender clicked in it does nothing
