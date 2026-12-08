@@ -525,6 +525,21 @@ static flow_env_t s_env = {
     .paper = PAGE_PAPER,
 };
 
+// THE SETTINGS A LAYOUT IS MADE UNDER, as one word a tree keeps
+// (Page.laid_settings) and compares with now's (laid_view_moved): those
+// its media queries answer (dark pages, reduce motion), whether its
+// animations run (`s_animations`, which hands it a timeline or none), and
+// positioning off (`static_only`). Each is the window's, so a change of
+// one owes every page its layout, a frame's as much as the page on
+// screen's.
+typedef uint8_t LayoutSettings;
+enum { LS_DARK = 1, LS_REDUCE_MOTION = 2, LS_ANIMATIONS = 4, LS_STATIC = 8 };
+static LayoutSettings layout_settings_now(void)
+{
+    return (LayoutSettings)((s_dark ? LS_DARK : 0) | (s_reduce_motion ? LS_REDUCE_MOTION : 0) |
+                            (s_animations ? LS_ANIMATIONS : 0) | (s_env.static_only ? LS_STATIC : 0));
+}
+
 // The shipped DejaVu set, as fonts.conf's defaults name it: what yonder
 // falls back on when the configured families will not all open.
 static const char *const kShipped[OS64_FONT_FAMILY_COUNT][OS64_FONT_FAMILY_STYLES] = {
@@ -1161,7 +1176,8 @@ typedef struct Page {
     // (frame_layout_owes). `said` once the record has said a refusal,
     // until a layout of it succeeds.
     struct {
-        bool on, refused, said, dark, reduced_motion;
+        bool on, refused, said;
+        LayoutSettings settings;
         uint64_t doc, state;
         uint32_t zoom;
         int32_t w, h;
@@ -1251,10 +1267,10 @@ typedef struct Page {
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
     // The form state's version the tree was laid out with (layout_inputs):
     // a control's state moves without the document's version. And the
-    // settings its media queries answered (css_view). laid_view_moved
-    // reads all three.
+    // settings it was laid out under (layout_settings_now). laid_view_moved
+    // reads both.
     uint64_t laid_state;
-    bool laid_dark, laid_reduced_motion;
+    LayoutSettings laid_settings;
     // The page's sheets, and their cascade at the size the tree was laid
     // out at; it is judged again when the size or the sheets change. The
     // tree points into both. `serial` names the page to a sheet's job.
@@ -3322,23 +3338,22 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     p->laid_height = height;
     p->laid_zoom = zoom;
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
-    p->laid_dark = s_dark;
-    p->laid_reduced_motion = s_reduce_motion;
+    p->laid_settings = layout_settings_now();
     p->sheets_changed = false;
     return true;
 }
 
 // What `p`'s tree was laid out from that moves with no change to its
-// document, sheets, size or zoom: the form state, and the settings its
-// media queries answer (dark pages, reduce motion). Why, for the record;
-// NULL when neither moved. The page on screen's restyle and a frame's
-// layout ask it alike.
+// document, sheets, size or zoom: the form state, and the settings it was
+// laid out under (layout_settings_now). Why, for the record; NULL when
+// neither moved. The page on screen's restyle and a frame's layout ask it
+// alike.
 static const char *laid_view_moved(const Page *p)
 {
     os64_page_state_t *state = os64_page_shared_state(page_model(p));
     if (state == NULL || os64_page_state_version(state) != p->laid_state)
         return "restyle: the form state";
-    if (p->laid_dark != s_dark || p->laid_reduced_motion != s_reduce_motion)
+    if (p->laid_settings != layout_settings_now())
         return "restyle: the settings";
     return NULL;
 }
@@ -5825,7 +5840,7 @@ static bool frame_moved(Page *c, uint32_t zoom)
 {
     os64_page_state_t *state = os64_page_shared_state(page_model(c));
     return !c->frame_judged.on || c->frame_judged.doc != c->frame_gathered_at || c->frame_judged.zoom != zoom ||
-           c->frame_judged.dark != s_dark || c->frame_judged.reduced_motion != s_reduce_motion ||
+           c->frame_judged.settings != layout_settings_now() ||
            c->frame_judged.state != (state != NULL ? os64_page_state_version(state) : 0);
 }
 
@@ -5850,8 +5865,7 @@ static void frame_judged_now(Page *c, uint32_t zoom, bool refused, int32_t w, in
     c->frame_judged.doc = c->frame_gathered_at;
     c->frame_judged.state = state != NULL ? os64_page_state_version(state) : 0;
     c->frame_judged.zoom = zoom;
-    c->frame_judged.dark = s_dark;
-    c->frame_judged.reduced_motion = s_reduce_motion;
+    c->frame_judged.settings = layout_settings_now();
     c->frame_judged.w = w;
     c->frame_judged.h = h;
 }
@@ -6834,7 +6848,7 @@ static struct {
     Sheet *sheets;
     int32_t nsheets, ready;
     flow_reuse_inputs_t inputs;
-    bool dark, reduced_motion;
+    LayoutSettings settings;
 } s_measured;
 static Page s_measuring;            // the copy a measured layout is made from
 static void sheets_start(Page *p);
@@ -6884,8 +6898,8 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     bool mine = s_measured.doc == doc && s_measured.model != NULL;
     if (mine && s_measured.version == version && s_measured.width == width &&
         s_measured.height == height && s_measured.zoom == g.zoom && s_measured.serial == p->serial &&
-        s_measured.sheets_ready == p->sheets_ready && s_measured.dark == s_dark &&
-        s_measured.reduced_motion == s_reduce_motion && layout_inputs_same(s_measured.inputs, inputs))
+        s_measured.sheets_ready == p->sheets_ready && s_measured.settings == layout_settings_now() &&
+        layout_inputs_same(s_measured.inputs, inputs))
         return true;
     os64_page_t *model = NULL;
     if (mine && s_measured.version == version)
@@ -6955,7 +6969,7 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     s_measured.zoom = g.zoom;
     s_measured.model = model;
     s_measured.inputs = layout_inputs(&s_measuring, state);
-    s_measured.dark = s_dark; s_measured.reduced_motion = s_reduce_motion;
+    s_measured.settings = layout_settings_now();
     s_measured.cascade = s_measuring.cascade;
     s_measured.tree = s_measuring.tree;
     s_measured.tree_given = s_measuring.tree_given;
@@ -21093,8 +21107,7 @@ static bool script_rebuild(void)
         p->laid_height = next.laid_height;
         p->laid_zoom = next.laid_zoom;
         p->laid_state = next.laid_state;
-        p->laid_dark = next.laid_dark;
-        p->laid_reduced_motion = next.laid_reduced_motion;
+        p->laid_settings = next.laid_settings;
         p->cascade = next.cascade;
         p->sheets = next.sheets;
         p->nsheets = next.nsheets;

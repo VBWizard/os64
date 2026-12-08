@@ -1669,9 +1669,10 @@ static void member_free(yonder_scripts_t *m)
         m->trees = NULL;
     }
     // A member whose tree found no entry: every tree laid out with a member
-    // is its frame Page's, which drops its trees before it lets go of the
-    // member, so none is left to read what its binding held for them. That
-    // is released, and its cluster no longer waits for it.
+    // is its frame Page's, shown or measured, and the Page drops them as it
+    // leaves its document, before it lets go of the member, so none is left
+    // to read what the binding held for them. That is released, and the
+    // cluster no longer waits for the member.
     if (m->refused_in != NULL) {
         Kept *k = m->refused_in;
         m->refused_in = NULL;

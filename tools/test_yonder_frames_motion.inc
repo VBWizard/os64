@@ -126,8 +126,9 @@ static size_t frames_motion_buried(void) {
 /* A tree of the member's that its entry found no memory for, standing
  * while the member's later trees are laid out and go: nothing the binding
  * buried is released while the member lives (member_marks' `refused_in`),
- * since that tree may still read it. `fake_tree` stands for it (a tree
- * of the member's that outlives the frame's later layouts), and `cut` fails the cut-th allocation from its making through
+ * since that tree may still read it. `fake_tree` stands for it (a tree of
+ * the member's that outlives the frame's later layouts, as its measured
+ * layout may), and `cut` fails the cut-th allocation from its making through
  * the frame's first layout: 1 is the entry's, 0 none. Whether the frame is
  * laid out after rounds that bury, and drawn when `held` is asked for (a
  * refused allocation may cost a frame a sheet, which nothing here mends);
@@ -701,6 +702,81 @@ static size_t frames_motion_root_moves(void) {
     return live-before;
 }
 
+/* A steady display frame with the page and a frame each ticking a group
+ * (an opacity animation): neither tick allocates, since the bounds of
+ * every group a tick marks are worked in its tree's own storage. */
+#define FRAMES_MOTION_FADE "<style>@keyframes go{from{opacity:.5}to{opacity:.4}}#b{animation:go 1s linear infinite}</style>"
+static size_t frames_motion_steady(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/fade.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_FADE);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>@keyframes r{from{opacity:.5}to{opacity:.4}}"
+                     "#r{width:10px;height:10px;margin-top:300px;background:#fff;animation:r 1s linear infinite}</style>"
+                     "<iframe id=a src=fade.html></iframe><div id=r></div>","https://fixture.test/page",true);
+    relayout(true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a), ticked=s_frames_ticked;
+    check(a!=NULL && a->moving && start!=0,"frames motion: the frame's group ticks beside the page's");
+    frames_motion_one(start+500,0);
+    size_t asked=attempts;
+    for (int i=1;i<=4;i++)
+        frames_motion_one(start+500+i*40,0);
+    asked=attempts-asked;
+    check(s_frames_ticked==ticked+5 && g.page.motion.tick.had,"frames motion: the page and the frame tick in each display frame");
+    check(asked==0,"frames motion: a steady tick of a page's group and a frame's allocates nothing");
+    if (asked!=0) printf("  %zu allocations in four display frames\n",asked);
+    frames_load_drop();
+    return live-before;
+}
+
+/* THE SETTINGS A FRAME'S LAYOUT WAS MADE UNDER: Run animations turned off
+ * lays the frame out again with no timeline, so it leaves the moving list
+ * and shows its element where its rules put it; turned on, it moves
+ * again. Positioning off, dark pages and reduce motion, each turned on and
+ * off, lay it out again too. */
+static size_t frames_motion_settings(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a);
+    check(a!=NULL && a->moving && start!=0,"frames motion: the frame moves with animations running");
+    frames_motion_one(start+500,0);
+    uint32_t *px=stand_in_shot();
+    bool moved=frames_px(px,120,100)!=0x00ff00u;
+    os64_free(px);
+    motion_use(false,s_reduce_motion);
+    frames_motion_settle();
+    a=frames_of(&g.page,"a");
+    px=stand_in_shot();
+    check(moved && a!=NULL && !a->moving && frames_px(px,120,100)==0x00ff00u,
+          "frames motion: Run animations off lays a moving frame out again, still, at its rules' styles");
+    os64_free(px);
+    motion_use(true,s_reduce_motion);
+    frames_motion_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->moving,"frames motion: Run animations on lays a frame out again with its animations");
+    /* Each of the other settings, on and back off: the frame laid out again
+     * each time, under the settings now. */
+    static const char *const said[]={"positioning","dark pages","reduce motion"};
+    for (int k=0;k<3;k++)
+        for (int on=1;on>=0;on--) {
+            uint64_t given=a!=NULL ? a->tree_given : 0;
+            if (k==0) toggle_positioning();
+            else if (k==1) dark_use(on!=0);
+            else motion_use(s_animations,on!=0);
+            frames_motion_settle();
+            char what[96];
+            snprintf(what,sizeof(what),"frames motion: %s turned %s lays a frame out again",said[k],on ? "on" : "off");
+            check(a!=NULL && a->tree_given!=given && a->laid_settings==layout_settings_now(),what);
+        }
+    frames_load_drop();
+    return live-before;
+}
+
 static size_t frames_motion_events_shown(void) { return frames_motion_events(false); }
 static size_t frames_motion_events_scrolled(void) { return frames_motion_events(true); }
 
@@ -719,7 +795,8 @@ static void frames_motion_cases(void) {
     static size_t (*const cases[])(void)={frames_motion_effects,frames_motion_navigated,frames_motion_buried,
         frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled,frames_motion_list,
         frames_motion_ticks,frames_motion_layouts,frames_motion_three,frames_motion_hidden,frames_motion_over,
-        frames_motion_root_moves,frames_motion_refused,frames_motion_nested,frames_motion_part};
+        frames_motion_root_moves,frames_motion_refused,frames_motion_nested,frames_motion_part,
+        frames_motion_steady,frames_motion_settings};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -735,7 +812,9 @@ static void frames_motion_cases(void) {
         "frames motion: the page's moving boxes' drop returns the heap",
         "frames motion: the refused tick's drop returns the heap",
         "frames motion: the nested frame's drop returns the heap",
-        "frames motion: the small box's drop returns the heap"};
+        "frames motion: the small box's drop returns the heap",
+        "frames motion: the steady groups' drop returns the heap",
+        "frames motion: the settings' drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

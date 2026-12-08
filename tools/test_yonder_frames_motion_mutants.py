@@ -26,6 +26,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+FLOW = 'userland/libflow/flow.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=motion bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's motion
@@ -50,6 +51,15 @@ mutants = [
     ('refused-member-never-releases', SCRIPTS,
      '        os64_dom_effects_release(m->refused_dom, UINT64_MAX);\n        k->members_refused--;',
      '        k->members_refused--;', CASES),
+    # The settings a frame's layout was made under owe it a layout when one moves.
+    ('settings-stamp-without-animations', YONDER,
+     '(s_animations ? LS_ANIMATIONS : 0)', '(s_animations ? 0 : 0)', CASES),
+    ('settings-stamp-without-positioning', YONDER,
+     '(s_env.static_only ? LS_STATIC : 0)', '(s_env.static_only ? 0 : 0)', CASES),
+    # A tick's group bounds are worked in storage the tree keeps.
+    ('tick-group-bounds-made-each-tick', FLOW,
+     '    if (n > tree->tick_bounds_cap) {',
+     '    if (n > 0) {', CASES),
     # A binding whose trees have all gone holds back nothing in its cluster.
     ('empty-marks-hold-the-cluster', SCRIPTS,
      '        os64_dom_effects_release(dom, oldest);',
