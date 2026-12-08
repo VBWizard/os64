@@ -212,9 +212,9 @@ mutants = [
      '        if (!JS_IsException(result)) d_made_in(dom, element, document);\n    }\n    d_string_free(dom, &ns);',
      '    }\n    d_string_free(dom, &ns);', (DOM,)),
     ('formless-button-quiet-without-scripts', YONDER_C,
-     '        bool scripts_own_it = scripts_live() && (', '        bool scripts_own_it = true && (', (SCRIPTS,)),
+     '    bool scripts_own_it = scripts_live() && (', '    bool scripts_own_it = true && (', (SCRIPTS,)),
     ('formless-button-refused-with-scripts', YONDER_C,
-     '        bool scripts_own_it = scripts_live() && (', '        bool scripts_own_it = false && (', (SCRIPTS,)),
+     '    bool scripts_own_it = scripts_live() && (', '    bool scripts_own_it = false && (', (SCRIPTS,)),
     # P1b: EventTarget.prototype holds the methods, and every target reaches it
     ('target-methods-on-node', EVENT_C,
      '        if (d_method(dom, ctx, target, targets[i].name, target_method, targets[i].argc, targets[i].magic) < 0)',
@@ -697,12 +697,12 @@ mutants = [
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'
      '                if (yonder_scripts_report_message',
      '                if (yonder_scripts_report_message', (SCRIPTS,)),
-    ('report-unsaid', YONDER_C, "sizeof(said)) && said[0] != '\\0')\n                    status_rest(said);",
-     "sizeof(said)) && said[0] != '\\0')\n                    (void)said;", (SCRIPTS,)),
+    ('report-unsaid', YONDER_C, "sizeof(said)) &&\n                    said[0] != '\\0')\n                    status_rest(said);",
+     "sizeof(said)) &&\n                    said[0] != '\\0')\n                    (void)said;", (SCRIPTS,)),
     ('refusal-says-its-reason', YONDER_C,
-     "            // The control's own sentence, as the page's report says it.\n            status_rest(sentence);",
-     "            // The control's own sentence, as the page's report says it.\n"
-     "            status_rest(os64_page_reason_name(request.reason));", (SCRIPTS,)),
+     "        // The control's own sentence, as the page's report says it.\n        status_rest(sentence);",
+     "        // The control's own sentence, as the page's report says it.\n"
+     "        status_rest(os64_page_reason_name(request->reason));", (SCRIPTS,)),
     # P5. valueAsNumber, valueAsDate, stepUp and stepDown: a number spelled
     ('time-exponent-ignored', VALUE_C, '            whole = whole * 2 % day;', '            whole = whole % day;', (PAGE,)),
     ('negative-time-fraction-kept', VALUE_C, '    return (int64_t)(day - whole - fraction);',

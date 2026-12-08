@@ -56,6 +56,13 @@ CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=input bash tools/test_yonder_script
 # middle of a frame's input), while a frame's task may not navigate the
 # page round it at all (fi_still's other cases are each such an ask,
 # refused). With the return gone no case can reach it.
+#
+# Nor has inputs_run passing over a queued input of a frame gone for
+# input. frame_input_run's dispatches go through page_event_in, which
+# refuses such a frame, and what it does besides dispatching (but for
+# change_if_edited noting the focused field's value) waits on
+# frame_input_still, which refuses it too, so a frame's input run past the
+# pass-over does nothing a case can see.
 mutants = [
     # The deep hit goes down into a laid-out frame.
     ('frame-hit-no-descent', FRAMES,
@@ -123,14 +130,11 @@ mutants = [
       '                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, NULL, 0);',
       ' || (p != &g.page && at == NULL && mouse && false))'), CASES),
     # A frame that goes is gone for input at its mark, not at its free: its
-    # queued input is passed over, its element still connected and its
-    # host serving when it goes by gaining a sandbox; and the document
-    # after it owes nothing for the last one's pointer.
+    # element still connected and its host serving when it goes by gaining
+    # a sandbox; and the document after it owes nothing for the last one's
+    # pointer.
     ('frame-going-not-gone', YONDER,
      '        input_going(c);\n    }\n}', '        (void)input_going;\n    }\n}', CASES),
-    ('frame-going-input-run', YONDER,
-     '            if (in.doc == page_doc(in.page) && !page_gone_for_input(in.page))',
-     '            if (in.doc == page_doc(in.page))', CASES),
     ('frame-scrub-keeps-stale', FRAMES,
      '    c->frame_handlers_scanned = false;\n    c->frame_pointer_stale = false;\n',
      '    c->frame_handlers_scanned = false;\n', CASES),
@@ -141,7 +145,7 @@ mutants = [
     # inputs; a cancelled one and another button's do not.
     ('frame-focus-cancelled-press-classic', YONDER,
      '        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))\n            s_focus_want = p;',
-     '        if (in->kind == IN_MOUSEDOWN && frame_input_still(p, id, doc))\n            s_focus_want = p;', CASES),
+     '        if (in->kind == IN_MOUSEDOWN && (prevented || true) && frame_input_still(p, id, doc))\n            s_focus_want = p;', CASES),
     ('frame-focus-press-up-front-classic', YONDER,
      '    if (!scripts_live() || at == NULL)\n        s_focus_want = inner;',
      '    s_focus_want = inner;', CASES),
@@ -257,7 +261,8 @@ mutants = [
      '    if (d->group) d->group->epoch++;\n    d_versions_moved();\n', '    if (d->group) d->group->epoch++;\n', CASES),
     # A frame's widgets are clipped to its view less its own bars.
     ('forms-climb-ignores-bars', YONDER,
-     '        if (bars)\n            frame_view_unbarred(c, &w, &h);\n', '', CASES),
+     '        if (bars)\n            frame_view_unbarred(c, &w, &h);\n',
+     '        if (bars && false)\n            frame_view_unbarred(c, &w, &h);\n', CASES),
     # Going is the chain's: a frame inside a going frame is gone for input.
     ('frame-going-own-only', YONDER,
      '    for (; p != NULL && p->parent != NULL; p = p->parent)\n        if (p->frame_going)\n            return true;\n    return false;',
@@ -288,7 +293,7 @@ mutants = [
     # A press inside a frame's control is the control's.
     ('frame-pressed-no-climb', POINTER,
      '    for (const os64_html_node_t *n = node; n != NULL && c->fw_own > 0; n = os64_html_flat_parent(doc, n))',
-     '    for (const os64_html_node_t *n = node; n != NULL && c->fw_own > 0; n = NULL)', CASES),
+     '    for (const os64_html_node_t *n = node; n != NULL && c->fw_own > 0; (void)doc, n = NULL)', CASES),
     # A scriptless frame's control takes the press replayed into libui.
     ('frame-scriptless-no-replay', POINTER,
      '            ui_dispatch(&action->native);\n            action->replayed = true;\n            return;\n        }\n'

@@ -1622,6 +1622,13 @@ static void fi_forms_cost(bool modern) {
                            "document.getElementById('f1').addEventListener('input',function(){window.n=(window.n||0)+1})"
                            "</script>",modern);
     check(a!=NULL && g.page.frames_with_controls==17,fi_name(name,sizeof(name),"seventeen frames with controls"));
+    /* The frames' compare is skipped while the epochs stand still, so a
+     * state born, which reads a version nothing moved, moves the epoch. */
+    uint64_t epoch=os64_page_state_epoch();
+    os64_page_state_t *born=os64_page_state_create((os64_html_document_t *)page_doc(&g.page),0);
+    check(born!=NULL && os64_page_state_epoch()!=epoch,
+          fi_name(name,sizeof(name),"a form state born moves the epoch the frames' compare is gated on"));
+    os64_page_state_free(born);
     fi_ui_click(110,60);
     fi_pass();
     uint64_t lists=s_forms_lists, compares=s_forms_tree_compares, own=a!=NULL ? a->fw_places : 0, others=0;
@@ -1909,7 +1916,7 @@ static void fi_still(bool modern) {
     fi_key('x');
     fi_key('\r');
     check(a!=NULL && a->frame_going && fi_log_is(a,"change") &&
-          frames_record_count("form sent by Enter in a frame's field")==0,
+          frames_record_count("form sent by Enter in a frame's field")==0 && frames_record_count("form refused")==0,
           fi_name(name,sizeof(name),"a frame re-inserted by its own change handler during Enter sends no submit and no record line"));
     if (a==NULL || !fi_log_is(a,"change")) fi_report("re-inserted during Enter",a);
     fi_settle();
@@ -2069,14 +2076,20 @@ static void fi_bars(bool modern) {
 /* "GOING" IS THE CHAIN'S (page_gone_for_input): a frame inside a frame
  * that goes is gone for input with it. Its field's input handler moving
  * the outer frame (re-inserted: going at once) leaves it no change and no
- * blur; a timer removing the outer frame while its host is slow to depart
- * leaves its field nothing to hear of what the person does next. */
+ * blur; its change handler doing so during Enter leaves it no submit and
+ * the root's record no line; a timer removing the outer frame while its
+ * host is slow to depart leaves its field nothing to hear of what the
+ * person does next. The outer frame moves when the root's `moveA` names
+ * the event. */
 static void fi_chain_inner(void) {
     fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,
-                FI_W_CHILD "<input id=g1><p id=log></p><script>var g1=document.getElementById('g1');"
-                "g1.addEventListener('input',function(){L('input');if(top.moveA){var a=top.document.getElementById('a');"
-                "top.document.body.appendChild(a);a.contentWindow}});"
-                "g1.addEventListener('change',function(){L('change')});g1.addEventListener('blur',function(){L('blur')})"
+                FI_W_CHILD "<form id=gf><input id=g1></form><p id=log></p><script>var g1=document.getElementById('g1');"
+                "function moveA(type){if(top.moveA!==type)return;var a=top.document.getElementById('a');"
+                "top.document.body.appendChild(a);a.contentWindow}"
+                "g1.addEventListener('input',function(){L('input');moveA('input')});"
+                "g1.addEventListener('change',function(){L('change');moveA('change')});"
+                "g1.addEventListener('blur',function(){L('blur')});"
+                "document.getElementById('gf').addEventListener('submit',function(){L('submit')})"
                 "</script>");
 }
 static void fi_chain(bool modern) {
@@ -2088,7 +2101,7 @@ static void fi_chain(bool modern) {
      * (contentWindow), so only the Modern Web's marks it going in the task. */
     if (modern) {
         fi_chain_inner();
-        a=fi_page_around("<script>var moveA=true</script>","","https://fixture.test/f.html",outer,modern);
+        a=fi_page_around("<script>var moveA='input'</script>","","https://fixture.test/f.html",outer,modern);
         gf=a!=NULL ? frames_of(a,"g") : NULL;
         fi_ui_click(110,60);
         check(gf!=NULL && fi_focused(gf,"g1"),fi_name(name,sizeof(name),"the inner frame's field has the focus"));
@@ -2100,6 +2113,19 @@ static void fi_chain(bool modern) {
         check(fi_log_is(gf,"input") && g.ui.focus==&g.view,
               fi_name(name,sizeof(name),"a frame inside a going frame hears no change and no blur"));
         if (!fi_log_is(gf,"input")) fi_report("inside a going frame",gf);
+        fi_settle();
+        frames_load_drop();
+
+        fi_chain_inner();
+        a=fi_page_around("<script>var moveA='change'</script>","","https://fixture.test/f.html",outer,modern);
+        gf=a!=NULL ? frames_of(a,"g") : NULL;
+        fi_ui_click(110,60);
+        fi_key('x');
+        fi_key('\r');
+        check(a!=NULL && a->frame_going && fi_log_is(gf,"input|change") &&
+              frames_record_count("form sent by Enter in a frame's field")==0 && frames_record_count("form refused")==0,
+              fi_name(name,sizeof(name),"Enter in a frame inside a frame its change handler moves sends no submit and no record line"));
+        if (!fi_log_is(gf,"input|change")) fi_report("Enter inside a going frame",gf);
         fi_settle();
         frames_load_drop();
     }

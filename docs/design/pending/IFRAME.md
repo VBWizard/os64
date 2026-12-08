@@ -959,7 +959,7 @@ handler for each kind of input asking the window to a local file
 by its own handler sending nothing, a press on a button's span, a
 scriptless frame's controls with scripts on and off, validation by
 Enter, key and click, a full-width field clipped short of the frame's
-bar, a frame in a going frame hearing nothing, a navigation ending only
+bar, a frame in a going frame hearing and sending nothing, a navigation ending only
 its own frame's press; ten Tabs making no compare, ten keys in a frame's
 field beside sixteen frames making no build, no compare and at most a
 place a key of that frame alone, an idle pass of the loop over 64 frames
