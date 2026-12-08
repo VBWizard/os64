@@ -554,7 +554,7 @@ static void dom_element_scroll_cases(void)
     scroll_fake = &s;
     os64_dom_set_geometry(f.binding, fake_scroll_geometry, &s);
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box};
+    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box, false};
     os64_dom_set_view(f.binding, &view);
     dom_script(&f, GEOMETRY_ASSERT
         "var box=document.getElementById('box');"
