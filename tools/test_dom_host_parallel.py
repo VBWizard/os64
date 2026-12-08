@@ -3,7 +3,7 @@
 
     tools/test_dom_host_parallel.py                 16 parts at a time
     tools/test_dom_host_parallel.py --jobs 8 --deadline 1800
-    tools/test_dom_host_parallel.py --expect 485199,14577
+    tools/test_dom_host_parallel.py --against serial.log
 
 tools/test_dom_host.sh runs the whole run as one process per profile, one
 case family after another, on one core: the gate for libdom, libjs and
@@ -26,8 +26,9 @@ the whole run's summary line, and the sums of its counts, for each profile,
 are what one serial run prints. tools/test_dom_host_families.py holds that
 every case family of the whole run is in exactly one part; this script
 holds that each part it was told of ran once per profile and printed one
-summary. The two profiles run the same cases, so their sums must agree;
---expect compares them with a serial run's numbers as well.
+summary. --against reads a serial run's output and fails when a profile's
+sums are not what that profile printed there. (The profiles do not count
+alike: the sanitized engine's own allocations are refused in turn too.)
 
 A part that fails, crashes (an ASan report is in its log), prints no
 summary or passes its deadline fails the run, named with its log's path,
@@ -141,15 +142,29 @@ def list_parts(probe):
     return parts
 
 
+def serial_counts(text):
+    """{profile: (checks, failed, sweeps)} from a serial run's output, each
+    profile's the summary line after its `DOM profile:` line."""
+    counts = {}
+    for profile, summary in re.findall(r"DOM profile: (\S+)\n(?:.*\n)*?.*?(DOM host: .*)", text):
+        found = SUMMARY.search(summary)
+        if found:
+            counts[profile] = tuple(int(n) for n in found.groups())
+    return counts
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--jobs", type=int, default=16, help="parts at once, and compiles at once (default 16)")
     ap.add_argument("--deadline", type=int, default=1800, help="seconds a part may take (default 1800)")
-    ap.add_argument("--expect", help="CHECKS,SWEEPS a serial run printed; each profile's sums must match")
+    ap.add_argument("--against", help="the output of tools/test_dom_host.sh on this tree; each profile's "
+                    "sums must be what it printed")
     args = ap.parse_args()
-    expect = tuple(int(n) for n in args.expect.split(",")) if args.expect else None
-    if expect is not None and len(expect) != 2:
-        ap.error("--expect takes CHECKS,SWEEPS")
+    expect = None
+    if args.against:
+        expect = serial_counts(Path(args.against).read_text(errors="replace"))
+        if sorted(expect) != sorted(PROFILES):
+            ap.error(f"{args.against}: no summary for {', '.join(p for p in PROFILES if p not in expect)}")
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     work = Path(tempfile.mkdtemp(prefix="os64-dom-host-parallel."))
@@ -244,15 +259,15 @@ def run(args, expect, work):
         busy = sum(r[3] for r in mine)
         print(f"DOM profile {profile}: {sums[profile][0]} checks, {sums[profile][1]} failed; binding "
               f"allocation sweeps={sums[profile][2]} ({len(counted)} parts, {busy:.0f}s of work)")
-    if ok and sums[PROFILES[0]] != sums[PROFILES[1]]:
-        print("DOM host parallel: the two profiles counted differently, though they run the same cases")
-        ok = False
-    if ok and expect is not None:
+    if expect is not None:
         for profile in PROFILES:
-            if (sums[profile][0], sums[profile][2]) != expect:
-                print(f"DOM host parallel: {profile} counted {sums[profile][0]} checks and "
-                      f"{sums[profile][2]} sweeps; the serial run's were {expect[0]} and {expect[1]}")
+            if sums[profile] != expect[profile]:
+                print(f"DOM host parallel: {profile} counted {sums[profile][0]} checks, {sums[profile][1]} "
+                      f"failed and {sums[profile][2]} sweeps; the serial run's were {expect[profile][0]}, "
+                      f"{expect[profile][1]} and {expect[profile][2]}")
                 ok = False
+            else:
+                print(f"DOM host parallel: {profile} counted what the serial run did")
 
     print("DOM host parallel: longest parts")
     for profile, part, verdict, seconds, maxrss, _, _ in sorted(results, key=lambda r: -r[3])[:12]:

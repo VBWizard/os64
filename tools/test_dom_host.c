@@ -701,16 +701,24 @@ static void dom_global_miss_cases(void)
 /* THE WHOLE RUN IN PARTS. Every case family of the whole run sits in one
  * `if(dom_part("name")){...}` block, so the whole run can also be run a part
  * at a time, each in a process of its own (tools/test_dom_host_parallel.py),
- * and come to the same checks: --part NAME runs one part and --parts names
+ * and come to the same checks: --part NAME runs one part, --part A,B,... the
+ * parts named, in the whole run's order, in one process, and --parts names
  * them all, running nothing. tools/test_dom_host_families.py fails a family
  * of the whole run that is in no part or in two. */
 static const char *dom_part_only;
 static bool dom_part_listing;
 static unsigned dom_part_hits;
+static bool dom_part_named(const char *name)
+{
+    size_t length=strlen(name);
+    for(const char *at=dom_part_only;at;at=strchr(at,',')?strchr(at,',')+1:NULL)
+        if(!strncmp(at,name,length)&&(at[length]==','||!at[length]))return true;
+    return false;
+}
 static bool dom_part(const char *name)
 {
     if(dom_part_listing){puts(name);return false;}
-    if(dom_part_only&&strcmp(dom_part_only,name))return false;
+    if(dom_part_only&&!dom_part_named(name))return false;
     dom_part_hits++;
     return true;
 }
@@ -930,7 +938,11 @@ int main(int argc, char **argv)
         if(dom_part("attributes-allocation-sweeps")){attributes_allocation_cases();}
     }
     if(dom_part_listing)return 0;
-    if(dom_part_only&&!dom_part_hits){fprintf(stderr,"DOM host: no part is named %s (--parts lists them)\n",dom_part_only);return 2;}
+    if(dom_part_only){
+        unsigned named=1;
+        for(const char *at=dom_part_only;(at=strchr(at,','));at++)named++;
+        if(dom_part_hits!=named){fprintf(stderr,"DOM host: %s names %u parts and %u ran (--parts lists them)\n",dom_part_only,named,dom_part_hits);return 2;}
+    }
     printf("DOM host: %u checks, %u failed; binding allocation sweeps=%zu\n", checks, failures, dom_sweeps);
     return failures ? 1 : 0;
 }
