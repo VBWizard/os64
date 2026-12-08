@@ -609,8 +609,9 @@ static void frames_view_cadence(const char *html_type) {
  * last read a thousand times in a task, walk no Page more than ten reads
  * do; a touched about:blank, which the cluster keeps, answers no Page once
  * its frame navigates, and the new document answers the frame; a removed
- * frame's reads answer zeros, not an exception; and a document the
- * cluster keeps past its frame's free answers no Page. The host build
+ * frame's reads answer zeros, not an exception; a document the cluster
+ * keeps past its frame's free answers no Page; and a frame marked going,
+ * not yet freed, answers its Page and reads zeros. The host build
  * compares every answer with a walk (YONDER_PAGE_OF_DOC_CHECK). */
 static void frames_doc_slot(const char *html_type) {
     fake_answer(NULL,"https://fixture.test/q.html",200,html_type,"<style>body{margin:0}</style><p id=x>q</p>");
@@ -659,6 +660,25 @@ static void frames_doc_slot(const char *html_type) {
     frames_reads_settle();
     check(frames_of(&g.page,"a")==NULL && (!kept_new || page_of_doc(shown)==NULL),
           "frames doc: once the frame is freed, a document the cluster keeps answers no Page");
+    frames_load_drop();
+
+    /* A frame whose element gains `sandbox` goes with its context alive
+     * (frames_iframe): marked going and not yet freed, its document still
+     * answers its Page, and its reads answer zeros as one with nothing
+     * laid out, not a layout of the document as if it were a page. */
+    frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=n.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_reads_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && frames_js("var f=document.getElementById('a');window.D=f.contentDocument;f.setAttribute('sandbox','')"),
+          "frames doc: the parent keeps its frame's document and gives the frame a sandbox");
+    frames_match(&g.page,page_doc(&g.page));
+    check(a!=NULL && g.page.first_child==a && a->frame_going && page_of_doc(page_doc(a))==a,
+          "frames doc: the frame marked going, not yet freed, still answers from its document");
+    check(frames_js("document.getElementById('r').textContent=(function(){try{return [D.body.offsetWidth,"
+                    "D.body.getBoundingClientRect().width,String(D.elementFromPoint(1,1))].join()}catch(e){return e.name}})()") &&
+          probe_text_is("r","0,0,null"),
+          "frames doc: a going frame's reads answer zeros and no element, not its document laid out as a page");
     frames_load_drop();
 }
 
