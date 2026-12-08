@@ -447,6 +447,18 @@ this constructor only behind its private Streams factory; page JavaScript has
 no API for assigning neutral ownership. The generated engine identity changes
 with the patch; the wrapper's public configuration and value layouts do not.
 
+Patch 0051 adds `JS_NewCFunctionDataOwnRealm` for a host binding's members:
+its body is handed the function's defining context, as a generic C function's
+is, instead of the incoming one, so what the body makes, throws or queues with
+its `ctx` is its own realm's whoever calls it. The native call pair still
+records the incoming context, so NATIVE_CALLER names the caller and CURRENT
+the defining realm. `JS_GetFunctionRealm`, job ownership, budget charging and
+installation tagging are those of `JS_NewCFunctionData`. The flag shares the
+four bytes 0021's flag used, so the per-function record stays 24 bytes, which
+the engine asserts at build. An exception the body throws is still the
+runtime's one pending exception, caught by whichever caller's frame is
+running.
+
 Patch 0040 adds `JS_EnqueueJobNeutralSettings` for a trusted native algorithm
 that needs checked execution settings without an author entry, backup or source
 record. Unlike raw neutral ownership, its explicit bit admits settings queries
@@ -578,7 +590,9 @@ CURRENT follows the executing realm: explicit host preparation, bytecode
 activation/resumption, native function entry and supported built-in call
 classes. It is independent of script-provenance presence and incumbent
 suppression. C-function-data and optimized-iterator bodies retain their
-incoming `ctx` argument while CURRENT reports their defining realm. Bound and
+incoming `ctx` argument while CURRENT reports their defining realm; a data
+function made with `JS_NewCFunctionDataOwnRealm` (patch 0051) is handed its
+defining context instead, and CURRENT and NATIVE_CALLER read the same. Bound and
 proxy dispatch preserve current until a target or trap enters its own context.
 Unknown custom call classes mask CURRENT; the wrapper refuses the query
 instead of assigning the surrounding caller's realm to unclassified code.
@@ -1446,7 +1460,8 @@ borrowed pair beyond the native invocation.
 
 Generic C functions receive their defining context as their callback argument;
 data functions receive the incoming context while retaining their defining
-context. Optimized `iterator_next` callbacks also receive the incoming context;
+context, except that an own-realm data function (patch 0051) receives its
+defining context and the pair still records the incoming one. Optimized `iterator_next` callbacks also receive the incoming context;
 their direct dispatcher checks executable containment and records an opt-in
 native execution scope before invoking the callback, without boxing its result.
 The query preserves those conventions. Nested calls restore the

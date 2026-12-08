@@ -1247,6 +1247,11 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 /* Whether `value` is the very object `held` holds (false for NULL): the
  * brand check of a member of an object the binding makes one of. */
 bool d_same_object(JSValueConst value, const DValue *held);
+/* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
+ * 0051): its body is handed the context it was made in, whoever calls it,
+ * so what a frame's member makes, throws and measures for its parent is
+ * the frame's, as WebIDL's operations and attributes run in their own
+ * realm. The caller is still NATIVE_CALLER, for the checks that ask. */
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic);
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,

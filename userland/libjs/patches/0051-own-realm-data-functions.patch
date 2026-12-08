@@ -1,0 +1,83 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -6841,10 +6841,16 @@
+     uint8_t length;
+     uint8_t data_len;
+     uint16_t magic;
+-    BOOL neutral_job; /* trusted host continuation; realm identity is retained */
++    uint8_t neutral_job; /* trusted host continuation; realm identity is retained */
++    uint8_t own_realm; /* the body runs in `realm`, as a plain C function's does */
+     JSValue data[0];
+ } JSCFunctionDataRecord;
+
++/* Every data function carries this record: the two flags share the four
++   bytes 0021's flag had, and a field that grows it stops the build here. */
++_Static_assert(sizeof(JSCFunctionDataRecord) == 24, "JSCFunctionDataRecord grew");
++_Static_assert(offsetof(JSCFunctionDataRecord, data) == 24, "JSCFunctionDataRecord's data moved");
++
+ static void js_c_function_data_finalizer(JSRuntime *rt, JSValue val)
+ {
+     JSCFunctionDataRecord *s = JS_GetOpaque(val, JS_CLASS_C_FUNCTION_DATA);
+@@ -6905,10 +6911,12 @@
+         const JSLedgerHooks *hooks = rt->ledger_hooks;
+         void *opaque = rt->ledger_opaque;
+         hooks->native_enter(opaque, s->func, s->magic);
+-        result = s->func(ctx, this_val, argc, arg_buf, s->magic, s->data);
++        result = s->func(s->own_realm ? s->realm : ctx, this_val, argc, arg_buf, s->magic, s->data);
+         hooks->native_leave(opaque);
+     } else {
+-        result = s->func(ctx, this_val, argc, arg_buf, s->magic, s->data);
++        /* The contexts above are set from the incoming ctx either way; only
++           the body's own ctx follows the flag. */
++        result = s->func(s->own_realm ? s->realm : ctx, this_val, argc, arg_buf, s->magic, s->data);
+     }
+     rt->settings_current = previous_current;
+     rt->native_caller_context = previous_caller;
+@@ -6939,6 +6947,7 @@
+     s->data_len = data_len;
+     s->magic = magic;
+     s->neutral_job = FALSE;
++    s->own_realm = FALSE;
+     for(i = 0; i < data_len; i++)
+         s->data[i] = JS_DupValue(ctx, data[i]);
+     JS_SetOpaque(func_obj, s);
+@@ -6961,6 +6970,23 @@
+     }
+     return function;
+ }
++
++/* A binding's member: its body is handed the context it was made in, as a
++   plain C function's is, so what it makes, throws and queues with `ctx`
++   belongs to its own realm whoever calls it. NATIVE_CALLER still names the
++   caller and CURRENT the defining realm; the function's realm and its job
++   ownership are JS_NewCFunctionData's. */
++JSValue JS_NewCFunctionDataOwnRealm(JSContext *ctx, JSCFunctionData *func,
++                                   int length, int magic, int data_len,
++                                   JSValueConst *data)
++{
++    JSValue function = JS_NewCFunctionData(ctx, func, length, magic, data_len, data);
++    if (!JS_IsException(function)) {
++        JSCFunctionDataRecord *s = JS_GetOpaque(function, JS_CLASS_C_FUNCTION_DATA);
++        s->own_realm = TRUE;
++    }
++    return function;
++}
+
+ static JSContext *js_autoinit_get_realm(JSProperty *pr)
+ {
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1388,6 +1388,13 @@
+ JSValue JS_NewCFunctionDataNeutral(JSContext *ctx, JSCFunctionData *func,
+                                   int length, int magic, int data_len,
+                                   JSValueConst *data);
++/* A data function whose body is handed the context that made it, as a plain
++   C function's is, instead of the caller's. NATIVE_CALLER still names the
++   caller and CURRENT the defining realm; JS_GetFunctionRealm, job ownership,
++   budget charging and installation tagging are JS_NewCFunctionData's. */
++JSValue JS_NewCFunctionDataOwnRealm(JSContext *ctx, JSCFunctionData *func,
++                                   int length, int magic, int data_len,
++                                   JSValueConst *data);
+
+ static inline JSValue JS_NewCFunction(JSContext *ctx, JSCFunction *func, const char *name,
+                                       int length)

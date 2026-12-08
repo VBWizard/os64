@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's members in its own realm</title>
+<!-- A member called through a frame's window runs in the frame's realm:
+     what it makes, throws and measures is the frame's (IFRAME.md F.7.21,
+     patch 0051). -->
+<style>
+body{margin:0;background:#e9ece4;color:#262b22;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#5f6a55;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{display:block;width:280px;height:170px;border:2px solid #7a8a6a;margin:12px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / OWN REALM</p>
+<h1>A frame's members answer in the frame's realm</h1>
+<p>The frame below is 280 px wide and of this page's origin. This page
+calls the frame's members through its window: the frame's
+<code>matchMedia</code> measures the frame, the frame's canvas draws a
+green square and a word through a context this page asked for, and what
+the frame's members make or throw is the frame's. With
+<code>frames = on</code> every line reads <code>pass</code> and the title
+is <code>frames realm 6/6</code>; with it off the frame loads nothing and
+the title is <code>frames realm 0/6</code>.</p>
+<iframe id="frame" src="frames-realm-child.html"></iframe>
+<ol id="out"></ol>
+<script>
+function attempt(f) { try { return f(); } catch (e) { return false; } }
+function thrown(f) { try { f(); } catch (e) { return e; } return null; }
+function say() {
+    var w = document.getElementById('frame').contentWindow;
+    var ready = attempt(function () { return w.document.getElementById('art') !== null; });
+    var results = [
+        ["the frame's matchMedia, called from here, measures the frame (280 px)", ready && attempt(function () {
+            var m = w.matchMedia('(max-width: 300px)');
+            return m.matches && m instanceof w.MediaQueryList && !(m instanceof MediaQueryList);
+        })],
+        ["the frame's getComputedStyle, called from here, is the frame's", ready && attempt(function () {
+            var c = w.getComputedStyle(w.document.getElementById('art'));
+            return c instanceof w.CSSStyleDeclaration && c.width === '120px';
+        })],
+        ["the frame's canvas context, asked for from here, is the frame's and draws", ready && attempt(function () {
+            var g = w.document.getElementById('art').getContext('2d');
+            g.fillStyle = '#2f8a3f'; g.fillRect(0, 0, 120, 60);
+            g.fillStyle = '#fff'; g.font = '16px sans-serif'; g.fillText('own realm', 18, 36);
+            return g instanceof w.CanvasRenderingContext2D && !(g instanceof CanvasRenderingContext2D);
+        })],
+        ["new w.Image() is an image of the frame's document", ready && attempt(function () {
+            var i = new w.Image(4, 4);
+            return i instanceof w.HTMLImageElement && i.ownerDocument === w.document;
+        })],
+        ["the frame's createElement('') throws the frame's DOMException", ready && attempt(function () {
+            var e = thrown(function () { w.document.createElement(''); });
+            return e instanceof w.DOMException && !(e instanceof DOMException) && e.name === 'InvalidCharacterError';
+        })],
+        ["the frame's appendChild(1) throws the frame's TypeError", ready && attempt(function () {
+            var e = thrown(function () { w.document.body.appendChild(1); });
+            return e instanceof w.TypeError && !(e instanceof TypeError);
+        })]
+    ];
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    document.title = 'frames realm ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+// The frame loads after this page's first layout: wait for its canvas, at
+// most ten seconds.
+var polls = 0, poll = setInterval(function () {
+    var w = document.getElementById('frame').contentWindow;
+    if (attempt(function () { return w.document.getElementById('art') !== null; }) || ++polls === 40) {
+        clearInterval(poll);
+        say();
+    }
+}, 250);
+</script>
+</main>

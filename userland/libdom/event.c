@@ -2368,7 +2368,7 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         result = d_accessor(dom, ctx, prototype, members[i].name, event_member, members[i].magic, members[i].writable);
     for (size_t i = 0; result >= 0 && i < sizeof(methods) / sizeof(methods[0]); i++)
         result = d_method(dom, ctx, prototype, methods[i].name, event_member, methods[i].argc, methods[i].magic);
-    JSValue constructor = result >= 0 ? JS_NewCFunctionData(ctx, event_construct, 1, 0, 1, &dom->anchor->value)
+    JSValue constructor = result >= 0 ? JS_NewCFunctionDataOwnRealm(ctx, event_construct, 1, 0, 1, &dom->anchor->value)
                                       : JS_EXCEPTION;
     if (JS_IsException(constructor)) {
         JS_FreeValue(ctx, prototype);
@@ -2713,9 +2713,10 @@ int d_event_handler_named(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
     os64_strcopy(name + 2, sizeof(name) - 2, type);
     JSValue data[2] = {JS_DupValue(ctx, dom->anchor->value), JS_NewString(ctx, type)};
     JSAtom atom = JS_IsException(data[1]) ? JS_ATOM_NULL : JS_NewAtom(ctx, name);
-    JSValue get = atom == JS_ATOM_NULL ? JS_EXCEPTION : JS_NewCFunctionData(ctx, named_handler_property, 0, 0, 2, data);
+    JSValue get = atom == JS_ATOM_NULL ? JS_EXCEPTION
+                                       : JS_NewCFunctionDataOwnRealm(ctx, named_handler_property, 0, 0, 2, data);
     JSValue set = JS_IsException(get) ? JS_EXCEPTION
-                                      : JS_NewCFunctionData(ctx, named_handler_property, 1, D_SET, 2, data);
+                                      : JS_NewCFunctionDataOwnRealm(ctx, named_handler_property, 1, D_SET, 2, data);
     JS_FreeValue(ctx, data[0]);
     JS_FreeValue(ctx, data[1]);
     if (JS_IsException(set)) {

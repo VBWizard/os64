@@ -11,7 +11,8 @@
  * intrinsics of the binding it is given, which took them before any page
  * ran (d_clone_setup), throwing in the context it is given, which may be
  * another realm's (a window's postMessage passes its method's binding and
- * the caller's context). It knows an object by its engine class, which
+ * the context its member was handed, which is the caller's through a
+ * cross-origin window's wrapper). It knows an object by its engine class, which
  * every realm of a runtime shares, so a value of any realm is written as
  * what it is; the objects it refuses by identity (location and the others
  * below) are its own binding's only (DEBTS.md). d_clone_read builds the copy in the realm of the context IT

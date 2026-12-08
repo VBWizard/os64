@@ -58,6 +58,21 @@ static JSValue native_context_data(JSContext *ctx, JSValueConst self, int argc,
     return result;
 }
 
+/* Patch 0051's member: magic 0 probes (its ctx is the defining context, as a
+ * generic function's is, while the pair still names the caller), 1 throws a
+ * TypeError made with its ctx, 2 makes that throw uncatchable. Installed with
+ * JS_NewCFunctionData too, where the same body throws the caller's TypeError. */
+static JSValue native_context_own(JSContext *ctx, JSValueConst self, int argc,
+                                   JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)self; (void)argc; (void)argv; (void)data;
+    if (magic == 0) return native_context_probe(ctx, false);
+    native_context_fixture->calls++;
+    JSValue thrown = JS_ThrowTypeError(ctx, "own realm");
+    if (magic == 2) JS_SetUncatchableException(ctx, true);
+    return thrown;
+}
+
 static JSValue native_context_getter(JSContext *ctx, JSValueConst self)
 {
     (void)self;
@@ -125,6 +140,11 @@ static void native_call_context_cases(void)
                   JS_SetPropertyStr(ctx, global, "neutralProbe", JS_NewCFunctionDataNeutral(ctx, native_context_data, 0, 0, 0, NULL)) == 1 &&
                   JS_SetPropertyStr(ctx, global, "Ctor", JS_NewCFunction2(ctx, native_context_constructor, "Ctor", 0, JS_CFUNC_constructor, 0)) == 1,
                   "generic data neutral and constructor fixtures installed");
+            check(JS_SetPropertyStr(ctx, global, "ownRealmProbe", JS_NewCFunctionDataOwnRealm(ctx, native_context_own, 0, 0, 0, NULL)) == 1 &&
+                  JS_SetPropertyStr(ctx, global, "ownRealmThrow", JS_NewCFunctionDataOwnRealm(ctx, native_context_own, 0, 1, 0, NULL)) == 1 &&
+                  JS_SetPropertyStr(ctx, global, "ownRealmUncatchable", JS_NewCFunctionDataOwnRealm(ctx, native_context_own, 0, 2, 0, NULL)) == 1 &&
+                  JS_SetPropertyStr(ctx, global, "dataThrow", JS_NewCFunctionData(ctx, native_context_own, 0, 1, 0, NULL)) == 1,
+                  "own-realm data fixtures and their incoming-context twin installed");
             JSValue box = JS_NewObject(ctx);
             JSAtom value_key = JS_NewAtom(ctx, "value");
             JSCFunctionType getter = {.getter = native_context_getter};
@@ -137,7 +157,8 @@ static void native_call_context_cases(void)
             check(JS_SetPropertyStr(ctx, global, "box", box) == 1, "accessor object published to fixture");
             JS_FreeValue(ctx, global);
         }
-        const char *names[] = {"probe", "dataProbe", "neutralProbe", "Ctor", "box"};
+        const char *names[] = {"probe", "dataProbe", "neutralProbe", "Ctor", "box", "ownRealmProbe",
+                               "ownRealmThrow", "ownRealmUncatchable", "dataThrow"};
         for (unsigned i = 0; i < sizeof(names)/sizeof(names[0]); i++) realm_share(c, a, names[i]);
         check(realm_execute(realms[2], "globalThis.foreignPromise=Promise", &out) == OS64_JS_OK,
               "foreign Promise constructor captured independently of callback");
@@ -192,6 +213,32 @@ static void native_call_context_cases(void)
               "if(dataProbe(()=>dataProbe(nested))!==22)throw 3;", &out) == OS64_JS_OK,
               "nested data callbacks restore each enclosing scope on return and exception");
         native_context_idle(engine);
+        check(realm_execute(realms[2], "globalThis.foreignTypeError=TypeError", &out) == OS64_JS_OK,
+              "foreign TypeError captured for own-realm throws");
+        realm_share(c, a, "foreignTypeError");
+        JSValue own_probe = realm_property(c, "ownRealmProbe");
+        check(JS_GetFunctionRealm(a, own_probe) == c, "own-realm data function keeps its ordinary function realm");
+        JS_FreeValue(c, own_probe);
+        /* The body's ctx follows the flag on both of the dispatcher's paths:
+         * with the ledger's hooks off, then on. */
+        for (unsigned hooks = 0; hooks < 2; hooks++) {
+            check(!hooks || os64_js_ledger_enable(runtime, 0, 0) == OS64_JS_OK, "ledger hooks installed");
+            check(realm_execute(realms[0],
+                  "if(ownRealmProbe()!==13||ownRealmProbe.call(null)!==33||ownRealmProbe.bind(null)()!==13)throw 1;"
+                  "try{ownRealmThrow();throw 3}catch(e){if(!(e instanceof foreignTypeError)||e instanceof TypeError)throw 4}"
+                  "try{dataThrow();throw 5}catch(e){if(!(e instanceof TypeError)||e instanceof foreignTypeError)throw 6}"
+                  "globalThis.ownCaught=0;"
+                  "try{ownRealmThrow()}catch(e){ownCaught=1}if(ownCaught!==1)throw 7;", &out) == OS64_JS_OK,
+                  "own-realm body gets its defining context, its throw is caught by the caller as its realm's error");
+            native_context_idle(engine);
+            check(realm_execute(realms[0], "globalThis.ownUncaught=0;"
+                  "try{ownRealmUncatchable()}catch(e){ownUncaught=1}", &out) != OS64_JS_OK,
+                  "own-realm uncatchable throw passes the caller's catch");
+            check(realm_execute(realms[0], "if(ownUncaught!==0)throw 1", &out) == OS64_JS_OK,
+                  "no catch ran for the uncatchable throw, and the runtime runs on");
+            native_context_idle(engine);
+            if (hooks) os64_js_ledger_disable(runtime);
+        }
         JSValue pending = JS_NewObject(a);
         JS_Throw(a, JS_DupValue(a, pending));
         native_context_idle(engine);

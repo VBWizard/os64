@@ -710,7 +710,7 @@ static int port_onmessage(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
         return -1;
     }
     JSValue wrap_data[2] = {dom->anchor->value, desc.setter};
-    JSValue set = JS_NewCFunctionData(ctx, port_onmessage_set, 1, 0, 2, wrap_data);
+    JSValue set = JS_NewCFunctionDataOwnRealm(ctx, port_onmessage_set, 1, 0, 2, wrap_data);
     JS_FreeValue(ctx, desc.setter);
     JS_FreeValue(ctx, desc.value);
     int result = JS_IsException(set) ? -1
