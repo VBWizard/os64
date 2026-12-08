@@ -825,9 +825,12 @@ of `layout_current`). The observers' two batch providers,
 the empty success whatever the frame has laid out: every pair or target
 as one with no box, not intersecting and 0 by 0. A parent's observer
 reaches them (a ResizeObserver on an element of the frame, an
-IntersectionObserver whose root is in it), and since libdom refuses a
-whole step when any member's provider refuses, a refusal there would
-hold every observation of the parent's. Its VIEW
+IntersectionObserver whose root is in it or, with the implicit root,
+whose target is), and libdom holds a whole step while another member's
+provider refuses, for two steps in a row before it passes that member's
+pairs over and owes them (`D_OBSERVER_PATIENCE`), so a refusal there
+would hold every observation of the parent's and leave its own owed
+for ever. Its VIEW
 (`frame_view`) is its iframe's content box in its parent's current
 layout, in CSS pixels (`frame_view_box`): the parent is made current
 through the door a box read takes (the root by `script_current` or
