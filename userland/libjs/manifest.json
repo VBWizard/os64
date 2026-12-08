@@ -331,8 +331,8 @@
     },
     {
       "path": "patches/0051-own-realm-data-functions.patch",
-      "sha256": "01f374e71bc39cd38dbf296c40ca4ede9f5cffd648fd65da0d167a647f909786",
-      "reason": "A data function may be made with JS_NewCFunctionDataOwnRealm, whose body is handed the context that made it, as a plain C function's is, instead of the caller's, so a host binding's member makes, throws and queues in its own realm whoever calls it. NATIVE_CALLER and CURRENT, the function realm, job ownership, budget charging and installation tagging are unchanged; the record keeps its 24 bytes (0021's flag and the new one are a byte each, asserted at build), and every other data function's body still gets the incoming context."
+      "sha256": "5d7e49e64c42db6561d16ad5160bdecc0c3551af944a135284d7d4d3b33cf7fa",
+      "reason": "A data function may be made with JS_NewCFunctionDataOwnRealm, whose body is handed the context that made it, as a plain C function's is, instead of the incoming one, so a host binding's member makes, throws and queues in its own realm whoever calls it. NATIVE_CALLER and CURRENT, the function realm, job ownership, budget charging and installation tagging are unchanged; the record keeps its 24 bytes (0021's flag and the new one are a byte each, asserted at build), and every other data function's body still gets the incoming context."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

@@ -16,10 +16,9 @@
  *     neither the method's window nor necessarily the current realm. The
  *     CURRENT realm, the method's own (the engine's current settings),
  *     writes the clone and owns the call's scratch, as StructuredSerialize
- *     has it; its DataCloneError is thrown in ctx, the context the function
- *     was made in: the target's for the Window's own member, the caller's
- *     for the cross-origin proxy's, whose functions are made in the
- *     caller's realm. A binding without origin settings can
+ *     has it; its DataCloneError is thrown in ctx, so it is of the realm
+ *     of the function that was called (patch 0051). A binding without
+ *     origin settings can
  *     name no other window (d_member_callback confines its postMessage to
  *     itself), so it is target and poster both.
  *   - postMessage(message, targetOrigin, transfer) and postMessage(message,
@@ -249,9 +248,9 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
 {
     /* A target whose document left answers nothing, first: a kept method
      * of a retired window called on that window returns quietly. Then the
-     * writer. The engine's current realm is the method's (its settings),
-     * and ctx the context its function was made in (the cross-origin
-     * proxy's is made in the caller's); for a target with origin settings a
+     * writer. The engine's current realm and ctx are both the method's,
+     * the realm of the function that was called: its settings, and where
+     * its errors are thrown; for a target with origin settings a
      * current realm no live member owns (a retired window's method, kept
      * and called on a live target) refuses before anything is converted,
      * as the writer that retires during the call does. A target without

@@ -27,8 +27,8 @@
          hooks->native_leave(opaque);
      } else {
 -        result = s->func(ctx, this_val, argc, arg_buf, s->magic, s->data);
-+        /* The contexts above are set from the incoming ctx either way; only
-+           the body's own ctx follows the flag. */
++        /* Only the body's ctx follows the flag: the pair above records the
++           incoming ctx, NATIVE_CALLER the realm current before the call. */
 +        result = s->func(s->own_realm ? s->realm : ctx, this_val, argc, arg_buf, s->magic, s->data);
      }
      rt->settings_current = previous_current;
@@ -48,9 +48,9 @@
 +
 +/* A binding's member: its body is handed the context it was made in, as a
 +   plain C function's is, so what it makes, throws and queues with `ctx`
-+   belongs to its own realm whoever calls it. NATIVE_CALLER still names the
-+   caller and CURRENT the defining realm; the function's realm and its job
-+   ownership are JS_NewCFunctionData's. */
++   belongs to its own realm whoever calls it. NATIVE_CALLER is still the
++   realm current before the call and CURRENT the defining realm; the
++   function's realm and its job ownership are JS_NewCFunctionData's. */
 +JSValue JS_NewCFunctionDataOwnRealm(JSContext *ctx, JSCFunctionData *func,
 +                                   int length, int magic, int data_len,
 +                                   JSValueConst *data)
@@ -71,10 +71,10 @@
  JSValue JS_NewCFunctionDataNeutral(JSContext *ctx, JSCFunctionData *func,
                                    int length, int magic, int data_len,
                                    JSValueConst *data);
-+/* A data function whose body is handed the context that made it, as a plain
-+   C function's is, instead of the caller's. NATIVE_CALLER still names the
-+   caller and CURRENT the defining realm; JS_GetFunctionRealm, job ownership,
-+   budget charging and installation tagging are JS_NewCFunctionData's. */
++/* A data function whose body is handed its defining context, as a plain C
++   function's is, not the incoming one. NATIVE_CALLER is still the realm
++   current before the call, CURRENT the defining realm; JS_GetFunctionRealm,
++   job ownership, budget and installation tagging: JS_NewCFunctionData's. */
 +JSValue JS_NewCFunctionDataOwnRealm(JSContext *ctx, JSCFunctionData *func,
 +                                   int length, int magic, int data_len,
 +                                   JSValueConst *data);

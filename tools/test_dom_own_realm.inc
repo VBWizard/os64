@@ -4,7 +4,8 @@
  * them, so what they make, throw and return is their window's. The
  * child-install fixture's frame is published to its parent as W, and each
  * family is asked twice: by the parent through W, and by the frame of its
- * own window. Run by --own-realm. */
+ * own window. The [CEReactions] trampoline and a caller outside the cluster
+ * have cases of their own below. Run by --own-realm. */
 
 #define OWN_REALM_FAMILIES(W) \
     "var w=" W ";" \
@@ -81,6 +82,73 @@ static void dom_own_realm_left_behind(ChildInstallFixture *f, os64_dom_child_t c
         "own realm: the signal the frame made is the parent's, aborted with the parent's TimeoutError");
 }
 
+/* The next DOM allocation fails: armed by a script just before the call
+ * whose first allocation it is. */
+static JSValue own_realm_cut(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    dom_fail_at = dom_attempts + 1;
+    return JS_UNDEFINED;
+}
+
+/* With custom elements installed, a [CEReactions] member a page holds is
+ * the trampoline over it (custom.c), which runs in its own realm too: the
+ * parent's first call of the frame's appendChild grows the cluster's empty
+ * reaction stack, and with that allocation cut the refusal is the frame's
+ * QuotaExceededError. */
+static void dom_own_realm_reactions(ChildInstallFixture *f)
+{
+    os64_js_outcome_t out;
+    JSContext *ctx = os64_js_realm_context(f->parent, OS64_JS_ABI_ID, &out);
+    JSValue global = JS_GetGlobalObject(ctx);
+    check(JS_SetPropertyStr(ctx, global, "cut", JS_NewCFunction(ctx, own_realm_cut, "cut", 0)) >= 0,
+          "own realm: the allocation cut installed");
+    JS_FreeValue(ctx, global);
+    realm_script(f->parent, STORAGE_ASSERT
+        "var wb=W.document.body,wt=W.document.createTextNode('x'),wa=wb.appendChild;"
+        "cut();let e;try{wa.call(wb,wt)}catch(x){e=x}"
+        "assert(e&&e.name==='QuotaExceededError'&&/reaction stack/.test(e.message),'the trampoline refused: '+e);"
+        "assert(e instanceof W.DOMException&&!(e instanceof DOMException),'in its own realm');"
+        "wa.call(wb,wt);assert(wt.parentNode===wb,'and runs once the stack can grow');",
+        "own realm: the [CEReactions] trampoline refuses in its own realm");
+    dom_fail_at = 0;
+}
+
+/* d_context asks nothing of a function's caller (IFRAME.md F.7.21): a
+ * realm in the runtime that is no member of the cluster, holding the
+ * frame's document, calls its members and gets the frame's objects and
+ * errors. Window members are another matter (member_access asks
+ * NATIVE_CALLER), so the document is handed over on the frame's raw
+ * global, an ordinary object; and so are exotic hooks, which are handed
+ * the accessing realm's context, so the members are taken from the
+ * prototypes and called on the document rather than looked up on it,
+ * whose named properties are such a hook. */
+static void dom_own_realm_outsider(ChildInstallFixture *f, os64_dom_child_t child)
+{
+    os64_js_outcome_t out;
+    os64_js_realm_t *outsider = NULL;
+    check(os64_js_realm_create(f->runtime, OS64_JS_ABI_ID, &outsider, &out) == OS64_JS_OK,
+          "own realm: a realm with no binding");
+    if (!outsider) return;
+    realm_script(child.realm, "globalThis.keptDoc=document", "own realm: the frame keeps its document");
+    JSContext *x = os64_js_realm_context(outsider, OS64_JS_ABI_ID, &out);
+    JSValue global = JS_GetGlobalObject(x);
+    check(JS_SetPropertyStr(x, global, "FW", JS_DupValue(x, child.binding->window->value)) >= 0,
+          "own realm: the frame's raw global handed to the outsider");
+    JS_FreeValue(x, global);
+    realm_script(outsider, STORAGE_ASSERT
+        "var d=FW.keptDoc,D=FW.Document.prototype;"
+        "var owner=Object.getOwnPropertyDescriptor(FW.Node.prototype,'ownerDocument').get;"
+        "try{D.createElement.call(d,'');assert(false,'no throw')}catch(e){"
+        "assert(e instanceof FW.DOMException&&e.name==='InvalidCharacterError','the frame\\'s DOMException: '+e)}"
+        "assert(D.createRange.call(d) instanceof FW.Range,'the frame\\'s Range');"
+        "assert(owner.call(D.createElement.call(d,'p'))===d,'the members run');"
+        "let hook;try{d.title}catch(e){hook=e}"
+        "assert(hook&&hook.name==='InvalidStateError'&&!(hook instanceof FW.DOMException),"
+        "'a lookup on the document is its exotic hook, which refuses the outsider in the outsider\\'s realm');",
+        "own realm: a realm that is no member calls the frame's members and gets the frame's");
+}
+
 static void dom_own_realm_cases(void)
 {
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; ++policy) {
@@ -96,6 +164,8 @@ static void dom_own_realm_cases(void)
         child_install_unconsumed(&f.pending, child);
         if (child.state == OS64_DOM_CHILD_ACTIVE) {
             child_install_publish(&f, child, "W");
+            dom_own_realm_reactions(&f);
+            dom_own_realm_outsider(&f, child);
             realm_script(f.parent, STORAGE_ASSERT OWN_REALM_FAMILIES("W")
                 "assert(!(r instanceof Range)&&!(l instanceof NodeList)&&!(v instanceof Event),"
                 "'not the parent\\'s objects');"

@@ -420,9 +420,12 @@ are skipped when one rule holds, `d_own_realm` (internal.h): the asking realm is
 the target's own realm, and that realm's document is its context's active
 one. Same realm is same origin by identity; the active test keeps a
 departed document's script, whose realm is still its own, away from the
-document now behind its old proxy. The asking realm is the one each full
-path resolves: the native's context for `d_context`, the native caller
-for a Window member, the current realm for the proxy. The own-realm paths
+document now behind its old proxy. The realm the rule compares is the
+one each full path resolves: the native caller for a Window member and
+the current realm for the proxy, both the caller's; for `d_context`, the
+context the native was handed, which since F.7.21 is the libdom
+function's own realm, so there the rule asks nothing of the caller
+(F.7.21's paragraph says what `d_context` answers). The own-realm paths
 keep the runtime's admission checks (libjs's `os64_js_query_lendable` and
 `os64_js_query_settings_open`, what each full path's query checks before
 it resolves) and skip only the source lookup and the origin compare. On
@@ -484,8 +487,18 @@ yet measured on the P5 with this change.
 libdom's operations and attributes are made with
 `JS_NewCFunctionDataOwnRealm` (libjs patch 0051): the engine hands the
 body the context the function was made in, as WebIDL's operations and
-attributes run in their relevant realm, and records the caller's as
-`NATIVE_CALLER` for the checks that ask. So a parent calling
+attributes run in their relevant realm, and keeps the realm current
+before the call as `NATIVE_CALLER` for the checks that ask. So is every
+other libdom function a page can hold: the `[CEReactions]` trampoline
+custom elements put over a member (custom.c), and the cross-origin
+descriptors' functions, which are made in the reader's realm, so a
+cross-origin caller's error is its own and a same-origin sibling calling
+another reader's copy gets that reader's. No realm of another origin
+can hold such a copy: one is made for the realm current at the read, and
+functions cross an origin only by a reference one realm can reach in the
+other, which a cross-origin realm reaches only through proxies whose
+answers are proxies, primitives or copies made for the reader, and which
+`postMessage` refuses to clone. So a parent calling
 `w.matchMedia`, `w.getComputedStyle`, a frame canvas's `getContext`, `new
 w.Image`, `new w.Event` or `w.AbortSignal.timeout` gets the frame's
 objects, measured against the frame's view, and a refusal is the frame's
@@ -495,10 +508,25 @@ behind follows its owner (captured in Firefox 161): a promise the frame's
 `fetch` rejects for its parent is the frame's, its rejection told to the
 frame's window and to nobody once the frame has gone, and a signal a frame
 makes from its parent's `AbortSignal.timeout` is the parent's and aborts
-after the frame has gone. The probe in `native_call_contexts.h` holds the
-engine half; `test_dom_host.sh --own-realm` holds each family both ways
-and what is left behind, and `test_own_realm_mutants.py` breaks each
-converted site a case can see. Measured on the host bench (six
+after the frame has gone. `d_context` (core.c) therefore asks nothing of
+a function's caller: that a member's own binding is open, its cluster
+neither poisoned nor drained, the ABI libjs's, and its realm usable.
+Refusing a caller because its binding is closed would be wrong by the
+web's rules once departed frames close (F.15): a detached document's
+script that still runs may call its parent's members in other browsers.
+Who may call is `member_access`'s question for a Window member
+(`NATIVE_CALLER`), and reachability's for any other. An exotic hook (a
+proxy's, a document's named properties) is the exception: it is handed
+the accessing realm's context, and `d_context` still refuses one that
+no usable member owns, so a realm outside the cluster may call a
+document's members taken from their prototypes but may not look a name
+up on the document. No departed binding is closed today, so no page can
+see it; F.15, which closes them, owes the question. The probe in `native_call_contexts.h`
+holds the engine half, a call and a construction; `test_dom_host.sh
+--own-realm` holds each family both ways, what is left behind, the
+trampoline's own refusal and a realm outside the cluster calling a
+frame's members; `--window-proxy` holds the cross-origin copies; and
+`test_own_realm_mutants.py` breaks each converted site a case can see. Measured on the host bench (six
 interleaved runs a build, one CPU): a getter, a method, an object made and
 a throw cost the same per call before and after within the runs' spread,
 frameless and framed, with the same allocations and clock reads.
@@ -1522,6 +1550,11 @@ script attribution, rejection reporting, console state and output to the
 proper host too. `d_context`, `d_binding` and `d_callback` must distinguish
 the calling realm from the object/provider's owning document; replacing
 one equality test with "same runtime" does not establish authorization.
+As built since F.7.21, the two halves live apart: a libdom function's
+`ctx` is its own realm (libjs patch 0051), so those three answer only
+for the owning binding, and the calling realm is asked where it decides
+something, by `member_access` (`NATIVE_CALLER`) for a Window member and
+by the proxy and Location exotics (the current realm).
 
 **Budgets and outcomes.** The memory limit, job queue and stack limit stay
 the runtime's. Cross-realm calls and checkpoints keep the enclosing task's
@@ -1648,10 +1681,9 @@ for the Window's own `postMessage` and the cross-origin proxy's. The
 poster is the incumbent settings object's binding (`d_settings_binding`,
 core.c, which the navigation authority asks too). The clone is written
 by the current realm's binding, the method's (the engine's current
-settings; a DataCloneError is thrown in the context the function was
-made in, as every libdom member's exception is since F.7.21: the target's
-for the Window's own member, the caller's for the cross-origin proxy's),
-and read in the target's. The message
+settings; a DataCloneError is of the realm of the function that was
+called, as every libdom function's error is since F.7.21), and read in
+the target's. The message
 keeps the poster's origin serialized, its target origin as a
 `way_origin_t` judged at delivery against the target's binding origin
 (`way_origin_same`: opaque origins by token), and the poster's context

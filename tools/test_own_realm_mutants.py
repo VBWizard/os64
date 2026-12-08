@@ -44,8 +44,12 @@ CSS = 'userland/libdom/css.c'
 EVENT = 'userland/libdom/event.c'
 FETCH = 'userland/libdom/fetch.c'
 VIEW = 'userland/libdom/view.c'
+CUSTOM = 'userland/libdom/custom.c'
+WINDOW_PROXY = 'userland/libdom/window_proxy.inc'
+LOCATION_EXOTIC = 'userland/libdom/location_exotic.inc'
 JS = 'bash tools/test_js_runtime_host.sh'
 DOM = 'bash tools/test_dom_host.sh --own-realm'
+PROXY = 'bash tools/test_dom_host.sh --window-proxy'
 AUTHORITY = 'bash tools/test_dom_host.sh --window-authority'
 GEOMETRY = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=geometry bash tools/test_yonder_scripts_host.sh'
 
@@ -67,9 +71,9 @@ mutants = [
      '+        result = s->func(ctx, this_val, argc, arg_buf, s->magic, s->data);\n'
      '         hooks->native_leave(opaque);', JS),
     ('engine-plain-body-gets-the-caller', PATCH,
-     '+           the body\'s own ctx follows the flag. */\n'
+     '+           incoming ctx, NATIVE_CALLER the realm current before the call. */\n'
      '+        result = s->func(s->own_realm ? s->realm : ctx, this_val, argc, arg_buf, s->magic, s->data);',
-     '+           the body\'s own ctx follows the flag. */\n'
+     '+           incoming ctx, NATIVE_CALLER the realm current before the call. */\n'
      '+        result = s->func(ctx, this_val, argc, arg_buf, s->magic, s->data);', JS),
     ('engine-maker-sets-nothing', PATCH,
      '+        s->own_realm = TRUE;', '+        s->own_realm = FALSE;', JS),
@@ -104,6 +108,14 @@ mutants = [
      'JSValue function = ' + OWN + 'ctx, fn, 0, magic, 1,', 'JSValue function = ' + PLAIN + 'ctx, fn, 0, magic, 1,', DOM),
     ('dom-scroll-setter-runs-in-the-caller', VIEW,
      OWN + 'ctx, element_scroll_member,', PLAIN + 'ctx, element_scroll_member,', DOM),
+    ('dom-reactions-trampoline-runs-in-the-caller', CUSTOM,
+     OWN + 'ctx, trampoline,', PLAIN + 'ctx, trampoline,', DOM),
+    # The cross-origin descriptors' copies, made for the reader: a sibling
+    # calling another reader's copy gets that reader's error.
+    ('proxy-cross-method-runs-in-the-caller', WINDOW_PROXY,
+     OWN + 'realm, window_cross_call,', PLAIN + 'realm, window_cross_call,', PROXY),
+    ('proxy-cross-location-runs-in-the-caller', LOCATION_EXOTIC,
+     OWN + 'realm, location_cross_call,', PLAIN + 'realm, location_cross_call,', PROXY),
     # The two the other suites hold: the refusal of a cross-origin receiver
     # and the parent's matchMedia through a frame's window.
     ('authority-refusal-runs-in-the-caller', CORE,

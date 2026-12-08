@@ -116,6 +116,19 @@ static void dom_window_proxy_cases(void)
             "WindowProxy: distinct source realm cache");
         realm_script(ce_realms[4],"assert(Object.getOwnPropertyDescriptor(PA,'location').get!==D.firstGet)",
             "WindowProxy: equal source origins keep different global identities");
+        /* A cross-origin descriptor's function runs in its own realm, the
+         * reader's it was made for (patch 0051): the reader's own copy
+         * throws the reader's error, and a same-origin sibling calling
+         * that copy gets the copy's realm's. */
+        realm_script(ce_realms[3],"globalThis.dPost=PA.postMessage",
+            "WindowProxy: a reader keeps its copy of a cross-origin method");
+        realm_script(ce_realms[4],
+            "function cloneError(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='DataCloneError');return e}"
+            "{let own=cloneError(()=>PA.postMessage(function(){},'*'));"
+            "assert(own instanceof DOMException&&!(own instanceof D.DOMException),'the reader\\'s own copy throws its own');"
+            "let kept=cloneError(()=>D.dPost.call(PA,function(){},'*'));"
+            "assert(kept instanceof D.DOMException&&!(kept instanceof DOMException),'a sibling\\'s copy throws the sibling\\'s');}",
+            "WindowProxy: a cross-origin method's error is the realm of the copy that was called");
         JS_RunGC(JS_GetRuntime(ce_contexts[0]));size_t charge=f.cluster->bytes;
         realm_script(ce_realms[1],"for(let i=0;i<100;i++){assert(PA.close===cachedClose);assert(Object.getOwnPropertyDescriptor(PA,'location').get===cachedGet)}",
             "WindowProxy: cache survives GC without duplicate native holds");
@@ -155,6 +168,15 @@ static void dom_window_proxy_cases(void)
         check(d_navigation_policy(f.cluster,NULL,&out)==OS64_JS_OK,"WindowProxy: revoke policy");
         realm_script(ce_realms[0],"let conversions=0;denied(()=>oldSetter({toString(){conversions++;return 'x'}}));assert(conversions===0)",
             "WindowProxy: cached setter cannot preserve revoked navigation authority");
+        realm_script(ce_realms[3],"globalThis.dReplace=PA.location.replace",
+            "WindowProxy: a reader keeps its copy of a cross-origin Location method");
+        realm_script(ce_realms[4],
+            "function refusal(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='SecurityError');return e}"
+            "{let own=refusal(()=>PA.location.replace('https://destination.test/own'));"
+            "assert(own instanceof DOMException&&!(own instanceof D.DOMException),'the reader\\'s own copy refuses in its own realm');"
+            "let kept=refusal(()=>D.dReplace.call(null,'https://destination.test/kept'));"
+            "assert(kept instanceof D.DOMException&&!(kept instanceof DOMException),'a sibling\\'s copy refuses in the sibling\\'s');}",
+            "WindowProxy: a cross-origin Location method's error is the realm of the copy that was called");
         os64_dom_child_t again=location_candidate(&f,1,"https://replacement.test/b");
         check(d_browsing_context_replace(c[1],2,again.binding,&out)==OS64_JS_OK,"WindowProxy: same-to-cross replacement");
         realm_script(ce_realms[0],

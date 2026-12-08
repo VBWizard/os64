@@ -450,9 +450,10 @@ with the patch; the wrapper's public configuration and value layouts do not.
 Patch 0051 adds `JS_NewCFunctionDataOwnRealm` for a host binding's members:
 its body is handed the function's defining context, as a generic C function's
 is, instead of the incoming one, so what the body makes, throws or queues with
-its `ctx` is its own realm's whoever calls it. The native call pair still
-records the incoming context, so NATIVE_CALLER names the caller and CURRENT
-the defining realm. `JS_GetFunctionRealm`, job ownership, budget charging and
+its `ctx` is its own realm's whoever calls it. Only the body's argument
+follows the flag: the native call pair still records the incoming context,
+NATIVE_CALLER is still the realm that was current at entry, and CURRENT the
+defining realm. `JS_GetFunctionRealm`, job ownership, budget charging and
 installation tagging are those of `JS_NewCFunctionData`. The flag shares the
 four bytes 0021's flag used, so the per-function record stays 24 bytes, which
 the engine asserts at build. An exception the body throws is still the
@@ -593,7 +594,7 @@ suppression. C-function-data and optimized-iterator bodies retain their
 incoming `ctx` argument while CURRENT reports their defining realm; a data
 function made with `JS_NewCFunctionDataOwnRealm` (patch 0051) is handed its
 defining context instead, while CURRENT still reports the defining realm and
-NATIVE_CALLER the incoming one. Bound and
+NATIVE_CALLER the realm that was current at entry. Bound and
 proxy dispatch preserve current until a target or trap enters its own context.
 Unknown custom call classes mask CURRENT; the wrapper refuses the query
 instead of assigning the surrounding caller's realm to unclassified code.

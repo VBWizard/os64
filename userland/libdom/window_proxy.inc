@@ -252,7 +252,12 @@ static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom 
 }
 
 /* These functions perform the original IDL operation, not an author replacement
- * or an invocation on the supplied receiver. The anchor fixes relevant Window. */
+ * or an invocation on the supplied receiver. The anchor fixes relevant Window.
+ * Each is made for one reader, in its realm (window_cross_descriptor), and
+ * runs there (patch 0051), so what it makes and throws is that reader's:
+ * the caller's own, or a same-origin sibling's whose copy it holds. No
+ * realm of another origin can hold a copy (IFRAME.md, F.7.21). Who may
+ * call is still asked of NATIVE_CALLER (d_member_access). */
 static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
     JSValueConst *argv, int magic, JSValue *data)
 {
@@ -318,7 +323,7 @@ static int window_cross_descriptor(DWindowProxy *proxy, JSContext *ctx, os64_dom
                 }
                 if (!method || JS_IsFunction(ctx, value)) {
                     JS_FreeValue(ctx, value);
-                    value = JS_NewCFunctionData(realm, window_cross_call,
+                    value = JS_NewCFunctionDataOwnRealm(realm, window_cross_call,
                         key == 12 || i == 2 ? 1 : 0, (int)key | (i == 2 ? D_SET : 0), 1, &target->anchor->value);
                 }
             }

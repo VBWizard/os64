@@ -169,11 +169,11 @@ static void fm_target_origin_cases(CeFixture *f, unsigned mode)
 }
 
 /* The clone across realms: a transferred buffer, a refused port, and an
- * unserializable message, whose DataCloneError is the same-origin method's
- * own realm's (WebIDL runs an operation in its function's realm; Firefox 161
- * throws the frame's for a parent's same-origin w.postMessage(fn, '*')) and
- * the caller's through the cross-origin proxy, whose functions are made in
- * the caller's realm. */
+ * unserializable message, whose DataCloneError is of the realm of the
+ * function that was called (WebIDL runs an operation in its function's
+ * realm; Firefox 161 throws the frame's for a parent's same-origin
+ * w.postMessage(fn, '*')): the same-origin method's own, and the caller's
+ * through the cross-origin proxy, whose copy is made for the caller. */
 static void fm_clone_cases(CeFixture *f)
 {
     os64_dom_t **b = f->bindings;

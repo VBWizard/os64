@@ -60,13 +60,23 @@ static JSValue native_context_data(JSContext *ctx, JSValueConst self, int argc,
 
 /* Patch 0051's member: magic 0 probes (its ctx is the defining context, as a
  * generic function's is, while the pair still names the caller), 1 throws a
- * TypeError made with its ctx, 2 makes that throw uncatchable. Installed with
+ * TypeError made with its ctx, 2 makes that throw uncatchable, 3 is a
+ * constructor (its constructor bit set) making an object with its ctx that
+ * records the pair and the new.target it was handed. Installed with
  * JS_NewCFunctionData too, where the same body throws the caller's TypeError. */
 static JSValue native_context_own(JSContext *ctx, JSValueConst self, int argc,
                                    JSValueConst *argv, int magic, JSValue *data)
 {
-    (void)self; (void)argc; (void)argv; (void)data;
+    (void)argc; (void)argv; (void)data;
     if (magic == 0) return native_context_probe(ctx, false);
+    if (magic == 3) {
+        JSValue object = JS_NewObject(ctx);
+        if (!JS_IsException(object)) {
+            JS_SetPropertyStr(ctx, object, "pair", native_context_probe(ctx, false));
+            JS_SetPropertyStr(ctx, object, "newTarget", JS_DupValue(ctx, self));
+        }
+        return object;
+    }
     native_context_fixture->calls++;
     JSValue thrown = JS_ThrowTypeError(ctx, "own realm");
     if (magic == 2) JS_SetUncatchableException(ctx, true);
@@ -145,6 +155,10 @@ static void native_call_context_cases(void)
                   JS_SetPropertyStr(ctx, global, "ownRealmUncatchable", JS_NewCFunctionDataOwnRealm(ctx, native_context_own, 0, 2, 0, NULL)) == 1 &&
                   JS_SetPropertyStr(ctx, global, "dataThrow", JS_NewCFunctionData(ctx, native_context_own, 0, 1, 0, NULL)) == 1,
                   "own-realm data fixtures and their incoming-context twin installed");
+            JSValue own_ctor = JS_NewCFunctionDataOwnRealm(ctx, native_context_own, 0, 3, 0, NULL);
+            check(!JS_IsException(own_ctor) && JS_SetConstructorBit(ctx, own_ctor, true) &&
+                  JS_SetPropertyStr(ctx, global, "OwnRealmCtor", own_ctor) == 1,
+                  "own-realm data constructor installed");
             JSValue box = JS_NewObject(ctx);
             JSAtom value_key = JS_NewAtom(ctx, "value");
             JSCFunctionType getter = {.getter = native_context_getter};
@@ -158,7 +172,7 @@ static void native_call_context_cases(void)
             JS_FreeValue(ctx, global);
         }
         const char *names[] = {"probe", "dataProbe", "neutralProbe", "Ctor", "box", "ownRealmProbe",
-                               "ownRealmThrow", "ownRealmUncatchable", "dataThrow"};
+                               "ownRealmThrow", "ownRealmUncatchable", "dataThrow", "OwnRealmCtor"};
         for (unsigned i = 0; i < sizeof(names)/sizeof(names[0]); i++) realm_share(c, a, names[i]);
         check(realm_execute(realms[2], "globalThis.foreignPromise=Promise", &out) == OS64_JS_OK,
               "foreign Promise constructor captured independently of callback");
@@ -213,9 +227,10 @@ static void native_call_context_cases(void)
               "if(dataProbe(()=>dataProbe(nested))!==22)throw 3;", &out) == OS64_JS_OK,
               "nested data callbacks restore each enclosing scope on return and exception");
         native_context_idle(engine);
-        check(realm_execute(realms[2], "globalThis.foreignTypeError=TypeError", &out) == OS64_JS_OK,
-              "foreign TypeError captured for own-realm throws");
+        check(realm_execute(realms[2], "globalThis.foreignTypeError=TypeError;globalThis.foreignObject=Object", &out) == OS64_JS_OK,
+              "foreign TypeError and Object captured for own-realm throws and construction");
         realm_share(c, a, "foreignTypeError");
+        realm_share(c, a, "foreignObject");
         JSValue own_probe = realm_property(c, "ownRealmProbe");
         check(JS_GetFunctionRealm(a, own_probe) == c, "own-realm data function keeps its ordinary function realm");
         JS_FreeValue(c, own_probe);
@@ -228,8 +243,12 @@ static void native_call_context_cases(void)
                   "try{ownRealmThrow();throw 3}catch(e){if(!(e instanceof foreignTypeError)||e instanceof TypeError)throw 4}"
                   "try{dataThrow();throw 5}catch(e){if(!(e instanceof TypeError)||e instanceof foreignTypeError)throw 6}"
                   "globalThis.ownCaught=0;"
-                  "try{ownRealmThrow()}catch(e){ownCaught=1}if(ownCaught!==1)throw 7;", &out) == OS64_JS_OK,
-                  "own-realm body gets its defining context, its throw is caught by the caller as its realm's error");
+                  "try{ownRealmThrow()}catch(e){ownCaught=1}if(ownCaught!==1)throw 7;"
+                  "for(const o of [new OwnRealmCtor(),Reflect.construct(OwnRealmCtor,[])]){"
+                  "if(o.pair!==13||o.newTarget!==OwnRealmCtor)throw 8;"
+                  "if(Object.getPrototypeOf(o)!==foreignObject.prototype)throw 9}", &out) == OS64_JS_OK,
+                  "own-realm body gets its defining context, its throw is caught by the caller as its realm's error, "
+                  "and constructed it makes its realm's object with the caller's new.target");
             native_context_idle(engine);
             check(realm_execute(realms[0], "globalThis.ownUncaught=0;"
                   "try{ownRealmUncatchable()}catch(e){ownUncaught=1}", &out) != OS64_JS_OK,
