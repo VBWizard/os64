@@ -170,6 +170,7 @@ static void fi_span_button(bool modern);
 static void fi_scriptless(bool modern);
 static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
+static void fi_form_door(bool modern);
 static void fi_bars(bool modern);
 static void fi_chain(bool modern);
 static void fi_drag(bool modern);
@@ -202,6 +203,7 @@ static void fi_round(bool modern) {
     fi_scriptless(modern);
     fi_door_gesture(modern);
     fi_validate(modern);
+    fi_form_door(modern);
     fi_bars(modern);
     fi_chain(modern);
     fi_drag(modern);
@@ -2280,6 +2282,148 @@ static void fi_validate(bool modern) {
             if (!fi_log_is(a,heard) || frames_record_count(line[how])!=(nv ? 1 : 0)) fi_report(what,a);
             frames_load_drop();
         }
+}
+
+/* A FRAME'S FORM HAS THE ROOT'S DOOR (form_send_as): the same form beside
+ * the frame at the root, the same input at each, and the same outcome but
+ * one, that what the root would send goes to libway and what the frame
+ * would send is recorded. With scripts off and on, each of: Enter in an
+ * empty required field (refused, the control's sentence said, its widget
+ * focused, no record), Enter in a field with no form and Enter where
+ * implicit submission is blocked (refused, nothing recorded, the reason
+ * said; a field with no form's only with scripts off, whose scripts own
+ * it), a submit button on an empty required field (refused as Enter's),
+ * and what is sent, the frame's recorded once: a submit button and an
+ * image button on a valid form, a formnovalidate button on an empty
+ * required field. Then a frame's script's requestSubmit() and submit(),
+ * which make no ask yonder sees (libdom's asks_for_itself): requestSubmit()
+ * validates and fires `invalid` or `submit` as the root's does, submit()
+ * fires neither, and nothing is recorded either way. */
+enum { FD_REQUIRED, FD_NO_FORM, FD_BLOCKED, FD_BUTTON_REQUIRED, FD_BUTTON, FD_IMAGE, FD_FORMNOVALIDATE, FD_KINDS };
+static const char *fd_form(int kind, const char *pre) {
+    static char out[2][512];
+    char *o=out[pre[0]=='r'];
+    const char *at=pre[0]=='r' ? " style=position:absolute;left:400px;top:20px" : "";
+    switch (kind) {
+    case FD_REQUIRED:
+        snprintf(o,512,"<form action=/send%s><input id=%sf name=q required></form>",at,pre); break;
+    case FD_NO_FORM:
+        snprintf(o,512,"<div%s><input id=%sf name=q></div>",at,pre); break;
+    case FD_BLOCKED:
+        snprintf(o,512,"<form action=/send%s><input id=%sf name=q><input id=%sg name=r></form>",at,pre,pre); break;
+    case FD_BUTTON_REQUIRED:
+        snprintf(o,512,"<form action=/send%s><input id=%sf name=q required><input type=submit id=%ss></form>",at,pre,pre);
+        break;
+    case FD_IMAGE:
+        snprintf(o,512,"<form action=/send%s><input id=%sf name=q value=v><input type=image alt=go id=%ss></form>",at,
+                 pre,pre);
+        break;
+    case FD_FORMNOVALIDATE:
+        snprintf(o,512,"<form action=/send%s><input id=%sf name=q required><input type=submit formnovalidate id=%ss>"
+                 "</form>",at,pre,pre);
+        break;
+    default:
+        snprintf(o,512,"<form action=/send%s><input id=%sf name=q value=v><input type=submit id=%ss></form>",at,pre,pre);
+        break;
+    }
+    return o;
+}
+static void fi_form_door(bool modern) {
+    static const char *const kinds[]={"Enter in an empty required field","Enter in a field with no form",
+                                      "Enter where implicit submission is blocked",
+                                      "the submit button on an empty required field","the submit button on a valid form",
+                                      "an image button on a valid form",
+                                      "a formnovalidate button on an empty required field"};
+    char name[240], what[240];
+    for (int on=0;on<2;on++)
+        for (int kind=0;kind<FD_KINDS;kind++) {
+            static char child[1024], html[2048];
+            snprintf(child,sizeof(child),"<style>html,body{margin:0}input{display:block;width:100px;height:25px;"
+                     "margin:0;border:0}</style>%s",fd_form(kind,""));
+            fake_answer(NULL,"https://fixture.test/f.html",200,FI_HTML_TYPE,child);
+            fake_answer(NULL,"https://fixture.test/send?q=v",200,FI_HTML_TYPE,"<p>sent</p>");
+            snprintf(html,sizeof(html),FI_PARENT "<style>body>form input,body>div input{display:block;width:100px;"
+                     "height:25px;margin:0;border:0}</style>%s<iframe id=a src=f.html></iframe>",fd_form(kind,"r"));
+            probe_modern_off=!modern;
+            frames_load_page(html,"https://fixture.test/page",on);
+            probe_modern_off=false;
+            fi_settle();
+            fi_settle();
+            Page *a=frames_of(&g.page,"a");
+            bool button=kind>=FD_BUTTON_REQUIRED;
+            const char *line=button ? "submit control clicked in a frame" : "form sent by Enter in a frame's field";
+            /* The frame's first: f at 54..79 in it, s below. */
+            fi_ui_click(110,60);
+            if (button) fi_ui_click(110,85); else fi_key('\r');
+            bool frame_focus=fi_focused(a,"f");
+            char frame_status[sizeof(g.status_text)];
+            memcpy(frame_status,g.status_text,sizeof(frame_status));
+            unsigned long frame_times=frames_record_times(line);
+            /* Then the root's: rf at 20..45, rs below. */
+            fi_ui_click(410,25);
+            if (button) fi_ui_click(410,50); else fi_key('\r');
+            bool root_focus=fi_focused(&g.page,"rf");
+            bool same_status=os64_streq(frame_status,g.status_text);
+            (void)loop_settle();
+            bool root_sent=g.stream.active;
+            /* What each would do, by the root's rule. */
+            bool sends=kind==FD_BUTTON || kind==FD_IMAGE || kind==FD_FORMNOVALIDATE;
+            const char *said=kind==FD_REQUIRED || kind==FD_BUTTON_REQUIRED ? "Please fill out this field."
+                             : kind==FD_BLOCKED ? os64_page_reason_name(OS64_PAGE_REASON_IMPLICIT_BLOCKED)
+                             : kind==FD_NO_FORM && !on ? os64_page_reason_name(OS64_PAGE_REASON_NO_FORM) : "";
+            snprintf(what,sizeof(what),"%s in a frame, scripts %s: %s, as the root's beside it",kinds[kind],
+                     on ? "on" : "off",sends ? "recorded once, the root's sent" : "refused and said, nothing recorded");
+            bool ok=a!=NULL && frame_times==(sends ? 1u : 0u) && root_sent==sends && (sends || same_status) &&
+                    os64_streq(frame_status,sends ? "" : said) && frame_focus==!sends && root_focus==!sends;
+            /* With the Modern Web's input and scripts the root's own click
+             * on a control that sends its form starts no trip in this
+             * fixture, so those cells judge the frame's half alone:
+             * recorded once, nothing said. */
+            if (sends && on && modern)
+                ok=a!=NULL && frame_times==1 && os64_streq(frame_status,"") && !frame_focus;
+            check(ok,fi_name(name,sizeof(name),what));
+            if (!ok)
+                fprintf(stderr,"%s: frame focus %d status [%s] times %lu; root focus %d sent %d same status %d\n",what,
+                        frame_focus,frame_status,frame_times,root_focus,root_sent,same_status);
+            if (g.stream.active) stream_drop();
+            if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+            frames_load_drop();
+        }
+    /* A frame's script's submissions: the root's own are the scripts
+     * suite's (requestSubmit()'s validation and submit; submit() sends,
+     * "a form sent in onload"). With the classic input libdom leaves
+     * validation to the model, which judges the root's after its submit
+     * event; a frame's ask never reaches it, so an empty required field's
+     * requestSubmit() fires submit there. */
+    const struct { const char *field, *call, *log, *what; } asks[]={
+        {"required","f.requestSubmit()",modern ? "invalid|after" : "submit|after",
+         modern ? "a frame's script's requestSubmit() on an empty required field fires invalid, no submit, and records "
+                  "nothing"
+                : "a frame's script's requestSubmit() on an empty required field fires submit, which the model never "
+                  "judges, and records nothing"},
+        {"value=v","f.requestSubmit()","submit|after",
+         "a frame's script's requestSubmit() on a valid form fires submit, sends nothing and records nothing"},
+        {"required","f.submit()","after",
+         "a frame's script's submit() fires neither invalid nor submit, sends nothing and records nothing"},
+    };
+    for (size_t i=0;i<sizeof(asks)/sizeof(asks[0]);i++) {
+        static char child[1024];
+        snprintf(child,sizeof(child),"<p id=log></p><form action=/send><input name=q %s></form><script>"
+                 "function L(s){var o=document.getElementById('log');o.textContent+=(o.textContent?'|':'')+s}"
+                 "var f=document.forms[0];f.addEventListener('submit',function(){L('submit')});"
+                 "f.elements[0].addEventListener('invalid',function(){L('invalid')});"
+                 "setTimeout(function(){%s;L('after')},0)</script>",asks[i].field,asks[i].call);
+        Page *a=fi_page_around("","","https://fixture.test/f.html",child,modern);
+        (void)loop_settle();
+        fi_settle();
+        bool ok=a!=NULL && fi_log_is(a,asks[i].log) && frames_record_times("submit control clicked in a frame")==0 &&
+                frames_record_times("form sent by Enter in a frame's field")==0 && !g.stream.active &&
+                os64_streq(g.page.way.url,"https://fixture.test/page");
+        check(ok,fi_name(name,sizeof(name),asks[i].what));
+        if (!ok) fi_report(asks[i].what,a);
+        if (g.stream.active) stream_drop();
+        frames_load_drop();
+    }
 }
 
 /* A frame's widgets are clipped to what of its view its own bars leave

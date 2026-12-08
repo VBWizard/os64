@@ -1233,9 +1233,21 @@ took down to it (`page_point_down`) or at 0,0 for a key's, and
 is cancelled, a reset button's `reset` and its form's reset in the
 frame's model, a submit control's and Enter's `submit`, each validated
 first as the root's is (`page_validates_in`: an invalid form fires
-`invalid` and no `submit`), after which nothing is sent and the root's
-record says so once a kind ("submit control clicked in a frame", "form
-sent by Enter in a frame's field", F.10.3's row). THE TREE A DISPATCH
+`invalid` and no `submit`). A FRAME'S FORM HAS THE ROOT'S DOOR
+(`form_send_as`, given the frame's Page): every submission a person
+starts in a frame, with scripts or without, Enter in a field, a submit
+control's click or key, an image button, reaches the function the
+root's does, which asks the frame's model whether the form would submit
+(its validation, the rules of implicit submission, a control with no
+form) and says a refusal as the root's is said, the invalid control's
+sentence and the focus on its widget in the frame. Only what would be
+sent is recorded, once a kind ("submit control clicked in a frame",
+"form sent by Enter in a frame's field", F.10.3's row), where F10c's
+navigation will go. A frame's script's `submit()` and `requestSubmit()`
+make no ask yonder sees (libdom's `asks_for_itself`: a document in a
+frame never queues its own navigation), so they send and record nothing
+(DEBTS.md, "a link, a form's sender or a stand-in clicked in a frame").
+THE TREE A DISPATCH
 LEAVES: a frame's listeners may mark it going or navigate it, so after
 every dispatch the step that follows asks `frame_input_still` (the Page's
 identity, compared before the Page is read, its document, and the chain)

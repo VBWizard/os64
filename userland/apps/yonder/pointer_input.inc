@@ -92,7 +92,7 @@ static bool pointer_default_frame(PointerDefault *p, const os64_html_node_t *nod
     bool click = os64_streq(event->type, "click");
     if (click || os64_streq(event->type, "auxclick")) {
         if (!prevented && node != NULL && click && frame_input_still(p->page, p->identity, p->doc))
-            frame_click_record(p->page, node);
+            frame_click_record(p->page, node, true);
         return true;
     }
     bool down = os64_streq(event->type, "mousedown");
@@ -308,7 +308,7 @@ static void pointer_packet_in(Page *p, const os64_dom_pointer_sample_t *sample, 
             frame_press_hold(p, sample->hit);
         } else if (sample->action == OS64_DOM_POINTER_UP) {
             if (s_press_page == p && sample->hit != NULL && sample->hit == s_press_node)
-                frame_click_record(p, sample->hit);
+                frame_click_record(p, sample->hit, false);
             frame_press_hold(NULL, NULL);
         }
         return;

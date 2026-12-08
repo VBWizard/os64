@@ -102,10 +102,10 @@ mutants = [
     # window: the Modern Web's default and the classic click follow no link,
     # and a stand-in in a frame is recorded as one.
     ('frame-link-navigates-window', POINTER,
-     '            frame_click_record(p->page, node);',
+     '            frame_click_record(p->page, node, true);',
      '            follow_link(os64_page_link_for(page_model(p->page), node));', CASES),
     ('frame-link-navigates-window-classic', YONDER,
-     '            frame_click_record(p, in->node);\n        break;',
+     '            frame_click_record(p, in->node, false);\n        break;',
      '            follow_link(os64_page_link_for(page_model(p), in->node));\n        break;', CASES),
     ('frame-stand-in-not-recorded', FRAMES,
      '        (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME)) {',
@@ -302,8 +302,8 @@ mutants = [
     ('frame-still-implicit', YONDER,
      ('        change_if_edited(p, in->node);\n        if (!frame_input_still(p, id, doc))\n            break;\n'
       '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
-      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n            !frame_input_still(p, id, doc))',
-      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||\n            !frame_input_still(p, id, doc))'),
+      '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||\n                !frame_input_still(p, id, doc))',
+      'submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||\n                !frame_input_still(p, id, doc))'),
      ('        change_if_edited(p, in->node);\n'
       '        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;',
       '!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))',
@@ -329,8 +329,26 @@ mutants = [
      '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||',
      '            if (!(validated = true) ||', CASES),
     ('frame-implicit-unvalidated', YONDER,
-     '            !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
-     '            !(validated = true) ||', CASES),
+     '            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||',
+     '            if (!(validated = true) ||', CASES),
+    # A frame's form has the root's door: what the model refuses is said
+    # in the frame and recorded nowhere, with scripts and without, and
+    # every start reaches it.
+    ('form-door-frame-records-refused', YONDER,
+     '    if (p != &g.page && (verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT))',
+     '    if (p != &g.page)', CASES),
+    ('form-door-frame-refusal-unsaid', YONDER,
+     '    else if (!quiet)\n        form_refusal_say(p, &request);',
+     '    else if (!quiet && p == &g.page)\n        form_refusal_say(p, &request);', CASES),
+    ('frame-button-native-bypass', YONDER,
+     '    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);\n}',
+     '    if (fw->page == &g.page)\n        form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);\n}', CASES),
+    ('frame-enter-native-bypass', YONDER,
+     '    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);\n}',
+     '    if (fw->page == &g.page)\n        form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);\n}', CASES),
+    ('frame-implicit-blocked-silent', YONDER,
+     '        if (os64_page_submitter(page_model(p), what, &submitter)) {',
+     '        if (!os64_page_submitter(page_model(p), what, &submitter))\n            break;\n        {', CASES),
 ]
 
 caught, missed, unbuilt = [], [], []

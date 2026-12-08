@@ -16770,13 +16770,12 @@ static bool option_enabled(size_t i, void *user)
     return c != NULL && (int32_t)i < c->noptions && !c->options[i].disabled;
 }
 
-static void form_send(int32_t control, os64_page_activation_t how);
+static void form_send(Page *p, int32_t control, os64_page_activation_t how);
 static void widget_input(const FormWidget *fw, InputKind kind, const os64_html_node_t *related, int32_t x,
                          int32_t y, uint8_t was);
-static void frame_form_record(Page *c, const char *what);
 
-// Enter in a field: its form sent, the root's; a frame's sends nothing, as
-// its submit button does not (frame_form_record).
+// Enter in a field: its form's implicit submission, through the door of its
+// own document, the root's or a frame's (form_send).
 static void field_submitted(os64_ui_textfield_t *tf, void *user)
 {
     (void)tf;
@@ -16785,10 +16784,7 @@ static void field_submitted(os64_ui_textfield_t *tf, void *user)
         widget_input(fw, IN_IMPLICIT, NULL, 0, 0, false);
         return;
     }
-    if (fw->page != &g.page)
-        frame_form_record(fw->page, "form sent by Enter in a frame's field");
-    else
-        form_send(widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);
+    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);
 }
 
 // A person's edit changed a field: its `input` event (libui's on_change).
@@ -16918,9 +16914,9 @@ static const os64_html_node_t *button_target(const FormWidget *fw)
     return fw->node;
 }
 
-// A button pressed with no page scripts: a reset button resets its form, in
-// its own document; any other sends its form, the root's, and a frame's
-// sends nothing (frame_form_record).
+// A button pressed with no page scripts: a reset button resets its form,
+// any other submits it, each in its own document, the root's or a frame's
+// (form_send).
 static void button_clicked(os64_ui_widget_t *w, void *user)
 {
     if (s_pointer_replay) return;
@@ -16935,12 +16931,7 @@ static void button_clicked(os64_ui_widget_t *w, void *user)
         form_reset(fw->page, c->form);
         return;
     }
-    if (fw->page != &g.page) {
-        if (c != NULL && c->submits && !c->disabled)
-            frame_form_record(fw->page, "submit control clicked in a frame");
-        return;
-    }
-    form_send(widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);
+    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);
 }
 
 // A password field shows one bullet per character of the value yonder keeps.
@@ -17257,14 +17248,6 @@ static void forms_flush(void)
     }
 }
 
-// Sends a form: the button pressed (CONTROL) or Enter in a field (IMPLICIT).
-// libpage decides what goes and where; libway judges it; an INVALID
-// refusal puts the focus on the control that failed and its validation
-// message on the status line. `kind` is how the
-// reply comes: a new way, or a refresh when a script sends the form before
-// its page has completely loaded (navigation_perform). `by` is whether a
-// person sent it or the page's script did. `validated`: the page's scripts
-// validated it before its submit event, and the model does not again.
 // Why the model refused a submission of document `p`'s form (`request`),
 // said: a refusal on its record, an invalid control's own sentence in the
 // status line with the focus on its widget, or the reason's name.
@@ -17297,30 +17280,51 @@ static void form_refusal_say(Page *p, const os64_page_request_t *request)
         os64_ui_set_focus(&g.ui, failed->w);
 }
 
-static void form_send_as(int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
-                         bool validated)
+// The door of a submission of a form of document `p`, the root's or a
+// frame's: by `control`, a button pressed or a key on it (CONTROL), Enter
+// in a field (IMPLICIT), or a script's submission of the form `control`
+// names (FORM). libpage decides whether it is sent, what goes and where:
+// its validation, the rules of implicit submission, a control with no
+// form. The root's goes to libway, which judges it; `kind` is how the reply
+// comes, a new way or a refresh when a script sends the form before its
+// page has completely loaded (navigation_perform), and `by` is whether a
+// person sent it or the page's script did. A frame's navigation is not
+// built (IFRAME_TRACKER.csv, F.10.3), so what a frame would send, a
+// fragment of its own among it, is recorded (frame_form_record) and sends
+// nothing. A refusal is said in the document it is of (form_refusal_say),
+// the focus on an invalid control's widget in a frame as at the root,
+// unless `quiet`: a frame's binding ran the click's activation and
+// reported its own validation (frame_click_record). `validated`: the page's
+// scripts validated it before its submit event, and the model does not
+// again.
+static void frame_form_record(Page *c, os64_page_activation_t how);
+static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
+                         bool validated, bool quiet)
 {
     forms_flush();
     os64_page_what_t what = {how, control, 0, 0};
     os64_page_request_t request;
-    os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(&g.page), what, &request)
-                                            : os64_page_activate(page_model(&g.page), what, &request);
-    if (verdict == OS64_PAGE_NAVIGATE) {
+    os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(p), what, &request)
+                                            : os64_page_activate(page_model(p), what, &request);
+    if (verdict == OS64_PAGE_NAVIGATE && p == &g.page) {
         g.chain = 0;
         request_navigate(&request, kind, WAY_ASK_SEND, g.page.way.url, by, g.page.diag);
         return;
     }
-    if (verdict == OS64_PAGE_FRAGMENT)
+    if (p != &g.page && (verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT))
+        frame_form_record(p, how);
+    else if (verdict == OS64_PAGE_FRAGMENT)
         scroll_to_node(request.anchor);
-    else
-        form_refusal_say(&g.page, &request);
+    else if (!quiet)
+        form_refusal_say(p, &request);
     os64_page_request_free(&request);
 }
 
-// A form a person sent: a button pressed, Enter in a field.
-static void form_send(int32_t control, os64_page_activation_t how)
+// A form of document `p`'s a person sent: a button pressed, Enter in a
+// field.
+static void form_send(Page *p, int32_t control, os64_page_activation_t how)
 {
-    form_send_as(control, how, NAV_GO, WAY_BY_PERSON, false);
+    form_send_as(p, control, how, NAV_GO, WAY_BY_PERSON, false, false);
 }
 
 // The byte offset in a password's value of its `chars`th character, the
@@ -23478,10 +23482,11 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
             // submitter's submission before its submit event (libdom's
             // window.c), and the model must not judge it again.
             if (control >= 0)
-                form_send_as(control, OS64_PAGE_ACTIVATE_CONTROL, kind, ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, g.page.modern);
+                form_send_as(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, kind,
+                             ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, g.page.modern, false);
             else
-                form_send_as(os64_page_form_for(page_model(&g.page), ask->node), OS64_PAGE_ACTIVATE_FORM, kind,
-                             ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, false);
+                form_send_as(&g.page, os64_page_form_for(page_model(&g.page), ask->node), OS64_PAGE_ACTIVATE_FORM,
+                             kind, ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, false, false);
         }
         return;
     case OS64_DOM_NAVIGATE_NONE:
@@ -26543,7 +26548,7 @@ static bool submit_event(int32_t control, os64_page_activation_t how)
 // would take. `*validated` says the scripts' task did it and finished, so
 // the model must not judge the submission again after its submit event;
 // without scripts, or with a task that failed, the model's validation
-// (form_send, frame_form_send) is the whole of it.
+// (form_send_as) is the whole of it.
 static bool page_validates_in(Page *p, int32_t control, os64_page_activation_t how, bool *validated)
 {
     yonder_scripts_t *host = g.page.scripts;
@@ -26678,8 +26683,9 @@ static void focus_quiet(void)
 // frame's document and model: a cancelled tick put back, a reset button's
 // form reset, the events their edits, choices and focus send, and a
 // submission validated as the root's is (page_validates_in) before its
-// submit event, after which nothing is sent and the record says so when
-// the model would have sent it (frame_form_sends). After each dispatch the
+// submit event, after which it goes through the root's door with the frame
+// as its document (form_send_as), which records what the model would send
+// and says why it would not. After each dispatch the
 // frame is asked whether it still stands for the input
 // (frame_input_still), and its control is found again by node.
 static void frame_input_run(const Input *in)
@@ -26759,32 +26765,33 @@ static void frame_input_run(const Input *in)
         c = os64_page_control(page_model(p), control);
         if (c != NULL && resets)
             form_reset(p, c->form);
-        else if (c != NULL && frame_form_sends(p, control, OS64_PAGE_ACTIVATE_CONTROL, validated, true))
-            frame_form_record(p, "submit control clicked in a frame");
+        else if (c != NULL)
+            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
         break;
     }
     case IN_IMPLICIT: {
         // Enter in a field: its change, then, when its form would submit
-        // (os64_page_submitter), its validation and its submit; a
-        // submission nobody cancelled that the model would send is
-        // recorded, and sends nothing.
+        // (os64_page_submitter), its validation and its submit; what
+        // nobody cancelled goes through the door (form_send_as), which
+        // also says why a form that would not submit did not.
         change_if_edited(p, in->node);
         if (!frame_input_still(p, id, doc))
             break;
         int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
         os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
         bool validated = false;
-        if (!os64_page_submitter(page_model(p), what, &submitter) ||
-            !page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
-            !frame_input_still(p, id, doc))
-            break;
-        control = os64_page_control_for(page_model(p), in->node);
-        if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||
-            !frame_input_still(p, id, doc))
-            break;
-        control = os64_page_control_for(page_model(p), in->node);
-        if (control >= 0 && frame_form_sends(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, validated, true))
-            frame_form_record(p, "form sent by Enter in a frame's field");
+        if (os64_page_submitter(page_model(p), what, &submitter)) {
+            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
+                !frame_input_still(p, id, doc))
+                break;
+            control = os64_page_control_for(page_model(p), in->node);
+            if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||
+                !frame_input_still(p, id, doc))
+                break;
+            control = os64_page_control_for(page_model(p), in->node);
+        }
+        if (control >= 0)
+            form_send_as(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, NAV_GO, WAY_BY_PERSON, validated, false);
         break;
     }
     case IN_MOUSEDOWN: case IN_MOUSEUP: case IN_MOVE: case IN_OVER: case IN_OUT: {
@@ -26799,7 +26806,7 @@ static void frame_input_run(const Input *in)
     case IN_CLICK: {
         os64_dom_event_t ev = mouse_event("click", true, in);
         if (!page_event_in(p, &ev, in->node, press_types()) && frame_input_still(p, id, doc))
-            frame_click_record(p, in->node);
+            frame_click_record(p, in->node, false);
         break;
     }
     default:
@@ -26868,7 +26875,7 @@ static void inputs_run(void)
             if (link >= 0)
                 follow_link(link);
             else if (c != NULL && c->input == OS64_PAGE_INPUT_IMAGE && !c->disabled)
-                form_send(control, OS64_PAGE_ACTIVATE_CONTROL);
+                form_send(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL);
             break;
         }
         case IN_BUTTON: {
@@ -26903,7 +26910,7 @@ static void inputs_run(void)
             if (c != NULL && resets)
                 form_reset(&g.page, c->form);
             else if (c != NULL)
-                form_send_as(control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated);
+                form_send_as(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
             break;
         }
         case IN_IMPLICIT: {
@@ -26914,8 +26921,8 @@ static void inputs_run(void)
                 break;
             control = os64_page_control_for(page_model(&g.page), in.node);
             if (!submit_event(control, OS64_PAGE_ACTIVATE_IMPLICIT))
-                form_send_as(os64_page_control_for(page_model(&g.page), in.node), OS64_PAGE_ACTIVATE_IMPLICIT, NAV_GO,
-                             WAY_BY_PERSON, validated);
+                form_send_as(&g.page, os64_page_control_for(page_model(&g.page), in.node), OS64_PAGE_ACTIVATE_IMPLICIT,
+                             NAV_GO, WAY_BY_PERSON, validated, false);
             break;
         }
         case IN_CHECK: {
@@ -31216,7 +31223,7 @@ static void picture_button_at(int32_t x, int32_t y)
         b != NULL ? os64_page_control(page_model(&g.page),
                                      os64_page_control_for(page_model(&g.page), b->node)) : NULL;
     if (c != NULL && c->input == OS64_PAGE_INPUT_IMAGE && !c->disabled)
-        form_send(os64_page_control_for(page_model(&g.page), b->node), OS64_PAGE_ACTIVATE_CONTROL);
+        form_send(&g.page, os64_page_control_for(page_model(&g.page), b->node), OS64_PAGE_ACTIVATE_CONTROL);
 }
 
 // A press in the view of a page with frames, outside the Modern Web's input
@@ -31277,7 +31284,7 @@ static void view_release_frames(const os64_gui_event_t *ev)
         if (l >= 0 && l == g.pressed_link)
             follow_link(l);
         else if (inner != &g.page && element != NULL && inner == s_press_page && element == s_press_node)
-            frame_click_record(inner, element);
+            frame_click_record(inner, element, false);
         else if (inner == &g.page)
             picture_button_at(ev->mouse.x, ev->mouse.y);
         press_let_go();

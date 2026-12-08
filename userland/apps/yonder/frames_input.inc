@@ -548,17 +548,19 @@ static void frames_touch(Page *c)
 // click in the root opens its source): the frame's own navigation,
 // which needs a frame to navigate by address (IFRAME_TRACKER.csv, F.10.3;
 // DEBTS.md). The window's address and the frame's stay where they are, and
-// the root's record says what was clicked: a submit control's click only
-// when the model would send its form (frame_form_sends), so an invalid
-// form's records nothing. With the Modern Web's input the frame's binding
-// has run the click's activation first (its validation, a submit control's
-// `submit`, which the page may cancel, and a navigation its context
-// refuses); the record's line names the click, since nothing here sees
-// whether a listener cancelled the submit. The frame's model is brought up
-// to its document first (frame_model): this may run inside the click's own
-// task, whose listeners may have changed the document.
-static bool frame_form_sends(Page *c, int32_t control, os64_page_activation_t how, bool validated, bool say);
-static void frame_click_record(Page *c, const os64_html_node_t *node)
+// the root's record says what was clicked. A submit control's click goes
+// through the frame's door (form_send_as), which records it only when the
+// model would send its form. `bound`: the frame's binding has run the
+// click's activation first (its validation, which it reported, a submit
+// control's `submit`, which the page may cancel, and a navigation its
+// context refuses), so the door says no refusal of its own; the record's
+// line names the click, since nothing here sees whether a listener
+// cancelled the submit. The frame's model is brought up to its document
+// first (frame_model): this may run inside the click's own task, whose
+// listeners may have changed the document.
+static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
+                         bool validated, bool quiet);
+static void frame_click_record(Page *c, const os64_html_node_t *node, bool bound)
 {
     if (node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
         (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME)) {
@@ -576,40 +578,23 @@ static void frame_click_record(Page *c, const os64_html_node_t *node)
         int32_t at = os64_page_control_for(model, n);
         const os64_page_control_t *control = os64_page_control(model, at);
         if (control != NULL) {
-            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled &&
-                frame_form_sends(c, at, OS64_PAGE_ACTIVATE_CONTROL, false, false))
-                frame_form_record(c, "submit control clicked in a frame");
+            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
+                form_send_as(c, at, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false, bound);
             return;
         }
     }
 }
 
-// A form of frame `c`'s asked to be sent (its submit control pressed,
-// Enter in its field): nothing is sent, since a frame's navigation is not
-// built (IFRAME_TRACKER.csv, F.10.3), and the root's record says `what`
-// once, its count rising with each ask.
-static void frame_form_record(Page *c, const char *what)
+// A form of frame `c`'s the model would send (form_send_as), by `how`,
+// Enter in a field or its submit control: nothing is sent, since a frame's
+// navigation is not built (IFRAME_TRACKER.csv, F.10.3), and the root's
+// record says how it was asked, once, its count rising with each ask.
+static void frame_form_record(Page *c, os64_page_activation_t how)
 {
-    yonder_diag_missing(frames_diag(c), "frame", what, 1);
-}
-
-// Whether the model would send frame `c`'s form for a submission by
-// `control` (`how`; `validated`: the scripts validated it already, so the
-// model does not), its refusal said as the root's is when `say`
-// (form_refusal_say). What a frame's record line waits on: a submission
-// the model refuses, an invalid one among them, is not one asked.
-static bool frame_form_sends(Page *c, int32_t control, os64_page_activation_t how, bool validated, bool say)
-{
-    forms_flush();
-    os64_page_what_t what = {how, control, 0, 0};
-    os64_page_request_t request;
-    os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(c), what, &request)
-                                            : os64_page_activate(page_model(c), what, &request);
-    bool sends = verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT;
-    if (!sends && say)
-        form_refusal_say(c, &request);
-    os64_page_request_free(&request);
-    return sends;
+    yonder_diag_missing(frames_diag(c), "frame",
+                        how == OS64_PAGE_ACTIVATE_IMPLICIT ? "form sent by Enter in a frame's field"
+                                                           : "submit control clicked in a frame",
+                        1);
 }
 
 // Whether frame Page `p`, its Page identity `identity` and its document
