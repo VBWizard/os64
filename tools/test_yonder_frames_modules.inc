@@ -300,16 +300,19 @@ static void fmod_self_removal_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
                 "<script>var who='frame'</script>"
                 "<script type=module>var p=parent;p.document.getElementById('a').remove();p.after=who+' '+parent</script>");
+    size_t left=yonder_scripts_frames_left(NULL);
     frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_scripts_settle();
     fmod_settle();
-    size_t busy=0;
     /* `parent` reads null once the frame is removed, as HTML's does; the
      * module holds its own reference. */
     check(frames_of(&g.page,"a")==NULL && frames_js("out.textContent=window.after") && probe_text_is("out","frame null") &&
-          yonder_scripts_frames_left(&busy)==0 && strstr(fmod_record(),"FAILED")==NULL,
-          "frame modules: a frame's module that removes the frame runs to its end, and the frame finishes");
+          strstr(fmod_record(),"FAILED")==NULL,
+          "frame modules: a frame's module that removes the frame runs to its end");
     frames_load_drop();
+    /* The count is the process's: a frame left unfinished at its root's
+     * retire adds one. */
+    check(yonder_scripts_frames_left(NULL)==left,"frame modules: and the frame finishes before its root retires");
 }
 
 /* A frame module's top-level await across the frame's departure: once the
