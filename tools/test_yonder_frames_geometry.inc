@@ -679,6 +679,23 @@ static void frames_start_answers(const char *html_type) {
  * two of its reads is laid out again at the new one. Once the root is
  * shown a frame whose box changed meanwhile hears one resize and reads the
  * new size. */
+/* `code` run as a task of frame `f`'s own host, under whichever root holds
+ * it, and the window's turns taken. */
+static bool frames_in_js(Page *f, const char *code) {
+    char address[8192];
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    if (!yonder_scripts_address(page_host(f),address,NULL)) return false;
+    frames_start_settle();
+    return true;
+}
+/* Frame a's #c, read into its #o as width,height: after its parent's #r
+ * changes (so its root's document is not the one it last measured), or
+ * after its own body gains a node, read 100 times. */
+#define FRAMES_READ_C "var r=document.getElementById('c').getBoundingClientRect();" \
+    "document.getElementById('o').textContent=r.width+','+r.height"
+#define FRAMES_READ_C_PARENT_MOVED "parent.document.getElementById('r').textContent=String(Math.random());" FRAMES_READ_C
+#define FRAMES_READ_C_100 "document.body.appendChild(document.createElement('p'));" \
+    "for(var i=0;i<100;i++){" FRAMES_READ_C "}"
 static void frames_reads_unshown(const char *html_type) {
     static const char *const shapes[]={"shown","held for its sheet","waiting on a blocking script","arriving"};
     char name[200];
@@ -716,6 +733,29 @@ static void frames_reads_unshown(const char *html_type) {
             Page *w=frames_start_frame("w");
             check(w!=NULL && os64_streq(frames_text_in(w,"o"),"200,150"),
                   "frames start: under a root not on screen, a frame whose box was narrowed is laid out again at it");
+            /* ONE FAILURE PATH: a root not on screen that cannot be
+             * measured answers its frame's read as a shown root that cannot
+             * be laid out does, zeros, and lays nothing out for it; a read
+             * once it can be measured answers the frame's layout. */
+            int32_t laid_w=a->laid_width, laid_h=a->laid_height;
+            geometry_refuse_doc=root_doc(page_root(a));
+            check(frames_in_js(a,FRAMES_READ_C_PARENT_MOVED) && os64_streq(frames_text_in(a,"o"),"0,0") &&
+                  geometry_refused_doc_tries>0 && a->laid_width==laid_w && a->laid_height==laid_h,
+                  "frames start: under a root not on screen that cannot be measured, a frame reads zeros and is not laid out");
+            geometry_refuse_doc=NULL;
+            check(frames_in_js(a,FRAMES_READ_C_PARENT_MOVED) && os64_streq(frames_text_in(a,"o"),"200,40"),
+                  "frames start: and once the root can be measured, the frame reads its layout");
+            /* A refusal of the frame's own layout stands as the walk's
+             * does (frame_refusal_holds): a hundred reads with nothing
+             * moved try it once. */
+            geometry_refuse_doc=page_doc(a);
+            geometry_refused_doc_tries=0;
+            check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"0,0") &&
+                  geometry_refused_doc_tries==1 && a->frame_judged.refused,
+                  "frames start: under a root not on screen, a hundred reads after a refused layout try it once");
+            geometry_refuse_doc=NULL;
+            check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"200,40") && !a->frame_judged.refused,
+                  "frames start: and a read after the frame changes lays it out");
             /* The script lands and widens frame a: once the root is shown
              * the frame is laid out at its new box and hears it. */
             check(script_land("slow.js","document.getElementById('a').style.width='250px'"),

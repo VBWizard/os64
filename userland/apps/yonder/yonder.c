@@ -5666,6 +5666,16 @@ static bool frame_moved(Page *c, uint32_t zoom)
            c->frame_judged.state != (state != NULL ? os64_page_state_version(state) : 0);
 }
 
+// Whether `c`'s last layout was refused and still stands at `zoom`: nothing
+// it was tried from has moved (frame_moved) and it owes no layout. A
+// standing refusal is not tried again until its box moves too, under any
+// root: the walk compares the box with the one it was tried in
+// (frame_layout_owes), and so does a read (frame_current).
+static bool frame_refusal_holds(Page *c, uint32_t zoom)
+{
+    return c->frame_judged.refused && !c->frame_owed && !frame_moved(c, zoom);
+}
+
 // `c` judged by the layouts' walk now, at `zoom`: `refused` a layout tried
 // in `w` by `h` and refused, otherwise laid out or passed over.
 static void frame_judged_now(Page *c, uint32_t zoom, bool refused, int32_t w, int32_t h)
@@ -6053,7 +6063,7 @@ static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *no
     }
     // A refused frame is judged against what it was tried at, a laid-out
     // one against what it was laid out from.
-    bool refused = c->frame_judged.refused && !moved && !c->frame_owed;
+    bool refused = frame_refusal_holds(c, zoom);
     bool changed = !refused && (c->frame_owed || c->frame_laid_at != c->frame_gathered_at ||
                                 c->laid_zoom != zoom || laid_view_moved(c) != NULL);
     int32_t seen_w = refused ? c->frame_judged.w : c->laid_width;
@@ -6675,8 +6685,10 @@ static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t
 // and a few a frame on the chain. What it lays out is charged to the
 // reading script, as the root's reads are (geometry_layout_total). Under
 // any root, what cannot be laid out (a root that could not be laid out or
-// measured, a frame going, a gathering or a layout refused, fresh or as
-// the walk judged it before, no memory) leaves `out`'s tree NULL, saying
+// measured, a frame going, a gathering or a layout refused, fresh or
+// standing since the walk or a read tried it (frame_refusal_holds, which
+// is not tried again until the frame's box or what it reads moves), no
+// memory) leaves `out`'s tree NULL, saying
 // nothing is laid out, which the providers answer as a frame with no box
 // is answered, zeros, no element and no rects: a frame's read never meets
 // an exception (F9F_RULINGS.md, ruling 3).
@@ -6694,8 +6706,9 @@ static void frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
         zoom = g.page.laid_zoom;
     } else {
         const os64_html_document_t *rd = root_doc(root);
-        if (rd != NULL && measured_for(rd, width, height))
-            root_tree = s_measured.tree;
+        if (rd == NULL || !measured_for(rd, width, height))
+            return;
+        root_tree = s_measured.tree;
     }
     out->zoom = zoom;
     Page *chain[FRAME_PAINT_DEPTH];
@@ -6753,6 +6766,8 @@ static void frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
             frame_view_found(k, boxless ? (os64_gui_rect_t){0, 0, 0, 0} : box, zoom);
         if (boxless)
             break;
+        if (frame_refusal_holds(k, zoom) && box.w == k->frame_judged.w && box.h == k->frame_judged.h)
+            return;
         if (k->tree == NULL || k->laid_width != box.w || k->laid_height != box.h || k->laid_zoom != zoom ||
             k->frame_owed || k->frame_restage_owed || k->frame_laid_at != k->frame_gathered_at ||
             laid_view_moved(k) != NULL) {

@@ -405,6 +405,10 @@ int32_t os64_proc_read(uint64_t pid, os64_proc_info_t *out) {
  * the window's milliseconds are what a case sets. */
 static int64_t clock_us=10000000, clock_step, geometry_layout_delay;
 static bool geometry_refuse_layout;
+/* Layouts of this one document refused, the others laid out (a root that
+ * cannot be measured beside a frame that can), and how many were tried. */
+static const os64_html_document_t *geometry_refuse_doc;
+static uint64_t geometry_refused_doc_tries;
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
@@ -1078,6 +1082,7 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
     clock_us+=geometry_layout_delay;
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
@@ -1097,6 +1102,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
     clock_us+=geometry_layout_delay;
