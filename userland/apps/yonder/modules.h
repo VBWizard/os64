@@ -1,12 +1,13 @@
 #ifndef YONDER_MODULES_H
 #define YONDER_MODULES_H
 
-// THE PAGE'S MODULE MAP (HTML § "fetch a module script graph"; MODERN_WEB.md
-// § Slice 3): every module a page's module scripts reach, by its URL, each
-// fetched once, compiled as it lands, and found by that name when a module
-// that imports it runs (libjs CONTRACT.md § Modules). IFRAME.md: the map is
-// per realm, and a page's realm is its document, so each script host has
-// one. A graph is READY when its entry and everything it imports, all the
+// A WINDOW'S MODULE MAP (HTML § "fetch a module script graph"; MODERN_WEB.md
+// § Slice 3): every module a document's module scripts reach, by its URL,
+// each fetched once, compiled as it lands, and found by that name when a
+// module that imports it runs (libjs CONTRACT.md § Modules). The map is per
+// realm (IFRAME.md F.7.20): a page's and each of its frames' documents has
+// its own, compiling in its own realm and the realm's loader, so the same
+// URL in two of them is two modules. A graph is READY when its entry and everything it imports, all the
 // way down, have been fetched and compiled; FAILED when any of them could
 // not be fetched or was not JavaScript, and then nothing of it runs. A
 // module whose compile threw, and an import that names no module, do not
@@ -39,10 +40,27 @@ typedef struct yonder_modules yonder_modules_t;
 // whose tokens libdom counts up from 1.
 #define YONDER_MODULE_TOKEN 0x80000000u
 
-// The most modules one page's graphs may hold, and the most source bytes
-// the map keeps for them (the loader answers from them: CONTRACT.md).
+// The most modules one page's graphs may hold, its frames' with its own,
+// and the most source bytes its maps keep for them (the loader answers
+// from them: CONTRACT.md).
 #define YONDER_MODULES_MAX 2048
 #define YONDER_MODULES_BYTES_MAX ((size_t)48 * 1024 * 1024)
+
+// WHAT A PAGE'S MAPS HOLD TOGETHER: kept by its root host and lent to the
+// root's map and to every frame's, so the caps above bound the page
+// whatever frames it holds, a module past either is refused before its
+// slot or its source is stored, and the page's compiles are one record
+// line. A map's own count and bytes are given back when it is dropped.
+typedef struct {
+    uint32_t count;             // the modules the maps hold
+    size_t bytes;               // the source bytes they keep
+    uint32_t refused;           // modules refused past a cap
+    uint32_t compiled;          // the compiles, a frame's counted in
+    uint32_t from_bytecode;     // of them, read from a kept blob
+    uint32_t in_frames;         // of them, a frame's map's
+    int64_t compile_us;
+    uint64_t compile_bytes;
+} yonder_modules_page_t;
 
 typedef struct {
     void *opaque;
@@ -78,14 +96,24 @@ typedef struct {
                  size_t length);
 } yonder_modules_net_t;
 
-// A map for a page, its record `diag` (borrowed; NULL keeps none). NULL on
-// no memory. The modules compile in `runtime`, the page's, which must
-// outlive the map's handles: yonder_modules_drop lets them go before the
-// runtime is destroyed.
-yonder_modules_t *yonder_modules_new(os64_js_runtime_t *runtime, const yonder_modules_net_t *net,
-                                     yonder_diag_t *diag);
-// Every fetch still out cancelled and every module handle let go: before
-// the runtime is destroyed. The map stays, empty and refusing, until freed.
+// A map for a document, its record `diag` (borrowed; NULL keeps none), the
+// page's totals `page` (borrowed, kept until the map is dropped), and
+// `frame` whether the document is a frame's. NULL on no memory, or when
+// `realm` refuses the map as its loader (it has evaluated script while the
+// runtime runs: libjs CONTRACT.md § Realms). The modules compile in
+// `realm`, whose runtime must outlive the map's handles:
+// yonder_modules_drop lets them go before the runtime is destroyed.
+yonder_modules_t *yonder_modules_new(os64_js_realm_t *realm, yonder_modules_page_t *page, bool frame,
+                                     const yonder_modules_net_t *net, yonder_diag_t *diag);
+// Every fetch still out cancelled, and the map refusing from now on, with
+// no call into the engine, so it may be made with script on the stack: the
+// document is gone, and nothing of its map runs or is fetched again.
+void yonder_modules_end(yonder_modules_t *m);
+// The map ended, and every module handle let go and the page's totals
+// given back its count and bytes: before the runtime is destroyed, and
+// with it idle (a release while it runs is refused, and the runtime's
+// destroy frees that handle instead). The map stays, empty and refusing,
+// until freed.
 void yonder_modules_drop(yonder_modules_t *m);
 void yonder_modules_free(yonder_modules_t *m);
 

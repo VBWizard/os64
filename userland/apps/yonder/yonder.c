@@ -5253,10 +5253,12 @@ static yonder_scripts_t *frame_join(Page *c)
 // (stream_stop) with the settings the frame took from its page: scripts
 // off, or a module or an import map on a page without the Modern Web
 // surface, resume at once (the latter two a MISSING line on the root's
-// record). A frame's module and import map do not run (a MISSING line;
-// DEBTS.md, the row naming F.7.20). A frame whose first script finds no member parses
-// the rest of its document without scripts (FrameLoad.scriptless).
-// Otherwise its member decides (yonder_scripts_parser_stop).
+// record). Any other script joins the frame (frame_join), a module or an
+// import map as a classic script does, and a frame whose first script
+// finds no member parses the rest of its document without scripts
+// (FrameLoad.scriptless). Otherwise its member decides
+// (yonder_scripts_parser_stop), a module and an import map in the frame's
+// own map as the root's decides them in the page's.
 static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
 {
     FrameLoad *l = c->load;
@@ -5269,10 +5271,6 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
     if (!c->scripting || l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !c->modern))
         return YONDER_STOP_RESUME;
-    if (kind != OS64_DOM_SCRIPT_CLASSIC) {
-        yonder_diag_missing(diag, "script", kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);
-        return YONDER_STOP_RESUME;
-    }
     yonder_scripts_t *m = frame_join(c);
     if (m == NULL) {
         l->scriptless = true;

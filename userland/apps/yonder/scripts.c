@@ -195,11 +195,14 @@ struct yonder_scripts {
     // its document.cookie is of (requester_address); NULL for any other
     // host, whose cookies are its own address's.
     char *requester;
-    // The page's module map, made with its runtime when the Modern Web
-    // surface is on. A member has none (module_map_new refuses one): the
-    // map is the runtime's loader, and its modules compile and run in the
-    // primary realm, the root's (DEBTS.md, the row naming F.7.20).
+    // The document's module map when the Modern Web surface is on, its
+    // realm's loader (modules.h): a root's made with its runtime, a
+    // member's when its binding is bound (member_bound). `modules_page` is
+    // what every map of the page holds together, a root's own, lent to its
+    // members' maps until each is dropped (children_end drops them all
+    // before the engine goes).
     yonder_modules_t *modules;
+    yonder_modules_page_t modules_page;
     // A binding retired while the page's trees may still read its script
     // effects (os64_dom_effects_held): drained, its engine gone, and kept
     // until the scripts go and, past them, until the last of those trees
@@ -497,13 +500,15 @@ static void storage_listed_settle(yonder_scripts_t *s)
 }
 
 // A MEMBER ENDS: its items released (their fetches cancelled, their nodes
-// let go), its owed events' nodes released, its module map's fetches and
-// handles dropped, and nothing of it runs again (dead), so whatever it
-// holds of the engine goes before its binding is departed or the engine
-// is. Its binding is its frame's, which departs and finishes it; the
-// member forgets it. A second call finds it dead and does nothing, so
-// every path that may end it may call this without asking whether
-// another already has.
+// let go), its owed events' nodes released, its module map ended (its
+// fetches cancelled and the map refusing, with no call into the engine,
+// since this may run with script on the stack), and nothing of it runs
+// again (dead). The map's handles go when it is dropped: once its binding
+// is finished (frame_step, member_free) or at the root's retire
+// (children_end), the engine idle each time. Its binding is its frame's,
+// which departs and finishes it; the member forgets it. A second call
+// finds it dead and does nothing, so every path that may end it may call
+// this without asking whether another already has.
 static void member_end(yonder_scripts_t *m)
 {
     if (m == NULL || m->dead)
@@ -517,6 +522,7 @@ static void member_end(yonder_scripts_t *m)
     for (uint32_t i = m->owed_next; i < m->owed_count; i++)
         os64_html_release(m->doc, m->owed[i].node);
     m->owed_next = m->owed_count = 0;
+    yonder_modules_end(m->modules);
     m->dom = NULL;
     m->context = NULL;
 }
@@ -560,8 +566,12 @@ static bool frame_step(yonder_frame_t *f, bool *busy)
     }
     if (f->state == FRAME_DEPARTED) {
         os64_js_status_t status = os64_dom_depart_finish(f->binding, &out);
-        if (status == OS64_JS_OK)
+        // Finished, so the engine is idle: its document's map lets go of
+        // its handles now, not inside a task.
+        if (status == OS64_JS_OK) {
             f->state = FRAME_DONE;
+            yonder_modules_drop(f->own->modules);
+        }
         else if (status == OS64_JS_BUSY)
             *busy = true;
         else if (f->root != NULL)
@@ -581,7 +591,8 @@ static bool frame_step(yonder_frame_t *f, bool *busy)
 // counted (yonder_scripts_frames_left): apart when a call answered BUSY, so
 // a case can say none did, and otherwise because the runtime failed (a
 // budget's overrun leaves it so, and then neither call can be made). Every
-// frame's member host is ended here whatever its frame's state, so what
+// frame's member host is ended here whatever its frame's state, and its
+// module map dropped, a member's waiting on the orphan list too, so what
 // its items and modules hold of the engine goes before the engine does.
 static size_t frames_left, frames_left_busy;
 size_t yonder_scripts_frames_left(size_t *busy)
@@ -602,7 +613,10 @@ static void children_end(yonder_scripts_t *s)
             frame_leaves(f, FRAME_DEAD);
         }
         member_end(f->own);
+        yonder_modules_drop(f->own->modules);
     }
+    for (yonder_scripts_t *m = s->orphans; m != NULL; m = m->orphan_next)
+        yonder_modules_drop(m->modules);
 }
 
 // Everything the runtime touched goes, in DOM.md's order: its frames
@@ -1775,6 +1789,13 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
 // cluster drains, holds none of them; a binding's finish commits its
 // storage and cancels its requests through them, so the member outlives
 // every finish of a binding it was given.
+// With the Modern Web surface on, its module map is made here, at once and
+// not at its first module: libjs lets a realm be given its loader only
+// before it has evaluated script while the runtime runs, so a map made at
+// a later need could never serve an import() made after the frame's first
+// classic script. A map that cannot be made leaves the document's modules
+// failing, as a root's does (ensure_modules tries again for each).
+static yonder_modules_t *module_map_new(yonder_scripts_t *s);
 static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os64_dom_context_t *context)
 {
     m->dom = child->binding;
@@ -1782,14 +1803,20 @@ static void member_bound(yonder_scripts_t *m, const os64_dom_child_t *child, os6
     m->context = context;
     binding_presenters(m);
     binding_services(m);
+    if (m->options.modern)
+        m->modules = module_map_new(m);
 }
 
-// A member ended and its storage freed.
+// A member ended and its storage freed. Its map is dropped here when no
+// earlier step dropped it: the member is freed once its binding is
+// finished, or after its root's retire dropped every member's map.
 static void member_free(yonder_scripts_t *m)
 {
     if (m == NULL)
         return;
     member_end(m);
+    yonder_modules_drop(m->modules);
+    yonder_modules_free(m->modules);
     for (uint32_t i = 0; i < m->count; i++) {
         release_item(m, &m->items[i]);
         os64_free(m->items[i].address);
@@ -2372,28 +2399,32 @@ static void module_kept(void *opaque, uint32_t token, const char *url, const cha
     s->options.kept_module(s->options.opaque, s->options.diag, token, url, final, source, length);
 }
 
-// The page's module map, with its network: what ensure_runtime makes with
-// the runtime. NULL for a member, which is refused one (Scripts.modules).
+// The document's module map, with its network, in its realm: a member's
+// binding's, a root's the runtime's primary realm. The page's totals are
+// its root's (Scripts.modules_page). NULL with no realm or no memory, or
+// when the realm refuses its loader (member_bound says when).
 static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 {
-    if (member_refused(s))
+    os64_js_outcome_t out;
+    os64_js_realm_t *realm = s->realm != NULL ? s->realm
+                           : s->frame == NULL && runtime_of(s) != NULL
+                           ? os64_js_primary_realm(runtime_of(s), OS64_JS_ABI_ID, &out) : NULL;
+    if (realm == NULL || s->dead)
         return NULL;
     const yonder_modules_net_t net = {s, module_start, net_cancel, module_run_now, module_release,
                                       module_document_base, module_script_base,
                                       s->options.keep_bytecode != NULL ? module_keep : NULL,
                                       s->options.kept_module != NULL ? module_kept : NULL};
-    return yonder_modules_new(runtime_of(s), &net, s->options.diag);
+    return yonder_modules_new(realm, &top(s)->modules_page, s->frame != NULL, &net, s->options.diag);
 }
 
-// The page's runtime and its module map, for a module script or an import
-// map. False when
-// there is none to be had: the runtime could not be made (and is retired,
-// as a run's failure retires it), memory ran out, or `s` is a member,
-// which has no map (Scripts.modules).
+// The document's runtime and its module map, for a module script or an
+// import map. False when there is none to be had: the runtime could not be
+// made (and is retired, as a run's failure retires it; a member's retire
+// is its own end), memory ran out, or the member's realm refused the map
+// as its loader.
 static bool ensure_modules(yonder_scripts_t *s)
 {
-    if (member_refused(s))
-        return false;
     os64_js_outcome_t out;
     if (!ensure_runtime(s, &out)) {
         retire(s);
@@ -2618,23 +2649,16 @@ void yonder_scripts_preload(yonder_scripts_t *s)
 }
 
 // What a script that is not a classic one asks of the host: a module or an
-// import map is prepared when the Modern Web surface is on, else recorded
-// as asked for and not got. A frame's (a member's) is never prepared,
-// whoever inserted it: it is recorded as one in a frame and marked
-// started, so it never runs wherever it moves (Scripts.modules). True when
-// the script is not a classic one (the caller does nothing more with it,
-// except stop the parser at the import map `*map` names when it is one).
+// import map is prepared when the Modern Web surface is on, a frame's in
+// its own document's map as the page's in the page's, else recorded as
+// asked for and not got. True when the script is not a classic one (the
+// caller does nothing more with it, except stop the parser at the import
+// map `*map` names when it is one).
 static bool not_classic(yonder_scripts_t *s, const os64_html_node_t *script, bool parser, Item **map)
 {
     *map = NULL;
     os64_dom_script_kind_t kind = os64_dom_script_kind(script);
-    bool modular = kind == OS64_DOM_SCRIPT_MODULE || kind == OS64_DOM_SCRIPT_IMPORTMAP;
-    if (modular && s->options.modern && s->frame != NULL) {
-        yonder_diag_missing(s->options.diag, "script",
-                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);
-        if (s->dom != NULL)
-            (void)os64_dom_script_start(s->dom, script);
-    } else if (kind == OS64_DOM_SCRIPT_MODULE && s->options.modern)
+    if (kind == OS64_DOM_SCRIPT_MODULE && s->options.modern)
         module_prepare(s, script, parser && os64_html_attr(script, "async") == NULL ? MODE_DEFER : MODE_ASYNC);
     else if (kind == OS64_DOM_SCRIPT_MODULE)
         yonder_diag_missing(s->options.diag, "script", "module", 1);
@@ -2724,13 +2748,17 @@ bool yonder_scripts_bind(yonder_scripts_t *s, os64_js_outcome_t *out)
 // left owed (its exception's error event) is settled after, as a classic
 // script's is. An evaluation that awaits goes on in later tasks. The task
 // is judged by the caller, after the element's own event (script_event).
+// A member's task opens in its realm, as its classic scripts run there.
 static void run_module(yonder_scripts_t *s, int32_t entry, const char *name, os64_js_outcome_t *out)
 {
     char engine_name[32];
     if (!os64_dom_script_name(s->dom, NULL, engine_name, sizeof(engine_name)))
         os64_strcopy(engine_name, sizeof(engine_name), "module");
     int64_t began = os64_micros();
-    if (os64_js_task_begin(runtime_of(s), OS64_JS_ABI_ID, engine_name, out) == OS64_JS_OK) {
+    os64_js_status_t opened = s->realm != NULL
+        ? os64_js_realm_task_begin(s->realm, OS64_JS_ABI_ID, engine_name, out)
+        : os64_js_task_begin(runtime_of(s), OS64_JS_ABI_ID, engine_name, out);
+    if (opened == OS64_JS_OK) {
         os64_js_outcome_t closing;
         yonder_modules_run(s->modules, entry, out);
         os64_js_task_end(runtime_of(s), OS64_JS_ABI_ID, &closing);
