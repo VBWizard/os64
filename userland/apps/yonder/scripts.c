@@ -118,8 +118,9 @@ struct yonder_scripts {
     os64_dom_geometry_stats_t last_geometry_stats;
     // How many refused responses the record has a line for (judged).
     uint64_t refused_said;
-    // When the view's events were last asked for (yonder_scripts_view_step),
-    // on the now_ms clock: what yonder_scripts_view_due measures against.
+    // When the view's events were last asked for (yonder_scripts_view_step,
+    // or a member's yonder_frame_view_step), on the now_ms clock: what
+    // yonder_scripts_view_due measures against.
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
@@ -1848,7 +1849,10 @@ static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out);
 
 bool yonder_frame_view_step(yonder_frame_t *f, os64_js_outcome_t *out)
 {
-    return frame_task_begin(f, out) && view_step(f->own, out);
+    if (!frame_task_begin(f, out))
+        return false;
+    f->own->view_asked_ms = now_ms(f->own);
+    return view_step(f->own, out);
 }
 
 bool yonder_frame_script_fire(yonder_frame_t *f, os64_js_outcome_t *out)
@@ -3739,6 +3743,12 @@ bool yonder_scripts_view_due(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead && s->dom != NULL &&
            now_ms((void *)s) - s->view_asked_ms >= YONDER_SCRIPTS_VIEW_CADENCE_MS;
+}
+
+uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL ? s->view_asked_ms + YONDER_SCRIPTS_VIEW_CADENCE_MS
+                                                   : UINT64_MAX;
 }
 
 size_t yonder_scripts_intersections_observed(const yonder_scripts_t *s)

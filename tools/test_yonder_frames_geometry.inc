@@ -42,6 +42,7 @@ static void frames_reads_boxless(const char *html_type);
 static void frames_reads_many(const char *html_type);
 static void frames_reads_unshown(const char *html_type);
 static void frames_reads_owed(const char *html_type);
+static void frames_view_cadence(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
         return;
@@ -444,6 +445,7 @@ static void frames_reads_round(const char *html_type) {
     frames_reads_many(html_type);
     frames_reads_unshown(html_type);
     frames_reads_owed(html_type);
+    frames_view_cadence(html_type);
 }
 
 /* A FRAME'S VIEW STEP BESIDE ITS LOAD'S (realms_frame): a load held by a
@@ -508,6 +510,35 @@ static void frames_reads_owed(const char *html_type) {
           "frames owed: an idle pass after it owes nothing");
     frames_load_drop();
     free(framed);
+}
+
+/* A FRAME'S VIEW STEP PACED (frame_view_due): a scroll listener that
+ * scrolls again at every event owes a view step at every step, and a
+ * timer set before the first scroll still runs, within one view step of
+ * it, since a view step runs at most once a rendering opportunity
+ * (yonder_scripts_view_due, the root's pacing) and the frame's queued task
+ * takes the turns between. The clock does not move in the settle, so the
+ * bound is one view step before the timer, and the step owed after it
+ * waits for the clock. */
+#define FRAMES_CADENCE_CHILD "<style>body{margin:0}#t{height:3000px}</style><div id=t></div><script>" \
+    "var n=0,stopped=-1;addEventListener('scroll',function(){n++;if(stopped<0)scrollBy(0,1)})</script>"
+static void frames_view_cadence(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/c.html",200,html_type,FRAMES_CADENCE_CHILD);
+    frames_load_page("<p id=r hidden></p><iframe id=a src=c.html></iframe>","https://fixture.test/page",true);
+    frames_reads_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL &&
+          frames_js("document.getElementById('a').contentWindow.eval(\"setTimeout(function(){stopped=n},0);scrollBy(0,1)\")"),
+          "frames cadence: the frame sets a timer, then scrolls, and its scroll listener scrolls again each time");
+    frames_scripts_settle();
+    check(os64_streq(frames_read("A.stopped"),"1"),
+          "frames cadence: the timer runs after one view step, not after the scrolls run out");
+    uint64_t steps=s_frames_view_steps;
+    now_ms+=YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    frames_scripts_settle();
+    check(s_frames_view_steps==steps+1 && os64_streq(frames_read("A.n"),"2") && !a->frame_view_owed,
+          "frames cadence: the view step owed after it runs once the clock reaches it");
+    frames_load_drop();
 }
 
 /* A FRAME WITH NO BOX: read before it has one, it says 0 by 0, which a

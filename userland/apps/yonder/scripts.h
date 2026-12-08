@@ -390,7 +390,9 @@ bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 // One of the view's events for the frame's document (os64_dom_view_step on
 // its member's binding: the root's door, yonder_scripts_view_step, refuses
-// a member), run as those fires run a task.
+// a member), run as those fires run a task. It stamps the member's view
+// clock as the root's door stamps the root's, so yonder_scripts_view_due
+// paces a frame's view steps as it paces the root's.
 bool yonder_frame_view_step(yonder_frame_t *frame, os64_js_outcome_t *out);
 // A ready script of the frame's document (yonder_scripts_step), one a
 // script connected (yonder_scripts_step_connected), or the one its parse
@@ -797,8 +799,13 @@ bool yonder_scripts_view_step(yonder_scripts_t *scripts, os64_js_outcome_t *outc
 // tasks keep coming (a message that posts another) still has its resize,
 // scroll and media events run, as HTML's event loop updates the rendering
 // between tasks.
+// A frame's view steps are paced by the same question, asked of its member.
 #define YONDER_SCRIPTS_VIEW_CADENCE_MS 16
 bool yonder_scripts_view_due(const yonder_scripts_t *scripts);
+// When the view's events fall due again on yonder_now_ms' clock: the
+// schedule's wake for a frame's owed view step. YONDER_NEVER's value,
+// UINT64_MAX, for a host with none.
+uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *scripts);
 // INTERSECTION OBSERVATIONS (INTERSECTION_OBSERVER.md; dom.h): how many
 // targets the page observes and whether one waits for its first
 // observation; the step, which runs no script, true when entries wait;

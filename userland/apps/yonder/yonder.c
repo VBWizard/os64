@@ -4077,8 +4077,8 @@ static uint64_t s_frames_view_reads, s_frames_view_steps;
 // Something frame `c`'s scripts hear through its view may have moved: its
 // laid size, zoom or settings (frame_lay_out), or its scroll
 // (frame_scroll_set). Marked here and counted at its root, so its view
-// step runs in its next turn (frame_view_turn), and a tree with nothing
-// marked asks no frame's view.
+// step runs in a turn of its once due (frame_view_due, frame_view_turn),
+// and a tree with nothing marked asks no frame's view.
 static void frame_view_owe(Page *c)
 {
     if (c->frame_view_owed || c->frame_host == NULL)
@@ -4094,6 +4094,20 @@ static void frame_view_paid(Page *c)
         return;
     c->frame_view_owed = false;
     page_root(c)->frames_view_owed--;
+}
+
+// Whether `c`'s owed view step may run now: at most once a rendering
+// opportunity, by the root's own pacing asked of the frame's member
+// (yonder_scripts_view_due), so a view that is owed again at every step (a
+// scroll listener that scrolls) never passes over the frame's queued task
+// twice running. One that is owed and not yet due is a deadline the loop
+// wakes for (yonder_scripts_view_due_at). A mark whose frame has no live
+// host to ask is due at once, so its turn pays it (frame_view_turn).
+static bool frame_view_due(const Page *c)
+{
+    const yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    return c->frame_view_owed && (!yonder_scripts_alive(m) || yonder_scripts_view_due_at(m) == UINT64_MAX ||
+                                  yonder_scripts_view_due(m));
 }
 
 // The document holding `p`'s frames: the parse's while the page arrives
@@ -15439,6 +15453,10 @@ static void pictures_schedule(void)
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
         if (p->frame_host != NULL)
             deadline_offer(&d, yonder_frame_timer_next(p->frame_host), PAST_TIMERS);
+        // A frame's owed view step not yet due (frame_view_due), which its
+        // turn takes then: one compare a Page while none is owed.
+        if (p->frame_view_owed)
+            deadline_offer(&d, yonder_scripts_view_due_at(yonder_frame_member(p->frame_host)), PAST_TIMERS);
         const yonder_scripts_t *host = page_scripts(p);
         deadline_offer(&d, yonder_scripts_timer_next(host), PAST_TIMERS);
         // Its storage's next commit, its frames' included, which the loop
@@ -22657,11 +22675,11 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 // (frame_stop_due), a ready script, its timer or its oldest message
 // (yonder_frame_task_next: one check of its context and of its member's
 // ready scripts, one compare here), what its turn owes (frame_owed_due),
-// or its view step (frame_view_owe).
+// or its view step (frame_view_due).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
     return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
-           frame_owed_due(c, now) || c->frame_view_owed;
+           frame_owed_due(c, now) || frame_view_due(c);
 }
 
 // A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
@@ -22903,7 +22921,7 @@ static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char *
                                                                               : yonder_frame_member(frame->frame_host);
         ran = stop   ? frame_resume(frame, what, out)
             : owed   ? frame_owed_task(frame, pass_ms(clock), what, out)
-                     : (frame->frame_view_owed && frame_view_turn(frame, what, out)) ||
+                     : (frame_view_due(frame) && frame_view_turn(frame, what, out)) ||
                            frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
         if (!owed)
             break;
