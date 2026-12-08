@@ -20785,6 +20785,8 @@ static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stat
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost);
 static size_t script_hit(void *, double, double, const os64_html_node_t **, size_t, os64_dom_geometry_stats_t *);
+static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
+                                          const os64_html_node_t **link, const os64_html_node_t **boxed);
 static size_t script_text_rects(void *, const os64_html_node_t *, size_t, size_t, double *, size_t,
                                 os64_dom_geometry_stats_t *);
 static os64_geometry_status_t script_svg_hit(void *, const os64_html_node_t *, double, double,
@@ -23268,10 +23270,10 @@ static const os64_html_node_t *root_element(const os64_html_document_t *doc)
 // elementFromPoint's hit provider (RANGE.md § 8), whose opaque is its page's
 // document: the point, CSS pixels of the viewport, taken to device pixels
 // through the zoom; the layout made current as script_geometry makes it;
-// then the element the pointer would hit there (element_hit, an image map's
-// area included) for the page on screen, or the element holding the box
-// flow_hit finds for a page measured beside it or for a frame
-// (frame_current), whose viewport is its content box; then
+// then the element the pointer would hit there, an image map's area
+// included (element_in), for the page on screen (element_hit) or a frame
+// (frame_current), whose viewport is its content box, or the element
+// holding the box flow_hit finds for a page measured beside it; then
 // that element's flat-tree ancestors. Bare canvas inside the viewport is
 // the root element's, as a box the root's canvas is. This is a script's
 // question about ONE document's viewport, and stops at that document: a
@@ -23303,12 +23305,8 @@ static size_t script_hit(void *opaque, double x, double y, const os64_html_node_
             fr = (FrameRead){NULL, 0, 0, 0, {0, 0}, NULL};
         double z = (fr.zoom != 0 ? fr.zoom : 1000) / 1000.0, fx = x * z, fy = y * z;
         if (ready && fr.tree != NULL && fx >= 0 && fy >= 0 && fx < fr.width && fy < fr.height) {
-            const flow_box_t *b = flow_hit(fr.tree, (int32_t)fx + fr.scroll.x, (int32_t)fy + fr.scroll.y, fr.scroll);
-            while (b != NULL && b->node == NULL)
-                b = b->parent;
-            hit = b != NULL ? b->node : NULL;
-            while (hit != NULL && hit->kind != OS64_HTML_ELEMENT)
-                hit = os64_html_flat_parent(doc, hit);
+            int32_t at_x = (int32_t)fx + fr.scroll.x, at_y = (int32_t)fy + fr.scroll.y;
+            hit = element_in(frame, flow_hit(fr.tree, at_x, at_y, fr.scroll), at_x, at_y, NULL, NULL);
         } else {
             ready = false;
         }

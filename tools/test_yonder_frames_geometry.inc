@@ -356,6 +356,17 @@ static void frames_reads_round(const char *html_type) {
     check(os64_streq(frames_read("A.heard.join(' ')"),"scroll:250") && s_frames_view_steps>steps &&
           !a->frame_view_owed && g.page.frames_view_owed==0,
           "frames reads: a frame's scroll is announced once, in its turn");
+    /* An image map in the frame: its elementFromPoint answers the area, as
+     * the page on screen's does (element_in). Placed out of flow at the
+     * frame's scroll, and taken away after, so nothing else moves. */
+    check(os64_streq(frames_read("(D.body.insertAdjacentHTML('beforeend',\"<img id=m usemap=#mm style="
+                                 "'position:absolute;left:0;top:250px;display:block;width:40px;height:40px'>"
+                                 "<map name=mm><area id=ar coords='0,0,20,20' href=/x></map>\"),"
+                                 "[D.elementFromPoint(5,5).id,D.elementFromPoint(30,30).id])"),"ar,m"),
+          "frames reads: elementFromPoint in a frame answers an image map's area, and the picture beside it");
+    check(frames_js("var D=document.getElementById('a').contentDocument;D.getElementById('m').remove();"
+                    "D.querySelector('map').remove()"),
+          "frames reads: the image map is taken away");
 
     /* Its box made wider: one resize, and the media list that moved. */
     check(frames_js("document.getElementById('a').style.width='300px'"),"frames reads: the parent widens the frame");
