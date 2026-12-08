@@ -18,10 +18,14 @@
 /* A script animation holding `b` red for a long while. */
 #define FRAMES_MOTION_RED "b.animate([{backgroundColor:'#ff0000'},{backgroundColor:'#ff0000'}],{duration:1000000})"
 
+/* Settled, and painted as the window loop paints: the work before a paint
+ * first (ticks_before_paint), which judges a frame new to the list and
+ * brings it to now. */
 static void frames_motion_settle(void) {
     frames_scripts_settle();
     frames_resources();
     (void)frames_lay_all();
+    ticks_before_paint();
 }
 static uint64_t frames_motion_start(const Page *c);
 static void frames_motion_one(uint64_t at, int64_t paint_us);
@@ -268,13 +272,14 @@ static uint64_t frames_motion_start(const Page *c) {
     flow_css_animation_t css={0};
     return c!=NULL && flow_timeline_at(c->timeline,0,&css) ? (uint64_t)css.clock.start_ms : 0;
 }
-/* One display frame at `at`: the frame answered, its motion run, its paint
- * ended `paint_us` later. */
+/* One display frame at `at`: the frame answered, its motion run, the work
+ * before its paint done, its paint ended `paint_us` later. */
 static void frames_motion_one(uint64_t at, int64_t paint_us) {
     now_ms=at;
     host_frame();
     motion_tick();
     (void)frames_lay_all();
+    ticks_before_paint();
     clock_us+=paint_us;
     motion_painted();
     frame_close();
@@ -341,8 +346,12 @@ static size_t frames_motion_ticks(void) {
           "frames motion: a frame leaving the list with its paint to come ends that frame");
     frame_moving_set(a,true);
     frame_close();
+    /* Back on it, it is judged afresh, comes in, is brought to now before
+     * that display frame's paint, and ticks in the next. */
     frames_motion_one(start+840,0);
-    check(s_frames_ticked==ticked+8,"frames motion: back on the list, the frame ticks again");
+    bool caught=s_frames_ticked==ticked+7;
+    frames_motion_one(start+880,0);
+    check(caught && s_frames_ticked==ticked+8,"frames motion: back on the list, the frame comes in and ticks again");
     frames_load_drop();
     return live-before;
 }
@@ -397,6 +406,33 @@ static size_t frames_motion_nested(void) {
     frames_motion_one(start+500,0);
     check(s_frames_ticked==ticked+1 && s_ticks_moved==moves+1,
           "frames motion: a frame's tick that moves boxes moves what lies inside it");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A small box moving in a frame: its tick marks the box's old and new
+ * places, not the frame. */
+static size_t frames_motion_part(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,
+                "<style>html,body{margin:0}#b{width:20px;height:20px;background:#00ff00}</style><div id=b></div>"
+                FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(a);
+    check(a!=NULL && a->moving && start!=0,"frames motion: the small box's frame moves");
+    frames_motion_one(start+400,0);
+    g.ui.any_dirty=false;
+    now_ms=start+440;
+    host_frame();
+    motion_tick();
+    os64_gui_rect_t d=g.ui.dirty;
+    frame_close();
+    check(g.ui.any_dirty && d.w<=40 && d.h<=24 && d.x>=104 && d.y>=54,
+          "frames motion: a small box's tick marks its places in the frame, not the frame");
+    if (d.w>40 || d.h>24) printf("  marked %d,%d %dx%d\n",d.x,d.y,d.w,d.h);
     frames_load_drop();
     return live-before;
 }
@@ -503,13 +539,18 @@ static size_t frames_motion_hidden(void) {
     frames_motion_one(start+1600,0);
     check(s_frames_ticked==ticked && !g.ui.any_dirty,
           "frames motion: a frame out of view is not ticked and marks nothing");
+    /* Back in view by a scroll whose paint takes longer than the cost
+     * rule allows: not the frame's animations' frame. */
     scroll_to(0,0);
-    now_ms=start+1750;
-    ticks_before_paint();
+    frames_motion_one(start+1750,(int64_t)(MOTION_COST_MS+50)*1000);
     uint32_t *px=stand_in_shot();
-    check(frames_px(px,164,100)!=0x00ff00u && frames_px(px,200,100)==0x00ff00u,
-          "frames motion: back in view, a frame's animation is brought to now before the paint");
+    check(s_frames_ticked==ticked && a->motion.tick.began==start+1250 && ticks_run(a) &&
+          frames_px(px,164,100)!=0x00ff00u && frames_px(px,200,100)==0x00ff00u,
+          "frames motion: back in view, a frame's animation is brought to now before the paint, which is not its frame");
     os64_free(px);
+    frames_motion_one(start+1790,1000);
+    check(s_frames_ticked==ticked+1 && a->motion.tick.us==1000,
+          "frames motion: in view again, the frame ticks in the next display frame");
     frames_load_drop();
     return live-before;
 }
@@ -590,7 +631,7 @@ static void frames_motion_cases(void) {
     static size_t (*const cases[])(void)={frames_motion_effects,frames_motion_navigated,frames_motion_buried,
         frames_motion_gone_frame,frames_motion_events_shown,frames_motion_events_scrolled,frames_motion_list,
         frames_motion_ticks,frames_motion_layouts,frames_motion_three,frames_motion_hidden,frames_motion_over,
-        frames_motion_root_moves,frames_motion_refused,frames_motion_nested};
+        frames_motion_root_moves,frames_motion_refused,frames_motion_nested,frames_motion_part};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -605,7 +646,8 @@ static void frames_motion_cases(void) {
         "frames motion: the paused frame's drop returns the heap",
         "frames motion: the page's moving boxes' drop returns the heap",
         "frames motion: the refused tick's drop returns the heap",
-        "frames motion: the nested frame's drop returns the heap"};
+        "frames motion: the nested frame's drop returns the heap",
+        "frames motion: the small box's drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

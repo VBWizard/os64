@@ -994,7 +994,7 @@ typedef struct {
 // frame up, the Page at that level, its content box's size and where that
 // box lies in its parent's document. `came_in`: it was found shown where
 // it was not, and its animations are brought to now before the next paint
-// (ticks_before_paint).
+// (ticks_before_paint), with no tick of theirs before it (frames_motion).
 typedef struct {
     PlaceStamp at;
     bool judged, shown, whole, came_in;
@@ -16243,7 +16243,10 @@ static void frames_motion_rotate(Page *root, Page *c)
 // (frame_animations_tick), sampled at the frame's time (frame_plan_sample,
 // which reads no clock in an open frame). A frame that cannot be seen has
 // neither: coming into view, it is brought to now before the paint
-// (frames_ticks_before_paint). The clock is read once before the first
+// (frames_ticks_before_paint), and has neither in that display frame
+// either, since its paint is what brought it in (a scroll's, its first
+// layout's), not its animations' frame, and charged to them it could stop
+// them for a paint they did not make. The clock is read once before the first
 // frame that runs, which begins its frame, and once after each tick with
 // another frame after it on the list, which begins the next one's and
 // keeps the budget: once the frames' ticks have taken
@@ -16260,7 +16263,7 @@ static void frames_motion(uint64_t now)
     bool began = false;
     for (Page *c = g.page.frames_moving, *next; c != NULL; c = next) {
         next = c->moving_next;
-        if (!frame_place(c))
+        if (!frame_place(c) || c->place.came_in)
             continue;
         bool lay = motion_next_of(c) <= now;
         if (!lay && tick_next_of(c) > now)

@@ -106,8 +106,13 @@ mutants = [
      '', CASES),
     # A frame that cannot be seen is not ticked and asks for nothing.
     ('hidden-frame-ticked', YONDER,
-     '        next = c->moving_next;\n        if (!frame_place(c))\n            continue;\n',
+     '        next = c->moving_next;\n        if (!frame_place(c) || c->place.came_in)\n            continue;\n',
      '        next = c->moving_next;\n', CASES),
+    # A frame come into view is not ticked as a frame in the display frame
+    # whose paint brought it in.
+    ('came-in-ticked-as-a-frame', YONDER,
+     '        if (!frame_place(c) || c->place.came_in)\n            continue;\n        bool lay',
+     '        if (!frame_place(c))\n            continue;\n        bool lay', CASES),
     ('hidden-frame-asks', YONDER,
      '        if (!frame_place(c))\n            continue;\n        if ((next = motion_next_of(c)) < due)',
      '        if ((next = motion_next_of(c)) < due)', CASES),

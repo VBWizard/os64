@@ -1351,7 +1351,9 @@ moved (the trees given, the boxes moved without a new tree, the scrolls,
 the window's view and scroll, the full screen layer), so a steady frame
 animation costs no walk of the frames above it and no `flow_box_for`. A
 frame that cannot be seen is neither ticked nor asks for a display frame;
-coming into view, it is brought to now before the paint. The frames'
+coming into view, it is brought to now before the paint, which is what
+brought it in (a scroll's, its first layout's) and not charged to its
+animations, and its ticks begin in the next display frame. The frames'
 ticks share a budget of 4 ms a display frame, past which the rest wait
 for the next, which begins with the first put off. The clock is read once
 before the frames' first tick and once after each tick with another after
