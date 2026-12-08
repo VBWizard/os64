@@ -74,7 +74,7 @@ mutants = [
                           ': (frame->frame_view_owed && frame_view_turn(frame, what, out)) ||', CASES),
     # Codex R2 1: judging a frame's view step reads no clock.
     ('view-due-reads-clock', Y, '                                  yonder_scripts_view_due(m, now));',
-                                  '                                  yonder_scripts_view_due(m, yonder_now_ms()));', CASES),
+                                  '                                  yonder_scripts_view_due(m, ((void)now, yonder_now_ms())));', CASES),
     # Codex R2 2: one door for every layout attempt, refusals standing.
     ('lay-out-no-refusal-door', Y, '    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h)\n        return;\n    // The box',
                                      '    if (0)\n        return;\n    // The box', CASES),
@@ -82,14 +82,15 @@ mutants = [
     ('view-found-owes-nothing', Y, '    sheets_rejudge(c);\n    frame_view_owe(c);\n    frames_view_inside(c, zoom);\n}',
                                      '    sheets_rejudge(c);\n    frames_view_inside(c, zoom);\n}', CASES),
     # Codex R3 1: a view change carried to the frames inside.
-    ('view-inside-uncarried', Y, '    frame_view_owe(c);\n    frames_view_inside(c, zoom);\n}', '    frame_view_owe(c);\n}', CASES),
+    ('view-inside-uncarried', Y, '    frame_view_owe(c);\n    frames_view_inside(c, zoom);\n}',
+                               '    frame_view_owe(c);\n    (void)frames_view_inside;\n}', CASES),
     ('view-parent-unclamped', Y, '    if (c->parent->parent != NULL && (c->parent->frame_view_w <= 0 || c->parent->frame_view_h <= 0))\n        box = ',
                                    '    if (0)\n        box = ', CASES),
     # Codex R3 2: a frame with nothing laid out answers each kind's empty success.
     ('unlaid-svg-throws', Y, 'return read_unlaid_answers(doc)?OS64_GEOMETRY_OK:OS64_GEOMETRY_ENGINE_ERROR;',
                                'return OS64_GEOMETRY_ENGINE_ERROR;', CASES),
     ('unlaid-answers-nothing', Y, '    return doc != page_doc(&g.page) && frame_of_doc(doc) != NULL;\n}\n\nstatic bool view_scroll(',
-                                    '    return false;\n}\n\nstatic bool view_scroll(', CASES),
+                                    '    return (void)doc, false;\n}\n\nstatic bool view_scroll(', CASES),
     ('walk-view-unfound', Y, '    if (c->parent->tree != NULL)\n        frame_view_found(c, c->frame_boxless ?',
                                '    if (0)\n        frame_view_found(c, c->frame_boxless ?', CASES),
     # The earlier round's, at their present sites.

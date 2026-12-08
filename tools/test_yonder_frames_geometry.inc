@@ -882,17 +882,34 @@ static void frames_view_nested(const char *html_type) {
     }
     /* Hidden from its birth, the frame is never laid out in a box: its
      * frame's view is 0 by 0 whatever box the frame's tree at 0 by 0 holds
-     * for it, and it hears nothing until the frame is shown, then its box
-     * once. */
+     * for it, after every walk as well as after a read (the walk finds it
+     * in that tree: frame_view_found), and a view read there looks nothing
+     * up in that tree, however new (frame_view_box); it hears nothing until
+     * the frame is shown, then its box once. */
     fake_answer(NULL,"https://fixture.test/h.html",200,html_type,FRAMES_HEAR_CHILD);
     fake_answer(NULL,"https://fixture.test/o.html",200,html_type,FRAMES_NEST_MID);
     frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=o.html style=display:none></iframe>",
                      "https://fixture.test/page",true);
-    for (int i=0;i<4;i++) { frames_reads_settle(); frames_scripts_settle(); }
+    bool walked_boxed=false;
+    for (int i=0;i<4;i++) {
+        frames_scripts_settle();
+        frames_resources();
+        (void)frames_lay_all();
+        Page *pa=frames_of(&g.page,"a");
+        if (pa!=NULL && pa->first_child!=NULL && (pa->first_child->frame_view_w!=0 || pa->first_child->frame_view_h!=0))
+            walked_boxed=true;
+        frames_scripts_settle();
+        frames_scripts_settle();
+    }
     Page *a=frames_of(&g.page,"a");
     Page *b=a!=NULL ? a->first_child : NULL;
-    check(a!=NULL && a->laid_width==0 && a->laid_height==0 && b!=NULL && b->frame_view_w==0 && b->frame_view_h==0,
-          "frames view inside: a frame hidden from birth is never laid out in a box, and its frame's view is 0 by 0");
+    check(a!=NULL && a->laid_width==0 && a->laid_height==0 && b!=NULL && b->frame_view_w==0 && b->frame_view_h==0 &&
+          !walked_boxed,
+          "frames view inside: a frame hidden from birth is never laid out in a box, and its frame's view is 0 by 0 after every walk");
+    uint64_t looked=s_frames_view_lookups;
+    check(frames_js("A.document.body.appendChild(A.document.createElement('p'))") &&
+          os64_streq(frames_read(FRAMES_NEST_B ".innerWidth"),"0") && s_frames_view_lookups==looked,
+          "frames view inside: below the hidden frame, a view read after its layout changed looks nothing up in it");
     frames_heard_is(FRAMES_NEST_B,"","frames view inside: its frame hears nothing while it is hidden");
     check(frames_js("document.getElementById('a').style.display=''"),"frames view inside: the parent shows it");
     frames_reads_settle();
