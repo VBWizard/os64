@@ -80,7 +80,12 @@ struct yonder_modules {
     // compile ends it COMPILED, BROKEN or FAILED. A new slot is FETCHING.
     // The map's end and drop leave the count as it is, since an ended map
     // owes nothing. The host build compares it with a walk at every `owed`
-    // (YONDER_MODULES_CHECK).
+    // (YONDER_MODULES_CHECK), so a write that skipped state_set traps at
+    // the next ask wherever it is. Two writes have no mutant: LOADED is
+    // never reached from PENDING (a PENDING module has its source, which
+    // engine_source answers before it fetches), and FAILED is reached from
+    // PENDING only by a settle's compile failing other than by a syntax
+    // error, as out of memory, which no case can provoke.
     uint32_t pending;
     yonder_import_map_t *imports;   // the window's import map (importmap.h)
     bool mapped;            // an import map has been registered
