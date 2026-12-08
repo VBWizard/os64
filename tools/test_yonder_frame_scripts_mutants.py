@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to a frame's scripts and its load
-(IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2, and F.7.8's
-for C3a), against the scripted-page host's frame script and load event
-cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
-which means a test is missing and gets written. A build failure is neither.
+"""One deliberate break at a time to a frame's scripts, its load and its
+navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
+F.7.8's for C3a and F.7.22's for C3b), against the scripted-page host's
+frame script, load event and navigation cases: a mutant is CAUGHT when they
+fail, and MISSED when they pass, which means a test is missing and gets
+written. A build failure is neither.
 
 The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the cases are run with the frames switch on
-(YONDER_FRAMES_ONLY=scripts runs them alone), and the file is put back from
+(YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
+navigation cases), and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -28,6 +30,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
+NAV = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=nav bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -145,13 +148,13 @@ mutants = [
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));', CASES),
     ('frame-commit-drops-loaded-owed', YONDER,
-     '    c->frame_navigated = true;\n    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
-     '    c->frame_navigated = true;', CASES),
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;', CASES),
     # A javascript: address loads nothing: on a frame that has loaded it
     # ends nothing and owes no load; at the birth it is the no-src case.
     ('frame-javascript-ends-nothing', YONDER,
-     '        if (c->frame_navigated || c->load != NULL || c->load_begun)\n            return;',
-     '        if (false)\n            return;', CASES),
+     '        if (address != NULL || c->frame_navigated || c->load != NULL || c->load_begun)\n            return;',
+     '        if (address != NULL)\n            return;', CASES),
     ('frame-javascript-at-birth-hears-nothing', YONDER,
      '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_load_end(c, true);',
      '        return;\n    }\n    frame_load_end(c, true);', CASES),
@@ -351,6 +354,80 @@ mutants = [
     ('element-load-unheard-takes-a-turn', YONDER,
      '        if (!yonder_scripts_alive(host) || !yonder_scripts_listens(host, "load"))',
      '        if (!yonder_scripts_alive(host))', CASES),
+
+    # A FRAME'S NAVIGATIONS (F.7.22's as-built paragraph). The policy: a
+    # target of the source's origin, or under a document of it, is allowed.
+    ('nav-familiar-by-origin', SCRIPTS,
+     '        if (h != NULL && way_origin_same(&h->origin, &source->origin))',
+     '        if (h != NULL && h == source)', NAV),
+    ('nav-familiar-climbs-ancestors', SCRIPTS,
+     'c != NULL; c = os64_dom_context_parent(c)) {',
+     'c != NULL; c = NULL) {', NAV),
+    # The top page, of another origin, only with the source's activation.
+    ('nav-top-needs-activation', SCRIPTS,
+     '        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;',
+     '        return NAV_ALLOWED;', NAV),
+    ('nav-top-allowed-with-activation', SCRIPTS,
+     '        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;',
+     '        return NAV_TOP_UNACTIVATED;', NAV),
+    ('nav-unfamiliar-refused', SCRIPTS,
+     '    return NAV_NOT_FAMILIAR;',
+     '    return NAV_ALLOWED;', NAV),
+    # A refusal is one counted line on the record.
+    ('nav-refusal-said', SCRIPTS,
+     '    yonder_diag_failed(s->options.diag, "navigation",\n        verdict == NAV_TOP_UNACTIVATED',
+     '    if (s == NULL) yonder_diag_failed(s->options.diag, "navigation",\n        verdict == NAV_TOP_UNACTIVATED', NAV),
+    # The snapshot: the source's activation, the target's loaded.
+    ('nav-snapshot-activation', SCRIPTS,
+     '    out->transient_activation = yonder_scripts_activation_transient(from);',
+     '    out->transient_activation = false;', NAV),
+    ('nav-snapshot-target-loaded', SCRIPTS,
+     '    out->target_loaded = s->options.navigation_loaded == NULL ||',
+     '    out->target_loaded = true ||', NAV),
+    ('nav-take-keeps-replace', SCRIPTS,
+     '    out->replace = r->kind == OS64_DOM_NAVIGATE_REPLACE;',
+     '    out->replace = false;', NAV),
+    # An accepted ask marks the root; the frames' turn walks only then, and
+    # clears the mark.
+    ('nav-accepted-marks-root', SCRIPTS,
+     '        s->navs_owed = true;\n', '', NAV),
+    ('nav-turn-walks-only-when-marked', YONDER,
+     '        if (yonder_scripts_navigations_owed(page_scripts(root)))',
+     '        if (root != NULL)', NAV),
+    ('nav-walk-clears-the-mark', YONDER,
+     '    yonder_scripts_navigations_clear(host);\n', '', NAV),
+    # The door: a fragment in a frame is no load, and owes a hashchange.
+    ('nav-frame-fragment-no-load', YONDER,
+     "        if (url[n] == '#' && n == before_fragment(p->way.url)",
+     "        if (url[n] == 1 && n == before_fragment(p->way.url)", NAV),
+    ('nav-frame-hashchange-owed', YONDER,
+     '        frame_hashchange_owe(c, old);\n', '', NAV),
+    # A frame's reload is a load, whatever fragment its address has.
+    ('nav-frame-reload-is-a-load', YONDER,
+     '        frame_navigate_to(p, again, &ask);',
+     '        page_navigate(p, again, &ask);', NAV),
+    # javascript: in a frame is said on the record.
+    ('nav-frame-javascript-said', YONDER,
+     '        if (address != NULL)\n            yonder_diag_failed(frames_diag(c), "navigation",',
+     '        if (address == (const char *)1)\n            yonder_diag_failed(frames_diag(c), "navigation",', NAV),
+    # The request is from the source: its Referer and initiator, kept at
+    # the commit for document.referrer.
+    ('nav-request-from-source', YONDER,
+     '    Page *source = ask != NULL && ask->source != NULL ? ask->source : c->parent;',
+     '    Page *source = c->parent;', NAV),
+    ('nav-commit-keeps-asker', YONDER,
+     '    if (head != NULL && c->load != NULL && c->load->asker) {',
+     '    if (head == NULL && c->load != NULL && c->load->asker) {', NAV),
+    ('nav-referrer-from-asker', YONDER,
+     '? c->frame_asker : parent;',
+     '? parent : parent;', NAV),
+    # Activation spares a page not yet loaded its entry.
+    ('nav-activation-pushes', YONDER,
+     '    return p != NULL && !p->loaded && !activated;',
+     '    return p != NULL && !p->loaded;', NAV),
+    ('nav-root-asks-activation', YONDER,
+     'page_navigation_replaces(p, yonder_scripts_activation_transient(host))',
+     'page_navigation_replaces(p, false)', NAV),
 ]
 
 caught, missed, unbuilt = [], [], []

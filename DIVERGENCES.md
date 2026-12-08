@@ -363,6 +363,22 @@ page's script can see them.
   script that waits on it, for as long as it is stuck; a frame can be
   stuck in yonder for yonder's own reasons, a feature it lacks or the
   loads' queue.
+- **A frame's navigations add no history, so `replace()` and `assign()`
+  are the same in a frame.** In other browsers a frame's navigation adds an
+  entry to the page's joint session history, Back undoes it, and
+  `location.replace()` is the way to spare one. yonder's frames have no
+  entries: a frame navigated by any member of `location` loads its address
+  and adds nothing, Back leaves the page, and `replace()` has nothing to
+  spare (yonder.c `page_navigate`, IFRAME.md F.7.22 as built; DEBTS.md,
+  "Back does not step a frame's navigation"). At the top page the two
+  stay apart.
+- **A frame sent to a `javascript:` address runs nothing.** A script that
+  sets a frame's `location` to `javascript:...` is refused at the frame's
+  turn with a FAILED line on the page's record, and the frame's load and
+  parse go on as if nothing had been asked (yonder.c `frame_navigate_to`,
+  IFRAME.md F.7.22 as built). Other browsers run the address's script in
+  the frame's document when the asker is of its origin, as they do for a
+  frame's `src` set to one, which in yonder does nothing either.
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

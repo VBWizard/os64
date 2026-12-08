@@ -83,6 +83,11 @@ void yonder_scripts_activate_since(yonder_scripts_t *scripts, int64_t at_us);
 // needs another input). The sticky activation above is untouched.
 #define YONDER_ACTIVATION_US 5000000
 bool yonder_scripts_activation_consume(yonder_scripts_t *scripts, int64_t now_us);
+// The same question asked without using the activation up, as HTML's
+// navigation asks it: true when the person's last activating input reached
+// the page within YONDER_ACTIVATION_US. The clock is read only when an
+// input has reached it since the last use.
+bool yonder_scripts_activation_transient(const yonder_scripts_t *scripts);
 // The Fullscreen API's host answers (dom/fullscreen.h), and its element.
 void yonder_scripts_fullscreen_settled(yonder_scripts_t *scripts, bool entered);
 void yonder_scripts_fullscreen_exit(yonder_scripts_t *scripts);
@@ -128,6 +133,14 @@ typedef struct {
     // With `frames`: the host's hook (frames.h, os64_dom_frames_wanted),
     // given `opaque`, set once the root context is made. NULL sets none.
     os64_dom_frame_wanted_fn frame_wanted;
+    // With `frames`: THE NAVIGATION POLICY's question of the window
+    // (dom/frames.h § NAVIGATION; scripts.c § The navigation policy), given
+    // `opaque` and asked under libdom's provider loans, so it may publish
+    // nothing and run no script: whether the document of `target` (the root
+    // host or a member) has completely loaded, which a navigation of it
+    // that no activation asks for replaces while it has not. NULL answers
+    // loaded.
+    bool (*navigation_loaded)(void *opaque, const yonder_scripts_t *target);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -399,6 +412,14 @@ bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // true when the frame heard it, which is when it is counted and judged.
 bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
                                 os64_js_outcome_t *out);
+// A FRAGMENT NAVIGATION of the frame's document to `url`, told to its
+// binding (os64_dom_history_moved: its address, a null state) before the
+// window moves anything of its own: false, nothing changed, when the frame
+// serves no task or there was no memory. Its event follows as a task of
+// the frame's (yonder_frame_history_fire), true when the frame heard it
+// (a listener for the event), which is when it is counted and judged.
+bool yonder_frame_fragment(yonder_frame_t *frame, const char *url);
+bool yonder_frame_history_fire(yonder_frame_t *frame, const os64_dom_history_event_t *event, os64_js_outcome_t *out);
 // A person's input in the frame's document, as a task of the frame's: the
 // member's activation noted whether or not anything hears it (a key, a
 // press, a click: yonder_scripts_dispatch's rule), then `event` dispatched
@@ -434,6 +455,30 @@ os64_dom_context_t *yonder_frame_context(const yonder_frame_t *frame);
 // Frees a frame whose departure has answered true (anything else ends the
 // program: storage a live binding's providers name). NULL is a no-op.
 void yonder_frame_free(yonder_frame_t *frame);
+// A navigation the policy accepted (scripts.c § The navigation policy), as
+// the frames' turn takes it: the asking document's host (`source`, the
+// root host or a member; NULL when its window is gone), what was asked and
+// the address it resolved to, whether libdom made it a replacement (the
+// target not yet loaded and no activation, or `replace()`), and the
+// source's transient activation when it asked. `source` is borrowed until
+// anything runs script or frees a frame.
+typedef struct {
+    const yonder_scripts_t *source;
+    os64_dom_frame_nav_action_t action;
+    bool replace, activated;
+    char url[OS64_DOM_URL_MAX];
+} yonder_navigation_t;
+// Whether root host `root`'s policy accepted an ask since the mark was
+// last cleared, which the frames' turn does before it takes them: a field
+// read, so a root nobody asked costs that turn one compare. NULL: false.
+bool yonder_scripts_navigations_owed(const yonder_scripts_t *root);
+void yonder_scripts_navigations_clear(yonder_scripts_t *root);
+// Takes `context`'s accepted navigation (frames.h,
+// os64_dom_context_navigation_dispatch, which asks the policy again and
+// every generation again) into `*out`: true when there was one still good.
+// `root` is the page's root host, `context` its own or a frame's. With the
+// engine idle, as the dispatch needs.
+bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *context, yonder_navigation_t *out);
 // The root's cluster's count of contexts marked removed (frames.h,
 // os64_dom_cluster_frames_removed); 0 with no runtime. A host that saw the
 // same number last time has no removed frame to look for.
