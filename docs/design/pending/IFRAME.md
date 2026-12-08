@@ -789,7 +789,16 @@ to meet (`webfonts_sets_make`). A frame's source is asked for as its
 document: its origin (`request_origin`), its blob store (`page_blobs`,
 through its member, `page_host`, since a restage gives the frame's Page a
 serial its member does not have; a frame's pictures and sheets take theirs
-the same way), its own address as the referrer (`hooks_ask_from`). Its job names the
+the same way), its own address as the referrer (`hooks_ask_from`).
+`page_host` is the one door from a Page to its host: a sheet's and a
+preload's `load` and `error` are owed through it (`sheet_owe`,
+`preloads_tell`), and its adoptions are read through it (`sheets_adopted`,
+the layout's scopes), so a frame's restaged Page reaches its member; the
+serial lookup, `scripts_for`, stays where an answer carries a host's
+serial and no Page is at hand. A frame's turn runs the sheets' events owed
+its member (`frame_queued_task`, `yonder_frame_owed_fire`), after a ready
+script and before its timers and messages; its pictures' events it does
+not run (DEBTS.md). Its job names the
 table's serial (`yonder_webfont_job_t.table`, from `s_web_tables`, a
 window-wide count, so no serial is given twice), and a job that comes
 back reaches a table only while its frame's table has that serial
@@ -835,7 +844,11 @@ frame's table and on no record of the page's; a file held for room, its
 refused layout failing it and the next layout opening it and the layout
 after drawing in it; a size refused for room drawn in the face by the
 layout after; a blob: face and a blob: picture a frame's script inserts
-after a restage, each taking its entry from the frame's store; a commit
+after a restage, each taking its entry from the frame's store; a
+stylesheet `<link>`, a failing one and a style preload a frame's script
+inserts, its Page restaged by the first, each heard by the frame's
+script, and a sheet its
+document adopts found after the restage; a commit
 freeing the table and the next document's made under a new serial, with
 jobs of the tables one and two commits gone touching nothing; a
 departure; two frames naming one file; a cross-origin frame's request; the

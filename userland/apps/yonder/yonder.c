@@ -2450,18 +2450,13 @@ static flow_tree_t *profile_flow_layout(Page *p, int32_t width)
 
 static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
-static yonder_scripts_t *scripts_for(uint64_t serial);
 // The blob URL store of the scripts `p` runs, wherever the page is in its
 // life (a page still on the stream has its scripts there, a frame's its
-// member, page_host): NULL without. The serial names the host of a copy laid
-// out beside its page (a measurement); it cannot name a frame's member once
-// a restage has given the frame's Page a serial of its own.
+// member: page_host): NULL without.
 static os64_dom_blob_store_t *page_blobs(const Page *p)
 {
-    yonder_scripts_t *host = page_host(p);
-    return yonder_scripts_blobs(host != NULL ? host : scripts_for(p->serial));
+    return yonder_scripts_blobs(page_host(p));
 }
-static const yonder_scripts_t *adoptions_host(const Page *p);
 static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, const os64_html_node_t *x);
 
 // The cascade's scopes (SHADOW_DOM.md § 6): every (cascade input, tree)
@@ -3000,7 +2995,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // input once however many trees adopt it (CSSOM's final style sheets:
     // a tree's own, then its adopted ones).
     const os64_html_document_t *doc = page_doc(p);
-    const yonder_scripts_t *scripts = adoptions_host(p);
+    const yonder_scripts_t *scripts = page_host(p);
     int32_t input_of[SHEETS_MAX];
     for (int32_t e = 0; e < SHEETS_MAX; e++)
         input_of[e] = -1;
@@ -11148,8 +11143,7 @@ static void sheet_owe(Page *p, Sheet *sh, bool failed)
         return;
     sh->settled = true;
     sh->failed = failed;
-    yonder_scripts_t *host = page_scripts(p);
-    if (host == NULL) host = scripts_for(p->serial);
+    yonder_scripts_t *host = page_host(p);
     sh->told = sh->preload > 0 && p->preloads != NULL
         ? yonder_scripts_owe_guarded(host, sh->node, failed, preload_consumer_valid,
                                      &p->preloads->entries[sh->preload - 1])
@@ -11383,16 +11377,6 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
     return true;
 }
 
-// The script host whose binding holds `p`'s adoptions: its own (page_scripts),
-// or else the host its serial names (scripts_for): for a copy of a page
-// laid out beside it (a measurement), that page's, and for a frame's Page,
-// its frame's member. NULL with none.
-static const yonder_scripts_t *adoptions_host(const Page *p)
-{
-    const yonder_scripts_t *own = page_scripts(p);
-    return own != NULL ? own : scripts_for(p->serial);
-}
-
 // The roots whose adoptions count, in shadow-including order: the document
 // node and every connected shadow root. `x` NULL starts; NULL after the last.
 static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, const os64_html_node_t *x)
@@ -11452,7 +11436,7 @@ static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
 static void sheets_adopted(Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
-    const yonder_scripts_t *scripts = adoptions_host(p);
+    const yonder_scripts_t *scripts = page_host(p);
     if (doc == NULL || doc->document == NULL || scripts == NULL)
         return;
     os64_dom_adopted_sheet_t *list = NULL;
@@ -20593,7 +20577,9 @@ static bool fetchable(const char *url)
 
 // The host a serial names, in whichever role its page is — arriving, held
 // by stream_finish for its DOMContentLoaded, waiting for its sheets, or on
-// screen — or a frame of any of them. NULL: its page is gone. A script's
+// screen — or a frame of any of them. NULL: its page is gone. The serial is
+// a HOST's (yonder_scripts_serial: what its providers and its requests carry),
+// never a Page's, which a restage moves (page_host says why). A script's
 // request is its own page's wherever that page is: what the window gives
 // it of a page — its origin, a `src` script's Referer, the record it is
 // written in — comes from this host, and a serial that finds none is
@@ -22535,14 +22521,20 @@ static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what,
 }
 
 // A frame's one task in its turn (realms_task): a ready script of its
-// document's, else its queued task, by queued_task's rule over its
-// binding. What else a frame's loop would run is not served (DEBTS.md, the
-// rows booked with F.7.5).
+// document's, else a sheet's `load` or `error` owed it (sheet_owe), else
+// its queued task, by queued_task's rule over its binding. What else a
+// frame's loop would run is not served (DEBTS.md, the rows booked with
+// F.7.5, and "A frame's pictures fire no `load` or `error`").
 static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
     *what = "script";
     if (yonder_scripts_pending(yonder_frame_member(f)) && yonder_frame_script_fire(f, out))
         return true;
+    if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
+        *what = "sheet";
+        if (yonder_frame_owed_fire(f, out))
+            return true;
+    }
     uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
     if (queued_message_first(message, timer, now)) {
         *what = "message";
@@ -22658,9 +22650,9 @@ static bool frame_owed_due(const Page *c, uint64_t now)
 }
 
 // Whether a frame has a task due now: its stopped parse's script
-// (frame_stop_due), a ready script, its timer or its oldest message
-// (yonder_frame_task_next: one check of its context and of its member's
-// ready scripts, one compare here), or what its turn owes
+// (frame_stop_due), a ready script, a sheet's event, its timer or its
+// oldest message (yonder_frame_task_next: one check of its context, of its
+// member's ready scripts and of its owed ring, one compare here), or what its turn owes
 // (frame_owed_due).
 static bool frame_task_due(const Page *c, uint64_t now)
 {
@@ -23498,6 +23490,13 @@ static yonder_scripts_t *page_scripts(const Page *p)
 
 // The host of `p`'s document: a frame's member while its frame is
 // admitted, else the Page's own scripts (page_scripts). NULL for none.
+// THE DOOR from a Page to its host, a copy of a Page included (a
+// measurement's carries its page's scripts and frame host). A Page's serial
+// names its sheet table, not its host: a restage gives the Page a new
+// serial while the host keeps the one it was made with (a frame's member
+// its frame's at admission), so scripts_for(p->serial) misses the host of
+// any Page restaged since. scripts_for is for an answer routed by a host's
+// serial, where no Page is at hand.
 static yonder_scripts_t *page_host(const Page *p)
 {
     return p->frame_host != NULL ? yonder_frame_member(p->frame_host) : page_scripts(p);

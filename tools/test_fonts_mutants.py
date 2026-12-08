@@ -49,6 +49,8 @@ TEXT_CACHE = 'userland/libos64/text_cache.c'
 FAMILY = 'userland/libos64/font_family.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 WEBFONT = 'userland/apps/yonder/webfont.c'
+PRELOAD = 'userland/apps/yonder/style_preload.inc'
+SCRIPTS = 'userland/apps/yonder/scripts.c'
 GARB = 'bash tools/test_garb_host.sh'
 GZIP = 'bash tools/test_gzip_host.sh'
 PNGS = 'bash tools/test_png_host.sh'
@@ -748,9 +750,29 @@ mutants = [
     ('a-frame-owed-by-its-own-layout-loses-the-walk', YONDER,
      '    s_frames_layout_owed = left || again;',
      '    s_frames_layout_owed = left;', FRAME_FONTS),
-    ('a-frames-blob-store-is-found-by-serial', YONDER,
-     '    yonder_scripts_t *host = page_host(p);\n    return yonder_scripts_blobs(',
-     '    yonder_scripts_t *host = page_scripts(p);\n    return yonder_scripts_blobs(', FRAME_FONTS),
+    ('a-frames-blob-store-is-not-its-members', YONDER,
+     '    return yonder_scripts_blobs(page_host(p));',
+     '    return yonder_scripts_blobs(page_scripts(p));', FRAME_FONTS),
+    # One door from a Page to its host (page_host): each Page site that
+    # forgets a frame's member, and the frame's turn that runs what is owed it.
+    ('a-frames-sheet-verdict-is-not-owed-its-member', YONDER,
+     '    yonder_scripts_t *host = page_host(p);\n    sh->told = sh->preload > 0',
+     '    yonder_scripts_t *host = page_scripts(p);\n    sh->told = sh->preload > 0', FRAME_FONTS),
+    ('a-frames-preload-verdict-is-not-owed-its-member', PRELOAD,
+     '    yonder_scripts_t *host = page_host(p);\n    for (int32_t i = 0;',
+     '    yonder_scripts_t *host = page_scripts(p);\n    for (int32_t i = 0;', FRAME_FONTS),
+    ('a-frames-adoptions-are-not-read-from-its-member', YONDER,
+     '    const yonder_scripts_t *scripts = page_host(p);\n    if (doc == NULL || doc->document == NULL',
+     '    const yonder_scripts_t *scripts = page_scripts(p);\n    if (doc == NULL || doc->document == NULL', FRAME_FONTS),
+    ('a-frames-adoptions-are-not-scoped-by-its-member', YONDER,
+     '    const yonder_scripts_t *scripts = page_host(p);\n    int32_t input_of[SHEETS_MAX];',
+     '    const yonder_scripts_t *scripts = page_scripts(p);\n    int32_t input_of[SHEETS_MAX];', FRAME_FONTS),
+    ('a-frames-turn-does-not-see-a-sheet-event-owed', SCRIPTS,
+     '    if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count)',
+     '    if (yonder_scripts_pending(f->own))', FRAME_FONTS),
+    ('a-frames-turn-does-not-run-a-sheet-event-owed', YONDER,
+     '        if (yonder_frame_owed_fire(f, out))\n            return true;',
+     '        if (false)\n            return true;', FRAME_FONTS),
 ]
 
 caught, missed, unbuilt = [], [], []

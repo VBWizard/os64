@@ -169,6 +169,91 @@ static void frames_fonts_frameless(void) {
     frames_fonts_drop();
 }
 
+/* A FRAME'S HOST AFTER A RESTAGE (yonder.c page_host): a script's change
+ * gives the frame's Page a serial of its own, and what the frame's sheets
+ * owe its scripts still reaches its member: a `<link>` the frame's script
+ * inserts hears `load` and `error` (owed the member, run in the frame's
+ * turn), and the sheets the frame's document adopts are found. */
+static void frames_restage_host_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>onmessage=function(e){var l=document.createElement('link');"
+                "if(e.data=='p.css'){l.rel='preload';l.as='style'}else l.rel='stylesheet';l.href=e.data;"
+                "l.addEventListener('load',function(){x.textContent+='load,'});"
+                "l.addEventListener('error',function(){x.textContent+='error,'});"
+                "document.head.appendChild(l)}</script>");
+    frames_load_page("<script></script><iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t admitted=a!=NULL ? a->serial : 0;
+    check(a!=NULL && a->frame_host!=NULL && a->tree!=NULL && os64_streq(frames_text_in(a,"x"),"-"),
+          "frames restage: the frame is admitted and laid out");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('s.css','*')"),
+          "frames restage: the frame is told to insert a sheet");
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->serial!=admitted && sheet_land("s.css","p{color:red}"),
+          "frames restage: the sheet is asked for under the frame's new serial, and lands");
+    frames_scripts_settle();
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-load,"),
+          "frames restage: the inserted sheet's load reaches the frame's script");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('bad.css','*')"),
+          "frames restage: the frame is told to insert a sheet that fails");
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    check(sheet_land("bad.css",NULL),"frames restage: the failing sheet is asked for, and fails");
+    frames_scripts_settle();
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-load,error,"),
+          "frames restage: and its error reaches the frame's script");
+    fake_answer(NULL,"https://fixture.test/p.css",200,"Content-Type: text/css\r\n","p{color:blue}");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('p.css','*')"),
+          "frames restage: the frame is told to insert a style preload");
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    check(style_worker_land("p.css",true),"frames restage: the preload is asked for, and lands");
+    frames_scripts_settle();
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-load,error,load,"),
+          "frames restage: and its load reaches the frame's script");
+    frames_load_drop();
+
+    bool shadow=s_shadow_dom;
+    s_shadow_dom=true;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>p{display:block;width:10px}</style><p id=x>x</p><script>onmessage=function(){"
+                "var s=new CSSStyleSheet();s.replaceSync('#x{width:77px}');document.adoptedStyleSheets=[s];"
+                "document.body.appendChild(document.createElement('p'))}</script>");
+    frames_load_page("<script></script><iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    admitted=a!=NULL ? a->serial : 0;
+    const flow_box_t *x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.w==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames restage: adopted: the frame is laid out by its own sheet");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('adopt','*')"),
+          "frames restage: adopted: the frame is told to adopt a sheet");
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    x=frames_box_in(a,"x");
+    check(a!=NULL && a->serial!=admitted && x!=NULL && x->rect.w==(int32_t)zoomed_px(77,g.page.laid_zoom),
+          "frames restage: adopted: the sheet the frame's document adopted is found after its restage");
+    frames_load_drop();
+    s_shadow_dom=shadow;
+}
 static void frames_fonts_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     uint64_t started_cycles=s_started_cycles;
@@ -377,6 +462,7 @@ static void frames_fonts_cases(void) {
           "frames fonts: blob: a picture asked for after the restage takes its entry from the frame's store");
     if (pool_work.job!=NULL) { pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
     frames_fonts_drop();
+    frames_restage_host_cases();
 
     /* A commit frees the table; the next document makes its own under a
      * new serial. Committed twice with the first job out, that job, coming
