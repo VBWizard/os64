@@ -7,7 +7,9 @@
   frame's form sends nothing either way; the button is what lets Enter in
   a field submit a form of two fields, HTML's implicit submission). It tells its parent, by postMessage, each input,
   focus, change and submit its controls hear, and shows the last one.
-  ?who= names it in what it posts.
+  ?who= names it in what it posts, and without one it is "same": the left
+  frame's source carries no query, because yonder opens a file: address
+  with one as a file of that whole name.
 -->
 <style>
 html,body{margin:0;background:#fffdf5;font:16px sans-serif}
@@ -24,7 +26,7 @@ input{font:16px sans-serif;width:140px;display:block;margin:4px 0}
 <div id="said">nothing heard yet</div>
 <script>
 (function () {
-    var who = (location.search.match(/who=(\w+)/) || [])[1] || '?';
+    var who = (location.search.match(/who=(\w+)/) || [])[1] || 'same';
     var heard = 0;
     function tell(o, text) {
         heard++;
