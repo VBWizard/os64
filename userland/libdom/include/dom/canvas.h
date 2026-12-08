@@ -67,7 +67,9 @@ bool os64_dom_image_event(os64_dom_t *,const os64_html_node_t **,bool *failed,bo
  * creates a JS context. Applies pending resets. False for absent/lost/closed
  * contexts. The view expires at the next Canvas call or DOM mutation. */
 bool os64_dom_canvas_bitmap(os64_dom_t *, const os64_html_node_t *, canvas_bitmap_t *);
-/* Visit connected canvases with pending presentation damage. No script runs;
+/* Visit connected canvases with pending presentation damage: in a cluster,
+ * those of every member's document, whichever member is passed (the node
+ * says which document holds it), each connected to its own. No script runs;
  * the callback must not mutate the DOM or Canvas. A NULL damage pointer means
  * a pending reset and requires conservative invalidation. Otherwise width,
  * height and damage use bitmap coordinates; the record is borrowed for this
@@ -75,6 +77,11 @@ bool os64_dom_canvas_bitmap(os64_dom_t *, const os64_html_node_t *, canvas_bitma
 typedef void (*os64_dom_canvas_damage_fn)(void *,const os64_html_node_t *,uint32_t,uint32_t,
                                          const draw2d_damage_t *);
 void os64_dom_canvas_visit_damage(os64_dom_t *,os64_dom_canvas_damage_fn,void *);
+/* How many times a canvas of the cluster (or of the binding, outside one)
+ * was drawn on, given a new size or reset, or put back in the tree: every
+ * way a canvas comes onto the visit's list or gains damage there. While it
+ * has not moved since a visit, another finds nothing that visit did not. */
+uint64_t os64_dom_canvas_touches(const os64_dom_t *);
 /* After synchronous successful consumption of this canvas, with no script
  * or DOM mutation between the bitmap lookup and acknowledgement. Failure
  * leaves damage pending. */

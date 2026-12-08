@@ -13,7 +13,7 @@ static Page *tree_frame(Page *parent, const os64_html_node_t *frame, const char 
     Page *child=page_child_new(parent,parent==&g.stream.page ? os64_html_parser_document(g.stream.parser)
                                                          : parent->way.doc,frame);
     if(child==NULL) return NULL;
-    child->way.doc=parse_file((const uint8_t *)html,strlen(html),true);
+    page_doc_set(child,parse_file((const uint8_t *)html,strlen(html),true));
     child->state=os64_page_state_create(child->way.doc,0);
     child->scripting=child->modern=true;
     os64_strcopy(child->way.url,sizeof(child->way.url),"http://fixture.test/frame");

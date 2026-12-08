@@ -96,7 +96,7 @@ static void dom_observer_settings_cases(void)
         if(ready) {
             ro_refuse=false;io_reset();io_place("one",0,0,10,10);
             io_view=(ViewFake){.view={.width=800,.height=600}};
-            os64_dom_view_provider_t view={fake_view_read,fake_view_scroll,&io_view,NULL};
+            os64_dom_view_provider_t view={fake_view_read,fake_view_scroll,&io_view,NULL,false};
             os64_dom_set_view(bindings[3],&view);
             os64_dom_set_resizes(bindings[3],ro_provider,&target_fixture);
             os64_dom_set_intersections(bindings[3],io_provider,NULL);
