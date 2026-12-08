@@ -1903,7 +1903,8 @@ through `d_clone_write` and `d_clone_read`. The record is no realm's: what
 it holds (primitives, property keys as atoms, bytes) is the runtime's,
 which every realm of a page shares, so the writer reads through the
 serializing realm's binding (a window's postMessage gives it the method's,
-the current realm, and throws in the caller's context) and the reader
+the current realm, and throws in the context its function was made in)
+and the reader
 builds in the target's, each through the intrinsics its own binding took
 before any page ran (`d_clone_setup`), as IFRAME.md's postMessage across
 realms needs. The writer knows an object by its engine class, which every

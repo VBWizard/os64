@@ -1648,8 +1648,10 @@ for the Window's own `postMessage` and the cross-origin proxy's. The
 poster is the incumbent settings object's binding (`d_settings_binding`,
 core.c, which the navigation authority asks too). The clone is written
 by the current realm's binding, the method's (the engine's current
-settings; a DataCloneError is thrown in the caller's context, as every
-libdom member's exception is), and read in the target's. The message
+settings; a DataCloneError is thrown in the context the function was
+made in, as every libdom member's exception is since F.7.21: the target's
+for the Window's own member, the caller's for the cross-origin proxy's),
+and read in the target's. The message
 keeps the poster's origin serialized, its target origin as a
 `way_origin_t` judged at delivery against the target's binding origin
 (`way_origin_same`: opaque origins by token), and the poster's context
