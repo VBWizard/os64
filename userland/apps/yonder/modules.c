@@ -201,10 +201,6 @@ static bool header_named(const char *name, size_t length, const char *want)
     return true;
 }
 
-// A response a module may be made from (HTML's "fetch a single module
-// script"): ok, a 2xx status, typed as JavaScript, no longer than a script
-// may be or than the page's caps leave `room` for (`why` is then k_over).
-// Its text read as UTF-8 into `*source`, or `why` says what was wrong.
 // Module `i`'s fetch handed to the page's record (net.kept), `source` its
 // source as accept() read it or NULL; before anything takes the source.
 static void kept(yonder_modules_t *m, int32_t i, const os64_dom_response_t *response, const char *source,
@@ -225,6 +221,10 @@ static size_t room(const yonder_modules_t *m)
     return YONDER_MODULES_BYTES_MAX - m->page->bytes;
 }
 
+// A response a module may be made from (HTML's "fetch a single module
+// script"): ok, a 2xx status, typed as JavaScript, no longer than a script
+// may be or than the page's caps leave `room` for (`why` is then k_over).
+// Its text read as UTF-8 into `*source`, or `why` says what was wrong.
 static bool accept(const os64_dom_response_t *response, size_t room, char **source, size_t *length,
                    const char **why)
 {

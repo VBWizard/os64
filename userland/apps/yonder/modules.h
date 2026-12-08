@@ -6,9 +6,10 @@
 // each fetched once, compiled as it lands, and found by that name when a
 // module that imports it runs (libjs CONTRACT.md § Modules). The map is per
 // realm (IFRAME.md F.7.20): a page's and each of its frames' documents has
-// its own, compiling in its own realm and the realm's loader, so the same
-// URL in two of them is two modules. A graph is READY when its entry and everything it imports, all the
-// way down, have been fetched and compiled; FAILED when any of them could
+// its own, which is its realm's loader and compiles in that realm, so the
+// same URL in two of them is two modules. A graph is READY when its entry
+// and everything it imports, all the way down, have been fetched and
+// compiled; FAILED when any of them could
 // not be fetched or was not JavaScript, and then nothing of it runs. A
 // module whose compile threw, and an import that names no module, do not
 // fail the graph: its run throws the SyntaxError or TypeError, which the
@@ -17,9 +18,10 @@
 // A specifier means what the window's import map says (importmap.h), which
 // the map holds: every import, static or dynamic, resolves through it.
 //
-// A module is fetched as HTML fetches one: a CORS GET through the page's
-// own request path (scripts.h's options.request, slice 2's fetch job), so
-// its origin rules, cookies and redirects are a script's request's. Its
+// A module is fetched as HTML fetches one: a CORS GET through its
+// document's own request path (scripts.h's options.request, slice 2's
+// fetch job), so its origin rules, cookies and redirects are a script's
+// request's in that document, a frame's with the frame's origin. Its
 // response must be ok and typed as JavaScript, and is read as UTF-8.
 
 #include <stdbool.h>

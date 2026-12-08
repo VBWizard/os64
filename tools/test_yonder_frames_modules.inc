@@ -316,8 +316,8 @@ static void fmod_self_removal_case(void) {
  * frame has gone, its await's continuation is a dead entry that never
  * runs, so its late throw surfaces nowhere, and the parent's own await
  * goes on. (The task that removes a frame still runs the frame's jobs its
- * own checkpoint makes ready: DEBTS.md, the row naming F.7.6's departure
- * at the pass's end.) */
+ * own checkpoint makes ready: DEBTS.md, "A frame removed by a script runs
+ * its jobs until that task ends".) */
 static void fmod_await_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
                 "<script type=module>var p=parent;await p.gate;p.late='ran';throw Error('late')</script>");
@@ -365,8 +365,8 @@ static void fmod_after_departure_case(void) {
  * eval), so the frame's map must be its loader already: a module and a
  * classic script the parent puts in its document both run in the frame,
  * the classic one's import() through the frame's map (an absolute
- * address: an about:blank frame's script resolves against about:blank,
- * DEBTS.md, the row naming F.7.20's relative specifier). An import() in the
+ * address: DEBTS.md, "An about:blank frame's scripts resolve against
+ * 'about:blank', not its creator's base"). An import() in the
  * code the parent hands the frame's eval is the PARENT's: an eval's code
  * keeps its caller's active script (ECMA-262 PerformEval), whose settings
  * HTML's HostLoadImportedModule takes. */
@@ -449,6 +449,36 @@ static void fmod_cap_case(void) {
     frames_load_drop();
 }
 
+/* keep_pages with a frame's modules: the root's are kept as they land, the
+ * frame's are not (its map's tokens would name the root's modules in the
+ * index, and a replay loads no frame). */
+static void fmod_keep_case(void) {
+    keep_begin(true);
+    fake_fetch_reset();
+    fake_answer(NULL,"http://fixture.test/f.html",200,FMOD_HTML,"<p id=x>-</p><script type=module src=/m/f.js></script>");
+    fake_answer(NULL,"http://fixture.test/m/f.js",200,FMOD_JS,"x.textContent='ran'");
+    fake_answer(NULL,"http://fixture.test/m/p.js",200,FMOD_JS,"out.textContent='ran'");
+    load_open("<p id=out>-</p><script type=module src=/m/p.js></script><iframe id=a src=f.html></iframe>");
+    fload_settle();
+    bool landed=fmod_land("/m/p.js",NULL);
+    fload_settle();
+    landed=fmod_land("/m/f.js",NULL) && landed;
+    fmod_settle();
+    fload_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(landed && a!=NULL && os64_streq(frames_text_in(a,"x"),"ran") && probe_text_is("out","ran"),
+          "frame modules kept: the root's module and the frame's both ran");
+    char path[128];
+    snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.d/index",(unsigned)yonder_diag_seq(g.page.diag));
+    const char *index=fake_text(path);
+    unsigned n=0; bool came=false;
+    check(kept_line(index,"module","http://fixture.test/m/p.js",&n,&came) && came &&
+          !kept_line(index,"module","http://fixture.test/m/f.js",&n,&came),
+          "frame modules kept: the root's module has its line, the frame's none");
+    load_drop();
+    keep_end();
+}
+
 /* The parent navigating while a frame's module graph is half fetched: the
  * whole tree goes and its fetches with it, nothing of the old graph lands
  * in the next page, and the next page's frame of the same address fetches
@@ -528,5 +558,6 @@ static void frames_module_cases(void) {
     fmod_retire_case();
     fmod_cap_case();
     fmod_parent_navigates_case();
+    fmod_keep_case();
     fmod_modern_off_case();
 }

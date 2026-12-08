@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's scripts, its load and its
 navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
-F.7.8's for C3a and F.7.22's for C3b), against the scripted-page host's
-frame script, load event and navigation cases: a mutant is CAUGHT when they
+F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules),
+against the scripted-page host's frame script, load event, navigation and
+module cases: a mutant is CAUGHT when they
 fail, and MISSED when they pass, which means a test is missing and gets
 written. A build failure is neither.
 
 The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the cases are run with the frames switch on
 (YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
-navigation cases), and the file is put back from
+navigation cases, =modules the module cases), and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -31,7 +32,9 @@ SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 WINDOW = 'userland/libdom/window.c'
 NAVAUTH = 'userland/libdom/navigation_authority.inc'
+MODULES = 'userland/apps/yonder/modules.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
+MODS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=modules bash tools/test_yonder_scripts_host.sh'
 NAV = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=nav bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
@@ -105,14 +108,74 @@ mutants = [
     ('frame-storage-pending-settled', SCRIPTS,
      '        next = m->storage_next;\n        os64_dom_storage_settle(m->dom);\n',
      '        next = m->storage_next;\n', CASES),
-    # A member has no module map by any door.
-    ('frame-module-not-prepared', SCRIPTS,
-     '    if (modular && s->options.modern && s->frame != NULL) {',
-     '    if (modular && s->options.modern && s->frame == (void *)1) {', CASES),
-    ('frame-module-said-missing', SCRIPTS,
-     '        yonder_diag_missing(s->options.diag, "script",\n'
-     '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
-     '', CASES),
+    # A frame's map (F.7.20): made at member_bound, in the member's realm,
+    # ended at member_end, dropped at DONE, at the root's retire and at the
+    # member's free; the page's totals are the root's; a frame keeps no
+    # module source on the record.
+    ('mod-member-map-at-bound', SCRIPTS,
+     '    if (m->options.modern)\n        m->modules = module_map_new(m);\n', '', MODS),
+    ('mod-member-end-ends-map', SCRIPTS,
+     '    m->owed_next = m->owed_count = 0;\n    yonder_modules_end(m->modules);\n',
+     '    m->owed_next = m->owed_count = 0;\n', MODS),
+    ('mod-done-drops-map', SCRIPTS,
+     '            f->state = FRAME_DONE;\n            yonder_modules_drop(f->own->modules);\n',
+     '            f->state = FRAME_DONE;\n', MODS),
+    ('mod-retire-drops-member-map', SCRIPTS,
+     '        member_end(f->own);\n        yonder_modules_drop(f->own->modules);\n',
+     '        member_end(f->own);\n', MODS),
+    ('mod-retire-drops-orphan-map', SCRIPTS,
+     '    for (yonder_scripts_t *m = s->orphans; m != NULL; m = m->orphan_next)\n        yonder_modules_drop(m->modules);\n',
+     '', MODS),
+    ('mod-member-free-drops-map', SCRIPTS,
+     '    member_end(m);\n    yonder_modules_drop(m->modules);\n    yonder_modules_free(m->modules);\n',
+     '    member_end(m);\n    yonder_modules_free(m->modules);\n', MODS),
+    ('mod-frame-keeps-no-source', SCRIPTS,
+     's->options.kept_module != NULL && s->frame == NULL ? module_kept : NULL',
+     's->options.kept_module != NULL ? module_kept : NULL', MODS),
+    ('mod-totals-are-the-roots', SCRIPTS,
+     '&top(s)->modules_page, s->frame != NULL', '&s->modules_page, s->frame != NULL', MODS),
+    ('mod-frame-said-a-frame', SCRIPTS,
+     '&top(s)->modules_page, s->frame != NULL', '&top(s)->modules_page, false', MODS),
+    ('mod-run-in-members-realm', SCRIPTS,
+     '    os64_js_status_t opened = s->realm != NULL\n',
+     '    os64_js_status_t opened = s->realm == (void *)1\n', MODS),
+    # The page's caps: counted on the page's totals, refused before
+    # anything is stored, on one counted FAILED line, and given back when a
+    # map is dropped.
+    ('mod-cap-is-the-pages', MODULES,
+     '    if (m->page->count >= YONDER_MODULES_MAX) {', '    if (m->count >= YONDER_MODULES_MAX) {', MODS),
+    ('mod-slot-counted-on-page', MODULES,
+     '    m->page->count++;\n    return (int32_t)m->count++;', '    return (int32_t)m->count++;', MODS),
+    ('mod-refused-said', MODULES,
+     '    if (m->page->count >= YONDER_MODULES_MAX) {\n        refused(m);\n',
+     '    if (m->page->count >= YONDER_MODULES_MAX) {\n', MODS),
+    ('mod-drop-gives-count-back', MODULES,
+     '    m->page->count -= m->count;\n', '', MODS),
+    ('mod-drop-gives-bytes-back', MODULES,
+     '    m->page->bytes -= m->bytes;\n', '', MODS),
+    ('mod-compile-bytes-on-page', MODULES,
+     '    m->bytes += length;\n    m->page->bytes += length;\n', '    m->bytes += length;\n', MODS),
+    ('mod-loaded-bytes-on-page', MODULES,
+     '    m->bytes += got;\n    m->page->bytes += got;\n', '    m->bytes += got;\n', MODS),
+    ('mod-source-cap-before-text', MODULES,
+     '    if (response->has_body && response->body_length > room) {',
+     '    if (response->has_body && response->body_length > room && room == 0) {', MODS),
+    ('mod-inline-cap', MODULES,
+     '    if (length > room(m)) {\n        refused(m);\n        fail(m, i, k_over);\n        return i;\n    }\n', '', MODS),
+    ('mod-compiles-in-frames-counted', MODULES,
+     '        p->in_frames += m->frame;\n', '', MODS),
+    # A map ended cancels what it has out and answers the engine nothing;
+    # dropped, it lets go of its realm's loader.
+    ('mod-end-cancels', MODULES,
+     '            m->net.cancel(m->net.opaque, mod->job);\n', '', MODS),
+    ('mod-ended-resolves-nothing', MODULES,
+     '    yonder_modules_t *m = opaque;\n    if (m->ended)\n        return NULL;\n    int32_t from = find(m, base);',
+     '    yonder_modules_t *m = opaque;\n    int32_t from = find(m, base);', MODS),
+    ('mod-ended-sources-nothing', MODULES,
+     '    yonder_modules_t *m = opaque;\n    if (m->ended)\n        return false;\n    int32_t i = find(m, name);',
+     '    yonder_modules_t *m = opaque;\n    int32_t i = find(m, name);', MODS),
+    ('mod-drop-lets-loader-go', MODULES,
+     '    (void)os64_js_realm_set_module_loader(m->realm, OS64_JS_ABI_ID, NULL, &out);\n', '', MODS),
     # A frame's document.write during its parse writes into its own parser,
     # and into no other parser that is live: the page's while it arrives,
     # or another frame's.

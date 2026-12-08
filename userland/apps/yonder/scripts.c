@@ -2436,7 +2436,10 @@ static void module_kept(void *opaque, uint32_t token, const char *url, const cha
 
 // The document's module map, with its network, in its realm: a member's
 // binding's, a root's the runtime's primary realm. The page's totals are
-// its root's (Scripts.modules_page). NULL with no realm or no memory, or
+// its root's (Scripts.modules_page). A frame's map keeps no module source
+// on the record: its tokens are its own map's indices and would name the
+// root's modules there, and a replay loads no frame (DEBTS.md, a frame's
+// sheets and pictures on no record). NULL with no realm or no memory, or
 // when the realm refuses its loader (member_bound says when).
 static yonder_modules_t *module_map_new(yonder_scripts_t *s)
 {
@@ -2449,7 +2452,7 @@ static yonder_modules_t *module_map_new(yonder_scripts_t *s)
     const yonder_modules_net_t net = {s, module_start, net_cancel, module_run_now, module_release,
                                       module_document_base, module_script_base,
                                       s->options.keep_bytecode != NULL ? module_keep : NULL,
-                                      s->options.kept_module != NULL ? module_kept : NULL};
+                                      s->options.kept_module != NULL && s->frame == NULL ? module_kept : NULL};
     return yonder_modules_new(realm, &top(s)->modules_page, s->frame != NULL, &net, s->options.diag);
 }
 
