@@ -23471,12 +23471,16 @@ static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size
 
 // ── Intersection observations (INTERSECTION_OBSERVER.md) ────────────────
 
-// The batch's provider, whose opaque is its page's document: answered only
-// for the page on screen and only from the layout that is about to be
-// painted, never one made for it — the step is part of the rendering, not
-// a script's reach for geometry. False otherwise, and the step is tried
-// again at the next turn (intersections_turn). `answered` says whether
-// the last step's batch was, true when the step asked nothing.
+// The batch's provider, whose opaque is its page's document: answered for
+// the page on screen only from the layout that is about to be painted,
+// never one made for it — the step is part of the rendering, not a
+// script's reach for geometry. A frame's document (a parent's observer
+// whose root is in the frame asks it) answers the empty success: every
+// pair as one with no box, which is not intersecting, so the parent's
+// other observations are made in the same step. False
+// otherwise, and the step is tried again at the next turn
+// (intersections_turn). `answered` says whether the last step's batch
+// was, true when the step asked nothing.
 static bool s_intersections_answered;
 
 static bool script_intersections(void *opaque, os64_dom_intersection_t *items, size_t count,
@@ -23484,6 +23488,11 @@ static bool script_intersections(void *opaque, os64_dom_intersection_t *items, s
 {
     (void)cost;
     const os64_html_document_t *doc = opaque;
+    if (doc != NULL && doc != page_doc(&g.page) && frame_of_doc(doc) != NULL) {
+        for (size_t i = 0; i < count; i++)
+            items[i].boxed = false;
+        return true;
+    }
     if (doc == NULL || doc != page_doc(&g.page) || g.page.tree == NULL || page_rebuild_owed(&g.page))
         return false;
     uint32_t zoom = g.page.laid_zoom != 0 ? g.page.laid_zoom : g.zoom;
@@ -23555,10 +23564,18 @@ static bool intersections_turn(void)
 // screen's layout made current first — its rebuild, an owed relayout — as
 // a script's geometry read makes it (script_geometry), since a second
 // round must measure what the first round's callbacks changed. The work is
-// the step's task's.
+// the step's task's. A frame's document (a parent's observer on an element
+// in the frame asks it) answers the empty success: every target as one
+// with no box, which is 0 by 0, so the parent's other targets are
+// measured in the same step.
 static bool script_resizes(void *opaque, os64_dom_resize_t *items, size_t count, os64_dom_geometry_stats_t *cost)
 {
     const os64_html_document_t *doc = opaque;
+    if (doc != NULL && doc != page_doc(&g.page) && frame_of_doc(doc) != NULL) {
+        for (size_t i = 0; i < count; i++)
+            items[i].boxed = false;
+        return true;
+    }
     if (doc == NULL || doc != page_doc(&g.page))
         return false;
     flow_env_t env;
