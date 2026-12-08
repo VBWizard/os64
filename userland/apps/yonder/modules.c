@@ -91,17 +91,16 @@ static int32_t find(const yonder_modules_t *m, const char *name)
     return -1;
 }
 
-// A module the page's caps refuse: counted, and the count on the page's
-// record as one line however many are refused (a page past a cap may ask
-// for thousands).
+// A module the page's caps refuse, counted on the page's record as one
+// FAILED line however many are refused: a page past a cap may ask for
+// thousands, and has by then filled the room plain lines share, which a
+// FAILED line does not take.
 static void refused(yonder_modules_t *m)
 {
-    m->page->refused++;
     char said[96];
-    os64_snprintf(said, sizeof(said), "%lu past the page's caps (%u modules, %lu MiB of source)",
-                  (unsigned long)m->page->refused, (unsigned)YONDER_MODULES_MAX,
-                  (unsigned long)(YONDER_MODULES_BYTES_MAX >> 20));
-    yonder_diag_fact(m->diag, "modules refused", said);
+    os64_snprintf(said, sizeof(said), "refused past the page's caps (%u modules, %lu MiB of source)",
+                  (unsigned)YONDER_MODULES_MAX, (unsigned long)(YONDER_MODULES_BYTES_MAX >> 20));
+    yonder_diag_failed(m->diag, "modules", said);
 }
 
 // A new slot named `name`, FETCHING with no fetch yet: its index, or -1 past

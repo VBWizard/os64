@@ -54,7 +54,6 @@ typedef struct yonder_modules yonder_modules_t;
 typedef struct {
     uint32_t count;             // the modules the maps hold
     size_t bytes;               // the source bytes they keep
-    uint32_t refused;           // modules refused past a cap
     uint32_t compiled;          // the compiles, a frame's counted in
     uint32_t from_bytecode;     // of them, read from a kept blob
     uint32_t in_frames;         // of them, a frame's map's
