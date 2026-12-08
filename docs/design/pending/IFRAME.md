@@ -154,8 +154,12 @@ otherwise stated; function names are search anchors.
   in yonder.c, which gives an opaque origin the page's serial). Every
   script request carries its page's origin and serial (`request_job`);
   pictures and web fonts name their page by `Page.identity`, and a web
-  font naming any Page but the one on screen is let go; web fonts and
-  navigations read their referrer from `g.page`'s way.
+  font's job names its document's table too (`table`: 0 for the page on
+  screen's, a frame table's serial otherwise, F.9.6): a root's job naming
+  a Page no longer on screen is let go, and so is a frame's naming a
+  table that is gone; navigations, and the page on screen's web fonts,
+  read their referrer from `g.page`'s way, a frame's web fonts from the
+  frame's own address.
   **Since 10/23:** WIRE.md's `Sec-Fetch-Dest`, `-Site`, `-Mode` and `-User`
   are sent (agent.c's header orders per request kind), computed from the
   requesting page; a frame's navigation needs `Sec-Fetch-Dest: iframe`
@@ -288,8 +292,9 @@ no stack. `page_of_doc`, `page_of_host`, `scripts_for`, `scripts_doc`,
 the preload lookup walk it, and so do the timer and storage scans
 (`pictures_schedule`, `storage_turn`, `storage_clear`). `g.stream` is a
 `Stream`, the window's one; a frame's own is F.7's. What still addresses
-`g.page` by design: the web-font table `s_web`, one table for the shown
-root (a font naming any other Page is let go; F.9), a picture's effects
+`g.page` by design: the web-font table `s_web`, the shown root's (a font
+of any other root is let go; a frame's document keeps a table of its own,
+F.9.6), a picture's effects
 on the window (marks, the layout's picture revision, a layout or a
 judging owed, the badge, and resamples, which
 `pictures_judge` asks for the shown page alone), the intersection and
