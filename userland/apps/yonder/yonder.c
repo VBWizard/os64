@@ -3818,19 +3818,29 @@ static Page *page_walk_next(PageWalk *w)
     return w->at = w->next < w->nroots ? w->roots[w->next++] : NULL;
 }
 
+// The roots in their roles, in the walk's order, into `roots`: on screen,
+// held by stream_finish, waiting for its sheets, arriving. Their count. A
+// root parked anywhere else (a page_move's local) is none of them.
+static int32_t page_roots(Page *roots[4])
+{
+    int32_t n = 0;
+    roots[n++] = &g.page;
+    Page *held = g.finishing.page;
+    if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page)
+        roots[n++] = held;
+    if (g.coming.active)
+        roots[n++] = &g.coming.page;
+    if (g.stream.active)
+        roots[n++] = &g.stream.page;
+    return n;
+}
+
 static Page *page_walk_first(PageWalk *w)
 {
     s_page_walks++;
-    w->nroots = w->next = 0;
+    w->nroots = page_roots(w->roots);
+    w->next = 0;
     w->at = NULL;
-    w->roots[w->nroots++] = &g.page;
-    Page *held = g.finishing.page;
-    if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page)
-        w->roots[w->nroots++] = held;
-    if (g.coming.active)
-        w->roots[w->nroots++] = &g.coming.page;
-    if (g.stream.active)
-        w->roots[w->nroots++] = &g.stream.page;
     return page_walk_next(w);
 }
 
@@ -23611,9 +23621,11 @@ static Page *page_of_doc_walked(const os64_html_document_t *doc)
 // The page whose document `doc` is: on screen, held by stream_finish,
 // waiting for its sheets, or arriving, or a frame of any of them. NULL for
 // none, and for a document no Page shows now (one a frame left, a
-// cluster's). The roots in their roles are compared, as the walk orders
-// them; a frame is the one its document's embedder slot names
-// (page_doc_set), so no frame is visited.
+// cluster's), and for a frame of a root in none of those roles (one a
+// page_move holds in a local). The roots in their roles are compared, as
+// the walk orders them; a frame is the one its document's embedder slot
+// names (page_doc_set), answered once a climb from it reaches a root in
+// its role (page_roots), so no frame is visited but its own ancestors.
 static Page *page_of_doc(const os64_html_document_t *doc)
 {
     if (doc == NULL)
@@ -23628,8 +23640,14 @@ static Page *page_of_doc(const os64_html_document_t *doc)
         p = &g.coming.page;
     else if (g.stream.active && g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc)
         p = stream_page();
-    else
-        p = doc->embedder;
+    else if ((p = doc->embedder) != NULL) {
+        Page *roots[4], *root = page_root(p);
+        int32_t n = page_roots(roots), i = 0;
+        while (i < n && roots[i] != root)
+            i++;
+        if (i == n)
+            p = NULL;
+    }
 #ifdef YONDER_PAGE_OF_DOC_CHECK
     uint64_t walks = s_page_walks;
     Page *walked = page_of_doc_walked(doc);

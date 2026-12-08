@@ -610,8 +610,9 @@ static void frames_view_cadence(const char *html_type) {
  * do; a touched about:blank, which the cluster keeps, answers no Page once
  * its frame navigates, and the new document answers the frame; a removed
  * frame's reads answer zeros, not an exception; a document the cluster
- * keeps past its frame's free answers no Page; and a frame marked going,
- * not yet freed, answers its Page and reads zeros. The host build
+ * keeps past its frame's free answers no Page; a frame of a root parked
+ * outside every role answers none; and a frame marked going, not yet
+ * freed, answers its Page and reads zeros. The host build
  * compares every answer with a walk (YONDER_PAGE_OF_DOC_CHECK). */
 static void frames_doc_slot(const char *html_type) {
     fake_answer(NULL,"https://fixture.test/q.html",200,html_type,"<style>body{margin:0}</style><p id=x>q</p>");
@@ -670,6 +671,16 @@ static void frames_doc_slot(const char *html_type) {
                      "https://fixture.test/page",true);
     frames_reads_settle();
     a=frames_of(&g.page,"a");
+    /* A root a page_move holds in a local is in no role, and its frame's
+     * document answers no Page until the root is back in one. */
+    {
+        Page held;
+        page_move(&held,&g.page);
+        check(a!=NULL && a->parent==&held && page_of_doc(page_doc(a))==NULL,
+              "frames doc: a frame of a root parked outside every role answers no Page");
+        page_move(&g.page,&held);
+        check(a!=NULL && page_of_doc(page_doc(a))==a,"frames doc: and answers its frame once the root is back");
+    }
     check(a!=NULL && frames_js("var f=document.getElementById('a');window.D=f.contentDocument;f.setAttribute('sandbox','')"),
           "frames doc: the parent keeps its frame's document and gives the frame a sandbox");
     frames_match(&g.page,page_doc(&g.page));

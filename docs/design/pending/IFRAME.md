@@ -805,7 +805,9 @@ reads): `page_doc_set`, through which every assignment of a frame
 Page's document goes (its about:blank, a commit, a load's finish or
 failure, a leave, a free), keeps the slot naming the Page exactly while
 it shows that document, so no Page is walked, and a document a frame
-left, which its cluster may keep, answers no Page. A going frame is
+left, which its cluster may keep, answers no Page. The slot's frame is
+answered once a climb from it reaches a root in its role (`page_roots`):
+a frame of a root a move holds in a local answers none. A going frame is
 answered, and reads as one with nothing laid out. The arm reads the
 frame's tree at its laid size, the zoom it was laid out at and its own
 scroll: `script_geometry`, `script_hit` (its viewport its content box,
