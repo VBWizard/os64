@@ -24,7 +24,9 @@ parallel one, and a family in two parts would be run twice there. A PART is
 `if(dom_part("name")){...}` in the whole run, its condition that call and
 nothing else, holding no part inside it. This fails when a call in the
 whole run is in no part, when one call (its name with its arguments) is in
-two, and when two parts share a name.
+two, and when two parts share a name. A family split inside itself (one
+teardown policy, one stripe of cuts) is a call for each argument list, and
+each of those must be in exactly one part.
 """
 import re
 import sys
