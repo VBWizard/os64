@@ -344,7 +344,9 @@ static void fmod_await_case(void) {
 /* import() through a frame function kept past the frame's departure: the
  * call returns its promise, and nothing is asked for and the promise never
  * settles: the engine queues the load as a job of the function's realm,
- * the frame's, and a retired realm's jobs are dead entries. */
+ * the frame's, and a retired realm's jobs are dead entries. Other browsers
+ * reject it with a TypeError (DEBTS.md, "An `import()` through a departed
+ * frame's function never settles"). */
 static void fmod_after_departure_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,"<script>function load(){return import('./dyn.js')}</script>");
     fake_answer(NULL,"https://fixture.test/dyn.js",200,FMOD_JS,"export default 1");
