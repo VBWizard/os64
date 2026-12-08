@@ -9575,20 +9575,39 @@ static void diag_page_cases(void) {
     text=diag_file("/tmp/diag",name);
     check(!has(text,"MISSING element canvas"),"diag: supported canvases remain absent from missing elements at departure");
 
-    /* A frame's document is not loaded into it, and an embed makes no box:
-     * both are recorded. An object shows its fallback and is not. */
-    loop_page("<p>x</p><iframe src=/poll></iframe><iframe></iframe><embed src=a.swf>"
-        "<object data=b.swf>fallback</object>");
+    /* A frame that is a stand-in (frames off, and a sandboxed one whatever
+     * the switch) has its document offered as a link, and an embed makes
+     * no box: both are recorded. A frame showing its document in its box
+     * is not, and nor is an object, which shows its fallback. */
+    loop_page("<p>x</p><iframe src=/poll></iframe><iframe></iframe><iframe sandbox src=/poll></iframe>"
+        "<embed src=a.swf><object data=b.swf>fallback</object>");
     check(loop_settle() && g.page.tree!=NULL,"diag: a page with frames, an embed and an object arrives");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    check(has(text,"MISSING element iframe (2)\n") && has(text,"MISSING element embed (1)\n") &&
-        !has(text,"MISSING element object"),
-        "diag: frames and embeds are recorded as drawn as nothing, an object with its fallback is not");
+    const char *stand_ins = s_frames_switch ? "MISSING element iframe (1)\n" : "MISSING element iframe (3)\n";
+    check(has(text,stand_ins) && has(text,"MISSING element embed (1)\n") && !has(text,"MISSING element object"),
+        s_frames_switch
+        ? "diag: frames on, a sandboxed frame, a stand-in, and an embed are recorded as drawn as nothing; "
+          "the frames showing their documents and an object with its fallback are not"
+        : "diag: frames off, every frame, a stand-in, and an embed are recorded as drawn as nothing; an "
+          "object with its fallback is not");
     check(!has(text,"unsupported"),"diag: a frame, whose stand-in takes a click to its document, is never unsupported");
     loop_drop();
     text=diag_file("/tmp/diag",name);
-    check(has(text,"MISSING element iframe (2)\n") && has(text,"MISSING element embed (1)\n"),
+    check(has(text,stand_ins) && has(text,"MISSING element embed (1)\n"),
         "diag: looking again at departure counts the frames and the embed once");
+
+    /* A page whose one wall would be its frame: with frames on the frame
+     * shows its document, and the page is clean, its badge with it. */
+    loop_page("<p>x</p><iframe src=/poll></iframe>");
+    check(loop_settle() && g.page.tree!=NULL,"diag: a page with one frame arrives");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    if (s_frames_switch)
+        check(!has(text,"MISSING") && g.badge_text[0]=='\0' && g.badge.hidden,
+              "diag: frames on, a frame showing its document is no MISSING line, and the badge counts nothing");
+    else
+        check(has(text,"MISSING element iframe (1)\n") && !strcmp(g.badge_text,"MISSING 1"),
+              "diag: frames off, the frame's stand-in is a MISSING line, and the badge counts it");
+    loop_drop();
 
     /* With Modern Web off a canvas is the page's failure, one line however many
      * there are, a script's own among them; with scripts off it is its

@@ -3,7 +3,8 @@
  * its top; a transparent paper showing its parent, dark or not; a frame
  * inside a frame, and one at the depth bound; the stand-in for frames off
  * and for a frame with no Page; a frame's layout and picture marking its
- * content box; and the costs: a page with no frame paints as it did, a
+ * content box; what its sheets put behind and over its boxes, masks and
+ * pictures, the pixels they make at the top level; and the costs: a page with no frame paints as it did, a
  * repaint away from a frame paints no frame, and a scroll of the parent
  * paints the frame again and lays none out.
  * Pixels are read from view_paint's own surface (stand_in_shot), 800 by
@@ -42,6 +43,7 @@ static void frames_paint_settle(void) {
 static void frames_paint_round(void);
 static void frames_paint_more(const char *html_type);
 static const char *frames_read(const char *expr);
+static void frames_paint_masks(const char *html_type);
 static void frames_paint_cases(void) {
     uint64_t started_cycles=s_started_cycles;
     int64_t started_us=s_started_us, step_was=clock_step;
@@ -232,6 +234,7 @@ static void frames_paint_round(void) {
     frames_load_drop();
 
     frames_paint_more(html_type);
+    frames_paint_masks(html_type);
 
     /* A page with no frame paints as it did: the same pixels, allocations
      * and clock reads with the switch off and on. */
@@ -539,5 +542,113 @@ static void frames_paint_more(const char *html_type) {
     px=stand_in_shot();
     check(frames_px(px,200,120)==0xff00ffu,"frames paint: a script's change to a frame's document is drawn");
     os64_free(px);
+    frames_load_drop();
+}
+
+/* What a frame's sheets put behind and over its boxes (yonder.c's
+ * frame_lay_out, css_pictures): a box masked by an SVG picture, one cut to
+ * a ring by gradient masks composited, and one behind which a sheet puts
+ * an SVG picture, side by side at the frame's top; and a box the frame's
+ * own script, told by a message, later gives a class bringing a mask of
+ * its own, which was never asked for until then. White paper, so the top level and the frame paint
+ * the same where nothing is drawn. */
+#define FRAMES_MASK_SVG(shape) "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' " \
+    "width='24' height='24'%3E" shape "%3C/svg%3E\")"
+/* One picture, a green left half, is #s's mask and #b's background: the
+ * host's pool holds one job at a time, so a document's first layout names
+ * one picture, and .late's is asked for alone, later. */
+#define FRAMES_MASK_HALF FRAMES_MASK_SVG("%3Crect width='12' height='24' fill='%2300ff00'/%3E")
+#define FRAMES_MASKED "<style>html{background:#fff}body{margin:0}div{position:absolute;top:0;width:24px;height:24px}" \
+    "#s{left:0;background:#f00;mask:" FRAMES_MASK_HALF " 0 0/100% 100% no-repeat}" \
+    "#g{left:40px;width:16px;height:16px;padding:4px;background:#f00;" \
+    "mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}" \
+    "#b{left:80px;background:" FRAMES_MASK_HALF " 0 0/100% 100% no-repeat}" \
+    "#k{left:120px;background:#00f}" \
+    ".late{mask:" FRAMES_MASK_SVG("%3Crect y='12' width='24' height='12'/%3E") " 0 0/100% 100% no-repeat}</style>" \
+    "<div id=s></div><div id=g></div><div id=b></div><div id=k></div>" \
+    "<script>addEventListener('message',function(){document.getElementById('k').className='late'})</script>"
+/* The pictures out, run and landed one by one as the pool would. */
+static void frames_masks_land(void) {
+    for (int i=0;i<16 && frames_picture_out()!=NULL;i++) {
+        (void)data_run_held();
+        frames_resources();
+    }
+}
+/* The points the boxes are judged at, from the document's top left: the
+ * SVG mask's kept and cut halves, the ring and the hole it leaves, the
+ * picture behind, and the late box's top and bottom. */
+static const int32_t frames_mask_points[][2]={{4,12},{20,12},{42,12},{52,12},{84,12},{132,4},{132,20}};
+enum { FRAMES_MASK_POINTS = sizeof(frames_mask_points)/sizeof(frames_mask_points[0]) };
+static void frames_mask_read(const uint32_t *px, int32_t ox, int32_t oy, uint32_t *out) {
+    for (int i=0;i<FRAMES_MASK_POINTS;i++)
+        out[i]=frames_px(px,ox+frames_mask_points[i][0],oy+frames_mask_points[i][1]);
+}
+/* The document at (ox,oy) painted and read once a paint sends for nothing
+ * more: an SVG picture is drawn from pixels made for the size it is
+ * drawn at, which its first paint asks the workers for. */
+static void frames_mask_shot(int32_t ox, int32_t oy, uint32_t *out) {
+    for (int round=0;round<4;round++) {
+        uint32_t *px=stand_in_shot();
+        frames_mask_read(px,ox,oy,out);
+        os64_free(px);
+        if (frames_picture_out()==NULL) break;
+        frames_masks_land();
+        (void)page_lay_out(&g.page,800,600,g.zoom,&g.page);
+        (void)frames_lay_all();
+    }
+}
+static void frames_paint_masks(const char *html_type) {
+    /* At the top level. The probe's page is laid out before its pool is
+     * open, so its pictures are gathered here as the walk after a root's
+     * layout gathers them (css_pictures), and it is laid out again once
+     * they have arrived, as the loop does. */
+    frames_load_page(FRAMES_MASKED,"https://fixture.test/page",true);
+    frames_paint_settle();
+    css_pictures(&g.page);
+    frames_masks_land();
+    (void)page_lay_out(&g.page,800,600,g.zoom,&g.page);
+    uint32_t top[FRAMES_MASK_POINTS], late_top[FRAMES_MASK_POINTS];
+    frames_mask_shot(0,0,top);
+    check(top[0]==0xff0000u && top[1]==0xffffffu && top[2]==0xff0000u && top[3]==0xffffffu && top[4]==0x00ff00u &&
+          top[5]==0x0000ffu && top[6]==0x0000ffu,
+          "frames paint: at the top level the SVG mask keeps its half, the ring is cut, and the picture is behind "
+          "its box");
+    /* With the class, the box keeps its lower half, as #s keeps its left
+     * one: the frame is judged against that. */
+    memcpy(late_top,top,sizeof(top));
+    late_top[5]=0xffffffu;
+    frames_load_drop();
+
+    /* In a frame, at its content box's corner (104,54). */
+    fake_answer(NULL,"https://fixture.test/k.html",200,html_type,FRAMES_MASKED);
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=k.html></iframe>","https://fixture.test/page",true);
+    frames_paint_settle();
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    frames_masks_land();
+    (void)frames_lay_all();
+    uint32_t in[FRAMES_MASK_POINTS];
+    frames_mask_shot(104,54,in);
+    check(memcmp(in,top,sizeof(in))==0,
+          "frames paint: a frame's masked boxes and the picture behind its box paint the pixels they paint at "
+          "the top level");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('go','*')"),
+          "frames paint: the frame's script is told to give its box the class");
+    frames_scripts_settle();
+    Page *a=frames_of(&g.page,"a");
+    const os64_html_node_t *k=a!=NULL ? probe_id_in(a->way.doc,"k") : NULL;
+    const os64_html_attr_t *kc=k!=NULL ? os64_html_attr(k,"class") : NULL;
+    check(kc!=NULL && os64_streq(kc->value,"late"),"frames paint: the frame's own script gave its box the class");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    frames_masks_land();
+    (void)frames_lay_all();
+    frames_mask_shot(104,54,in);
+    check(memcmp(in,late_top,sizeof(in))==0,
+          "frames paint: a mask a frame's class brings after its first layout is sent for and cuts its box as "
+          "at the top level");
     frames_load_drop();
 }
