@@ -24453,7 +24453,11 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
 
 // getComputedStyle's provider: the element's resolved style read from the
 // page's current layout (libflow's flow_computed), every property of
-// libgarb's table put. An element with no style puts nothing.
+// libgarb's table put. An element with no style puts nothing. A frame's
+// document with nothing laid out (a refused layout, a root that cannot be
+// measured: frame_current) answers the same, every property empty, since
+// a read in a frame never throws (F9F_RULINGS.md, ruling 3); the page on
+// screen's refusal is libdom's InvalidStateError.
 static bool script_computed(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out)
 {
     const os64_html_document_t *doc = opaque;
@@ -24464,7 +24468,7 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
     const flow_tree_t *tree = layout_current(doc, &env, &layouts, &elapsed_us);
     os64_dom_computed_cost(out, layouts, elapsed_us);
     if (tree == NULL)
-        return false;
+        return frame_of_doc(doc) != NULL;
     const Page *p = page_of_doc(doc);
     // Only the page on screen's sheet table is its cascade's: a measured
     // page's url() is written as its sheet wrote it.

@@ -414,6 +414,12 @@ static void frames_reads_round(const char *html_type) {
     check(frames_js("document.getElementById('r').textContent='-'") && frames_js(read_b) &&
           os64_streq(probe_text_of("r"),"0,0") && a->frame_judged.refused,
           "frames reads: and so does the next read, nothing changed, the refusal standing");
+    check(frames_js("var D=document.getElementById('a').contentDocument;"
+                    "document.getElementById('r').textContent=(function(){try{"
+                    "return '['+D.defaultView.getComputedStyle(D.getElementById('b')).width+']'}"
+                    "catch(e){return e.name}})()") &&
+          os64_streq(probe_text_of("r"),"[]") && a->frame_judged.refused,
+          "frames reads: and getComputedStyle in the frame answers every property empty, not an exception");
     check(frames_js("document.getElementById('r').textContent=(function(){try{"
                     "document.getElementById('a').contentWindow.scrollTo(0,10);return 'quiet'}"
                     "catch(e){return e.name}})()") &&
@@ -784,6 +790,11 @@ static void frames_reads_unshown(const char *html_type) {
             check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"0,0") &&
                   geometry_refused_doc_tries==1 && a->frame_judged.refused,
                   "frames start: under a root not on screen, a hundred reads after a refused layout try it once");
+            check(frames_in_js(a,"document.getElementById('o').textContent=(function(){try{"
+                               "return '['+getComputedStyle(document.getElementById('c')).width+']'}"
+                               "catch(e){return e.name}})()") &&
+                  os64_streq(frames_text_in(a,"o"),"[]"),
+                  "frames start: and getComputedStyle there answers every property empty, not an exception");
             geometry_refuse_doc=NULL;
             check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"200,40") && !a->frame_judged.refused,
                   "frames start: and a read after the frame changes lays it out");
