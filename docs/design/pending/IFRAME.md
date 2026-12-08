@@ -823,7 +823,8 @@ parent's layout is the one it was found in (`frame_view_tree`, the
 layout's count among the trees given, and `frame_view_ticks`, the boxes'
 moves without a new tree), so a read with nothing owed is compares. No
 box, a parent frame with no box or still being parsed, or a parent that
-cannot be made current reads 0 by 0. Its scroll is its own;
+cannot be made current reads 0 by 0, and so does a frame past the
+paint's depth, which makes nothing above it current. Its scroll is its own;
 `outerWidth` stays the window's, and so do `devicePixelRatio` and
 `screen`, as in other browsers. What its view announces (`resize`,
 `scroll`, a media list's `change`) runs in the frame's turn
@@ -903,13 +904,16 @@ frame's reads answering zeros and no element, and a document its cluster
 keeps past its frame's free answering no Page, every answer compared
 with a walk of the Pages (`YONDER_PAGE_OF_DOC_CHECK`); a frame off
 screen that no walk laid out reading its box for its view, a thousand
-view reads laying nothing out, looking up no box and allocating nothing,
-a parent's widening read back in its task, `matchMedia` agreeing with
-the frame's media queries, and a widened then navigated frame's
-parse-time read; a parent's read of its widened frame's `innerWidth`
-leaving the frame its `resize`; `elementFromPoint` answering an image
-map's area; a computed style read empty where nothing is laid out; a
-scroll listener's timer running after one view step; a part joined with a backdrop and
+view reads in a task costing what ten do (no layout of the frame, a box
+lookup and the parent's layout once a task, never once a read),
+a parent's widening read back in its task, `matchMedia` asked in the
+frame agreeing with its media queries, and a widened then navigated
+frame's parse-time read; a parent's read of its widened frame's
+`innerWidth` leaving the frame its `resize`; `elementFromPoint`
+answering an image map's area; a computed style read empty where
+nothing is laid out; a timer set at a scroll listener's first event
+running before the next view step, and that step a rendering
+opportunity later; a part joined with a backdrop and
 one out of its reach not; the view at two zooms; a box read with nothing
 changed laying nothing out and a parent's write read back laying the
 frame out once; `scrollTo`, `scrollTop` and `elementFromPoint` in the
@@ -1065,7 +1069,8 @@ the move's cost at depths 0, 1 and 2 and beside seventeen frames against
 their frameless twin, and a frame's mousedown, keydown and wheel-scroll
 listeners writing a style in the frame and its parent and reading both
 layouts back under the input that ran them (ASan reads any tree held
-across them as a failure). QEMU pages: `tools/pages/frames-input.html` (served on two
+across them as a failure; a classic binding takes no view step, so there
+the wheel scrolls the frame unheard). QEMU pages: `tools/pages/frames-input.html` (served on two
 ports, `frames input 8/8`) and `frames-lamplighter.html` (line 4, WASD
 moves the keeper in its frame).
 
