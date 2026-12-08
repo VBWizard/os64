@@ -4,6 +4,7 @@
     tools/test_dom_host_parallel.py                 16 parts at a time
     tools/test_dom_host_parallel.py --jobs 8 --deadline 1800
     tools/test_dom_host_parallel.py --against serial.log
+    tools/test_dom_host_parallel.py --only events,ranges   some parts, no proof
 
 tools/test_dom_host.sh runs the whole run as one process per profile, one
 case family after another, on one core: the gate for libdom, libjs and
@@ -168,10 +169,14 @@ def main():
     ap.add_argument("--deadline", type=int, help="seconds any part may take (default: each part's "
                     f"recorded time times {DEADLINE_FACTOR}, at least {DEADLINE_FLOOR}, at most "
                     f"{DEADLINE_CAP}; {DEADLINE_CAP} for a part with none)")
+    ap.add_argument("--only", help="comma-separated parts to run, of both profiles; the sums then prove "
+                    "nothing and --against is refused")
     ap.add_argument("--against", help="the output of tools/test_dom_host.sh on this tree; each profile's "
                     "sums must be what it printed")
     args = ap.parse_args()
     expect = None
+    if args.only and args.against:
+        ap.error("--only runs some parts, and a serial run's sums are the whole run's")
     if args.against:
         expect = serial_counts(Path(args.against).read_text(errors="replace"))
         if sorted(expect) != sorted(PROFILES):
@@ -220,6 +225,13 @@ def run(args, expect, work):
     if list_parts(build / PROFILES[1]) != parts:
         print("DOM host parallel: the two profiles list different parts")
         return False
+    if args.only:
+        only = args.only.split(",")
+        unknown = [p for p in only if p not in parts]
+        if unknown:
+            print(f"DOM host parallel: no part is named {', '.join(unknown)} (the probe's --parts lists them)")
+            return False
+        parts = [p for p in parts if p in only]
     try:
         times = json.loads(TIMES.read_text())
     except (OSError, ValueError):
