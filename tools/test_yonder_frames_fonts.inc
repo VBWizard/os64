@@ -391,6 +391,19 @@ static void frames_fonts_cases(void) {
         }
         frames_fonts_drop();
     }
+    /* Past the bytes the root's frames hold together, a frame's file
+     * refused room fails, its own table empty. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
+    frames_fonts_page(FFONTS_ROOT "<iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page");
+    a=frames_of(&g.page,"a");
+    g.page.frame_font_held=WEBFONT_HELD_MAX;
+    font_open_refusals=1;
+    check(a!=NULL && a->web!=NULL && frames_font_land(a->web->serial,"b.ttf","M",NULL) &&
+          a->web->files[0].state==WF_FAILED && a->web->held_bytes==0 && g.page.frame_font_held==WEBFONT_HELD_MAX,
+          "frames fonts: past the bytes the tree's frames hold, a frame's file refused room fails");
+    font_open_refusals=0;
+    g.page.frame_font_held=0;
+    frames_fonts_drop();
     /* A SIZE refused for room gets its one more layout, after the layout
      * that refused it, and draws in the face. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
@@ -513,6 +526,18 @@ static void frames_fonts_cases(void) {
           "frames fonts: a frame's departure cancels its file and gives its counts back");
     frames_fonts_drop();
 
+    /* A face with a range gives the frame's table its character sets,
+     * counted on the root with the table. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>@font-face{font-family:Mine;src:url(b.ttf);unicode-range:U+0000-00FF}"
+                "#x{font-family:Mine}</style><p id=x>frame</p>");
+    frames_fonts_page(FFONTS_ROOT "<iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page");
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->web!=NULL && a->web->sets!=NULL && frames_fonts_counts_true(&g.page) &&
+          g.page.frame_font_bytes==sizeof(*a->web)+sizeof(*a->web->sets),
+          "frames fonts: a frame's ranged face makes its sets, counted on the root");
+    frames_fonts_drop();
+
     /* Two frames naming one file: two tables, two fetches (no adoption),
      * one copy of the bytes in the text context. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
@@ -602,6 +627,17 @@ static void frames_fonts_cases(void) {
     check(!g.stream.active && a!=NULL && a->web!=NULL && g.page.frame_font_files==1 &&
           g.stream.page.frame_font_files==0 && g.stream.page.frame_font_bytes==0 && frames_fonts_counts_true(&g.page),
           "frames fonts: an arrived page's frame keeps its table, counted on the page on screen");
+    /* That frame's files are counted once the page is on screen; files
+     * counted while the page streamed arrive with its frames, moved with
+     * them. */
+    {
+        static Page to, from;
+        from.frame_font_files=2; from.frame_font_held=1; from.frame_font_bytes=4096;
+        page_children_move(&to,&from);
+        check(to.frame_font_files==2 && to.frame_font_held==1 && to.frame_font_bytes==4096 &&
+              from.frame_font_files==0 && from.frame_font_held==0 && from.frame_font_bytes==0,
+              "frames fonts: a page that takes another's frames takes what their tables hold");
+    }
     webfonts_leave();
     load_drop();
     while (nfont_jobs>0) os64_free(font_jobs[--nfont_jobs].job);
