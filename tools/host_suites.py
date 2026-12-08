@@ -91,6 +91,10 @@ SH_WITH_ARGS = [
 # Python suites run directly. Not listed: .py files a .sh above execs or
 # imports (they run inside it), peers and servers (SKIPPED), harnesses.
 PY_SUITES = [
+    # The DOM host's whole run. tools/test_dom_host.sh runs it on one core
+    # in most of two hours, past --timeout; this runs the same parts over
+    # its own sixteen workers.
+    py('test_dom_host_parallel'),
     py('test_bearssl_host'),
     py('test_browser_host'),
     py('test_directory_host'),
@@ -163,6 +167,7 @@ PY_SUITES = [
 SKIPPED = {
     # Run by another suite (exec'd or imported), so they are covered above.
     'test_cut_host.py': 'run by test_cut_host.sh',
+    'test_dom_host_families.py': 'run by test_dom_host.sh, which test_dom_host_parallel.py builds through',
     'test_sort_host.py': 'run by test_sort_host.sh',
     'test_random_host.py': 'run by test_random_host.sh (emits its vectors)',
     'test_tcp_host.py': 'run by test_tcp_host.sh',

@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""The DOM host suite's whole run, in parts, across cores.
+
+    tools/test_dom_host_parallel.py                 16 parts at a time
+    tools/test_dom_host_parallel.py --jobs 8 --deadline 1800
+    tools/test_dom_host_parallel.py --expect 485199,14577
+
+tools/test_dom_host.sh runs the whole run as one process per profile, one
+case family after another, on one core: the gate for libdom, libjs and
+libhtml takes most of two hours. This runs the same cases, built the same
+way, as many processes at once.
+
+HOW. The serial script builds both probes (DOM_HOST_BUILD_ONLY, into this
+run's directory, its compiles DOM_HOST_BUILD_JOBS at a time), with its own
+flags, its own gates and DOM_GC_STRESS read the same way. The probe's whole
+run is written as PARTS (main() in tools/test_dom_host.c): `--parts` lists
+them and `--part NAME` runs one. Each part of each profile is one process
+here, with the environment this script was given (ASAN_OPTIONS and
+UBSAN_OPTIONS included), its own log and a deadline, killed by its process
+group at the deadline. The longest parts start first: each part's time is
+kept in userland/obj/ and read back by the next run; a part with no time
+yet starts before every timed one.
+
+THE PROOF that this is the whole run, each check once: every part prints
+the whole run's summary line, and the sums of its counts, for each profile,
+are what one serial run prints. tools/test_dom_host_families.py holds that
+every case family of the whole run is in exactly one part; this script
+holds that each part it was told of ran once per profile and printed one
+summary. The two profiles run the same cases, so their sums must agree;
+--expect compares them with a serial run's numbers as well.
+
+A part that fails, crashes (an ASan report is in its log), prints no
+summary or passes its deadline fails the run, named with its log's path,
+and the run's directory under TMPDIR is kept. A run that passes removes it
+unless DOM_HOST_KEEP=1.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROFILES = ("target-core-probe", "sanitized-core-probe")
+SUMMARY = re.compile(r"^DOM host: (\d+) checks, (\d+) failed; binding allocation sweeps=(\d+)$", re.M)
+TIMES = ROOT / "userland" / "obj" / "dom-host-parallel-times.json"
+
+live = {}               # pid -> (profile, part), the parts running now
+live_lock = threading.Lock()
+stopping = False        # set under live_lock when the run is stopped
+
+
+def kill_live():
+    with live_lock:
+        for pid in list(live):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def rss_kib(pid):
+    """A running process's resident set, from /proc."""
+    try:
+        with open(f"/proc/{pid}/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def sample_memory(stop, peak):
+    """The most the running parts held at once, sampled each second."""
+    while not stop.wait(1.0):
+        with live_lock:
+            pids = list(live)
+        peak[0] = max(peak[0], sum(rss_kib(pid) for pid in pids))
+
+
+def run_part(probe, profile, part, logs, deadline):
+    """(profile, part, verdict, seconds, peak KiB, counts or None, log)."""
+    log = logs / f"{profile}.{part}.log"
+    start = time.monotonic()
+    with open(log, "wb") as out:
+        proc = subprocess.Popen([str(probe), "--part", part], cwd=ROOT, stdout=out,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        with live_lock:
+            live[proc.pid] = (profile, part)
+            if stopping:
+                os.killpg(proc.pid, signal.SIGKILL)
+        expired = threading.Event()
+
+        def expire():
+            expired.set()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        timer = threading.Timer(deadline, expire)
+        timer.start()
+        _, status, usage = os.wait4(proc.pid, 0)
+        timer.cancel()
+        proc.returncode = os.waitstatus_to_exitcode(status)
+        with live_lock:
+            del live[proc.pid]
+    seconds = time.monotonic() - start
+    text = log.read_text(encoding="utf-8", errors="replace")
+    found = SUMMARY.findall(text)
+    counts = tuple(int(n) for n in found[0]) if len(found) == 1 else None
+    if expired.is_set():
+        verdict = f"TIMEOUT past {deadline}s"
+    elif proc.returncode != 0:
+        verdict = f"FAIL exit {proc.returncode}"
+    elif counts is None:
+        verdict = f"FAIL {len(found)} summary lines"
+    elif counts[1] != 0:
+        verdict = f"FAIL {counts[1]} checks failed"
+    else:
+        verdict = "PASS"
+    return profile, part, verdict, seconds, usage.ru_maxrss, counts, log
+
+
+def list_parts(probe):
+    out = subprocess.run([str(probe), "--parts"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    parts = out.stdout.split()
+    if out.returncode != 0 or not parts:
+        raise SystemExit(f"{probe} --parts: exit {out.returncode}, {len(parts)} parts\n{out.stderr}")
+    twice = sorted({p for p in parts if parts.count(p) > 1})
+    if twice:
+        raise SystemExit(f"{probe} --parts names a part twice: {', '.join(twice)}")
+    return parts
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--jobs", type=int, default=16, help="parts at once, and compiles at once (default 16)")
+    ap.add_argument("--deadline", type=int, default=1800, help="seconds a part may take (default 1800)")
+    ap.add_argument("--expect", help="CHECKS,SWEEPS a serial run printed; each profile's sums must match")
+    args = ap.parse_args()
+    expect = tuple(int(n) for n in args.expect.split(",")) if args.expect else None
+    if expect is not None and len(expect) != 2:
+        ap.error("--expect takes CHECKS,SWEEPS")
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    work = Path(tempfile.mkdtemp(prefix="os64-dom-host-parallel."))
+    keep = os.environ.get("DOM_HOST_KEEP", "0") != "0"
+    ok = False
+    try:
+        ok = run(args, expect, work)
+    finally:
+        kill_live()
+        if ok and not keep:
+            shutil.rmtree(work)
+        else:
+            print(f"DOM host artifacts: {work}", file=sys.stderr)
+    return 0 if ok else 1
+
+
+def run(args, expect, work):
+    global stopping
+    build = work / "build"
+    logs = work / "logs"
+    logs.mkdir()
+    began = time.monotonic()
+    env = dict(os.environ, DOM_HOST_WORK=str(build), DOM_HOST_BUILD_ONLY="1",
+               DOM_HOST_BUILD_JOBS=str(args.jobs))
+    with open(work / "build.log", "wb") as out:
+        built = subprocess.Popen(["bash", "tools/test_dom_host.sh"], cwd=ROOT, env=env, stdout=out,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            built.wait()
+        except BaseException:
+            os.killpg(built.pid, signal.SIGKILL)
+            built.wait()
+            raise
+    build_seconds = time.monotonic() - began
+    if built.returncode != 0:
+        print((work / "build.log").read_text(errors="replace"), end="")
+        print(f"DOM host parallel: the build failed (exit {built.returncode}); log {work / 'build.log'}")
+        return False
+    print(f"DOM host parallel: built in {build_seconds:.0f}s", flush=True)
+
+    parts = list_parts(build / PROFILES[0])
+    if list_parts(build / PROFILES[1]) != parts:
+        print("DOM host parallel: the two profiles list different parts")
+        return False
+    try:
+        times = json.loads(TIMES.read_text())
+    except (OSError, ValueError):
+        times = {}
+    # Longest first; a part with no time yet is taken as the longest.
+    jobs = sorted(((profile, part) for profile in PROFILES for part in parts),
+                  key=lambda job: -times.get(f"{job[0]} {job[1]}", float("inf")))
+    print(f"DOM host parallel: {len(parts)} parts x {len(PROFILES)} profiles, {args.jobs} at a time, "
+          f"{args.deadline}s each, logs in {logs}", flush=True)
+
+    stop, peak = threading.Event(), [0]
+    sampler = threading.Thread(target=sample_memory, args=(stop, peak), daemon=True)
+    sampler.start()
+    ran = time.monotonic()
+    results = []
+    pool = ThreadPoolExecutor(max_workers=args.jobs)
+    try:
+        futures = [pool.submit(run_part, build / profile, profile, part, logs, args.deadline)
+                   for profile, part in jobs]
+        for future in futures:
+            results.append(future.result())
+    except BaseException:
+        # Stopped (a signal, ^C): no part starts after this and every
+        # running one is killed, rather than waiting for the queue to drain.
+        with live_lock:
+            stopping = True
+        pool.shutdown(wait=False, cancel_futures=True)
+        kill_live()
+        raise
+    pool.shutdown()
+    run_seconds = time.monotonic() - ran
+    stop.set()
+
+    ok = True
+    for profile, part, verdict, seconds, _, _, log in results:
+        if verdict != "PASS":
+            print(f"FAILED {profile} {part}: {verdict}; log {log}")
+            ok = False
+    sums = {}
+    for profile in PROFILES:
+        mine = [r for r in results if r[0] == profile]
+        ran_parts = sorted(r[1] for r in mine)
+        if ran_parts != sorted(parts):
+            print(f"DOM host parallel: {profile} ran {len(ran_parts)} parts of {len(parts)}")
+            ok = False
+        counted = [r[5] for r in mine if r[5] is not None]
+        sums[profile] = (sum(c[0] for c in counted), sum(c[1] for c in counted), sum(c[2] for c in counted))
+        busy = sum(r[3] for r in mine)
+        print(f"DOM profile {profile}: {sums[profile][0]} checks, {sums[profile][1]} failed; binding "
+              f"allocation sweeps={sums[profile][2]} ({len(counted)} parts, {busy:.0f}s of work)")
+    if ok and sums[PROFILES[0]] != sums[PROFILES[1]]:
+        print("DOM host parallel: the two profiles counted differently, though they run the same cases")
+        ok = False
+    if ok and expect is not None:
+        for profile in PROFILES:
+            if (sums[profile][0], sums[profile][2]) != expect:
+                print(f"DOM host parallel: {profile} counted {sums[profile][0]} checks and "
+                      f"{sums[profile][2]} sweeps; the serial run's were {expect[0]} and {expect[1]}")
+                ok = False
+
+    print("DOM host parallel: longest parts")
+    for profile, part, verdict, seconds, maxrss, _, _ in sorted(results, key=lambda r: -r[3])[:12]:
+        print(f"  {seconds:7.1f}s {maxrss // 1024:6d} MiB  {profile} {part}  {verdict}")
+    print(f"DOM host parallel: build {build_seconds:.0f}s, parts {run_seconds:.0f}s, total "
+          f"{time.monotonic() - began:.0f}s; most resident at once {peak[0] // 1024} MiB; largest part "
+          f"{max(r[4] for r in results) // 1024} MiB")
+    times.update({f"{r[0]} {r[1]}": round(r[3], 1) for r in results if r[2] == "PASS"})
+    try:
+        TIMES.write_text(json.dumps(times, indent=0, sort_keys=True) + "\n")
+    except OSError as error:
+        print(f"DOM host parallel: part times not kept ({error})")
+    print("DOM host parallel: PASS" if ok else "DOM host parallel: FAIL")
+    return ok
+
+
+if __name__ == "__main__":
+    sys.exit(main())

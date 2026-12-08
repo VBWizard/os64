@@ -698,6 +698,23 @@ static void dom_global_miss_cases(void)
     fixture_free(&f);
 }
 
+/* THE WHOLE RUN IN PARTS. Every case family of the whole run sits in one
+ * `if(dom_part("name")){...}` block, so the whole run can also be run a part
+ * at a time, each in a process of its own (tools/test_dom_host_parallel.py),
+ * and come to the same checks: --part NAME runs one part and --parts names
+ * them all, running nothing. tools/test_dom_host_families.py fails a family
+ * of the whole run that is in no part or in two. */
+static const char *dom_part_only;
+static bool dom_part_listing;
+static unsigned dom_part_hits;
+static bool dom_part(const char *name)
+{
+    if(dom_part_listing){puts(name);return false;}
+    if(dom_part_only&&strcmp(dom_part_only,name))return false;
+    dom_part_hits++;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--core")){dom_identity_cases();dom_control_cases();dom_clone_control_cases();dom_clone_character_data_cases();dom_refusal_cases();dom_budget_cases();printf("DOM core probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -784,105 +801,136 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--child-install-sweeps")){dom_child_install_sweeps(false);printf("DOM child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();printf("DOM child installation engine: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==3&&!strcmp(argv[1],"--part")){dom_part_only=argv[2];}
+    if(argc==2&&!strcmp(argv[1],"--parts")){dom_part_listing=true;}
     bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");
-    dom_realm_cases();dom_cluster_cases();dom_cluster_cap_cases();
-    dom_retirement_cases();dom_provider_retirement_cases();
-    dom_transport_retirement_cases();
-    dom_visitor_retirement_cases();
-    dom_report_retirement_cases();
-    dom_callback_report_cases();
-    dom_timer_settings_cases();
-    dom_listener_settings_cases();
-    dom_scheduled_settings_cases();
-    dom_handler_settings_cases();
-    dom_observer_settings_cases();
-    dom_custom_settings_cases();
-    dom_promise_settings_cases();
-    dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();
-    dom_window_proxy_cases();window_proxy_allocation_cases();dom_window_identity_cases();dom_window_names_cases();dom_window_name_cases();
-    dom_frame_message_cases();dom_location_exotic_cases();dom_location_context_cases();dom_cluster_failure_cases();dom_storage_quota_cases();
-    implementation_jquery_cases();dom_lifetime_cases();
-    dom_import_settings_cases();
-    dom_neutral_promise_cases();
-    dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();
-    dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();
-    dom_synchronous_settings_cases();
-    dom_synchronous_failure_cases();
-    dom_animation_retirement_cases();
-    dom_animation_routing_cases();
-    dom_departure_cases();
-    dom_recovery_cases();
-    dom_recovery_host_cases();
-    dom_retention_cases();
-    dom_stream_realm_cases();
-    dom_child_install_cases();
-    dom_child_install_sweeps(false);
-    dom_child_install_sweeps(true);
-    dom_child_install_engine_cases();
-    dom_child_install_budget_cases();
-    dom_classic_cases();
-    dom_modern_cases();
-    dom_pointer_cases();
-    dom_custom_cases();
-    dom_observer_cases();
-    dom_view_cases();
-    dom_inner_text_cases();
-    dom_storage_cases();
-    dom_base64_cases();
-    dom_encoding_cases();dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();
-    dom_screen_cases();
-    dom_performance_cases();
-    dom_performance_observer_cases();
-    dom_url_cases();
-    dom_storage_engine_cases();
-    dom_fetch_cases();
-    dom_window_cases();
-    dom_report_cases();
-    dom_document_cases();
-    dom_p2b_cases();
-    dom_animation_cases();
-    dom_webanimation_cases();
-    dom_intersection_cases();
-    dom_resize_cases();
-    dom_audio_buffer_cases();
-    dom_media_cases();
-    dom_mse_cases();
-    dom_mse_frame_cases();
-    dom_fullscreen_cases();
-    dom_fullscreen_host_cases();
-    dom_fullscreen_frame_cases();
-    dom_blob_cases();
-    dom_file_reader_cases();
-    dom_walker_cases();
-    dom_import_map_cases();
-    dom_geometry_cases();
-    dom_element_scroll_cases();
-    dom_global_miss_cases();
-    dom_surface_cases();
-    dom_identity_cases();
-    dom_collection_cases();
-    dom_selector_cases();
-    dom_classic_method_cases();
-    dom_cookie_cases();
-    dom_reclaim_cases();
-    dom_unicode_cases();
-    dom_control_cases();
-    dom_clone_control_cases();
-    dom_clone_native_cases();
-    dom_clone_state_cap_cases();
-    dom_clone_character_data_cases();
-    dom_refusal_cases();
-    dom_extra_surface_cases();
-    dom_review_property_cases();
-    dom_exception_ownership_cases();
-    dom_fragment_mode_cases();
-    dom_budget_cases();
-    dom_event_cases();
-    dom_implementation_cases();
-    dom_attributes_cases();
-    dom_shadow_cases();
-    dom_range_cases();
-    if(!mutation_mode){dom_report_sweep_cases();dom_p2b_sweep_cases();dom_import_map_sweep_cases();dom_allocation_cases();dom_clone_allocation_cases();dom_view_allocation_cases();dom_view_host_allocation_cases();implementation_allocation_cases();attributes_allocation_cases();}
+    if(dom_part("realms")){dom_realm_cases();dom_cluster_cases();dom_cluster_cap_cases();}
+    if(dom_part("retirement")){dom_retirement_cases();dom_provider_retirement_cases();}
+    if(dom_part("transport-retirement")){dom_transport_retirement_cases();}
+    if(dom_part("visitor-retirement")){dom_visitor_retirement_cases();}
+    if(dom_part("report-retirement")){dom_report_retirement_cases();}
+    if(dom_part("callback-reports")){dom_callback_report_cases();}
+    if(dom_part("timer-settings")){dom_timer_settings_cases();}
+    if(dom_part("listener-settings")){dom_listener_settings_cases();}
+    if(dom_part("scheduled-settings")){dom_scheduled_settings_cases();}
+    if(dom_part("handler-settings")){dom_handler_settings_cases();}
+    if(dom_part("observer-settings")){dom_observer_settings_cases();}
+    if(dom_part("custom-settings")){dom_custom_settings_cases();}
+    if(dom_part("promise-settings")){dom_promise_settings_cases();}
+    if(dom_part("browser-jobs")){dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();}
+    if(dom_part("binding-authority")){dom_binding_authority_cases();}
+    if(dom_part("window-authority")){dom_window_authority_cases();}
+    if(dom_part("browsing-context")){dom_browsing_context_cases();}
+    if(dom_part("navigation-authority")){dom_navigation_authority_cases();}
+    if(dom_part("frames-door")){dom_frames_door_cases(check,dom_settled);dom_frames_refusal_cases();}
+    if(dom_part("window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();}
+    if(dom_part("window-identity")){dom_window_identity_cases();}
+    if(dom_part("window-names")){dom_window_names_cases();}
+    if(dom_part("window-name")){dom_window_name_cases();}
+    if(dom_part("frame-message")){dom_frame_message_cases();}
+    if(dom_part("location-exotic")){dom_location_exotic_cases();}
+    if(dom_part("location-context")){dom_location_context_cases();}
+    if(dom_part("cluster-failures")){dom_cluster_failure_cases();}
+    if(dom_part("storage-quota")){dom_storage_quota_cases();}
+    if(dom_part("implementation-jquery")){implementation_jquery_cases();}
+    if(dom_part("c3-lifetimes")){dom_lifetime_cases();}
+    if(dom_part("import-settings")){dom_import_settings_cases();}
+    if(dom_part("neutral-promise")){dom_neutral_promise_cases();}
+    if(dom_part("stream-callback-settings")){dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();}
+    if(dom_part("stream-continuations")){dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();}
+    if(dom_part("synchronous-settings")){dom_synchronous_settings_cases();dom_synchronous_failure_cases();}
+    if(dom_part("animation-retirement")){dom_animation_retirement_cases();}
+    if(dom_part("animation-routing")){dom_animation_routing_cases();}
+    if(dom_part("departure")){dom_departure_cases();}
+    if(dom_part("recovery")){dom_recovery_cases();}
+    if(dom_part("recovery-host")){dom_recovery_host_cases();}
+    if(dom_part("retention")){dom_retention_cases();}
+    if(dom_part("stream-realms")){dom_stream_realm_cases();}
+    if(dom_part("child-install")){dom_child_install_cases();}
+    if(dom_part("child-install-sweeps")){dom_child_install_sweeps(false);}
+    if(dom_part("child-install-nested-sweeps")){dom_child_install_sweeps(true);}
+    if(dom_part("child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();}
+    if(dom_part("classic")){dom_classic_cases();}
+    if(dom_part("modern")){dom_modern_cases();}
+    if(dom_part("pointer")){dom_pointer_cases();}
+    if(dom_part("custom")){dom_custom_cases();}
+    if(dom_part("observer")){dom_observer_cases();}
+    if(dom_part("view")){dom_view_cases();}
+    if(dom_part("inner-text")){dom_inner_text_cases();}
+    if(dom_part("storage")){dom_storage_cases();}
+    if(dom_part("base64")){dom_base64_cases();}
+    if(dom_part("encoding")){dom_encoding_cases();}
+    if(dom_part("image-data")){dom_image_data_cases();}
+    if(dom_part("canvas")){dom_canvas_cases();}
+    if(dom_part("canvas-image")){dom_canvas_image_cases();}
+    if(dom_part("turn-check")){dom_turn_check_cases();}
+    if(dom_part("canvas-paint")){dom_canvas_paint_cases();}
+    if(dom_part("canvas-refusals")){dom_canvas_refusals();}
+    if(dom_part("screen")){dom_screen_cases();}
+    if(dom_part("performance")){dom_performance_cases();}
+    if(dom_part("performance-observer")){dom_performance_observer_cases();}
+    if(dom_part("url")){dom_url_cases();}
+    if(dom_part("storage-engine")){dom_storage_engine_cases();}
+    if(dom_part("fetch")){dom_fetch_cases();}
+    if(dom_part("window")){dom_window_cases();}
+    if(dom_part("report")){dom_report_cases();}
+    if(dom_part("document")){dom_document_cases();}
+    if(dom_part("p2b")){dom_p2b_cases();}
+    if(dom_part("animation")){dom_animation_cases();}
+    if(dom_part("web-animations")){dom_webanimation_cases();}
+    if(dom_part("intersection")){dom_intersection_cases();}
+    if(dom_part("resize")){dom_resize_cases();}
+    if(dom_part("web-audio")){dom_audio_buffer_cases();}
+    if(dom_part("media")){dom_media_cases();}
+    if(dom_part("mse")){dom_mse_cases();}
+    if(dom_part("mse-frame")){dom_mse_frame_cases();}
+    if(dom_part("fullscreen")){dom_fullscreen_cases();}
+    if(dom_part("fullscreen-host")){dom_fullscreen_host_cases();}
+    if(dom_part("fullscreen-frame")){dom_fullscreen_frame_cases();}
+    if(dom_part("blob")){dom_blob_cases();}
+    if(dom_part("file-reader")){dom_file_reader_cases();}
+    if(dom_part("walker")){dom_walker_cases();}
+    if(dom_part("importmap")){dom_import_map_cases();}
+    if(dom_part("geometry")){dom_geometry_cases();}
+    if(dom_part("element-scroll")){dom_element_scroll_cases();}
+    if(dom_part("global-miss")){dom_global_miss_cases();}
+    if(dom_part("surface")){dom_surface_cases();}
+    if(dom_part("identity")){dom_identity_cases();}
+    if(dom_part("collection")){dom_collection_cases();}
+    if(dom_part("selector")){dom_selector_cases();}
+    if(dom_part("classic-methods")){dom_classic_method_cases();}
+    if(dom_part("cookie")){dom_cookie_cases();}
+    if(dom_part("reclaim")){dom_reclaim_cases();}
+    if(dom_part("unicode")){dom_unicode_cases();}
+    if(dom_part("control")){dom_control_cases();}
+    if(dom_part("clone-control")){dom_clone_control_cases();}
+    if(dom_part("clone-native")){dom_clone_native_cases();}
+    if(dom_part("clone-state-cap")){dom_clone_state_cap_cases();}
+    if(dom_part("clone-character-data")){dom_clone_character_data_cases();}
+    if(dom_part("refusal")){dom_refusal_cases();}
+    if(dom_part("extra-surface")){dom_extra_surface_cases();}
+    if(dom_part("review-property")){dom_review_property_cases();}
+    if(dom_part("exception-ownership")){dom_exception_ownership_cases();}
+    if(dom_part("fragment-mode")){dom_fragment_mode_cases();}
+    if(dom_part("budget")){dom_budget_cases();}
+    if(dom_part("events")){dom_event_cases();}
+    if(dom_part("implementation")){dom_implementation_cases();}
+    if(dom_part("attributes")){dom_attributes_cases();}
+    if(dom_part("shadow")){dom_shadow_cases();}
+    if(dom_part("ranges")){dom_range_cases();}
+    if(!mutation_mode){
+        if(dom_part("report-sweeps")){dom_report_sweep_cases();}
+        if(dom_part("p2b-sweeps")){dom_p2b_sweep_cases();}
+        if(dom_part("importmap-sweeps")){dom_import_map_sweep_cases();}
+        if(dom_part("allocation-sweeps")){dom_allocation_cases();}
+        if(dom_part("clone-allocation-sweeps")){dom_clone_allocation_cases();}
+        if(dom_part("view-allocation-sweeps")){dom_view_allocation_cases();}
+        if(dom_part("view-host-allocation-sweeps")){dom_view_host_allocation_cases();}
+        if(dom_part("implementation-allocation-sweeps")){implementation_allocation_cases();}
+        if(dom_part("attributes-allocation-sweeps")){attributes_allocation_cases();}
+    }
+    if(dom_part_listing)return 0;
+    if(dom_part_only&&!dom_part_hits){fprintf(stderr,"DOM host: no part is named %s (--parts lists them)\n",dom_part_only);return 2;}
     printf("DOM host: %u checks, %u failed; binding allocation sweeps=%zu\n", checks, failures, dom_sweeps);
     return failures ? 1 : 0;
 }

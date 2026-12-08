@@ -1,12 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-work=$(mktemp -d -t os64-dom-host.XXXXXX)
-cleanup() {
-    result=$?
-    if [ "$result" -eq 0 ] && [ "${DOM_HOST_KEEP:-0}" = 0 ]; then rm -rf "$work"; else echo "DOM host artifacts: $work" >&2; fi
+# tools/test_dom_host_parallel.py builds the probes through this script and
+# runs them itself: DOM_HOST_WORK names the directory it owns, which is built
+# into and left alone, and DOM_HOST_BUILD_ONLY=1 stops before the probes run.
+if [ -n "${DOM_HOST_WORK:-}" ]; then
+    work=$DOM_HOST_WORK
+    mkdir -p "$work"
+else
+    work=$(mktemp -d -t os64-dom-host.XXXXXX)
+    cleanup() {
+        result=$?
+        if [ "$result" -eq 0 ] && [ "${DOM_HOST_KEEP:-0}" = 0 ]; then rm -rf "$work"; else echo "DOM host artifacts: $work" >&2; fi
+    }
+    trap cleanup EXIT
+fi
+# DOM_HOST_BUILD_JOBS=N compiles N objects at once (absent, one at a time); a
+# compile that fails leaves its mark, and each link waits for every compile
+# before it and stops at a mark.
+build_jobs=${DOM_HOST_BUILD_JOBS:-1}
+compiling=0
+compile() {
+    if [ "$build_jobs" -le 1 ]; then "$@"; return; fi
+    if [ "$compiling" -ge "$build_jobs" ]; then wait -n || true; compiling=$((compiling - 1)); fi
+    { "$@" || touch "$work/compile-failed"; } &
+    compiling=$((compiling + 1))
 }
-trap cleanup EXIT
+compiled() {
+    wait
+    compiling=0
+    if [ -e "$work/compile-failed" ]; then echo "DOM host: a compile failed (above)" >&2; exit 1; fi
+}
+# libos64's string routines, kept out of the host C library's way.
+localized() {
+    local object=$1
+    shift
+    "$@" && objcopy --localize-symbol=memcpy --localize-symbol=memmove --localize-symbol=memset \
+        --localize-symbol=memcmp "$object" "$object-local"
+}
 for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
     storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
     browsing crypto subtle subtle_core report document frames clone message idle animation webanimation pointer options selection importmap controls elements tables \
@@ -45,6 +76,22 @@ flags+=(-DOS64_DOM_NAME_INDEX_CHECK)
 # (report.c d_safe_point), so every mark is checked by the engine's
 # assertions many times over.
 if [ "${DOM_GC_STRESS:-0}" = 1 ]; then flags+=(-DOS64_DOM_GC_STRESS); fi
+# The engine under the sanitizers, for the second profile; quickjs.c is the
+# largest unit, so it is compiled first.
+engine_flags=("${flags[@]}" -U__linux__ -Iuserland/libjs/port/compat
+    '-DCONFIG_VERSION="2026-06-04"' -Wno-unused-parameter -Wno-sign-compare
+    -Wno-missing-field-initializers -Wno-implicit-fallthrough)
+engine=()
+for name in quickjs dtoa libregexp libunicode cutils; do
+    object="$work/engine-$name.o"
+    compile cc "${engine_flags[@]}" -fno-sanitize=undefined -c "userland/obj/js/upstream/$name.c" -o "$object"
+    engine+=("$object")
+done
+for name in allocator platform format; do
+    object="$work/port-$name.o"
+    compile cc "${flags[@]}" -c "userland/libjs/port/$name.c" -o "$object"
+    engine+=("$object")
+done
 # The probe marks a property the Modern Web arc did not add, so the binding's
 # side of the mark (a style member that goes with the switch) has one to
 # hold to (tools/test_dom_modern.inc); libgarb's own suite proves the rest.
@@ -63,11 +110,11 @@ for source in userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c u
     if [ "$source" = userland/libjs/runtime/runtime.c ]; then
         observer=(-Djs_owner_incarnation_reserve=d_lifetime_observed_context_reserve)
     fi
-    cc "${flags[@]}" "${observer[@]}" -c "$source" -o "$object"
     if [ "$source" = userland/libos64/str.c ]; then
-        objcopy --localize-symbol=memcpy --localize-symbol=memmove --localize-symbol=memset \
-            --localize-symbol=memcmp "$object" "$object-local"
+        compile localized "$object" cc "${flags[@]}" "${observer[@]}" -c "$source" -o "$object"
         object="$object-local"
+    else
+        compile cc "${flags[@]}" "${observer[@]}" -c "$source" -o "$object"
     fi
     objects+=("$object")
 done
@@ -78,7 +125,7 @@ if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frame
     echo "test_dom_frames_door.c: a quoted #include (above); the door's case takes public headers alone" >&2
     exit 1
 fi
-cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
+compile cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
     -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
     -Iuserland/libjs/include -Iuserland/libos64/include -Iabi/include -fsanitize=address,undefined \
     -fno-sanitize-recover=all -c tools/test_dom_frames_door.c -o "$work/frames-door.o"
@@ -92,7 +139,7 @@ for name in core node collection content inner_text event timer window geometry 
     forms validity compare custom observer streams \
     sheets point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
     object="$work/dom-$name.o"
-    cc "${flags[@]}" -Dd_alloc=dom_host_private_alloc -Dos64_malloc=dom_host_malloc -Dos64_calloc=dom_host_calloc \
+    compile cc "${flags[@]}" -Dd_alloc=dom_host_private_alloc -Dos64_malloc=dom_host_malloc -Dos64_calloc=dom_host_calloc \
         -Dos64_realloc=dom_host_realloc -Dos64_free=dom_host_free \
         -Dos64_malloc_size=dom_host_malloc_size -c "userland/libdom/$name.c" -o "$object"
     objects+=("$object")
@@ -102,7 +149,7 @@ done
 . tools/subtle_bearssl.sh
 for source in "${SUBTLE_BEARSSL_SOURCES[@]}"; do
     object="$work/bearssl-$(basename "$source" .c).o"
-    cc -O2 -g -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all "${SUBTLE_BEARSSL_FLAGS[@]}" \
+    compile cc -O2 -g -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all "${SUBTLE_BEARSSL_FLAGS[@]}" \
         -c "$source" -o "$object"
     objects+=("$object")
 done
@@ -115,7 +162,7 @@ for p in sum(ft.sources(),[]):
 ')
 for source in "${ft_sources[@]}"; do
     object="$work/${source//\//_}.o"
-    cc "${flags[@]}" -DOS64_FREETYPE_HOSTED -DFT2_BUILD_LIBRARY \
+    compile cc "${flags[@]}" -DOS64_FREETYPE_HOSTED -DFT2_BUILD_LIBRARY \
         -Iuserland/libfreetype/port -Iuserland/libfreetype/upstream/include \
         -Wno-unused-variable -Wno-unused-but-set-variable -fcf-protection=none \
         -fno-fast-math -ffp-contract=off -c "$source" -o "$object"
@@ -127,24 +174,13 @@ for line in sys.stdin:
     if line.startswith("MATH_OBJS="):
         print("\n".join(shlex.split(line.split("=",1)[1])[0].split()))
 ')
-cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype userland/obj/js/core.o \
+compiled
+compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype userland/obj/js/core.o \
     "${maths[@]}" "${objects[@]}" -o "$work/target-core-probe"
-engine_flags=("${flags[@]}" -U__linux__ -Iuserland/libjs/port/compat
-    '-DCONFIG_VERSION="2026-06-04"' -Wno-unused-parameter -Wno-sign-compare
-    -Wno-missing-field-initializers -Wno-implicit-fallthrough)
-engine=()
-for name in quickjs dtoa libregexp libunicode cutils; do
-    object="$work/engine-$name.o"
-    cc "${engine_flags[@]}" -fno-sanitize=undefined -c "userland/obj/js/upstream/$name.c" -o "$object"
-    engine+=("$object")
-done
-for name in allocator platform format; do
-    object="$work/port-$name.o"
-    cc "${flags[@]}" -c "userland/libjs/port/$name.c" -o "$object"
-    engine+=("$object")
-done
-cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype "${engine[@]}" \
+compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype "${engine[@]}" \
     "${maths[@]}" "${objects[@]}" -o "$work/sanitized-core-probe"
+compiled
+if [ "${DOM_HOST_BUILD_ONLY:-0}" = 1 ]; then exit 0; fi
 for probe in target-core-probe sanitized-core-probe; do
     echo "DOM profile: $probe"
     "$work/$probe" "$@"
