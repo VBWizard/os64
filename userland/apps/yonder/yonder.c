@@ -24276,10 +24276,12 @@ static void frame_view_none(Page *c, uint32_t zoom)
 // parent is made current through the door a box read takes, up to the
 // parent and no further (the frame's own layout is not its view): the
 // root by its own rule (script_current on screen, measured_for off it),
-// then a parent frame by frame_current. A frame with no box in that
-// layout or an empty one, past the paint's depth, or below a parent frame
-// that is boxless or still being parsed (which frame_current reads as laid
-// out at 0 by 0) has a box of 0 by 0; one whose parent could not be made
+// then a parent frame by frame_current. A frame past the paint's depth has
+// a box of 0 by 0 and makes nothing current, as a box read there lays out
+// nothing above it (frame_current). A frame with no box in that layout or
+// an empty one, or below a parent frame that is boxless or still being
+// parsed (which frame_current reads as laid out at 0 by 0), has a box of 0
+// by 0 too; one whose parent could not be made
 // current (a root that could not be laid out or measured, a parent going
 // or refused) has none, which reads as 0 by 0 too. The box is looked up
 // only when the parent's layout is not the one it was last found in
@@ -24291,6 +24293,10 @@ static bool frame_view_box(Page *c, int32_t width, int32_t height)
     const flow_tree_t *tree = NULL;
     uint64_t given = 0;
     uint32_t zoom = 0;
+    if (frame_depth(c) > FRAME_PAINT_DEPTH) {
+        frame_view_none(c, c->frame_view_zoom != 0 ? c->frame_view_zoom : g.zoom);
+        return true;
+    }
     if (up == root && root == &g.page) {
         if (!script_current(width, height, READ_RECTS))
             return false;
@@ -24326,7 +24332,7 @@ static bool frame_view_box(Page *c, int32_t width, int32_t height)
     if (given == c->frame_view_tree && s_ticks_moved == c->frame_view_ticks && zoom == c->frame_view_zoom)
         return true;
     s_frames_view_lookups++;
-    const flow_box_t *b = frame_depth(c) <= FRAME_PAINT_DEPTH ? flow_box_for(tree, c->frame) : NULL;
+    const flow_box_t *b = flow_box_for(tree, c->frame);
     os64_gui_rect_t box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
     if (box.w <= 0 || box.h <= 0)
         box = (os64_gui_rect_t){0, 0, 0, 0};
