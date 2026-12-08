@@ -1527,6 +1527,18 @@ static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_n
     return NAV_NOT_FAMILIAR;
 }
 
+// The snapshot, at the ask: the source's activation and whether the
+// target has loaded. A source or a target that is no live window of this
+// page is refused with its line. NOTHING REACHES THAT REFUSAL TODAY, and
+// no case does: a frame stops being LIVE once its context is discarded,
+// alone (frame_step) or with an ancestor's (frames_departed_with), and
+// libdom's identity check, which runs before the snapshot, refuses an ask
+// from or to a discarded context's document; otherwise only when its
+// runtime has failed (frame_step) or the root retires (children_end),
+// and neither runs script after.
+// It becomes reachable when a window libdom still holds current is not
+// LIVE in the root's frame list: a frame able to run script before it is
+// LIVE, or LIVE ending before its context is discarded.
 static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
                                 os64_dom_frame_nav_snapshot_t *out)
 {
@@ -1547,9 +1559,17 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
 // At the ask, after a snapshot that found both windows, the verdict is
 // said (a refusal's line; an acceptance marks the root, navs_owed); at the
 // take it is asked again on the documents there now, and a request no
-// longer allowed is dropped with its line (nav_drop_said). The source's
-// window going between the two is a drop of that kind; at the ask it
-// cannot happen, the snapshot having just found it.
+// longer allowed is dropped with its line (nav_drop_said).
+// NOTHING REACHES THAT DROP TODAY, and no case does: libdom's identity
+// check runs before the take's ask and refuses a request whose source,
+// entry or target document has moved on, and while those hold every input
+// of the verdict is the ask's: the source's host and origin, the
+// activation (the snapshot's, taken at the ask), and the documents above
+// the target, since an ancestor changes its document only by a commit,
+// which discards the target's context. It becomes reachable when the
+// verdict reads something that can change under a current request (the
+// activation now, an origin that can change, as document.domain would
+// make it), or when a target's context outlives an ancestor's commit.
 static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase)
 {
     yonder_scripts_t *s = opaque;
