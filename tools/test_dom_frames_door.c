@@ -1694,6 +1694,25 @@ static void door_observer_cases(door_settled_fn settled)
     door_check(held && door_io_step(&page), "frames door observers: the binding's own refusal holds every update");
     door_run(page.realm, "assert(rows.join()==='plain:true:0,0,100,50,inside:true:0,0,300,200',rows.join());rows=[];",
         "frames door observers: both report once the top answers");
+    /* Both observed, both moved out: the passed-over pair is owed by the
+     * update's undone work alone. */
+    top.left = 200;
+    child.left = 210;
+    child.refuse = 10;
+    held = true;
+    for (int i = 0; i < 2; i++)
+        held = held && !os64_dom_intersections_update(page.binding) && os64_dom_intersections_owed(page.binding);
+    door_check(held && door_io_step(&page) && os64_dom_intersections_owed(page.binding),
+        "frames door observers: an observed pair moved in a refusing frame stays owed");
+    door_run(page.realm, "assert(rows.join()==='plain:false:0,0,100,50',rows.join());rows=[];",
+        "frames door observers: the top's own change reports while its frame refuses");
+    quiet = true;
+    for (int i = 0; i < 20 && child.refuse > 0; i++)
+        quiet = quiet && !os64_dom_intersections_update(page.binding) && os64_dom_intersections_owed(page.binding);
+    door_check(quiet && door_io_step(&page), "frames door observers: the frame answers the moved pair");
+    door_run(page.realm, "assert(rows.join()==='inside:false:0,0,300,200',rows.join());rows=[];",
+        "frames door observers: the frame's change reported once it answers");
+    top.left = child.left = 0;
 
     /* The same for resize observations. */
     door_run(page.realm,
@@ -1717,6 +1736,39 @@ static void door_observer_cases(door_settled_fn settled)
         "frames door observers: the frame answers its target's size");
     door_run(page.realm, "assert(sizes.join()==='inside:9x5',sizes.join());sizes=[];",
         "frames door observers: the passed-over target's size");
+    /* Both reported, both resized: the passed-over size is owed by the
+     * step's undone work alone. */
+    top.width = 8;
+    child.width = 11;
+    child.refuse = 10;
+    held = true;
+    for (int i = 0; i < 2; i++)
+        held = held && !os64_dom_resizes_step(page.binding, &out) && os64_dom_resizes_owed(page.binding);
+    door_check(held && door_ro_step(&page) && os64_dom_resizes_owed(page.binding),
+        "frames door observers: a reported target resized in a refusing frame stays owed");
+    door_run(page.realm, "assert(sizes.join()==='plain:8x5',sizes.join());sizes=[];",
+        "frames door observers: the top's resize reports while its frame refuses");
+    quiet = true;
+    for (int i = 0; i < 20 && child.refuse > 0; i++)
+        quiet = quiet && !os64_dom_resizes_step(page.binding, &out) && os64_dom_resizes_owed(page.binding);
+    door_check(quiet && door_ro_step(&page), "frames door observers: the frame answers the new size");
+    door_run(page.realm, "assert(sizes.join()==='inside:11x5',sizes.join());sizes=[];",
+        "frames door observers: the frame's resize reported once it answers");
+    top.width = 6;
+    child.width = 12;
+    top.refuse = 5;
+    held = true;
+    for (int i = 0; i < 5; i++) held = held && !os64_dom_resizes_step(page.binding, &out);
+    door_check(held && door_ro_step(&page), "frames door observers: the binding's own refusal holds every resize step");
+    door_run(page.realm, "assert(sizes.join()==='plain:6x5,inside:12x5',sizes.join());sizes=[];",
+        "frames door observers: both sizes once the top answers");
+    top.width = 7;
+    child.width = 9;
+    child.refuse = 1;
+    door_check(!os64_dom_resizes_step(page.binding, &out) && door_ro_step(&page),
+        "frames door observers: once answered, a single refusal holds the whole resize step again");
+    door_run(page.realm, "assert(sizes.join()==='plain:7x5,inside:9x5',sizes.join());sizes=[];",
+        "frames door observers: and the next reports both sizes");
 
     /* THE COUNT: a frame's own observers, and nothing else. */
     door_check(os64_dom_frames_observing(page.binding) == 0, "frames door observers: the count before the frame observes");

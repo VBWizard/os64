@@ -332,10 +332,13 @@ static void root_bounds(const DIObserver *o, const double plain[4], double out[4
     out[B] = plain[B] + grow[2];
 }
 
-/* The measurement binding and host root: the implicit root keeps the
- * observer's window; an explicit root follows its current document. A
- * windowless document cannot supply a viewport. `out` is NULL for the
- * viewport, or the explicit element. */
+/* The measurement binding and host root: an explicit root follows its
+ * current document, and a windowless document cannot supply a viewport.
+ * For the implicit root it answers the observer's own binding, which is
+ * the one whose activity decides whether the observation is live; the
+ * update measures an implicit pair by its target's document instead
+ * (group_of_node). `out` is NULL for the viewport, or the explicit
+ * element. */
 static os64_dom_t *host_root(os64_dom_t *dom, const DIObserver *o, const os64_html_node_t **out)
 {
     *out = NULL;
