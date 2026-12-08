@@ -169,8 +169,10 @@ static void fm_target_origin_cases(CeFixture *f, unsigned mode)
 }
 
 /* The clone across realms: a transferred buffer, a refused port, and an
- * unserializable message, whose DataCloneError is thrown in the caller's
- * context, the same-origin method's as the cross-origin proxy's. */
+ * unserializable message, whose DataCloneError is the same-origin method's
+ * own realm's (WebIDL runs an operation in its function's realm) and the
+ * caller's through the cross-origin proxy, whose functions are made in the
+ * caller's realm. */
 static void fm_clone_cases(CeFixture *f)
 {
     os64_dom_t **b = f->bindings;
@@ -179,7 +181,8 @@ static void fm_clone_cases(CeFixture *f)
         "const ch=new MessageChannel(),kept=new ArrayBuffer(4);let e;"
         "try{PB.postMessage(kept,'*',[kept,ch.port1])}catch(x){e=x}assert(e&&e.name==='DataCloneError'&&kept.byteLength===4);"
         "e=null;try{PC.postMessage(()=>1,'*')}catch(x){e=x}"
-        "assert(e&&e.name==='DataCloneError'&&e instanceof DOMException,'same origin: thrown in the caller');"
+        "assert(e&&e.name==='DataCloneError'&&e instanceof PC.DOMException&&!(e instanceof DOMException),"
+        "'same origin: thrown in the method\\'s realm');"
         "e=null;try{PB.postMessage(()=>1,'*')}catch(x){e=x}"
         "assert(e&&e.name==='DataCloneError'&&e instanceof DOMException,'across origins: thrown in the caller');",
         "frame messages: transfer, a refused port, and an unserializable message");
