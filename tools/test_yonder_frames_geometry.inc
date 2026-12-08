@@ -667,6 +667,7 @@ static void frames_doc_slot(const char *html_type) {
      * (frames_iframe): marked going and not yet freed, its document still
      * answers its Page, and its reads answer zeros as one with nothing
      * laid out, not a layout of the document as if it were a page. */
+    fake_answer(NULL,"https://fixture.test/n.html",200,html_type,"<style>body{margin:0}</style><p id=x>n</p>");
     frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=n.html></iframe>",
                      "https://fixture.test/page",true);
     frames_reads_settle();
