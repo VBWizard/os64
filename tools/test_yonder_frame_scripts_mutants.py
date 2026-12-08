@@ -428,6 +428,65 @@ mutants = [
     ('nav-root-asks-activation', YONDER,
      'page_navigation_replaces(p, yonder_scripts_activation_transient(host))',
      'page_navigation_replaces(p, false)', NAV),
+    # #867's first review round. A removed asker's ask is performed: the
+    # navigations come before the settling.
+    ('nav-asks-before-settle', YONDER,
+     '        if (yonder_scripts_navigations_owed(page_scripts(root)))\n'
+     '            frames_navigations(root);\n'
+     '        if (s_frames_going > 0)\n'
+     '            frames_settle(root);',
+     '        if (s_frames_going > 0)\n'
+     '            frames_settle(root);\n'
+     '        if (yonder_scripts_navigations_owed(page_scripts(root)))\n'
+     '            frames_navigations(root);', NAV),
+    # A frame's replace() of the page's fragment pushes no entry.
+    ('nav-fragment-replace-asked', YONDER,
+     '                   nav->action == OS64_DOM_FRAME_NAV_REPLACE};',
+     '                   false};', NAV),
+    # The initiator is the asker's origin, handed down.
+    ('nav-initiator-handed-down', YONDER,
+     '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer, 0, &from);',
+     '    way_origin_of(referrer, 0, &from);', NAV),
+    # An empty fragment is the top, owed like any other.
+    ('nav-empty-fragment-owed', YONDER,
+     '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment);',
+     '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment) &&\n'
+     "                            url[before_fragment(url) + 1] != '\\0';", NAV),
+    # The cold read. Activation is a document's: a commit ends a touch.
+    ('nav-commit-ends-touch', YONDER,
+     '    c->touched = false;\n    c->touched_us = -1;\n', '', NAV),
+    # The asks of one task: frames walked until none is left, the page's
+    # request taken before any frame's is performed.
+    ('nav-walk-until-none', YONDER,
+     '    while (frames_navigation_in(root, host, root)) {\n    }\n    if (top_owed)',
+     '    for (int32_t rounds = 0; rounds <= root->frames_count; rounds++)\n'
+     '        if (!frames_navigation_in(root, host, root))\n'
+     '            break;\n    if (top_owed)', NAV),
+    ('nav-top-taken-before-frames', YONDER,
+     '    bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);',
+     '    while (frames_navigation_in(root, host, root)) {\n    }\n'
+     '    bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);', NAV),
+    # A drop at the take is said.
+    ('nav-take-drop-said', SCRIPTS,
+     '    if (outcome.status == OS64_JS_BAD_ARGUMENT && !root->nav_drop_said)',
+     '    if (outcome.status == OS64_JS_BAD_ARGUMENT && root == NULL)', NAV),
+    # The activation's window and owner.
+    ('nav-activation-window', SCRIPTS,
+     '    return s != NULL && s->activated_us >= 0 && yonder_now_us() - s->activated_us <= YONDER_ACTIVATION_US;',
+     '    return s != NULL && s->activated_us >= 0;', NAV),
+    ('nav-activation-is-the-sources', SCRIPTS,
+     '    out->transient_activation = yonder_scripts_activation_transient(from);',
+     '    out->transient_activation = yonder_scripts_activation_transient(from) || yonder_scripts_activation_transient(s);',
+     NAV),
+    # The climb goes past the target's parent.
+    ('nav-familiar-climbs-past-one', SCRIPTS,
+     'c != NULL; c = os64_dom_context_parent(c)) {',
+     'c != NULL && (c == r->target_context || c == os64_dom_context_parent(r->target_context));\n'
+     '         c = os64_dom_context_parent(c)) {', NAV),
+    # A commit lets an owed hashchange go.
+    ('nav-commit-drops-hashchange', YONDER,
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;', NAV),
 ]
 
 caught, missed, unbuilt = [], [], []

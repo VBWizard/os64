@@ -379,6 +379,12 @@ page's script can see them.
   IFRAME.md F.7.22 as built). Other browsers run the address's script in
   the frame's document when the asker is of its origin, as they do for a
   frame's `src` set to one, which in yonder does nothing either.
+- **A frame's own fragment navigation moves after its task.** A frame's
+  script that writes `location.hash` reads the old fragment back until the
+  frames' turn performs the ask, after the task; HTML moves it inside the
+  setter, as yonder does at the top page (DEBTS.md, "A frame's own
+  `location.hash = x` is seen by its script only after its task"; tracker
+  row F.7.23).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

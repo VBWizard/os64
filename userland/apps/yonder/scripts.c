@@ -162,8 +162,10 @@ struct yonder_scripts {
     // none since the last use.
     int64_t activated_us;
     // A root's: its navigation policy accepted an ask since the frames'
-    // turn last took them (yonder_scripts_navigations_owed).
-    bool navs_owed;
+    // turn last took them (yonder_scripts_navigations_owed). `nav_drop_said`,
+    // that the policy, asked again at a take, refused it and said so
+    // (navigation_allow), so the take says no second line for it.
+    bool navs_owed, nav_drop_said;
     // Whether the document holds a media element, as of the tree version
     // it was last looked at (media_in_document): a page with no script
     // gets its runtime for one.
@@ -1480,7 +1482,12 @@ bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 // frame of another origin than the top page navigates it only with the
 // person's transient activation, which the snapshot carries from the
 // source. A refusal is a SecurityError at the call (libdom's) and one
-// counted FAILED line a kind on the root's record, never one a call.
+// counted FAILED line a kind on the root's record, never one a call: a
+// source or a target that is no live window of the page (the snapshot's),
+// a target the source is not familiar with, the top page without the
+// person's activation. A request the take drops (the policy, asked again,
+// refuses it, or a document it names has changed since the ask) is one
+// counted line a kind too, so a lost ask is seen on the record.
 
 // The host acting for `binding`: the root's own, or a live frame's member.
 // NULL for a binding of no window this page holds.
@@ -1525,24 +1532,36 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
 {
     yonder_scripts_t *s = opaque;
     const yonder_scripts_t *from = host_of_binding(s, source), *to = host_of_binding(s, target);
-    if (from == NULL || to == NULL)
+    if (from == NULL || to == NULL) {
+        yonder_diag_failed(s->options.diag, "navigation",
+            from == NULL ? "refused: the asking document's window is gone"
+                         : "refused: the window asked to navigate is gone");
         return false;
+    }
     out->transient_activation = yonder_scripts_activation_transient(from);
     out->target_loaded = s->options.navigation_loaded == NULL || s->options.navigation_loaded(s->options.opaque, to);
     out->restrictions = 0;
     return true;
 }
 
-// At the ask, the verdict is said (a refusal's line; an acceptance marks
-// the root, navs_owed); at the take it is asked again, and a request no
-// longer allowed is dropped without a word, since the ask was allowed when
-// it was made.
+// At the ask, after a snapshot that found both windows, the verdict is
+// said (a refusal's line; an acceptance marks the root, navs_owed); at the
+// take it is asked again on the documents there now, and a request no
+// longer allowed is dropped with its line (nav_drop_said). The source's
+// window going between the two is a drop of that kind; at the ask it
+// cannot happen, the snapshot having just found it.
 static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase)
 {
     yonder_scripts_t *s = opaque;
     NavVerdict verdict = navigation_verdict(s, r);
-    if (phase != OS64_DOM_FRAME_NAV_ENQUEUE)
+    if (phase != OS64_DOM_FRAME_NAV_ENQUEUE) {
+        if (verdict != NAV_ALLOWED) {
+            yonder_diag_failed(s->options.diag, "navigation",
+                "dropped at its turn: no longer allowed for the document that asked");
+            s->nav_drop_said = true;
+        }
         return verdict == NAV_ALLOWED;
+    }
     if (verdict == NAV_ALLOWED) {
         s->navs_owed = true;
         return true;
@@ -1550,9 +1569,7 @@ static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r
     yonder_diag_failed(s->options.diag, "navigation",
         verdict == NAV_TOP_UNACTIVATED
             ? "refused: a frame of another origin asked the page to navigate without the person's activation"
-        : verdict == NAV_NOT_FAMILIAR
-            ? "refused: a document asked to navigate a frame neither of its origin nor under one of its origin"
-            : "refused: the asking document's window is gone");
+            : "refused: a document asked to navigate a frame neither of its origin nor under one of its origin");
     return false;
 }
 
@@ -1594,7 +1611,15 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
     NavTake take = {root, out, false};
     os64_js_outcome_t outcome;
     os64_memset(&outcome, 0, sizeof(outcome));
-    return os64_dom_context_navigation_dispatch(context, navigation_consume, &take, &outcome) && take.taken;
+    root->nav_drop_said = false;
+    if (os64_dom_context_navigation_dispatch(context, navigation_consume, &take, &outcome) && take.taken)
+        return true;
+    // libdom answers BAD_ARGUMENT for a request it held and let go: the
+    // policy refused it (said above) or a document it names has moved on.
+    if (outcome.status == OS64_JS_BAD_ARGUMENT && !root->nav_drop_said)
+        yonder_diag_failed(root->options.diag, "navigation",
+            "dropped at its turn: a document it names has changed since the ask");
+    return false;
 }
 
 // The origin a frame's document is bound with: `origin` when it is a tuple;

@@ -483,14 +483,16 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 }
 
 // A person pressed or typed in frame `c`: HTML's activation notification,
-// which reaches the frame's ancestors. The activation is the PAGE's fact:
-// each frame Page on the way up is touched now (`touched`, `touched_us`),
-// whether or not it has a host, and a host made for it later is born with
-// it (frame_join), so the order of this and an admission the same input
-// makes does not matter. The host of each ancestor's document that has one
-// is noted as activated now; `c`'s own is noted by the dispatch its input
-// goes through (yonder_frame_pointer_fire, yonder_frame_input_fire), and
-// the root's Page by page_touch_note.
+// which reaches the frame's ancestors. The activation is the DOCUMENT's
+// each frame Page on the way up shows now: each is touched (`touched`,
+// `touched_us`), whether or not it has a host, and a host made for that
+// document later is born with it (frame_join), so the order of this and
+// an admission the same input makes does not matter; a commit of another
+// document ends it (frame_commit), as a new Window has had no activation.
+// The host of each ancestor's document that has one is noted as activated
+// now; `c`'s own is noted by the dispatch its input goes through
+// (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's
+// Page by page_touch_note.
 static void frames_touch(Page *c)
 {
     int64_t now = (int64_t)yonder_now_us();
