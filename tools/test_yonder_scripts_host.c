@@ -20,6 +20,9 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 }
 #define os64_gui_frame_request host_frame_request
 #define main yonder_fixture_main
+/* Every page_of_doc answer, the embedder slot's, compared with a walk of
+ * every Page: a disagreement stops the run. */
+#define YONDER_PAGE_OF_DOC_CHECK
 #include "../userland/apps/yonder/yonder.c"
 #include "paint_cache.h"
 #include <png/png.h>
@@ -405,6 +408,10 @@ int32_t os64_proc_read(uint64_t pid, os64_proc_info_t *out) {
  * the window's milliseconds are what a case sets. */
 static int64_t clock_us=10000000, clock_step, geometry_layout_delay;
 static bool geometry_refuse_layout;
+/* Layouts of this one document refused, the others laid out (a root that
+ * cannot be measured beside a frame that can), and how many were tried. */
+static const os64_html_document_t *geometry_refuse_doc;
+static uint64_t geometry_refused_doc_tries;
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
@@ -1078,6 +1085,7 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
     clock_us+=geometry_layout_delay;
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
@@ -1097,6 +1105,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
     clock_us+=geometry_layout_delay;
@@ -10354,7 +10363,7 @@ static void web_page_scripted(const char *html, bool scripts) {
     g.page.diag=diag_new_claimed(g.page.way.url,1);
     check(g.page.diag!=NULL && page_lay_out(&g.page,800,600,g.zoom,&g.page),"web fonts: the page laid out on its record");
     g.pool=(os64_work_pool_t *)&pool_fake; pool_open=true;
-    webfonts_feed(true);
+    webfonts_feed(&g.page,&s_web,true);
 }
 static void web_page(const char *html) { web_page_scripted(html,false); }
 static void web_drop(void) {
@@ -11301,7 +11310,7 @@ static void webfont_cases(void) {
     {
         uint64_t shared=first_text_font();
         const char *why;
-        while(webfonts_add("https://fixture.test/filler",&why) >= 0) {
+        while(webfonts_add(&s_web,&g.page,"https://fixture.test/filler",&why) >= 0) {
             s_web.files[s_web.nfiles-1].state=WF_FAILED; s_web.waiting--;
         }
         os64_js_outcome_t out;
@@ -11417,9 +11426,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(0,&faces[0],px,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -11428,7 +11437,7 @@ static void webfont_cases(void) {
     web_page("<style>@font-face{font-family:Web;src:url(w.ttf)}p{font-family:Web}</style><p>hello");
     {
         const char *why;
-        int32_t late=webfonts_add("https://fixture.test/late.ttf",&why);
+        int32_t late=webfonts_add(&s_web,&g.page,"https://fixture.test/late.ttf",&why);
         os64_html_pin_t pins[512]; size_t n=0;
         while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
         s_web.moved=true;
@@ -11441,7 +11450,7 @@ static void webfont_cases(void) {
                       "<p id=t>hello</p><script>document.getElementById('t').textContent='changed'</script>",true);
     {
         const char *why;
-        int32_t late=webfonts_add("https://fixture.test/late.ttf",&why);
+        int32_t late=webfonts_add(&s_web,&g.page,"https://fixture.test/late.ttf",&why);
         os64_js_outcome_t out;
         check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK,"web fonts: a script changes the page");
         os64_page_t *model=os64_page_rebuild(page_model(&g.page));
@@ -12048,7 +12057,7 @@ static void webfont_cases(void) {
         s_web.moved=true;
         pictures_settle();
         check(s_web.moved,"web fonts: a refused size asks for its one retry");
-        webfonts_feed(false);           /* an arrival's feed between: no second retry */
+        webfonts_feed(&g.page,&s_web,false); /* an arrival's feed between: no second retry */
         pictures_settle();
         check(!s_web.moved,"web fonts: refused again, the fallback stands");
         /* In the same geometry, another size refused for room is another
@@ -12056,9 +12065,9 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
-            webfonts_feed(true);
+            webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
         }
         /* Another size is another first refusal: zoomed, it gets its own. */
@@ -12204,7 +12213,7 @@ static void webfont_cases(void) {
     os64_html_set_text(g.page.way.doc,probe_id("late")->first_child,"\xe4\xb8\xad",3);
     check(script_rebuild() && s_layout_resources.fonts>revision && !last_graft_profile.reused,
           "graft fonts: late text meeting a loadable face moves the revision and lays out whole");
-    webfonts_feed(true);
+    webfonts_feed(&g.page,&s_web,true);
     check(web_file("https://fixture.test/cjk.ttf")>=0 && nfont_jobs==1,"graft fonts: and the face is asked for");
     check(font_land("cjk.ttf","A",NULL),"graft fonts: the late face lands");
     pictures_settle();
@@ -15765,6 +15774,30 @@ static void frames_turns_cases(void) {
         return;
     handon_cases();
 
+    /* Sixteen frames each owing a view step not yet due: a pass judges
+     * every one by the pass's own reading (frame_view_due), so its script
+     * steps read the clock as often as with none owed, and no step runs. */
+    probe_page("<p id=out>-</p><script>for(var i=0;i<16;i++){var f=document.createElement('iframe');"
+               "document.body.appendChild(f);f.contentWindow}</script>",true);
+    script_turn(); frames_turn(); frames_loads_drain();
+    turns_cost_t unowed=turns_cost(200);
+    int owing=0;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+        os64_js_outcome_t vout;
+        if (c->frame_host==NULL) continue;
+        (void)yonder_frame_view_step(c->frame_host,&vout);
+        frame_view_owe(c);
+        owing+=c->frame_view_owed;
+    }
+    turns_cost_t owed16=turns_cost(200);
+    int still=0;
+    for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) still+=c->frame_view_owed;
+    printf("turns: sixteen frames owing a view step not yet due: %.2f clock reads by a pass's script steps "
+           "(%.2f with none owed)\n",owed16.script_reads,unowed.script_reads);
+    check(owing==16 && still==16 && owed16.script_reads==unowed.script_reads,
+          "turns: sixteen frames owing a view step not yet due add no clock read to a pass");
+    probe_drop();
+
     /* Each of a frame's sources runs, in its own turn: a message and a
      * queued task (a port's) at once, then its timer and interval beside
      * the root's timer as they fall due, the rotation taking them root,
@@ -16107,6 +16140,13 @@ static void frames_load_drop(void) {
     while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
+}
+/* The unseen canvases' list (unseen_canvas_keep) is the program's and
+ * lives as long as it does: freed at the end for the heap's count. */
+static void unseen_canvases_release(void) {
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
 }
 static bool frames_requested(const char *url) {
     for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
@@ -16614,13 +16654,36 @@ static unsigned long frames_record_times(const char *line) {
 }
 /* A FRAME'S SCRIPTS (C2b): the loads, the frames' settle and the shown
  * page's turn, until none has work. */
+/* The earliest owed view step of a frame that is not yet due
+ * (frame_view_due), as the loop's deadline offers it, under the roots a
+ * case loads; UINT64_MAX for none. */
+static uint64_t frames_view_waits(void) {
+    uint64_t at=UINT64_MAX;
+    Page *roots[]={&g.page,g.coming.active ? &g.coming.page : NULL,g.stream.active ? &g.stream.page : NULL};
+    for (int i=0;i<3;i++) {
+        if (roots[i]==NULL) continue;
+        for (const Page *c=frames_next_in(roots[i],roots[i]);c!=NULL;c=frames_next_in(roots[i],c))
+            if (c->frame_view_owed && !frame_view_due(c,now_ms)) {
+                uint64_t due=yonder_scripts_view_due_at(yonder_frame_member(c->frame_host));
+                if (due<at) at=due;
+            }
+    }
+    return at;
+}
+/* The frames' turns, their loads and the root's turn, until a round runs
+ * nothing; a frame's view step owed but not yet due is waited for as the
+ * loop waits, the clock moved on to it. */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
         frames_turn();
         while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
         bool stepped=frames_load_turn();
         bool ran=script_turn();
-        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) break;
+        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) {
+            uint64_t due=frames_view_waits();
+            if (due==UINT64_MAX || due<=now_ms) break;
+            now_ms=due;
+        }
     }
 }
 /* Landed requests' heads and bodies handed to their documents (the
@@ -19841,6 +19904,8 @@ static void frames_layout_round(bool measure) {
 }
 #include "test_yonder_frames_paint.inc"
 #include "test_yonder_frames_scroll.inc"
+#include "test_yonder_frames_fonts.inc"
+#include "test_yonder_frames_geometry.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -20741,6 +20806,7 @@ static void frames_member_cases(void) {
 #define FREV_EVIL "<p id=x>evil</p><script>top.location.href='https://fixture.test/elsewhere'</script>"
 #define FREV_HOLD "<iframe src=k1.html></iframe><iframe src=k2.html></iframe>"
 #define FREV_S "<p id=x>-</p><script>function go(u){top.location=u}" \
+    "function up(u){parent.location=u}function sib(n,u){parent.frames[n].location=u}" \
     "onmessage=function(e){var d=e.data,f=parent.frames;try{" \
     "if(d=='chain'){f[0].frames[0].location='k3.html';f[0].frames[1].location='k3.html';f[0].location='about:blank';" \
     "f[1].frames[0].location='k3.html';f[1].frames[1].location='k3.html';f[1].location='about:blank';" \
@@ -20799,6 +20865,96 @@ static bool frev_refused_top(Page *p, const char *x, int times) {
 }
 #define FREV_SET "<p id=out>-</p><iframe id=f src=F.html></iframe><iframe id=f2 src=F2.html></iframe>" \
     "<iframe id=s src=S.html></iframe><iframe id=t src=t.html></iframe>"
+#define FREV_DROPPED "FAILED navigation: dropped at its turn: the document it was to navigate has changed since the ask"
+/* A REQUEST OUTLIVES ITS SOURCE (#867's third review; dom/frames.h
+ * § NAVIGATION): once asked, only the target voids a request. The source
+ * s (S.html) asks a target, then in the same task the page does something
+ * to s. Each target is a different walk (the page's request is taken
+ * before the frames' walk and performed after it; a sibling's and a
+ * parent's are frames' requests; a child goes with its source), and each
+ * fate a different way the source's window moves (settled away, a blank
+ * committed at once by the follow, a load started by the follow, a
+ * refused address committing an empty document of an opaque origin at
+ * once). The take and the perform read nothing of the source but the
+ * record its ask made, so every fate of one target shares one path; the
+ * fates are each a case because each moves the window differently.
+ * document.open() replaces no document here (it answers the document over
+ * a running parser), so it is no fate. */
+#define FSRC_P "<iframe id=s src=S.html></iframe>"
+#define FSRC_Q "<iframe id=k src=k1.html></iframe><script>function down(u){frames[0].location=u}</script>"
+static void fsrc_load(const char *html) {
+    const char *html_type="Content-Type: text/html\r\n";
+    frev_answers();
+    fake_answer(NULL,"https://fixture.test/P.html",200,html_type,FSRC_P);
+    fake_answer(NULL,"https://fixture.test/Q.html",200,html_type,FSRC_Q);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+/* The frame load asked for `url`, sent from S.html's address and origin,
+ * and nothing dropped at a take. */
+static bool fsrc_sent_from_s(const char *url) {
+    yonder_trip_t *j=fnav_job(url);
+    return j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") &&
+           !j->metadata.origin.opaque && os64_streq(j->metadata.origin.host,"fixture.test") &&
+           frames_record_times(FREV_DROPPED)==0;
+}
+static void frames_navigation_source_cases(void) {
+    static const char *const fates[]={"remove()","src='about:blank'","src='plain.html'","src='about:nothing'"};
+    static const char *const fate_names[]={"removed","emptied by its src","sent elsewhere by its src",
+        "replaced by a document of an opaque origin"};
+    char js[256],name[192];
+    for (size_t i=0;i<sizeof(fates)/sizeof(fates[0]);i++) {
+        /* The page: the source asks the top, then its window moves. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].go('next');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks the page, then the page moves s");
+        yonder_trip_t *t=fnav_until_trip();
+        snprintf(name,sizeof(name),"frame navigation source: the page, its asker %s, is still sent from it",fate_names[i]);
+        check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") &&
+              os64_streq(t->referrer,"https://fixture.test/S.html") &&
+              !t->metadata.origin.opaque && os64_streq(t->metadata.origin.host,"fixture.test"),name);
+        frev_drop();
+        /* A sibling: s asks t. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].sib(3,'t2.html');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its sibling, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a sibling, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+        /* A parent: s, in frame p, asks p. */
+        fsrc_load("<p id=out>-</p><iframe id=p src=P.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].frames[0].up('t2.html');frames[0].document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its parent, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a parent, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+    }
+    /* A child: q asks its own frame, then the page removes or empties q.
+     * The target goes with its source, the one thing that voids it: no
+     * load, and no drop said, since the walk passes a going frame over. */
+    static const char *const q_fates[]={"remove()","src='about:blank'"};
+    for (size_t i=0;i<sizeof(q_fates)/sizeof(q_fates[0]);i++) {
+        fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].down('k3.html');document.getElementById('q').%s",q_fates[i]);
+        check(frames_js(js),"frame navigation source: q asks its child, then the page moves q");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a child that goes with its asker (%s) is not sent",
+                 fate_names[i]);
+        check(fnav_job("https://fixture.test/k3.html")==NULL && frames_record_times(FREV_DROPPED)==0,name);
+        frev_drop();
+    }
+    /* A child whose asker stays: sent from q's address, the control for
+     * the two above. */
+    fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+    check(frames_js("frames[0].down('k3.html')"),"frame navigation source: q asks its child and stays");
+    fnav_rounds();
+    yonder_trip_t *j=fnav_job("https://fixture.test/k3.html");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/Q.html"),
+          "frame navigation source: a child whose asker stays is sent from it");
+    frev_drop();
+}
 static void frames_navigation_review_cases(void) {
     if (!s_frames_switch) return;
     yonder_trip_t *t;
@@ -20976,15 +21132,18 @@ static void frames_navigation_review_cases(void) {
           os64_streq(t->metadata.origin.host,"fixture.test") && s!=NULL && os64_streq(s->way.url,"about:blank"),
           "frame navigation review: the page is still sent, from the asker's address and origin");
     frev_drop();
-    /* A frame's ask whose asker empties itself first in the walk is
-     * stale at its take: dropped, and said once (DEBTS.md). */
+    /* A frame's ask whose asker empties itself first in the walk: A
+     * REQUEST OUTLIVES ITS SOURCE, so t is still sent, from s's address
+     * and origin as they were at the ask. */
     frev_load(FREV_SET);
     frames_scripts_settle();
     check(frames_js("frames[2].postMessage('self-blank','*')"),"frame navigation review: s asks t, then empties itself");
     fnav_rounds();
-    check(fnav_job("https://fixture.test/t2.html")==NULL &&
-          frames_record_times("FAILED navigation: dropped at its turn: a document it names has changed since the ask")==1,
-          "frame navigation review: the stale ask is dropped and said on the record");
+    yonder_trip_t *j=fnav_job("https://fixture.test/t2.html");
+    s=frames_of(&g.page,"s");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") && os64_streq(j->metadata.origin.host,"fixture.test") &&
+          s!=NULL && os64_streq(s->way.url,"about:blank") && frames_record_times(FREV_DROPPED)==0,
+          "frame navigation review: an asker that empties itself after asking its sibling still sends it");
     frev_drop();
 
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
@@ -21040,6 +21199,7 @@ static void frames_navigation_review_cases(void) {
     check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/t2.html"),
           "frame navigation doors: the request, the later, is the frame's load");
     frev_drop();
+    frames_navigation_source_cases();
 }
 
 #include "test_yonder_frames_input.inc"
@@ -21055,13 +21215,16 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads, subresources, layouts, paints and member hosts
-         * alone; =turns the turns alone; =load the loads, subresources,
-         * layouts and paints alone; =layout the layouts alone; =paint the
-         * paints, damage and scrolls alone; =member the member hosts
-         * alone; =scripts a frame's scripts, its load and its navigations
-         * alone; =input the
-         * input a frame takes alone; =nav a frame's navigations alone. */
+         * turns, loads, subresources, layouts, paints, web fonts, geometry
+         * and member hosts alone; =turns the turns alone; =load the loads,
+         * subresources, layouts, paints, web fonts and geometry alone;
+         * =layout the layouts alone; =paint the paints, damage and scrolls
+         * alone; =geometry what a frame's script reads and draws alone;
+         * =member the member hosts alone; =scripts a frame's scripts, its
+         * load and its navigations alone; =input the input a frame takes
+         * alone; =nav a frame's navigations alone; =fonts a frame's web
+         * fonts alone, and =fonts-cost what page_fonts and a text measure
+         * cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
@@ -21070,11 +21233,17 @@ int main(void)
             frames_navigation_fairness_cases();
             frames_navigation_asker_cases();
             frames_navigation_review_cases();
+        } else if (os64_streq(only,"fonts")) {
+            frames_fonts_cases();
+        } else if (os64_streq(only,"fonts-cost")) {
+            frames_fonts_cost();
         } else if (os64_streq(only,"layout")) {
             frames_layout_cases();
         } else if (os64_streq(only,"paint")) {
             frames_paint_cases();
             frames_scroll_cases();
+        } else if (os64_streq(only,"geometry")) {
+            frames_geometry_cases();
         } else if (os64_streq(only,"member")) {
             frames_member_cases();
         } else if (os64_streq(only,"scripts")) {
@@ -21092,6 +21261,8 @@ int main(void)
             frames_layout_cases();
             frames_paint_cases();
             frames_scroll_cases();
+            frames_fonts_cases();
+            frames_geometry_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
@@ -21099,12 +21270,14 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
-                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases();
+                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases(); frames_fonts_cases();
+                frames_geometry_cases();
                 frames_member_cases();
             }
         }
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
+        unseen_canvases_release();
         check(live==0,"frames: heap empty");
         printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
@@ -21379,6 +21552,8 @@ int main(void)
     frames_layout_cases();
     frames_paint_cases();
     frames_scroll_cases();
+    frames_fonts_cases();
+    frames_geometry_cases();
     frames_member_cases();
     frames_script_cases();
     frames_load_event_cases();
@@ -21390,6 +21565,7 @@ int main(void)
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    unseen_canvases_release();
     check(live==0,"native and engine heap is empty");
 #ifdef OS64_JS_BYTECODE_ROUND_TRIP
     /* The round trip's build: every classic script went through its blob. */

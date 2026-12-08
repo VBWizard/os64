@@ -257,12 +257,26 @@ typedef enum {
     OS64_DOM_FRAME_NAV_HASH, OS64_DOM_FRAME_NAV_RELOAD
 } os64_dom_frame_nav_action_t;
 typedef enum { OS64_DOM_FRAME_NAV_ENQUEUE, OS64_DOM_FRAME_NAV_DISPATCH } os64_dom_frame_nav_phase_t;
+/* The host's record of the ask, filled by its `snapshot`: besides the
+ * activation and the policy's inputs, what a navigation needs of its source
+ * when it is performed, its address (`source_url`, for the Referer) and its
+ * origin (the initiator). A request depends on its source at the ask and not
+ * after (A REQUEST OUTLIVES ITS SOURCE, below), so whatever the perform needs
+ * of the source travels here. */
 typedef struct {
     bool transient_activation, target_loaded;
     uint64_t restrictions;
+    char source_url[OS64_DOM_URL_MAX];
+    way_origin_t source_origin;
 } os64_dom_frame_nav_snapshot_t;
-/* Holds no JS values. The bindings and contexts it names are the cluster's and
- * outlive the request. */
+/* Holds no JS values. At the ask it names the source, the entry and the
+ * target with each one's context and generation. A REQUEST OUTLIVES ITS
+ * SOURCE: once asked, only its target can void it (a later ask of the same
+ * target, or the target's own departure), so what the dispatch hands the host
+ * names the target alone, `source`, `entry` and their contexts NULL, and
+ * what the perform needs of the source is the snapshot's. HTML judges a
+ * navigation at its ask and starts it then; a source removed, replaced or
+ * navigated after it voids nothing. */
 typedef struct {
     os64_dom_t *source, *entry, *target;
     os64_dom_context_t *source_context, *entry_context, *target_context;
@@ -272,9 +286,11 @@ typedef struct {
     os64_dom_frame_nav_snapshot_t snapshot;
     char url[OS64_DOM_URL_MAX];
 } os64_dom_frame_nav_request_t;
-/* `snapshot` fills the activation and policy inputs for an ask; `allow`
- * answers it at enqueue and again at dispatch. Both run under provider loans,
- * so a publication call made from inside them refuses BUSY. */
+/* `snapshot` fills the activation, the policy inputs and the source's record
+ * for an ask; `allow` answers it at enqueue and again at dispatch, when the
+ * request it is given names no source (A REQUEST OUTLIVES ITS SOURCE). Both
+ * run under provider loans, so a publication call made from inside them
+ * refuses BUSY. */
 typedef struct {
     void *opaque;
     bool (*snapshot)(void *, os64_dom_t *source, os64_dom_t *target,
@@ -289,12 +305,14 @@ typedef struct {
 os64_js_status_t os64_dom_frames_navigation_policy(os64_dom_cluster_t *,
     const os64_dom_frame_nav_policy_t *, os64_js_outcome_t *);
 /* Takes the context's last accepted request, if any. Needs the engine idle:
- * refused BUSY on entry, the request stays queued. It asks the policy again,
- * checks every generation again, and hands the request to `consume`, borrowed
- * for that call only. False with outcome OK when there was none. False with
- * BAD_ARGUMENT when it went stale or was refused (it is gone either way). An
- * asynchronous loader carries the generations and checks them again before it
- * replaces the document. */
+ * refused BUSY on entry, the request stays queued. It checks the policy's
+ * generation and the target's again (the source's and the entry's are the
+ * ask's, and are not), asks the policy again, and hands the request, naming
+ * the target alone, to `consume`, borrowed for that call only. False with
+ * outcome OK when there was none. False with BAD_ARGUMENT when its target
+ * moved on, the policy changed or refused it (it is gone either way). An
+ * asynchronous loader carries the target's generation and checks it again
+ * before it replaces the document. */
 bool os64_dom_context_navigation_dispatch(os64_dom_context_t *,
     void (*consume)(void *, const os64_dom_frame_nav_request_t *), void *,
     os64_js_outcome_t *);

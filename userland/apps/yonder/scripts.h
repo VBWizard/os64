@@ -116,6 +116,8 @@ bool yonder_scripts_owed_pending(const yonder_scripts_t *);
 bool yonder_scripts_owed_fire(yonder_scripts_t *, os64_js_outcome_t *);
 bool yonder_scripts_canvas_bitmap(yonder_scripts_t *, const os64_html_node_t *, canvas_bitmap_t *);
 void yonder_scripts_canvas_visit_damage(yonder_scripts_t *,os64_dom_canvas_damage_fn,void *);
+// os64_dom_canvas_touches for the host's cluster: what a visit is owed by.
+uint64_t yonder_scripts_canvas_touches(const yonder_scripts_t *);
 void yonder_scripts_canvas_painted(yonder_scripts_t *, const os64_html_node_t *);
 
 typedef struct {
@@ -141,6 +143,13 @@ typedef struct {
     // that no activation asks for replaces while it has not. NULL answers
     // loaded.
     bool (*navigation_loaded)(void *opaque, const yonder_scripts_t *target);
+    // With `frames`, asked as navigation_loaded is: the address (`url`,
+    // `cap` bytes) and origin of the document of `source` (the root host
+    // or a member) as it asks, which the navigation it asks is performed
+    // from whatever becomes of `source` before then. False when the address
+    // does not fit `cap`. NULL answers the host's own `url` and origin.
+    bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
+                              way_origin_t *origin);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -387,7 +396,8 @@ uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
 // When the frame's turn has a task: 0 while a script of its document is
-// ready (yonder_scripts_pending), else the earlier of its next timer and
+// ready (yonder_scripts_pending) or a sheet's event is owed it
+// (yonder_scripts_owed_pending), else the earlier of its next timer and
 // oldest message; never for a frame not served.
 uint64_t yonder_frame_task_next(const yonder_frame_t *frame);
 // The source of the frame's last message task, by its kind.
@@ -401,6 +411,16 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+// The sheets' `load` and `error` owed the frame's elements, as
+// yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
+// or its dispatch failed).
+bool yonder_frame_owed_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
+// One of the view's events for the frame's document (os64_dom_view_step on
+// its member's binding: the root's door, yonder_scripts_view_step, refuses
+// a member), run as those fires run a task. It stamps the member's view
+// clock as the root's door stamps the root's, so yonder_scripts_view_due
+// paces a frame's view steps as it paces the root's.
+bool yonder_frame_view_step(yonder_frame_t *frame, os64_js_outcome_t *out);
 // A ready script of the frame's document (yonder_scripts_step), one a
 // script connected (yonder_scripts_step_connected), or the one its parse
 // waits for (yonder_scripts_run_blocking), as those fires run one.
@@ -456,17 +476,19 @@ os64_dom_context_t *yonder_frame_context(const yonder_frame_t *frame);
 // program: storage a live binding's providers name). NULL is a no-op.
 void yonder_frame_free(yonder_frame_t *frame);
 // A navigation the policy accepted (scripts.c § The navigation policy), as
-// the frames' turn takes it: the asking document's host (`source`, the
-// root host or a member; NULL when its window is gone), what was asked and
-// the address it resolved to, whether libdom made it a replacement (the
-// target not yet loaded and no activation, or `replace()`), and the
-// source's transient activation when it asked. `source` is borrowed until
-// anything runs script or frees a frame.
+// the frames' turn takes it: what was asked and the address it resolved
+// to, whether libdom made it a replacement (the target not yet loaded and
+// no activation, or `replace()`), the source's transient activation when
+// it asked, and the asking document's address (`from`, the Referer) and
+// origin (the initiator) as they were at the ask. It names no window of
+// the source's: a request outlives its source (frames.h § NAVIGATION),
+// which may have been removed, replaced or navigated since.
 typedef struct {
-    const yonder_scripts_t *source;
     os64_dom_frame_nav_action_t action;
     bool replace, activated;
     char url[OS64_DOM_URL_MAX];
+    char from[OS64_DOM_URL_MAX];
+    way_origin_t origin;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field
@@ -838,8 +860,15 @@ bool yonder_scripts_view_step(yonder_scripts_t *scripts, os64_js_outcome_t *outc
 // tasks keep coming (a message that posts another) still has its resize,
 // scroll and media events run, as HTML's event loop updates the rendering
 // between tasks.
+// A frame's view steps are paced by the same question, asked of its member.
+// `now` is the asker's time on that clock (a pass's reading), so asking
+// reads no clock: a pass asks it of every frame it judges.
 #define YONDER_SCRIPTS_VIEW_CADENCE_MS 16
-bool yonder_scripts_view_due(const yonder_scripts_t *scripts);
+bool yonder_scripts_view_due(const yonder_scripts_t *scripts, uint64_t now);
+// When the view's events fall due again on yonder_now_ms' clock: the
+// schedule's wake for a frame's owed view step. YONDER_NEVER's value,
+// UINT64_MAX, for a host with none.
+uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *scripts);
 // INTERSECTION OBSERVATIONS (INTERSECTION_OBSERVER.md; dom.h): how many
 // targets the page observes and whether one waits for its first
 // observation; the step, which runs no script, true when entries wait;

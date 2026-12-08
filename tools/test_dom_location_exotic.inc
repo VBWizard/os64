@@ -179,7 +179,8 @@ static void dom_location_exotic_cases(void)
             "Location exotic: retire descriptor creation realm");
         realm_script(ce_realms[2],"Reflect.apply(A.cachedE,null,['live-caller'])",
             "Location exotic: retained descriptor checks the invoking caller, not its creation realm");
-        check(d_navigation_dispatch(c[4],navigation_consume,&n,&out)&&n.seen.source==f.bindings[2]&&
+        check(d_navigation_dispatch(c[4],navigation_consume,&n,&out)&&n.enqueued.source==f.bindings[2]&&
+            !strcmp(n.seen.snapshot.source_url,"https://source-c.test/")&&
             n.seen.target==f.bindings[4]&&!strcmp(n.seen.url,"https://base-c.test/folder/live-caller"),
             "Location exotic: live caller retains its entry base and navigation source");
         ce_close(&f);

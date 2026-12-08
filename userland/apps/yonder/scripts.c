@@ -118,8 +118,9 @@ struct yonder_scripts {
     os64_dom_geometry_stats_t last_geometry_stats;
     // How many refused responses the record has a line for (judged).
     uint64_t refused_said;
-    // When the view's events were last asked for (yonder_scripts_view_step),
-    // on the now_ms clock: what yonder_scripts_view_due measures against.
+    // When the view's events were last asked for (yonder_scripts_view_step,
+    // or a member's yonder_frame_view_step), on the now_ms clock: what
+    // yonder_scripts_view_due measures against.
     uint64_t view_asked_ms;
     bool cleanup_yield;             // alternate cleanup with ordinary ready work
     bool dead;                      // a sticky outcome retired the runtime
@@ -162,10 +163,8 @@ struct yonder_scripts {
     // none since the last use.
     int64_t activated_us;
     // A root's: its navigation policy accepted an ask since the frames'
-    // turn last took them (yonder_scripts_navigations_owed). `nav_drop_said`,
-    // that the policy, asked again at a take, refused it and said so
-    // (navigation_allow), so the take says no second line for it.
-    bool navs_owed, nav_drop_said;
+    // turn last took them (yonder_scripts_navigations_owed).
+    bool navs_owed;
     // Whether the document holds a media element, as of the tree version
     // it was last looked at (media_in_document): a page with no script
     // gets its runtime for one.
@@ -1499,8 +1498,9 @@ bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 // counted FAILED line a kind on the root's record, never one a call: a
 // source or a target that is no live window of the page (the snapshot's),
 // a target the source is not familiar with, the top page without the
-// person's activation. A request the take drops (the policy, asked again,
-// refuses it, or a document it names has changed since the ask) is one
+// person's activation. The rule is applied at the ask and at no later
+// point (A REQUEST OUTLIVES ITS SOURCE, frames.h § NAVIGATION). A request
+// the take drops (its target's document has changed since the ask) is one
 // counted line a kind too, so a lost ask is seen on the record.
 
 // The host acting for `binding`: the root's own, or a live frame's member.
@@ -1541,9 +1541,19 @@ static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_n
     return NAV_NOT_FAMILIAR;
 }
 
-// The snapshot, at the ask: the source's activation and whether the
-// target has loaded. A source or a target that is no live window of this
-// page is refused with its line. NOTHING REACHES THAT REFUSAL TODAY, and
+// The snapshot, at the ask: the source's activation, whether the target
+// has loaded, and the source's address and origin (the options'
+// navigation_source), which the request carries to its perform, so it is
+// performed from the document that asked whatever becomes of that
+// document's window before its turn. The source's authority is judged here
+// and at no later point: a source allowed now and replaced, even by a
+// document of another origin, before the frames' turn is still performed,
+// from this record, as HTML starts a navigation at its ask; and no later
+// point reads the source's window, so the document that replaces it lends
+// the request nothing of its own. A source whose address does not fit the
+// record is refused with its line.
+// A source or a target that is no live window of this page is refused
+// with its line. NOTHING REACHES THAT REFUSAL TODAY, and
 // no case does: a frame stops being LIVE once its context is discarded,
 // alone (frame_step) or with an ancestor's (frames_departed_with), and
 // libdom's identity check, which runs before the snapshot, refuses an ask
@@ -1564,6 +1574,17 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
                          : "refused: the window asked to navigate is gone");
         return false;
     }
+    bool fits = s->options.navigation_source != NULL
+        ? s->options.navigation_source(s->options.opaque, from, out->source_url, sizeof(out->source_url),
+                                       &out->source_origin)
+        : os64_strcopy(out->source_url, sizeof(out->source_url), from->url) < sizeof(out->source_url);
+    if (!fits) {
+        yonder_diag_failed(s->options.diag, "navigation",
+            "refused: the asking document's address is too long to carry");
+        return false;
+    }
+    if (s->options.navigation_source == NULL)
+        out->source_origin = from->origin;
     out->transient_activation = yonder_scripts_activation_transient(from);
     out->target_loaded = s->options.navigation_loaded == NULL || s->options.navigation_loaded(s->options.opaque, to);
     out->restrictions = 0;
@@ -1571,31 +1592,17 @@ static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *ta
 }
 
 // At the ask, after a snapshot that found both windows, the verdict is
-// said (a refusal's line; an acceptance marks the root, navs_owed); at the
-// take it is asked again on the documents there now, and a request no
-// longer allowed is dropped with its line (nav_drop_said).
-// NOTHING REACHES THAT DROP TODAY, and no case does: libdom's identity
-// check runs before the take's ask and refuses a request whose source,
-// entry or target document has moved on, and while those hold every input
-// of the verdict is the ask's: the source's host and origin, the
-// activation (the snapshot's, taken at the ask), and the documents above
-// the target, since an ancestor changes its document only by a commit,
-// which discards the target's context. It becomes reachable when the
-// verdict reads something that can change under a current request (the
-// activation now, an origin that can change, as document.domain would
-// make it), or when a target's context outlives an ancestor's commit.
+// said (a refusal's line; an acceptance marks the root, navs_owed). At the
+// take the request is allowed as it stands: the ask judged it, and libdom
+// hands the take a request naming its target alone (frames.h § NAVIGATION,
+// A REQUEST OUTLIVES ITS SOURCE), which libdom has already checked is the
+// document it was asked of.
 static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase)
 {
     yonder_scripts_t *s = opaque;
+    if (phase != OS64_DOM_FRAME_NAV_ENQUEUE)
+        return true;
     NavVerdict verdict = navigation_verdict(s, r);
-    if (phase != OS64_DOM_FRAME_NAV_ENQUEUE) {
-        if (verdict != NAV_ALLOWED) {
-            yonder_diag_failed(s->options.diag, "navigation",
-                "dropped at its turn: no longer allowed for the document that asked");
-            s->nav_drop_said = true;
-        }
-        return verdict == NAV_ALLOWED;
-    }
     if (verdict == NAV_ALLOWED) {
         s->navs_owed = true;
         return true;
@@ -1619,11 +1626,12 @@ static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t 
 {
     NavTake *take = opaque;
     yonder_navigation_t *out = take->out;
-    out->source = host_of_binding(take->root, r->source);
     out->action = r->action;
     out->replace = r->kind == OS64_DOM_NAVIGATE_REPLACE;
     out->activated = r->snapshot.transient_activation;
     os64_strcopy(out->url, sizeof(out->url), r->url);
+    os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);
+    out->origin = r->snapshot.source_origin;
     take->taken = true;
 }
 
@@ -1645,14 +1653,22 @@ bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *
     NavTake take = {root, out, false};
     os64_js_outcome_t outcome;
     os64_memset(&outcome, 0, sizeof(outcome));
-    root->nav_drop_said = false;
     if (os64_dom_context_navigation_dispatch(context, navigation_consume, &take, &outcome) && take.taken)
         return true;
-    // libdom answers BAD_ARGUMENT for a request it held and let go: the
-    // policy refused it (said above) or a document it names has moved on.
-    if (outcome.status == OS64_JS_BAD_ARGUMENT && !root->nav_drop_said)
+    // libdom answers BAD_ARGUMENT for a request it held and let go: its
+    // target's document has moved on, or the policy changed, since the ask.
+    // NOTHING REACHES THAT DROP TODAY: a request waits only until its
+    // task's frames' turn, the page sets its policy once (with its root
+    // context) and never changes it, and in the turn a target's document
+    // changes only by a commit that spends or lets go of its request first
+    // (its own perform, its `src` followed) or takes its context with it
+    // (an ancestor's, whose frames the walk then passes over, and which
+    // the walk makes after theirs).
+    // It becomes reachable when a request waits across a commit of its
+    // target, as one held past its turn would.
+    if (outcome.status == OS64_JS_BAD_ARGUMENT)
         yonder_diag_failed(root->options.diag, "navigation",
-            "dropped at its turn: a document it names has changed since the ask");
+            "dropped at its turn: the document it was to navigate has changed since the ask");
     return false;
 }
 
@@ -1733,7 +1749,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
 // one whose load has begun, and every provider the
 // root gives its page's document (`options.opaque`, and the view's, the
 // images' and the canvas text's when they are that document) given the
-// frame's; its cookies the root's door with the member in the root host's
+// frame's, the view's size told by what its scripts read
+// (os64_dom_view_provider_t.told_by_reads); its cookies the root's door with the member in the root host's
 // place, so they are of the address the frame's document asks as
 // (yonder_scripts_requester, set once its origin is bound: member_asks_as);
 // its navigation timing
@@ -1762,6 +1779,9 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->options.opaque = doc;
     if (m->options.view.opaque == page)
         m->options.view.opaque = doc;
+    // A frame's first answers may come before its box is known (yonder.c's
+    // frame_view): what its scripts read is what the view step compares.
+    m->options.view.told_by_reads = true;
     if (m->options.images.opaque == page)
         m->options.images.opaque = doc;
     if (m->options.canvas_text.opaque == page)
@@ -2003,7 +2023,7 @@ uint64_t yonder_frame_task_next(const yonder_frame_t *f)
 {
     if (!yonder_frame_serves(f))
         return UINT64_MAX;
-    if (yonder_scripts_pending(f->own))
+    if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count)
         return 0;
     uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
     return timer < message ? timer : message;
@@ -2058,6 +2078,21 @@ bool yonder_frame_message_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_animation_fire(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_owed_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_owed_fire(f->own, out);
+}
+
+static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out);
+
+bool yonder_frame_view_step(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out))
+        return false;
+    f->own->view_asked_ms = now_ms(f->own);
+    return view_step(f->own, out);
 }
 
 bool yonder_frame_script_fire(yonder_frame_t *f, os64_js_outcome_t *out)
@@ -3946,12 +3981,14 @@ bool yonder_scripts_history_event(yonder_scripts_t *s, const os64_dom_history_ev
     return true;
 }
 
-bool yonder_scripts_view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
+// `s`'s view step, a root's or a member's. The root's door
+// (yonder_scripts_view_step) refuses a member and keeps the root's cadence;
+// a frame's is asked when its view moved (yonder_frame_view_step).
+static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
-    if (s == NULL || member_refused(s) || s->dead || s->dom == NULL)
+    if (s == NULL || s->dead || s->dom == NULL)
         return false;
-    s->view_asked_ms = now_ms(s);
     s->written = 0;
     s->task_address = NULL;
     if (!os64_dom_view_step(s->dom, out))
@@ -3960,10 +3997,24 @@ bool yonder_scripts_view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     return true;
 }
 
-bool yonder_scripts_view_due(const yonder_scripts_t *s)
+bool yonder_scripts_view_step(yonder_scripts_t *s, os64_js_outcome_t *out)
 {
-    return s != NULL && !s->dead && s->dom != NULL &&
-           now_ms((void *)s) - s->view_asked_ms >= YONDER_SCRIPTS_VIEW_CADENCE_MS;
+    os64_memset(out, 0, sizeof(*out));
+    if (s == NULL || member_refused(s) || s->dead || s->dom == NULL)
+        return false;
+    s->view_asked_ms = now_ms(s);
+    return view_step(s, out);
+}
+
+bool yonder_scripts_view_due(const yonder_scripts_t *s, uint64_t now)
+{
+    return yonder_scripts_view_due_at(s) <= now;
+}
+
+uint64_t yonder_scripts_view_due_at(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->dom != NULL ? s->view_asked_ms + YONDER_SCRIPTS_VIEW_CADENCE_MS
+                                                   : UINT64_MAX;
 }
 
 size_t yonder_scripts_intersections_observed(const yonder_scripts_t *s)
@@ -4114,6 +4165,10 @@ bool yonder_scripts_canvas_bitmap(yonder_scripts_t *s, const os64_html_node_t *n
 void yonder_scripts_canvas_visit_damage(yonder_scripts_t *s,os64_dom_canvas_damage_fn visit,void *opaque)
 {
     if(s)os64_dom_canvas_visit_damage(s->dom,visit,opaque);
+}
+uint64_t yonder_scripts_canvas_touches(const yonder_scripts_t *s)
+{
+    return s ? os64_dom_canvas_touches(s->dom) : 0;
 }
 void yonder_scripts_canvas_painted(yonder_scripts_t *s, const os64_html_node_t *node)
 {

@@ -135,8 +135,7 @@ static void preloads_tell(Page *p)
 {
     if (p->preloads == NULL || p->measuring) return;
     preloads_sync(p->preloads);
-    yonder_scripts_t *host = page_scripts(p);
-    if (host == NULL) host = scripts_for(p->serial);
+    yonder_scripts_t *host = page_host(p);
     for (int32_t i = 0; i < p->preloads->count; i++) {
         StylePreload *entry = &p->preloads->entries[i];
         if (entry->active && entry->settled && !entry->told)

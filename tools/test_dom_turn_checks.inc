@@ -176,7 +176,11 @@ static void dom_turn_check_cases(void)
     os64_dom_canvas_visit_damage(f.binding, turn_damage, NULL);
     check(os64_dom_checks_visited(f.binding) - before == 0,
           "turn checks: and then none is, while nothing draws");
+    uint64_t touches = os64_dom_canvas_touches(f.binding);
+    dom_script(&f, "box.firstChild;k2.width;", "turn checks: reads, no draw");
+    check(os64_dom_canvas_touches(f.binding) == touches, "turn checks: reads touch no canvas");
     dom_script(&f, "x2.fillStyle='red';x2.fillRect(0,0,4,4);", "turn checks: one canvas drawn");
+    check(os64_dom_canvas_touches(f.binding) > touches, "turn checks: a draw touches its canvas");
     before = os64_dom_checks_visited(f.binding);
     turn_damaged = 0;
     os64_dom_canvas_visit_damage(f.binding, turn_damage, NULL);
