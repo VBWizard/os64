@@ -20740,7 +20740,8 @@ static void frames_member_cases(void) {
  * another origin can ask the page, each refused without activation. */
 #define FREV_EVIL "<p id=x>evil</p><script>top.location.href='https://fixture.test/elsewhere'</script>"
 #define FREV_HOLD "<iframe src=k1.html></iframe><iframe src=k2.html></iframe>"
-#define FREV_S "<p id=x>-</p><script>onmessage=function(e){var d=e.data,f=parent.frames;try{" \
+#define FREV_S "<p id=x>-</p><script>function go(u){top.location=u}" \
+    "onmessage=function(e){var d=e.data,f=parent.frames;try{" \
     "if(d=='chain'){f[0].frames[0].location='k3.html';f[0].frames[1].location='k3.html';f[0].location='about:blank';" \
     "f[1].frames[0].location='k3.html';f[1].frames[1].location='k3.html';f[1].location='about:blank';" \
     "f[3].location='t2.html'}" \
@@ -20984,6 +20985,60 @@ static void frames_navigation_review_cases(void) {
     check(fnav_job("https://fixture.test/t2.html")==NULL &&
           frames_record_times("FAILED navigation: dropped at its turn: a document it names has changed since the ask")==1,
           "frame navigation review: the stale ask is dropped and said on the record");
+    frev_drop();
+
+    /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
+     * (#867's second review). The page's own: s's function asks the top
+     * through the context's request, then the page asks for itself; the
+     * page's own ask, the later, is the one performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].go('older');location.href='newer'"),
+          "frame navigation doors: a frame's function asks the page, then the page asks for itself");
+    fnav_rounds();
+    t=fnav_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/newer"),
+          "frame navigation doors: the page's own ask, the later, is performed and the frame's is let go");
+    frev_drop();
+    /* The other order: the page's own ask is let go at the frame's, so
+     * nothing starts after the task, and the frames' turn sends the page
+     * where the frame asked. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("location.href='older';frames[2].go('newer')"),
+          "frame navigation doors: the page asks for itself, then a frame's function asks the page");
+    check(fnav_trip()==NULL && yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation doors: the page's own ask went at the frame's; nothing starts after the task");
+    fnav_rounds();
+    t=fnav_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/newer"),
+          "frame navigation doors: the frame's ask, the later, is performed");
+    frev_drop();
+    /* A frame's `src` and its `location` in one task, each order: the
+     * later is the frame's load. A `src` after the request lets the
+     * request go when the frames' turn follows it. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("var f=document.getElementById('t');f.contentWindow.location.href='t2.html';f.src='k3.html'"),
+          "frame navigation doors: the page asks frame t to go to t2.html, then sets its src to k3.html");
+    fnav_rounds();
+    Page *tf=frames_of(&g.page,"t");
+    check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/k3.html"),
+          "frame navigation doors: the src, the later, is the frame's load");
+    frev_drop();
+    /* A request after the `src` unmarks it at the ask, so the frames' turn
+     * follows nothing and performs the request. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("var f=document.getElementById('t');f.src='k3.html';f.contentWindow.location.href='t2.html'"),
+          "frame navigation doors: the page sets frame t's src, then asks it to go to t2.html");
+    tf=frames_of(&g.page,"t");
+    check(tf!=NULL && !os64_html_iframe_src_marked(tf->frame),
+          "frame navigation doors: the request unmarked the src at its ask");
+    fnav_rounds();
+    tf=frames_of(&g.page,"t");
+    check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/t2.html"),
+          "frame navigation doors: the request, the later, is the frame's load");
     frev_drop();
 }
 

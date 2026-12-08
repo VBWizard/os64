@@ -298,6 +298,16 @@ os64_js_status_t os64_dom_frames_navigation_policy(os64_dom_cluster_t *,
 bool os64_dom_context_navigation_dispatch(os64_dom_context_t *,
     void (*consume)(void *, const os64_dom_frame_nav_request_t *), void *,
     os64_js_outcome_t *);
+/* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door it
+ * came through. An accepted ask lets go of what waited at the context's
+ * other doors: a root's own ask in its binding's queue
+ * (os64_dom_take_navigation), or an iframe's `src` mark
+ * (os64_html_iframe_src_marked). A root's own ask, and a link or form of
+ * its own, let go of the context's request. A host that follows a `src`
+ * mark asks this call to let go of the frame's request: a mark still set
+ * was made after it, or the request's ask would have cleared it. NULL
+ * does nothing. */
+void os64_dom_context_navigation_cancel(os64_dom_context_t *);
 
 #pragma GCC visibility pop
 #endif

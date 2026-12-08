@@ -4249,12 +4249,16 @@ static void frames_follow(Page *p)
             p->frames_placed = placed;
             frames_match(p, doc);
         }
+        // A `src` set is the frame's last ask, so its request still waiting
+        // goes (os64_dom_context_navigation_cancel): a request asked after
+        // the set would have cleared the mark.
         uint64_t src = os64_html_iframe_src_stamp(doc);
         if (src != p->frames_src) {
             p->frames_src = src;
             for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
                 if (!c->frame_going && os64_html_iframe_src_marked(c->frame)) {
                     os64_html_iframe_src_clear(c->frame);
+                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));
                     frame_navigate(c);
                 }
         }
@@ -22300,7 +22304,9 @@ static void root_navigate(Page *p, const char *url, const PageAsk *ask, const ch
 // policy accepted (yonder_scripts_navigations_owed, the mark cleared
 // here), taken from each context and performed in the frames' turn, after
 // the asking task has ended. A context holds the last
-// ask made of it (frames.h). The asks of one task are judged against the
+// ask made of it, through any door (frames.h § NAVIGATION: an accepted
+// request lets go of the page's own ask and of a frame's `src` mark, and
+// each of those lets go of a request). The asks of one task are judged against the
 // state the task left: the root's request, which may replace the page and
 // its whole tree, is TAKEN first, its asker's address and origin copied
 // (a frame's navigation may free the asker's Page), and PERFORMED last, so

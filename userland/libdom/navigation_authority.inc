@@ -137,7 +137,22 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
         cluster->bytes += sizeof(request);
     }
     *context->navigation = request;
+    /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
+     * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
+     * at its ask and the start aborts the one under way, so an ask replaces
+     * the one before it at once: a root's own ask, waiting in its binding's
+     * queue, goes, and a frame's `src` set and not yet followed is
+     * unmarked. What replaced them is not given back if this request is
+     * later refused or goes stale, as HTML does not restart an aborted
+     * navigation. */
+    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
+    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);
     return JS_UNDEFINED;
+}
+
+void d_navigation_cancel(DBrowsingContext *context)
+{
+    if (context && context->navigation) context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
 }
 
 bool d_navigation_dispatch(DBrowsingContext *context,
@@ -178,4 +193,9 @@ bool os64_dom_context_navigation_dispatch(os64_dom_context_t *context,
     os64_js_outcome_t *outcome)
 {
     return d_navigation_dispatch(context, consume, opaque, outcome);
+}
+
+void os64_dom_context_navigation_cancel(os64_dom_context_t *context)
+{
+    d_navigation_cancel(context);
 }

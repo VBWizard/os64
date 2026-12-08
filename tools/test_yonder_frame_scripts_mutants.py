@@ -29,6 +29,8 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+WINDOW = 'userland/libdom/window.c'
+NAVAUTH = 'userland/libdom/navigation_authority.inc'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
 NAV = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=nav bash tools/test_yonder_scripts_host.sh'
 
@@ -487,6 +489,22 @@ mutants = [
     ('nav-commit-drops-hashchange', YONDER,
      '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;', NAV),
+    # For one context one navigation waits, the last asked, whichever door
+    # (#867's second review): a root's own ask lets the context's request
+    # go; an accepted request lets the root's own ask and a frame's src
+    # mark go; following a src mark lets the frame's request go.
+    ('nav-own-ask-keeps-the-request', WINDOW,
+     '    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);',
+     '', NAV),
+    ('nav-request-keeps-the-own-ask', NAVAUTH,
+     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if',
+     '    if (0) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if', NAV),
+    ('nav-request-keeps-the-src-mark', NAVAUTH,
+     '    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);',
+     '', NAV),
+    ('nav-src-keeps-the-request', YONDER,
+     '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',
+     '', NAV),
 ]
 
 caught, missed, unbuilt = [], [], []
