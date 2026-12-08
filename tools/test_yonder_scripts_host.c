@@ -20741,6 +20741,7 @@ static void frames_member_cases(void) {
 #define FREV_EVIL "<p id=x>evil</p><script>top.location.href='https://fixture.test/elsewhere'</script>"
 #define FREV_HOLD "<iframe src=k1.html></iframe><iframe src=k2.html></iframe>"
 #define FREV_S "<p id=x>-</p><script>function go(u){top.location=u}" \
+    "function up(u){parent.location=u}function sib(n,u){parent.frames[n].location=u}" \
     "onmessage=function(e){var d=e.data,f=parent.frames;try{" \
     "if(d=='chain'){f[0].frames[0].location='k3.html';f[0].frames[1].location='k3.html';f[0].location='about:blank';" \
     "f[1].frames[0].location='k3.html';f[1].frames[1].location='k3.html';f[1].location='about:blank';" \
@@ -20799,6 +20800,96 @@ static bool frev_refused_top(Page *p, const char *x, int times) {
 }
 #define FREV_SET "<p id=out>-</p><iframe id=f src=F.html></iframe><iframe id=f2 src=F2.html></iframe>" \
     "<iframe id=s src=S.html></iframe><iframe id=t src=t.html></iframe>"
+#define FREV_DROPPED "FAILED navigation: dropped at its turn: the document it was to navigate has changed since the ask"
+/* A REQUEST OUTLIVES ITS SOURCE (#867's third review; dom/frames.h
+ * § NAVIGATION): once asked, only the target voids a request. The source
+ * s (S.html) asks a target, then in the same task the page does something
+ * to s. Each target is a different walk (the page's request is taken
+ * before the frames' walk and performed after it; a sibling's and a
+ * parent's are frames' requests; a child goes with its source), and each
+ * fate a different way the source's window moves (settled away, a blank
+ * committed at once by the follow, a load started by the follow, a
+ * refused address committing an empty document of an opaque origin at
+ * once). The take and the perform read nothing of the source but the
+ * record its ask made, so every fate of one target shares one path; the
+ * fates are each a case because each moves the window differently.
+ * document.open() replaces no document here (it answers the document over
+ * a running parser), so it is no fate. */
+#define FSRC_P "<iframe id=s src=S.html></iframe>"
+#define FSRC_Q "<iframe id=k src=k1.html></iframe><script>function down(u){frames[0].location=u}</script>"
+static void fsrc_load(const char *html) {
+    const char *html_type="Content-Type: text/html\r\n";
+    frev_answers();
+    fake_answer(NULL,"https://fixture.test/P.html",200,html_type,FSRC_P);
+    fake_answer(NULL,"https://fixture.test/Q.html",200,html_type,FSRC_Q);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+/* The frame load asked for `url`, sent from S.html's address and origin,
+ * and nothing dropped at a take. */
+static bool fsrc_sent_from_s(const char *url) {
+    yonder_trip_t *j=fnav_job(url);
+    return j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") &&
+           !j->metadata.origin.opaque && os64_streq(j->metadata.origin.host,"fixture.test") &&
+           frames_record_times(FREV_DROPPED)==0;
+}
+static void frames_navigation_source_cases(void) {
+    static const char *const fates[]={"remove()","src='about:blank'","src='plain.html'","src='about:nothing'"};
+    static const char *const fate_names[]={"removed","emptied by its src","sent elsewhere by its src",
+        "replaced by a document of an opaque origin"};
+    char js[256],name[192];
+    for (size_t i=0;i<sizeof(fates)/sizeof(fates[0]);i++) {
+        /* The page: the source asks the top, then its window moves. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].go('next');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks the page, then the page moves s");
+        yonder_trip_t *t=fnav_until_trip();
+        snprintf(name,sizeof(name),"frame navigation source: the page, its asker %s, is still sent from it",fate_names[i]);
+        check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") &&
+              os64_streq(t->referrer,"https://fixture.test/S.html") &&
+              !t->metadata.origin.opaque && os64_streq(t->metadata.origin.host,"fixture.test"),name);
+        frev_drop();
+        /* A sibling: s asks t. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].sib(3,'t2.html');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its sibling, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a sibling, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+        /* A parent: s, in frame p, asks p. */
+        fsrc_load("<p id=out>-</p><iframe id=p src=P.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].frames[0].up('t2.html');frames[0].document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its parent, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a parent, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+    }
+    /* A child: q asks its own frame, then the page removes or empties q.
+     * The target goes with its source, the one thing that voids it: no
+     * load, and no drop said, since the walk passes a going frame over. */
+    static const char *const q_fates[]={"remove()","src='about:blank'"};
+    for (size_t i=0;i<sizeof(q_fates)/sizeof(q_fates[0]);i++) {
+        fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].down('k3.html');document.getElementById('q').%s",q_fates[i]);
+        check(frames_js(js),"frame navigation source: q asks its child, then the page moves q");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a child that goes with its asker (%s) is not sent",
+                 fate_names[i]);
+        check(fnav_job("https://fixture.test/k3.html")==NULL && frames_record_times(FREV_DROPPED)==0,name);
+        frev_drop();
+    }
+    /* A child whose asker stays: sent from q's address, the control for
+     * the two above. */
+    fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+    check(frames_js("frames[0].down('k3.html')"),"frame navigation source: q asks its child and stays");
+    fnav_rounds();
+    yonder_trip_t *j=fnav_job("https://fixture.test/k3.html");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/Q.html"),
+          "frame navigation source: a child whose asker stays is sent from it");
+    frev_drop();
+}
 static void frames_navigation_review_cases(void) {
     if (!s_frames_switch) return;
     yonder_trip_t *t;
@@ -20976,15 +21067,18 @@ static void frames_navigation_review_cases(void) {
           os64_streq(t->metadata.origin.host,"fixture.test") && s!=NULL && os64_streq(s->way.url,"about:blank"),
           "frame navigation review: the page is still sent, from the asker's address and origin");
     frev_drop();
-    /* A frame's ask whose asker empties itself first in the walk is
-     * stale at its take: dropped, and said once (DEBTS.md). */
+    /* A frame's ask whose asker empties itself first in the walk: A
+     * REQUEST OUTLIVES ITS SOURCE, so t is still sent, from s's address
+     * and origin as they were at the ask. */
     frev_load(FREV_SET);
     frames_scripts_settle();
     check(frames_js("frames[2].postMessage('self-blank','*')"),"frame navigation review: s asks t, then empties itself");
     fnav_rounds();
-    check(fnav_job("https://fixture.test/t2.html")==NULL &&
-          frames_record_times("FAILED navigation: dropped at its turn: a document it names has changed since the ask")==1,
-          "frame navigation review: the stale ask is dropped and said on the record");
+    yonder_trip_t *j=fnav_job("https://fixture.test/t2.html");
+    s=frames_of(&g.page,"s");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") && os64_streq(j->metadata.origin.host,"fixture.test") &&
+          s!=NULL && os64_streq(s->way.url,"about:blank") && frames_record_times(FREV_DROPPED)==0,
+          "frame navigation review: an asker that empties itself after asking its sibling still sends it");
     frev_drop();
 
     /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
@@ -21040,6 +21134,7 @@ static void frames_navigation_review_cases(void) {
     check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/t2.html"),
           "frame navigation doors: the request, the later, is the frame's load");
     frev_drop();
+    frames_navigation_source_cases();
 }
 
 #include "test_yonder_frames_input.inc"

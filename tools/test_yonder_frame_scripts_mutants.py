@@ -415,8 +415,8 @@ mutants = [
     # The request is from the source: its Referer and initiator, kept at
     # the commit for document.referrer.
     ('nav-request-from-source', YONDER,
-     '    Page *source = ask != NULL && ask->source != NULL ? ask->source : c->parent;',
-     '    Page *source = c->parent;', NAV),
+     '    if (ask != NULL && ask->from != NULL) {\n        os64_strcopy(l->referrer',
+     '    if (0) {\n        os64_strcopy(l->referrer', NAV),
     ('nav-commit-keeps-asker', YONDER,
      '    if (head != NULL && c->load != NULL && c->load->asker) {',
      '    if (head == NULL && c->load != NULL && c->load->asker) {', NAV),
@@ -430,21 +430,27 @@ mutants = [
     ('nav-root-asks-activation', YONDER,
      'page_navigation_replaces(p, yonder_scripts_activation_transient(host))',
      'page_navigation_replaces(p, false)', NAV),
-    # #867's first review round. A removed asker's ask is performed: the
-    # navigations come before the settling.
-    ('nav-asks-before-settle', YONDER,
-     '        if (yonder_scripts_navigations_owed(page_scripts(root)))\n'
-     '            frames_navigations(root);\n'
-     '        if (s_frames_going > 0)\n'
-     '            frames_settle(root);',
-     '        if (s_frames_going > 0)\n'
-     '            frames_settle(root);\n'
-     '        if (yonder_scripts_navigations_owed(page_scripts(root)))\n'
-     '            frames_navigations(root);', NAV),
+    # A REQUEST OUTLIVES ITS SOURCE (#867's third review): the take checks
+    # the target alone, the source's address and origin are recorded at
+    # the ask and travel with the request to its perform.
+    ('nav-request-outlives-source', NAVAUTH,
+     '    request.source = request.entry = NULL;\n',
+     '    if (!navigation_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }\n'
+     '    request.source = request.entry = NULL;\n', NAV),
+    ('nav-source-address-travels', SCRIPTS,
+     '    os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);',
+     '    os64_strcopy(out->from, sizeof(out->from), r->url);', NAV),
+    ('nav-source-origin-travels', SCRIPTS,
+     '    out->origin = r->snapshot.source_origin;',
+     '    out->origin = (way_origin_t){.opaque = true};', NAV),
+    ('nav-source-recorded-at-ask', YONDER,
+     '    page_origin(p, origin);\n    return os64_strcopy(url, cap, page_address(p, &have)) < cap;',
+     '    page_origin(page_root(p), origin);\n    return os64_strcopy(url, cap, page_address(page_root(p), &have)) < cap;',
+     NAV),
     # A frame's replace() of the page's fragment pushes no entry.
     ('nav-fragment-replace-asked', YONDER,
-     '                   nav->action == OS64_DOM_FRAME_NAV_REPLACE};',
-     '                   false};', NAV),
+     'nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};',
+     'nav->replace, false};', NAV),
     # The initiator is the asker's origin, handed down.
     ('nav-initiator-handed-down', YONDER,
      '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer, 0, &from);',
@@ -457,21 +463,12 @@ mutants = [
     # The cold read. Activation is a document's: a commit ends a touch.
     ('nav-commit-ends-touch', YONDER,
      '    c->touched = false;\n    c->touched_us = -1;\n', '', NAV),
-    # The asks of one task: frames walked until none is left, the page's
-    # request taken before any frame's is performed.
+    # The asks of one task: frames walked until none is left.
     ('nav-walk-until-none', YONDER,
-     '    while (frames_navigation_in(root, host, root)) {\n    }\n    if (top_owed)',
+     '    while (frames_navigation_in(root, host, root, &nav)) {\n    }\n    if (top_owed)',
      '    for (int32_t rounds = 0; rounds <= root->frames_count; rounds++)\n'
-     '        if (!frames_navigation_in(root, host, root))\n'
+     '        if (!frames_navigation_in(root, host, root, &nav))\n'
      '            break;\n    if (top_owed)', NAV),
-    ('nav-top-taken-before-frames', YONDER,
-     '    bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);',
-     '    while (frames_navigation_in(root, host, root)) {\n    }\n'
-     '    bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);', NAV),
-    # A drop at the take is said.
-    ('nav-take-drop-said', SCRIPTS,
-     '    if (outcome.status == OS64_JS_BAD_ARGUMENT && !root->nav_drop_said)',
-     '    if (outcome.status == OS64_JS_BAD_ARGUMENT && root == NULL)', NAV),
     # The activation's window and owner.
     ('nav-activation-window', SCRIPTS,
      '    return s != NULL && s->activated_us >= 0 && yonder_now_us() - s->activated_us <= YONDER_ACTIVATION_US;',

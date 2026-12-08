@@ -141,6 +141,13 @@ typedef struct {
     // that no activation asks for replaces while it has not. NULL answers
     // loaded.
     bool (*navigation_loaded)(void *opaque, const yonder_scripts_t *target);
+    // With `frames`, asked as navigation_loaded is: the address (`url`,
+    // `cap` bytes) and origin of the document of `source` (the root host
+    // or a member) as it asks, which the navigation it asks is performed
+    // from whatever becomes of `source` before then. False when the address
+    // does not fit `cap`. NULL answers the host's own `url` and origin.
+    bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
+                              way_origin_t *origin);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -456,17 +463,19 @@ os64_dom_context_t *yonder_frame_context(const yonder_frame_t *frame);
 // program: storage a live binding's providers name). NULL is a no-op.
 void yonder_frame_free(yonder_frame_t *frame);
 // A navigation the policy accepted (scripts.c § The navigation policy), as
-// the frames' turn takes it: the asking document's host (`source`, the
-// root host or a member; NULL when its window is gone), what was asked and
-// the address it resolved to, whether libdom made it a replacement (the
-// target not yet loaded and no activation, or `replace()`), and the
-// source's transient activation when it asked. `source` is borrowed until
-// anything runs script or frees a frame.
+// the frames' turn takes it: what was asked and the address it resolved
+// to, whether libdom made it a replacement (the target not yet loaded and
+// no activation, or `replace()`), the source's transient activation when
+// it asked, and the asking document's address (`from`, the Referer) and
+// origin (the initiator) as they were at the ask. It names no window of
+// the source's: a request outlives its source (frames.h § NAVIGATION),
+// which may have been removed, replaced or navigated since.
 typedef struct {
-    const yonder_scripts_t *source;
     os64_dom_frame_nav_action_t action;
     bool replace, activated;
     char url[OS64_DOM_URL_MAX];
+    char from[OS64_DOM_URL_MAX];
+    way_origin_t origin;
 } yonder_navigation_t;
 // Whether root host `root`'s policy accepted an ask since the mark was
 // last cleared, which the frames' turn does before it takes them: a field

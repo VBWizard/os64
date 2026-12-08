@@ -1012,11 +1012,11 @@ typedef struct Page {
     way_origin_t frame_origin;
     bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
     int32_t frames_count;
-    // `frame_asker`: the address of the document whose ask loaded the
-    // document a frame shows, when that was not its parent (page_navigate),
-    // which its document.referrer is judged from; NULL for its parent, and
-    // for an about:blank document. The Page's, freed with it and replaced
-    // at each commit.
+    // `frame_asker`: the address of the document whose script's navigation
+    // loaded the document a frame shows (page_navigate), as it was at the
+    // ask, which its document.referrer is judged from; NULL when its
+    // parent's `src` loaded it, and for an about:blank document. The
+    // Page's, freed with it and replaced at each commit.
     char *frame_asker;
     // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
     // bits, so a frame owed nothing costs the rotation one compare. A
@@ -4108,9 +4108,11 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
     return NULL;
 }
 
-// WHO ASKS A NAVIGATION (page_navigate): `source`, the Page whose document
-// asked, its address the Referer and its origin the request's initiator
-// (NULL: the target's parent for a frame, the target itself for a root);
+// WHO ASKS A NAVIGATION (page_navigate): `from` and `origin`, the address
+// and origin of the document that asked as they were at its ask
+// (yonder_navigation_t), its Referer and the request's initiator, which
+// outlive that document (NULL `from`: the target's parent for a frame, the
+// target itself for a root, as they are now);
 // `by_person`, a person's input on it asked rather than the page itself,
 // which a root's request carries (WAY_BY_PERSON) and a frame's load does
 // not, its request having no such bit until F.10.3 adds one;
@@ -4120,7 +4122,8 @@ static Page *frames_child_of(Page *p, const os64_html_node_t *element)
 // navigation obeys (page_go_url). A frame's navigations step no history
 // either way (DEBTS.md).
 typedef struct {
-    Page *source;
+    const char *from;
+    const way_origin_t *origin;
     bool by_person, replace, replace_asked;
 } PageAsk;
 
@@ -4326,11 +4329,10 @@ static bool s_frames_hosts_moved;
 // count moved) are marked going; each Page's frames follow its document;
 // the navigations its policy accepted are performed (frames_navigations,
 // one compare when none was); while any Page is going, the going are
-// settled. The navigations come BEFORE the settling, as a rule: a frame
-// removed in the task that asked is still LIVE until frames_settle
-// departs it and frees its Page, so its ask is taken and performed from
-// its address and origin (Firefox performs it too; the host's asker case
-// guards the order). And a tree nobody hears
+// settled. A navigation is performed from the address and origin its
+// asker had at the ask, which the request carries, so an asker that this
+// turn's following empties or replaces, or its settling frees, changes
+// nothing about it (Firefox performs a removed asker's too). And a tree nobody hears
 // has its steps done while its mark is up (frames_unheard_turn), one
 // compare a root when it is not. A host that retired or went this pass
 // (s_frames_hosts_moved) puts up the mark of every root nobody hears now.
@@ -4480,8 +4482,8 @@ typedef struct FrameLoad {
     char url[OS64_FETCH_URL_MAX];       // asked
     // Who asked (page_navigate): the asking document's address, the
     // request's Referer, and its origin, the request's initiator; `asker`
-    // when that was not the frame's parent, which its commit keeps
-    // (Page.frame_asker).
+    // when a script's navigation asked it rather than its parent's `src`,
+    // which its commit keeps (Page.frame_asker).
     char referrer[OS64_FETCH_URL_MAX];
     way_origin_t initiator;
     bool asker;
@@ -4600,8 +4602,8 @@ static bool page_encrypted(Page *p)
 // load has begun (frame_load_task), and its
 // referrer in `referrer` (`cap` bytes), the Referer
 // the address of the document that asked for it gives a request for it by
-// the default policy (way_referrer): its parent's, or the other document's
-// that navigated it (Page.frame_asker); an inheriting document is its
+// the default policy (way_referrer): its parent's, or that of the document
+// whose script navigated it (Page.frame_asker); an inheriting document is its
 // parent's own address. So none when that is no http or https page.
 static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap)
 {
@@ -4820,7 +4822,8 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     else
         page_origin(c->parent, &c->frame_origin);
     c->frame_navigated = true;
-    // Who asked for this document, when not its parent (FrameLoad.asker):
+    // Who asked for this document, when a script's navigation did
+    // (FrameLoad.asker):
     // a load's commit keeps the address; with no memory for it the parent's
     // address stands in.
     os64_free(c->frame_asker);
@@ -5042,11 +5045,15 @@ static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
     l->local = verdict == WAY_FRAME_LOCAL;
     l->slot = -1;
     os64_strcopy(l->url, sizeof(l->url), url);
-    Page *source = ask != NULL && ask->source != NULL ? ask->source : c->parent;
     size_t cap;
-    os64_strcopy(l->referrer, sizeof(l->referrer), page_address(source, &cap));
-    page_origin(source, &l->initiator);
-    l->asker = source != c->parent;
+    if (ask != NULL && ask->from != NULL) {
+        os64_strcopy(l->referrer, sizeof(l->referrer), ask->from);
+        l->initiator = *ask->origin;
+    } else {
+        os64_strcopy(l->referrer, sizeof(l->referrer), page_address(c->parent, &cap));
+        page_origin(c->parent, &l->initiator);
+    }
+    l->asker = ask != NULL && ask->from != NULL;
     c->load = l;
     s_frame_loads++;
     s_frame_queued++;
@@ -20903,6 +20910,28 @@ static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
     return p == NULL || p->loaded;
 }
 
+// THE ASKER'S RECORD (scripts.h, the options' navigation_source), asked
+// beside navigation_loaded at each ask: the address and origin of
+// `source`'s Page (page_address, page_origin), which the request carries
+// to its perform, so it is performed from them whatever becomes of that
+// Page by then. A host no Page holds answers the empty address and an
+// opaque origin, which send no Referer and claim no origin's authority.
+static bool navigation_source(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
+                              way_origin_t *origin)
+{
+    (void)opaque;
+    Page *p = page_of_host(source);
+    size_t have;
+    if (p == NULL) {
+        url[0] = '\0';
+        os64_memset(origin, 0, sizeof(*origin));
+        origin->opaque = true;
+        return true;
+    }
+    page_origin(p, origin);
+    return os64_strcopy(url, cap, page_address(p, &have)) < cap;
+}
+
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
                                       yonder_diag_t *diag, bool modern)
@@ -20942,7 +20971,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
         .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
         .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
-        .navigation_loaded = navigation_loaded};
+        .navigation_loaded = navigation_loaded, .navigation_source = navigation_source};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
@@ -22261,17 +22290,16 @@ static void frame_fragment_go(Page *c, const char *url)
 // or a root, to `url`, an absolute address, asked as `ask` says (PageAsk). A
 // frame's is a fragment navigation when only the fragment differs from its
 // document's address (frame_fragment_go), else its load
-// (frame_navigate_to); a root's is page_go_url's, from the asking
-// document's address and with its origin, handed down and never rebuilt
-// from the address (an about:blank frame's origin is its parent's), as a
-// frame's load takes it (FrameLoad.initiator). It carries a GET and
-// nothing more: no method, body or enctype, which a form's POST in a frame
-// needs (F.10.3 adds them). `ask` may be NULL for a frame (asked by its
-// parent), never for a root. It judges nothing about who may ask: the
-// policy did (scripts.c § The navigation policy), and a person's input on
-// a document is its own.
-static void root_navigate(Page *p, const char *url, const PageAsk *ask, const char *from,
-                          const way_origin_t *origin);
+// (frame_navigate_to); a root's is page_go_url's (root_navigate), from the
+// asking document's address and with its origin as the ask recorded them
+// (PageAsk), never rebuilt from the address (an about:blank frame's origin
+// is its parent's), as a frame's load takes them (FrameLoad.initiator). It
+// carries a GET and nothing more: no method, body or enctype, which a
+// form's POST in a frame needs (F.10.3 adds them). `ask` may be NULL for a
+// frame (asked by its parent), never for a root. It judges nothing about
+// who may ask: the policy did, at the ask (scripts.c § The navigation
+// policy), and a person's input on a document is its own.
+static void root_navigate(Page *p, const char *url, const PageAsk *ask);
 static void page_navigate(Page *p, const char *url, const PageAsk *ask)
 {
     if (p->parent != NULL) {
@@ -22282,19 +22310,22 @@ static void page_navigate(Page *p, const char *url, const PageAsk *ask)
             frame_navigate_to(p, url, ask);
         return;
     }
-    Page *source = ask->source != NULL ? ask->source : p;
-    size_t cap;
-    way_origin_t origin;
-    page_origin(source, &origin);
-    root_navigate(p, url, ask, page_address(source, &cap), &origin);
+    root_navigate(p, url, ask);
 }
 
-// Root `p`'s navigation to `url` as `ask` says, from address `from` and
-// origin `origin`, the asking document's (page_navigate), copied when
-// its Page may go before the navigation is made (frames_navigations).
-static void root_navigate(Page *p, const char *url, const PageAsk *ask, const char *from,
-                          const way_origin_t *origin)
+// Root `p`'s navigation to `url` as `ask` says: from the address and with
+// the origin the ask recorded, or with none recorded the root's own.
+static void root_navigate(Page *p, const char *url, const PageAsk *ask)
 {
+    size_t cap;
+    way_origin_t own;
+    const char *from = ask->from;
+    const way_origin_t *origin = ask->origin;
+    if (from == NULL) {
+        from = page_address(p, &cap);
+        page_origin(p, &own);
+        origin = &own;
+    }
     page_go_url(page_scripts(p), url, ask->replace_asked, ask->replace, p == &g.page, from, origin, from,
                 ask->by_person ? WAY_BY_PERSON : WAY_BY_PAGE, frames_diag(p));
 }
@@ -22306,12 +22337,14 @@ static void root_navigate(Page *p, const char *url, const PageAsk *ask, const ch
 // the asking task has ended. A context holds the last
 // ask made of it, through any door (frames.h § NAVIGATION: an accepted
 // request lets go of the page's own ask and of a frame's `src` mark, and
-// each of those lets go of a request). The asks of one task are judged against the
-// state the task left: the root's request, which may replace the page and
-// its whole tree, is TAKEN first, its asker's address and origin copied
-// (a frame's navigation may free the asker's Page), and PERFORMED last, so
-// a frame's navigation that commits at once (about:blank, a failure) does
-// not make it stale. The frames' walk takes a Page's frames before the
+// each of those lets go of a request). A request carries what it needs of
+// its asker, the address and origin it asked from (yonder_navigation_t),
+// so what becomes of the asker after the ask (removed, emptied, navigated,
+// replaced by a document of another origin) changes nothing about it; only
+// its target's departure voids it. The root's request, which may replace
+// the page and its whole tree, is taken before the frames' walk and
+// PERFORMED after it, so the frames' navigations of the same task are made
+// before it can replace their tree. The frames' walk takes a Page's frames before the
 // Page itself, so a navigation that lets a frame's frames go comes after
 // theirs, and starts again after each perform, which may have freed Pages,
 // until a walk performs nothing: each perform spends a request and runs no
@@ -22319,58 +22352,44 @@ static void root_navigate(Page *p, const char *url, const PageAsk *ask, const ch
 // `s_frames_nav_walks` counts the turns that took, for the host's counting
 // case.
 static uint64_t s_frames_nav_walks;
-static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p);
-static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav, const char *from,
-                                      const way_origin_t *origin);
+static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yonder_navigation_t *nav);
+static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav);
 static void frames_navigations(Page *root)
 {
     s_frames_nav_walks++;
     yonder_scripts_t *host = page_scripts(root);
     yonder_scripts_navigations_clear(host);
-    yonder_navigation_t top;
-    char from[OS64_FETCH_URL_MAX];
-    way_origin_t origin;
+    yonder_navigation_t top, nav;
     bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);
-    if (top_owed) {
-        Page *source = page_of_host(top.source);
-        size_t cap;
-        os64_strcopy(from, sizeof(from), page_address(source != NULL ? source : root, &cap));
-        page_origin(source != NULL ? source : root, &origin);
-    }
-    while (frames_navigation_in(root, host, root)) {
+    while (frames_navigation_in(root, host, root, &nav)) {
     }
     if (top_owed)
-        frames_navigation_perform(root, &top, from, &origin);
+        frames_navigation_perform(root, &top);
 }
 
 // The first frame in `p`'s tree, frames before their Page, holding an
-// accepted request, taken and performed: true when one was (the walk goes
-// again), false for none.
-static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p)
+// accepted request, taken into `nav` (one record for the whole walk, so the
+// recursion's frames hold none) and performed: true when one was (the walk
+// goes again), false for none.
+static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yonder_navigation_t *nav)
 {
     for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
-        if (frames_navigation_in(root, host, c))
+        if (frames_navigation_in(root, host, c, nav))
             return true;
     os64_dom_context_t *context = p == root || p->frame_going ? NULL : yonder_frame_context(p->frame_host);
-    yonder_navigation_t nav;
-    if (context == NULL || !yonder_scripts_navigation_take(host, context, &nav))
+    if (context == NULL || !yonder_scripts_navigation_take(host, context, nav))
         return false;
-    frames_navigation_perform(p, &nav, NULL, NULL);
+    frames_navigation_perform(p, nav);
     return true;
 }
 
-// `nav`, taken from `p`'s context, performed. A root's goes from `from`
-// and `origin`, its asker's as the take found them.
-static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav, const char *from,
-                                      const way_origin_t *origin)
+// `nav`, taken from `p`'s context, performed from the address and origin
+// its asker had at the ask.
+static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
 {
-    PageAsk ask = {p->parent != NULL ? page_of_host(nav->source) : NULL, false, nav->replace,
-                   nav->action == OS64_DOM_FRAME_NAV_REPLACE};
+    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};
     if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
-        if (p->parent != NULL)
-            page_navigate(p, nav->url, &ask);
-        else
-            root_navigate(p, nav->url, &ask, from, origin);
+        page_navigate(p, nav->url, &ask);
     } else if (p->parent != NULL) {
         // A frame's reload is a load of its own address, from itself
         // (libdom's source for a reload is its target), never a fragment
