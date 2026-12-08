@@ -1406,6 +1406,23 @@ static const os64_html_document_t *page_doc(const Page *p)
     return p->way.doc != NULL ? p->way.doc : p->plain;
 }
 
+// `p` shows `doc` from now on, NULL for none. Every assignment of a frame
+// Page's document is made here, so a frame's document names that Page in
+// its embedder slot exactly while the Page shows it, and a document the
+// Page leaves, which may outlive it (a cluster's), names none: what lets
+// page_of_doc answer a frame without a walk. A root is found by a compare
+// (page_of_doc), and its document's slot is not set. Called with the old
+// document still alive, since its slot is read.
+static void page_doc_set(Page *p, os64_html_document_t *doc)
+{
+    os64_html_document_t *old = p->way.doc;
+    if (old != NULL && old->embedder == p)
+        old->embedder = NULL;
+    p->way.doc = doc;
+    if (doc != NULL && p->parent != NULL)
+        doc->embedder = p;
+}
+
 static os64_page_t *page_model(const Page *p)
 {
     return p->way.model != NULL ? p->way.model : p->plain_model;
@@ -1646,13 +1663,6 @@ static void pictures_free(Page *p)
     p->sizes_said = false;
 }
 
-// The frame whose canvas was last marked (canvas_damage_mark), kept so a
-// frame's canvas damaged at every display frame (a game's) finds its Page
-// by a compare: trusted only while that Page still holds the document, and
-// forgotten when the Page is cleared (page_clear), so it never names a
-// Page that has gone.
-static Page *s_canvas_frame;
-
 static void diag_frames(Page *p);
 static void diag_elements(yonder_diag_t *d, Page *p);
 static void page_clear(Page *p)
@@ -1674,8 +1684,6 @@ static void page_clear(Page *p)
     p->frames_wait_set = p->frames_wait_due = 0;
     p->frames_owed = false;
     page_children_free(p);
-    if (s_canvas_frame == p)
-        s_canvas_frame = NULL;
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
     fs_page_going(p);
@@ -1716,8 +1724,9 @@ static void page_clear(Page *p)
     for (int32_t i = 0; i < p->way.nflipped; i++)
         os64_html_release(p->way.doc, p->way.flipped[i]);
     p->way.nflipped = 0;
-    yonder_scripts_document_free(p->way.doc, p->state);
-    p->way.doc = NULL;
+    os64_html_document_t *doc = p->way.doc;
+    page_doc_set(p, NULL);
+    yonder_scripts_document_free(doc, p->state);
     way_page_clear(&p->way);
     os64_page_request_free(&p->sent);
     os64_free(p->box_scrolls);
@@ -3794,6 +3803,9 @@ typedef struct {
     Page *at;
 } PageWalk;
 
+// The walks begun (page_walk_first; the host's cases read it).
+static uint64_t s_page_walks;
+
 static Page *page_walk_next(PageWalk *w)
 {
     Page *p = w->at;
@@ -3808,6 +3820,7 @@ static Page *page_walk_next(PageWalk *w)
 
 static Page *page_walk_first(PageWalk *w)
 {
+    s_page_walks++;
     w->nroots = w->next = 0;
     w->at = NULL;
     w->roots[w->nroots++] = &g.page;
@@ -3995,7 +4008,7 @@ static void page_child_free(Page *child)
     if (child->frame != NULL)
         os64_html_release(child->frame_doc, child->frame);
     if (child->frame_doc_cluster) {
-        child->way.doc = NULL;
+        page_doc_set(child, NULL);
         child->state = NULL;
     }
     yonder_paint_cache_free(child->frame_paint_cache);
@@ -4181,7 +4194,7 @@ static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_h
         os64_html_document_free(blank);
         return NULL;
     }
-    child->way.doc = blank;
+    page_doc_set(child, blank);
     child->state = state;
     child->scripting = p->scripting;
     child->modern = p->modern;
@@ -4832,9 +4845,11 @@ static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *
     frame_document_leave(c);
     os64_page_free(c->way.model);
     c->way.model = NULL;
+    os64_html_document_t *old = c->way.doc;
+    page_doc_set(c, NULL);
     if (!c->frame_doc_cluster)
-        yonder_scripts_document_free(c->way.doc, c->state);
-    c->way.doc = doc;
+        yonder_scripts_document_free(old, c->state);
+    page_doc_set(c, doc);
     c->state = state;
     c->frame_doc_cluster = false;
     os64_strcopy(c->way.url, sizeof(c->way.url), url);
@@ -4920,18 +4935,18 @@ static void frame_load_end(Page *c, bool keep)
     yonder_mail_drop(l->mail);
     os64_free(l->bytes);
     if (l->parser != NULL && keep) {
-        c->way.doc = os64_html_parser_finish(l->parser);
+        page_doc_set(c, os64_html_parser_finish(l->parser));
     } else if (l->parser != NULL && c->frame_doc_cluster) {
+        page_doc_set(c, NULL);
         (void)os64_html_parser_abandon(l->parser);
-        c->way.doc = NULL;
         c->state = NULL;
     } else if (l->parser != NULL) {
         os64_page_free(c->way.model);
         c->way.model = NULL;
         os64_page_state_free(c->state);
         c->state = NULL;
+        page_doc_set(c, NULL);
         os64_html_parser_destroy(l->parser);
-        c->way.doc = NULL;
     }
     if (l->state == FRAME_LOAD_QUEUED) {
         s_frame_queued--;
@@ -6665,14 +6680,13 @@ static Page *page_of_doc(const os64_html_document_t *doc);
 
 // The frame Page whose document is `doc`, under any root page_of_doc knows
 // (on screen, held, waiting for its sheets, arriving): the providers'
-// frame arm (frame_current). NULL for a root's document, for none, and for
-// a going frame. Asked only of a document other than the page on screen's,
-// so that page's own reads pay one compare; the walk is page_of_doc's,
-// over its roots and their frames.
+// frame arm (frame_current). NULL for a root's document and for none. A
+// going frame is answered too, and frame_current reads it as a frame with
+// nothing laid out, so a read there answers zeros, never an exception.
 static Page *frame_of_doc(const os64_html_document_t *doc)
 {
     Page *p = page_of_doc(doc);
-    return p != NULL && p->parent != NULL && !p->frame_going ? p : NULL;
+    return p != NULL && p->parent != NULL ? p : NULL;
 }
 
 // Root `p`'s document: the stream's Page's is its parser's while it arrives
@@ -19750,17 +19764,14 @@ static bool unseen_canvas_keep(const os64_html_node_t *node, CanvasUnseen why)
     return true;
 }
 
-// The walks page_of_doc made for a frame's canvas the memo did not hold,
-// each over the roots and their frames (at most WAY_FRAME_TREE_MAX).
-static uint64_t s_canvas_page_walks;
 // The damage visits script_rebuild made (the host's cases read it).
 static uint64_t s_canvas_visits;
 
 // A canvas's damage, visited from the root `opaque`, whose binding's visit
 // takes its frames' canvases too (os64_dom_canvas_visit_damage): each is
 // marked in the Page whose document holds it, the root's found by one
-// compare, a frame's by the memo (s_canvas_frame) or else page_of_doc's
-// walk. A canvas a going frame or one with no box holds is seen by no view
+// compare, a frame's by page_of_doc (its document's slot, no walk). A
+// canvas a going frame or one with no box holds is seen by no view
 // (frame_on_screen), and one in a frame that has no tree shows nothing:
 // each marks nothing and is acknowledged unseen.
 static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_t width,uint32_t height,
@@ -19768,16 +19779,7 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
 {
     Page *root=opaque;
     const os64_html_document_t *doc=os64_html_node_owner(node);
-    Page *p=root;
-    if(doc!=page_doc(root)){
-        if(s_canvas_frame!=NULL && page_doc(s_canvas_frame)==doc){
-            p=s_canvas_frame;
-        }else{
-            s_canvas_page_walks++;
-            p=page_of_doc(doc);
-            if(p!=NULL && p->parent!=NULL)s_canvas_frame=p;
-        }
-    }
+    Page *p=doc==page_doc(root)?root:page_of_doc(doc);
     // A frame with no tree shows nothing of its canvases, and its first
     // layout marks its whole view (frames_mark): their damage is
     // acknowledged unseen, or it would be visited after every touch.
@@ -23587,13 +23589,12 @@ static uint64_t resizes_next(void)
 // the page keeps its own. One to an entry of another document fetches it
 // and moves the session when it arrives (session_go, g.traversing).
 
-// The page whose document `doc` is: on screen, held by stream_finish,
-// waiting for its sheets, or arriving, or a frame of any of them. NULL for
-// none.
-static Page *page_of_doc(const os64_html_document_t *doc)
+#ifdef YONDER_PAGE_OF_DOC_CHECK
+// page_of_doc's answer found by walking every Page (PageWalk), which is
+// what the slot must agree with: the host build asks it beside every
+// answer.
+static Page *page_of_doc_walked(const os64_html_document_t *doc)
 {
-    if (doc == NULL)
-        return NULL;
     PageWalk w;
     for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
         if (p != &g.stream.page) {
@@ -23604,6 +23605,41 @@ static Page *page_of_doc(const os64_html_document_t *doc)
         }
     }
     return NULL;
+}
+#endif
+
+// The page whose document `doc` is: on screen, held by stream_finish,
+// waiting for its sheets, or arriving, or a frame of any of them. NULL for
+// none, and for a document no Page shows now (one a frame left, a
+// cluster's). The roots in their roles are compared, as the walk orders
+// them; a frame is the one its document's embedder slot names
+// (page_doc_set), so no frame is visited.
+static Page *page_of_doc(const os64_html_document_t *doc)
+{
+    if (doc == NULL)
+        return NULL;
+    Page *p = NULL, *held = g.finishing.page;
+    if (page_doc(&g.page) == doc)
+        p = &g.page;
+    else if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page &&
+             page_doc(held) == doc)
+        p = held;
+    else if (g.coming.active && page_doc(&g.coming.page) == doc)
+        p = &g.coming.page;
+    else if (g.stream.active && g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc)
+        p = stream_page();
+    else
+        p = doc->embedder;
+#ifdef YONDER_PAGE_OF_DOC_CHECK
+    uint64_t walks = s_page_walks;
+    Page *walked = page_of_doc_walked(doc);
+    s_page_walks = walks;
+    if (walked != p) {
+        os64_debug_log("yonder: page_of_doc's slot and its walk disagree");
+        __builtin_trap();
+    }
+#endif
+    return p;
 }
 
 // The arriving page's scripts are the stream's until stream_finish gives

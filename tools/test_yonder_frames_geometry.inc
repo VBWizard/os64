@@ -44,6 +44,7 @@ static void frames_reads_unshown(const char *html_type);
 static void frames_reads_owed(const char *html_type);
 static void frames_view_cadence(const char *html_type);
 static void frames_view_rule(const char *html_type);
+static void frames_doc_slot(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
         return;
@@ -77,7 +78,6 @@ static void frames_geometry_round(void) {
      * it, though the frame's binding holds it, and marks its texels where
      * they show (a texel more on each side), as one part, a canvas's. */
     uint32_t parts=s_damage_since.parts_canvas, whole=s_damage_since.whole[WHOLE_FRAME];
-    uint64_t walks=s_canvas_page_walks;
     s_parts_reach=(os64_gui_rect_t){0,0,0,0};
     check(frames_js("var x=document.getElementById('a').contentDocument.getElementById('c').getContext('2d');"
                     "x.fillStyle='#ffff00';x.fillRect(10,10,5,5)"),
@@ -85,20 +85,17 @@ static void frames_geometry_round(void) {
     check(s_damage_since.parts_canvas==parts+1 && s_damage_since.whole[WHOLE_FRAME]==whole &&
           frames_reach_is(122,72,14,14),
           "frames canvas: a parent script's drawing on a frame's canvas is marked where it shows");
-    check(s_canvas_page_walks<=walks+1 && s_canvas_frame==a,
-          "frames canvas: a frame's damaged canvas finds its Page by one walk at most, and keeps it");
-    walks=s_canvas_page_walks;
     uint64_t marks=s_cost.canvas_marks;
     for (int i=0;i<100;i++)
         (void)frames_js("document.getElementById('a').contentDocument.getElementById('c').getContext('2d')"
                         ".fillRect(10,10,5,5)");
     /* Each pass draws, so each pass's visit marks the canvas again. */
-    check(s_cost.canvas_marks>=marks+100 && s_canvas_page_walks==walks,
-          "frames canvas: a frame's canvas damaged in 100 passes in a row is marked in each and walks for none");
+    check(s_cost.canvas_marks>=marks+100,
+          "frames canvas: a frame's canvas damaged in 100 passes in a row is marked in each");
     marks=s_cost.canvas_marks;
     check(frames_js("document.getElementById('k').getContext('2d').fillRect(0,0,5,5)") &&
-          s_cost.canvas_marks>marks && s_canvas_page_walks==walks,
-          "frames canvas: the root's damaged canvas finds its Page with no walk");
+          s_cost.canvas_marks>marks,
+          "frames canvas: the root's damaged canvas is marked too");
     px=stand_in_shot();
     check(frames_px(px,129,79)==0xffff00u && frames_px(px,114,64)==0xff0000u,
           "frames canvas: a parent script's drawing is drawn in the frame");
@@ -186,45 +183,47 @@ static void frames_geometry_round(void) {
                     "document.getElementById('a').remove();x.fillRect(0,0,5,5)") &&
           s_damage_since.parts_canvas==parts,
           "frames canvas: a canvas drawn in a going frame marks nothing");
-    check(s_canvas_frame==a,"frames canvas: the memo still names the going frame, which is alive");
+    check(a->frame_going && page_of_doc(page_doc(a))==a,
+          "frames canvas: a going frame's document still answers its Page, which is alive");
     frames_load_drop();
-    check(s_canvas_frame==NULL,"frames canvas: the memo forgets a frame when its Page is freed");
     /* The unseen list is the program's and lives as long as it does:
      * freed here for the heap's count. */
     os64_free(s_unseen_canvases);
     s_unseen_canvases=NULL;
     s_nunseen_canvases=s_unseen_cap=0;
 
-    /* Two frames' canvases drawn in turn: the memo names the frame whose
-     * document holds the canvas, never the last one found, so each turn
-     * walks once and marks the frame it is in. A paint after each turn
-     * spends its damage, which is otherwise visited again at the next. */
+    /* Eight frames' canvases drawn in each of 100 passes: each visit finds
+     * every one's Page by its document's slot (page_of_doc), and none walks
+     * the Pages to find one. The visit is asked again after each pass's
+     * task, of the damage no paint has spent, and counted alone. */
     fake_answer(NULL,"https://fixture.test/cv.html",200,html_type,FRAMES_CANVAS_CHILD);
-    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=cv.html></iframe><iframe id=b src=cv.html></iframe>",
-                     "https://fixture.test/page",true);
+    char eight[2048];
+    size_t at=(size_t)snprintf(eight,sizeof(eight),"%s",FRAMES_PAINT_PARENT);
+    for (int i=0;i<8 && at<sizeof(eight);i++)
+        at+=(size_t)snprintf(eight+at,sizeof(eight)-at,"<iframe id=f%d src=cv.html style='left:%dpx;top:%dpx'></iframe>",
+                             i,(i%4)*195,50+(i/4)*120);
+    frames_load_page(eight,"https://fixture.test/page",true);
     frames_scripts_settle();
     frames_resources();
     (void)frames_lay_all();
-    a=frames_of(&g.page,"a");
-    Page *b=frames_of(&g.page,"b");
-    /* Each child's own script drew at its load: that damage painted first. */
     frames_scripts_settle();
     os64_free(stand_in_shot());
-    static const char *const draw_in="document.getElementById('%s').contentDocument.getElementById('c')"
-        ".getContext('2d').fillRect(0,0,5,5)";
-    char draw[200];
-    bool memo_follows=a!=NULL && b!=NULL;
-    /* The first turn draws in the frame the memo does not name. */
-    Page *first=s_canvas_frame==a ? b : a, *second=first==a ? b : a;
-    for (int i=0;memo_follows && i<4;i++) {
-        Page *f=i%2==0 ? first : second;
-        walks=s_canvas_page_walks;
-        snprintf(draw,sizeof(draw),draw_in,f==a ? "a" : "b");
-        memo_follows=frames_js(draw) && s_canvas_frame==f && s_canvas_page_walks==walks+1;
-        os64_free(stand_in_shot());
+    bool found=true;
+    uint64_t walks=0;
+    for (int pass=0;pass<100 && found;pass++) {
+        found=frames_js("for(var i=0;i<8;i++)document.getElementById('f'+i).contentDocument.getElementById('c')"
+                        ".getContext('2d').fillRect(0,0,5,5)");
+        uint64_t before=s_page_walks, marked=s_cost.canvas_marks;
+        s_nunseen_canvases=0;
+        yonder_scripts_canvas_visit_damage(g.page.scripts,canvas_damage_mark,&g.page);
+        canvases_unseen_acknowledge(&g.page);
+        walks+=s_page_walks-before;
+        found=found && s_cost.canvas_marks==marked+8;
     }
-    check(memo_follows,"frames canvas: two frames' canvases drawn in turn each find their own frame, one walk a turn");
+    check(found && walks==0,"frames canvas: eight frames' canvases drawn in 100 passes find their Pages with no walk");
     frames_load_drop();
+
+    frames_doc_slot(html_type);
 
     /* A frame that never had a tree (display:none from the start): its
      * canvas's damage is acknowledged unseen, so a later visit has nothing
@@ -609,6 +608,63 @@ static void frames_view_cadence(const char *html_type) {
     frames_scripts_settle();
     check(s_frames_view_steps==steps+1 && os64_streq(frames_read("A.n"),"2") && !a->frame_view_owed,
           "frames cadence: the view step owed after it runs once the clock reaches it");
+    frames_load_drop();
+}
+
+/* A DOCUMENT KNOWS ITS PAGE (page_of_doc, page_doc_set): forty frames, the
+ * last read a thousand times in a task, walk no Page more than ten reads
+ * do; a touched about:blank, which the cluster keeps, answers no Page once
+ * its frame navigates, and the new document answers the frame; a removed
+ * frame's reads answer zeros, not an exception; and a document the
+ * cluster keeps past its frame's free answers no Page. The host build
+ * compares every answer with a walk (YONDER_PAGE_OF_DOC_CHECK). */
+static void frames_doc_slot(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/q.html",200,html_type,"<style>body{margin:0}</style><p id=x>q</p>");
+    char html[8192];
+    size_t at=(size_t)snprintf(html,sizeof(html),"%s<p id=r hidden></p>",FRAMES_PAINT_PARENT);
+    for (int i=0;i<40 && at<sizeof(html);i++)
+        at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe id=q%d src=q.html></iframe>",i);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_reads_settle();
+    static const char *const reads="(function(){var F=document.getElementById('q39').contentWindow,D=F.document,w=0;"
+        "for(var i=0;i<%d;i++){w+=D.getElementById('x').getBoundingClientRect().width>0?1:0;"
+        "w+=F.getComputedStyle(D.getElementById('x')).display=='block'?1:0;w+=F.innerWidth>0?1:0}return w})()";
+    char code[1024];
+    snprintf(code,sizeof(code),reads,10);
+    frames_scripts_settle();
+    uint64_t before=s_page_walks;
+    check(os64_streq(frames_read(code),"30"),"frames doc: the fortieth frame read ten times");
+    uint64_t ten=s_page_walks-before;
+    snprintf(code,sizeof(code),reads,1000);
+    frames_scripts_settle();
+    before=s_page_walks;
+    check(os64_streq(frames_read(code),"3000") && s_page_walks-before==ten,
+          "frames doc: forty frames, the last read a thousand times, walk no Page more than ten reads do");
+    frames_load_drop();
+
+    fake_answer(NULL,"https://fixture.test/n.html",200,html_type,"<style>body{margin:0}</style><p id=x>n</p>");
+    frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_reads_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && frames_js("document.getElementById('a').contentDocument.body.textContent='touched'"),
+          "frames doc: the parent touches its frame's about:blank");
+    const os64_html_document_t *blank=a!=NULL ? page_doc(a) : NULL;
+    bool kept=a!=NULL && a->frame_doc_cluster;
+    check(kept && page_of_doc(blank)==a,"frames doc: the touched about:blank is the cluster's and answers its frame");
+    check(frames_js("document.getElementById('a').src='n.html'"),"frames doc: the frame navigates");
+    frames_reads_settle();
+    a=frames_of(&g.page,"a");
+    check(kept && a!=NULL && page_doc(a)!=blank && page_of_doc(blank)==NULL && page_of_doc(page_doc(a))==a,
+          "frames doc: the document the frame left answers no Page, and the new one answers the frame");
+    const os64_html_document_t *shown=a!=NULL ? page_doc(a) : NULL;
+    bool kept_new=a!=NULL && a->frame_doc_cluster;
+    check(os64_streq(frames_read("(function(){var f=document.getElementById('a'),D=f.contentDocument,b=D.body;f.remove();"
+                                 "try{return [b.offsetWidth,b.getBoundingClientRect().width,String(D.elementFromPoint(1,1))]"
+                                 ".join()}catch(e){return e.name}})()"),"0,0,null"),
+          "frames doc: a removed frame's reads answer zeros and no element, not an exception");
+    frames_reads_settle();
+    check(frames_of(&g.page,"a")==NULL && (!kept_new || page_of_doc(shown)==NULL),
+          "frames doc: once the frame is freed, a document the cluster keeps answers no Page");
     frames_load_drop();
 }
 

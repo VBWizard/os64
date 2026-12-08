@@ -20,6 +20,9 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 }
 #define os64_gui_frame_request host_frame_request
 #define main yonder_fixture_main
+/* Every page_of_doc answer, the embedder slot's, compared with a walk of
+ * every Page: a disagreement stops the run. */
+#define YONDER_PAGE_OF_DOC_CHECK
 #include "../userland/apps/yonder/yonder.c"
 #include "paint_cache.h"
 #include <png/png.h>
