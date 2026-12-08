@@ -181,7 +181,9 @@ for name, path, old, new, suite in mutants:
                 failed = True
                 continue
         output = (args.logs / f'{name}.log').read_text(errors='replace')
-        if re.search(r'(?<!runtime )error:|undefined reference|QuickJS patch failed|No such file', output):
+        # A compiler's error carries its file, line and column; a case's
+        # name may say "error:" too ("its own realm's error: status=2").
+        if re.search(r':\d+:\d+: (?:fatal )?error:|undefined reference|QuickJS patch failed|No such file', output):
             verdict = 'did not build'
         elif result.returncode == 0:
             verdict = 'MISSED'

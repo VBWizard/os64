@@ -5,7 +5,15 @@
  * child-install fixture's frame is published to its parent as W, and each
  * family is asked twice: by the parent through W, and by the frame of its
  * own window. The [CEReactions] trampoline and a caller outside the cluster
- * have cases of their own below. Run by --own-realm. */
+ * have cases of their own below. Run by --own-realm.
+ *
+ * A member taken off a prototype is called through the asking script's own
+ * Reflect.apply, never the frame's Function.prototype.call: that is a C
+ * function of the frame's realm, so it would hand the member the frame's
+ * context whatever the member did with its own. And a reflected attribute
+ * is [CEReactions], so the trampoline over it calls its setter from the
+ * frame's realm in any case: the plain accessor setter is asked of Event's
+ * cancelBubble. */
 
 #define OWN_REALM_FAMILIES(W) \
     "var w=" W ";" \
@@ -26,13 +34,14 @@
     "function te(f,m){try{f();assert(false,'no throw')}catch(e){assert(e instanceof w.TypeError,m+': '+e)}}" \
     "function own(o,n){return Object.getOwnPropertyDescriptor(o,n)}" \
     "te(()=>new w.Event(),'Event\\'s missing type');" \
-    "te(()=>{c.width=Symbol()},'an accessor\\'s setter');" \
-    "te(()=>own(w.Event.prototype,'type').get.call({}),'an accessor\\'s getter');" \
+    "te(()=>{c.width=Symbol()},'a [CEReactions] accessor\\'s setter');" \
+    "te(()=>Reflect.apply(own(w.Event.prototype,'cancelBubble').set,{},[true]),'an accessor\\'s setter');" \
+    "te(()=>Reflect.apply(own(w.Event.prototype,'type').get,{},[]),'an accessor\\'s getter');" \
     "te(()=>w.CSS.escape(),'CSS.escape');" \
-    "te(()=>own(w.AbortSignal.prototype,'onabort').get.call({}),'a named handler\\'s getter');" \
-    "te(()=>own(w.AbortSignal.prototype,'onabort').set.call({},null),'a named handler\\'s setter');" \
+    "te(()=>Reflect.apply(own(w.AbortSignal.prototype,'onabort').get,{},[]),'a named handler\\'s getter');" \
+    "te(()=>Reflect.apply(own(w.AbortSignal.prototype,'onabort').set,{},[null]),'a named handler\\'s setter');" \
     "te(()=>{w.document.createElement('div').scrollTop=Symbol()},'a scroll setter');" \
-    "te(()=>own(w.Function.prototype,'arguments').get.call(1),'the legacy arguments getter');" \
+    "te(()=>Reflect.apply(own(w.Function.prototype,'arguments').get,1,[]),'the legacy arguments getter');" \
     "assert(Object.getPrototypeOf(new w.Headers([['a','b']]).entries().next())===w.Object.prototype," \
     "'an iterator\\'s next makes the frame\\'s result');"
 
@@ -106,10 +115,10 @@ static void dom_own_realm_reactions(ChildInstallFixture *f)
     JS_FreeValue(ctx, global);
     realm_script(f->parent, STORAGE_ASSERT
         "var wb=W.document.body,wt=W.document.createTextNode('x'),wa=wb.appendChild;"
-        "cut();let e;try{wa.call(wb,wt)}catch(x){e=x}"
+        "cut();let e;try{Reflect.apply(wa,wb,[wt])}catch(x){e=x}"
         "assert(e&&e.name==='QuotaExceededError'&&/reaction stack/.test(e.message),'the trampoline refused: '+e);"
         "assert(e instanceof W.DOMException&&!(e instanceof DOMException),'in its own realm');"
-        "wa.call(wb,wt);assert(wt.parentNode===wb,'and runs once the stack can grow');",
+        "Reflect.apply(wa,wb,[wt]);assert(wt.parentNode===wb,'and runs once the stack can grow');",
         "own realm: the [CEReactions] trampoline refuses in its own realm");
     dom_fail_at = 0;
 }
@@ -139,10 +148,10 @@ static void dom_own_realm_outsider(ChildInstallFixture *f, os64_dom_child_t chil
     realm_script(outsider, STORAGE_ASSERT
         "var d=FW.keptDoc,D=FW.Document.prototype;"
         "var owner=Object.getOwnPropertyDescriptor(FW.Node.prototype,'ownerDocument').get;"
-        "try{D.createElement.call(d,'');assert(false,'no throw')}catch(e){"
+        "try{Reflect.apply(D.createElement,d,['']);assert(false,'no throw')}catch(e){"
         "assert(e instanceof FW.DOMException&&e.name==='InvalidCharacterError','the frame\\'s DOMException: '+e)}"
-        "assert(D.createRange.call(d) instanceof FW.Range,'the frame\\'s Range');"
-        "assert(owner.call(D.createElement.call(d,'p'))===d,'the members run');"
+        "assert(Reflect.apply(D.createRange,d,[]) instanceof FW.Range,'the frame\\'s Range');"
+        "assert(Reflect.apply(owner,Reflect.apply(D.createElement,d,['p']),[])===d,'the members run');"
         "let hook;try{d.title}catch(e){hook=e}"
         "assert(hook&&hook.name==='InvalidStateError'&&!(hook instanceof FW.DOMException),"
         "'a lookup on the document is its exotic hook, which refuses the outsider in the outsider\\'s realm');",

@@ -192,14 +192,17 @@ static void dom_window_proxy_cases(void)
         /* A cross-origin descriptor's function runs in its own realm, the
          * reader's it was made for (patch 0051): the reader's own copy
          * throws the reader's error, and a same-origin sibling calling
-         * that copy gets the copy's realm's. */
+         * that copy gets the copy's realm's. The sibling calls through its
+         * own Reflect.apply: the copy's realm's Function.prototype.call is
+         * a C function of that realm, and would hand the copy its realm's
+         * context whatever the copy did with its own. */
         realm_script(ce_realms[3],"globalThis.dPost=PA.postMessage",
             "WindowProxy: a reader keeps its copy of a cross-origin method");
         realm_script(ce_realms[4],
             "function cloneError(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='DataCloneError');return e}"
             "{let own=cloneError(()=>PA.postMessage(function(){},'*'));"
             "assert(own instanceof DOMException&&!(own instanceof D.DOMException),'the reader\\'s own copy throws its own');"
-            "let kept=cloneError(()=>D.dPost.call(PA,function(){},'*'));"
+            "let kept=cloneError(()=>Reflect.apply(D.dPost,PA,[function(){},'*']));"
             "assert(kept instanceof D.DOMException&&!(kept instanceof DOMException),'a sibling\\'s copy throws the sibling\\'s');}",
             "WindowProxy: a cross-origin method's error is the realm of the copy that was called");
         JS_RunGC(JS_GetRuntime(ce_contexts[0]));size_t charge=f.cluster->bytes;
@@ -247,7 +250,7 @@ static void dom_window_proxy_cases(void)
             "function refusal(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='SecurityError');return e}"
             "{let own=refusal(()=>PA.location.replace('https://destination.test/own'));"
             "assert(own instanceof DOMException&&!(own instanceof D.DOMException),'the reader\\'s own copy refuses in its own realm');"
-            "let kept=refusal(()=>D.dReplace.call(null,'https://destination.test/kept'));"
+            "let kept=refusal(()=>Reflect.apply(D.dReplace,null,['https://destination.test/kept']));"
             "assert(kept instanceof D.DOMException&&!(kept instanceof DOMException),'a sibling\\'s copy refuses in the sibling\\'s');}",
             "WindowProxy: a cross-origin Location method's error is the realm of the copy that was called");
         os64_dom_child_t again=location_candidate(&f,1,"https://replacement.test/b");
