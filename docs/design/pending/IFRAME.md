@@ -132,10 +132,10 @@ otherwise stated; function names are search anchors.
   `g.finishing.page` points at `stream_finish`'s own local while its
   DOMContentLoaded runs, a root of its own (yonder.c, `struct Page`).
   Each holds its frames by links (§ The Page tree, As built (F.6)), and
-  nothing makes a frame before F.7. `page_of_doc`, `page_of_host`,
-  `scripts_for` and the arrivals find a page by walking every tree
-  (`PageWalk`), and the loop's timer and storage scans walk the same
-  way.
+  nothing makes a frame before F.7. `page_of_host`, `scripts_for` and
+  the arrivals find a page by walking every tree (`PageWalk`), and the
+  loop's timer and storage scans walk the same way; `page_of_doc`
+  compares the roots and reads a frame's document's slot.
 - **One runtime per Page, one context per runtime, one binding per
   runtime.** `ensure_runtime` (scripts.c) makes the runtime at the first
   script; `struct os64_js_runtime` holds one `JSContext`
@@ -260,7 +260,7 @@ and arrival-matching reads) moves onto the Page or into the call. The
 rule for every builder from now on, in this slice and before it: **the
 Page in hand, never `g.page`**. `g.page` means "the root the window
 shows", and code that means "the page this node belongs to" asks
-`page_of_doc`, which walks the trees.
+`page_of_doc`.
 
 **As built (F.6).** `Page` has `parent`, `frame` (borrowed: a node of the
 parent's document, not held, since a child is freed before its parent's
@@ -283,10 +283,12 @@ arriving page. `page_departs` retires the frames' scripts before the
 root's. The visit is `PageWalk`: the roots in their roles (on screen,
 `stream_finish`'s local during its DOMContentLoaded, waiting for its
 sheets, arriving), each depth first by the links, with no allocation and
-no stack. `page_of_doc`, `page_of_host`, `scripts_for`, `scripts_doc`,
+no stack. `page_of_host`, `scripts_for`, `scripts_doc`,
 `page_of_serial` (sheets), `page_of_identity` (pictures and fonts) and
 the preload lookup walk it, and so do the timer and storage scans
-(`pictures_schedule`, `storage_turn`, `storage_clear`). `g.stream` is a
+(`pictures_schedule`, `storage_turn`, `storage_clear`); `page_of_doc`
+compares the roots and reads a frame's document's slot (F.9.5.1, As
+built). `g.stream` is a
 `Stream`, the window's one; a frame's own is F.7's. What still addresses
 `g.page` by design: the web-font table `s_web`, one table for the shown
 root (a font naming any other Page is let go; F.9), a picture's effects
@@ -780,40 +782,61 @@ chain are not touched. What it lays out is charged to the reading script
 as the root's reads are. No frame's read is refused, under any root:
 what cannot be laid out (a root that could not be laid out or
 measured, a frame going, a refusal, no memory) reads as a frame with no
-box, zeros, no element under a point, no rects, and a scroll moves
-nothing, quietly, so a start-up script that sizes its canvas from its
-box never meets an exception, as in other browsers (F9F_RULINGS.md,
-F9f-1's three deviations, question 3). Under the page on screen a
-refused layout of the frame stands for every read after it until what
-that layout was tried at moves (`frame_judged`, the rule the layouts'
-walk passes a refused frame over by), each read answering zeros. A frame with no box in its parent's layout, an
+box, zeros, no element under a point, no rects, a computed style whose
+every property is the empty string (libdom's answer for an element with
+no style; the page on screen's own refusal keeps its
+`InvalidStateError`), and a scroll moves nothing, quietly, so a start-up
+script that sizes its canvas from its box never meets an exception, as
+in other browsers (F9F_RULINGS.md, F9f-1's three deviations, question
+3). Under any root a refused layout of the frame stands for every read
+after it until what that layout was tried at moves
+(`frame_refusal_holds`, asked by a read and by the layouts' walk alike),
+each read answering zeros. A frame with no box in its parent's layout, an
 empty one, or one past `FRAME_PAINT_DEPTH`, and every frame below such a
 one, reads as laid out at 0 by 0 (`frame_boxless_current`: laid out then,
 once, and kept until its box has area; `pane_frame` paints no tree of no
 area), which is what we believe other browsers do and is NOT captured. A
 frame still being parsed is measured beside itself at its box's size
 (`measured_layout`). The providers' frame arm (`frame_of_doc`, asked
-only of a document not the page on screen's, which walks the roots and
-their frames, `page_of_doc`) reads the frame's tree at its laid size,
-the zoom it was laid out at and its own scroll: `script_geometry`,
-`script_hit` (its viewport its content box), `script_text_rects`,
-`layout_current`, `view_scroll` (`frame_scroll_set`) and
-`view_scroll_element` (its scrolled boxes, marked through
-`frames_mark`); a frame with nothing laid out answers zeros, no element
-and no rects, and its scrolls move nothing. Its VIEW (`frame_view`, no
-layout) is its content box in CSS pixels as last laid out, else as last
-found before its first layout (`frame_view_found`, by the walk or a
-read), else, under a root not on screen, its box in the root's measured
-layout for a frame of the root itself, and its own scroll; with none of
-those, 0 by 0 under the page on screen and the window's view under a
-root not on screen; `outerWidth` stays the window's, and so do
-`devicePixelRatio` and `screen`, as in other browsers. What its view
-announces (`resize`, `scroll`, a media list's `change`) runs in the
-frame's turn (`frame_view_turn`) when something it could hear moved: its
-first layout or a new size, zoom or setting (`frame_lay_out`), or its
-scroll (`frame_scroll_set`) marks it (`frame_view_owe`) and counts it at
+only of a document not the page on screen's) finds the frame by
+`page_of_doc`, which compares the roots in their roles and then reads
+the document's embedder slot (libhtml's `embedder`, which libhtml never
+reads): `page_doc_set`, through which every assignment of a frame
+Page's document goes (its about:blank, a commit, a load's finish or
+failure, a leave, a free), keeps the slot naming the Page exactly while
+it shows that document, so no Page is walked, and a document a frame
+left, which its cluster may keep, answers no Page. A going frame is
+answered, and reads as one with nothing laid out. The arm reads the
+frame's tree at its laid size, the zoom it was laid out at and its own
+scroll: `script_geometry`, `script_hit` (its viewport its content box,
+an image map's `<area>` answered as on the page on screen, through
+`element_in`), `script_text_rects`, `layout_current`, `view_scroll`
+(`frame_scroll_set`) and `view_scroll_element` (its scrolled boxes,
+marked through `frames_mark`); a frame with nothing laid out answers
+zeros, no element and no rects, and its scrolls move nothing. Its VIEW
+(`frame_view`) is its iframe's content box in its parent's current
+layout, in CSS pixels (`frame_view_box`): the parent is made current
+through the door a box read takes (the root by `script_current` or
+`measured_for`, a parent frame by `frame_current`), so a box read and a
+view read in one task agree, and the box found is kept while the
+parent's layout is the one it was found in (`frame_view_tree`, the
+layout's count among the trees given, and `frame_view_ticks`, the boxes'
+moves without a new tree), so a read with nothing owed is compares. No
+box, a parent frame with no box or still being parsed, or a parent that
+cannot be made current reads 0 by 0. Its scroll is its own;
+`outerWidth` stays the window's, and so do `devicePixelRatio` and
+`screen`, as in other browsers. What its view announces (`resize`,
+`scroll`, a media list's `change`) runs in the frame's turn
+(`frame_view_turn`) when something it could hear moved: its first layout
+or a new size, zoom or setting (`frame_lay_out`), or its scroll
+(`frame_scroll_set`) marks it (`frame_view_owe`, which marks no frame
+whose member is not alive, since nothing would pay it) and counts it at
 its root (`frames_view_owed`), and the mark goes when its binding has no
-event left, so display frames with nothing moved ask no frame's view. In
+event left, so display frames with nothing moved ask no frame's view. A
+frame's view step is paced as the root's (`frame_view_due`, the root's
+pacing of its member): an owed step not yet due is a deadline the loop
+wakes for, so a scroll listener that scrolls at every event does not run
+ahead of the frame's timers. In
 the frame's turn (`realms_frame`) the view step comes after the script
 its parse waits for and the steps its load owes that are due now, so a
 load held by a sheet or a child frame holds it back no more than it
@@ -822,10 +845,13 @@ step with nothing to say hands on in the same turn. A root's host that
 retires or goes pays its frames' view steps (`frames_turn`): nobody is
 left to hear them, and no mark outlives its servicer. A
 frame's binding compares its size with what its scripts were last TOLD
-(libdom's `told_by_reads`: a read of `innerWidth` or `innerHeight`, or a
-step), so a size read before the frame's box was known (0 by 0, or the
-window's under a root not on screen) is corrected by one `resize`, and an
-axis never read announces nothing. A frame of ANOTHER ORIGIN reads the
+(libdom's `told_by_reads`): before its first view step a read of
+`innerWidth` or `innerHeight` records what it answered, so a size read
+before the frame had a box (0 by 0) is corrected by one `resize` and an
+axis never read announces nothing; from the first step on the step
+compares with its own last run, as HTML's resize steps do, so a parent
+that widens its frame and reads the frame's `innerWidth` in one task
+does not swallow the frame's `resize`. A frame of ANOTHER ORIGIN reads the
 same way: its reads force its ancestors' layout and it learns only its
 own box's size. No script runs inside a paint, a layout, a provider's
 call or the observers' measurement, so no read, a frame's or the root's,
@@ -837,16 +863,17 @@ and itself is a case, under ASan). A FRAME'S CANVAS is drawn: libdom's
 damage visit is the cluster's (a cluster's records are one table), so the
 root's one visit after a pass finds every member's canvases, a parent's
 script drawing on its child's canvas included. The visit takes the
-canvases listed with damage, as the root's alone did, so a pass with no
-canvas damage costs what it did. `canvas_damage_mark` routes each to its
-document's Page, the root's by one compare and a frame's by a one-entry
-memo (`s_canvas_frame`, trusted while its Page holds the document and
-forgotten when the Page is cleared), else `page_of_doc`'s walk over the
-roots and their frames (`s_canvas_page_walks` counts them), so a game's
-canvas damaged at every display frame walks once, which marks it through
-`frames_mark`; a canvas the frame cannot
-show (`frame_on_screen`, false for a going frame and one with no box,
-then the frame's own view) is acknowledged unseen and marks nothing;
+canvases listed with damage, as the root's alone did, and runs only when
+libdom's count of the cluster's canvas touches (`os64_dom_canvas_touches`:
+a draw, a reset or a new size, a return to the tree) moved since the
+root last visited (`canvas_visited_at`), so a pass with no canvas damage
+costs what it did and a read that makes the page current costs one
+compare. `canvas_damage_mark` routes each to its document's Page, the
+root's by one compare and a frame's by `page_of_doc` (its document's
+slot, no walk), and marks it through `frames_mark`; a canvas the frame
+cannot show (`frame_on_screen`, false for a going frame and one with no
+box, then the frame's own view), and one in a frame that never had a
+tree, is acknowledged unseen and marks nothing;
 `pane_canvas` reads the frame's host and keeps what a smoothed draw
 keeps in the frame's paint cache. A part of a frame's document is joined
 with every backdrop of that document it reaches (`flow_backdrop_damage`)
@@ -854,22 +881,35 @@ before it is carried up. The cost, on the host (ASan build, ratios on
 that machine, two runs, each a loop of 2000): a box read with nothing
 changed takes 2.7 to 3.1 µs at the root, 3.0 to 3.1 µs in a frame and 2.9
 to 3.3 µs alternating between two frames, beside 0.6 µs for the loop
-alone, so a frame's read costs what the root's does; an idle pass with 0,
-1 and 40 admitted frames still reads the clock 5 times and allocates
-nothing (8.0, 8.1 and 19 to 20 µs). Not built, each a DEBTS.md row: a view read
-under a root not on screen made before any box read found the frame,
-and the one measured slot a frame still being parsed shares with its
-root there, a frame's forced layouts on the status line, the paint-only
+alone, so a frame's read costs what the root's does (measured while
+`page_of_doc` walked the Pages, which the slot takes away); an idle pass
+with 0, 1 and 40 admitted frames still reads the clock 5 times and
+allocates nothing (8.0, 8.1 and 19 to 20 µs). Not built, each a DEBTS.md
+row: the one measured slot a frame still being parsed shares with its
+root under a root not on screen, a frame's forced layouts on the status line, the paint-only
 shortcut for a frame's box reads, and a scroll into view carried to the
 parent. `scrollIntoView` is built in no document. Cases:
 `tools/test_yonder_frames_geometry.inc` (`YONDER_FRAMES_ONLY=geometry`):
 a frame's canvas drawn by its own script, by its parent's and by its own
-task, each marked where it shows, a frame's found by one walk at most
-and then for 100 passes by none, the root's by none, the memo
-forgotten with the frame, and two frames' canvases drawn in turn each
-finding their own frame by one walk; its keeps in the frame's cache; a canvas out of the
-frame's view, a frame out of the page's and one with no box acknowledged
-unseen, and a going frame's marking nothing; a part joined with a backdrop and
+task, each marked where it shows, a frame's marked in each of 100 passes
+and eight frames' over 100 passes found with no walk, a draw then 100
+box reads visited and marked once; its keeps in the frame's cache; a canvas out of the
+frame's view, a frame out of the page's, one with no box and one that
+never had a tree acknowledged unseen, and a going frame's marking
+nothing; forty frames, the last read a thousand times, walking no Page
+more than ten reads do, a touched about:blank answering no Page once its
+frame navigates and the new document answering the frame, a removed
+frame's reads answering zeros and no element, and a document its cluster
+keeps past its frame's free answering no Page, every answer compared
+with a walk of the Pages (`YONDER_PAGE_OF_DOC_CHECK`); a frame off
+screen that no walk laid out reading its box for its view, a thousand
+view reads laying nothing out, looking up no box and allocating nothing,
+a parent's widening read back in its task, `matchMedia` agreeing with
+the frame's media queries, and a widened then navigated frame's
+parse-time read; a parent's read of its widened frame's `innerWidth`
+leaving the frame its `resize`; `elementFromPoint` answering an image
+map's area; a computed style read empty where nothing is laid out; a
+scroll listener's timer running after one view step; a part joined with a backdrop and
 one out of its reach not; the view at two zooms; a box read with nothing
 changed laying nothing out and a parent's write read back laying the
 frame out once; `scrollTo`, `scrollTop` and `elementFromPoint` in the
@@ -877,7 +917,8 @@ frame; its scroll announced once; a wider box heard as one `resize` and a
 media list's `change`; a frame whose load waits for its sheet hearing
 its `resize` and running its timer before its load fires; a root retired
 by a runaway with a frame's view step marked, the mark and the root's
-count cleared at the frames' turn and an idle pass owing nothing;
+count cleared at the frames' turn, an idle pass owing nothing, and a
+later layout and scroll of the frame marking nothing;
 display frames over one quiet frame and over 64
 asking nothing; the two cross-realm reads; a parent's observer laying out
 its frame and itself; a read whose layout of the frame is refused
@@ -891,7 +932,10 @@ laying out only its own chain; a frame's start-up script reading its
 canvas's box, its body's `offsetWidth` and its view under a root shown,
 held for its sheet, waiting on a blocking script and still arriving,
 each its box and no exception, two deep as well, a frame with no box
-there reading zeros, a frame narrowed between two of its reads laid out
+there reading zeros and its view 0 by 0, a frame two deep there whose
+first layout is refused reading zeros for its boxes and its box in its
+parent's layout for its view, a refused layout under such a root tried
+once over a hundred reads with nothing moved, a frame narrowed between two of its reads laid out
 again at its new box, and, once the root is shown, a frame whose box
 changed meanwhile hearing one `resize`, and a view step owed while the
 page arrived taken once it is shown, its root's count moved with it;
@@ -1018,7 +1062,10 @@ removed under the pointer, its press and the focus, by script and by
 its own or its parent's handler in the input's own task, of one
 navigated under them and of one whose tree or box goes mid-press, and
 the move's cost at depths 0, 1 and 2 and beside seventeen frames against
-their frameless twin. QEMU pages: `tools/pages/frames-input.html` (served on two
+their frameless twin, and a frame's mousedown, keydown and wheel-scroll
+listeners writing a style in the frame and its parent and reading both
+layouts back under the input that ran them (ASan reads any tree held
+across them as a failure). QEMU pages: `tools/pages/frames-input.html` (served on two
 ports, `frames input 8/8`) and `frames-lamplighter.html` (line 4, WASD
 moves the keeper in its frame).
 
