@@ -482,7 +482,11 @@ document is parsed, the sheets the parse has revealed are sent for as the
 stream's are (`os64_page_sheets_in`, the `style` still arriving skipped);
 once it is parsed its model is built (`frame_model`, the one function that
 makes a frame's model, at need) and its pictures gathered
-(`pictures_start`); a later change to the document rebuilds the model and
+(`pictures_start`); the pictures its sheets put behind or over its boxes,
+a background's or a mask's, are sent for after each layout of it
+(`frame_lay_out` calls `css_pictures`, the walk after the page on
+screen's layouts), since libpage's lists hold no sheet's picture and a
+mask whose picture never comes hides its box; a later change to the document rebuilds the model and
 restages the sheet table from it (`sheets_restage`), so a sheet removed
 from it goes. A frame with no box or an empty one gathers the same. A
 commit, and the Page's freeing, let what the old document gathered go
@@ -621,7 +625,10 @@ box, or a layout refused after restaging them, F.9.2), draws nothing and
 shows its parent too. A box with no Page draws the stand-in: every frame
 box with `frames = off`, a sandboxed or srcdoc frame, and a GOING Page's
 box (`frame_going`, waiting for its host to depart), which
-`frames_child_of` passes over. Each
+`frames_child_of` passes over. The record counts an iframe as
+`MISSING element iframe` only where it draws the stand-in
+(`diag_elements` asks `frames_child_of`); one whose load was refused or
+failed is the `frames` line's. Each
 frame's Page keeps its own paint cache (`frame_paint_cache`, made at its
 first paint, `FRAME_PAINT_CACHE_BUDGET`, 8 MiB, emptied when its tree
 goes, freed with the Page), since a cache ages its entries at each
