@@ -67,6 +67,7 @@ void os64_dom_set_view(os64_dom_t *dom, const os64_dom_view_provider_t *view)
     else os64_memset(&dom->view, 0, sizeof(dom->view));
     dom->view_seen = view_now(dom);
     dom->media_judged = dom->view_seen;
+    dom->view_stepped = false;
     // A size told by reads is untold until a script reads it or a step
     // takes it (os64_dom_view_step), so a size it never read owes no resize.
     if (dom->view.told_by_reads) dom->view_seen.width = dom->view_seen.height = -1;
@@ -1077,10 +1078,10 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     case V_SCROLL_X: case V_PAGE_X_OFFSET: return JS_NewFloat64(ctx, v.scroll_x);
     case V_SCROLL_Y: case V_PAGE_Y_OFFSET: return JS_NewFloat64(ctx, v.scroll_y);
     case V_INNER_WIDTH:
-        if (dom->view.told_by_reads) dom->view_seen.width = v.width;
+        if (dom->view.told_by_reads && !dom->view_stepped) dom->view_seen.width = v.width;
         return JS_NewInt32(ctx, v.width);
     case V_INNER_HEIGHT:
-        if (dom->view.told_by_reads) dom->view_seen.height = v.height;
+        if (dom->view.told_by_reads && !dom->view_stepped) dom->view_seen.height = v.height;
         return JS_NewInt32(ctx, v.height);
     case V_OUTER_WIDTH: return JS_NewInt32(ctx, v.outer_width);
     case V_OUTER_HEIGHT: return JS_NewInt32(ctx, v.outer_height);
@@ -1438,6 +1439,9 @@ bool os64_dom_view_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
         return false;
     os64_dom_view_t now = view_now(dom), *seen = &dom->view_seen;
     if (!d_delivery_active(dom)) return false;
+    // From the first step on, what it compares with is its own last run,
+    // never a read (told_by_reads).
+    dom->view_stepped = true;
     // The resize steps, then the scroll steps (HTML § Update the rendering).
     // An axis never told (os64_dom_set_view) is taken with no event.
     if (now.width != seen->width || now.height != seen->height) {

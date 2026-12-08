@@ -756,10 +756,13 @@ struct os64_dom {
     os64_js_outcome_t report;
     /* THE VIEW (view.c): the host's provider, and the view as the last
      * os64_dom_view_step saw it, what its events are owed against: with
-     * the provider's told_by_reads, its size as a script last read it if
-     * that came later, an axis -1 until it is read or a step takes it. */
+     * the provider's told_by_reads, its size as a script last read it
+     * before the first step ran (`view_stepped`), an axis -1 until it is
+     * read or a step takes it. Once a step has run, a read records
+     * nothing: HTML's resize steps compare with their own last run. */
     os64_dom_view_provider_t view;
     os64_dom_view_t view_seen;
+    bool view_stepped;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made

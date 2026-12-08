@@ -384,6 +384,16 @@ static void frames_reads_round(const char *html_type) {
           "frames reads: a parent's observer callback lays out its frame and itself as it reads");
     /* Its callback would answer the next case's reads for it. */
     check(frames_js("io.disconnect()"),"frames reads: the parent stops observing");
+    /* A read never swallows a resize (told_by_reads stops at the frame's
+     * first view step): the parent widens the frame, lays it out and reads
+     * its innerWidth in one task, and the frame still hears its resize,
+     * once. */
+    check(frames_js("var f=document.getElementById('a');f.style.width='333px';document.body.offsetWidth;"
+                    "document.getElementById('r').textContent=f.contentWindow.innerWidth"),
+          "frames reads: the parent widens the frame and reads its innerWidth");
+    frames_reads_settle();
+    check(os64_streq(frames_read("[A.innerWidth,A.heard.filter(function(h){return h=='resize:333'}).length]"),"333,1"),
+          "frames reads: and the frame hears its resize once, the parent's read swallowing nothing");
 
     /* A read whose layout of the frame is refused (geometry_refuse_layout:
      * only the frame changed, so the root lays nothing out; a node added,

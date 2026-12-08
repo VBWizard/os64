@@ -834,12 +834,14 @@ typedef struct {
      * elements whose scroll is the view's before asking. */
     bool (*scroll_element)(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                            os64_dom_geometry_stats_t *cost);
-    /* When set, a script's read of innerWidth or innerHeight is what the
-     * page was told: os64_dom_view_step compares that axis against what was
-     * read, so a size the page read is not announced by a `resize`, and a
-     * size the view then leaves is; an axis it never read is taken by the
-     * step with no event. A frame's host sets it, since a frame's first
-     * answers may come before its box is known. */
+    /* When set, a script's read of innerWidth or innerHeight before
+     * os64_dom_view_step first runs is what the page was told: the step
+     * compares that axis against what was read, so a size the page read is
+     * not announced by a `resize`, and a size the view then leaves is; an
+     * axis it never read is taken by the step with no event. Once the step
+     * has run, it compares with its own last run and a read records
+     * nothing, so a read never swallows a `resize`. A frame's host sets
+     * it, since a frame's first answers may come before its box is known. */
     bool told_by_reads;
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a

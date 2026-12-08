@@ -996,11 +996,35 @@ static void dom_view_edge_cases(void)
     fixture_free(&f);
 }
 
+/* A VIEW TOLD BY READS (told_by_reads, a frame's): a size a script read
+ * before the view step first ran is what the page was told, so a size the
+ * view leaves it for is announced; once the step has run, it compares
+ * with its own last run, and a read never swallows a `resize`. */
+static void dom_view_told_cases(void)
+{
+    DomFixture f = view_fixture(true, "http://view.test/page.html");
+    if (!fixture_ready(&f)) return;
+    ViewFake v = {.view = {.width = 200, .height = 100}};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true};
+    os64_dom_set_view(f.binding, &provider);
+    dom_script(&f, "var heard=[];addEventListener('resize',()=>heard.push(innerWidth));var w0=innerWidth;",
+               "told: a read before the first step");
+    v.view.width = 250;
+    check(view_step(&f, "told: corrected"), "told: a size read before the first step is corrected by a resize");
+    v.view.width = 300;
+    dom_script(&f, "var w1=innerWidth;", "told: a read after the step");
+    check(view_step(&f, "told: not swallowed"), "told: a read after the first step does not swallow the resize");
+    check(!view_step(&f, "told: done"), "told: then nothing");
+    dom_script(&f, VIEW_ASSERT "assert(heard.join()==='250,300','heard '+heard.join());", "told: what was heard");
+    fixture_free(&f);
+}
+
 static void dom_view_cases(void)
 {
     dom_view_scroll_cases();
     dom_view_scrolling_element_cases();
     dom_view_event_cases();
+    dom_view_told_cases();
     dom_view_computed_cases();
     dom_view_history_cases();
     dom_view_off_cases();
