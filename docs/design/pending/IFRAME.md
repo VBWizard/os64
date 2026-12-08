@@ -786,8 +786,10 @@ count for a frame's table), so a frame laid out between two of its root's
 layouts leaves the root's graft as it was. A table's character sets
 (`WebFontSets`, 340 KiB) are made when one of its faces first has a range
 to meet (`webfonts_sets_make`). A frame's source is asked for as its
-document: its origin (`request_origin`), its blob store (`page_blobs`),
-its own address as the referrer (`hooks_ask_from`). Its job names the
+document: its origin (`request_origin`), its blob store (`page_blobs`,
+through its member, `page_host`, since a restage gives the frame's Page a
+serial its member does not have; a frame's pictures and sheets take theirs
+the same way), its own address as the referrer (`hooks_ask_from`). Its job names the
 table's serial (`yonder_webfont_job_t.table`, from `s_web_tables`, a
 window-wide count, so no serial is given twice), and a job that comes
 back reaches a table only while its frame's table has that serial
@@ -798,7 +800,9 @@ root's settle; its failures stay in its table, with no badge and no line
 on the root's record (DEBTS.md, a frame's web fonts on no record). After
 each layout of a frame, its table is fed and, for a layout refused, its
 held files failed (`frame_lay_out`), as the root's layout does for
-`s_web`. The workers stopping fail what every frame's table had out
+`s_web`; the layout consumes what the frame owed BEFORE the feed, so a
+held file the feed opens, or a size refused for room, is owed the next
+layout, and the walk keeps its mark for it (`frames_lay_out`). The workers stopping fail what every frame's table had out
 (`webfonts_orphaned`). The table goes with its document (`frame_document_leave`
 calls `webfonts_table_free`: its jobs cancelled, its files and faces let
 go, its counts given back), and the frame's next document makes its own.
@@ -828,7 +832,10 @@ short of memory said on no record; a frame laid out between two of its
 root's layouts leaving the root's graft, digest, met set and revision and
 counting no root character; the workers stopping; a failure in the
 frame's table and on no record of the page's; a file held for room, its
-refused layout failing it and the next layout opening it; a commit
+refused layout failing it and the next layout opening it and the layout
+after drawing in it; a size refused for room drawn in the face by the
+layout after; a blob: face and a blob: picture a frame's script inserts
+after a restage, each taking its entry from the frame's store; a commit
 freeing the table and the next document's made under a new serial, with
 jobs of the tables one and two commits gone touching nothing; a
 departure; two frames naming one file; a cross-origin frame's request; the

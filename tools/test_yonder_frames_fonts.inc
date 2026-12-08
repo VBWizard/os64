@@ -276,25 +276,107 @@ static void frames_fonts_cases(void) {
     frames_fonts_drop();
 
     /* HELD for room, then opened after its frame's next layout; a refused
-     * layout fails what is held. */
+     * layout fails what is held. The file the feed opens after the layout
+     * is owed the layout after that, which the same walk's mark keeps: the
+     * frame then DRAWS in it. */
     for (int refuse=0;refuse<2;refuse++) {
         fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
         frames_fonts_page(FFONTS_ROOT "<iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page");
         a=frames_of(&g.page,"a");
+        uint64_t fallback=frames_text_font(a,"x");
         font_open_refusals=1;
         check(a!=NULL && a->web!=NULL && frames_font_land(a->web->serial,"b.ttf","M",NULL) &&
               a->web->files[0].state==WF_HELD && a->web->held_bytes==1 && g.page.frame_font_held==1 && a->frame_owed,
               "frames fonts: refused for room, the frame's file is held, on its table and its root, and the frame marked");
         geometry_refuse_layout=refuse;
-        (void)frames_lay_all();
+        bool again=frames_lay_out();
         geometry_refuse_layout=false;
         check(refuse ? a->web->files[0].state==WF_FAILED : a->web->files[0].state==WF_READY,
               refuse ? "frames fonts: a refused layout of the frame fails what it held"
                      : "frames fonts: the frame's next layout opens what it held");
         check(a->web->held_bytes==0 && g.page.frame_font_held==0 && frames_fonts_counts_true(&g.page),
               "frames fonts: and the held bytes are given back");
+        if (!refuse) {
+            check(again && a->frame_owed && s_frames_layout_owed && frames_text_font(a,"x")==fallback,
+                  "frames fonts: the file the feed opened is owed the frame's next layout, the walk's mark kept");
+            (void)frames_lay_all();
+            uint64_t drawn=frames_text_font(a,"x");
+            check(drawn!=0 && drawn!=fallback && !a->frame_owed,
+                  "frames fonts: and the frame's next layout draws in the face it held");
+        }
         frames_fonts_drop();
     }
+    /* A SIZE refused for room gets its one more layout, after the layout
+     * that refused it, and draws in the face. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
+    frames_fonts_page(FFONTS_ROOT "<iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page");
+    a=frames_of(&g.page,"a");
+    {
+        uint64_t fallback=frames_text_font(a,"x");
+        check(a!=NULL && a->web!=NULL && frames_font_land(a->web->serial,"b.ttf","M",NULL) &&
+              a->web->files[0].state==WF_READY && a->frame_owed,
+              "frames fonts: room: the frame's face is in");
+        font_like_refusals=1000;            /* every open of a size in this layout */
+        bool again=frames_lay_out();
+        font_like_refusals=0;
+        check(again && a->frame_owed && s_frames_layout_owed && frames_text_font(a,"x")==fallback &&
+              a->web->nretried==1,
+              "frames fonts: a size refused for room is owed the frame's next layout, the walk's mark kept");
+        (void)frames_lay_all();
+        uint64_t drawn=frames_text_font(a,"x");
+        check(drawn!=0 && drawn!=fallback && !a->frame_owed,
+              "frames fonts: and that layout draws the size in the face");
+    }
+    frames_fonts_drop();
+
+    /* A blob: face a frame's script inserts after the frame was laid out:
+     * the restage gives the frame's Page a serial of its own, and the
+     * entry still comes from the frame's member's store; then a blob:
+     * picture it inserts after that restage, likewise. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{font-family:Blob}</style><p id=x>frame</p><script>var u,n=0;"
+                "onmessage=function(){if(n++==0){u=URL.createObjectURL(new Blob(['M'],{type:'font/ttf'}));"
+                "var s=document.createElement('style');s.textContent='@font-face{font-family:Blob;src:url('+u+')}';"
+                "document.head.appendChild(s)}else{var i=document.createElement('img');"
+                "i.src=URL.createObjectURL(new Blob(['RASTER'],{type:'image/png'}));document.body.appendChild(i)}}"
+                "</script>");
+    frames_load_page("<script></script><iframe id=a src=f.html " FFONTS_BOX "></iframe>","https://fixture.test/page",true);
+    webfonts_feed(&g.page,&s_web,true);
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    uint64_t admitted=a!=NULL ? a->serial : 0, fallback=frames_text_font(a,"x");
+    check(a!=NULL && a->frame_host!=NULL && a->tree!=NULL && a->web==NULL && fallback!=0,
+          "frames fonts: blob: the frame is admitted and laid out, naming no face yet");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('face','*')"),
+          "frames fonts: blob: the frame is told to insert its face");
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    yonder_webfont_job_t *bj=NULL;
+    for (int i=0;a!=NULL && a->web!=NULL && i<nfont_jobs;i++)
+        if (font_jobs[i].job->table==a->web->serial && strncmp(font_jobs[i].job->url,"blob:",5)==0) bj=font_jobs[i].job;
+    check(a!=NULL && a->serial!=admitted && bj!=NULL && bj->blob!=NULL,
+          "frames fonts: blob: the face, asked for after the frame's restage, takes its entry from the frame's store");
+    check(bj!=NULL && frames_font_land(a->web->serial,bj->url+5,"M",NULL) && a->web->files[0].state==WF_READY,
+          "frames fonts: blob: the face lands");
+    (void)frames_lay_all();
+    uint64_t drawn=frames_text_font(a,"x");
+    check(drawn!=0 && drawn!=fallback,"frames fonts: blob: and the frame draws in it");
+    check(frames_js("document.getElementById('a').contentWindow.postMessage('picture','*')"),
+          "frames fonts: blob: the frame is told to insert a picture");
+    frames_scripts_settle();
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    const yonder_picture_job_t *picj=frames_picture_out();
+    check(picj!=NULL && picj->generation==a->identity && strncmp(picj->url,"blob:",5)==0 && picj->blob!=NULL,
+          "frames fonts: blob: a picture asked for after the restage takes its entry from the frame's store");
+    if (pool_work.job!=NULL) { pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+    frames_fonts_drop();
 
     /* A commit frees the table; the next document makes its own under a
      * new serial. Committed twice with the first job out, that job, coming

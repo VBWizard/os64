@@ -741,6 +741,16 @@ mutants = [
     ('a-frame-orphan-is-left-waiting', YONDER,
      '            (void)webfonts_orphaned_in(p, p->web);',
      '            (void)0;', FRAME_FONTS),
+    ('a-frame-layout-clears-what-its-feed-owed', YONDER,
+     '    c->frame_parent_tree = c->parent->tree_given;\n    c->frame_paint_cache_refused = false;',
+     '    c->frame_parent_tree = c->parent->tree_given;\n    c->frame_owed = false;\n    c->frame_paint_cache_refused = false;',
+     FRAME_FONTS),
+    ('a-frame-owed-by-its-own-layout-loses-the-walk', YONDER,
+     '    s_frames_layout_owed = left || again;',
+     '    s_frames_layout_owed = left;', FRAME_FONTS),
+    ('a-frames-blob-store-is-found-by-serial', YONDER,
+     '    yonder_scripts_t *host = page_host(p);\n    return yonder_scripts_blobs(',
+     '    yonder_scripts_t *host = page_scripts(p);\n    return yonder_scripts_blobs(', FRAME_FONTS),
 ]
 
 caught, missed, unbuilt = [], [], []

@@ -2452,10 +2452,13 @@ static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
 static yonder_scripts_t *scripts_for(uint64_t serial);
 // The blob URL store of the scripts `p` runs, wherever the page is in its
-// life (a page still on the stream has its scripts there): NULL without.
+// life (a page still on the stream has its scripts there, a frame's its
+// member, page_host): NULL without. The serial names the host of a copy laid
+// out beside its page (a measurement); it cannot name a frame's member once
+// a restage has given the frame's Page a serial of its own.
 static os64_dom_blob_store_t *page_blobs(const Page *p)
 {
-    yonder_scripts_t *host = page_scripts(p);
+    yonder_scripts_t *host = page_host(p);
     return yonder_scripts_blobs(host != NULL ? host : scripts_for(p->serial));
 }
 static const yonder_scripts_t *adoptions_host(const Page *p);
@@ -6190,6 +6193,12 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
     }
     (void)frame_person_decide(c);
     frame_judged_now(c, zoom, !laid, box.w, box.h);
+    // The attempt consumes what the frame owed, laid out or refused, BEFORE
+    // the feed and its pictures: what they mark it owing from here (a held
+    // file that opens now, a size refused for room, a file that could not
+    // be asked for) is owed the NEXT layout, which frames_lay_out keeps
+    // the walk's mark set for.
+    c->frame_owed = false;
     // The files its layout wanted are asked for; refused, the files held
     // for the room its old tree kept fail rather than wait.
     if (c->web != NULL) {
@@ -6207,14 +6216,12 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
         }
         c->frame_judged.said = true;
         c->frame_parent_tree = c->parent->tree_given;
-        c->frame_owed = false;
         frames_restage_inside(c);
         return;
     }
     c->frame_judged.said = false;
     c->frame_laid_at = c->frame_gathered_at;
     c->frame_parent_tree = c->parent->tree_given;
-    c->frame_owed = false;
     c->frame_paint_cache_refused = false;
     s_frames_laid++;
     (void)frame_scroll_set(c, c->frame_scroll);
@@ -6234,7 +6241,8 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box)
 // inside a frame it has laid out, so a frame waiting for its sheets is
 // judged once a walk. Each owed frame is laid out while the budget lasts.
 // True when a frame owed is left for the next pass, which keeps the mark
-// set.
+// set: one the budget left, or one whose own layout left it owing again
+// (frame_lay_out).
 static bool frames_lay_out(void)
 {
     if (!s_frames_layout_owed)
@@ -6245,7 +6253,7 @@ static bool frames_lay_out(void)
     s_frames_layout_walks++;
     s_frames_sheets_due = 0;
     uint64_t laid_ticks = 0, now = UINT64_MAX, given = 0;
-    bool spent = false, left = false;
+    bool spent = false, left = false, again = false;
     for (int32_t sweep = 0; sweep < 2 && !left; sweep++) {
         PageWalk w;
         given = s_trees_given;
@@ -6274,6 +6282,9 @@ static bool frames_lay_out(void)
             }
             uint64_t before = cost_layout_ticks();
             frame_lay_out(c, box);
+            // What its layout's feed or pictures marked it owing is for its
+            // next layout, which this walk will not make: it is behind us.
+            again |= c->frame_owed;
             if (cost_layout_ticks() > before)
                 laid_ticks += cost_layout_ticks() - before;
             uint64_t per_ms = counter_per_ms();
@@ -6281,9 +6292,10 @@ static bool frames_lay_out(void)
         }
     }
     // A frame laid out here set the mark for the frames inside it, which
-    // come after it in the walk and were seen in it.
-    s_frames_layout_owed = left;
-    return left;
+    // come after it in the walk and were seen in it; a frame left owing by
+    // its own layout keeps the mark.
+    s_frames_layout_owed = left || again;
+    return s_frames_layout_owed;
 }
 
 // A frame's trip the pool finished (reaped): everything it had to say went
