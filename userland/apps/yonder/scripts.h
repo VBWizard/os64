@@ -419,6 +419,12 @@ bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *n
 // saying whether a listener cancelled it. True when the frame heard it.
 bool yonder_frame_input_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
                              bool *prevented, os64_js_outcome_t *out);
+// A person's submission of `form` by `submitter` in the frame's document,
+// validated by its member as yonder_scripts_form_validate validates a
+// root's, as a task of the frame's. False, `valid` true and nothing run,
+// for a frame not served or a validation that ran no task.
+bool yonder_frame_form_validate(yonder_frame_t *frame, const os64_html_node_t *form,
+                                const os64_html_node_t *submitter, bool *valid, os64_js_outcome_t *out);
 // A pointer sample in the frame's document, through its member's own
 // pointer state (yonder_scripts_pointer, `*ran` its answer). False, with
 // nothing run, for a frame not served.

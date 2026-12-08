@@ -1099,8 +1099,8 @@ no button is down lets the press go. Every press in both inputs is let
 go through one function (`press_let_go`). THE FOCUSED DOCUMENT
 (`s_focus_page`) moves to a document when an unprevented primary press
 lands in it, in both inputs (a cancelled `mousedown` and a press of
-another button leave it where it was), and to the root when the focus
-reaches one of the root's controls; a frame that goes gives it to its
+another button leave it where it was), and to a control's document when
+the focus reaches that control's widget (F.10.2); a frame that goes gives it to its
 parent's document with no event (HTML's focus fixup fires none). Each
 move with page scripts tells it (`focus_follow`): the window left hears
 `blur`, then the window reached hears `focus`, and no frame element
@@ -1126,12 +1126,12 @@ frame's and its ancestors' activation, kept on each frame's Page
 (`frames_touch`) so that a host born after it is born activated
 (`frame_join`). With the Modern Web's input a click in a frame runs its
 activation in the frame's realm, as other browsers' does: a checkbox or
-a radio button changes and fires `input` and `change`, though what is
-drawn does not change (a frame's controls draw as wells, F.10.2's
-DEBTS.md row),
+a radio button changes and fires `input` and `change`, its widget
+following (F.10.2),
 and a submit control fires `submit`, the navigation it then asks being
 refused inside libdom, since a document in a frame never queues its
-own; the classic input runs no activation. A link, a submit control or
+own; the classic input runs no activation, and a control's widget sends
+its events (F.10.2). A link, a submit control or
 a stand-in clicked in a frame does nothing but write the root's record
 (`frame_click_record`); a stand-in at the top keeps its door to the
 source. A frame lets go of its input in three steps, each a function
@@ -1157,9 +1157,9 @@ and 7.0 us in the classic; over an ordinary box of a page with seventeen
 frames it takes 19.6 and 12.8 us, where the same page with a `div` in
 each frame's place takes 19.2 and 12.8 (the time is the boxes', and the
 frames add the hit's tag compare); none allocates or reads the clock more
-than the frameless move. Not built, each a DEBTS.md row: a frame's form
-controls and Tab (F.10.2), a link, a form's sender or a stand-in clicked in
-a frame (F.10.3), and a frame's `window.focus()`; the wheel into a
+than the frameless move. Not built, each a DEBTS.md row: a link, a
+form's sender or a stand-in clicked in a frame (F.10.3), and a frame's
+`window.focus()`; a frame's form controls and Tab are F.10.2's (below); the wheel into a
 frame is F.9.4's. Cases: `tools/test_yonder_scripts_host.sh`'s frames
 input cases (`YONDER_FRAMES_ONLY=input`,
 `tools/test_yonder_frames_input.inc`), in both input modes: a click in
@@ -1188,6 +1188,136 @@ across them as a failure; a classic binding takes no view step, so there
 the wheel scrolls the frame unheard). QEMU pages: `tools/pages/frames-input.html` (served on two
 ports, `frames input 8/8`) and `frames-lamplighter.html` (line 4, WASD
 moves the keeper in its frame).
+
+**As built, F.10.2: a frame's form controls take input, and Tab enters and
+leaves a frame.** A widget is kept by its control's node and the Page
+whose document holds it (`FormWidget.page`), so two documents' model
+indices never name each other's controls (`form_widget(p, control)`), and
+every read of a control goes to its own Page's model. THE COUNT: a
+frame's layout counts its model's controls (`frame_forms_count`,
+`Page.form_controls`), its document's leaving uncounts them, and the
+root keeps how many of its tree's Pages count any
+(`frames_with_controls`); while that is 0 the build, the place and the
+sync are the root's alone and a page with no frame, or with frames off,
+runs as before. THE LIST (`forms_run`) is the root's controls in tree
+order with each frame's run spliced in before the first control its
+element precedes, so Tab enters a frame after the control before its
+iframe and leaves to the one after, Shift+Tab the other way, a frame with
+no controls adding nothing, a frame inside a frame the same at its place
+in its parent's run (to the paint's depth). The order of a frame element
+and a control is a walk up both to one parent (`node_precedes`), asked
+only where the list is rebuilt: a key, a paint or a pass rebuilds it only
+when a tree's controls changed (a listener adding one, a frame's layout
+counting anew); a frame in a shadow tree is judged to precede nothing (a
+DEBTS.md row). THE PLACE (`frame_controls_place`): a frame's widgets
+share one climb of the frames above it (`frame_climb_take`, the same
+steps `frame_on_screen` takes and, pinned equal by a case, `frames_mark`'s),
+which gives the window rect the frame's view shows in, the widgets' clip,
+and each control's place (`frame_climb_place`); each level's view is taken
+less the bars it shows (`frame_view_unbarred`, which asks the function
+the bars' paint asks, `frame_bars_shown`), so a widget stops short of a
+frame's bar; a
+widget is hidden where nothing of it is in the clip, or where the deep hit
+at the centre of what is seen of it lands on something else
+(`frame_control_reachable`). It is placed when something may have moved
+it: a layout, a scroll of any level, a forms build (`frame_forms_moved`
+marks a frame's, `forms_frames_turn`, a loop step after the frames'
+layouts, answers it with two flags compared while nothing is owed); at a
+scroll of the root's view alone, a frame found outside the window's view
+at its last place is not climbed while that scroll cannot have brought it
+in (`frame_view_still_off`). THE INPUTS: a frame's widget queues its input in its
+own document (`widget_input`), at the frame point a pointer activation
+took down to it (`page_point_down`) or at 0,0 for a key's, and
+`frame_input_run` sends what the root's widget would: `input`, `change`,
+`focus` and `blur`, a tick put back in the frame's model when its click
+is cancelled, a reset button's `reset` and its form's reset in the
+frame's model, a submit control's and Enter's `submit`, each validated
+first as the root's is (`page_validates_in`: an invalid form fires
+`invalid` and no `submit`). A FRAME'S FORM HAS THE ROOT'S DOOR
+(`form_send_as`, given the frame's Page): every submission a person
+starts in a frame, with scripts or without, Enter in a field, a submit
+control's click or key, an image button, reaches the function the
+root's does, which asks the frame's model whether the form would submit
+(its validation, the rules of implicit submission, a control with no
+form) and says a refusal as the root's is said, the invalid control's
+sentence and the focus on its widget in the frame. Only what would be
+sent is recorded, once a kind ("submit control clicked in a frame",
+"form sent by Enter in a frame's field", F.10.3's row), where F10c's
+navigation will go. A frame's script's `submit()` and `requestSubmit()`
+make no ask yonder sees (libdom's `asks_for_itself`: a document in a
+frame never queues its own navigation), so they send and record nothing
+(DEBTS.md, "a link, a form's sender or a stand-in clicked in a frame").
+THE TREE A DISPATCH
+LEAVES: a frame's listeners may mark it going or navigate it, so after
+every dispatch the step that follows asks `frame_input_still` (the Page's
+identity, compared before the Page is read, its document, and the chain)
+and finds its control again by node, as the root's default actions do;
+`inputs_run` returns at once if the window's page was replaced during an
+input. With the Modern Web's input a press on a frame control's widget,
+or on anything inside it (a button's span), is replayed into libui, as
+the root's is, for its focus, caret and pressed state, also in a frame
+with no script; with the classic input libui hits the widget itself.
+GOING IS THE CHAIN'S (`page_gone_for_input`): a frame inside a frame that
+goes is gone for input with it, its host still serving. THE FOCUS crosses documents in Chrome's order: the
+control's `blur`, the window blur of the document left, the window focus
+of the one reached, the control's `focus`, `relatedTarget` only within
+one document (`focus_follow`). A script's `focus()`, `blur()`, `reset()`
+and `reportValidity()` act for any document of the shown tree
+(`shown_page_of_doc`), and a frame's task that changed its form state,
+or a parent's that changed a same-origin child's, is seen after the task:
+`script_rebuild` compares every counted frame's version when a task wrote
+a page state or changed a document anywhere in the program since it last
+compared (`os64_page_state_epoch`, `os64_html_versions_moved`; one compare
+of two counters otherwise). That walk visits every frame of the tree, at
+most its 64, each a compare or two for a frame with nothing new (DEBTS.md,
+"a task's change visits every frame"). A person's own write through a
+widget is no such move: typing (`forms_flush`), a tick (`check_changed`)
+and a choice in a list (`option_chosen`) count their write out
+(`s_forms_epoch`), so a key, a tick or a choice in a frame or in the page's
+own visits no frame. A gesture in a frame has one door, chosen at its
+press: the press admits an untouched frame whose handler attributes name
+anything the press may cause (its own types, and for a primary press that
+may move the focus or press a control, every type a control's input sends:
+`press_door_types`), before the press is dispatched; a press that reaches
+no binding leaves its release to the frame's native defaults, whatever
+admits the frame meanwhile (`s_gesture_native`). A frame's widgets go before its document does
+(`forms_scrub`, from `input_scrub`) and when it goes for input
+(`input_going`), the focus passing to the view. Not built, each a DEBTS.md
+row: a frame's player widget, and a frame's form sent anywhere (F.10.3).
+Cases (`YONDER_FRAMES_ONLY=input`, both input modes): the list's order
+with a frame of none skipped, the widget's place and clip, Tab and
+Shift+Tab into and out of a frame and a frame in a frame with the queued
+events' order, a key, a press, the frame going with its field focused,
+reset, Enter, a script's value and `focus()` in a frame, a frame's
+handler for each kind of input asking the window to a local file
+(refused, the input ending in its tree, under ASan), a frame re-inserted
+by its own handler sending nothing, a press on a button's span, a
+scriptless frame's controls with scripts on and off, the first click on a
+checkbox, choice in a list, key in a field and click on a button in a
+frame whose handler attributes alone can hear them heard once each (the
+checkbox's frame admitted at the press, its binding hearing the move), a
+release whose press reached no binding staying native when the frame is
+admitted between them, validation by
+Enter, key and click, a full-width field clipped short of the frame's
+bar, a frame in a going frame hearing and sending nothing, a navigation ending only
+its own frame's press; ten Tabs making no compare, ten keys in a frame's
+field beside sixteen frames making no build, no compare, no frame visit
+and at most a place a key of that frame alone, ten keys in the page's own
+field visiting no frame, nor ten ticks of a frame's checkbox and ten
+choices in its list, a press on the page's own field after the frame's
+taking the focus back, a timer writing the page's field visiting
+each of sixteen frames once a task and building, laying out and
+allocating nothing more than the page whose frames hold no control, an
+idle pass of the loop over 64 frames
+with controls building, placing and climbing nothing and allocating
+nothing outside its paint (the paint the same as the frames' with no
+controls), one place and one climb for a frame's scroll and for the
+page's, and five climbs for a page scroll with twenty frames, five on
+screen; and in the frames scroll cases, the climb and `frames_mark`
+placing one rect of a frame in a frame in a scrolled container alike.
+QEMU page: `tools/pages/frames-forms.html` (served on two ports, `frames
+forms 8/8`, its last line a frame with no script read back by the
+parent).
 
 **Context identity is not a Page address.** Pages are copied and replaced
 by the existing navigation paths (`arrive_now`, `stream_finish`). A
