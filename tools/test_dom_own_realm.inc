@@ -35,6 +35,52 @@
     "assert(Object.getPrototypeOf(new w.Headers([['a','b']]).entries().next())===w.Object.prototype," \
     "'an iterator\\'s next makes the frame\\'s result');"
 
+/* What a member leaves behind is its owner's (IFRAME.md F.7.21 § 8,
+ * captured in Firefox): a rejection a frame's fetch makes for its parent
+ * is told to the frame's window, and to nobody once the frame has gone;
+ * a signal the frame makes from its parent's AbortSignal is the parent's,
+ * and its timeout still aborts it after the frame has gone. */
+static void dom_own_realm_left_behind(ChildInstallFixture *f, os64_dom_child_t child)
+{
+    os64_js_outcome_t out;
+    JSContext *ctx=os64_js_realm_context(child.realm,OS64_JS_ABI_ID,&out);
+    JSContext *parent=os64_js_realm_context(f->parent,OS64_JS_ABI_ID,&out);
+    JSValue global=JS_GetGlobalObject(ctx);
+    check(JS_SetPropertyStr(ctx,global,"P",JS_GetGlobalObject(parent))>=0,"own realm: the parent published to the frame");
+    JS_FreeValue(ctx,global);
+    realm_script(child.realm,
+        "globalThis.heard=[];addEventListener('unhandledrejection',e=>{heard.push(e.reason);e.preventDefault()})",
+        "own realm: the frame listens for rejections");
+    const char *made="own realm: the parent's call of the frame's fetch rejects at once";
+    realm_script(f->parent,
+        "globalThis.pheard=0;addEventListener('unhandledrejection',e=>{pheard++;e.preventDefault()});"
+        "globalThis.rp=W.fetch('http://[bad');if(!(rp instanceof W.Promise)||rp instanceof Promise)throw Error('whose');",
+        made);
+    check(os64_dom_script_ended(f->binding,made,&out) && os64_dom_script_ended(child.binding,made,&out),
+          "own realm: the rejection's script ends");
+    realm_script(child.realm,"if(heard.length!==1||!(heard[0] instanceof TypeError))throw Error(String(heard))",
+                 "own realm: an immediate rejection is told to the owner, with its own TypeError");
+    realm_script(f->parent,"if(pheard!==0)throw Error('the parent heard it')",
+                 "own realm: and the parent hears nothing");
+    realm_script(child.realm,"P.sig=P.AbortSignal.timeout(50)","own realm: the frame makes the parent's signal");
+    const char *left="own realm: a rejection owed by a frame that goes";
+    realm_script(f->parent,"globalThis.rp2=W.fetch('http://[bad');",left);
+    check(os64_js_realm_retire(child.realm,OS64_JS_ABI_ID,&out)==OS64_JS_OK,"own realm: the frame goes");
+    check(os64_dom_script_ended(f->binding,left,&out),"own realm: that script ends");
+    JSValue promise,reason; uint32_t tag;
+    bool taken=os64_js_realm_take_rejection(f->parent,OS64_JS_ABI_ID,&promise,&reason,&tag);
+    if (taken) { JS_FreeValue(parent,promise); JS_FreeValue(parent,reason); }
+    realm_script(f->parent,"if(pheard!==0)throw Error('the parent heard it')",
+                 "own realm: with the owner gone, nobody hears its rejection");
+    check(!taken,"own realm: and the parent holds none of it");
+    check(os64_dom_timer_fire(f->binding,UINT64_MAX,&out) && out.status==OS64_JS_OK,
+          "own realm: the parent's timer fires after the frame has gone");
+    realm_script(f->parent,
+        "if(!sig.aborted||!(sig instanceof AbortSignal)||!(sig.reason instanceof DOMException)||"
+        "sig.reason.name!=='TimeoutError')throw Error(String(sig.reason))",
+        "own realm: the signal the frame made is the parent's, aborted with the parent's TimeoutError");
+}
+
 static void dom_own_realm_cases(void)
 {
     for (int policy = OS64_JS_TEARDOWN_FATAL; policy <= OS64_JS_TEARDOWN_RECLAIM; ++policy) {
@@ -69,6 +115,7 @@ static void dom_own_realm_cases(void)
                 "assert(e instanceof DOMException&&!(e instanceof W.DOMException),"
                 "'the parent member throws the parent\\'s')}",
                 "own realm: a parent member called on the frame's document makes and throws the parent's");
+            dom_own_realm_left_behind(&f, child);
         }
         child_install_close(&f, policy);
     }
