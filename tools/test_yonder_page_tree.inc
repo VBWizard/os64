@@ -13,7 +13,7 @@ static Page *tree_frame(Page *parent, const os64_html_node_t *frame, const char 
     Page *child=page_child_new(parent,parent==&g.stream.page ? os64_html_parser_document(g.stream.parser)
                                                          : parent->way.doc,frame);
     if(child==NULL) return NULL;
-    child->way.doc=parse_file((const uint8_t *)html,strlen(html),true);
+    page_doc_set(child,parse_file((const uint8_t *)html,strlen(html),true));
     child->state=os64_page_state_create(child->way.doc,0);
     child->scripting=child->modern=true;
     os64_strcopy(child->way.url,sizeof(child->way.url),"http://fixture.test/frame");
@@ -146,8 +146,9 @@ static void page_tree_shown(void) {
     child->pics[2].state=PIC_FAILED;
     child->waiting=child->in_flight=0;
 
-    /* A web font naming the frame is let go: the window's files are the
-     * page on screen's alone. One file, out, stands in for them. */
+    /* A web font job of the page on screen's table (serial 0) naming the
+     * frame is let go: a frame's files are its own table's, asked under
+     * its serial. One file, out, stands in for the screen's. */
     __typeof__(s_web) web=s_web;
     WebFontFile file={.state=WF_WAITING};
     s_web.files=&file; s_web.nfiles=1; s_web.waiting=s_web.in_flight=1;

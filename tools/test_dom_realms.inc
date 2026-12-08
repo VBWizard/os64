@@ -1155,9 +1155,13 @@ static void dom_cluster_cases(void)
             os64_dom_effects_release(bindings[0], UINT64_MAX);
             check(os64_dom_cluster_bytes(cluster).dom_bytes < retained,
                   "cluster effects: final borrower release recovers native data");
-            for (size_t i = 0; i < 3; ++i) os64_dom_canvas_visit_damage(bindings[i], cluster_damage, &providers[i]);
-            check(providers[0].damages == 0 && providers[1].damages == 1 && providers[2].damages == 0,
-                  "cluster: adopted Canvas damage belongs to destination host");
+            /* A visit through any member takes every member's canvases
+             * (canvas.h), and the node names the document holding it:
+             * cluster_damage checks it is the destination's. Visiting
+             * acknowledges nothing, so each of the three visits tells it. */
+            for (size_t i = 0; i < 3; ++i) os64_dom_canvas_visit_damage(bindings[i], cluster_damage, &providers[1]);
+            check(providers[0].damages == 0 && providers[1].damages == 3 && providers[2].damages == 0,
+                  "cluster: adopted Canvas damage is told by a visit through any member, as the destination's");
         }
         os64_dom_cluster_limits_t bytes = os64_dom_cluster_bytes(cluster);
         check(bytes.html_bytes && bytes.page_bytes && bytes.dom_bytes && bytes.canvas_bytes,

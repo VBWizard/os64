@@ -20,7 +20,7 @@ static void dom_fullscreen_frame_cases(void)
     memset(&fs_view, 0, sizeof(fs_view));
     fs_view.view.width = 800;
     fs_view.view.height = 600;
-    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &fs_view, NULL};
+    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &fs_view, NULL, false};
     os64_dom_set_view(f.binding, &view);
     os64_dom_set_fullscreen(f.binding, &fs_provider);
     os64_js_outcome_t out;

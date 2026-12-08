@@ -483,6 +483,9 @@ struct os64_dom_cluster {
     os64_html_group_t *html;
     os64_page_state_group_t *page;
     os64_dom_cluster_limits_t limits;
+    /* Every member's canvases' touches (d_canvas_touch,
+     * os64_dom_canvas_touches). */
+    uint64_t canvas_touches;
     size_t bytes, kept_bytes, canvas_bytes, count;
     os64_dom_t *members[D_REALMS];
     DBrowsingContext *contexts;
@@ -726,6 +729,9 @@ struct os64_dom {
     DValue **images, **canvases, **sweeps;
     size_t nimages, images_cap, ncanvases, canvases_cap, contexts, nsweeps, sweeps_cap;
     bool sweeps_all;
+    /* This binding's canvases' touches, outside a cluster (inside one the
+     * cluster counts them: os64_dom_canvas_touches). */
+    uint64_t canvas_touches;
     /* Listeners a host's dispatch has called, ever (os64_dom_listener_calls). */
     uint64_t listener_calls;
     /* The import map os64_dom_import_map is parsing, while it does
@@ -755,9 +761,14 @@ struct os64_dom {
     DNavigation navigation;
     os64_js_outcome_t report;
     /* THE VIEW (view.c): the host's provider, and the view as the last
-     * os64_dom_view_step saw it, what its events are owed against. */
+     * os64_dom_view_step saw it, what its events are owed against: with
+     * the provider's told_by_reads, its size as a script last read it
+     * before the first step ran (`view_stepped`), an axis -1 until it is
+     * read or a step takes it. Once a step has run, a read records
+     * nothing: HTML's resize steps compare with their own last run. */
     os64_dom_view_provider_t view;
     os64_dom_view_t view_seen;
+    bool view_stepped;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
