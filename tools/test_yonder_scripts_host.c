@@ -10363,7 +10363,7 @@ static void web_page_scripted(const char *html, bool scripts) {
     g.page.diag=diag_new_claimed(g.page.way.url,1);
     check(g.page.diag!=NULL && page_lay_out(&g.page,800,600,g.zoom,&g.page),"web fonts: the page laid out on its record");
     g.pool=(os64_work_pool_t *)&pool_fake; pool_open=true;
-    webfonts_feed(true);
+    webfonts_feed(&g.page,&s_web,true);
 }
 static void web_page(const char *html) { web_page_scripted(html,false); }
 static void web_drop(void) {
@@ -11310,7 +11310,7 @@ static void webfont_cases(void) {
     {
         uint64_t shared=first_text_font();
         const char *why;
-        while(webfonts_add("https://fixture.test/filler",&why) >= 0) {
+        while(webfonts_add(&s_web,&g.page,"https://fixture.test/filler",&why) >= 0) {
             s_web.files[s_web.nfiles-1].state=WF_FAILED; s_web.waiting--;
         }
         os64_js_outcome_t out;
@@ -11426,9 +11426,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(0,&faces[0],px,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -11437,7 +11437,7 @@ static void webfont_cases(void) {
     web_page("<style>@font-face{font-family:Web;src:url(w.ttf)}p{font-family:Web}</style><p>hello");
     {
         const char *why;
-        int32_t late=webfonts_add("https://fixture.test/late.ttf",&why);
+        int32_t late=webfonts_add(&s_web,&g.page,"https://fixture.test/late.ttf",&why);
         os64_html_pin_t pins[512]; size_t n=0;
         while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
         s_web.moved=true;
@@ -11450,7 +11450,7 @@ static void webfont_cases(void) {
                       "<p id=t>hello</p><script>document.getElementById('t').textContent='changed'</script>",true);
     {
         const char *why;
-        int32_t late=webfonts_add("https://fixture.test/late.ttf",&why);
+        int32_t late=webfonts_add(&s_web,&g.page,"https://fixture.test/late.ttf",&why);
         os64_js_outcome_t out;
         check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK,"web fonts: a script changes the page");
         os64_page_t *model=os64_page_rebuild(page_model(&g.page));
@@ -12057,7 +12057,7 @@ static void webfont_cases(void) {
         s_web.moved=true;
         pictures_settle();
         check(s_web.moved,"web fonts: a refused size asks for its one retry");
-        webfonts_feed(false);           /* an arrival's feed between: no second retry */
+        webfonts_feed(&g.page,&s_web,false); /* an arrival's feed between: no second retry */
         pictures_settle();
         check(!s_web.moved,"web fonts: refused again, the fallback stands");
         /* In the same geometry, another size refused for room is another
@@ -12065,9 +12065,9 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
-            webfonts_feed(true);
+            webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
         }
         /* Another size is another first refusal: zoomed, it gets its own. */
@@ -12213,7 +12213,7 @@ static void webfont_cases(void) {
     os64_html_set_text(g.page.way.doc,probe_id("late")->first_child,"\xe4\xb8\xad",3);
     check(script_rebuild() && s_layout_resources.fonts>revision && !last_graft_profile.reused,
           "graft fonts: late text meeting a loadable face moves the revision and lays out whole");
-    webfonts_feed(true);
+    webfonts_feed(&g.page,&s_web,true);
     check(web_file("https://fixture.test/cjk.ttf")>=0 && nfont_jobs==1,"graft fonts: and the face is asked for");
     check(font_land("cjk.ttf","A",NULL),"graft fonts: the late face lands");
     pictures_settle();
@@ -19477,6 +19477,7 @@ static void frames_layout_round(bool measure) {
 }
 #include "test_yonder_frames_paint.inc"
 #include "test_yonder_frames_scroll.inc"
+#include "test_yonder_frames_fonts.inc"
 #include "test_yonder_frames_geometry.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
@@ -20382,16 +20383,22 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads, subresources, layouts, paints and member hosts
-         * alone; =turns the turns alone; =load the loads, subresources,
-         * layouts and paints alone; =layout the layouts alone; =paint the
-         * paints, damage and scrolls alone; =geometry what a frame's
-         * script reads and draws alone; =member the member hosts alone;
-         * =scripts a frame's scripts and its load alone; =input the input
-         * a frame takes alone. */
+         * turns, loads, subresources, layouts, paints, web fonts, geometry
+         * and member hosts alone; =turns the turns alone; =load the loads,
+         * subresources, layouts, paints, web fonts and geometry alone;
+         * =layout the layouts alone; =paint the paints, damage and scrolls
+         * alone; =geometry what a frame's script reads and draws alone;
+         * =member the member hosts alone; =scripts a frame's scripts and
+         * its load alone; =input the input a frame takes alone; =fonts a
+         * frame's web fonts alone, and =fonts-cost what page_fonts and a
+         * text measure cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"fonts")) {
+            frames_fonts_cases();
+        } else if (os64_streq(only,"fonts-cost")) {
+            frames_fonts_cost();
         } else if (os64_streq(only,"layout")) {
             frames_layout_cases();
         } else if (os64_streq(only,"paint")) {
@@ -20412,6 +20419,7 @@ int main(void)
             frames_layout_cases();
             frames_paint_cases();
             frames_scroll_cases();
+            frames_fonts_cases();
             frames_geometry_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
@@ -20420,7 +20428,8 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
-                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases(); frames_geometry_cases();
+                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases(); frames_fonts_cases();
+                frames_geometry_cases();
                 frames_member_cases();
             }
         }
@@ -20701,6 +20710,7 @@ int main(void)
     frames_layout_cases();
     frames_paint_cases();
     frames_scroll_cases();
+    frames_fonts_cases();
     frames_geometry_cases();
     frames_member_cases();
     frames_script_cases();
