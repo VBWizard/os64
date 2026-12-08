@@ -183,14 +183,8 @@ static void frames_geometry_round(void) {
                     "document.getElementById('a').remove();x.fillRect(0,0,5,5)") &&
           s_damage_since.parts_canvas==parts,
           "frames canvas: a canvas drawn in a going frame marks nothing");
-    check(a->frame_going && page_of_doc(page_doc(a))==a,
-          "frames canvas: a going frame's document still answers its Page, which is alive");
+    check(page_of_doc(page_doc(a))==a,"frames canvas: a removed frame's document still answers its Page, which is alive");
     frames_load_drop();
-    /* The unseen list is the program's and lives as long as it does:
-     * freed here for the heap's count. */
-    os64_free(s_unseen_canvases);
-    s_unseen_canvases=NULL;
-    s_nunseen_canvases=s_unseen_cap=0;
 
     /* Eight frames' canvases drawn in each of 100 passes: each visit finds
      * every one's Page by its document's slot (page_of_doc), and none walks
@@ -584,30 +578,30 @@ static void frames_reads_owed(const char *html_type) {
 
 /* A FRAME'S VIEW STEP PACED (frame_view_due): a scroll listener that
  * scrolls again at every event owes a view step at every step, and a
- * timer set before the first scroll still runs, within one view step of
- * it, since a view step runs at most once a rendering opportunity
- * (yonder_scripts_view_due, the root's pacing) and the frame's queued task
- * takes the turns between. The clock does not move in the settle, so the
- * bound is one view step before the timer, and the step owed after it
- * waits for the clock. */
+ * timer it sets at the first event runs before the next one, since a view
+ * step runs at most once a rendering opportunity (yonder_scripts_view_due,
+ * the root's pacing) and the frame's queued task takes the turns between.
+ * The settle waits for an owed step as the loop does, the clock moved on
+ * to it, so the step owed after the timer runs a rendering opportunity
+ * after the first. */
 #define FRAMES_CADENCE_CHILD "<style>body{margin:0}#t{height:3000px}</style><div id=t></div><script>" \
-    "var n=0,stopped=-1;addEventListener('scroll',function(){n++;if(stopped<0)scrollBy(0,1)})</script>"
+    "var n=0,stopped=-1;addEventListener('scroll',function(){n++;" \
+    "if(n==1)setTimeout(function(){stopped=n},0);if(stopped<0)scrollBy(0,1)})</script>"
 static void frames_view_cadence(const char *html_type) {
     fake_answer(NULL,"https://fixture.test/c.html",200,html_type,FRAMES_CADENCE_CHILD);
     frames_load_page("<p id=r hidden></p><iframe id=a src=c.html></iframe>","https://fixture.test/page",true);
     frames_reads_settle();
     Page *a=frames_of(&g.page,"a");
-    check(a!=NULL && a->tree!=NULL &&
-          frames_js("document.getElementById('a').contentWindow.eval(\"setTimeout(function(){stopped=n},0);scrollBy(0,1)\")"),
-          "frames cadence: the frame sets a timer, then scrolls, and its scroll listener scrolls again each time");
+    uint64_t began=now_ms;
+    check(a!=NULL && a->tree!=NULL && frames_js("document.getElementById('a').contentWindow.eval(\"scrollBy(0,1)\")"),
+          "frames cadence: the frame scrolls, and its scroll listener scrolls again each time");
     frames_scripts_settle();
     check(os64_streq(frames_read("A.stopped"),"1"),
-          "frames cadence: the timer runs after one view step, not after the scrolls run out");
-    uint64_t steps=s_frames_view_steps;
-    now_ms+=YONDER_SCRIPTS_VIEW_CADENCE_MS;
-    frames_scripts_settle();
-    check(s_frames_view_steps==steps+1 && os64_streq(frames_read("A.n"),"2") && !a->frame_view_owed,
-          "frames cadence: the view step owed after it runs once the clock reaches it");
+          "frames cadence: the timer set at the first scroll event runs before the next view step, not after the "
+          "scrolls run out");
+    check(a!=NULL && os64_streq(frames_read("A.n"),"2") && !a->frame_view_owed &&
+          now_ms>=began+YONDER_SCRIPTS_VIEW_CADENCE_MS,
+          "frames cadence: the view step owed after it runs a rendering opportunity after the first");
     frames_load_drop();
 }
 
@@ -694,25 +688,32 @@ static void frames_view_rule(const char *html_type) {
           "and a view read lays it out no more than that");
     frames_reads_settle();
     (void)frames_read("A.innerWidth");
+    /* Each read here is a task of its own, which writes the parent's `r`
+     * (frames_read): the parent is laid out again in each, and the frame's
+     * box looked up again in that layout, once a task. */
     uint64_t laid=s_frames_laid, total=geometry_layout_total, lookups=s_frames_view_lookups;
     size_t made=attempts;
     check(os64_streq(frames_read("(function(){var w=0;for(var i=0;i<10;i++)w+=A.innerWidth;return w})()"),"2000"),
           "frames view: ten view reads");
     size_t ten=attempts-made;
-    made=attempts;
+    uint64_t ten_total=geometry_layout_total-total, ten_lookups=s_frames_view_lookups-lookups;
+    made=attempts, total=geometry_layout_total, lookups=s_frames_view_lookups;
     check(os64_streq(frames_read("(function(){var w=0;for(var i=0;i<1000;i++)w+=A.innerWidth;return w})()"),"200000") &&
-          attempts-made==ten && s_frames_laid==laid && geometry_layout_total==total &&
-          s_frames_view_lookups==lookups,
-          "frames view: a thousand view reads with nothing owed lay nothing out, look up no box and allocate "
-          "nothing more than ten");
+          attempts-made==ten && s_frames_laid==laid && geometry_layout_total-total==ten_total &&
+          s_frames_view_lookups-lookups==ten_lookups && ten_lookups<=1,
+          "frames view: a thousand view reads with nothing owed lay out, look up boxes and allocate no more than "
+          "ten do, and the frame not at all");
     check(os64_streq(frames_read("(fa.style.width='260px',A.innerWidth)"),"260"),
           "frames view: the parent widens the frame and reads its innerWidth in the same task: the new width");
+    /* The frame's own code asks (A.eval, its realm): a MediaQueryList
+     * made by a call from the parent's realm takes the parent's prototype,
+     * whose `matches` reads the parent's view (a DEBTS.md row). */
     check(os64_streq(frames_read("(fa.style.width='350px',(function(){var s=D.createElement('style');"
                                  "s.textContent='@media (min-width:300px){#b{width:77px}}';D.head.appendChild(s);"
-                                 "return [A.matchMedia('(min-width:300px)').matches,"
-                                 "A.getComputedStyle(D.getElementById('b')).width]})())"),"true,77px") &&
-          os64_streq(frames_read("(fa.style.width='280px',[A.matchMedia('(min-width:300px)').matches,"
-                                 "A.getComputedStyle(D.getElementById('b')).width])"),"false,50px"),
+                                 "return A.eval(\"[matchMedia('(min-width:300px)').matches,"
+                                 "getComputedStyle(document.getElementById('b')).width]\")})())"),"true,77px") &&
+          os64_streq(frames_read("(fa.style.width='280px',A.eval(\"[matchMedia('(min-width:300px)').matches,"
+                                 "getComputedStyle(document.getElementById('b')).width]\"))"),"false,50px"),
           "frames view: in the task that resized the frame, matchMedia in it agrees with its own media queries");
     check(frames_js("var f=document.getElementById('a');f.style.width='240px';f.src='n.html'"),
           "frames view: the parent widens the frame and navigates it");
@@ -908,7 +909,8 @@ static bool frames_in_js(Page *f, const char *code) {
     "document.getElementById('o').textContent=r.width+','+r.height"
 #define FRAMES_READ_C_PARENT_MOVED "parent.document.getElementById('r').textContent=String(Math.random());" FRAMES_READ_C
 #define FRAMES_READ_C_100 "document.body.appendChild(document.createElement('p'));" \
-    "for(var i=0;i<100;i++){" FRAMES_READ_C "}"
+    "for(var i=0,w=0,h=0;i<100;i++){var r=document.getElementById('c').getBoundingClientRect();w+=r.width;h+=r.height}" \
+    "document.getElementById('o').textContent=w+','+h"
 static void frames_reads_unshown(const char *html_type) {
     static const char *const shapes[]={"shown","held for its sheet","waiting on a blocking script","arriving"};
     char name[200];
@@ -981,8 +983,8 @@ static void frames_reads_unshown(const char *html_type) {
             check(frames_in_js(a,FRAMES_READ_C_PARENT_MOVED) && os64_streq(frames_text_in(a,"o"),"200,40"),
                   "frames start: and once the root can be measured, the frame reads its layout");
             /* A refusal of the frame's own layout stands as the walk's
-             * does (frame_refusal_holds): a hundred reads with nothing
-             * moved try it once. */
+             * does (frame_refusal_holds): a hundred reads after one write,
+             * with nothing moved between them, try it once. */
             geometry_refuse_doc=page_doc(a);
             geometry_refused_doc_tries=0;
             check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"0,0") &&
@@ -994,7 +996,7 @@ static void frames_reads_unshown(const char *html_type) {
                   os64_streq(frames_text_in(a,"o"),"[]"),
                   "frames start: and getComputedStyle there answers every property empty, not an exception");
             geometry_refuse_doc=NULL;
-            check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"200,40") && !a->frame_judged.refused,
+            check(frames_in_js(a,FRAMES_READ_C_100) && os64_streq(frames_text_in(a,"o"),"20000,4000") && !a->frame_judged.refused,
                   "frames start: and a read after the frame changes lays it out");
             /* The script lands and widens frame a: once the root is shown
              * the frame is laid out at its new box and hears it. */

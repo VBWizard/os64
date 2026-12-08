@@ -16117,6 +16117,13 @@ static void frames_load_drop(void) {
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
 }
+/* The unseen canvases' list (unseen_canvas_keep) is the program's and
+ * lives as long as it does: freed at the end for the heap's count. */
+static void unseen_canvases_release(void) {
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
+}
 static bool frames_requested(const char *url) {
     for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
     return false;
@@ -16623,13 +16630,36 @@ static unsigned long frames_record_times(const char *line) {
 }
 /* A FRAME'S SCRIPTS (C2b): the loads, the frames' settle and the shown
  * page's turn, until none has work. */
+/* The earliest owed view step of a frame that is not yet due
+ * (frame_view_due), as the loop's deadline offers it, under the roots a
+ * case loads; UINT64_MAX for none. */
+static uint64_t frames_view_waits(void) {
+    uint64_t at=UINT64_MAX;
+    Page *roots[]={&g.page,g.coming.active ? &g.coming.page : NULL,g.stream.active ? &g.stream.page : NULL};
+    for (int i=0;i<3;i++) {
+        if (roots[i]==NULL) continue;
+        for (const Page *c=frames_next_in(roots[i],roots[i]);c!=NULL;c=frames_next_in(roots[i],c))
+            if (c->frame_view_owed && !frame_view_due(c)) {
+                uint64_t due=yonder_scripts_view_due_at(yonder_frame_member(c->frame_host));
+                if (due<at) at=due;
+            }
+    }
+    return at;
+}
+/* The frames' turns, their loads and the root's turn, until a round runs
+ * nothing; a frame's view step owed but not yet due is waited for as the
+ * loop waits, the clock moved on to it. */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
         frames_turn();
         while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
         bool stepped=frames_load_turn();
         bool ran=script_turn();
-        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) break;
+        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) {
+            uint64_t due=frames_view_waits();
+            if (due==UINT64_MAX || due<=now_ms) break;
+            now_ms=due;
+        }
     }
 }
 /* Landed requests' heads and bodies handed to their documents (the
@@ -20371,6 +20401,7 @@ int main(void)
         }
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
+        unseen_canvases_release();
         check(live==0,"frames: heap empty");
         printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
@@ -20653,6 +20684,7 @@ int main(void)
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    unseen_canvases_release();
     check(live==0,"native and engine heap is empty");
 #ifdef OS64_JS_BYTECODE_ROUND_TRIP
     /* The round trip's build: every classic script went through its blob. */

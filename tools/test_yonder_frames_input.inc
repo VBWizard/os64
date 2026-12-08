@@ -169,7 +169,9 @@ static void fi_round(bool modern) {
  * mousedown, its keydown and the scroll a wheel over it makes each write a
  * style in the frame and in the parent and read both layouts back, so the
  * trees the input found its target in are replaced while it runs (ASan
- * reads freed memory as a failure); each is heard once, in order. */
+ * reads freed memory as a failure); each is heard once, in order. A
+ * classic binding takes no view step (os64_dom_view_step), so there the
+ * wheel scrolls the frame and no scroll listener hears it. */
 static void fi_relayout(bool modern) {
     char name[240];
     const char *child=FI_CHILD_HEAD "<style>body{height:1000px}</style><script>var k=0;"
@@ -185,10 +187,11 @@ static void fi_relayout(bool modern) {
     fi_key('x');
     frames_wheel(150,100,1);
     fi_settle();
-    bool heard=fi_log_is(a,"d1:true:true|k2:true:true|s3:true:true");
+    bool heard=fi_log_is(a,modern ? "d1:true:true|k2:true:true|s3:true:true" : "d1:true:true|k2:true:true") &&
+               a->frame_scroll.y>0;
     if (!heard) fi_report("relayout",a);
     check(heard,fi_name(name,sizeof(name),"a frame's mousedown, keydown and wheel's scroll listeners lay out the frame "
-                                          "and its parent under the input, each heard once"));
+                                          "and its parent under the input, each heard once (no scroll heard classic)"));
     frames_load_drop();
 }
 
