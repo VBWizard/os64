@@ -19413,6 +19413,7 @@ static void frames_layout_round(bool measure) {
 }
 #include "test_yonder_frames_paint.inc"
 #include "test_yonder_frames_scroll.inc"
+#include "test_yonder_frames_fonts.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -20317,15 +20318,20 @@ int main(void)
     s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
     if (getenv("YONDER_FRAMES_ONLY")) {
         /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
-         * turns, loads, subresources, layouts, paints and member hosts
-         * alone; =turns the turns alone; =load the loads, subresources,
-         * layouts and paints alone; =layout the layouts alone; =paint the
+         * turns, loads, subresources, layouts, paints, web fonts and member
+         * hosts alone; =turns the turns alone; =load the loads,
+         * subresources, layouts, paints and web fonts alone; =layout the layouts alone; =paint the
          * paints, damage and scrolls alone; =member the member hosts
          * alone; =scripts a frame's scripts and its load alone; =input the
-         * input a frame takes alone. */
+         * input a frame takes alone; =fonts a frame's web fonts alone, and
+         * =fonts-cost what page_fonts and a text measure cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"fonts")) {
+            frames_fonts_cases();
+        } else if (os64_streq(only,"fonts-cost")) {
+            frames_fonts_cost();
         } else if (os64_streq(only,"layout")) {
             frames_layout_cases();
         } else if (os64_streq(only,"paint")) {
@@ -20344,6 +20350,7 @@ int main(void)
             frames_layout_cases();
             frames_paint_cases();
             frames_scroll_cases();
+            frames_fonts_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
@@ -20351,7 +20358,7 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
-                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases();
+                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases(); frames_fonts_cases();
                 frames_member_cases();
             }
         }
@@ -20631,6 +20638,7 @@ int main(void)
     frames_layout_cases();
     frames_paint_cases();
     frames_scroll_cases();
+    frames_fonts_cases();
     frames_member_cases();
     frames_script_cases();
     frames_load_event_cases();
