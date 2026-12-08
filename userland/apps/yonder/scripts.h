@@ -612,9 +612,11 @@ bool yonder_scripts_web_animations_update(yonder_scripts_t *scripts, uint64_t no
 // what the binding buried before the oldest generation of the page's trees
 // still standing is freed then. A dead page's trees keep reading what they
 // were laid out with: the drained binding stays until the last of them
-// goes, past yonder_scripts_free when a tree outlives the scripts. The
-// scripts follow a few trees; past that nothing buried is freed, nor the
-// binding.
+// goes, past yonder_scripts_free when a tree outlives the scripts. A
+// frame's member answers for its frame's trees as a page's scripts do for
+// the page's, and the page's cluster, which holds the member's binding,
+// stays until the last of them goes too. The scripts follow a few trees;
+// past that nothing buried is freed, nor the binding.
 struct garb_effect;
 int32_t yonder_scripts_effects(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                const struct garb_effect *const **out);

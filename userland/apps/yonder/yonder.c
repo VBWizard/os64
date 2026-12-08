@@ -511,7 +511,8 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
                                      size_t *count, os64_font_face_info_t *primary);
 
 // A script's effects on `node` (Web Animations; flow_env_t.script_effects):
-// the page's binding answers, through the Page the layout is of.
+// the binding of the Page the layout is of answers, a frame's member's for
+// a frame (page_host).
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out);
 
 static flow_env_t s_env = {
@@ -1345,11 +1346,12 @@ typedef struct Page {
 } Page;
 
 static yonder_scripts_t *page_scripts(const Page *p);
+static yonder_scripts_t *page_host(const Page *p);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
 {
     const Page *p = ctx;
-    return yonder_scripts_effects(p != NULL ? page_scripts(p) : NULL, node, out);
+    return yonder_scripts_effects(p != NULL ? page_host(p) : NULL, node, out);
 }
 
 // A tree's going, told to the page whose script effects it may read
@@ -2307,7 +2309,7 @@ static flow_tree_t *profile_flow_layout(Page *p, int32_t width)
     flow_tree_t *tree = flow_layout_incremental(page_doc(p), page_model(p), width, &s_env,
         p->restyle_from ? p->restyle_from : p->tree, track_geometry ? &inputs : NULL, &profile,
         enabled ? layout_clock : NULL, NULL);
-    yonder_scripts_tree_made(page_scripts(p), tree);
+    yonder_scripts_tree_made(page_host(p), tree);
     flow_reuse_stats_t reuse = flow_reuse_stats(tree);
     if (profile.reused || reuse.intrinsic_hits) {
         int64_t began = enabled ? os64_micros() : -1;

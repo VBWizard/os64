@@ -202,7 +202,9 @@ struct yonder_scripts {
     // The page's trees standing that were laid out with its effects, with
     // the generation each was laid out at (yonder_scripts_tree_made).
     // On s_living while the scripts are, so a tree that goes finds its page.
+    // A member's are its MemberTrees entry's (`trees`), from its first.
     TreeMarks marks;
+    struct MemberTrees *trees;
     yonder_scripts_t *living_next;
     // With `frames` on: the page's root context while the runtime lives,
     // and the entry that holds the document's cluster past this host
@@ -351,15 +353,31 @@ struct Orphan {
 };
 static Orphan *s_orphans;
 
+// A member's trees (`frames`): those its frame's Page laid out with the
+// member's script effects, and the binding they read, which is its
+// cluster's and freed only with it (Kept). Made at the member's first such
+// tree, on its cluster's list; when the member is freed it lets go of the
+// entry (`member` NULL), which goes then if no tree stands, else with its
+// last tree, or with the cluster.
+typedef struct MemberTrees MemberTrees;
+struct MemberTrees {
+    MemberTrees *next;
+    struct Kept *kept;
+    yonder_scripts_t *member;   // NULL once the member is freed
+    os64_dom_t *dom;
+    TreeMarks marks;
+};
+
 // A page's cluster (`frames`): the document and its state are the
 // cluster's once admission has consumed them, and freeing the cluster
-// frees them, after its binding. So it is freed at the LAST of three
+// frees them, after its bindings. So it is freed at the LAST of three
 // moments: the host goes (yonder_scripts_free, which moves its marks
 // here), the page lets go of its document (yonder_scripts_document_free),
-// and the last tree that may read the binding's effects goes. A cluster
-// whose trees could not be followed (pinned) is never freed, nor the
-// document it holds, as a pinned binding is never freed. Made before the
-// cluster, so a cluster is never without its entry.
+// and the last tree that may read any of its bindings' effects goes, the
+// root's or a frame's (MemberTrees). A cluster with a tree that could not
+// be followed (pinned) is never freed, nor the document it holds, as a
+// pinned binding is never freed. Made before the cluster, so a cluster is
+// never without its entry.
 typedef struct Kept Kept;
 struct Kept {
     Kept *next;
@@ -368,6 +386,8 @@ struct Kept {
     os64_page_state_t *state;
     os64_dom_t *dom;            // the root binding, the cluster's record until it is freed
     TreeMarks marks;            // the host's, once it has gone
+    MemberTrees *members;
+    bool members_pinned;        // a member's tree with no entry to follow it
     bool owned;                 // admission consumed the document and state
     bool host_gone, page_gone;
 };
@@ -378,6 +398,10 @@ static Kept *s_kept;
 typedef enum { MARKS_NOT_MINE, MARKS_LEFT, MARKS_EMPTY } MarksDropped;
 
 // Struck the tree's row, released what was buried before the oldest left.
+// With none left the binding holds back nothing (UINT64_MAX, dom.h's
+// rule): in a cluster, whose bindings release against the oldest any of
+// them still holds, a binding whose trees have all gone would otherwise
+// keep every other's buried effects from then on.
 static MarksDropped marks_drop(TreeMarks *m, os64_dom_t *dom, const void *tree)
 {
     size_t n = sizeof(m->trees) / sizeof(m->trees[0]), i = 0;
@@ -395,7 +419,7 @@ static MarksDropped marks_drop(TreeMarks *m, os64_dom_t *dom, const void *tree)
                 oldest = m->trees[k].mark;
         }
     if (!m->pinned)
-        os64_dom_effects_release(dom, oldest == UINT64_MAX ? os64_dom_effects_mark(dom) : oldest);
+        os64_dom_effects_release(dom, oldest);
     return left ? MARKS_LEFT : MARKS_EMPTY;
 }
 
@@ -419,14 +443,36 @@ static void kept_unlink(Kept *k)
 }
 
 // The cluster freed, and its entry, once the host, the page and every tree
-// have let go of it (Kept).
+// have let go of it (Kept), its members' entries with it: a member still
+// held by its frame's Page forgets its own.
 static void kept_settle(Kept *k)
 {
-    if (!k->host_gone || !k->page_gone || marks_standing(&k->marks))
+    if (!k->host_gone || !k->page_gone || marks_standing(&k->marks) || k->members_pinned)
         return;
+    for (MemberTrees *e = k->members; e != NULL; e = e->next)
+        if (marks_standing(&e->marks))
+            return;
     kept_unlink(k);
+    while (k->members != NULL) {
+        MemberTrees *e = k->members;
+        k->members = e->next;
+        if (e->member != NULL)
+            e->member->trees = NULL;
+        os64_free(e);
+    }
     os64_dom_cluster_free(k->cluster);
     os64_free(k);
+}
+
+// The entry `e` off its cluster's list and freed.
+static void member_trees_free(MemberTrees *e)
+{
+    for (MemberTrees **at = &e->kept->members; *at != NULL; at = &(*at)->next)
+        if (*at == e) {
+            *at = e->next;
+            break;
+        }
+    os64_free(e);
 }
 
 static void release_item(yonder_scripts_t *s, Item *it)
@@ -1597,6 +1643,14 @@ static void member_free(yonder_scripts_t *m)
     if (m == NULL)
         return;
     member_end(m);
+    // A tree of its that still stands keeps its entry, which goes with
+    // the last of them (tree_gone) or with the cluster.
+    if (m->trees != NULL) {
+        m->trees->member = NULL;
+        if (!marks_standing(&m->trees->marks))
+            member_trees_free(m->trees);
+        m->trees = NULL;
+    }
     for (uint32_t i = 0; i < m->count; i++) {
         release_item(m, &m->items[i]);
         os64_free(m->items[i].address);
@@ -3194,20 +3248,51 @@ int32_t yonder_scripts_effects(yonder_scripts_t *s, const os64_html_node_t *node
     return s != NULL && !s->dead ? os64_dom_script_effects(s->dom, node, out) : 0;
 }
 
-// A member is on no list a tree that goes is looked for in (s_living), so a
-// tree laid out with a frame's effects is refused here.
+// Where a member's trees are followed: its entry, made on its cluster's
+// list at its first tree. NULL with no memory, which pins the cluster
+// (Kept.members_pinned). A member is made only in a cluster, so its root
+// has one while the member lives.
+static TreeMarks *member_marks(yonder_scripts_t *m)
+{
+    if (m->trees != NULL)
+        return &m->trees->marks;
+    Kept *k = top(m)->kept;
+    if (k == NULL)
+        return NULL;
+    MemberTrees *e = os64_calloc(1, sizeof(*e));
+    if (e == NULL) {
+        k->members_pinned = true;
+        return NULL;
+    }
+    e->kept = k;
+    e->member = m;
+    e->dom = m->dom;
+    e->next = k->members;
+    k->members = e;
+    m->trees = e;
+    return &e->marks;
+}
+
+// The tree followed with the generation it is laid out at, which lowers
+// the binding's hold (os64_dom_effects_mark) whether or not it can be
+// followed: a tree with no row free pins the rows, and one with no entry
+// pins its cluster, so nothing buried is released from then on. A member
+// not bound yet has no effects for a tree to read.
 void yonder_scripts_tree_made(yonder_scripts_t *s, const void *tree)
 {
-    if (s == NULL || tree == NULL || s->dead || member_refused(s))
+    if (s == NULL || tree == NULL || s->dead || (s->frame != NULL && s->dom == NULL))
         return;
     uint64_t mark = os64_dom_effects_mark(s->dom);
-    for (size_t i = 0; i < sizeof(s->marks.trees) / sizeof(s->marks.trees[0]); i++)
-        if (s->marks.trees[i].tree == NULL) {
-            s->marks.trees[i].tree = tree;
-            s->marks.trees[i].mark = mark;
+    TreeMarks *m = s->frame != NULL ? member_marks(s) : &s->marks;
+    if (m == NULL)
+        return;
+    for (size_t i = 0; i < sizeof(m->trees) / sizeof(m->trees[0]); i++)
+        if (m->trees[i].tree == NULL) {
+            m->trees[i].tree = tree;
+            m->trees[i].mark = mark;
             return;
         }
-    s->marks.pinned = true;
+    m->pinned = true;
 }
 
 void yonder_scripts_tree_gone(const void *tree)
@@ -3231,11 +3316,21 @@ void yonder_scripts_tree_gone(const void *tree)
         }
         return;
     }
-    for (Kept *k = s_kept; k != NULL; k = k->next)
+    for (Kept *k = s_kept; k != NULL; k = k->next) {
         if (k->host_gone && marks_drop(&k->marks, k->dom, tree) != MARKS_NOT_MINE) {
             kept_settle(k);
             return;
         }
+        for (MemberTrees *e = k->members; e != NULL; e = e->next) {
+            MarksDropped d = marks_drop(&e->marks, e->dom, tree);
+            if (d == MARKS_NOT_MINE)
+                continue;
+            if (d == MARKS_EMPTY && e->member == NULL)
+                member_trees_free(e);
+            kept_settle(k);
+            return;
+        }
+    }
 }
 
 bool yonder_scripts_reactions_owed(const yonder_scripts_t *s)

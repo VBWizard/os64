@@ -20255,7 +20255,7 @@ static size_t frames_member_doors(void) {
 static void frames_member_tripwires(void) {
     static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
         "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step",
-        "web_animations_update","tree_made","free"};
+        "web_animations_update","free"};
     check(turns_open(),"member tripwires: a page with two frames admitted");
     Page *a=frames_of(&g.page,"a");
     yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
@@ -20280,8 +20280,7 @@ static void frames_member_tripwires(void) {
             case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
             case 9: (void)yonder_scripts_resizes_step(m,&out); break;
             case 10: (void)yonder_scripts_web_animations_update(m,0,16666,&out); break;
-            case 11: yonder_scripts_tree_made(m,&sheet); break;
-            case 12: yonder_scripts_free(m); break;
+            case 11: yonder_scripts_free(m); break;
             }
             _exit(0);
         }
@@ -20310,6 +20309,7 @@ static void frames_member_cases(void) {
     }
 }
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_frames_motion.inc"
 
 int main(void)
 {
@@ -20327,10 +20327,12 @@ int main(void)
          * layouts and paints alone; =layout the layouts alone; =paint the
          * paints, damage and scrolls alone; =member the member hosts
          * alone; =scripts a frame's scripts and its load alone; =input the
-         * input a frame takes alone. */
+         * input a frame takes alone; =motion a frame's animations alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"motion")) {
+            frames_motion_cases();
         } else if (os64_streq(only,"layout")) {
             frames_layout_cases();
         } else if (os64_streq(only,"paint")) {
@@ -20640,6 +20642,7 @@ int main(void)
     frames_script_cases();
     frames_load_event_cases();
     frames_input_cases();
+    frames_motion_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
