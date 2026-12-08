@@ -55,7 +55,7 @@ typedef struct {
     // fetchable or not. Such a script fires `load` at its element after it
     // ran, and `error` when it failed (script_event).
     bool external;
-    // A module script (modules.h): its graph's entry in the page's map,
+    // A module script (modules.h): its graph's entry in its document's map,
     // FETCHING until the whole graph is compiled. A module is never
     // MODE_BLOCKING nor MODE_INLINE: HTML defers a parser-inserted one and
     // runs every other when its graph is ready.
@@ -269,8 +269,9 @@ struct yonder_scripts {
     yonder_scripts_t *root;
     struct yonder_frame *frame;
     // A member's binding's realm, which its classic scripts run in
-    // (run_item); NULL for a root, whose scripts run in the runtime's
-    // primary realm.
+    // (run_item), its module tasks open in (run_module) and its module map
+    // is the loader of (member_bound); NULL for a root, whose scripts and
+    // map are the runtime's primary realm's.
     os64_js_realm_t *realm;
 };
 
@@ -2491,7 +2492,7 @@ static void modules_progress(yonder_scripts_t *s)
 }
 
 // A module script prepared (HTML's "prepare the script element", module
-// branch): its graph begun in the page's map, `src`'s fetched from its
+// branch): its graph begun in its document's map, `src`'s fetched from its
 // address, an inline one's compiled from its text. It runs as `mode` says
 // once the graph is ready.
 static void module_prepare(yonder_scripts_t *s, const os64_html_node_t *script, Mode mode)

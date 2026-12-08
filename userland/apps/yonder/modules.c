@@ -1,9 +1,10 @@
-// modules.c — the page's module map (modules.h).
+// modules.c — a document's module map (modules.h).
 
 #include "modules.h"
 
 #include "importmap.h"
 #include "os64/fmt.h"
+#include "os64/io.h"
 #include "os64/mem.h"
 #include "os64/proc.h"
 #include "os64/str.h"
@@ -70,6 +71,17 @@ struct yonder_modules {
     bool ended;             // refusing: yonder_modules_end
     int32_t reading;        // the module whose requests are being read
     bool taken;             // a fetch the loader took over: graphs to walk again
+    // The modules PENDING, so that yonder_modules_owed, asked every pass of
+    // the root's map and of every frame's, reads three fields and walks
+    // nothing, and a settle with nothing to compile walks nothing. Every
+    // write of a made slot's state goes through state_set, which keeps
+    // it: a module enters PENDING when its compile is refused
+    // because a script is running (try_compile), and leaves when a settle's
+    // compile ends it COMPILED, BROKEN or FAILED. A new slot is FETCHING.
+    // The map's end and drop leave the count as it is, since an ended map
+    // owes nothing. The host build compares it with a walk at every `owed`
+    // (YONDER_MODULES_CHECK).
+    uint32_t pending;
     yonder_import_map_t *imports;   // the window's import map (importmap.h)
     bool mapped;            // an import map has been registered
 };
@@ -91,10 +103,23 @@ static int32_t find(const yonder_modules_t *m, const char *name)
     return -1;
 }
 
+// Module `i`'s state, the map's PENDING count kept with it.
+static void state_set(yonder_modules_t *m, int32_t i, ModState state)
+{
+    Module *mod = &m->mods[i];
+    if (mod->state == MOD_PENDING)
+        m->pending--;
+    if (state == MOD_PENDING)
+        m->pending++;
+    mod->state = state;
+}
+
 // A module the page's caps refuse, counted on the page's record as one
-// FAILED line however many are refused: a page past a cap may ask for
-// thousands, and has by then filled the room plain lines share, which a
-// FAILED line does not take.
+// FAILED line however many are refused, and given no line of its own by
+// the map (a module script's entry still has its element's, as any failed
+// module script does): a page past a cap may ask for thousands, and has
+// by then filled the room plain lines share, which a FAILED line does not
+// take.
 static void refused(yonder_modules_t *m)
 {
     char said[96];
@@ -147,19 +172,27 @@ static void record(yonder_modules_t *m, int32_t i, const char *why, const char *
     yonder_diag_failed(m->diag, key, placed);
 }
 
-// The module failed, said once on the record.
-static void fail(yonder_modules_t *m, int32_t i, const char *why)
+// The module failed, `why` what a graph reaching it fails with: false
+// when it had failed already.
+static bool fail_unsaid(yonder_modules_t *m, int32_t i, const char *why)
 {
     Module *mod = &m->mods[i];
     if (mod->state == MOD_FAILED)
-        return;
-    mod->state = MOD_FAILED;
+        return false;
+    state_set(m, i, MOD_FAILED);
     mod->job = 0;
     yonder_bytecode_free(mod->bytecode);
     mod->bytecode = NULL;
     os64_free(mod->why);
     mod->why = copy(why);
-    record(m, i, why, "");
+    return true;
+}
+
+// The module failed, said once on the record.
+static void fail(yonder_modules_t *m, int32_t i, const char *why)
+{
+    if (fail_unsaid(m, i, why))
+        record(m, i, why, "");
 }
 
 static void fetch_start(yonder_modules_t *m, int32_t i)
@@ -212,8 +245,17 @@ static void kept(yonder_modules_t *m, int32_t i, const os64_dom_response_t *resp
     m->net.kept(m->net.opaque, YONDER_MODULE_TOKEN | (uint32_t)(i + 1), m->mods[i].name, final, source, length);
 }
 
-// What a module past the page's source cap fails with (refused counts it).
+// What a module past the page's source cap fails with (refuse).
 static const char k_over[] = "the page's modules are more than yonder keeps";
+
+// Module `i` past the page's source cap: failed, so a graph reaching it
+// fails and its element hears `error`, and counted on the one `modules`
+// line with no line of its own from the map (refused).
+static void refuse(yonder_modules_t *m, int32_t i)
+{
+    refused(m);
+    (void)fail_unsaid(m, i, k_over);
+}
 
 // The room the page's caps leave for one more module's source.
 static size_t room(const yonder_modules_t *m)
@@ -317,7 +359,7 @@ static void try_compile(yonder_modules_t *m, int32_t i, const char *url)
             fail(m, i, "no memory for the module's address");
             return;
         }
-        m->mods[i].state = MOD_PENDING;
+        state_set(m, i, MOD_PENDING);
         return;
     }
     // Compiled or read, or refused: the compiled form is done with.
@@ -327,7 +369,7 @@ static void try_compile(yonder_modules_t *m, int32_t i, const char *url)
     m->mods[i].bytecode = NULL;
     if (handle == NULL && status == OS64_JS_EXCEPTION) {
         // A syntax error: the module's to rethrow when an entry runs.
-        m->mods[i].state = MOD_BROKEN;
+        state_set(m, i, MOD_BROKEN);
         record(m, i, out.message[0] != '\0' ? out.message : "the module did not compile", out.stack_trace);
         return;
     }
@@ -336,7 +378,7 @@ static void try_compile(yonder_modules_t *m, int32_t i, const char *url)
         return;
     }
     m->mods[i].handle = handle;
-    m->mods[i].state = MOD_COMPILED;
+    state_set(m, i, MOD_COMPILED);
     m->reading = i;
     os64_js_realm_module_requests(m->realm, OS64_JS_ABI_ID, handle, each_request, m, &out);
     m->reading = -1;
@@ -350,8 +392,7 @@ static void compile(yonder_modules_t *m, int32_t i, char *source, size_t length,
 {
     if (length > room(m)) {
         os64_free(source);
-        refused(m);
-        fail(m, i, k_over);
+        refuse(m, i);
         return;
     }
     m->mods[i].source = source;
@@ -388,8 +429,15 @@ static void each_request(void *opaque, const char *specifier)
     if (dep < 0) {
         dep = slot_new(m, url);
         if (dep < 0) {
+            // The importer fails, so its graph fails and its element hears
+            // `error`. Past the page's count cap, slot_new counted the
+            // import on the one `modules` line and the map gives the
+            // importer no line of its own (refused).
             os64_free(url);
-            fail(m, from, "the page has more modules than yonder keeps");
+            if (m->page->count >= YONDER_MODULES_MAX)
+                (void)fail_unsaid(m, from, "the page has more modules than yonder keeps");
+            else
+                fail(m, from, "no memory for the module's imports");
             return;
         }
         fetch_start(m, dep);
@@ -476,8 +524,9 @@ static bool engine_source(void *opaque, const char *name, const char **bytes, si
         os64_free(source);
         os64_free(base);
         if (why == k_over)
-            refused(m);
-        fail(m, i, ok ? "no memory for the module's address" : why);
+            refuse(m, i);
+        else
+            fail(m, i, ok ? "no memory for the module's address" : why);
         return false;
     }
     m->mods[i].base = base;
@@ -485,7 +534,7 @@ static bool engine_source(void *opaque, const char *name, const char **bytes, si
     m->mods[i].length = got;
     m->bytes += got;
     m->page->bytes += got;
-    m->mods[i].state = MOD_LOADED;
+    state_set(m, i, MOD_LOADED);
     *bytes = source;
     *length = got;
     return true;
@@ -597,8 +646,7 @@ int32_t yonder_modules_entry_inline(yonder_modules_t *m, const char *source, siz
     if (i < 0)
         return -1;
     if (length > room(m)) {
-        refused(m);
-        fail(m, i, k_over);
+        refuse(m, i);
         return i;
     }
     // Its base URL is the document's now, as HTML fixes a script's when it
@@ -680,8 +728,9 @@ void yonder_modules_answered(yonder_modules_t *m, uint32_t token, const os64_dom
     kept(m, (int32_t)slot, response, ok ? source : NULL, ok ? length : 0);
     if (!ok) {
         if (why == k_over)
-            refused(m);
-        fail(m, (int32_t)slot, why);
+            refuse(m, (int32_t)slot);
+        else
+            fail(m, (int32_t)slot, why);
         return;
     }
     char *base = copy(response->url != NULL && response->url[0] != '\0' ? response->url : m->mods[slot].name);
@@ -700,7 +749,7 @@ bool yonder_modules_settle(yonder_modules_t *m)
         return false;
     bool any = m->taken;
     m->taken = false;
-    for (uint32_t i = 0; i < m->count; i++)
+    for (uint32_t i = 0; m->pending != 0 && i < m->count; i++)
         if (m->mods[i].state == MOD_PENDING) {
             try_compile(m, (int32_t)i, m->mods[i].meta);
             any = true;
@@ -710,14 +759,19 @@ bool yonder_modules_settle(yonder_modules_t *m)
 
 bool yonder_modules_owed(const yonder_modules_t *m)
 {
-    if (m == NULL || m->ended)
+    if (m == NULL)
         return false;
-    if (m->taken)
-        return true;
+#ifdef YONDER_MODULES_CHECK
+    // The count against a walk of the map: a disagreement ends the run.
+    uint32_t walked = 0;
     for (uint32_t i = 0; i < m->count; i++)
-        if (m->mods[i].state == MOD_PENDING)
-            return true;
-    return false;
+        walked += m->mods[i].state == MOD_PENDING;
+    if (walked != m->pending) {
+        os64_debug_log("yonder: the module map's PENDING count and its walk disagree");
+        __builtin_trap();
+    }
+#endif
+    return !m->ended && (m->taken || m->pending != 0);
 }
 
 // An entry whose own compile threw has no module to run: a one-line module

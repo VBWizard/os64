@@ -138,6 +138,28 @@ static void fmod_inline_case(void) {
     frames_load_drop();
 }
 
+/* Inline modules a frame's script connects wait, PENDING, until the
+ * script is over: then one compiles and runs and one throws its
+ * SyntaxError at the frame's window, and the map owes nothing after (the
+ * host build checks its PENDING count against a walk at each ask). */
+static void fmod_pending_case(void) {
+    fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
+                "<p id=x>-</p><p id=e>-</p><script>onerror=function(m){document.getElementById('e').textContent+='|'+m};"
+                "var s=document.createElement('script');s.type='module';s.textContent='note(;';document.head.append(s);"
+                "var t=document.createElement('script');t.type='module';"
+                "t.textContent=\"document.getElementById('x').textContent='ran'\";document.head.append(t)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    frames_scripts_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"ran") && strstr(frames_text_in(a,"e"),"SyntaxError")!=NULL,
+          "frame modules: inline modules a frame's script connects compile once it is over, one running, one broken");
+    check(a!=NULL && a->frame_host!=NULL && !yonder_scripts_pending(yonder_frame_member(a->frame_host)),
+          "frame modules: and the frame's map owes nothing after");
+    frames_load_drop();
+}
+
 /* One address in the parent and in a frame is two modules, each fetched
  * and compiled once in its own realm, a counter counting in each; the
  * second compile is read from the blob the first one's kept, whichever
@@ -454,6 +476,107 @@ static void fmod_cap_case(void) {
     frames_load_drop();
 }
 
+/* A module the page's caps refuse writes no line of its own, at every
+ * place a cap is judged: the one counted `modules` line is its record.
+ * Its element still hears `error`, and the element's own failure is the
+ * one line a failed module script has, so an element's module refused, or
+ * an importer that fails because its import was, is that line alone,
+ * counted once (a line of the map's under the same key would count it
+ * twice). Bodies,
+ * each under a fetch's 16 MiB: three modules of 15 MiB that leave the
+ * page's source cap 3 MiB of room, 4 MiB ones past it, and 2 MiB of bytes
+ * that are not UTF-8, which decode to 6 MiB (refused at the compile,
+ * after the body passed). */
+static char *s_cap_fill, *s_cap_over, *s_cap_grow;
+static const size_t kCapFill=15u<<20, kCapOver=4u<<20, kCapGrow=2u<<20;
+static bool fmod_cap_lines_answer(const char *method, const char *url, fake_answer_t *out, char **scratch) {
+    (void)method; (void)scratch;
+    if (strncmp(url,"https://fixture.test/cap/",25)==0) return fmod_cap_answer(method,url,out,scratch);
+    const char *body=NULL; size_t length=0;
+    if (strncmp(url,"https://fixture.test/big/fill",29)==0) { body=s_cap_fill; length=kCapFill; }
+    else if (strncmp(url,"https://fixture.test/big/over",29)==0) { body=s_cap_over; length=kCapOver; }
+    else if (strcmp(url,"https://fixture.test/big/grow.js")==0) { body=s_cap_grow; length=kCapGrow; }
+    else return false;
+    memset(out,0,sizeof(*out));
+    out->url=url; out->status=200; out->reason="OK"; out->headers=FMOD_JS; out->body=body; out->body_len=length;
+    return true;
+}
+static bool fmod_no_line_for(const char *what) {
+    const char *r=fmod_record();
+    for (const char *at=strstr(r,"FAILED script "); at!=NULL; at=strstr(at+1,"FAILED script ")) {
+        char line[1024];
+        const char *end=strchr(at,'\n');
+        size_t n=end!=NULL?(size_t)(end-at):strlen(at);
+        if (n>=sizeof(line)) n=sizeof(line)-1;
+        memcpy(line,at,n); line[n]='\0';
+        if (strstr(line,what)!=NULL) return false;
+    }
+    return true;
+}
+static void fmod_cap_lines_case(void) {
+    fake_resolve=fmod_cap_lines_answer;
+    /* The count cap: the page one module short of it, then a module
+     * script whose imports are past it. */
+    frames_load_page("<p id=out>-</p>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    char code[512];
+    snprintf(code,sizeof(code),"window.ok=0;for(var i=0;i<%d;i++)import('/cap/r'+i+'.js').then(function(){ok++})",
+             YONDER_MODULES_MAX-1);
+    check(frames_js(code) && (frames_scripts_settle(),true) && frames_js("out.textContent=ok") &&
+          probe_text_is("out","2047"),"frame modules, caps: the page holds one module short of its count cap");
+    check(frames_js("var s=document.createElement('script');s.type='module';"
+                    "s.addEventListener('error',function(){out.textContent='error'});"
+                    "s.textContent=\"import '/cap/q1.js';import '/cap/q2.js';out.textContent='ran'\";"
+                    "document.body.appendChild(s)") && (frames_scripts_settle(),true) && (fmod_settle(),true) &&
+          probe_text_is("out","error"),
+          "frame modules, caps: a module whose imports are past the count cap fails and its element hears error");
+    /* The importer's line is its element's failure, as any failed module
+     * script's is; the map writes none for it. */
+    check(strstr(fmod_record(),"FAILED modules: refused past the page's caps (2048 modules, 48 MiB of source) (1)\n")!=NULL &&
+          strstr(fmod_record(),"FAILED script https://fixture.test/page#inline-1: "
+                               "the page has more modules than yonder keeps (1)\n")!=NULL &&
+          fmod_no_line_for("/cap/q"),
+          "frame modules, caps: the refused import is the counted line, its importer has its element's line alone");
+    frames_load_drop();
+    /* The source cap, at each place it is judged: a fetched module's
+     * answer, an inline module's text, a dynamic import's source, and a
+     * fetched module's text once decoded. */
+    s_cap_fill=malloc(kCapFill); s_cap_over=malloc(kCapOver); s_cap_grow=malloc(kCapGrow);
+    check(s_cap_fill!=NULL && s_cap_over!=NULL && s_cap_grow!=NULL,"frame modules, caps: the bodies are made");
+    if (s_cap_fill==NULL || s_cap_over==NULL || s_cap_grow==NULL) goto done;
+    memset(s_cap_fill,' ',kCapFill); memcpy(s_cap_fill,"window.filled++;",16);
+    memset(s_cap_over,' ',kCapOver);
+    memset(s_cap_grow,0xFF,kCapGrow);
+    frames_load_page("<p id=out>-</p>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fake_resolve=fmod_cap_lines_answer;     /* the drop above reset it */
+    check(frames_js("window.filled=0;for(var i=1;i<=3;i++){var f=document.createElement('script');f.type='module';"
+                    "f.src='/big/fill'+i+'.js';document.body.appendChild(f)}") &&
+          (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
+          frames_js("out.textContent=window.filled") && probe_text_is("out","3"),
+          "frame modules, caps: three 15 MiB modules leave the page's source cap 3 MiB");
+    check(frames_js("window.heard=0;function add(s){s.addEventListener('error',function(){heard++});document.body.appendChild(s)}"
+                    "var a=document.createElement('script');a.type='module';a.src='/big/over-a.js';add(a);"
+                    "var g=document.createElement('script');g.type='module';g.src='/big/grow.js';add(g);"
+                    "var t=document.createElement('script');t.type='module';t.textContent=' '.repeat(4<<20);add(t);"
+                    "import('/big/over-b.js').then(function(){},function(){heard++})") &&
+          (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
+          frames_js("out.textContent=heard") && probe_text_is("out","4"),
+          "frame modules, caps: four modules past the source cap, each failing where it was asked for");
+    const char *r=fmod_record();
+    check(strstr(r,"FAILED modules: refused past the page's caps (2048 modules, 48 MiB of source) (4)\n")!=NULL &&
+          strstr(r,"FAILED script https://fixture.test/big/over-a.js: the page's modules are more than yonder keeps (1)\n")!=NULL &&
+          strstr(r,"FAILED script https://fixture.test/big/grow.js: the page's modules are more than yonder keeps (1)\n")!=NULL &&
+          strstr(r,"FAILED script https://fixture.test/page#inline-1: the page's modules are more than yonder keeps (1)\n")!=NULL &&
+          fmod_no_line_for("/big/over-b.js"),
+          "frame modules, caps: the four are one counted line, an element's has its element's line alone, an import's none");
+    frames_load_drop();
+done:
+    free(s_cap_fill); free(s_cap_over); free(s_cap_grow);
+    s_cap_fill=s_cap_over=s_cap_grow=NULL;
+    fake_resolve=NULL;
+}
+
 /* keep_pages with a frame's modules: the root's are kept as they land, the
  * frame's are not (its map's tokens would name the root's modules in the
  * index, and a replay loads no frame). */
@@ -552,6 +675,7 @@ static void frames_module_cases(void) {
     }
     fmod_request_case();
     fmod_inline_case();
+    fmod_pending_case();
     fmod_instances_case();
     fmod_dynamic_case();
     fmod_import_map_case();
@@ -562,6 +686,7 @@ static void frames_module_cases(void) {
     fmod_touched_case();
     fmod_retire_case();
     fmod_cap_case();
+    fmod_cap_lines_case();
     fmod_parent_navigates_case();
     fmod_keep_case();
     fmod_modern_off_case();

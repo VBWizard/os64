@@ -7929,7 +7929,7 @@ static void diag_keep(yonder_diag_t *d, yonder_diag_kept_t kind, uint32_t job, c
         diag_kept(yonder_diag_keep_resource(yonder_diag_claimed(d), kind, job, url, final, label, bytes, n));
 }
 
-// A module's fetch as the page's module map received it (scripts.h), kept
+// A module's fetch as a root's module map received it (scripts.h), kept
 // as a script is: its source as read, or a line saying it did not come.
 static void script_kept_module(void *opaque, yonder_diag_t *diag, uint32_t token, const char *url,
                                const char *final, const char *source, size_t length)
@@ -22557,7 +22557,7 @@ static const os64_html_document_t *scripts_doc(const yonder_scripts_t *host)
 
 // A request's job was reaped: its answer is the page's task, as a timer's
 // is, and what the task asked of the widgets is performed after it. A
-// module's compiled form is the page's module map's now. An answer whose
+// module's compiled form is its document's module map's now. An answer whose
 // head went down its pipe is handed over from there by bodies_turn: the
 // head if the page has not had it, every byte left, and the end.
 static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got)

@@ -90,6 +90,9 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         # A door of the runtime's asked of a frame's member host ends the run
         # here, where yonder refuses it (scripts.c member_refused).
         if [ "$source" = userland/apps/yonder/scripts.c ]; then private=(-DYONDER_SCRIPTS_TRIPWIRES); fi
+        # A module map's PENDING count is compared with a walk of the map
+        # wherever `owed` is asked, and a disagreement ends the run.
+        if [ "$source" = userland/apps/yonder/modules.c ]; then private=(-DYONDER_MODULES_CHECK); fi
         if [ "$source" = "$unit" ]; then private=("$@"); fi
         host_compile "$source" "$object" "${private[@]}"
         objects+=("$object")
