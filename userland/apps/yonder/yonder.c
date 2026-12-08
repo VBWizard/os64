@@ -6088,9 +6088,23 @@ static int32_t frame_depth(const Page *c)
 // so a frame that loses its box hears a resize to 0 by 0 and its media
 // lists' changes, and one that gains a box hears its size, whether or not
 // it is laid out. A frame born with no box hears nothing until it has one:
-// a step owed then finds its view as its binding was first told it.
+// a step owed then finds its view as its binding was first told it. Below
+// a parent frame whose view is 0 by 0 its view is 0 by 0 whatever box the
+// parent's tree still holds for it, as a view read finds it
+// (frame_view_box). A change is carried to the frames inside it
+// (frames_view_inside), whose views read through this one's, so it costs
+// a walk of this frame's frames when its view changes and nothing when it
+// does not.
+static void frames_view_inside(Page *c, uint32_t zoom);
+
+// How often a frame's view change was carried to the frames inside it
+// (frames_view_inside; the host's cases read it).
+static uint64_t s_frames_views_inside;
+
 static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
+    if (c->parent->parent != NULL && (c->parent->frame_view_w <= 0 || c->parent->frame_view_h <= 0))
+        box = (os64_gui_rect_t){0, 0, 0, 0};
     if (box.w == c->frame_view_w && box.h == c->frame_view_h && zoom == c->frame_view_zoom &&
         s_dark == c->frame_view_dark && s_reduce_motion == c->frame_view_reduced_motion)
         return;
@@ -6101,6 +6115,35 @@ static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
     c->frame_view_reduced_motion = s_reduce_motion;
     sheets_rejudge(c);
     frame_view_owe(c);
+    frames_view_inside(c, zoom);
+}
+
+// `c`'s view changed (frame_view_found): each frame inside it found again,
+// 0 by 0 when `c`'s view is, otherwise its box in `c`'s tree when that
+// tree was laid out at `c`'s view and `zoom` (0 by 0 for no box, an empty
+// one, or past the paint's depth). Under a tree laid out at anything else
+// they are left to the layout `c` owes, after which the walk finds them in
+// its new tree. Each one found is looked up again by its next view read
+// (frame_view_tree), whose parent's layout may now give another answer.
+static void frames_view_inside(Page *c, uint32_t zoom)
+{
+    if (c->first_child == NULL)
+        return;
+    bool boxed = c->frame_view_w > 0 && c->frame_view_h > 0;
+    if (boxed && (c->tree == NULL || c->laid_width != c->frame_view_w || c->laid_height != c->frame_view_h ||
+                  c->laid_zoom != zoom))
+        return;
+    s_frames_views_inside++;
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling) {
+        os64_gui_rect_t box = {0, 0, 0, 0};
+        const flow_box_t *b = boxed ? flow_box_for(c->tree, k->frame) : NULL;
+        if (b != NULL)
+            box = yonder_content_rect(b);
+        if (box.w <= 0 || box.h <= 0 || frame_depth(k) > FRAME_PAINT_DEPTH)
+            box = (os64_gui_rect_t){0, 0, 0, 0};
+        k->frame_view_tree = k->frame_view_ticks = 0;
+        frame_view_found(k, box, zoom);
+    }
 }
 
 // What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
@@ -6770,8 +6813,10 @@ static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t
 // and every frame below such a one or below one still being parsed, reads
 // as laid out at 0 by 0 (frame_boxless_current). A frame whose document
 // is still being parsed is measured beside itself at its box's size
-// (measured_layout), and like any frame found in a box before its first
-// layout takes that box as its view (frame_view_found). With nothing changed this costs the root's compares
+// (measured_layout). Under a root not on screen each frame on the chain
+// takes the box it is found in as its view, and under the page on screen
+// one still being parsed that has a box does (frame_view_found; the walk's judgement
+// finds the rest). With nothing changed this costs the root's compares
 // and a few a frame on the chain. What it lays out is charged to the
 // reading script, as the root's reads are (geometry_layout_total). Under
 // any root, what cannot be laid out (a root that could not be laid out or
@@ -6852,8 +6897,7 @@ static void frame_current(Page *c, int32_t width, int32_t height, int asking, Fr
         const flow_box_t *b = up != NULL ? flow_box_for(up, k->frame) : NULL;
         box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
         boxless = b == NULL || box.w <= 0 || box.h <= 0 || frame_depth(k) > FRAME_PAINT_DEPTH;
-        if (k->tree == NULL)
-            frame_view_found(k, boxless ? (os64_gui_rect_t){0, 0, 0, 0} : box, zoom);
+        frame_view_found(k, boxless ? (os64_gui_rect_t){0, 0, 0, 0} : box, zoom);
         if (boxless)
             break;
         if (k->tree == NULL || k->laid_width != box.w || k->laid_height != box.h || k->laid_zoom != zoom ||
@@ -24430,7 +24474,8 @@ static void view_read(void *opaque, os64_dom_view_t *out)
 // (frame_current), or a page not on screen measured beside itself at the
 // view's size (measured_layout). The tree, and in `env` what it was laid
 // out with; NULL when no current layout could be made, a frame's with
-// nothing laid out among them. What it cost goes
+// nothing laid out among them, which its callers answer as their kind's
+// empty success (read_unlaid_answers). What it cost goes
 // in `layouts` and `elapsed_us`, as geometry's does.
 static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_env_t *env,
                                          uint64_t *layouts, uint64_t *elapsed_us)
@@ -24485,6 +24530,17 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
     *elapsed_us = *layouts != 0 && began >= 0 && ended >= began ? (uint64_t)(ended - began) : 0;
     lt_why_end(why_was);
     return tree;
+}
+
+// Whether a read of `doc` that layout_current found nothing laid out for
+// answers the empty success of its kind (zeros, no element, no rects, an
+// empty style, a point outside, a scroll that moves nothing) rather than
+// failing: true for a frame's document, whose reads never throw
+// (F9F_RULINGS.md, ruling 3). A root's failure is its provider's own, as
+// before (the page on screen's InvalidStateError).
+static bool read_unlaid_answers(const os64_html_document_t *doc)
+{
+    return doc != page_doc(&g.page) && frame_of_doc(doc) != NULL;
 }
 
 static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stats_t *cost)
@@ -24542,7 +24598,7 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
         return true;
     flow_env_t env;
     if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
-        return frame != NULL;
+        return read_unlaid_answers(opaque);
     // A frame still being parsed is measured, not laid out: no box of its
     // own moves.
     if (p->tree == NULL)
@@ -24593,7 +24649,8 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     if(!os64_html_owns_node(doc,node))return OS64_GEOMETRY_BAD_ARGUMENT;
     flow_env_t env;
     const flow_tree_t *tree=layout_current(doc,&env,&cost->layouts,&cost->elapsed_us);
-    if(!tree)return OS64_GEOMETRY_ENGINE_ERROR;
+    // A frame with nothing laid out has no fill to hold the point.
+    if(!tree)return read_unlaid_answers(doc)?OS64_GEOMETRY_OK:OS64_GEOMETRY_ENGINE_ERROR;
     svg_status_t status=yonder_svg_contains(doc,env.cascade,tree,node,env.zoom,
         memory,cancelled,cancel_context,x,y,inside);
     switch(status) {
@@ -24622,7 +24679,7 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
     const flow_tree_t *tree = layout_current(doc, &env, &layouts, &elapsed_us);
     os64_dom_computed_cost(out, layouts, elapsed_us);
     if (tree == NULL)
-        return frame_of_doc(doc) != NULL;
+        return read_unlaid_answers(doc);
     const Page *p = page_of_doc(doc);
     // Only the page on screen's sheet table is its cascade's: a measured
     // page's url() is written as its sheet wrote it.
@@ -24659,7 +24716,9 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
 // tree it made answers every element after it, since no script runs in
 // between (dom/text_style.h). An element pass 1 never styled is inside
 // `display: none`, or is a child layout does not render, so it is not
-// rendered.
+// rendered. With no current layout (a frame with nothing laid out, a page
+// that could not be laid out) the first call is refused, which libdom
+// answers as not rendered: innerText is the element's text.
 static const flow_tree_t *s_text_style_tree;
 
 static bool script_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out)

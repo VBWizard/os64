@@ -816,7 +816,11 @@ an image map's `<area>` answered as on the page on screen, through
 `element_in`), `script_text_rects`, `layout_current`, `view_scroll`
 (`frame_scroll_set`) and `view_scroll_element` (its scrolled boxes,
 marked through `frames_mark`); a frame with nothing laid out answers
-zeros, no element and no rects, and its scrolls move nothing. Its VIEW
+each provider's empty success: zeros, no element and no rects, every
+computed property empty, a point outside an SVG shape's fill,
+`innerText` as for an element not rendered (its text), and scrolls
+that move nothing (`read_unlaid_answers` is that rule for the callers
+of `layout_current`). Its VIEW
 (`frame_view`) is its iframe's content box in its parent's current
 layout, in CSS pixels (`frame_view_box`): the parent is made current
 through the door a box read takes (the root by `script_current` or
@@ -838,7 +842,12 @@ asked wherever its box is found: by the layouts' walk in each parent's
 tree it looks in, by a layout, by a read; so a frame whose box goes,
 laid out or not, hears one `resize` to 0 by 0 and its media lists'
 changes, and hears its box's size when it has one again, while a frame
-born with no box hears nothing until it has one), or its scroll
+born with no box hears nothing until it has one; below a parent frame
+whose view is 0 by 0 its view is 0 by 0, and a change is carried to
+the frames inside, `frames_view_inside`, which finds each again in the
+frame's tree when that was laid out at the new view and leaves them to
+the walk after the frame's layout otherwise: a walk of the frame's
+frames when its view changes and nothing when it does not), or its scroll
 (`frame_scroll_set`) marks it (`frame_view_owe`, which marks no frame
 whose member is not alive, since nothing would pay it) and counts it at
 its root (`frames_view_owed`), and the mark goes when its binding has no

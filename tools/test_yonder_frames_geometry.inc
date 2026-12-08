@@ -45,6 +45,7 @@ static void frames_reads_owed(const char *html_type);
 static void frames_view_cadence(const char *html_type);
 static void frames_view_rule(const char *html_type);
 static void frames_view_lost(const char *html_type);
+static void frames_view_nested(const char *html_type);
 static void frames_doc_slot(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
@@ -304,6 +305,9 @@ static void frames_reads_settle(void) {
  * hear moved; a frame with no box read at 0 by 0 and never painted; the
  * costs counted. */
 static void frames_reads_round(const char *html_type) {
+    /* Ranges on, so a frame's range reads reach its text rects. */
+    bool had_ranges=s_ranges;
+    s_ranges=true;
     fake_answer(NULL,"https://fixture.test/g.html",200,html_type,FRAMES_READS_CHILD);
     frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=g.html></iframe>",
                      "https://fixture.test/page",true);
@@ -312,6 +316,7 @@ static void frames_reads_round(const char *html_type) {
     if (a==NULL || a->tree==NULL || a->frame_host==NULL) {
         check(false,"frames reads: the frame is laid out with a host");
         frames_load_drop();
+        s_ranges=had_ranges;
         return;
     }
     check(os64_streq(frames_read("A.early"),"300,200"),
@@ -472,6 +477,27 @@ static void frames_reads_round(const char *html_type) {
                     "catch(e){return e.name}})()") &&
           os64_streq(probe_text_of("r"),"quiet") && a->frame_judged.refused,
           "frames reads: and the frame's scroll with nothing laid out is quiet, not an exception");
+    /* Every other provider a read in the frame reaches answers the empty
+     * success of its kind (read_unlaid_answers), with every layout of the
+     * frame refused: no element under a point, no rects for a range, an
+     * element's scroll quiet at 0, a point outside an SVG shape's fill,
+     * and innerText as an element not rendered answers it, its text. */
+    geometry_refuse_layout=true;
+    /* The root's own layout after the script is refused too, which ends
+     * the turn false: the answer is what the script wrote. */
+    (void)frames_js("document.getElementById('r').textContent=(function(){try{"
+                    "var D=document.getElementById('a').contentDocument,b=D.getElementById('b'),"
+                    "N='http://www.w3.org/2000/svg',s=D.createElementNS(N,'svg'),p=D.createElementNS(N,'path');"
+                    "p.setAttribute('d','M0 0H10V10H0Z');s.appendChild(p);D.body.appendChild(s);"
+                    "var g=D.createRange();g.selectNodeContents(D.body);b.textContent='bee';"
+                    "return [String(D.elementFromPoint(1,1)),"
+                    "g.getClientRects().length,(b.scrollTop=5,b.scrollTop),p.isPointInFill({x:5,y:5}),b.innerText]"
+                    ".join()}catch(e){return e.name+': '+e.message}})()");
+    check(os64_streq(probe_text_of("r"),"null,0,0,false,bee") && a->frame_judged.refused,
+          "frames reads: and every other read in it answers its kind's empty success, not an exception");
+    if (!os64_streq(probe_text_of("r"),"null,0,0,false,bee") || !a->frame_judged.refused)
+        fprintf(stderr,"frames reads: unlaid answers '%s', refused %d\n",probe_text_of("r"),a->frame_judged.refused);
+    geometry_refuse_layout=false;
     check(frames_js(change_b) && frames_js(read_b) && os64_streq(probe_text_of("r"),"50,20") && !a->frame_judged.refused,
           "frames reads: a read after the frame changes lays it out");
     /* A refusal with no restage owed keeps the frame's tree (a new zoom,
@@ -493,6 +519,7 @@ static void frames_reads_round(const char *html_type) {
           "frames reads: a refused layout that keeps the frame's tree reads zeros, not that tree");
     g.zoom=1000;
     frames_load_drop();
+    s_ranges=had_ranges;
 
     frames_reads_boxless(html_type);
     frames_reads_many(html_type);
@@ -501,6 +528,7 @@ static void frames_reads_round(const char *html_type) {
     frames_view_cadence(html_type);
     frames_view_rule(html_type);
     frames_view_lost(html_type);
+    frames_view_nested(html_type);
 }
 
 /* A FRAME'S VIEW STEP BESIDE ITS LOAD'S (realms_frame): a load held by a
@@ -789,6 +817,86 @@ static void frames_view_lost(const char *html_type) {
     check(os64_streq(heard,want),"frames view lost: shown again, it hears one resize at its box's size and the change back");
     if (!os64_streq(heard,want)) fprintf(stderr,"frames view lost: heard '%s', wanted '%s'\n",heard,want);
     check(os64_streq(frames_read("B.log.join('|')"),""),"frames view lost: and the frame born with no box still hears nothing");
+    frames_load_drop();
+}
+
+/* A VIEW CHANGE CARRIED INSIDE (frames_view_inside): the frames inside a
+ * frame read their views through its view, so hiding the frame tells
+ * them 0 by 0 and showing it tells them their boxes, once each, however
+ * deep; a frame resized with the boxes inside it unchanged tells them
+ * nothing; and a tree where nothing changes carries nothing, whatever is
+ * read or passed. */
+#define FRAMES_NEST_MID "<style>body{margin:0}iframe{width:120px;height:60px;border:0}</style><iframe id=b src=h.html></iframe>"
+#define FRAMES_NEST_TOP "<style>body{margin:0}iframe{width:150px;height:80px;border:0}</style><iframe id=b src=o.html></iframe>"
+#define FRAMES_NEST_B "A.document.getElementById('b').contentWindow"
+#define FRAMES_NEST_C FRAMES_NEST_B ".document.getElementById('b').contentWindow"
+static bool frames_heard_is(const char *who, const char *want, const char *name) {
+    char expr[400];
+    snprintf(expr,sizeof(expr),"%s.log.join('|')",who);
+    const char *heard=frames_read(expr);
+    bool same=os64_streq(heard,want);
+    check(same,name);
+    if (!same) fprintf(stderr,"%s: heard '%s', wanted '%s'\n",name,heard,want);
+    return same;
+}
+static void frames_view_nested(const char *html_type) {
+    for (int deep=2;deep<=3;deep++) {
+        const char *who=deep==2 ? FRAMES_NEST_B : FRAMES_NEST_C;
+        char name[200];
+        fake_answer(NULL,"https://fixture.test/h.html",200,html_type,FRAMES_HEAR_CHILD);
+        fake_answer(NULL,"https://fixture.test/o.html",200,html_type,FRAMES_NEST_MID);
+        fake_answer(NULL,"https://fixture.test/t.html",200,html_type,FRAMES_NEST_TOP);
+        frames_load_page(deep==2 ? FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=o.html></iframe>"
+                                 : FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=t.html></iframe>",
+                         "https://fixture.test/page",true);
+        for (int i=0;i<4;i++) { frames_reads_settle(); frames_scripts_settle(); }
+        char base[256];
+        char expr[400];
+        snprintf(expr,sizeof(expr),"%s.log.join('|')",who);
+        snprintf(base,sizeof(base),"%s",frames_read(expr));
+        snprintf(name,sizeof(name),"frames view inside (%d deep): settled, the innermost frame has a log",deep);
+        check(!os64_streq(base,"(no turn)"),name);
+        /* Nothing changes: reads and passes carry nothing inside. */
+        uint64_t carried=s_frames_views_inside;
+        snprintf(expr,sizeof(expr),"(function(){var w=0;for(var i=0;i<100;i++)w+=%s.innerWidth;return w})()",who);
+        (void)frames_read(expr);
+        for (int i=0;i<20;i++) frames_reads_settle();
+        snprintf(name,sizeof(name),"frames view inside (%d deep): a hundred view reads and twenty passes carry nothing",deep);
+        check(s_frames_views_inside==carried,name);
+        char want[400];
+        check(frames_js("document.getElementById('a').style.display='none'"),"frames view inside: the parent hides the frame");
+        frames_reads_settle();
+        snprintf(want,sizeof(want),"%s%sr0x0|mfalse",base,base[0]!='\0'?"|":"");
+        snprintf(name,sizeof(name),"frames view inside (%d deep): the frame hidden, the innermost hears 0 by 0 and its change once",deep);
+        frames_heard_is(who,want,name);
+        check(frames_js("document.getElementById('a').style.display=''"),"frames view inside: the parent shows it again");
+        frames_reads_settle();
+        snprintf(want+strlen(want),sizeof(want)-strlen(want),"|r120x60|mtrue");
+        snprintf(name,sizeof(name),"frames view inside (%d deep): shown again, the innermost hears its box and the change back once",deep);
+        frames_heard_is(who,want,name);
+        check(frames_js("document.getElementById('a').style.width='250px'"),"frames view inside: the parent widens the frame");
+        frames_reads_settle();
+        snprintf(name,sizeof(name),"frames view inside (%d deep): widened, its boxes inside unchanged, the innermost hears nothing",deep);
+        frames_heard_is(who,want,name);
+        frames_load_drop();
+    }
+    /* Hidden from its birth, the frame is never laid out in a box: its
+     * frame's view is 0 by 0 whatever box the frame's tree at 0 by 0 holds
+     * for it, and it hears nothing until the frame is shown, then its box
+     * once. */
+    fake_answer(NULL,"https://fixture.test/h.html",200,html_type,FRAMES_HEAR_CHILD);
+    fake_answer(NULL,"https://fixture.test/o.html",200,html_type,FRAMES_NEST_MID);
+    frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=o.html style=display:none></iframe>",
+                     "https://fixture.test/page",true);
+    for (int i=0;i<4;i++) { frames_reads_settle(); frames_scripts_settle(); }
+    Page *a=frames_of(&g.page,"a");
+    Page *b=a!=NULL ? a->first_child : NULL;
+    check(a!=NULL && a->laid_width==0 && a->laid_height==0 && b!=NULL && b->frame_view_w==0 && b->frame_view_h==0,
+          "frames view inside: a frame hidden from birth is never laid out in a box, and its frame's view is 0 by 0");
+    frames_heard_is(FRAMES_NEST_B,"","frames view inside: its frame hears nothing while it is hidden");
+    check(frames_js("document.getElementById('a').style.display=''"),"frames view inside: the parent shows it");
+    frames_reads_settle();
+    frames_heard_is(FRAMES_NEST_B,"r120x60|mtrue","frames view inside: shown, its frame hears its box once");
     frames_load_drop();
 }
 
