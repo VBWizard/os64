@@ -229,7 +229,8 @@ def selftest():
     sound = main_of(filters + part_a +
                     '    if (dom_part( "bc" )) {\n        b_cases();\n        c_cases();\n    }\n'
                     '    if(dom_part("s-off")){s(false);}if(dom_part("s-on")){s(true);}\n'
-                    '    if(!mutation_mode){if(dom_part("sweeps")){b_sweeps();}}\n'
+                    '    if(!mutation_mode){if(dom_part("sweeps")){b_sweeps();}\n'
+                    '        if(dom_part("stripe-0")){t(0, 2);}if(dom_part("stripe-1")){t(1,2);}}\n'
                     '    if(dom_part_only&&!dom_part_hits){fprintf(stderr,"none");return 2;}')
     # Each case and the complaint it must draw (None: no complaint at all).
     cases = [
@@ -258,6 +259,10 @@ def selftest():
          "s(true) is in part s-again and part s-on"),
         ("a sub-part in no part", sound.replace(part_a, part_a + "    s(2);\n"),
          "s(2) is in the whole run but in no part"),
+        ("a stripe in two parts", sound.replace(part_a, part_a + '    if(dom_part("stripe-again")){t(1,2);}\n'),
+         "t(1,2) is in part stripe-again and part stripe-1"),
+        ("a stripe in no part", sound.replace('if(dom_part("stripe-1")){t(1,2);}', "t(1,2);"),
+         "t(1,2) is in the whole run but in no part"),
         ("two parts of one name",sound.replace(part_a, part_a + '    if(dom_part("a")){d_cases();}\n'),
          "two parts are named a"),
         ("a part inside a part",
