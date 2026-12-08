@@ -207,12 +207,21 @@ static void observed_size(const os64_dom_resize_t *a, uint8_t box, double out[2]
     out[1] = a->boxed ? v[1] : 0;
 }
 
+/* A target's document whose binding finished its departure (its frame
+ * removed) or was drained: the target has no box any more. A document only
+ * out of service (its realm retired, the departure not finished) keeps its
+ * targets' last sizes, measuring nothing. */
+static bool owner_gone(const os64_dom_t *owner)
+{
+    return owner == NULL || owner->closed || owner->departure_finished;
+}
+
 /* "Gather active resize observations at depth": each current-document
  * provider is asked once for its targets. After every batch succeeds, a
  * target is marked active when its observed size moved and it
  * is deeper than `depth`, skipped when it moved and is not. A target whose
- * document has no live binding (its frame removed, or never in a window)
- * has no box, a size of 0 by 0. -1 when a provider refused: the binding's
+ * document is gone (owner_gone) has no box, a size of 0 by 0; one whose
+ * document is only out of service is left as it was. -1 when a provider refused: the binding's
  * own document's, or another's within D_OBSERVER_PATIENCE refused gathers
  * in a row. Past that, a refusing member's targets are passed over
  * (`deferred`: neither active nor skipped, their last size kept) and
@@ -280,7 +289,11 @@ static int64_t gather(os64_dom_t *dom, size_t depth, size_t *skipped, bool *defe
             double size[2];
             t->active = t->skipped = false;
             if (t->deferred) continue;
-            if (!d_delivery_active(d_owner(dom, t->node))) t->now = (os64_dom_resize_t){.target = t->node};
+            os64_dom_t *owner = d_owner(dom, t->node);
+            if (!d_delivery_active(owner)) {
+                if (!owner_gone(owner)) continue;
+                t->now = (os64_dom_resize_t){.target = t->node};
+            }
             observed_size(&t->now, t->box, size);
             if (size[0] == t->last[0] && size[1] == t->last[1]) continue;
             if (node_depth(dom, t->node) > depth) {
@@ -385,10 +398,11 @@ static size_t broadcast(os64_dom_t *dom, JSContext *ctx, os64_js_outcome_t *out)
         DRObserver *next = o == last ? NULL : o->next;
         bool any = false;
         for (DRTarget *t = o->targets; t != NULL; t = t->next) {
-            /* Measured with a box in a document a callback has since taken
-             * out of service: that size is gone, and a later gather finds
-             * it with no box. */
-            if (t->now.boxed && !d_delivery_active(d_owner(dom, t->node))) t->active = false;
+            /* Measured in a document a callback has since taken out of
+             * service: it waits, as an inactive document's targets do,
+             * until its departure finishes or it is adopted. */
+            os64_dom_t *owner = d_owner(dom, t->node);
+            if (!d_delivery_active(owner) && !owner_gone(owner)) t->active = false;
             any = any || t->active;
         }
         if (any && !o->dead && JS_IsObject(o->object)) {

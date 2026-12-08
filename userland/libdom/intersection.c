@@ -483,8 +483,10 @@ static uint8_t group_of_binding(const DGroup *groups, size_t members, const os64
     return NO_GROUP;
 }
 
-/* The group of the member whose document holds `node`: the binding's own
- * outside a cluster, as d_owner answers. */
+/* The group of the member whose document holds `node`, when that member
+ * shares the binding's top-level browsing context (the binding's own
+ * outside a cluster, as d_owner answers): the implicit root is the top
+ * document's viewport, which a target in another window never meets. */
 static uint8_t group_of_node(const os64_dom_t *dom, const DGroup *groups, size_t members, const os64_html_node_t *node,
                              DGroupCache *cache)
 {
@@ -494,6 +496,10 @@ static uint8_t group_of_node(const os64_dom_t *dom, const DGroup *groups, size_t
     uint8_t found = NO_GROUP;
     for (size_t i = 0; i < members && found == NO_GROUP; i++)
         if (groups[i].owner->document == document) found = (uint8_t)i;
+    if (found != NO_GROUP && groups[found].owner != dom) {
+        const DBrowsingContext *top = d_browsing_context_top(dom->browsing_context);
+        if (top == NULL || d_browsing_context_top(groups[found].owner->browsing_context) != top) found = NO_GROUP;
+    }
     cache->document = document;
     cache->group = found;
     return found;
@@ -530,7 +536,8 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
     /* The pairs grouped by the binding that measures them, one group per
      * cluster member: an explicit root's current document's (host_root),
      * and for the implicit root the target's own document's, a frame's
-     * when the target is in one. A pair whose measuring binding is
+     * when the target is in one, if it is under the binding's top-level
+     * browsing context (group_of_node). A pair whose measuring binding is
      * inactive, or whose target is not in that binding's window document,
      * is in no group: asked nothing, and observed with no answer. */
     DGroup groups[D_REALMS] = {0};

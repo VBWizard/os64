@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's observations in libdom
 (intersection.c, resize.c, core.c; F9f-2a), against tools/test_dom_host.sh
---frames-door, whose door_observer_cases hold them: a mutant is CAUGHT when
+--frames-door, whose door_observer_cases hold them, and the realm, retirement,
+intersection and resize families (CASES): a mutant is CAUGHT when
 the suite fails, MISSED when it passes, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -10,8 +11,9 @@ told it is the implicit root; a given root's arithmetic, its rootMargin and
 its rootBounds, and a foreign target's null rootBounds with no margin; the
 patience one refusing member is given before the rest are committed, the
 binding's own refusal, the count starting again, and the passed-over work
-owed, for both kinds; a target whose document has no live binding reported
-at 0 by 0; and the count of the frames' observations, at observe, removal
+owed, for both kinds; a target whose document's departure finished reported
+at 0 by 0, and one whose document is only retired left alone; a target in
+another window not met by the implicit root; and the count of the frames' observations, at observe, removal
 and departure.
 
 The shape is test_dom_frames_door_mutants.py's: each mutant is applied to
@@ -34,7 +36,10 @@ args = parser.parse_args()
 root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
-CASES = 'bash tools/test_dom_host.sh --frames-door'
+# The door's cases, and the families that hold the observers' rules outside
+# frames: a target in another window, a retired document's targets.
+CASES = ' && '.join('bash tools/test_dom_host.sh ' + family for family in
+                    ('--frames-door', '--realms', '--realm-retirement', '--intersection', '--resize'))
 IO = 'userland/libdom/intersection.c'
 RO = 'userland/libdom/resize.c'
 CORE = 'userland/libdom/core.c'
@@ -97,12 +102,21 @@ mutants = [
     ('ro-passed-over-not-owed', RO,
      '    s->undone = active < 0 || deferred;\n',
      '    s->undone = active < 0;\n'),
-    ('ro-windowless-skipped', RO,
-     '            if (!d_delivery_active(d_owner(dom, t->node))) t->now = (os64_dom_resize_t){.target = t->node};\n',
-     '            if (!d_delivery_active(d_owner(dom, t->node))) continue;\n'),
-    ('ro-broadcast-cuts-the-windowless', RO,
-     '            if (t->now.boxed && !d_delivery_active(d_owner(dom, t->node))) t->active = false;\n',
-     '            if (!d_delivery_active(d_owner(dom, t->node))) t->active = false;\n'),
+    ('ro-gone-skipped', RO,
+     '                if (!owner_gone(owner)) continue;\n',
+     '                continue;\n'),
+    ('ro-retired-reported', RO,
+     '                if (!owner_gone(owner)) continue;\n',
+     ''),
+    ('ro-gone-means-retired', RO,
+     '    return owner == NULL || owner->closed || owner->departure_finished;\n',
+     '    return owner == NULL || owner->closed || !d_delivery_active(owner);\n'),
+    ('ro-broadcast-cuts-the-gone', RO,
+     '            if (!d_delivery_active(owner) && !owner_gone(owner)) t->active = false;\n',
+     '            if (!d_delivery_active(owner)) t->active = false;\n'),
+    ('implicit-other-window-measured', IO,
+     '        if (top == NULL || d_browsing_context_top(groups[found].owner->browsing_context) != top) found = NO_GROUP;\n',
+     '        (void)top;\n'),
     ('count-the-top-document', CORE,
      '    if (dom->cluster == NULL || dom->frame_observing_released || dom->browsing_context == NULL ||\n'
      '        dom->browsing_context->parent == NULL)\n',

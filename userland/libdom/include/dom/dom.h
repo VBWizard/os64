@@ -1422,7 +1422,8 @@ void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_
  * geometry in one batch per measurement document, from its current layout.
  * An explicit root selects its current document; an implicit-root pair is
  * measured by the target's document, which may be a frame's, whoever made
- * the observer. Every rectangle is left, top, right, bottom in CSS pixels in the
+ * the observer, when that document is under the observer's top-level
+ * browsing context; a target in another window intersects nothing. Every rectangle is left, top, right, bottom in CSS pixels in the
  * viewport's coordinates: getBoundingClientRect's space. */
 typedef struct {
     /* In: an element of the binding's document, and the observer's root:
@@ -1552,8 +1553,10 @@ bool os64_dom_resizes_owed(const os64_dom_t *dom);
  * step after the animation frame callbacks and before the intersection
  * step, when a target document was laid out since the last or one is owed.
  * A cluster host must also step observers whose targets changed in a sibling.
- * A target whose document has no live binding any more (its frame was
- * removed) has no box: it reports 0 by 0, once, as one that lost its box.
+ * A target whose document's binding has finished its departure or been
+ * drained (its frame removed) has no box: it reports 0 by 0, once, as one
+ * that lost its box. One whose document is only inactive is measured
+ * again once it is in an active document.
  * True when a task ran, its outcome filled; false when nothing had moved,
  * or a required provider is absent or refused. Another member's refusal
  * refuses the step for two gathers in a row; from the third, that
