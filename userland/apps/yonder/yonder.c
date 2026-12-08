@@ -23155,19 +23155,14 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
 // Consumes the optional held frame fallback; a script navigation takes priority.
 // Shown-page nodes remain held while navigation reads them. An unshown-page
 // request releases its nodes before navigation, which may free its document.
-// The Page of the page on screen's tree whose document `doc` is, the
-// root answering first; NULL for none, and for a frame gone for input
-// (page_gone_for_input). A walk of the frames, for a script's ask or a
-// focus moving, never a pass's.
+// The Page of the page on screen's tree whose document `doc` is: page_of_doc's
+// answer when its root is the page on screen. NULL for none, for a page of
+// another root (held, waiting for its sheets, arriving), and for a frame gone
+// for input (page_gone_for_input), which page_of_doc still answers.
 static Page *shown_page_of_doc(const os64_html_document_t *doc)
 {
-    if (doc == page_doc(&g.page))
-        return &g.page;
-    for (Page *c = (Page *)frames_next_in(&g.page, &g.page); c != NULL && g.page.first_child != NULL;
-         c = (Page *)frames_next_in(&g.page, c))
-        if (page_doc(c) == doc && !page_gone_for_input(c))
-            return c;
-    return NULL;
+    Page *p = page_of_doc(doc);
+    return p != NULL && page_root(p) == &g.page && !page_gone_for_input(p) ? p : NULL;
 }
 
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
