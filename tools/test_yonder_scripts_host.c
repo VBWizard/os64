@@ -20,6 +20,9 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 }
 #define os64_gui_frame_request host_frame_request
 #define main yonder_fixture_main
+/* Every page_of_doc answer, the embedder slot's, compared with a walk of
+ * every Page: a disagreement stops the run. */
+#define YONDER_PAGE_OF_DOC_CHECK
 #include "../userland/apps/yonder/yonder.c"
 #include "paint_cache.h"
 #include <png/png.h>
@@ -405,6 +408,10 @@ int32_t os64_proc_read(uint64_t pid, os64_proc_info_t *out) {
  * the window's milliseconds are what a case sets. */
 static int64_t clock_us=10000000, clock_step, geometry_layout_delay;
 static bool geometry_refuse_layout;
+/* Layouts of this one document refused, the others laid out (a root that
+ * cannot be measured beside a frame that can), and how many were tried. */
+static const os64_html_document_t *geometry_refuse_doc;
+static uint64_t geometry_refused_doc_tries;
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
@@ -1078,6 +1085,7 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
     clock_us+=geometry_layout_delay;
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
@@ -1097,6 +1105,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
     clock_us+=geometry_layout_delay;
@@ -15770,6 +15779,30 @@ static void frames_turns_cases(void) {
         return;
     handon_cases();
 
+    /* Sixteen frames each owing a view step not yet due: a pass judges
+     * every one by the pass's own reading (frame_view_due), so its script
+     * steps read the clock as often as with none owed, and no step runs. */
+    probe_page("<p id=out>-</p><script>for(var i=0;i<16;i++){var f=document.createElement('iframe');"
+               "document.body.appendChild(f);f.contentWindow}</script>",true);
+    script_turn(); frames_turn(); frames_loads_drain();
+    turns_cost_t unowed=turns_cost(200);
+    int owing=0;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+        os64_js_outcome_t vout;
+        if (c->frame_host==NULL) continue;
+        (void)yonder_frame_view_step(c->frame_host,&vout);
+        frame_view_owe(c);
+        owing+=c->frame_view_owed;
+    }
+    turns_cost_t owed16=turns_cost(200);
+    int still=0;
+    for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) still+=c->frame_view_owed;
+    printf("turns: sixteen frames owing a view step not yet due: %.2f clock reads by a pass's script steps "
+           "(%.2f with none owed)\n",owed16.script_reads,unowed.script_reads);
+    check(owing==16 && still==16 && owed16.script_reads==unowed.script_reads,
+          "turns: sixteen frames owing a view step not yet due add no clock read to a pass");
+    probe_drop();
+
     /* Each of a frame's sources runs, in its own turn: a message and a
      * queued task (a port's) at once, then its timer and interval beside
      * the root's timer as they fall due, the rotation taking them root,
@@ -16112,6 +16145,13 @@ static void frames_load_drop(void) {
     while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
     pool_open=false; g.pool=NULL;
     fake_fetch_reset();
+}
+/* The unseen canvases' list (unseen_canvas_keep) is the program's and
+ * lives as long as it does: freed at the end for the heap's count. */
+static void unseen_canvases_release(void) {
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
 }
 static bool frames_requested(const char *url) {
     for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
@@ -16619,13 +16659,36 @@ static unsigned long frames_record_times(const char *line) {
 }
 /* A FRAME'S SCRIPTS (C2b): the loads, the frames' settle and the shown
  * page's turn, until none has work. */
+/* The earliest owed view step of a frame that is not yet due
+ * (frame_view_due), as the loop's deadline offers it, under the roots a
+ * case loads; UINT64_MAX for none. */
+static uint64_t frames_view_waits(void) {
+    uint64_t at=UINT64_MAX;
+    Page *roots[]={&g.page,g.coming.active ? &g.coming.page : NULL,g.stream.active ? &g.stream.page : NULL};
+    for (int i=0;i<3;i++) {
+        if (roots[i]==NULL) continue;
+        for (const Page *c=frames_next_in(roots[i],roots[i]);c!=NULL;c=frames_next_in(roots[i],c))
+            if (c->frame_view_owed && !frame_view_due(c,now_ms)) {
+                uint64_t due=yonder_scripts_view_due_at(yonder_frame_member(c->frame_host));
+                if (due<at) at=due;
+            }
+    }
+    return at;
+}
+/* The frames' turns, their loads and the root's turn, until a round runs
+ * nothing; a frame's view step owed but not yet due is waited for as the
+ * loop waits, the clock moved on to it. */
 static void frames_scripts_settle(void) {
     for (int round=0;round<400;round++) {
         frames_turn();
         while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
         bool stepped=frames_load_turn();
         bool ran=script_turn();
-        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) break;
+        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) {
+            uint64_t due=frames_view_waits();
+            if (due==UINT64_MAX || due<=now_ms) break;
+            now_ms=due;
+        }
     }
 }
 /* Landed requests' heads and bodies handed to their documents (the
@@ -19418,6 +19481,7 @@ static void frames_layout_round(bool measure) {
 }
 #include "test_yonder_frames_paint.inc"
 #include "test_yonder_frames_scroll.inc"
+#include "test_yonder_frames_geometry.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -20329,9 +20393,10 @@ int main(void)
          * turns, loads, subresources, layouts, paints and member hosts
          * alone; =turns the turns alone; =load the loads, subresources,
          * layouts and paints alone; =layout the layouts alone; =paint the
-         * paints, damage and scrolls alone; =member the member hosts
-         * alone; =scripts a frame's scripts and its load alone; =input the
-         * input a frame takes alone; =motion a frame's animations alone. */
+         * paints, damage and scrolls alone; =geometry what a frame's
+         * script reads and draws alone; =member the member hosts alone;
+         * =scripts a frame's scripts and its load alone; =input the input
+         * a frame takes alone; =motion a frame's animations alone. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
@@ -20342,6 +20407,8 @@ int main(void)
         } else if (os64_streq(only,"paint")) {
             frames_paint_cases();
             frames_scroll_cases();
+        } else if (os64_streq(only,"geometry")) {
+            frames_geometry_cases();
         } else if (os64_streq(only,"member")) {
             frames_member_cases();
         } else if (os64_streq(only,"scripts")) {
@@ -20355,6 +20422,7 @@ int main(void)
             frames_layout_cases();
             frames_paint_cases();
             frames_scroll_cases();
+            frames_geometry_cases();
         } else {
             if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
                 frames_root_cases();
@@ -20362,12 +20430,13 @@ int main(void)
             frames_turns_cases();
             if (!os64_streq(only,"turns")) {
                 frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
-                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases();
+                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases(); frames_geometry_cases();
                 frames_member_cases();
             }
         }
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
+        unseen_canvases_release();
         check(live==0,"frames: heap empty");
         printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
         return failures ? 1 : 0;
@@ -20642,6 +20711,7 @@ int main(void)
     frames_layout_cases();
     frames_paint_cases();
     frames_scroll_cases();
+    frames_geometry_cases();
     frames_member_cases();
     frames_script_cases();
     frames_load_event_cases();
@@ -20650,6 +20720,7 @@ int main(void)
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    unseen_canvases_release();
     check(live==0,"native and engine heap is empty");
 #ifdef OS64_JS_BYTECODE_ROUND_TRIP
     /* The round trip's build: every classic script went through its blob. */
