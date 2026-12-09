@@ -2296,7 +2296,11 @@ static void tick_forced_cases(void) {
  * stops all the same. A tick that hides a control, which libui marks
  * without mark_whole, the page scrolled after it, stops too
  * (motion_work_end); the mirror, the page scrolled before a tick of
- * parts, is the scroll's. The frames' are frames_motion_charged. */
+ * parts, is the scroll's. A tick whose parts together cover the view,
+ * the page scrolled before it, is the scroll's too: their reach grew by
+ * no backdrop (backdrop_damage). Its paint past the rule at the
+ * next display frame, which nothing forced, stops the tick: the limit
+ * holds there. The frames' are frames_motion_charged. */
 static const char kGlassPage[]="<!doctype html><style>body{margin:0}"
     "@keyframes go{to{transform:translateX(100px)}}"
     "#t{width:40px;height:20px;background:red;animation:go 1s linear infinite}"
@@ -2307,6 +2311,13 @@ static const char kHidePage[]="<!doctype html><style>body{margin:0}"
     "@keyframes away{to{transform:translateY(-2000px)}}"
     "#h{width:40px;height:20px;margin-top:100px;animation:away 1s linear infinite}"
     "#tall{height:3000px}</style><div id=h><input id=in size=2></div><div id=tall></div>";
+/* Two fixed halves of the view whose colours tick: parts, none as big as
+ * the view, that cover it together wherever the page is scrolled. */
+static const char kHalvesPage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes hue{to{background-color:blue}}"
+    "#top,#bottom{position:fixed;left:0;width:100%;height:50%;background:red;animation:hue 1s linear infinite}"
+    "#top{top:0}#bottom{top:50%}"
+    "#tall{height:3000px}</style><div id=top></div><div id=bottom></div><div id=tall></div>";
 static void tick_charged_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
@@ -2382,6 +2393,53 @@ static void tick_charged_cases(void) {
           "ticks: the page scrolled before its tick in a display frame: the paint past the rule is charged to no "
           "tick");
     if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    /* A tick's parts that together cover the view, the page scrolled
+     * before them: none is a whole of its own, and their reach grew by no
+     * backdrop, so the paint is the scroll's. At the next display frame,
+     * which nothing forced, the same paint stops the tick. */
+    now_ms=100;
+    probe_page(kHalvesPage,false);
+    relayout(true);
+    now_ms=600;
+    host_frame();
+    host_glass_clean();
+    scroll_to(0,40);
+    uint32_t parts_was=s_damage_since.parts_tick, big_was=s_damage_since.whole[WHOLE_BIG_PART];
+    motion_tick();
+    frame_close();
+    os64_gui_rect_t reach_in;
+    bool covering=s_damage_since.parts_tick>=parts_was+2 && s_damage_since.whole[WHOLE_BIG_PART]==big_was &&
+             os64_rect_intersect(s_parts_reach,g.view.bounds,&reach_in) &&
+             reach_in.w==g.view.bounds.w && reach_in.h==g.view.bounds.h;
+    ticked=g.page.motion.tick.painting;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(covering && ticked && ticks_run(&g.page) && g.page.motion.tick.us<10000,
+          "ticks: a tick's parts covering the view together, the page scrolled before them: the paint past the "
+          "rule is the scroll's");
+    if (!covering || !ticked || !ticks_run(&g.page))
+        printf("  parts %u big %u ticked %d tick us %lu\n",s_damage_since.parts_tick-parts_was,
+               s_damage_since.whole[WHOLE_BIG_PART]-big_was,(int)ticked,(unsigned long)g.page.motion.tick.us);
+    now_ms=900;
+    host_frame();
+    host_glass_clean();
+    parts_was=s_damage_since.parts_tick;
+    motion_tick();
+    frame_close();
+    bool again=g.page.motion.tick.began==900 && s_damage_since.parts_tick>=parts_was+2 &&
+               s_damage_since.whole[WHOLE_BIG_PART]==big_was &&
+               os64_rect_intersect(s_parts_reach,g.view.bounds,&reach_in) &&
+               reach_in.w==g.view.bounds.w && reach_in.h==g.view.bounds.h;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=1150;
+    motion_painted();
+    check(again && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: the same parts at the next display frame, nothing forced, their paint past the rule: the tick "
+          "stops");
+    if (!again || ticks_run(&g.page))
+        printf("  began %lu parts %u tick us %lu\n",(unsigned long)g.page.motion.tick.began,
+               s_damage_since.parts_tick-parts_was,(unsigned long)g.page.motion.tick.us);
     probe_drop();
     s_started_cycles=was_cycles; s_started_us=was_us;
     (void)counter_per_ms();

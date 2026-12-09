@@ -17460,7 +17460,13 @@ static void paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy
 // the parts' reach (s_parts_reach), which a whole mark beside them leaves
 // as it is where it swallows libui's list. The reach is one rectangle
 // round every part, so parts far apart may be joined to a backdrop between
-// them that neither reaches, which errs toward charging.
+// them that neither reaches, which errs toward charging. A reach that
+// covers the view WITHOUT growing charges nothing: two small parts in
+// opposite corners cover it as well, and a false charge stops an
+// animation until the page is left (MOTION_COST_MS), where a false
+// exemption lasts only while something else forces the whole view, since
+// parts that truly cover it are charged at the first display frame
+// nothing forced (DECLINED.md).
 static void backdrop_damage(void)
 {
     if (g.page.tree == NULL || !g.ui.any_dirty)

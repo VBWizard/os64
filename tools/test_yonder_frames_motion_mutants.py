@@ -476,6 +476,19 @@ mutants = [
     ('forced-kept-into-the-next-frame', YONDER,
      '    s_motion.on = true;\n    s_motion.forced = false;',
      '    s_motion.on = true;', CASES),
+    # A reach that covers the view without growing charges nothing (the
+    # change declined for Codex 4851971518), and the display frame after a
+    # forced one, nothing forcing it, is charged.
+    ('reach-covering-the-view-charged-root', YONDER,
+     '        if ((wide.x != page.x || wide.y != page.y || wide.w != page.w || wide.h != page.h) &&\n'
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)',
+     '        if (os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)', ROOT),
+    ('forced-kept-into-the-next-frame-root', YONDER,
+     '    s_motion.on = true;\n    s_motion.forced = false;',
+     '    s_motion.on = true;', ROOT),
+    ('forced-kept-into-the-next-paint-root', YONDER,
+     '    s_whole_forced = s_whole_charged = false;\n    return forced;',
+     '    s_whole_charged = false;\n    return forced;', ROOT),
     # The paint's scratch is let go after the paint's measure
     # (scratch_let_go), never inside it, and never forgotten.
     ('scratch-let-go-inside-the-paint', YONDER,
