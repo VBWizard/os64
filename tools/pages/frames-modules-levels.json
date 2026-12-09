@@ -1,0 +1,4 @@
+[
+  {"name": "first", "speed": 0.8, "goal": 3, "color": "#e0a040", "paddle": 90},
+  {"name": "second"}
+]

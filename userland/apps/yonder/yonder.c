@@ -5653,10 +5653,12 @@ static yonder_scripts_t *frame_join(Page *c)
 // (stream_stop) with the settings the frame took from its page: scripts
 // off, or a module or an import map on a page without the Modern Web
 // surface, resume at once (the latter two a MISSING line on the root's
-// record). A frame's module and import map do not run (a MISSING line;
-// DEBTS.md, the row naming F.7.20). A frame whose first script finds no member parses
-// the rest of its document without scripts (FrameLoad.scriptless).
-// Otherwise its member decides (yonder_scripts_parser_stop).
+// record). Any other script joins the frame (frame_join), a module or an
+// import map as a classic script does, and a frame whose first script
+// finds no member parses the rest of its document without scripts
+// (FrameLoad.scriptless). Otherwise its member decides
+// (yonder_scripts_parser_stop), a module and an import map in the frame's
+// own map as the root's decides them in the page's.
 static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
 {
     FrameLoad *l = c->load;
@@ -5669,10 +5671,6 @@ static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
     if (!c->scripting || l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !c->modern))
         return YONDER_STOP_RESUME;
-    if (kind != OS64_DOM_SCRIPT_CLASSIC) {
-        yonder_diag_missing(diag, "script", kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);
-        return YONDER_STOP_RESUME;
-    }
     yonder_scripts_t *m = frame_join(c);
     if (m == NULL) {
         l->scriptless = true;
@@ -8445,7 +8443,7 @@ static void diag_keep(yonder_diag_t *d, yonder_diag_kept_t kind, uint32_t job, c
         diag_kept(yonder_diag_keep_resource(yonder_diag_claimed(d), kind, job, url, final, label, bytes, n));
 }
 
-// A module's fetch as the page's module map received it (scripts.h), kept
+// A module's fetch as a root's module map received it (scripts.h), kept
 // as a script is: its source as read, or a line saying it did not come.
 static void script_kept_module(void *opaque, yonder_diag_t *diag, uint32_t token, const char *url,
                                const char *final, const char *source, size_t length)
@@ -23935,7 +23933,7 @@ static const os64_html_document_t *scripts_doc(const yonder_scripts_t *host)
 
 // A request's job was reaped: its answer is the page's task, as a timer's
 // is, and what the task asked of the widgets is performed after it. A
-// module's compiled form is the page's module map's now. An answer whose
+// module's compiled form is its document's module map's now. An answer whose
 // head went down its pipe is handed over from there by bodies_turn: the
 // head if the page has not had it, every byte left, and the end.
 static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got)

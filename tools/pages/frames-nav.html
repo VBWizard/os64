@@ -25,7 +25,8 @@ neither <code>a</code> nor this page is of <code>b</code>'s origin), asks
 <code>a</code>'s fragment and sends <code>a</code> to a
 <code>javascript:</code> address (it runs nothing). The lines come after
 14 seconds, every one reading <code>pass</code>, and go to the console
-too; with frames off they read <code>FAIL</code>.</p>
+too; with frames off they read <code>FAIL</code>. Opened from a file it
+runs nothing and says it must be served.</p>
 <iframe id="a" src="frames-nav-child.html?who=a"></iframe>
 <iframe id="b" src="http://10.0.2.2:8769/frames-nav-child.html?who=b"></iframe>
 <iframe id="c" src="frames-nav-child.html?who=c"></iframe>
@@ -78,7 +79,20 @@ function say() {
     document.title = 'frames nav ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
     console.log('RESULT ' + document.title);
 }
+// The page needs two origins, which a file: address cannot give it: it runs
+// no step there and says so, instead of seven FAIL lines.
+function serve_me() {
+    var line = document.createElement('li');
+    line.textContent = 'This page needs two origins, so it must be served: see below.';
+    document.getElementById('out').appendChild(line);
+    document.title = 'frames nav: serve me';
+    console.log('RESULT ' + document.title);
+}
 addEventListener('load', function () {
+    if (location.protocol === 'file:') {
+        serve_me();
+        return;
+    }
     steps.forEach(function (f, i) { setTimeout(function () { act(f); }, 1500 * (i + 1)); });
     setTimeout(function () { act(say); }, 14000);
 });

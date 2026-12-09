@@ -12,7 +12,7 @@
 // the `defer` scripts in document order (a parser-inserted module among
 // them), and the scripts READY to run — an `async` one whose source has
 // landed, one a script connected, a module whose whole graph is compiled
-// (the page's module map, modules.h). Every list holds NODES, each with a
+// (its document's module map, modules.h). Every list holds NODES, each with a
 // hold; the engine values are libdom's.
 //
 // One task per call: a script, a timer or one event. The host reports each
@@ -731,8 +731,8 @@ bool yonder_scripts_idle_before(yonder_scripts_t *scripts, uint64_t render_due, 
                                 os64_js_outcome_t *outcome);
 // The answer to the page's request `token` (os64_dom_fetched), as one
 // task. False when nothing ran: the runtime is gone, or never was, or the
-// answer was a module's (YONDER_MODULE_TOKEN), which the page's module map
-// compiles without a task. `bytecode`, a module's compiled form when the
+// answer was a module's (YONDER_MODULE_TOKEN), which the document's module
+// map compiles without a task. `bytecode`, a module's compiled form when the
 // cache holds its body (fetch_job.h), is TAKEN, and freed for any other.
 bool yonder_scripts_answered(yonder_scripts_t *scripts, uint32_t token, const os64_dom_response_t *response,
                              yonder_bytecode_t *bytecode, os64_js_outcome_t *outcome);
