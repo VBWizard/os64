@@ -18651,19 +18651,22 @@ static void frames_navigation_cases(void) {
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
     check(a!=NULL && a->load==NULL,"frame navigation: and the load ends");
-    /* A commit lets go of a hashchange still owed. */
+    /* A commit lets go of a hashchange still owed: the fragment moves while
+     * a load is in hand, and the load commits before any script turn takes
+     * the hashchange's task (frames_js would: its drain runs owed steps). */
     check(frames_js("document.getElementById('a').contentWindow.location.href='a4.html'"),
           "frame navigation: the page sends frame a to a4.html");
     frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a3.html'"),
+          "frame navigation: the page sends frame a on to a3.html");
+    frames_turn(); (void)frames_load_turn();
+    check(fnav_job("https://fixture.test/a3.html")!=NULL,"frame navigation: a3.html's load is in hand");
     check(frames_js("document.getElementById('a').contentWindow.location.hash='gone'"),
-          "frame navigation: the page moves frame a's fragment once more");
+          "frame navigation: the page moves frame a's fragment while that load is in hand");
     frames_turn();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_HASHCHANGE)!=0 && a->nevents==1,
-          "frame navigation: the frame owes its hashchange");
-    check(frames_js("document.getElementById('a').contentWindow.location.href='a3.html'"),
-          "frame navigation: the page sends frame a on before that task runs");
-    frames_turn(); (void)frames_load_turn();
+    check(a!=NULL && a->load!=NULL && (a->frame_events_owed&FRAME_OWES_HASHCHANGE)!=0 && a->nevents==1,
+          "frame navigation: the frame owes its hashchange, its load still in hand");
     check(frame_land("https://fixture.test/a3.html"),"frame navigation: a3.html answers");
     (void)frames_load_turn();
     a=frames_of(&g.page,"a");
