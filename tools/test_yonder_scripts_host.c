@@ -17661,60 +17661,6 @@ static void frames_script_cases(void) {
           "frame scripts: an async script ready at the parse's end runs before DOMContentLoaded");
     frames_load_drop();
 
-    /* A frame has no modules by any door (IFRAME.md F.7.20): a module its
-     * script connects, inline or from an address, runs in neither realm
-     * and asks for nothing, one MISSING line each; and the frame's
-     * import() rejects with a TypeError and asks for nothing. */
-    fake_answer(NULL,"https://b.test/f.html",200,html_type,
-                "<p id=x>-</p><script>var s=document.createElement('script');s.type='module';"
-                "s.textContent=\"window.mod='frame';parent.postMessage('module','*')\";document.head.append(s);"
-                "var t=document.createElement('script');t.type='module';t.src='https://b.test/m.js';document.head.append(t);"
-                "import('https://b.test/x.js').then(function(){x.textContent='imported'},function(e){x.textContent=e.name});"
-                "setTimeout(function(){document.getElementById('t').textContent=typeof mod},0)</script><p id=t>-</p>");
-    fake_answer(NULL,"https://b.test/m.js",200,"Content-Type: text/javascript\r\n","window.mod='src';parent.postMessage('src','*')");
-    fake_answer(NULL,"https://b.test/x.js",200,"Content-Type: text/javascript\r\n","export default 1");
-    frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data}</script>"
-                     "<iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
-    frames_scripts_settle();
-    now_ms+=1;
-    frames_scripts_settle();
-    a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && probe_text_is("out","-") && frames_js("out.textContent=typeof mod") &&
-          probe_text_is("out","undefined") && os64_streq(frames_text_in(a,"t"),"undefined"),
-          "frame scripts: a module a frame's script connects runs in neither realm");
-    check(frames_record_times("module in a frame")==2 && !frames_requested("https://b.test/m.js"),
-          "frame scripts: each module a frame connects is one MISSING line, and its address is never asked for");
-    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"TypeError") && !frames_requested("https://b.test/x.js"),
-          "frame scripts: a frame's import() rejects with a TypeError and asks for nothing");
-    frames_load_drop();
-
-    /* An import map a frame's script connects is not the page's: the
-     * root's import() resolves as before, by no map of the frame's, and
-     * still loads once the frame is gone. */
-    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
-                "<p id=x>-</p><script>var s=document.createElement('script');s.type='importmap';"
-                "s.textContent='{\"imports\":{\"lib\":\"/evil.js\",\"/m/d.js\":\"/evil.js\"}}';document.head.append(s)</script>");
-    fake_answer(NULL,"https://fixture.test/m/d.js",200,"Content-Type: text/javascript\r\n","export default 'root'");
-    fake_answer(NULL,"https://fixture.test/evil.js",200,"Content-Type: text/javascript\r\n","export default 'frame'");
-    frames_load_page("<p id=out>-</p><script>function load(){import('/m/d.js').then(function(m){out.textContent+=m.default},"
-                     "function(e){out.textContent+=e.name});import('lib').then(function(){out.textContent+='lib'},"
-                     "function(e){out.textContent+='|'+e.name})}</script>"
-                     "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
-    frames_scripts_settle();
-    a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && frames_record_times("importmap in a frame")==1,
-          "frame scripts: an import map a frame connects is one MISSING line");
-    /* The bare name fails at once; the address is fetched first. */
-    check(frames_js("out.textContent='';load()") && (frames_scripts_settle(),probe_text_is("out","|TypeErrorroot")) &&
-          !frames_requested("https://fixture.test/evil.js"),
-          "frame scripts: the root's import() resolves by no import map of a frame's");
-    check(frames_js("document.getElementById('a').remove()"),"frame scripts: the frame with the import map is removed");
-    frames_scripts_settle();
-    check(frames_js("out.textContent='';import('/m/d.js').then(function(m){out.textContent=m.default+' again'})") &&
-          (frames_scripts_settle(),probe_text_is("out","root again")),
-          "frame scripts: the root's import() still loads once the frame is gone");
-    frames_load_drop();
-
     /* The root's runtime cannot be made at a frame's first script, on a
      * page with no script of its own: the root's host retires and says so
      * as a task's retire is said, and the frame parses scriptless. */
@@ -20335,6 +20281,7 @@ static void frames_layout_round(bool measure) {
 #include "test_yonder_frames_scroll.inc"
 #include "test_yonder_frames_fonts.inc"
 #include "test_yonder_frames_geometry.inc"
+#include "test_yonder_frames_modules.inc"
 
 /* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
  * page departing, the pool breaking, and the ends a load meets at every
@@ -21654,13 +21601,16 @@ int main(void)
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts, its
-         * load and its navigations alone; =input the input a frame takes
-         * alone; =nav a frame's navigations alone; =motion a frame's
+         * load, its modules and its navigations alone; =input the input a
+         * frame takes alone; =nav a frame's navigations alone; =modules a
+         * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"modules")) {
+            frames_module_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -21683,6 +21633,7 @@ int main(void)
             frames_member_cases();
         } else if (os64_streq(only,"scripts")) {
             frames_script_cases();
+            frames_module_cases();
             frames_load_event_cases();
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -21994,6 +21945,7 @@ int main(void)
     frames_geometry_cases();
     frames_member_cases();
     frames_script_cases();
+    frames_module_cases();
     frames_load_event_cases();
     frames_navigation_cases();
     frames_navigation_fairness_cases();
