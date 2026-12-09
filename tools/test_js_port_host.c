@@ -7,16 +7,17 @@
 #include <string.h>
 #include <stdalign.h>
 #include <limits.h>
+#include <unistd.h>
 #include "allocator.h"
 #include "platform.h"
 #include "os64/date.h"
 #include "os64/js.h"
 
 static unsigned checks, failures;
-static size_t live, live_bytes, attempts, fail_at;
+static size_t live, live_bytes, attempts;
 /* Every allocation of exactly this many bytes fails while it is set: a
  * path that asks again and again (a resolver's lookups through a layout)
- * fails each time, where fail_at fails once and the next ask heals. */
+ * fails each time, where a cut (below) fails once and the next ask heals. */
 static size_t fail_size;
 /* How many allocations of 8 MiB or more were asked for: what a page that
  * should already have been stopped would make, where nothing else in a
@@ -29,11 +30,76 @@ static char output[16384];
 static size_t output_len, write_limit = SIZE_MAX;
 static int write_failed;
 
+/* CUTS. A test refuses one allocation by arming a cut at its number: the
+ * engine's cut counts os64_malloc's attempts, the binding's counts
+ * test_dom_host.c's dom_host_malloc. A cut is armed and disarmed only
+ * through these calls, so each arm and disarm is seen whether or not
+ * anything allocates in between. An arm that ends, by cut_disarm or by
+ * another arm, with no allocation having met it refused nothing and tested
+ * nothing: it is counted, and the probe fails at exit (cut_verify). A test
+ * that expects its cut may go unreached ends it with cut_end, which says
+ * whether it was met and counts nothing: a sweep's last cut, which proves
+ * the operation needs no more, and a guard armed at the next allocation of
+ * an operation that must make none, whose test checks the count itself.
+ * The fields are written by these calls alone: below them the compiler
+ * refuses their names, and the names of the bare counters the cuts
+ * replaced (the poison after cut_verify). */
+typedef struct {
+    size_t cut_at;          /* the attempt to refuse; 0 when disarmed */
+    bool cut_met;           /* an allocation met this arm */
+    size_t cut_unreached;   /* arms that ended unmet */
+} Cut;
+static Cut engine_cut, binding_cut;
+static void cut_arm(Cut *cut, size_t at)
+{
+    if (cut->cut_at != 0 && !cut->cut_met) cut->cut_unreached++;
+    cut->cut_at = at;
+    cut->cut_met = false;
+}
+static void cut_disarm(Cut *cut) { cut_arm(cut, 0); }
+/* cut_end and cut_armed_at are marked unused: a probe sharing this shim
+ * need not call them. */
+__attribute__((unused)) static bool cut_end(Cut *cut)
+{
+    bool met = cut->cut_at != 0 && cut->cut_met;
+    cut->cut_at = 0;
+    cut->cut_met = false;
+    return met;
+}
+/* An armed cut's attempt number, 0 when disarmed: for a test that reads
+ * how far its operation got. */
+__attribute__((unused)) static size_t cut_armed_at(const Cut *cut) { return cut->cut_at; }
+/* Whether allocation number `attempt` is the one to refuse. */
+static bool cut_refuses(Cut *cut, size_t attempt)
+{
+    if (cut->cut_at == 0 || attempt != cut->cut_at) return false;
+    cut->cut_met = true;
+    return true;
+}
+/* Registered by a constructor, so no probe's main has to remember it: an
+ * exit through exit() or a return from main passes here, a filtered run,
+ * a part and a whole run alike, and a refusal that never came fails the
+ * probe whatever else it printed. _exit and _Exit do not pass here; the
+ * probes use them in forked children, whose parent judges their status,
+ * and in os64_exit, whose status is itself the verdict. */
+static void cut_verify(void)
+{
+    cut_disarm(&engine_cut);
+    cut_disarm(&binding_cut);
+    if (engine_cut.cut_unreached == 0 && binding_cut.cut_unreached == 0) return;
+    fprintf(stderr, "FAIL: refusals armed and never reached: engine %zu, binding %zu "
+            "(a test passed cuts that refused nothing)\n", engine_cut.cut_unreached, binding_cut.cut_unreached);
+    fflush(NULL);
+    _exit(1);
+}
+__attribute__((constructor)) static void cut_verify_at_exit(void) { atexit(cut_verify); }
+#pragma GCC poison cut_at cut_met cut_unreached fail_at dom_fail_at
+
 typedef union { max_align_t alignment; struct { size_t size; } meta; } Block;
 void *os64_malloc(size_t n)
 {
     if (n >= ((size_t)8 << 20)) large_asks++;
-    if (++attempts == fail_at || (fail_size != 0 && n == fail_size) || n > SIZE_MAX - 15 - sizeof(Block)) return NULL;
+    if (cut_refuses(&engine_cut, ++attempts) || (fail_size != 0 && n == fail_size) || n > SIZE_MAX - 15 - sizeof(Block)) return NULL;
     n = (n + 15) & ~(size_t)15;
     Block *block = malloc(sizeof(*block) + n);
     if (!block) return NULL;
@@ -86,9 +152,9 @@ static void allocators(void)
     s.malloc_limit = 63;
     check(!f->js_realloc(&s, b, 49) && s.malloc_size == 64 && ((unsigned char *)b)[16] == 0x5a,
           "rounding over replacement budget preserves original");
-    s.malloc_limit = 128; fail_at = attempts + 1;
+    s.malloc_limit = 128; cut_arm(&engine_cut, attempts + 1);
     check(!f->js_realloc(&s, b, 70) && s.malloc_size == 64, "failed allocation preserves original");
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     b = f->js_realloc(&s, b, 8);
     check(b && s.malloc_size == 16 && ((unsigned char *)b)[0] == 0x5a, "shrink preserves bytes");
     check(!f->js_realloc(&s, b, 0) && s.malloc_size == 0 && s.malloc_count == 0, "zero resize releases");
@@ -104,19 +170,19 @@ static void allocators(void)
     s = (JSMallocState){.malloc_limit = SIZE_MAX, .opaque = &owner};
     check(!f->js_malloc(&s, 17) && owner.failures == JSPORT_ALLOC_LIMIT && live == 0,
           "caller ceiling includes allocator rounding");
-    owner.allocation_limit = SIZE_MAX; owner.failures = 0; fail_at = attempts + 1;
+    owner.allocation_limit = SIZE_MAX; owner.failures = 0; cut_arm(&engine_cut, attempts + 1);
     check(!f->js_malloc(&s, 17) && owner.failures == JSPORT_ALLOC_OOM && live == 0,
           "OS allocation failure distinguished from ceiling");
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     owner.allocation_limit = 1; owner.failures = 0;
     JSRuntime *rt = JS_NewRuntime2(f, &owner);
     check(rt == NULL && owner.failures == JSPORT_ALLOC_LIMIT && live == 0,
           "runtime construction obeys caller ceiling");
-    owner.allocation_limit = SIZE_MAX; owner.failures = 0; fail_at = attempts + 1;
+    owner.allocation_limit = SIZE_MAX; owner.failures = 0; cut_arm(&engine_cut, attempts + 1);
     rt = JS_NewRuntime2(f, &owner);
     check(rt == NULL && owner.failures == JSPORT_ALLOC_OOM && live == 0,
           "runtime construction reports OS allocation failure");
-    fail_at = 0;
+    cut_disarm(&engine_cut);
 }
 static void formatting(void)
 {
@@ -200,10 +266,10 @@ static void clocks_and_engine(void)
     size_t constructor_allocations = attempts - baseline;
     JS_FreeRuntime(rt);
     for (size_t i = 1; i <= constructor_allocations; i++) {
-        fail_at = attempts + i;
+        cut_arm(&engine_cut, attempts + i);
         rt = JS_NewRuntime();
         if (rt) JS_FreeRuntime(rt);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         check(live == 0, "runtime constructor allocation failure cleanup");
     }
 }

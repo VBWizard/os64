@@ -96,7 +96,7 @@ static JSValue ce_arm(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 {
     (void)ctx;(void)self;(void)argc;(void)argv;
     ce_started=ce_engine_cut?attempts:dom_attempts;
-    if(ce_cut){if(ce_engine_cut)fail_at=attempts+ce_cut;else dom_fail_at=dom_attempts+ce_cut;}
+    if(ce_cut){if(ce_engine_cut)cut_arm(&engine_cut, attempts+ce_cut);else cut_arm(&binding_cut, dom_attempts+ce_cut);}
     return JS_UNDEFINED;
 }
 
@@ -293,7 +293,7 @@ static void dom_custom_settings_cases(void)
             JSContext *ctx=ce_contexts[0];JSValue global=JS_GetGlobalObject(ctx),fn=JS_GetPropertyStr(ctx,global,"register");JS_FreeValue(ctx,global);
             check(os64_js_realm_task_begin(ce_realms[0],OS64_JS_ABI_ID,"custom-cut",&out)==OS64_JS_OK,"custom settings: allocation task opened");
             os64_js_realm_call(ce_realms[0],OS64_JS_ABI_ID,fn,JS_UNDEFINED,0,NULL,NULL,&out);
-            size_t measured=(ce_engine_cut?attempts:dom_attempts)-ce_started;dom_fail_at=fail_at=0;JS_FreeValue(ctx,fn);
+            size_t measured=(ce_engine_cut?attempts:dom_attempts)-ce_started;cut_disarm(&binding_cut); cut_disarm(&engine_cut);JS_FreeValue(ctx,fn);
             bool healthy=out.status==OS64_JS_OK||out.status==OS64_JS_EXCEPTION;
             if(!ce_cut){check(out.status==OS64_JS_OK&&measured<128,"custom settings: definition allocation measurement");allocation_cuts[policy][allocator]=measured<128?measured:0;
                 fprintf(stderr,"custom definition allocations: policy=%d engine=%u cuts=%zu\n",policy,allocator,measured);}

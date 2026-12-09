@@ -30,6 +30,7 @@ import importlib.util
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,10 @@ SH_WITH_ARGS = [
 # Python suites run directly. Not listed: .py files a .sh above execs or
 # imports (they run inside it), peers and servers (SKIPPED), harnesses.
 PY_SUITES = [
+    # The DOM host's whole run. tools/test_dom_host.sh runs it on one core
+    # in most of two hours, past --timeout; this runs the same parts over
+    # its own sixteen workers.
+    py('test_dom_host_parallel'),
     py('test_bearssl_host'),
     py('test_browser_host'),
     py('test_directory_host'),
@@ -163,6 +168,7 @@ PY_SUITES = [
 SKIPPED = {
     # Run by another suite (exec'd or imported), so they are covered above.
     'test_cut_host.py': 'run by test_cut_host.sh',
+    'test_dom_host_families.py': 'run by test_dom_host.sh, which test_dom_host_parallel.py builds through',
     'test_sort_host.py': 'run by test_sort_host.sh',
     'test_random_host.py': 'run by test_random_host.sh (emits its vectors)',
     'test_tcp_host.py': 'run by test_tcp_host.sh',
@@ -278,14 +284,45 @@ def run_one(suite, out_dir, timeout, build_jobs):
     with open(log, 'wb') as f:
         f.write((' '.join(argv) + '\n\n').encode())
         f.flush()
+        proc = subprocess.Popen(argv, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
+                                env=env, start_new_session=True)
         try:
-            proc = subprocess.run(argv, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                                  env=env, timeout=timeout, start_new_session=True)
-            verdict = 'PASS' if proc.returncode == 0 else 'FAIL'
-            detail = '' if proc.returncode == 0 else f'exit {proc.returncode}'
+            returncode = proc.wait(timeout=timeout)
+            verdict = 'PASS' if returncode == 0 else 'FAIL'
+            detail = '' if returncode == 0 else f'exit {returncode}'
         except subprocess.TimeoutExpired:
+            stop_suite(proc)
             verdict, detail = 'TIMEOUT', f'past {timeout}s'
+        except BaseException:
+            stop_suite(proc)
+            raise
     return name, verdict, time.monotonic() - start, detail
+
+
+# How long a suite told to stop may take to clean up after itself.
+STOP_GRACE = 30
+
+
+def stop_suite(proc):
+    """Stop a suite and everything in its process group: SIGTERM first, so a
+    suite that starts processes in sessions of their own can stop them, then
+    SIGKILL for whatever is left in the group once the suite has gone, or for
+    the whole group if it has not gone in STOP_GRACE seconds."""
+    for sig, grace in ((signal.SIGTERM, STOP_GRACE), (signal.SIGKILL, None)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=grace)
+            if sig == signal.SIGTERM:
+                # The suite is gone; anything it left in its group goes too.
+                os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def main():

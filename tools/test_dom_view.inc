@@ -834,9 +834,9 @@ static void dom_view_allocation_cases(void)
                      "var before=location.href;try{%s;globalThis.refused=false}catch(e){"
                      "if(e.name!=='QuotaExceededError')throw e;globalThis.refused=true}", operations[op]);
             size_t target = dom_attempts + cut;
-            dom_fail_at = target;
+            cut_arm(&binding_cut, target);
             int ok = dom_script(&f, source, "view-allocation-cut.js");
-            dom_fail_at = 0;
+            cut_disarm(&binding_cut);
             dom_sweeps++;
             check(dom_attempts >= target, "view: injection point reached");
             if (ok)
@@ -939,9 +939,9 @@ static void dom_view_host_allocation_cases(void)
             f = host_op_fixture(op, &v, &provider);
             if (!fixture_ready(&f)) break;
             size_t target = dom_attempts + cut;
-            dom_fail_at = target;
+            cut_arm(&binding_cut, target);
             done = host_op(&f, &v, op, &status);
-            dom_fail_at = 0;
+            cut_disarm(&binding_cut);
             dom_sweeps++;
             check(dom_attempts >= target, "host op: injection point reached");
             if (op == HOST_MOVE && !done)

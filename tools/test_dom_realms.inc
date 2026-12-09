@@ -1203,9 +1203,9 @@ static void dom_cluster_failure_cases(void)
         check(first.binding && first.consumed, "cluster cut: healthy first member");
         if (!first.binding) abort();
         size_t before = dom_attempts;
-        dom_fail_at = cut ? before + cut : 0;
+        cut_arm(&binding_cut, cut ? before + cut : 0);
         os64_dom_admission_t second = os64_dom_create_in_realm(cluster, child, b.document, b.state, &options, &out);
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         if (!cut) cuts = dom_attempts - before;
         if (!second.consumed) {
             os64_page_state_free(b.state);

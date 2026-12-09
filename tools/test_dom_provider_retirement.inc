@@ -816,10 +816,10 @@ static void storage_cleanup_retirement_cases(void)
             else {
                 check(os64_js_realm_retire(realm, OS64_JS_ABI_ID, &out) == OS64_JS_OK,
                       "storage cleanup: mark before native cleanup");
-                if (mode == 3) dom_fail_at = dom_attempts + 1;
+                if (mode == 3) cut_arm(&binding_cut, dom_attempts + 1);
                 d_storage_drain(f.binding);
-                if (mode == 3) check(dom_attempts >= dom_fail_at, "storage cleanup: serialization allocation cut reached");
-                dom_fail_at = 0;
+                if (mode == 3) check(dom_attempts >= cut_armed_at(&binding_cut), "storage cleanup: serialization allocation cut reached");
+                cut_disarm(&binding_cut);
             }
             unsigned expected = mode == 3 ? 0 : 1;
             check(store.commits == expected && !d_provider_busy(f.binding),

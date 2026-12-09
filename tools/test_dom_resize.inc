@@ -81,7 +81,8 @@ static bool ro_step(DomFixture *f, const char *what)
  * and only the teardown's accounting is claimed for it. */
 static void ro_sweep_step(bool engine)
 {
-    size_t *tried = engine ? &attempts : &dom_attempts, *fail = engine ? &fail_at : &dom_fail_at;
+    size_t *tried = engine ? &attempts : &dom_attempts;
+    Cut *fail = engine ? &engine_cut : &binding_cut;
     size_t count = 0;
     for (size_t cut = 0; cut == 0 || cut <= count; cut++) {
         DomFixture f;
@@ -93,10 +94,10 @@ static void ro_sweep_step(bool engine)
             "if(id==='two')new ResizeObserver(es=>L.push(es.length)).observe(e);else two.observe(e)}",
             "resize sweep: setup");
         size_t start = *tried;
-        if (cut != 0) *fail = start + cut;
+        if (cut != 0) cut_arm(fail, start + cut);
         os64_js_outcome_t out;
         (void)os64_dom_resizes_step(f.binding, &out);
-        *fail = 0;
+        cut_disarm(fail);
         if (cut == 0) {
             count = *tried - start;
             printf("resize step %sallocation points: %zu\n", engine ? "engine " : "", count);
