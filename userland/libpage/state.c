@@ -131,6 +131,17 @@ bool os64_page_state_group_add(os64_page_state_group_t *g, os64_page_state_t *st
 size_t os64_page_state_group_bytes(const os64_page_state_group_t *g) { return g ? g->bytes : 0; }
 size_t os64_page_state_group_peak(const os64_page_state_group_t *g) { return g ? g->peak : 0; }
 
+// Every state's births and moves, counted together (os64_page_state_epoch):
+// a state born reads version 1 though nothing moved it, which a reader
+// comparing versions sees as a move. Atomic, since nothing says one program
+// makes and moves its states from one thread.
+static uint64_t s_state_epoch;
+
+static void p_state_epoch_moved(void)
+{
+    __atomic_add_fetch(&s_state_epoch, 1, __ATOMIC_RELAXED);
+}
+
 os64_page_state_t *os64_page_state_create(os64_html_document_t *doc, size_t max_bytes)
 {
     if (doc == NULL)
@@ -146,6 +157,7 @@ os64_page_state_t *os64_page_state_create(os64_html_document_t *doc, size_t max_
     state->max_bytes = max_bytes;
     state->bytes = sizeof(*state);
     state->version = 1;
+    p_state_epoch_moved();
     return state;
 }
 
@@ -195,10 +207,16 @@ uint64_t os64_page_state_version(const os64_page_state_t *state)
     return state != NULL ? state->version : 0;
 }
 
+uint64_t os64_page_state_epoch(void)
+{
+    return __atomic_load_n(&s_state_epoch, __ATOMIC_RELAXED);
+}
+
 void p_state_changed(os64_page_state_t *state)
 {
     if (++state->version == 0)
         os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
+    p_state_epoch_moved();
 }
 
 static size_t node_hash(const os64_html_node_t *node)

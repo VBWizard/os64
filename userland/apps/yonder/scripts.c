@@ -1788,7 +1788,7 @@ uint64_t yonder_frame_task_next(const yonder_frame_t *f)
 {
     if (!yonder_frame_serves(f))
         return UINT64_MAX;
-    if (yonder_scripts_pending(f->own))
+    if (yonder_scripts_pending(f->own) || f->own->owed_next < f->own->owed_count)
         return 0;
     uint64_t timer = os64_dom_timer_next(f->binding), message = os64_dom_message_next(f->binding);
     return timer < message ? timer : message;
@@ -1843,6 +1843,11 @@ bool yonder_frame_message_fire(yonder_frame_t *f, os64_js_outcome_t *out)
 bool yonder_frame_animation_fire(yonder_frame_t *f, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out)
 {
     return frame_task_begin(f, out) && yonder_scripts_animation_fire(f->own, now, frame_us, out);
+}
+
+bool yonder_frame_owed_fire(yonder_frame_t *f, os64_js_outcome_t *out)
+{
+    return frame_task_begin(f, out) && yonder_scripts_owed_fire(f->own, out);
 }
 
 static bool view_step(yonder_scripts_t *s, os64_js_outcome_t *out);
@@ -1902,6 +1907,13 @@ bool yonder_frame_input_fire(yonder_frame_t *f, const os64_html_node_t *node, co
         return false;
     judged(m, out);
     return true;
+}
+
+bool yonder_frame_form_validate(yonder_frame_t *f, const os64_html_node_t *form, const os64_html_node_t *submitter,
+                                bool *valid, os64_js_outcome_t *out)
+{
+    *valid = true;
+    return frame_task_begin(f, out) && yonder_scripts_form_validate(f->own, form, submitter, valid, out);
 }
 
 bool yonder_frame_pointer_fire(yonder_frame_t *f, const os64_dom_pointer_sample_t *sample,

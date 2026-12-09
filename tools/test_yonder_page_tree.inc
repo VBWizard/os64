@@ -146,8 +146,9 @@ static void page_tree_shown(void) {
     child->pics[2].state=PIC_FAILED;
     child->waiting=child->in_flight=0;
 
-    /* A web font naming the frame is let go: the window's files are the
-     * page on screen's alone. One file, out, stands in for them. */
+    /* A web font job of the page on screen's table (serial 0) naming the
+     * frame is let go: a frame's files are its own table's, asked under
+     * its serial. One file, out, stands in for the screen's. */
     __typeof__(s_web) web=s_web;
     WebFontFile file={.state=WF_WAITING};
     s_web.files=&file; s_web.nfiles=1; s_web.waiting=s_web.in_flight=1;
