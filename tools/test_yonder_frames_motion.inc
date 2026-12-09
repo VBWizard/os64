@@ -2040,23 +2040,25 @@ static size_t frames_motion_charged(void) {
 }
 
 /* WHAT A FRAME HAS ANSWERED OF ITS PARENT'S ANIMATIONS (frame_motion_seen):
- * a frame's layout is an animation's work when its parent was given a tree
- * by an animation's work the frame has not answered, and a frame answers it
- * by looking at its box there, by a layout there, refused or not, and by a
- * new document, since a new document's first layout is its arrival's.
- * Each with a small tick of the page's in the same display frame and a
- * paint past the rule, which the frame's whole view under a group forces
- * when the frame's layout is not the animation's, so the tick goes on: a
- * frame navigated after its parent's animation gave the page a tree, a
- * frame born after it, and a frame that looked at that tree, was laid out
- * in it, or had its layout there refused, laid out again for its own
- * document. The true charge, a parent's animation resizing a frame, is
- * frames_motion_charged's. Both in one display frame, the parent's
- * animation resizing a frame whose document changes: the new document's
- * first layout is the animation's when the document came before the
- * animation's tree, and its arrival's when it came after; the paint is
- * charged either way, by the parent's own layout, whose parts a frame's
- * resize moved (WHOLE_REFUSED). */
+ * the layout of a frame with a tree is an animation's work when its parent
+ * was given a tree by an animation's work the frame has not answered, and a
+ * frame answers it by looking at its box there, by a layout there, refused
+ * or not. A document's first layout, the frame with no tree, is never on
+ * its parent's account: it is its arrival's. Each with a small tick of the
+ * page's in the same display frame and a paint past the rule, which the
+ * frame's whole view under a group forces when the frame's layout is not
+ * the animation's, so the tick goes on: a frame navigated after its
+ * parent's animation gave the page a tree, a frame born after it, a frame
+ * that looked at that tree, was laid out in it, or had its layout there
+ * refused, laid out again for its own document, and the ordinary order: a
+ * new document, then the parent's tick giving the page a tree that leaves
+ * the frame's box alone, then the document's first layout, in one display
+ * frame. The true charge, a parent's animation resizing a frame, is
+ * frames_motion_charged's; and when the parent's animation resizes a frame
+ * whose document changes in the same display frame, before its tree or
+ * after it, the new document's first layout is its arrival's and the paint
+ * is still charged, by the parent's own layout, whose parts the resize
+ * moved (WHOLE_REFUSED). */
 #define FRAMES_MOTION_ANSWERED_PAGE FRAMES_MOTION_ROOT_GO "<div id=r></div><div id=gr style='opacity:.5'>"
 /* A display frame at `at` whose tick of the page's refuses its parts, so
  * the page is given a tree inside the animation's work; `owes`, when not
@@ -2203,7 +2205,9 @@ static size_t frames_motion_answered(void) {
         frames_load_drop();
     }
     /* Both in one display frame: the parent's animation resizes frame a,
-     * whose document changes before the animation's tree, then after it. */
+     * whose document changes before the animation's tree, then after it.
+     * The frame's mark is read alone (frames_motion_marks_of): forced both
+     * times; the charge is the parent's own mark (WHOLE_REFUSED). */
     for (int after=0;after<2;after++) {
         (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),"<div style='opacity:.5'>" FRAMES_MOTION_WIDEN("a"),
                                         "</div>");
@@ -2231,18 +2235,62 @@ static size_t frames_motion_answered(void) {
         motion_painted();
         frame_close();
         check(blank && s_damage_since.whole[WHOLE_FRAME]>framed && s_damage_since.whole[WHOLE_REFUSED]>refused &&
-              (after ? !charged && forced : charged) && motion_next()==YONDER_NEVER,
+              !charged && forced && motion_next()==YONDER_NEVER,
               after ? "frames motion: the parent's animation resizing a frame, then its new document: the document's "
-                      "first layout is its arrival's, and the paint is charged by the parent's own layout"
+                      "first layout is its arrival's, and the paint is charged by the parent's own mark"
                     : "frames motion: a frame's new document, then the parent's animation resizing it: the document's "
-                      "first layout is the animation's, and the paint is charged");
-        if (!blank || (after ? charged || !forced : !charged) || motion_next()!=YONDER_NEVER)
+                      "first layout is its arrival's, and the paint is charged by the parent's own mark");
+        if (!blank || charged || !forced || motion_next()!=YONDER_NEVER)
             printf("  blank %d width %d->%d charged %d forced %d framed %lu refused %lu next %lu\n",(int)blank,
                    (int)width,a!=NULL ? (int)a->laid_width : 0,(int)charged,(int)forced,
                    (unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
                    (unsigned long)(s_damage_since.whole[WHOLE_REFUSED]-refused),(unsigned long)motion_next());
         frames_load_drop();
     }
+    /* The ordinary order: a parent whose tick gives it a tree each display
+     * frame (its parts refused, a layout standing in for it that leaves
+     * every box laid out alike, so its parts are marked), a frame under its
+     * group given a new document, then the tick's tree, then the
+     * document's first layout in the same display frame, the paint past
+     * the rule. The first layout is the document's arrival's: its whole
+     * view is forced, and the parent's tick goes on. */
+    (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),FRAMES_MOTION_ANSWERED_PAGE,"</div>");
+    relayout(true);
+    frames_motion_settle();
+    start=frames_motion_start(&g.page);
+    check(frames_js("document.getElementById('a').src='about:blank'"),"frames motion: the page sends frame a to about:blank");
+    frames_turn();
+    frames_motion_paint_once();
+    a=frames_of(&g.page,"a");
+    bool fresh=a!=NULL && os64_streq(a->way.url,"about:blank") && a->tree==NULL;
+    uint64_t refused=s_damage_since.whole[WHOLE_REFUSED], given=g.page.motion_tree_given;
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    now_ms=start+500;
+    host_frame();
+    host_glass_clean();
+    tick_refuse_tree=g.page.tree;
+    motion_tick();
+    tick_refuse_tree=NULL;
+    bool built=g.page.motion_tree_given>given;
+    bool charged, forced;
+    frames_motion_marks_of(frames_motion_turn_lay_step,&charged,&forced);
+    ticks_before_paint();
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+    a=frames_of(&g.page,"a");
+    bool goes_on=g.page.motion.tick.had && ticks_run(&g.page) && g.page.motion.tick.us<10000;
+    check(fresh && built && a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_REFUSED]==refused &&
+          s_damage_since.whole[WHOLE_FRAME]>framed && !charged && forced && goes_on,
+          "frames motion: a frame's new document, then the parent's tick giving the page a tree that leaves the "
+          "frame's box alone, then the document's first layout: it is the arrival's, and the parent's tick goes on "
+          "past a paint over the rule");
+    if (!built || charged || !forced || !goes_on || s_damage_since.whole[WHOLE_REFUSED]!=refused)
+        printf("  fresh %d built %d charged %d forced %d framed %lu refused %lu tick had %d us %lu runs %d\n",
+               (int)fresh,(int)built,(int)charged,(int)forced,(unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
+               (unsigned long)(s_damage_since.whole[WHOLE_REFUSED]-refused),(int)g.page.motion.tick.had,
+               (unsigned long)g.page.motion.tick.us,(int)ticks_run(&g.page));
+    frames_load_drop();
     return live-before;
 }
 

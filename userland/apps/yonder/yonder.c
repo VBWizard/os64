@@ -1224,12 +1224,13 @@ typedef struct Page {
     // made that tree; and when its first layout stops waiting for its
     // sheets, 0 while no wait has begun.
     uint64_t frame_laid_at, frame_parent_tree, frame_sheets_due;
-    // The parent's `motion_tree_given` this frame has answered: taken when
-    // it looks at its box in a parent's tree, and when its Page is born or
-    // its document leaves, since a new document has no box an animation
-    // could have changed and its first layout is its arrival's. A parent's
-    // tree an animation gave after it makes the frame's next layout that
-    // animation's work (frame_lay_out).
+    // The parent's `motion_tree_given` this frame has answered, taken
+    // wherever it looks at its box in a parent's tree, laid out or not:
+    // a parent's tree an animation gave after it makes the frame's next
+    // layout that animation's work (frame_lay_out). Read only while the
+    // frame has a tree, which only a layout gives it, so a value from
+    // before its document's first layout is never read. Its own field and
+    // not `frame_parent_tree`, which is reset to make a frame look again.
     uint64_t frame_motion_seen;
     // Its sheet table is restaged from a model gathered since its cascade
     // was built, at its next layout (frame_lay_out): until a new cascade
@@ -1322,9 +1323,9 @@ typedef struct Page {
     // it was given it, which a frame compares to learn its parent was laid
     // out since it last looked at its box (frames_lay_out). The last tree
     // given while an animation's work was on the stack (s_motion_work) is
-    // `motion_tree_given`'s, 0 for none: a frame that has not answered it
-    // (frame_motion_seen) carries that work's provenance into its next
-    // layout (frame_lay_out).
+    // `motion_tree_given`'s, 0 for none: a frame with a tree that has not
+    // answered it (frame_motion_seen) carries that work's provenance into
+    // its next layout (frame_lay_out).
     flow_tree_t *tree;
     uint64_t tree_given, motion_tree_given;
     // The page's animations as its tree shows them (flow/flow.h): made
@@ -4245,7 +4246,6 @@ static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const
     child->parent = parent;
     child->frame = frame;
     child->frame_doc = doc;
-    child->frame_motion_seen = parent->motion_tree_given;
     if (frame != NULL)
         os64_html_hold(doc, frame);
     Page **last = &parent->first_child;
@@ -6477,8 +6477,7 @@ static void frame_document_leave(Page *c)
     c->laid_zoom = 0;
     c->laid_ticks = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
-    c->frame_motion_seen = c->parent->motion_tree_given;
-    c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
+    c->frame_model_said = c->frame_owed =c->frame_restage_owed = c->frame_boxless = false;
     os64_memset(&c->frame_judged, 0, sizeof(c->frame_judged));
     s_frames_owed = true;
 }
@@ -6990,17 +6989,21 @@ static void frame_lay_out_run(Page *c, os64_gui_rect_t box, uint32_t zoom)
 
 // Frame `c`'s layout (frame_lay_out_run) as an animation's work
 // (s_motion_work) when its own animations asked for it (motion_owed), or
-// when its parent was given a tree by an animation's work that the frame
-// has not answered (motion_tree_given, frame_motion_seen): a parent's
-// animation that resized it. A layout owed for something else besides is
-// still counted the animation's, which errs toward charging it; the first
-// layout of a document that arrived after that tree is not, since the
-// document's arrival answered it.
+// when it has a tree and its parent was given one by an animation's work
+// that the frame has not answered (motion_tree_given, frame_motion_seen):
+// a parent's animation that resized it. A layout owed for something else
+// besides is still counted the animation's, which errs toward charging it.
+// A frame with no tree is laid out whatever its parent's animations did,
+// so its layout is never theirs: its document's first layout, a retry of
+// one refused, or a tree given up and made again. A parent's animation
+// that did resize it is charged by what the parent's own layout marked
+// inside that work: the page's, its boxes laid out otherwise, refuses its
+// parts (WHOLE_REFUSED), and a frame's marks its change (frames_mark).
 static bool motion_work_begin(void);
 static void motion_work_end(bool was);
 static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
-    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_motion_seen) {
+    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {
         frame_lay_out_run(c, box, zoom);
         return;
     }

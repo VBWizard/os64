@@ -442,23 +442,17 @@ mutants = [
      '    bool was = motion_work_begin();\n    tick_page_run(now, frame);',
      '    bool was = s_motion_work;\n    tick_page_run(now, frame);', CASES),
     ('frame-motion-layout-not-work', YONDER,
-     '    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_motion_seen) {',
-     '    if (c->parent->motion_tree_given <= c->frame_motion_seen) {', CASES),
+     '    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {',
+     '    if (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen) {', CASES),
     ('frame-resize-not-work', YONDER,
-     '    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_motion_seen) {',
+     '    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {',
      '    if (!c->motion_owed) {', CASES),
-    # What a frame has answered of its parent's provenance is its own field
-    # (frame_motion_seen), never the layout's stamp, and starts right at
-    # every new document and Page (Codex 4853069305).
-    ('provenance-read-from-the-layout-stamp', YONDER,
-     '    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_motion_seen) {',
-     '    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_parent_tree) {', CASES),
-    ('seen-not-taken-at-birth', YONDER,
-     '    child->frame_motion_seen = parent->motion_tree_given;\n',
-     '', CASES),
-    ('seen-not-taken-at-document-leave', YONDER,
-     '    c->frame_motion_seen = c->parent->motion_tree_given;\n    c->frame_model_said',
-     '    c->frame_model_said', CASES),
+    # A document's first layout is its arrival's, never its parent's
+    # animation's, and a frame with a tree answers its parent's provenance
+    # in a field of its own wherever it looks at its box (Codex 4853069305).
+    ('first-layout-on-the-parents-account', YONDER,
+     '    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {',
+     '    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_motion_seen) {', CASES),
     ('seen-not-taken-at-a-layout', YONDER,
      '    c->frame_motion_seen = c->parent->motion_tree_given;\n    c->frame_paint_cache_refused = false;',
      '    c->frame_paint_cache_refused = false;', CASES),
