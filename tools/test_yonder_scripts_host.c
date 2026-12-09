@@ -23,7 +23,11 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 /* Every page_of_doc answer, the embedder slot's, compared with a walk of
  * every Page: a disagreement stops the run. */
 #define YONDER_PAGE_OF_DOC_CHECK
+/* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
+ * below): a case may have it take time on the fixture's counter. */
+#define yonder_scratch_paint_end host_scratch_paint_end
 #include "../userland/apps/yonder/yonder.c"
+#undef yonder_scratch_paint_end
 #include "paint_cache.h"
 #include <png/png.h>
 #undef main
@@ -489,10 +493,16 @@ uint64_t yonder_now_ms(void) { now_reads++; uint64_t t=now_ms; now_ms+=now_step;
 uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_step; return t; }
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
- * (frame_answered), for the case's next turn of frame work. */
+ * (frame_answered), for the case's next turn of frame work. The window
+ * painted since anything marked before it, and took the marks as a paint
+ * takes them (whole_take), so no mark made then forces or charges this
+ * frame's paint. */
 static void host_frame(void)
 {
     frame_close();
+    WholeBy painted_by;
+    os64_gui_rect_t painted_reach;
+    (void)whole_take(&painted_by,&painted_reach);
     s_frames.asked = true;
     uint64_t number = s_frames.number + 1, blank = yonder_now_us();
     os64_gui_event_t ev = {.type = OS64_GUI_EVENT_FRAME,
@@ -1080,10 +1090,25 @@ static void layout_delay_spend(void) {
 }
 /* The window loop's paint, `us` long: on the clock, and on the counter as
  * the loop measures it (motion_paint_counted), at the rate last found,
- * rounded up as layout_delay_spend rounds. */
+ * rounded up as layout_delay_spend rounds; its parts first widened to the
+ * backdrops they reach, then forced whole or not as glass_paint takes it
+ * (backdrop_damage, whole_take). */
 static void host_paint(int64_t us) {
     clock_us+=us;
-    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000);
+    backdrop_damage();
+    WholeBy by;
+    os64_gui_rect_t reach;
+    bool forced=whole_take(&by,&reach);
+    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000,forced);
+}
+/* The glass as a paint leaves it: nothing marked, libui's list clean. The
+ * host renders nothing, so a case that reads the list from a clean start
+ * asks for one. */
+static void host_glass_clean(void) {
+    WholeBy by;
+    os64_gui_rect_t reach;
+    (void)whole_take(&by,&reach);
+    g.ui.any_dirty=false;
 }
 /* A tick refused as one whose lists find no room is (flow_motion_tick):
  * every tree's with `tick_refuse`, `tick_refuse_tree`'s alone. */
@@ -2140,6 +2165,309 @@ static void tick_cases(void) {
     (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
     clock_step=0;
+}
+
+/* A FORCED WHOLE VIEW IS NO TICK'S COST, THE PAGE'S OWN (whole_forced): a
+ * paint over MOTION_COST_MS in a display frame where the page ticked, the
+ * page scrolled or laid out in it, is charged to no tick, and the page
+ * ticks on; the same paint of the tick's own parts stops it (tick_cases).
+ * The frames' are frames_motion_forced. */
+static void forced_root_scroll(void) { scroll_to(0,40); }
+static void forced_root_layout(void) { (void)relayout(true); }
+/* THE PAINT'S SCRATCH LET GO OUTSIDE ITS MEASURE (scratch_let_go): the
+ * window loop's measured paint (frame_paint_measured) on the fixture's
+ * counter, the real view_paint inside it taking `host_view_paint_us`, and
+ * each end of a paint for the scratch `host_scratch_end_us`, as a release
+ * that unmaps can on many CPUs. */
+static uint64_t host_counter_now;
+static int64_t host_view_paint_us, host_scratch_end_us;
+static unsigned host_scratch_ends;
+void yonder_scratch_paint_end(yonder_scratch_t *s);
+static uint64_t host_counter(void) { return host_counter_now; }
+static void host_counter_spend(int64_t us) {
+    host_counter_now+=((uint64_t)us*s_counter_per_ms+999)/1000;
+    clock_us+=us;
+}
+void host_scratch_paint_end(yonder_scratch_t *s) {
+    host_scratch_ends++;
+    host_counter_spend(host_scratch_end_us);
+    yonder_scratch_paint_end(s);
+}
+/* The window's paint, stood in for: the view painted whole by its real
+ * paint, forced whole or not as glass_paint takes it (whole_take). */
+static bool host_view_paint(void) {
+    os64_draw_ctx_t screen={0};
+    screen.surf.width=screen.surf.pitch_px=800; screen.surf.height=600;
+    screen.surf.pixels=os64_calloc(800u*600u,sizeof(uint32_t));
+    g.ui.dirty=g.view.bounds;
+    host_counter_spend(host_view_paint_us);
+    view_paint(&g.view,&screen,NULL);
+    os64_free(screen.surf.pixels);
+    WholeBy by;
+    os64_gui_rect_t reach;
+    return whole_take(&by,&reach);
+}
+static void tick_scratch_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    now_ms=100;
+    probe_page(kTickPage,false);
+    relayout(true);
+    /* After the probe, which starts the window afresh. */
+    g.paint_cache=yonder_paint_cache_new(32u<<20); g.paint_scratch=yonder_scratch_new();
+    s_scratch_paints=0;
+    /* A tick's paint of 2 ms, then a release past the rule. */
+    now_ms=600;
+    frame_tick();
+    bool ticked=g.page.motion.tick.painting;
+    unsigned ends=host_scratch_ends;
+    host_view_paint_us=2000; host_scratch_end_us=(int64_t)(MOTION_COST_MS+100)*1000;
+    frame_paint_measured(host_view_paint,host_counter);
+    now_ms=902;
+    motion_painted();
+    check(ticked && host_scratch_ends==ends+1 && s_scratch_paints==0 && ticks_run(&g.page) &&
+          tick_next()!=YONDER_NEVER && g.page.motion.tick.us<10000,
+          "ticks: the paint scratch let go after a tick's paint, past the rule, is charged to no tick");
+    if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    /* The mirror: the same paint's own time past the rule is charged. */
+    now_ms=1000;
+    frame_tick();
+    host_view_paint_us=(int64_t)(MOTION_COST_MS+50)*1000; host_scratch_end_us=0;
+    frame_paint_measured(host_view_paint,host_counter);
+    now_ms=1252;
+    motion_painted();
+    check(g.page.motion.tick.began==1000 && !ticks_run(&g.page) &&
+          g.page.motion.tick.us>=(uint64_t)(MOTION_COST_MS+50)*1000,
+          "ticks: a tick's paint past the rule is charged, its scratch let go after it or not");
+    probe_drop();
+    host_view_paint_us=host_scratch_end_us=0;
+    yonder_paint_cache_free(g.paint_cache); g.paint_cache=NULL;
+    yonder_scratch_free(g.paint_scratch); g.paint_scratch=NULL;
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
+}
+static void tick_forced_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    void (*const forced[])(void)={forced_root_scroll,forced_root_layout};
+    const WholeBy by[]={WHOLE_SCROLL,WHOLE_LAYOUT};
+    const char *const said[]={
+        "ticks: the page scrolled in a display frame it ticked in: the paint past the rule is charged to no tick",
+        "ticks: the page laid out in a display frame it ticked in: the paint past the rule is charged to no tick"};
+    for (int i=0;i<2;i++) {
+        now_ms=100;
+        probe_page(kTickPage,false);
+        relayout(true);
+        now_ms=600;
+        frame_tick();
+        bool ticked=g.page.motion.tick.painting;
+        uint64_t marked=s_damage_since.whole[by[i]];
+        forced[i]();
+        host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+        motion_painted();
+        check(ticked && s_damage_since.whole[by[i]]>marked && ticks_run(&g.page) && tick_next()!=YONDER_NEVER &&
+              g.page.motion.tick.us<10000,said[i]);
+        if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+        now_ms=900;
+        frame_tick();
+        host_paint(2000); now_ms=902;
+        motion_painted();
+        check(g.page.motion.tick.began==900 && ticks_run(&g.page),
+              i==0 ? "ticks: after the scroll, the page ticks at its next display frame"
+                   : "ticks: after the layout, the page ticks at its next display frame");
+        probe_drop();
+    }
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
+}
+/* A CHARGED WHOLE VIEW WINS, THE PAGE'S OWN (whole_take, backdrop_damage):
+ * a small ticking animation under a backdrop-filter as big as the view,
+ * whose tick's part the backdrop widens to the whole view at the paint,
+ * its paint past the rule: the tick stops; and with the page scrolled in
+ * the same display frame, a whole view forced beside the charged one, it
+ * stops all the same. A tick that hides a control, which libui marks
+ * without mark_whole, the page scrolled after it, stops too
+ * (motion_work_end); the mirror, the page scrolled before a tick of
+ * parts, is the scroll's, and the next display frame's parts, which
+ * nothing forced, are charged again (whole_take). A tick whose parts
+ * together cover the view,
+ * the page scrolled before it, is the scroll's too: their reach grew by
+ * no backdrop (backdrop_damage). Its paint past the rule at the
+ * next display frame, which nothing forced, stops the tick: the limit
+ * holds there. The frames' are frames_motion_charged. */
+static const char kGlassPage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes go{to{transform:translateX(100px)}}"
+    "#t{width:40px;height:20px;background:red;animation:go 1s linear infinite}"
+    "#glass{position:fixed;left:0;top:0;width:100%;height:100%;backdrop-filter:blur(2px)}"
+    "#tall{height:3000px}</style><div id=t></div><div id=glass></div><div id=tall></div>";
+/* A control an animation carries out of the view (forms_place hides it). */
+static const char kHidePage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes away{to{transform:translateY(-2000px)}}"
+    "#h{width:40px;height:20px;margin-top:100px;animation:away 1s linear infinite}"
+    "#tall{height:3000px}</style><div id=h><input id=in size=2></div><div id=tall></div>";
+/* Two fixed halves of the view whose colours tick: parts, none as big as
+ * the view, that cover it together wherever the page is scrolled. */
+static const char kHalvesPage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes hue{to{background-color:blue}}"
+    "#top,#bottom{position:fixed;left:0;width:100%;height:50%;background:red;animation:hue 1s linear infinite}"
+    "#top{top:0}#bottom{top:50%}"
+    "#tall{height:3000px}</style><div id=top></div><div id=bottom></div><div id=tall></div>";
+static void tick_charged_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    const char *const said[]={
+        "ticks: a tick under a backdrop as big as the view, its paint past the rule, stops",
+        "ticks: a tick under a backdrop as big as the view, scrolled in the same display frame, its paint past "
+        "the rule, stops: the charged whole view wins"};
+    for (int scrolled=0;scrolled<2;scrolled++) {
+        now_ms=100;
+        probe_page(kGlassPage,false);
+        relayout(true);
+        now_ms=600;
+        host_glass_clean();
+        frame_tick();
+        bool ticked=g.page.motion.tick.painting;
+        bool parts=!os64_ui_dirty_covers(&g.ui,g.view.bounds);
+        if (scrolled)
+            scroll_to(0,40);
+        host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+        motion_painted();
+        check(ticked && parts && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+              g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,said[scrolled]);
+        if (!ticked || !parts || ticks_run(&g.page))
+            printf("  ticked %d parts %d tick us %lu\n",(int)ticked,(int)parts,(unsigned long)g.page.motion.tick.us);
+        probe_drop();
+    }
+    /* A tick that hides a control, which libui marks by its parent, the
+     * window, and so no mark_whole: the view the work left whole charges
+     * the paint, with the page scrolled after it in the same display frame. */
+    now_ms=100;
+    probe_page(kHidePage,false);
+    relayout(true);
+    now_ms=600;
+    host_glass_clean();
+    bool shown=g.nfw==1 && !g.fw[0]->w->hidden;
+    /* The host lays out no window, so its root has no bounds and libui
+     * drops a mark of it; the window's root holds the view. */
+    os64_gui_rect_t root_was=g.root.bounds;
+    g.root.bounds=(os64_gui_rect_t){0,0,g.view.bounds.x+g.view.bounds.w,g.view.bounds.y+g.view.bounds.h};
+    frame_tick();
+    g.root.bounds=root_was;
+    bool hidden=g.nfw==1 && g.fw[0]->w->hidden;
+    scroll_to(0,40);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(shown && hidden && !ticks_run(&g.page) && g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: a tick that hides a control, scrolled after it in the same display frame, its paint past the "
+          "rule, stops");
+    if (!shown || !hidden || ticks_run(&g.page))
+        printf("  shown %d hidden %d tick us %lu\n",(int)shown,(int)hidden,(unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    /* The mirror: the page scrolled before its tick, whose parts stay
+     * parts: the view was whole when the work began, and the paint is the
+     * scroll's. */
+    now_ms=100;
+    probe_page(kTickPage,false);
+    relayout(true);
+    now_ms=600;
+    host_frame();
+    host_glass_clean();
+    scroll_to(0,40);
+    motion_tick();
+    frame_close();
+    bool ticked=g.page.motion.tick.painting;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(ticked && ticks_run(&g.page) && g.page.motion.tick.us<10000,
+          "ticks: the page scrolled before its tick in a display frame: the paint past the rule is charged to no "
+          "tick");
+    if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    /* The scroll forced that paint alone: the next display frame's parts,
+     * which nothing forced, are charged their paint, and it stops the tick. */
+    now_ms=900;
+    host_frame();
+    host_glass_clean();
+    motion_tick();
+    frame_close();
+    ticked=g.page.motion.tick.began==900 && !os64_ui_dirty_covers(&g.ui,g.view.bounds);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=1150;
+    motion_painted();
+    check(ticked && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: after the scrolled display frame, the next one's parts, nothing forced, their paint past the "
+          "rule: the tick stops");
+    if (!ticked || ticks_run(&g.page))
+        printf("  began %lu tick us %lu\n",(unsigned long)g.page.motion.tick.began,
+               (unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    /* A tick's parts that together cover the view, the page scrolled
+     * before them: none is a whole of its own, and their reach grew by no
+     * backdrop, so the paint is the scroll's. At the next display frame,
+     * which nothing forced, the same paint stops the tick. */
+    now_ms=100;
+    probe_page(kHalvesPage,false);
+    relayout(true);
+    now_ms=600;
+    host_frame();
+    host_glass_clean();
+    scroll_to(0,40);
+    uint32_t parts_was=s_damage_since.parts_tick, big_was=s_damage_since.whole[WHOLE_BIG_PART];
+    motion_tick();
+    frame_close();
+    os64_gui_rect_t reach_in;
+    bool covering=s_damage_since.parts_tick>=parts_was+2 && s_damage_since.whole[WHOLE_BIG_PART]==big_was &&
+             os64_rect_intersect(s_parts_reach,g.view.bounds,&reach_in) &&
+             reach_in.w==g.view.bounds.w && reach_in.h==g.view.bounds.h;
+    ticked=g.page.motion.tick.painting;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(covering && ticked && ticks_run(&g.page) && g.page.motion.tick.us<10000,
+          "ticks: a tick's parts covering the view together, the page scrolled before them: the paint past the "
+          "rule is the scroll's");
+    if (!covering || !ticked || !ticks_run(&g.page))
+        printf("  parts %u big %u ticked %d tick us %lu\n",s_damage_since.parts_tick-parts_was,
+               s_damage_since.whole[WHOLE_BIG_PART]-big_was,(int)ticked,(unsigned long)g.page.motion.tick.us);
+    now_ms=900;
+    host_frame();
+    host_glass_clean();
+    parts_was=s_damage_since.parts_tick;
+    motion_tick();
+    frame_close();
+    bool again=g.page.motion.tick.began==900 && s_damage_since.parts_tick>=parts_was+2 &&
+               s_damage_since.whole[WHOLE_BIG_PART]==big_was &&
+               os64_rect_intersect(s_parts_reach,g.view.bounds,&reach_in) &&
+               reach_in.w==g.view.bounds.w && reach_in.h==g.view.bounds.h;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=1150;
+    motion_painted();
+    check(again && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: the same parts at the next display frame, nothing forced, their paint past the rule: the tick "
+          "stops");
+    if (!again || ticks_run(&g.page))
+        printf("  began %lu parts %u tick us %lu\n",(unsigned long)g.page.motion.tick.began,
+               s_damage_since.parts_tick-parts_was,(unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
 /* A LAYOUT REPAINTS WHAT IT CHANGED (YONDER_PERF.md § perf-4): a layout
@@ -10496,7 +10824,11 @@ static void whole_view_cases(void) {
     mark_whole(WHOLE_SCRIPT,false);
     mark_whole(WHOLE_SCROLL,true);
     check(s_whole_by==WHOLE_SCRIPT && g.ui.any_dirty,"whole views: the first whole mark since the paint names it");
+    check(s_whole_forced && !s_whole_charged,"whole views: a whole mark by a script forces the paint");
+    s_whole_forced=false;
     cost_reset();
+    /* The paint says what covered the view: its mark, the parts that
+       reached across it, else libui's own marks. */
     paint_counted(&view,1,WHOLE_SCRIPT,(os64_gui_rect_t){0,0,0,0});
     paint_counted(&view,1,WHOLE_PARTS,view);
     paint_counted(&view,1,WHOLE_PARTS,small);
@@ -21564,6 +21896,9 @@ int main(void)
     motion_cases();
     motion_part_cases();
     tick_cases();
+    tick_forced_cases();
+    tick_charged_cases();
+    tick_scratch_cases();
     edit_and_kind_changes();
     field_selection_hook();
     field_selection_click();

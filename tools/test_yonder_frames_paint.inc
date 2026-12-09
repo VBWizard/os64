@@ -363,6 +363,22 @@ static void frames_paint_more(const char *html_type) {
     os64_free(stand_in_shot());
     check(a!=NULL && yonder_paint_cache_counts(a->frame_paint_cache).entries>0,
           "frames paint: a frame's gradient is kept in its own cache");
+    /* The record's paint line counts the frame's cache beside the
+     * window's, after a second paint that finds what the first made. */
+    if (a!=NULL && a->frame_paint_cache!=NULL && g.page.diag!=NULL) {
+        os64_free(stand_in_shot());
+        yonder_paint_cache_counts_t k=yonder_paint_cache_counts(a->frame_paint_cache);
+        static char record[16384];
+        char want[160];
+        diag_paint(&g.page);
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        os64_snprintf(want,sizeof(want),"; the frames' paint caches (1): %lu blocks found, %lu made, ",
+                      (unsigned long)k.hits,(unsigned long)k.made);
+        check(k.made>0 && k.hits>0 && strstr(record,want)!=NULL,
+              "frames paint: the record's paint line counts the frame's paint cache");
+    } else {
+        check(false,"frames paint: the page keeps a record for its paint line");
+    }
     uint32_t marked=s_damage_since.whole[WHOLE_FRAME], parts=s_damage_since.parts_frame;
     check(frames_js("document.getElementById('a').src='t2.html'"),"frames paint: the parent navigates its frame");
     (void)frames_load_settle(NULL);

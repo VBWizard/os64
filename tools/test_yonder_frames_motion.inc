@@ -1700,6 +1700,600 @@ static size_t frames_motion_resets(void) {
 static size_t frames_motion_events_shown(void) { return frames_motion_events(false); }
 static size_t frames_motion_events_scrolled(void) { return frames_motion_events(true); }
 
+/* A FORCED WHOLE VIEW IS NO ANIMATION'S COST (whole_forced): a paint over
+ * the cost rule in a display frame where a frame ticked stops its ticks
+ * when the paint was of parts, or of parts that grew to the whole view,
+ * and charges it nothing when something else forced the whole view. Each
+ * reason marked once, as whole_forced lists them, inside an animation's
+ * work or outside it (s_motion_work), then the two measured on the
+ * acceptance page made for real: the parent scrolled, the parent laid out.
+ * The mirror: a frame whose own tick, or its own animations' layout, marks
+ * the whole view (under a group of its parent's) is still paused by a
+ * paint over the rule. The root's own cases are tick_forced_cases; the
+ * charged that win over a forced one are frames_motion_charged. */
+#define FRAMES_MOTION_TALL "<div style='height:3000px'></div>"
+static Page *frames_motion_forced_load(const char *child, const char *around_open, const char *around_close) {
+    char html[1024];
+    os64_snprintf(html,sizeof(html),"%s%s%s%s%s",FRAMES_PAINT_PARENT,around_open,FRAMES_MOTION_MOVING("a"),
+                  around_close,FRAMES_MOTION_TALL);
+    fake_answer(NULL,"https://fixture.test/go.html",200,"Content-Type: text/html\r\n",child);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_motion_settle();
+    return frames_of(&g.page,"a");
+}
+/* One display frame at `at` whose paint takes past the rule, `mark` run
+ * between the frame's motion and its paint, from glass a paint left clean
+ * (host_glass_clean). */
+static void frames_motion_forced_frame(uint64_t at, void (*mark)(void *), void *ctx) {
+    now_ms=at;
+    host_frame();
+    host_glass_clean();
+    motion_tick();
+    (void)frames_lay_all();
+    ticks_before_paint();
+    if (mark!=NULL)
+        mark(ctx);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+}
+typedef struct { WholeBy by; bool work, charged; const char *name; } ForcedRow;
+static const ForcedRow kForcedRows[]={
+    {WHOLE_PARTS,false,true,"parts that reached across the view"},
+    {WHOLE_REFUSED,false,true,"an animations' layout that could not repaint only its parts"},
+    {WHOLE_BIG_PART,false,true,"one part as big as the view"},
+    {WHOLE_BACKDROP,true,true,"the canvas's background a tick moved"},
+    {WHOLE_BACKDROP,false,false,"the canvas's background a picture's frame moved"},
+    {WHOLE_FRAME,true,true,"a frame's change under a group, in an animation's work"},
+    {WHOLE_FRAME,false,false,"a frame's other change under a group"},
+    {WHOLE_SCROLL,true,true,"a scroll, in an animation's work"},
+    {WHOLE_LAYOUT,false,false,"the page's layout"},
+    {WHOLE_SCRIPT,false,false,"a script's rebuild"},
+    {WHOLE_SCROLL,false,false,"a scroll"},
+    {WHOLE_PICTURE,false,false,"a picture"},
+    {WHOLE_FACE,false,false,"a face"},
+    {WHOLE_WINDOW,false,false,"the window"},
+};
+static void forced_row_mark(void *ctx) {
+    const ForcedRow *r=ctx;
+    bool was=s_motion_work;
+    s_motion_work=r->work;
+    mark_whole(r->by,false);
+    s_motion_work=was;
+}
+static void forced_scroll(void *ctx) { (void)ctx; scroll_to(0,20); }
+static void forced_layout(void *ctx) { (void)ctx; relayout(true); }
+static size_t frames_motion_forced(void) {
+    size_t before=live;
+    char what[160];
+    for (size_t i=0;i<sizeof(kForcedRows)/sizeof(kForcedRows[0]);i++) {
+        const ForcedRow *r=&kForcedRows[i];
+        Page *a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,"","");
+        uint64_t start=frames_motion_start(a);
+        frames_motion_forced_frame(start+500,forced_row_mark,(void *)r);
+        bool paused=a!=NULL && !ticks_run(a) && tick_next_of(a)==YONDER_NEVER;
+        os64_snprintf(what,sizeof(what),"frames motion: a paint past the rule with the whole view marked by %s %s",
+                      r->name,r->charged ? "is charged to the frame's tick, which stops"
+                                         : "is charged to no tick: the frame goes on");
+        check(a!=NULL && paused==r->charged &&
+              (r->charged ? a->motion.tick.us>=(uint64_t)MOTION_COST_MS*1000 : a->motion.tick.us<10000),what);
+        if (a!=NULL && paused!=r->charged) printf("  tick us %lu\n",(unsigned long)a->motion.tick.us);
+        frames_load_drop();
+    }
+    /* The two measured, for real: the parent scrolled, the parent laid out. */
+    void (*const real[])(void *)={forced_scroll,forced_layout};
+    const char *const real_names[]={"the parent scrolled","the parent laid out"};
+    const WholeBy real_by[]={WHOLE_SCROLL,WHOLE_LAYOUT};
+    for (int i=0;i<2;i++) {
+        Page *a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,"","");
+        uint64_t start=frames_motion_start(a), ticked=s_frames_ticked, marked=s_damage_since.whole[real_by[i]];
+        frames_motion_forced_frame(start+500,real[i],NULL);
+        os64_snprintf(what,sizeof(what),"frames motion: %s in a display frame its frame ticked in: the paint "
+                      "past the rule is charged to no tick",real_names[i]);
+        check(a!=NULL && s_damage_since.whole[real_by[i]]>marked && s_frames_ticked==ticked+1 && ticks_run(a) &&
+              a->motion.tick.us<10000,what);
+        frames_motion_one(start+540,1000);
+        os64_snprintf(what,sizeof(what),"frames motion: after %s, the frame ticks at its next display frame",
+                      real_names[i]);
+        check(a!=NULL && s_frames_ticked==ticked+2 && ticks_run(a),what);
+        frames_load_drop();
+    }
+    /* The mirror, for real: the frame under a group of its parent's, so its
+     * own tick, and its own animations' layout, mark the whole view. */
+    Page *a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,"<div style='opacity:.5'>","</div>");
+    uint64_t start=frames_motion_start(a), framed=s_damage_since.whole[WHOLE_FRAME];
+    frames_motion_forced_frame(start+500,NULL,NULL);
+    check(a!=NULL && s_damage_since.whole[WHOLE_FRAME]>framed && !ticks_run(a) &&
+          a->motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "frames motion: a frame's own tick marking the whole view, its paint past the rule, stops its ticks");
+    frames_load_drop();
+    a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_SLIDE,"<div style='opacity:.5'>","</div>");
+    start=frames_motion_start(a);
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    frames_motion_forced_frame(start+500,NULL,NULL);
+    check(a!=NULL && s_damage_since.whole[WHOLE_FRAME]>framed && a->motion.layout.had &&
+          motion_cost_us(a)>=(uint64_t)MOTION_COST_MS*1000 &&
+          motion_next_of(a)==YONDER_NEVER,
+          "frames motion: a frame's own animations' layout marking the whole view, its paint past the rule, "
+          "stops its layouts");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A CHARGED WHOLE VIEW WINS, WHOEVER MARKS IT (whole_take, s_motion_work):
+ * a whole view an animation's work made is charged whatever door its mark
+ * came through, and a forced one beside it in the same display frame does
+ * not exempt the paint. A frame's tick under a backdrop of its parent's as
+ * big as the view, which widens the tick's part to the whole view at the
+ * paint (backdrop_damage); the page's animation resizing a frame with no
+ * animation of its own under a group, the frame's layout marking the whole
+ * view (frames_mark, carried by motion_tree_given); a frame's animation
+ * resizing a frame inside it the same way; a frame's own animations'
+ * layout under a group; the page's tick, then a frame's under a group, the
+ * frame's inside the motion's work after the page's has ended. Each with
+ * its paint past the rule stops the animation, alone and with the page
+ * scrolled after the work or before it, when the view is whole as the work
+ * begins. Then a tick not taken before a whole view's paint, whose layout
+ * resizes a frame under a group, stops the page's ticks, and so does one
+ * whose layout of parts gives the page the tree a frame under a group
+ * owing a layout of its own is laid out after; and the mirror, a
+ * layout of the page at another zoom resizing a frame under a group beside
+ * a frame that ticks, is forced. The page's own are tick_charged_cases;
+ * the measured ones that stay exempt are frames_motion_forced and
+ * tick_forced_cases. */
+#define FRAMES_MOTION_GLASS "<div style='position:fixed;left:0;top:0;width:100%;height:100%;" \
+    "backdrop-filter:blur(2px)'></div>"
+#define FRAMES_MOTION_WIDEN(id) "<style>@keyframes w{to{width:300px}}#" id "{animation:w 1s linear infinite}</style>"
+#define FRAMES_MOTION_HOLDER "<style>html,body{margin:0}iframe{width:100px;height:50px;border:0}</style>" \
+    FRAMES_MOTION_WIDEN("k") "<div style='opacity:.5'><iframe id=k src=kid.html></iframe></div>"
+/* The page laid out at another zoom, and the frames after it. */
+static void forced_zoom(void *ctx) {
+    (void)ctx;
+    g.zoom=1100;
+    relayout(true);
+    (void)frames_lay_all();
+}
+/* When the page scrolls in the display frame frames_motion_charged_frame
+ * runs: not at all, after the animations' work, or before it, when the
+ * view is whole as their work begins. */
+typedef enum { CHARGED_ALONE, CHARGED_SCROLL_AFTER, CHARGED_SCROLL_BEFORE } ChargedWhen;
+/* frames_motion_forced_frame with the page scrolled `when` says. */
+static void frames_motion_charged_frame(uint64_t at, ChargedWhen when) {
+    now_ms=at;
+    host_frame();
+    host_glass_clean();
+    if (when==CHARGED_SCROLL_BEFORE)
+        forced_scroll(NULL);
+    motion_tick();
+    (void)frames_lay_all();
+    ticks_before_paint();
+    if (when==CHARGED_SCROLL_AFTER)
+        forced_scroll(NULL);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+}
+static size_t frames_motion_charged(void) {
+    size_t before=live;
+    char what[200];
+    for (ChargedWhen when=CHARGED_ALONE;when<=CHARGED_SCROLL_BEFORE;when++) {
+        const char *beside=when==CHARGED_SCROLL_AFTER ? ", the page scrolled after it in the same display frame,"
+                         : when==CHARGED_SCROLL_BEFORE ? ", the page scrolled before it in the same display frame,"
+                         : "";
+        /* A frame's tick under the parent's backdrop. */
+        Page *a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,"",FRAMES_MOTION_GLASS);
+        uint64_t start=frames_motion_start(a);
+        frames_motion_charged_frame(start+500,when);
+        os64_snprintf(what,sizeof(what),"frames motion: a frame's tick under a backdrop as big as the view%s its "
+                      "paint past the rule, stops its ticks",beside);
+        check(a!=NULL && a->motion.tick.had && !ticks_run(a) && a->motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+              what);
+        if (a!=NULL && ticks_run(a)) printf("  tick us %lu\n",(unsigned long)a->motion.tick.us);
+        frames_load_drop();
+        /* The page's animation resizing a frame under a group. */
+        (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),"<div style='opacity:.5'>" FRAMES_MOTION_WIDEN("a"),
+                                        "</div>");
+        relayout(true);
+        frames_motion_settle();
+        a=frames_of(&g.page,"a");
+        start=frames_motion_start(&g.page);
+        uint64_t framed=s_damage_since.whole[WHOLE_FRAME], laid=s_frames_laid;
+        frames_motion_charged_frame(start+500,when);
+        os64_snprintf(what,sizeof(what),"frames motion: the page's animation resizing a frame under a group%s its "
+                      "paint past the rule, stops the page's layouts",beside);
+        check(a!=NULL && !a->moving && s_frames_laid>laid && s_damage_since.whole[WHOLE_FRAME]>framed &&
+              g.page.motion.layout.had && g.page.motion.layout.us>=(uint64_t)MOTION_COST_MS*1000 &&
+              motion_next()==YONDER_NEVER,what);
+        if (motion_next()!=YONDER_NEVER)
+            printf("  laid %lu framed %lu layout us %lu\n",(unsigned long)(s_frames_laid-laid),
+                   (unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),(unsigned long)g.page.motion.layout.us);
+        frames_load_drop();
+        /* A frame's animation resizing a frame inside it under a group. */
+        fake_answer(NULL,"https://fixture.test/kid.html",200,"Content-Type: text/html\r\n",FRAMES_MOTION_CHILD(""));
+        a=frames_motion_forced_load(FRAMES_MOTION_HOLDER,"","");
+        Page *k=a!=NULL ? frames_of(a,"k") : NULL;
+        start=frames_motion_start(a);
+        framed=s_damage_since.whole[WHOLE_FRAME];
+        laid=s_frames_laid;
+        frames_motion_charged_frame(start+500,when);
+        os64_snprintf(what,sizeof(what),"frames motion: a frame's animation resizing a frame inside it under a "
+                      "group%s its paint past the rule, stops its layouts",beside);
+        check(a!=NULL && k!=NULL && !k->moving && s_frames_laid>=laid+2 && s_damage_since.whole[WHOLE_FRAME]>framed &&
+              a->motion.layout.had && a->motion.layout.us>=(uint64_t)MOTION_COST_MS*1000 &&
+              motion_next_of(a)==YONDER_NEVER,what);
+        if (a!=NULL && motion_next_of(a)!=YONDER_NEVER)
+            printf("  k %d laid %lu framed %lu layout us %lu\n",k!=NULL,(unsigned long)(s_frames_laid-laid),
+                   (unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),(unsigned long)a->motion.layout.us);
+        frames_load_drop();
+        /* A frame's own animations' layout under a group. */
+        a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_SLIDE,"<div style='opacity:.5'>","</div>");
+        start=frames_motion_start(a);
+        frames_motion_charged_frame(start+500,when);
+        os64_snprintf(what,sizeof(what),"frames motion: a frame's own animations' layout under a group%s its "
+                      "paint past the rule, stops its layouts",beside);
+        check(a!=NULL && a->motion.layout.had && motion_cost_us(a)>=(uint64_t)MOTION_COST_MS*1000 &&
+              motion_next_of(a)==YONDER_NEVER,what);
+        frames_load_drop();
+        /* The page's tick, then a frame's tick under a group, in one
+         * display frame: the frame's is inside the motion's work still,
+         * after the page's has ended. */
+        a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,
+                                    FRAMES_MOTION_ROOT_GO "<div id=r></div><div style='opacity:.5'>","</div>");
+        relayout(true);
+        frames_motion_settle();
+        a=frames_of(&g.page,"a");
+        start=frames_motion_start(a);
+        uint64_t root_ticks=s_cost.ticks, ticked=s_frames_ticked;
+        frames_motion_charged_frame(start+500,when);
+        os64_snprintf(what,sizeof(what),"frames motion: the page's tick, then a frame's under a group%s the paint "
+                      "past the rule, stops the frame's ticks",beside);
+        check(a!=NULL && s_cost.ticks>=root_ticks+2 && s_frames_ticked==ticked+1 && !ticks_run(a) &&
+              a->motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,what);
+        frames_load_drop();
+    }
+    /* A tick not taken before a whole view's paint, the page scrolled
+     * before it: its layout is the ticks' frame (LAID_FOR_TICK), and a
+     * frame it resized under a group marks the whole view as its work. */
+    (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),
+                                    FRAMES_MOTION_ROOT_GO "<div id=r></div><div style='opacity:.5'>"
+                                    FRAMES_MOTION_WIDEN("a"),"</div>");
+    relayout(true);
+    frames_motion_settle();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t start=frames_motion_start(&g.page), framed=s_damage_since.whole[WHOLE_FRAME];
+    now_ms=start+500;
+    host_frame();
+    host_glass_clean();
+    forced_scroll(NULL);
+    tick_refuse_tree=g.page.tree;
+    ticks_before_paint();
+    tick_refuse_tree=NULL;
+    (void)frames_lay_all();
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+    check(a!=NULL && s_damage_since.whole[WHOLE_FRAME]>framed && g.page.motion.tick.had &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000 && !ticks_run(&g.page),
+          "frames motion: a tick not taken before a whole view's paint, its layout resizing a frame under a group, "
+          "the paint past the rule, stops the page's ticks");
+    if (ticks_run(&g.page))
+        printf("  framed %lu tick had %d us %lu\n",(unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
+               (int)g.page.motion.tick.had,(unsigned long)g.page.motion.tick.us);
+    frames_load_drop();
+    /* A tick not taken before a whole view's paint, a script's rebuild
+     * before it, its layout repainting only its parts, beside a frame
+     * under a group that owes a layout of its own: the tick's work gave
+     * the page its tree, so the frame's layout is counted the animation's
+     * (frame_lay_out, motion_tree_given) and its whole view is charged. */
+    (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),
+                                    FRAMES_MOTION_ROOT_GO "<div id=r></div><div style='opacity:.5'>","</div>");
+    relayout(true);
+    frames_motion_settle();
+    a=frames_of(&g.page,"a");
+    start=frames_motion_start(&g.page);
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    uint64_t refused=s_damage_since.whole[WHOLE_REFUSED];
+    now_ms=start+500;
+    host_frame();
+    host_glass_clean();
+    mark_whole(WHOLE_SCRIPT,false);
+    if (a!=NULL)
+        frame_owes(a);
+    tick_refuse_tree=g.page.tree;
+    ticks_before_paint();
+    tick_refuse_tree=NULL;
+    bool parts=s_damage_since.whole[WHOLE_REFUSED]==refused;
+    (void)frames_lay_all();
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+    check(a!=NULL && parts && s_damage_since.whole[WHOLE_FRAME]>framed && g.page.motion.tick.had &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000 && !ticks_run(&g.page),
+          "frames motion: a tick not taken before a whole view's paint, a script's rebuild before it, its layout of "
+          "parts beside a frame under a group owing a layout of its own, the paint past the rule, stops the page's "
+          "ticks");
+    if (!parts || ticks_run(&g.page))
+        printf("  refused %d parts %d framed %lu tick had %d us %lu\n",(int)s_cost.refused_last,(int)parts,
+               (unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),(int)g.page.motion.tick.had,
+               (unsigned long)g.page.motion.tick.us);
+    frames_load_drop();
+    /* The mirror: the page laid out at another zoom, which resizes a frame
+     * under a group, beside a frame that ticks, is forced: the tick goes on. */
+    fake_answer(NULL,"https://fixture.test/still.html",200,"Content-Type: text/html\r\n",FRAMES_MOTION_CHILD(""));
+    a=frames_motion_forced_load(FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,
+                                "<div style='opacity:.5'><iframe id=g src=still.html style='top:200px'></iframe></div>",
+                                "");
+    start=frames_motion_start(a);
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    uint32_t zoom_was=g.zoom;
+    frames_motion_forced_frame(start+500,forced_zoom,NULL);
+    g.zoom=zoom_was;
+    check(a!=NULL && s_damage_since.whole[WHOLE_FRAME]>framed && a->motion.tick.had && ticks_run(a) &&
+          a->motion.tick.us<10000,
+          "frames motion: the page laid out at another zoom, resizing a frame under a group, beside a frame that "
+          "ticks: the paint past the rule is charged to no tick");
+    if (a==NULL || !ticks_run(a) || s_damage_since.whole[WHOLE_FRAME]==framed || !a->motion.tick.had)
+        printf("  a %d framed %lu had %d tick us %lu\n",a!=NULL,(unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
+               a!=NULL && a->motion.tick.had,a!=NULL ? (unsigned long)a->motion.tick.us : 0ul);
+    frames_load_drop();
+    return live-before;
+}
+
+/* WHAT A FRAME HAS ANSWERED OF ITS PARENT'S ANIMATIONS (frame_motion_seen):
+ * the layout of a frame with a tree is an animation's work when its parent
+ * was given a tree by an animation's work the frame has not answered, and a
+ * frame answers it by looking at its box there, by a layout there, refused
+ * or not. A document's first layout, the frame with no tree, is never on
+ * its parent's account: it is its arrival's. Each with a small tick of the
+ * page's in the same display frame and a paint past the rule, which the
+ * frame's whole view under a group forces when the frame's layout is not
+ * the animation's, so the tick goes on: a frame navigated after its
+ * parent's animation gave the page a tree, a frame born after it, a frame
+ * that looked at that tree, was laid out in it, or had its layout there
+ * refused, laid out again for its own document, and the ordinary order: a
+ * new document, then the parent's tick giving the page a tree that leaves
+ * the frame's box alone, then the document's first layout, in one display
+ * frame. The true charge, a parent's animation resizing a frame, is
+ * frames_motion_charged's; and when the parent's animation resizes a frame
+ * whose document changes in the same display frame, before its tree or
+ * after it, the new document's first layout is its arrival's and the paint
+ * is still charged, by the parent's own layout, whose parts the resize
+ * moved (WHOLE_REFUSED). */
+#define FRAMES_MOTION_ANSWERED_PAGE FRAMES_MOTION_ROOT_GO "<div id=r></div><div id=gr style='opacity:.5'>"
+/* A display frame at `at` whose tick of the page's refuses its parts, so
+ * the page is given a tree inside the animation's work; `owes`, when not
+ * NULL, owing a layout of its own before it, and its layout refused when
+ * `refuse`; the paint inside the rule. */
+static void frames_motion_tree_frame(uint64_t at, Page *owes, bool refuse) {
+    now_ms=at;
+    host_frame();
+    host_glass_clean();
+    if (owes!=NULL)
+        frame_owes(owes);
+    tick_refuse_tree=g.page.tree;
+    motion_tick();
+    tick_refuse_tree=NULL;
+    geometry_refuse_doc=refuse && owes!=NULL ? owes->way.doc : NULL;
+    (void)frames_lay_all();
+    geometry_refuse_doc=NULL;
+    host_paint(1000);
+    motion_painted();
+    frame_close();
+}
+/* A display frame at the time it is that only paints, inside the rule: a
+ * script's layout waits for its paint before an animation's frame begins
+ * (motion_unpainted). */
+static void frames_motion_paint_once(void) {
+    host_frame();
+    host_paint(1000);
+    motion_painted();
+    frame_close();
+}
+/* The next display frame, at `at`: the page's tick, `owes` owing a layout
+ * of its own when not NULL, the frames' layouts, and a paint past the rule.
+ * Whether the page's tick goes on, charged nothing. */
+static bool frames_motion_tick_survives(uint64_t at, Page *owes) {
+    now_ms=at;
+    host_frame();
+    host_glass_clean();
+    motion_tick();
+    if (owes!=NULL)
+        frame_owes(owes);
+    frames_turn();
+    frames_resources();
+    (void)frames_lay_all();
+    ticks_before_paint();
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+    if (!ticks_run(&g.page) || g.page.motion.tick.us>=10000)
+        printf("  tick runs %d had %d us %lu\n",(int)ticks_run(&g.page),(int)g.page.motion.tick.had,
+               (unsigned long)g.page.motion.tick.us);
+    return g.page.motion.tick.had && ticks_run(&g.page) && g.page.motion.tick.us<10000;
+}
+/* The page loaded with the small tick and frame a under a group, settled,
+ * and given a tree by its tick's work (frames_motion_tree_frame); the
+ * animation's start through `start`. With `owes_in` not NULL, frame a owes
+ * a layout in that display frame, refused when `refuse`, and is handed back
+ * through it. */
+static Page *frames_motion_answered_load(uint64_t *start, Page **owes_in, bool refuse) {
+    (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),FRAMES_MOTION_ANSWERED_PAGE,"</div>");
+    relayout(true);
+    frames_motion_settle();
+    frames_motion_paint_once();
+    Page *a=frames_of(&g.page,"a");
+    *start=frames_motion_start(&g.page);
+    uint64_t given=g.page.motion_tree_given;
+    frames_motion_tree_frame(*start+500,owes_in!=NULL ? a : NULL,refuse);
+    if (owes_in!=NULL)
+        *owes_in=a;
+    check(a!=NULL && g.page.motion_tree_given>given && (!refuse || a->frame_judged.refused),
+          "frames motion: the page's tick, its parts refused, gives the page a tree inside the animation's work");
+    return a;
+}
+/* A whole view's marks taken alone across `step`: whether it charged one
+ * and whether it forced one, the marks before it kept. */
+static void frames_motion_marks_of(void (*step)(void), bool *charged, bool *forced) {
+    bool charged_was=s_whole_charged, forced_was=s_whole_forced;
+    s_whole_charged=s_whole_forced=false;
+    step();
+    *charged=s_whole_charged;
+    *forced=s_whole_forced;
+    s_whole_charged=s_whole_charged || charged_was;
+    s_whole_forced=s_whole_forced || forced_was;
+}
+static void frames_motion_lay_step(void) {
+    frames_resources();
+    (void)frames_lay_all();
+}
+static void frames_motion_turn_lay_step(void) {
+    frames_turn();
+    frames_motion_lay_step();
+}
+static size_t frames_motion_answered(void) {
+    size_t before=live;
+    uint64_t start;
+    /* Navigated after the parent's animation gave it a tree. */
+    Page *a=frames_motion_answered_load(&start,NULL,false);
+    fake_answer(NULL,"https://fixture.test/a2.html",200,"Content-Type: text/html\r\n",FRAMES_MOTION_CHILD(""));
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a2.html'"),
+          "frames motion: the page sends frame a to a2.html");
+    frames_scripts_settle();
+    frames_motion_paint_once();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/a2.html") && a->tree==NULL,
+          "frames motion: frame a has a2.html's document, not yet laid out");
+    uint64_t framed=s_damage_since.whole[WHOLE_FRAME];
+    bool survives=frames_motion_tick_survives(now_ms>start+600 ? now_ms+100 : start+600,NULL);
+    check(a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]>framed && survives,
+          "frames motion: a frame navigated after its parent's animation gave the page a tree: its new document's "
+          "first layout under a group is no animation's, and the page's small tick goes on past a paint over the rule");
+    frames_load_drop();
+    /* Born after the parent's animation gave it a tree. */
+    (void)frames_motion_answered_load(&start,NULL,false);
+    fake_answer(NULL,"https://fixture.test/n.html",200,"Content-Type: text/html\r\n",FRAMES_MOTION_CHILD(""));
+    check(frames_js("var f=document.createElement('iframe');f.id='n';f.src='n.html';"
+                    "document.getElementById('gr').appendChild(f)"),
+          "frames motion: the page adds frame n under its group");
+    frames_scripts_settle();
+    relayout(true);
+    frames_motion_paint_once();
+    Page *n=frames_of(&g.page,"n");
+    check(n!=NULL && n->tree==NULL && n->parent==&g.page,"frames motion: frame n is born, not yet laid out");
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    survives=frames_motion_tick_survives(now_ms>start+600 ? now_ms+100 : start+600,NULL);
+    n=frames_of(&g.page,"n");
+    check(n!=NULL && n->tree!=NULL && s_damage_since.whole[WHOLE_FRAME]>framed && survives,
+          "frames motion: a frame born after its parent's animation gave the page a tree: its first layout under a "
+          "group is no animation's, and the page's small tick goes on past a paint over the rule");
+    frames_load_drop();
+    /* Looked at its box in that tree, laid out in it, and refused there:
+     * each answers it, so a layout for its own document after is not the
+     * animation's. */
+    static const char *const answers[]={"looked at its unchanged box in it","was laid out in it",
+                                        "had its layout refused in it"};
+    for (int i=0;i<3;i++) {
+        Page *owes=NULL;
+        a=frames_motion_answered_load(&start,i>0 ? &owes : NULL,i==2);
+        framed=s_damage_since.whole[WHOLE_FRAME];
+        survives=frames_motion_tick_survives(start+600,a);
+        char what[240];
+        os64_snprintf(what,sizeof(what),"frames motion: a frame that %s, then owing a layout for its own document: "
+                      "its layout under a group is no animation's, and the page's small tick goes on",answers[i]);
+        check(a!=NULL && a->tree!=NULL && !a->frame_judged.refused && s_damage_since.whole[WHOLE_FRAME]>framed &&
+              survives,what);
+        frames_load_drop();
+    }
+    /* Both in one display frame: the parent's animation resizes frame a,
+     * whose document changes before the animation's tree, then after it.
+     * The frame's mark is read alone (frames_motion_marks_of): forced both
+     * times; the charge is the parent's own mark (WHOLE_REFUSED). */
+    for (int after=0;after<2;after++) {
+        (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),"<div style='opacity:.5'>" FRAMES_MOTION_WIDEN("a"),
+                                        "</div>");
+        relayout(true);
+        frames_motion_settle();
+        start=frames_motion_start(&g.page);
+        check(frames_js("document.getElementById('a').src='about:blank'"),"frames motion: the page sends frame a to about:blank");
+        if (!after)
+            frames_turn();
+        frames_motion_paint_once();
+        a=frames_of(&g.page,"a");
+        int32_t width=a!=NULL ? a->laid_width : 0;
+        uint64_t refused=s_damage_since.whole[WHOLE_REFUSED];
+        framed=s_damage_since.whole[WHOLE_FRAME];
+        now_ms=start+500;
+        host_frame();
+        host_glass_clean();
+        motion_tick();
+        bool charged, forced;
+        frames_motion_marks_of(after ? frames_motion_turn_lay_step : frames_motion_lay_step,&charged,&forced);
+        a=frames_of(&g.page,"a");
+        bool blank=a!=NULL && os64_streq(a->way.url,"about:blank") && a->tree!=NULL;
+        ticks_before_paint();
+        host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+        motion_painted();
+        frame_close();
+        check(blank && s_damage_since.whole[WHOLE_FRAME]>framed && s_damage_since.whole[WHOLE_REFUSED]>refused &&
+              !charged && forced && motion_next()==YONDER_NEVER,
+              after ? "frames motion: the parent's animation resizing a frame, then its new document: the document's "
+                      "first layout is its arrival's, and the paint is charged by the parent's own mark"
+                    : "frames motion: a frame's new document, then the parent's animation resizing it: the document's "
+                      "first layout is its arrival's, and the paint is charged by the parent's own mark");
+        if (!blank || charged || !forced || motion_next()!=YONDER_NEVER)
+            printf("  blank %d width %d->%d charged %d forced %d framed %lu refused %lu next %lu\n",(int)blank,
+                   (int)width,a!=NULL ? (int)a->laid_width : 0,(int)charged,(int)forced,
+                   (unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
+                   (unsigned long)(s_damage_since.whole[WHOLE_REFUSED]-refused),(unsigned long)motion_next());
+        frames_load_drop();
+    }
+    /* The ordinary order: a parent whose tick gives it a tree each display
+     * frame (its parts refused, a layout standing in for it that leaves
+     * every box laid out alike, so its parts are marked), a frame under its
+     * group given a new document, then the tick's tree, then the
+     * document's first layout in the same display frame, the paint past
+     * the rule. The first layout is the document's arrival's: its whole
+     * view is forced, and the parent's tick goes on. */
+    (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),FRAMES_MOTION_ANSWERED_PAGE,"</div>");
+    relayout(true);
+    frames_motion_settle();
+    start=frames_motion_start(&g.page);
+    check(frames_js("document.getElementById('a').src='about:blank'"),"frames motion: the page sends frame a to about:blank");
+    frames_turn();
+    frames_motion_paint_once();
+    a=frames_of(&g.page,"a");
+    bool fresh=a!=NULL && os64_streq(a->way.url,"about:blank") && a->tree==NULL;
+    uint64_t refused=s_damage_since.whole[WHOLE_REFUSED], given=g.page.motion_tree_given;
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    now_ms=start+500;
+    host_frame();
+    host_glass_clean();
+    tick_refuse_tree=g.page.tree;
+    motion_tick();
+    tick_refuse_tree=NULL;
+    bool built=g.page.motion_tree_given>given;
+    bool charged, forced;
+    frames_motion_marks_of(frames_motion_turn_lay_step,&charged,&forced);
+    ticks_before_paint();
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+    a=frames_of(&g.page,"a");
+    bool goes_on=g.page.motion.tick.had && ticks_run(&g.page) && g.page.motion.tick.us<10000;
+    check(fresh && built && a!=NULL && a->tree!=NULL && s_damage_since.whole[WHOLE_REFUSED]==refused &&
+          s_damage_since.whole[WHOLE_FRAME]>framed && !charged && forced && goes_on,
+          "frames motion: a frame's new document, then the parent's tick giving the page a tree that leaves the "
+          "frame's box alone, then the document's first layout: it is the arrival's, and the parent's tick goes on "
+          "past a paint over the rule");
+    if (!built || charged || !forced || !goes_on || s_damage_since.whole[WHOLE_REFUSED]!=refused)
+        printf("  fresh %d built %d charged %d forced %d framed %lu refused %lu tick had %d us %lu runs %d\n",
+               (int)fresh,(int)built,(int)charged,(int)forced,(unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
+               (unsigned long)(s_damage_since.whole[WHOLE_REFUSED]-refused),(int)g.page.motion.tick.had,
+               (unsigned long)g.page.motion.tick.us,(int)ticks_run(&g.page));
+    frames_load_drop();
+    return live-before;
+}
+
 /* A FRAME'S CONTROLS FOLLOW ITS TICK: a tick that moves a frame's boxes,
  * with no layout, owes its controls' widgets a place, which the frames'
  * controls' step of the same display frame answers: a field a transform
@@ -1855,7 +2449,7 @@ static void frames_motion_cases(void) {
         frames_motion_unrecorded,frames_motion_own_last,frames_motion_refused_layout,frames_motion_owed_later,frames_motion_counts,
         frames_motion_struck,frames_motion_came_in_refused,frames_motion_step_script,frames_motion_asked_in_step,
         frames_motion_scrolls,frames_motion_two_levels,frames_motion_stamp_view,frames_motion_grouped,
-        frames_motion_resets,frames_motion_controls};
+        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -1892,6 +2486,9 @@ static void frames_motion_cases(void) {
         "frames motion: the stamp's view's drop returns the heap",
         "frames motion: the groups' drop returns the heap",
         "frames motion: the resets' drop returns the heap",
+        "frames motion: the forced whole views' drop returns the heap",
+        "frames motion: the charged whole views' drop returns the heap",
+        "frames motion: the answered trees' drop returns the heap",
         "frames motion: the moving controls' drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */

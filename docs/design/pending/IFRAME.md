@@ -1698,7 +1698,16 @@ for a tick not taken costs that tick's work too), and the window's paint,
 measured on the counter around it, which every page that moved in the
 display frame shares whole (DEBTS: "A display frame's paint is charged
 whole to every page that moved in it"); nothing is found by subtraction,
-so work no page recorded is charged to none. Before its
+so work no page recorded is charged to none. A paint whose whole view
+something else forced (the parent's scroll, its layout, a picture: yonder
+`whole_forced`) is charged to no page, the root's rule (PILE3.md § Before
+a whole view is painted), so a frame whose tick shares a display frame
+with the parent's scroll goes on moving (F.9.7); a whole view an
+animation's work made is still charged, and wins over a forced one in the
+same display frame: a frame's own tick or layout under a group of the
+parent's, a parent's animation that resizes a frame under a group, a
+backdrop that widens a tick's part to the view. The record's paint line counts the frames'
+own paint caches beside the window's. Before its
 first layout's frame, a frame's animations are held to its own last
 layout, on the counter. A frame's layout refused, while the refusal
 holds, holds its layouts' half still, said as "its layout was refused",

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's motion (IFRAME.md F.8, its
-as-built paragraph), against the scripted-page host's frames motion cases:
-a mutant is CAUGHT when they fail, and MISSED when they pass, which means a
-test is missing and gets written. A build failure is neither.
+as-built paragraph, and F.9.7's forced paints and paint line), against the
+scripted-page host's frames motion cases, or the page on screen's own cases
+or the frames' paint cases where a mutant names those: a mutant is CAUGHT
+when they fail, and MISSED when they pass, which means a test is missing
+and gets written. A build failure is neither.
 
 The shape is test_yonder_frame_scripts_mutants.py's: each mutant is applied
-to the worktree's copy of its file, the cases are run with the frames switch
-on (YONDER_FRAMES_ONLY=motion runs them alone), and the file is put back
+to the worktree's copy of its file, its cases are run (the frames switch on
+and YONDER_FRAMES_ONLY=motion for most, which runs them alone), and the file is put back
 from the bytes read before the change, checked byte for byte, whatever
 happens. Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -28,6 +30,11 @@ SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 FLOW = 'userland/libflow/flow.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=motion bash tools/test_yonder_scripts_host.sh'
+# The page on screen's own cases (tick_forced_cases among them) are the
+# suite's, run with frames off; the record's paint line is the frames'
+# paint cases'.
+ROOT = 'YONDER_FRAMES=off bash tools/test_yonder_scripts_host.sh'
+PAINT = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=paint bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's motion
 # keeps; none supplies a replacement expectation.
@@ -218,8 +225,8 @@ mutants = [
     # Each page is charged its own work and the paint, measured, which they
     # share (s_motion, motion_paint_counted, motion_painted).
     ('paint-not-measured', YONDER,
-     '        s_motion.paint += ticks;',
-     '        (void)ticks;', CASES),
+     '    s_motion.paint += ticks;',
+     '    (void)ticks;', CASES),
     ('paint-carried-to-the-next-motion', YONDER,
      '    s_motion.paint = 0;',
      '', CASES),
@@ -385,6 +392,173 @@ mutants = [
     ('new-document-keeps-the-layout-time', YONDER,
      '    c->laid_ticks = 0;\n',
      '', CASES),
+    # A paint something else forced whole is no animation's cost (F.9.7,
+    # whole_forced), the frames' and the root's.
+    ('forced-paint-charged', YONDER,
+     '    uint64_t paint_us = began && !s_motion.forced ? counter_us(s_motion.paint) : 0;',
+     '    uint64_t paint_us = began ? counter_us(s_motion.paint) : 0;', CASES),
+    ('forced-paint-charged-root', YONDER,
+     '    uint64_t paint_us = began && !s_motion.forced ? counter_us(s_motion.paint) : 0;',
+     '    uint64_t paint_us = began ? counter_us(s_motion.paint) : 0;', ROOT),
+    ('forced-not-carried-to-the-motion', YONDER,
+     '    s_motion.forced = s_motion.forced || forced;',
+     '    (void)forced;', CASES),
+    ('forced-not-taken-at-the-mark', YONDER,
+     '    else\n        s_whole_forced = true;',
+     '', CASES),
+    # Charged wins (whole_take, mark_whole): an OR of the charged, not of
+    # the forced.
+    ('forced-wins', YONDER,
+     '    bool forced = s_whole_forced && !s_whole_charged;',
+     '    bool forced = s_whole_forced;', CASES),
+    ('forced-wins-root', YONDER,
+     '    bool forced = s_whole_forced && !s_whole_charged;',
+     '    bool forced = s_whole_forced;', ROOT),
+    ('charged-kept-into-the-next-paint', YONDER,
+     '    s_whole_forced = s_whole_charged = false;\n    return forced;',
+     '    s_whole_forced = false;\n    return forced;', CASES),
+    # The provenance is the work's, carried (s_motion_work): read at the
+    # mark, set where the work begins, put back where it ends.
+    ('work-not-read-at-the-mark', YONDER,
+     '    if (s_motion_work || !whole_forced(by))',
+     '    if (!whole_forced(by))', CASES),
+    ('work-flag-never-set', YONDER,
+     '        s_motion_work_found_whole = os64_ui_dirty_covers(&g.ui, g.view.bounds);\n    s_motion_work = true;',
+     '        s_motion_work_found_whole = os64_ui_dirty_covers(&g.ui, g.view.bounds);', CASES),
+    ('work-flag-never-put-back', YONDER,
+     '        s_whole_charged = true;\n    s_motion_work = was;',
+     '        s_whole_charged = true;', CASES),
+    ('work-flag-never-put-back-root', YONDER,
+     '        s_whole_charged = true;\n    s_motion_work = was;',
+     '        s_whole_charged = true;', ROOT),
+    ('work-flag-cleared-not-restored', YONDER,
+     '        s_whole_charged = true;\n    s_motion_work = was;',
+     '        s_whole_charged = true;\n    s_motion_work = false;', CASES),
+    # Each site's carry.
+    ('motion-tick-not-work', YONDER,
+     '    bool was = motion_work_begin();\n    uint64_t now = yonder_now_ms();',
+     '    bool was = s_motion_work;\n    uint64_t now = yonder_now_ms();', CASES),
+    ('tick-page-not-work', YONDER,
+     '    bool was = motion_work_begin();\n    tick_page_run(now, frame);',
+     '    bool was = s_motion_work;\n    tick_page_run(now, frame);', CASES),
+    ('frame-motion-layout-not-work', YONDER,
+     '    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {',
+     '    if (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen) {', CASES),
+    ('frame-resize-not-work', YONDER,
+     '    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {',
+     '    if (!c->motion_owed) {', CASES),
+    # A document's first layout is its arrival's, never its parent's
+    # animation's, and a frame with a tree answers its parent's provenance
+    # in a field of its own wherever it looks at its box (Codex 4853069305).
+    ('first-layout-on-the-parents-account', YONDER,
+     '    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {',
+     '    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_motion_seen) {', CASES),
+    ('seen-not-taken-at-a-layout', YONDER,
+     '    c->frame_motion_seen = c->parent->motion_tree_given;\n    c->frame_paint_cache_refused = false;',
+     '    c->frame_paint_cache_refused = false;', CASES),
+    ('seen-not-taken-at-a-look', YONDER,
+     '        c->frame_parent_tree = c->parent->tree_given;\n        c->frame_motion_seen = c->parent->motion_tree_given;\n'
+     '        frame_restage_stalled(c);',
+     '        c->frame_parent_tree = c->parent->tree_given;\n        frame_restage_stalled(c);', CASES),
+    ('seen-not-taken-at-a-refusal', YONDER,
+     '        c->frame_motion_seen = c->parent->motion_tree_given;\n        frames_restage_inside(c);',
+     '        frames_restage_inside(c);', CASES),
+    ('tree-given-by-work-not-kept', YONDER,
+     '    if (s_motion_work)\n        p->motion_tree_given = p->tree_given;',
+     '', CASES),
+    ('tree-given-always-the-work', YONDER,
+     '    if (s_motion_work)\n        p->motion_tree_given = p->tree_given;',
+     '    p->motion_tree_given = p->tree_given;', CASES),
+    ('work-end-sees-no-whole', YONDER,
+     '    if (!was && !s_motion_work_found_whole && os64_ui_dirty_covers(&g.ui, g.view.bounds))',
+     '    if (false)', ROOT),
+    ('work-end-charges-a-whole-found', YONDER,
+     '    if (!was && !s_motion_work_found_whole && os64_ui_dirty_covers(&g.ui, g.view.bounds))',
+     '    if (!was && os64_ui_dirty_covers(&g.ui, g.view.bounds))', ROOT),
+    ('backdrop-widening-not-charged', YONDER,
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)\n            s_whole_charged = true;',
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)\n            (void)0;', CASES),
+    ('backdrop-widening-not-charged-root', YONDER,
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)\n            s_whole_charged = true;',
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)\n            (void)0;', ROOT),
+    ('backdrop-any-reach-charged', YONDER,
+     '        if ((wide.x != page.x || wide.y != page.y || wide.w != page.w || wide.h != page.h) &&\n'
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)',
+     '        if (os64_rect_intersect(at, v, &in))', CASES),
+    ('forced-kept-into-the-next-frame', YONDER,
+     '    s_motion.on = true;\n    s_motion.forced = false;',
+     '    s_motion.on = true;', CASES),
+    # A reach that covers the view without growing charges nothing (the
+    # change declined for Codex 4851971518), and the display frame after a
+    # forced one, nothing forcing it, is charged.
+    ('reach-covering-the-view-charged-root', YONDER,
+     '        if ((wide.x != page.x || wide.y != page.y || wide.w != page.w || wide.h != page.h) &&\n'
+     '            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)',
+     '        if (os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)', ROOT),
+    ('forced-kept-into-the-next-frame-root', YONDER,
+     '    s_motion.on = true;\n    s_motion.forced = false;',
+     '    s_motion.on = true;', ROOT),
+    ('forced-kept-into-the-next-paint-root', YONDER,
+     '    s_whole_forced = s_whole_charged = false;\n    return forced;',
+     '    s_whole_charged = false;\n    return forced;', ROOT),
+    # The paint's scratch is let go after the paint's measure
+    # (scratch_let_go), never inside it, and never forgotten.
+    ('scratch-let-go-inside-the-paint', YONDER,
+     "    // What sat idle is let go after the paint's measure (scratch_let_go).\n    s_scratch_paints++;",
+     '    yonder_scratch_paint_end(g.paint_scratch);', ROOT),
+    ('scratch-let-go-inside-the-measure', YONDER,
+     '    bool forced = paint();\n    motion_paint_counted(counter_since(counter(), painted_from), forced);\n'
+     '    scratch_let_go();',
+     '    bool forced = paint();\n    scratch_let_go();\n'
+     '    motion_paint_counted(counter_since(counter(), painted_from), forced);', ROOT),
+    ('scratch-never-let-go', YONDER,
+     '    motion_paint_counted(counter_since(counter(), painted_from), forced);\n    scratch_let_go();',
+     '    motion_paint_counted(counter_since(counter(), painted_from), forced);\n    (void)scratch_let_go;', ROOT),
+    # The three that grew from parts stay charged.
+    ('parts-forced', YONDER,
+     '    case WHOLE_PARTS:\n    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n',
+     '    case WHOLE_PARTS:\n        return true;\n    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n',
+     CASES),
+    ('refused-forced', YONDER,
+     '    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n',
+     '    case WHOLE_REFUSED:\n        return true;\n    case WHOLE_BIG_PART:\n', CASES),
+    ('big-part-forced', YONDER,
+     '    case WHOLE_BIG_PART:\n    case WHOLE_TOOLKIT:\n',
+     '    case WHOLE_BIG_PART:\n        return true;\n    case WHOLE_TOOLKIT:\n', CASES),
+    # Outside the work, the canvas's background and a frame's change force.
+    ('backdrop-always-charged', YONDER,
+     '    case WHOLE_BACKDROP:\n    case WHOLE_FRAME:\n',
+     '    case WHOLE_BACKDROP:\n        return false;\n    case WHOLE_FRAME:\n', CASES),
+    ('frame-always-charged', YONDER,
+     '    case WHOLE_FRAME:\n    case WHOLE_LAYOUT:\n',
+     '    case WHOLE_FRAME:\n        return false;\n    case WHOLE_LAYOUT:\n', CASES),
+    # Each of the reasons that force the paint.
+    ('scroll-charged', YONDER,
+     '    case WHOLE_SCROLL:\n', '    case WHOLE_SCROLL:\n        return false;\n', CASES),
+    ('scroll-charged-root', YONDER,
+     '    case WHOLE_SCROLL:\n', '    case WHOLE_SCROLL:\n        return false;\n', ROOT),
+    ('layout-charged', YONDER,
+     '    case WHOLE_LAYOUT:\n', '    case WHOLE_LAYOUT:\n        return false;\n', CASES),
+    ('layout-charged-root', YONDER,
+     '    case WHOLE_LAYOUT:\n', '    case WHOLE_LAYOUT:\n        return false;\n', ROOT),
+    ('script-charged', YONDER,
+     '    case WHOLE_SCRIPT:\n', '    case WHOLE_SCRIPT:\n        return false;\n', CASES),
+    ('picture-charged', YONDER,
+     '    case WHOLE_PICTURE:\n', '    case WHOLE_PICTURE:\n        return false;\n', CASES),
+    ('face-charged', YONDER,
+     '    case WHOLE_FACE:\n', '    case WHOLE_FACE:\n        return false;\n', CASES),
+    ('window-charged', YONDER,
+     '    case WHOLE_WINDOW:\n', '    case WHOLE_WINDOW:\n        return false;\n', CASES),
+    # The frames' paint caches on the record's paint line.
+    ('frames-caches-not-said', YONDER,
+     '        caches++;\n',
+     '', PAINT),
+    ('frames-caches-hits-not-summed', YONDER,
+     '        framed.hits += k.hits;\n',
+     '', PAINT),
+    ('frames-caches-made-not-summed', YONDER,
+     '        framed.made += k.made;\n',
+     '', PAINT),
 ]
 
 caught, missed, unbuilt = [], [], []
