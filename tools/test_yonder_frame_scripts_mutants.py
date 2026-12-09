@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to a frame's scripts and its load
-(IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2, and F.7.8's
-for C3a), against the scripted-page host's frame script and load event
-cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
-which means a test is missing and gets written. A build failure is neither.
+"""One deliberate break at a time to a frame's scripts, its load and its
+navigations (IFRAME.md F.7.18, the as-built paragraphs for C2b-1 and C2b-2,
+F.7.8's for C3a, F.7.22's for C3b and F.7.20's for C2c, a frame's modules),
+against the scripted-page host's frame script, load event, navigation and
+module cases: a mutant is CAUGHT when they
+fail, and MISSED when they pass, which means a test is missing and gets
+written. A build failure is neither.
 
 The shape is test_yonder_loop_mutants.py's: each mutant is applied to the
 worktree's copy of its file, the cases are run with the frames switch on
-(YONDER_FRAMES_ONLY=scripts runs them alone), and the file is put back from
+(YONDER_FRAMES_ONLY=scripts runs the script and load cases alone, =nav the
+navigation cases, =modules the module cases), and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 Run it from a clean tree, through tools/mutants_parallel.py; the
 per-mutant logs are in --logs.
@@ -27,7 +30,12 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 SCRIPTS = 'userland/apps/yonder/scripts.c'
 YONDER = 'userland/apps/yonder/yonder.c'
+WINDOW = 'userland/libdom/window.c'
+NAVAUTH = 'userland/libdom/navigation_authority.inc'
+MODULES = 'userland/apps/yonder/modules.c'
 CASES = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=scripts bash tools/test_yonder_scripts_host.sh'
+MODS = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=modules bash tools/test_yonder_scripts_host.sh'
+NAV = 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=nav bash tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule a frame's scripts
 # keep; none supplies a replacement expectation.
@@ -100,14 +108,113 @@ mutants = [
     ('frame-storage-pending-settled', SCRIPTS,
      '        next = m->storage_next;\n        os64_dom_storage_settle(m->dom);\n',
      '        next = m->storage_next;\n', CASES),
-    # A member has no module map by any door.
-    ('frame-module-not-prepared', SCRIPTS,
-     '    if (modular && s->options.modern && s->frame != NULL) {',
-     '    if (modular && s->options.modern && s->frame == (void *)1) {', CASES),
-    ('frame-module-said-missing', SCRIPTS,
-     '        yonder_diag_missing(s->options.diag, "script",\n'
-     '                            kind == OS64_DOM_SCRIPT_MODULE ? "module in a frame" : "importmap in a frame", 1);\n',
-     '', CASES),
+    # A frame's map (F.7.20): made at member_bound, in the member's realm,
+    # ended at member_end, dropped at DONE, at the root's retire and at the
+    # member's free; the page's totals are the root's; a frame keeps no
+    # module source on the record.
+    # Four of those lines have no mutant, since no case can tell them
+    # removed. member_end's yonder_modules_end: the map's drop, which ends
+    # it first, follows every member_end in the same call or the same
+    # frames' turn, with no script run and no answer handed in between
+    # (frame_step, frames_drop and a frame's navigation run with the engine
+    # idle, where a finish never answers BUSY). The drop at DONE: the
+    # frame's free (member_free, which drops) follows it in the same
+    # frames' turn. The run_module realm (os64_js_realm_task_begin's
+    # instead of the primary's): libjs reads a task's realm only to refuse
+    # a retired or installing one, which os64_js_realm_module_run refuses
+    # again for the module's own, and runs the module with its own realm
+    # as entry and incumbent. The orphans' drop at the root's retire: an
+    # orphan holds a map only when a navigated frame's old binding did not
+    # finish, which takes a failed runtime no case makes.
+    ('mod-member-map-at-bound', SCRIPTS,
+     '    if (m->options.modern)\n        m->modules = module_map_new(m);\n', '', MODS),
+    ('mod-retire-drops-member-map', SCRIPTS,
+     '        member_end(f->own);\n        yonder_modules_drop(f->own->modules);\n',
+     '        member_end(f->own);\n', MODS),
+    ('mod-member-free-drops-map', SCRIPTS,
+     '    member_end(m);\n    yonder_modules_drop(m->modules);\n    yonder_modules_free(m->modules);\n',
+     '    member_end(m);\n    yonder_modules_free(m->modules);\n', MODS),
+    ('mod-frame-keeps-no-source', SCRIPTS,
+     's->options.kept_module != NULL && s->frame == NULL ? module_kept : NULL',
+     's->options.kept_module != NULL ? module_kept : NULL', MODS),
+    ('mod-totals-are-the-roots', SCRIPTS,
+     '&top(s)->modules_page, s->frame != NULL', '&s->modules_page, s->frame != NULL', MODS),
+    ('mod-frame-said-a-frame', SCRIPTS,
+     '&top(s)->modules_page, s->frame != NULL', '&top(s)->modules_page, false', MODS),
+    # The page's caps: counted on the page's totals, refused before
+    # anything is stored, on one counted FAILED line, and given back when a
+    # map is dropped.
+    ('mod-cap-is-the-pages', MODULES,
+     '    if (m->page->count >= YONDER_MODULES_MAX) {', '    if (m->count >= YONDER_MODULES_MAX) {', MODS),
+    ('mod-slot-counted-on-page', MODULES,
+     '    m->page->count++;\n    return (int32_t)m->count++;', '    return (int32_t)m->count++;', MODS),
+    ('mod-refused-said', MODULES,
+     '    if (m->page->count >= YONDER_MODULES_MAX) {\n        refused(m);\n',
+     '    if (m->page->count >= YONDER_MODULES_MAX) {\n', MODS),
+    ('mod-drop-gives-count-back', MODULES,
+     '    m->page->count -= m->count;\n', '', MODS),
+    ('mod-drop-gives-bytes-back', MODULES,
+     '    m->page->bytes -= m->bytes;\n', '', MODS),
+    ('mod-compile-bytes-on-page', MODULES,
+     '    m->bytes += length;\n    m->page->bytes += length;\n', '    m->bytes += length;\n', MODS),
+    ('mod-loaded-bytes-on-page', MODULES,
+     '    m->bytes += got;\n    m->page->bytes += got;\n', '    m->bytes += got;\n', MODS),
+    ('mod-source-cap-before-text', MODULES,
+     '    if (response->has_body && response->body_length > room) {',
+     '    if (response->has_body && response->body_length > room && room == 0) {', MODS),
+    # yonder_modules_entry_inline's own cap check has no removal mutant:
+    # compile judges the same length against the same room, and refuses
+    # the same way. The check spares the copy of a text that cannot be
+    # kept; its line is mod-inline-cap-says-nothing's.
+    # A module the caps refuse writes no line of its own from the map, at
+    # each place a cap is judged; an element's keeps its element's line,
+    # counted once.
+    ('mod-refuse-says-nothing', MODULES,
+     '    refused(m);\n    (void)fail_unsaid(m, i, k_over);\n', '    refused(m);\n    fail(m, i, k_over);\n', MODS),
+    ('mod-compile-cap-says-nothing', MODULES,
+     '        os64_free(source);\n        refuse(m, i);\n        return;\n',
+     '        os64_free(source);\n        refused(m);\n        fail(m, i, k_over);\n        return;\n', MODS),
+    ('mod-loaded-cap-says-nothing', MODULES,
+     '        if (why == k_over)\n            refuse(m, i);\n        else\n',
+     '        if (why == k_over) {\n            refused(m);\n        }\n', MODS),
+    ('mod-answered-cap-says-nothing', MODULES,
+     '        if (why == k_over)\n            refuse(m, (int32_t)slot);\n        else\n',
+     '        if (why == k_over) {\n            refused(m);\n        }\n', MODS),
+    ('mod-inline-cap-says-nothing', MODULES,
+     '    if (length > room(m)) {\n        refuse(m, i);\n        return i;\n',
+     '    if (length > room(m)) {\n        refused(m);\n        fail(m, i, k_over);\n        return i;\n', MODS),
+    ('mod-importer-past-count-says-nothing', MODULES,
+     '                (void)fail_unsaid(m, from, "the page has more modules than yonder keeps");\n',
+     '                fail(m, from, "the page has more modules than yonder keeps");\n', MODS),
+    # The PENDING count, kept at every state write a module leaves or
+    # enters PENDING by, so `owed` reads it and walks nothing (the host
+    # build traps when it and a walk disagree).
+    ('mod-pending-raised', MODULES,
+     '        state_set(m, i, MOD_PENDING);\n', '        m->mods[i].state = MOD_PENDING;\n', MODS),
+    ('mod-pending-lowered-at-compiled', MODULES,
+     '    state_set(m, i, MOD_COMPILED);\n', '    m->mods[i].state = MOD_COMPILED;\n', MODS),
+    ('mod-pending-lowered-at-broken', MODULES,
+     '        state_set(m, i, MOD_BROKEN);\n', '        m->mods[i].state = MOD_BROKEN;\n', MODS),
+    ('mod-state-set-lowers', MODULES,
+     '    if (mod->state == MOD_PENDING)\n        m->pending--;\n', '', MODS),
+    ('mod-owed-reads-pending', MODULES,
+     '    return !m->ended && (m->taken || m->pending != 0);', '    return !m->ended && m->taken;', MODS),
+    ('mod-settle-compiles-pending', MODULES,
+     '    for (uint32_t i = 0; m->pending != 0 && i < m->count; i++)',
+     '    for (uint32_t i = 0; m->pending == 0 && i < m->count; i++)', MODS),
+    ('mod-compiles-in-frames-counted', MODULES,
+     '        p->in_frames += m->frame;\n', '', MODS),
+    # A map ended cancels what it has out. Three lines have no mutant, since
+    # no case can tell them removed: engine_resolve's and engine_source's
+    # refusal once ended, because libjs asks no retired realm's loader
+    # (module_normalize, module_load) and a member's map ends only after
+    # its realm is retired, by the context's discard or replacement; and the
+    # drop's letting go of the realm's loader, because a frame's finish
+    # (os64_dom_depart_finish) has let go of it already, and the root's
+    # drop is at its retire, after which no script runs before the engine
+    # goes.
+    ('mod-end-cancels', MODULES,
+     '            m->net.cancel(m->net.opaque, mod->job);\n', '', MODS),
     # A frame's document.write during its parse writes into its own parser,
     # and into no other parser that is live: the page's while it arrives,
     # or another frame's.
@@ -145,13 +252,13 @@ mutants = [
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
      '    yonder_scripts_supersede(yonder_frame_member(c->frame_host));', CASES),
     ('frame-commit-drops-loaded-owed', YONDER,
-     '    c->frame_navigated = true;\n    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;',
-     '    c->frame_navigated = true;', CASES),
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;', CASES),
     # A javascript: address loads nothing: on a frame that has loaded it
     # ends nothing and owes no load; at the birth it is the no-src case.
     ('frame-javascript-ends-nothing', YONDER,
-     '        if (c->frame_navigated || c->load != NULL || c->load_begun)\n            return;',
-     '        if (false)\n            return;', CASES),
+     '        if (address != NULL || c->frame_navigated || c->load != NULL || c->load_begun)\n            return;',
+     '        if (address != NULL)\n            return;', CASES),
     ('frame-javascript-at-birth-hears-nothing', YONDER,
      '        verdict = WAY_FRAME_BLANK;\n    }\n    frame_load_end(c, true);',
      '        return;\n    }\n    frame_load_end(c, true);', CASES),
@@ -351,6 +458,155 @@ mutants = [
     ('element-load-unheard-takes-a-turn', YONDER,
      '        if (!yonder_scripts_alive(host) || !yonder_scripts_listens(host, "load"))',
      '        if (!yonder_scripts_alive(host))', CASES),
+
+    # A FRAME'S NAVIGATIONS (F.7.22's as-built paragraph). The policy: a
+    # target of the source's origin, or under a document of it, is allowed.
+    ('nav-familiar-by-origin', SCRIPTS,
+     '        if (h != NULL && way_origin_same(&h->origin, &source->origin))',
+     '        if (h != NULL && h == source)', NAV),
+    ('nav-familiar-climbs-ancestors', SCRIPTS,
+     'c != NULL; c = os64_dom_context_parent(c)) {',
+     'c != NULL; c = NULL) {', NAV),
+    # The top page, of another origin, only with the source's activation.
+    ('nav-top-needs-activation', SCRIPTS,
+     '        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;',
+     '        return NAV_ALLOWED;', NAV),
+    ('nav-top-allowed-with-activation', SCRIPTS,
+     '        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;',
+     '        return NAV_TOP_UNACTIVATED;', NAV),
+    ('nav-unfamiliar-refused', SCRIPTS,
+     '    return NAV_NOT_FAMILIAR;',
+     '    return NAV_ALLOWED;', NAV),
+    # A refusal is one counted line on the record.
+    ('nav-refusal-said', SCRIPTS,
+     '    yonder_diag_failed(s->options.diag, "navigation",\n        verdict == NAV_TOP_UNACTIVATED',
+     '    if (s == NULL) yonder_diag_failed(s->options.diag, "navigation",\n        verdict == NAV_TOP_UNACTIVATED', NAV),
+    # The snapshot: the source's activation, the target's loaded.
+    ('nav-snapshot-activation', SCRIPTS,
+     '    out->transient_activation = yonder_scripts_activation_transient(from);',
+     '    out->transient_activation = false;', NAV),
+    ('nav-snapshot-target-loaded', SCRIPTS,
+     '    out->target_loaded = s->options.navigation_loaded == NULL ||',
+     '    out->target_loaded = true ||', NAV),
+    ('nav-take-keeps-replace', SCRIPTS,
+     '    out->replace = r->kind == OS64_DOM_NAVIGATE_REPLACE;',
+     '    out->replace = false;', NAV),
+    # An accepted ask marks the root; the frames' turn walks only then, and
+    # clears the mark.
+    ('nav-accepted-marks-root', SCRIPTS,
+     '        s->navs_owed = true;\n', '', NAV),
+    ('nav-turn-walks-only-when-marked', YONDER,
+     '        if (yonder_scripts_navigations_owed(page_scripts(root)))',
+     '        if (root != NULL)', NAV),
+    ('nav-walk-clears-the-mark', YONDER,
+     '    yonder_scripts_navigations_clear(host);\n', '', NAV),
+    # The door: a fragment in a frame is no load, and owes a hashchange.
+    ('nav-frame-fragment-no-load', YONDER,
+     "        if (url[n] == '#' && n == before_fragment(p->way.url)",
+     "        if (url[n] == 1 && n == before_fragment(p->way.url)", NAV),
+    ('nav-frame-hashchange-owed', YONDER,
+     '        frame_hashchange_owe(c, old);\n', '        (void)frame_hashchange_owe;\n', NAV),
+    # A frame's reload is a load, whatever fragment its address has.
+    ('nav-frame-reload-is-a-load', YONDER,
+     '        frame_navigate_to(p, again, &ask);',
+     '        page_navigate(p, again, &ask);', NAV),
+    # javascript: in a frame is said on the record.
+    ('nav-frame-javascript-said', YONDER,
+     '        if (address != NULL)\n            yonder_diag_failed(frames_diag(c), "navigation",',
+     '        if (address == (const char *)1)\n            yonder_diag_failed(frames_diag(c), "navigation",', NAV),
+    # The request is from the source: its Referer and initiator, kept at
+    # the commit for document.referrer.
+    ('nav-request-from-source', YONDER,
+     '    if (ask != NULL && ask->from != NULL) {\n        os64_strcopy(l->referrer',
+     '    if (0) {\n        os64_strcopy(l->referrer', NAV),
+    ('nav-commit-keeps-asker', YONDER,
+     '    if (head != NULL && c->load != NULL && c->load->asker) {',
+     '    if (head == NULL && c->load != NULL && c->load->asker) {', NAV),
+    ('nav-referrer-from-asker', YONDER,
+     '? c->frame_asker : parent;',
+     '? parent : parent;', NAV),
+    # Activation spares a page not yet loaded its entry.
+    ('nav-activation-pushes', YONDER,
+     '    return p != NULL && !p->loaded && !activated;',
+     '    (void)activated;\n    return p != NULL && !p->loaded;', NAV),
+    ('nav-root-asks-activation', YONDER,
+     'page_navigation_replaces(p, yonder_scripts_activation_transient(host))',
+     'page_navigation_replaces(p, false)', NAV),
+    # A REQUEST OUTLIVES ITS SOURCE (#867's third review): the take checks
+    # the target alone, the source's address and origin are recorded at
+    # the ask and travel with the request to its perform.
+    ('nav-request-outlives-source', NAVAUTH,
+     '    request.source = request.entry = NULL;\n',
+     '    if (!navigation_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }\n'
+     '    request.source = request.entry = NULL;\n', NAV),
+    ('nav-source-address-travels', SCRIPTS,
+     '    os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);',
+     '    os64_strcopy(out->from, sizeof(out->from), r->url);', NAV),
+    ('nav-source-origin-travels', SCRIPTS,
+     '    out->origin = r->snapshot.source_origin;',
+     '    out->origin = (way_origin_t){.opaque = true};', NAV),
+    ('nav-source-recorded-at-ask', YONDER,
+     '    page_origin(p, origin);\n    return os64_strcopy(url, cap, page_address(p, &have)) < cap;',
+     '    page_origin(page_root(p), origin);\n    return os64_strcopy(url, cap, page_address(page_root(p), &have)) < cap;',
+     NAV),
+    # A frame's replace() of the page's fragment pushes no entry.
+    ('nav-fragment-replace-asked', YONDER,
+     'nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};',
+     'nav->replace, false};', NAV),
+    # The initiator is the asker's origin, handed down.
+    ('nav-initiator-handed-down', YONDER,
+     '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer, 0, &from);',
+     '    (void)initiator;\n    way_origin_of(referrer, 0, &from);', NAV),
+    # An empty fragment is the top, owed like any other.
+    ('nav-empty-fragment-owed', YONDER,
+     '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment);',
+     '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment) &&\n'
+     "                            url[before_fragment(url) + 1] != '\\0';", NAV),
+    # The cold read. Activation is a document's: a commit ends a touch.
+    ('nav-commit-ends-touch', YONDER,
+     '    c->touched = false;\n    c->touched_us = -1;\n', '', NAV),
+    # The asks of one task: frames walked until none is left.
+    ('nav-walk-until-none', YONDER,
+     '    while (frames_navigation_in(root, host, root, &nav)) {\n    }\n    if (top_owed)',
+     '    for (int32_t rounds = 0; rounds <= root->frames_count; rounds++)\n'
+     '        if (!frames_navigation_in(root, host, root, &nav))\n'
+     '            break;\n    if (top_owed)', NAV),
+    # The activation's window and owner.
+    ('nav-activation-window', SCRIPTS,
+     '    return s != NULL && s->activated_us >= 0 && yonder_now_us() - s->activated_us <= YONDER_ACTIVATION_US;',
+     '    return s != NULL && s->activated_us >= 0;', NAV),
+    ('nav-activation-is-the-sources', SCRIPTS,
+     '    out->transient_activation = yonder_scripts_activation_transient(from);',
+     '    out->transient_activation = yonder_scripts_activation_transient(from) || yonder_scripts_activation_transient(s);',
+     NAV),
+    # The climb goes past the target's parent.
+    ('nav-familiar-climbs-past-one', SCRIPTS,
+     'c != NULL; c = os64_dom_context_parent(c)) {',
+     'c != NULL && (c == r->target_context || c == os64_dom_context_parent(r->target_context));\n'
+     '         c = os64_dom_context_parent(c)) {', NAV),
+    # A commit lets an owed hashchange go: the mark, and the events.
+    ('nav-commit-drops-hashchange', YONDER,
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n    page_session_free(c);', NAV),
+    ('nav-commit-drops-the-events', YONDER,
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;', NAV),
+    # For one context one navigation waits, the last asked, whichever door
+    # (#867's second review): a root's own ask lets the context's request
+    # go; an accepted request lets the root's own ask and a frame's src
+    # mark go; following a src mark lets the frame's request go.
+    ('nav-own-ask-keeps-the-request', WINDOW,
+     '    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);',
+     '', NAV),
+    ('nav-request-keeps-the-own-ask', NAVAUTH,
+     '    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if',
+     '    if (0) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);\n    else if', NAV),
+    ('nav-request-keeps-the-src-mark', NAVAUTH,
+     '    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);',
+     '', NAV),
+    ('nav-src-keeps-the-request', YONDER,
+     '                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));\n',
+     '', NAV),
 ]
 
 caught, missed, unbuilt = [], [], []

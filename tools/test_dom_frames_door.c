@@ -20,7 +20,8 @@
 
 typedef void (*door_check_fn)(int passed, const char *name);
 typedef bool (*door_settled_fn)(void);
-/* The binding's `after`th allocation from now fails; 0 cuts nothing. */
+/* The binding's `after`th allocation from now fails, and must: an arm no
+ * allocation meets before the next call fails the probe at exit; 0 disarms. */
 typedef void (*door_cut_fn)(size_t after);
 void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut);
 

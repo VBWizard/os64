@@ -90,6 +90,9 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         # A door of the runtime's asked of a frame's member host ends the run
         # here, where yonder refuses it (scripts.c member_refused).
         if [ "$source" = userland/apps/yonder/scripts.c ]; then private=(-DYONDER_SCRIPTS_TRIPWIRES); fi
+        # A module map's PENDING count is compared with a walk of the map
+        # wherever `owed` is asked, and a disagreement ends the run.
+        if [ "$source" = userland/apps/yonder/modules.c ]; then private=(-DYONDER_MODULES_CHECK); fi
         if [ "$source" = "$unit" ]; then private=("$@"); fi
         host_compile "$source" "$object" "${private[@]}"
         objects+=("$object")
@@ -140,6 +143,6 @@ import shlex,sys
 for line in sys.stdin:
     if line.startswith("MATH_OBJS="): print("\n".join(shlex.split(line.split("=",1)[1])[0].split()))
 ')
-    cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack,--gc-sections,--wrap=flow_layout,--wrap=flow_layout_incremental,--wrap=flow_motion_tick,--wrap=os64_js_create_with_teardown,--wrap=yonder_scripts_new,--wrap=os64_dom_create_in_realm_with_origin_and_audio,--wrap=os64_dom_context_create,--wrap=os64_dom_depart_finish,--wrap=os64_dom_context_replace,--wrap=os64_dom_storage_due,--wrap=os64_text_font_open,--wrap=os64_text_font_open_like \
+    cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack,--gc-sections,--wrap=flow_layout,--wrap=flow_layout_incremental,--wrap=flow_motion_tick,--wrap=flow_motion_pending_in,--wrap=yonder_frame_rendering_next,--wrap=os64_js_create_with_teardown,--wrap=yonder_scripts_new,--wrap=os64_dom_create_in_realm_with_origin_and_audio,--wrap=os64_dom_context_create,--wrap=os64_dom_depart_finish,--wrap=os64_dom_context_replace,--wrap=os64_dom_storage_due,--wrap=os64_text_font_open,--wrap=os64_text_font_open_like \
         userland/obj/js/core.o "${maths[@]}" "${objects[@]}" -o "$binary" || return 2
 }

@@ -313,9 +313,9 @@ static void frames_fonts_cases(void) {
      * on screen's, not a page arriving's (a frame's own record is F.11's). */
     s_arriving.families.short_of_memory=false; s_web.laying.short_of_memory=false;
     uint64_t short_rev=s_layout_resources.fonts;
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     webfonts_layout_copied(a,a->tree);
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(s_layout_resources.fonts>short_rev && !s_arriving.families.short_of_memory && !s_web.laying.short_of_memory,
           "frames fonts: a frame's lookup short of memory flags neither the page's record nor an arriving one's");
 

@@ -816,8 +816,10 @@ struct os64_dom {
     JSClassID plain_class, array_class;
     /* DataView's constructor and its buffer, byteOffset and byteLength
      * getters as the engine made them, for reading a buffer source
-     * (encoding.c). */
+     * (encoding.c), and whether this binding has learned DataView's class
+     * through that constructor (data_view_learn). */
     DValue *data_view[4];
+    bool data_view_known;
     /* Web storage (storage.c): an area per os64_dom_storage_area_t, made
      * at its first touch, and the provider each is kept by. */
     struct DStorageArea *storage[OS64_DOM_STORAGE_AREAS];

@@ -12,7 +12,7 @@
 // the `defer` scripts in document order (a parser-inserted module among
 // them), and the scripts READY to run — an `async` one whose source has
 // landed, one a script connected, a module whose whole graph is compiled
-// (the page's module map, modules.h). Every list holds NODES, each with a
+// (its document's module map, modules.h). Every list holds NODES, each with a
 // hold; the engine values are libdom's.
 //
 // One task per call: a script, a timer or one event. The host reports each
@@ -83,6 +83,11 @@ void yonder_scripts_activate_since(yonder_scripts_t *scripts, int64_t at_us);
 // needs another input). The sticky activation above is untouched.
 #define YONDER_ACTIVATION_US 5000000
 bool yonder_scripts_activation_consume(yonder_scripts_t *scripts, int64_t now_us);
+// The same question asked without using the activation up, as HTML's
+// navigation asks it: true when the person's last activating input reached
+// the page within YONDER_ACTIVATION_US. The clock is read only when an
+// input has reached it since the last use.
+bool yonder_scripts_activation_transient(const yonder_scripts_t *scripts);
 // The Fullscreen API's host answers (dom/fullscreen.h), and its element.
 void yonder_scripts_fullscreen_settled(yonder_scripts_t *scripts, bool entered);
 void yonder_scripts_fullscreen_exit(yonder_scripts_t *scripts);
@@ -130,6 +135,21 @@ typedef struct {
     // With `frames`: the host's hook (frames.h, os64_dom_frames_wanted),
     // given `opaque`, set once the root context is made. NULL sets none.
     os64_dom_frame_wanted_fn frame_wanted;
+    // With `frames`: THE NAVIGATION POLICY's question of the window
+    // (dom/frames.h § NAVIGATION; scripts.c § The navigation policy), given
+    // `opaque` and asked under libdom's provider loans, so it may publish
+    // nothing and run no script: whether the document of `target` (the root
+    // host or a member) has completely loaded, which a navigation of it
+    // that no activation asks for replaces while it has not. NULL answers
+    // loaded.
+    bool (*navigation_loaded)(void *opaque, const yonder_scripts_t *target);
+    // With `frames`, asked as navigation_loaded is: the address (`url`,
+    // `cap` bytes) and origin of the document of `source` (the root host
+    // or a member) as it asks, which the navigation it asks is performed
+    // from whatever becomes of `source` before then. False when the address
+    // does not fit `cap`. NULL answers the host's own `url` and origin.
+    bool (*navigation_source)(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
+                              way_origin_t *origin);
     const char *url;                // the page's address: names, location, a src's base
     uint64_t execution_ms;          // each task's budget (Settings' script time limit)
     size_t memory_bytes;            // the page's script heap (yonder.conf's script_memory_mb); 0: libjs's own
@@ -197,7 +217,8 @@ typedef struct {
     os64_dom_text_provider_t canvas_text;
     os64_dom_history_t history;
     // The page's CSS animations as its scripts see them (CSSAnimation and
-    // the CSS animation events; dom.h), with their own opaque. Zeroed,
+    // the CSS animation events; dom.h), with their own opaque, which a
+    // frame's member is given as its frame's document. Zeroed,
     // getAnimations answers the page's script animations alone.
     os64_dom_css_animations_t css_animations;
     // The page's record (diag.h), borrowed for the host's life: a global
@@ -375,6 +396,12 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
+// Both halves of the frame's rendering step in one ask: when its animation
+// frame callbacks are due (yonder_frame_animation_next's answer), and in
+// `*step` when its Web Animations update step is, as the root's host reads
+// its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
+// both for a frame not served.
+uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
 // When the frame's turn has a task: 0 while a script of its document is
 // ready (yonder_scripts_pending) or a sheet's event is owed it
 // (yonder_scripts_owed_pending), else the earlier of its next timer and
@@ -391,6 +418,8 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
+                                        os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
@@ -412,6 +441,14 @@ bool yonder_frame_blocking_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // true when the frame heard it, which is when it is counted and judged.
 bool yonder_frame_dispatch_fire(yonder_frame_t *frame, const os64_html_node_t *node, const os64_dom_event_t *event,
                                 os64_js_outcome_t *out);
+// A FRAGMENT NAVIGATION of the frame's document to `url`, told to its
+// binding (os64_dom_history_moved: its address, a null state) before the
+// window moves anything of its own: false, nothing changed, when the frame
+// serves no task or there was no memory. Its event follows as a task of
+// the frame's (yonder_frame_history_fire), true when the frame heard it
+// (a listener for the event), which is when it is counted and judged.
+bool yonder_frame_fragment(yonder_frame_t *frame, const char *url);
+bool yonder_frame_history_fire(yonder_frame_t *frame, const os64_dom_history_event_t *event, os64_js_outcome_t *out);
 // A person's input in the frame's document, as a task of the frame's: the
 // member's activation noted whether or not anything hears it (a key, a
 // press, a click: yonder_scripts_dispatch's rule), then `event` dispatched
@@ -453,6 +490,32 @@ os64_dom_context_t *yonder_frame_context(const yonder_frame_t *frame);
 // Frees a frame whose departure has answered true (anything else ends the
 // program: storage a live binding's providers name). NULL is a no-op.
 void yonder_frame_free(yonder_frame_t *frame);
+// A navigation the policy accepted (scripts.c § The navigation policy), as
+// the frames' turn takes it: what was asked and the address it resolved
+// to, whether libdom made it a replacement (the target not yet loaded and
+// no activation, or `replace()`), the source's transient activation when
+// it asked, and the asking document's address (`from`, the Referer) and
+// origin (the initiator) as they were at the ask. It names no window of
+// the source's: a request outlives its source (frames.h § NAVIGATION),
+// which may have been removed, replaced or navigated since.
+typedef struct {
+    os64_dom_frame_nav_action_t action;
+    bool replace, activated;
+    char url[OS64_DOM_URL_MAX];
+    char from[OS64_DOM_URL_MAX];
+    way_origin_t origin;
+} yonder_navigation_t;
+// Whether root host `root`'s policy accepted an ask since the mark was
+// last cleared, which the frames' turn does before it takes them: a field
+// read, so a root nobody asked costs that turn one compare. NULL: false.
+bool yonder_scripts_navigations_owed(const yonder_scripts_t *root);
+void yonder_scripts_navigations_clear(yonder_scripts_t *root);
+// Takes `context`'s accepted navigation (frames.h,
+// os64_dom_context_navigation_dispatch, which asks the policy again and
+// every generation again) into `*out`: true when there was one still good.
+// `root` is the page's root host, `context` its own or a frame's. With the
+// engine idle, as the dispatch needs.
+bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *context, yonder_navigation_t *out);
 // The root's cluster's count of contexts marked removed (frames.h,
 // os64_dom_cluster_frames_removed); 0 with no runtime. A host that saw the
 // same number last time has no removed frame to look for.
@@ -631,9 +694,11 @@ bool yonder_scripts_web_animations_update(yonder_scripts_t *scripts, uint64_t no
 // what the binding buried before the oldest generation of the page's trees
 // still standing is freed then. A dead page's trees keep reading what they
 // were laid out with: the drained binding stays until the last of them
-// goes, past yonder_scripts_free when a tree outlives the scripts. The
-// scripts follow a few trees; past that nothing buried is freed, nor the
-// binding.
+// goes, past yonder_scripts_free when a tree outlives the scripts. A
+// frame's member answers for its frame's trees as a page's scripts do for
+// the page's, and the page's cluster, which holds the member's binding,
+// stays until the last of them goes too. The scripts follow a few trees;
+// past that nothing buried is freed, nor the binding.
 struct garb_effect;
 int32_t yonder_scripts_effects(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                const struct garb_effect *const **out);
@@ -666,8 +731,8 @@ bool yonder_scripts_idle_before(yonder_scripts_t *scripts, uint64_t render_due, 
                                 os64_js_outcome_t *outcome);
 // The answer to the page's request `token` (os64_dom_fetched), as one
 // task. False when nothing ran: the runtime is gone, or never was, or the
-// answer was a module's (YONDER_MODULE_TOKEN), which the page's module map
-// compiles without a task. `bytecode`, a module's compiled form when the
+// answer was a module's (YONDER_MODULE_TOKEN), which the document's module
+// map compiles without a task. `bytecode`, a module's compiled form when the
 // cache holds its body (fetch_job.h), is TAKEN, and freed for any other.
 bool yonder_scripts_answered(yonder_scripts_t *scripts, uint32_t token, const os64_dom_response_t *response,
                              yonder_bytecode_t *bytecode, os64_js_outcome_t *outcome);

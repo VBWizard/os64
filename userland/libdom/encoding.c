@@ -18,12 +18,12 @@ static int encoder_mark;
  * read off instances the engine makes, the same in every runtime since
  * the engine numbers its own classes. ArrayBuffer's and the typed
  * arrays' are read at installation, which runs no function; DataView's
- * needs its constructor run, so it is read at the first decode that meets
- * an object of neither kind, through the constructor the binding took
- * before any page ran. `typed_classes[0]` is Uint8Array's; `typed_kinds`
+ * needs its constructor run, so each binding reads it when it first meets
+ * an object of neither kind, through the constructor it took before any
+ * page ran (data_view_learn). `typed_classes[0]` is Uint8Array's; `typed_kinds`
  * holds the same classes by JSTypedArrayEnum, for d_view_kind. */
 static JSClassID array_buffer_class, data_view_class, typed_classes[12], typed_kinds[12];
-static bool buffer_classes_known, data_view_known;
+static bool buffer_classes_known;
 
 bool d_string_text(os64_dom_t *dom, JSContext *ctx, JSValueConst value, DString *out, bool scalar)
 {
@@ -133,18 +133,22 @@ static bool is_typed(JSClassID id)
     return false;
 }
 
-/* DataView's class, learned once through the constructor the binding took
- * before any page ran. -1 with an exception pending. */
+/* DataView's class, learned through the constructor the binding took before
+ * any page ran, once a binding and not once a process, as clone.c's
+ * learn_classes is and for its reason: the learning is engine allocations
+ * and engine calls, so a binding's work must not depend on whether another
+ * binding in the process learned first. The class is the same for every
+ * binding. -1 with an exception pending. */
 static int data_view_learn(os64_dom_t *dom, JSContext *ctx)
 {
-    if (data_view_known) return 0;
+    if (dom->data_view_known) return 0;
     JSValue buffer = JS_NewArrayBufferCopy(ctx, NULL, 0);
     JSValue view = JS_IsException(buffer) ? JS_EXCEPTION
                  : JS_CallConstructor(ctx, dom->data_view[0]->value, 1, (JSValueConst *)&buffer);
     JS_FreeValue(ctx, buffer);
     if (JS_IsException(view)) return -1;
     data_view_class = JS_GetClassID(view);
-    data_view_known = true;
+    dom->data_view_known = true;
     JS_FreeValue(ctx, view);
     return 0;
 }

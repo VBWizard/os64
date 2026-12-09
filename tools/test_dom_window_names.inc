@@ -8,10 +8,10 @@ JSValue __wrap_d_window_named_prototype(os64_dom_t *dom, JSContext *ctx, JSValue
     if (!window_names_install_armed || !dom->binding_origin)
         return __real_d_window_named_prototype(dom, ctx, parent);
     size_t before = window_names_native ? dom_attempts : attempts;
-    size_t *failure = window_names_native ? &dom_fail_at : &fail_at;
-    *failure = window_names_cut ? before + window_names_cut : 0;
+    Cut *failure = window_names_native ? &binding_cut : &engine_cut;
+    cut_arm(failure, window_names_cut ? before + window_names_cut : 0);
     JSValue result = __real_d_window_named_prototype(dom, ctx, parent);
-    *failure = 0;
+    cut_disarm(failure);
     window_names_allocations = (window_names_native ? dom_attempts : attempts) - before;
     return result;
 }
@@ -20,10 +20,10 @@ static JSValue window_names_lookup_cut(JSContext *ctx, void *opaque)
 {
     os64_dom_t *dom = opaque;
     size_t before = window_names_native ? dom_attempts : attempts;
-    size_t *failure = window_names_native ? &dom_fail_at : &fail_at;
-    *failure = window_names_cut ? before + window_names_cut : 0;
+    Cut *failure = window_names_native ? &binding_cut : &engine_cut;
+    cut_arm(failure, window_names_cut ? before + window_names_cut : 0);
     JSValue result = JS_GetPropertyStr(ctx, dom->window->value, "many");
-    *failure = 0;
+    cut_disarm(failure);
     window_names_allocations = (window_names_native ? dom_attempts : attempts) - before;
     return result;
 }
@@ -89,11 +89,11 @@ static JSValue window_index_insert(JSContext *ctx, JSValueConst self, int argc, 
     if (node == NULL) return JS_EXCEPTION;
     os64_html_document_t *doc = window_index_dom->document;
     size_t before = dom_attempts;
-    dom_fail_at = dom_attempts + 1;
+    cut_arm(&binding_cut, dom_attempts + 1);
     int64_t status = os64_html_insert(doc, doc->body, (os64_html_node_t *)node, NULL);
     window_index_cut_hit += dom_attempts > before;
     window_index_cut_pending += JS_HasException(ctx);
-    dom_fail_at = 0;
+    cut_disarm(&binding_cut);
     if (status != OS64_HTML_OK) return JS_ThrowInternalError(ctx, "indexRefusedInsert: refused");
     return JS_UNDEFINED;
 }

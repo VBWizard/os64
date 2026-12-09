@@ -22,11 +22,11 @@ static void finalization_failure_cases(void)
                       "finalization failure: registry and cyclic weak target prepared");
                 JS_RunGC(JS_GetRuntime(f.ctx[0]));
             }
-            size_t start=attempts;if(cut)fail_at=start+cut;
+            size_t start=attempts;if(cut)cut_arm(&engine_cut, start+cut);
             os64_js_status_t status=OS64_JS_OK;
             if(mode==2)JS_RunGC(JS_GetRuntime(f.ctx[0]));
             else status=os64_js_realm_call(f.realm[0],OS64_JS_ABI_ID,fn,JS_UNDEFINED,0,NULL,NULL,&out);
-            fail_at=0;if(!cut)inventory=attempts-start;
+            cut_disarm(&engine_cut);if(!cut)inventory=attempts-start;
             check(mode==2||status==(cut?OS64_JS_HOST_FAILURE:OS64_JS_OK),
                   "finalization failure: allocation refusal classified as terminal host failure");
             JS_FreeValue(f.ctx[0],fn);

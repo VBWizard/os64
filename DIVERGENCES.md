@@ -309,15 +309,14 @@ page's script can see them.
   and says which in one FAILED line on the page's record (`frame: not
   admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
   browsers keep making frames past any such count.
-- **A frame runs its timers, messages and animation frames, and nothing
-  else of its loop.** With `frames = on` a frame's window takes turns with
-  the page's in yonder's loop, one task a pass across the page and its
-  frames in tree order (IFRAME.md F.7.5 as built), so a frame's due timer
-  can wait a pass for each realm with work ahead of it. What a frame's
-  script does not get: its `requestIdleCallback` is never called; its
-  Web Animations stay pending, its CSS animations never tick, and
-  its `ResizeObserver` and `IntersectionObserver` callbacks are never
-  called, until a frame has a layout (F.9); its window hears no `resize`,
+- **A frame runs its timers, messages, animation frames and animations'
+  update step, and nothing else of its loop.** With `frames = on` a
+  frame's window takes turns with the page's in yonder's loop, one task a
+  pass across the page and its frames in tree order (IFRAME.md F.7.5 as
+  built), so a frame's due timer can wait a pass for each realm with work
+  ahead of it. What a frame's script does not get: its
+  `requestIdleCallback` is never called; its `ResizeObserver` and
+  `IntersectionObserver` callbacks are never called; its window hears no `resize`,
   `scroll`, media list change, `popstate` or `hashchange`; and of the
   input that reaches it (F.10.1), its form controls take none and Tab
   never enters it (F.10.2), and a link or a form's sender clicked in it does nothing
@@ -363,6 +362,28 @@ page's script can see them.
   script that waits on it, for as long as it is stuck; a frame can be
   stuck in yonder for yonder's own reasons, a feature it lacks or the
   loads' queue.
+- **A frame's navigations add no history, so `replace()` and `assign()`
+  are the same in a frame.** In other browsers a frame's navigation adds an
+  entry to the page's joint session history, Back undoes it, and
+  `location.replace()` is the way to spare one. yonder's frames have no
+  entries: a frame navigated by any member of `location` loads its address
+  and adds nothing, Back leaves the page, and `replace()` has nothing to
+  spare (yonder.c `page_navigate`, IFRAME.md F.7.22 as built; DEBTS.md,
+  "Back does not step a frame's navigation"). At the top page the two
+  stay apart.
+- **A frame sent to a `javascript:` address runs nothing.** A script that
+  sets a frame's `location` to `javascript:...` is refused at the frame's
+  turn with a FAILED line on the page's record, and the frame's load and
+  parse go on as if nothing had been asked (yonder.c `frame_navigate_to`,
+  IFRAME.md F.7.22 as built). Other browsers run the address's script in
+  the frame's document when the asker is of its origin, as they do for a
+  frame's `src` set to one, which in yonder does nothing either.
+- **A frame's own fragment navigation moves after its task.** A frame's
+  script that writes `location.hash` reads the old fragment back until the
+  frames' turn performs the ask, after the task; HTML moves it inside the
+  setter, as yonder does at the top page (DEBTS.md, "A frame's own
+  `location.hash = x` is seen by its script only after its task"; tracker
+  row F.7.23).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

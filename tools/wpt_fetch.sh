@@ -108,6 +108,7 @@ WPT_DIRS=(
     css/geometry
     resize-observer
     css/selectors
+    html/browsers/browsing-the-web/navigating-across-documents/source
 )
 
 top=$(git rev-parse --show-toplevel)
