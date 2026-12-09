@@ -40,9 +40,10 @@ static int write_failed;
  * that expects its cut may go unreached ends it with cut_end, which says
  * whether it was met and counts nothing: a sweep's last cut, which proves
  * the operation needs no more, and a guard armed at the next allocation of
- * an operation that must make none, whose test checks the count itself. The fields are written by these calls
- * alone: below them the compiler refuses their names, and the names of
- * the bare counters the cuts replaced (the poison after cut_verify). */
+ * an operation that must make none, whose test checks the count itself.
+ * The fields are written by these calls alone: below them the compiler
+ * refuses their names, and the names of the bare counters the cuts
+ * replaced (the poison after cut_verify). */
 typedef struct {
     size_t cut_at;          /* the attempt to refuse; 0 when disarmed */
     bool cut_met;           /* an allocation met this arm */
