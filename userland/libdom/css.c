@@ -122,7 +122,7 @@ static JSValue css_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
  * named, its length WebIDL's (its shortest overload's arguments). */
 static bool operation(os64_dom_t *dom, JSContext *ctx, JSValueConst css, const char *name, int magic)
 {
-    JSValue function = JS_NewCFunctionData(ctx, css_member, 1, magic, 1, &dom->anchor->value);
+    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, css_member, 1, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return false;
     JSValue text = JS_NewString(ctx, name);
     bool made = !JS_IsException(text) &&

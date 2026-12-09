@@ -1159,15 +1159,18 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
 bool d_delivery_active(const os64_dom_t *dom);
-/* THE OWN-REALM RULE, on which every fast path that skips an access check
- * rests: the asking realm IS the target's own realm, and that realm's
- * document is its browsing context's ACTIVE one. Same realm is same origin
- * by identity; the active test is what keeps a departed document's script,
- * whose realm is still its own, from reaching the new document through the
- * old proxy. Two compares (a binding with no browsing context never
- * passes); `asking` is the context the full path would resolve to a realm
- * for the same operation, so a caller passes exactly what its full path
- * reads. Anything else takes the full path unchanged.
+/* THE OWN-REALM RULE, on which every fast path that skips a search rests:
+ * the realm the full path would resolve IS the target's own realm, and
+ * that realm's document is its browsing context's ACTIVE one. Same realm
+ * is same origin by identity; the active test is what keeps a departed
+ * document's script, whose realm is still its own, from reaching the new
+ * document through the old proxy. Two compares (a binding with no browsing
+ * context never passes); `asking` is the context the full path would
+ * resolve for the same operation, so a caller passes exactly what its full
+ * path reads: the proxy's CURRENT realm and member_access's NATIVE_CALLER
+ * are the caller's, while d_context's is the ctx the native was handed,
+ * which for a libdom function is its own realm (patch 0051), not the
+ * caller's. Anything else takes the full path unchanged.
  *
  * What the rule answers is the full path's search for the source binding
  * and its comparison of origins, and nothing else: a fast path still asks
@@ -1249,6 +1252,12 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 /* Whether `value` is the very object `held` holds (false for NULL): the
  * brand check of a member of an object the binding makes one of. */
 bool d_same_object(JSValueConst value, const DValue *held);
+/* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
+ * 0051): its body is handed the context it was made in, whoever calls it,
+ * so what a frame's member makes, throws and measures for its parent is
+ * the frame's, as WebIDL's operations and attributes run in their own
+ * realm. NATIVE_CALLER is still the realm current before the call, for
+ * the checks that ask (member_access). */
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic);
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
