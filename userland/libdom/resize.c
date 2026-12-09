@@ -74,10 +74,6 @@ struct DResizes {
      * nothing, starts its count again. The binding's own document's
      * refusals are counted in none. */
     uint8_t refusals[D_REALMS];
-    /* A member went (d_binding_gone) since the last step that left nothing
-     * undone: a target in its document is owed its final report, 0 by 0
-     * (the table at gather), and the step is owed until it is made. */
-    bool finals;
     /* An observer has died since the last sweep; the broadcast is walking
      * the observers, and no sweep may run. */
     bool has_dead, walking;
@@ -179,21 +175,38 @@ size_t os64_dom_resizes_observed(const os64_dom_t *dom)
     return dom != NULL && !dom->closed && dom->resizes != NULL ? dom->resizes->observed : 0;
 }
 
-void d_resizes_final_owed(os64_dom_t *dom)
+/* A target's document whose binding is gone (d_binding_gone: its frame
+ * removed): the target has no box any more. A document only out of service
+ * (its realm retired, the departure not finished) keeps its targets' last
+ * sizes, measuring nothing, and so does a document no member's arena holds
+ * (`owner` NULL), which is not gone. A created document, a parsed one and
+ * a template's contents are in their creating member's arena: its
+ * provider measures their targets, as it does with no cluster. */
+static bool owner_gone(const os64_dom_t *owner)
 {
-    if (dom->resizes != NULL && dom->resizes->observed != 0) dom->resizes->finals = true;
+    return owner != NULL && d_binding_gone(owner);
 }
 
+/* A target in an active document is owed while it was never reported, was
+ * passed over for its depth, or the last step left work undone. One whose
+ * document is gone is owed while its last report is not 0 by 0, the size
+ * it now has: that is the whole of the final report's rule (the table at
+ * gather), read from the target itself, so whatever ended a step before
+ * its final was delivered (the depth, an entry not made, a refusal, a
+ * callback observing it during another's delivery, a step cut short)
+ * leaves it owed, and the step that delivers it ends it. */
 bool os64_dom_resizes_owed(const os64_dom_t *dom)
 {
     if (!d_delivery_active(dom) || dom->resizes == NULL) return false;
     const struct DResizes *s = dom->resizes;
-    if (s->finals && s->observed != 0) return true;
     for (DRObserver *o = s->observers; o != NULL; o = o->next) {
         if (o->dead) continue;
-        for (DRTarget *t = o->targets; t != NULL; t = t->next)
-            if (d_delivery_active(d_owner((os64_dom_t *)dom, t->node)) &&
-                (t->last[0] < 0 || t->skipped || s->undone)) return true;
+        for (DRTarget *t = o->targets; t != NULL; t = t->next) {
+            os64_dom_t *owner = d_owner((os64_dom_t *)dom, t->node);
+            if (d_delivery_active(owner) ? t->last[0] < 0 || t->skipped || s->undone
+                                         : owner_gone(owner) && (t->last[0] != 0 || t->last[1] != 0))
+                return true;
+        }
     }
     return false;
 }
@@ -219,18 +232,6 @@ static void observed_size(const os64_dom_resize_t *a, uint8_t box, double out[2]
     out[1] = a->boxed ? v[1] : 0;
 }
 
-/* A target's document whose binding is gone (d_binding_gone: its frame
- * removed): the target has no box any more. A document only out of service
- * (its realm retired, the departure not finished) keeps its targets' last
- * sizes, measuring nothing, and so does a document no member's arena holds
- * (`owner` NULL), which is not gone. A created document, a parsed one and
- * a template's contents are in their creating member's arena: its
- * provider measures their targets, as it does with no cluster. */
-static bool owner_gone(const os64_dom_t *owner)
-{
-    return owner != NULL && d_binding_gone(owner);
-}
-
 /* "Gather active resize observations at depth": each current-document
  * provider is asked once for its targets. After every batch succeeds, a
  * target is marked active when its observed size moved and it
@@ -246,18 +247,23 @@ static bool owner_gone(const os64_dom_t *owner)
  * table for the intersection observers):
  *   its binding                 the step                `_owed`
  *   out of service, not gone    left as it was          not for it
- *   gone, never reported        one entry, 0 by 0       yes (finals,
- *                                                       d_observers_member_gone)
- *   gone, last with a size      one entry, 0 by 0       yes (finals)
- *   gone, last 0 by 0           nothing new             yes until a step
- *                                                       leaves nothing undone
- *   gone, the gather refused    nothing reported        yes (finals kept)
- *   gone, its entries not made  nothing reported, the   yes (finals kept,
- *                               last size kept          `undone`)
- * `finals` is raised when a member goes and lowered by the step that
- * leaves nothing undone, so neither `_owed` walks anything more for it. A
- * target in no member's document is left as it was, as one out of service
- * is (owner_gone). */
+ *   gone, never reported        one entry, 0 by 0       yes
+ *   gone, last with a size      one entry, 0 by 0       yes
+ *   gone, last 0 by 0           nothing new             no
+ *   gone, the gather refused    nothing reported        yes, its last size
+ *                                                       kept
+ *   gone, its entries not made  nothing reported, the   yes (and `undone`)
+ *                               last size kept
+ *   gone, passed over for its   nothing reported, the   yes, until a step
+ *   depth (observed during      last size kept, the     reports it
+ *   another's delivery, by a    loop error said
+ *   callback, say)
+ *   gone, the step cut short    nothing reported        yes
+ *   before its broadcast
+ * `_owed` reads the rule from each target's last report (0 by 0 or not),
+ * so no flag says it and nothing can end it but its delivery. A target in
+ * no member's document is left as it was, as one out of service is
+ * (owner_gone). */
 static int64_t gather(os64_dom_t *dom, size_t depth, size_t *skipped, bool *deferred)
 {
     struct DResizes *s = dom->resizes;
@@ -543,10 +549,7 @@ bool os64_dom_resizes_step(os64_dom_t *dom, os64_js_outcome_t *out)
     s->undone = active < 0 || deferred;
     if (active < 0) return false;
     s->skipped = 0;
-    if (active == 0) {
-        if (!s->undone) s->finals = false;
-        return false;
-    }
+    if (active == 0) return false;
     char name[OS64_JS_SOURCE_NAME_CAP];
     os64_snprintf(name, sizeof(name), "%.*s#resize-observer", (int)(sizeof(name) - 20),
                   dom->url != NULL ? dom->url : "about:blank");
@@ -566,7 +569,6 @@ bool os64_dom_resizes_step(os64_dom_t *dom, os64_js_outcome_t *out)
         s->skipped = skipped;
         d_task_finish(dom, out);
     }
-    if (!s->undone) s->finals = false;
     d_task_close(dom, name, out);
     if (!dom->closed) sweep(dom);
     return true;

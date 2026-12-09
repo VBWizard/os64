@@ -1085,12 +1085,12 @@ bool d_resizes_busy(const os64_dom_t *);
  * document has no box any more, which an observer elsewhere reports once.
  * One only out of service (its realm retired) is not gone. */
 bool d_binding_gone(const os64_dom_t *);
-/* `gone` just became gone: every other live member's intersection and
- * resize observers owe a step for the final reports of targets in its
- * document (d_intersections_final_owed, d_resizes_final_owed). */
+/* `gone` just became gone: every other live member's intersection
+ * observers owe an update for the final reports of targets in its document
+ * (d_intersections_final_owed). A resize observer needs no telling: its
+ * `_owed` reads a gone target's last report. */
 void d_observers_member_gone(os64_dom_t *gone);
 void d_intersections_final_owed(os64_dom_t *);
-void d_resizes_final_owed(os64_dom_t *);
 void d_custom_cancel(os64_dom_t *);
 void d_observers_cancel(os64_dom_t *);
 void d_intersections_cancel(os64_dom_t *);

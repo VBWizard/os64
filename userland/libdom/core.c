@@ -245,9 +245,9 @@ bool d_binding_gone(const os64_dom_t *dom)
     return dom->closed || dom->departure_finished;
 }
 
-/* Which observers watch a target in `gone`'s document is not kept, so
- * every live member with observers owes one step for each member that
- * goes: a member with no such target finds nothing moved. */
+/* Which intersection observers watch a target in `gone`'s document is not
+ * kept, so every live member with them owes one update for each member
+ * that goes: a member with no such target finds nothing moved. */
 void d_observers_member_gone(os64_dom_t *gone)
 {
     if (gone->cluster == NULL) return;
@@ -255,7 +255,6 @@ void d_observers_member_gone(os64_dom_t *gone)
         os64_dom_t *member = gone->cluster->members[i];
         if (member == gone || member->closed) continue;
         d_intersections_final_owed(member);
-        d_resizes_final_owed(member);
     }
 }
 

@@ -117,9 +117,19 @@ struct DIntersections {
      * answers, or asks it nothing, starts its count again. The binding's
      * own document's refusals are counted in none. */
     uint8_t refusals[D_REALMS];
-    /* A member went (d_binding_gone) since the last update that committed:
-     * a target in its document is owed its final report, not intersecting
-     * (the table at the update), and the step is owed until it is made. */
+    /* A member went (d_binding_gone) and a target in its document may be
+     * owed its final report, not intersecting (the table at the update).
+     * Raised when a member goes; lowered in one place, the end of an
+     * update's commit walk that ran to its end, where every implicit-root
+     * target of a gone document has been committed (an explicit root's
+     * pair goes by its root's binding instead): an update refused (a provider, the
+     * batch) or a walk cut short returns before it and keeps it raised. A
+     * target no commit can leave owing past that: script runs only in the
+     * notify, after the commit, and a target observed there was never
+     * observed, which `_owed` counts for a gone document by itself; one
+     * passed over for its observer's `delay` is owed by `delayed_due`; an
+     * entry not kept is the quota's (`lost`); one unobserved is owed
+     * nothing; a throwing callback leaves the commit as it was. */
     bool finals;
     /* When, on the host's clock (options.now_ms), the first target the
      * last step passed over for its observer's `delay` may be observed:
@@ -585,10 +595,18 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
      *                               intersecting
      *   gone, last not intersecting nothing new             yes until a commit
      *   gone, the update refused    nothing committed       yes (finals kept)
+     *   gone, the walk cut short    nothing committed for   yes (finals kept)
+     *                               the rest
+     *   gone, its observer's        nothing committed       yes, once the delay
+     *   `delay` not run                                     has run (delayed_due)
      *   gone, the entry not kept    reported as the page's  no: the loss is said
      *                               quota (`lost`)          at the next notify
-     * `finals` is raised when a member goes and lowered by the update that
-     * commits, so neither `_owed` walks anything more for it. */
+     *   gone, observed in a notify  one entry, not          yes (never observed)
+     *   (during another's final)    intersecting, at the
+     *                               next update
+     * `finals` is raised when a member goes and lowered once the commit walk
+     * has run to its end (the flag says why that is enough), so `_owed`
+     * looks up no owner for it. */
     DGroup groups[D_REALMS] = {0};
     size_t members = dom->cluster != NULL ? dom->cluster->count : 1;
     for (size_t i = 0; i < members; i++) groups[i].owner = dom->cluster != NULL ? dom->cluster->members[i] : dom;
@@ -677,7 +695,6 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
      * across gathering and this original-order walk, in which each group's
      * answers come in the order they were placed. */
     s->undone = deferred;
-    s->finals = false;
     double time = d_performance_now(dom);
     if (!d_delivery_active(dom)) return false;
     s->delayed_due = UINT64_MAX;
@@ -701,6 +718,7 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
         }
         hold_update(dom, NULL, o);
     }
+    s->finals = false;
     if (queued) s->queued = true;
     return s->queued;
 }
