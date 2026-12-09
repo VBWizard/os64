@@ -4,8 +4,9 @@
  * across them. This file is its own translation unit, compiled with the
  * public include directories alone, and test_dom_host.sh refuses it a
  * quoted #include, so nothing private can reach it. It is linked into the
- * DOM host's probe, which hands it the probe's check and a question about
- * whether every allocation came back. */
+ * DOM host's probe, which hands it the probe's check, a question about
+ * whether every allocation came back, and a cut that fails one of the
+ * binding's allocations. */
 #include <dom/dom.h>
 #include <dom/frames.h>
 #include <html/html.h>
@@ -19,7 +20,9 @@
 
 typedef void (*door_check_fn)(int passed, const char *name);
 typedef bool (*door_settled_fn)(void);
-void dom_frames_door_cases(door_check_fn check, door_settled_fn settled);
+/* The binding's `after`th allocation from now fails; 0 cuts nothing. */
+typedef void (*door_cut_fn)(size_t after);
+void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut);
 
 static door_check_fn door_check;
 /* The outcome the script running now was given, which a host callback must
@@ -1513,7 +1516,8 @@ static void door_reader_cap_cases(door_settled_fn settled)
 
 /* A FRAME'S OBSERVERS (IFRAME.md, F9f-2a): each binding's measurement for
  * its own document. Every target is a 10 by 10 box at the document's
- * origin, unclipped; RO sizes are `width` by 5. The parent's view is 100 by
+ * origin, unclipped; RO sizes are `width` by 5 for a target in the document's
+ * own tree, and no box for one elsewhere. The parent's view is 100 by
  * 50, the child's 200 by 100; a child that gives the implicit root gives
  * the window as 300 by 200 with the frame at (100, 50). */
 typedef struct {
@@ -1566,7 +1570,10 @@ static bool door_ro(void *opaque, os64_dom_resize_t *items, size_t count, os64_d
         return false;
     }
     for (size_t i = 0; i < count; i++) {
-        items[i].boxed = true;
+        const os64_html_node_t *root = items[i].target;
+        while (root->parent != NULL) root = root->parent;
+        items[i].boxed = root == m->document->document;
+        if (!items[i].boxed) continue;
         items[i].content[0] = items[i].border[0] = items[i].device[0] = m->width;
         items[i].content[1] = items[i].border[1] = items[i].device[1] = 5;
     }
@@ -1806,7 +1813,192 @@ static void door_observer_cases(door_settled_fn settled)
     door_check(settled(), "frames door observers: teardown returns every allocation");
 }
 
-void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
+/* Two frames: whose refusals the patience counts (each member's own, and
+ * never the binding's), a frame's final report when its document goes
+ * (resize.c's gather and intersection.c's update keep the table), a target
+ * adopted into a created document; then a frame with no observed target
+ * going. */
+static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
+{
+    DoorPage page;
+    os64_js_outcome_t out;
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door members: parent");
+    os64_html_document_t *inner_a = NULL, *inner_b = NULL;
+    os64_dom_child_t a = door_child_showing(&page, &page.a, "https://a.test/first", door_child_html, &inner_a);
+    os64_dom_child_t b = door_child_showing(&page, &page.a, "https://a.test/second", door_child_html, &inner_b);
+    door_check(os64_dom_context_create(page.cluster, page.context, a.binding, door_find(page.document->document, "one"),
+                   "first", &out).context != NULL &&
+               os64_dom_context_create(page.cluster, page.context, b.binding, door_find(page.document->document, "two"),
+                   "second", &out).context != NULL,
+        "frames door members: a child in each frame");
+    DoorMeasure top = {.document = page.document, .width = 7, .view_w = 100, .view_h = 50};
+    DoorMeasure ma = {.document = inner_a, .width = 9, .view_w = 200, .view_h = 100};
+    DoorMeasure mb = {.document = inner_b, .width = 11, .view_w = 200, .view_h = 100};
+    DoorMeasure *measures[3] = {&top, &ma, &mb};
+    os64_dom_t *bindings[3] = {page.binding, a.binding, b.binding};
+    for (int i = 0; i < 3; i++) {
+        os64_dom_set_intersections(bindings[i], door_io, measures[i]);
+        os64_dom_set_resizes(bindings[i], door_ro, measures[i]);
+        os64_dom_view_provider_t view = {.read = door_view, .opaque = measures[i]};
+        os64_dom_set_view(bindings[i], &view);
+    }
+    door_run(page.realm,
+        "globalThis.A=document.getElementById('one').contentDocument.getElementById('inside');"
+        "globalThis.B=document.getElementById('two').contentDocument.getElementById('inside');"
+        "globalThis.own=document.getElementById('plain');globalThis.rows=[];globalThis.sizes=[];"
+        "globalThis.who=t=>t.ownerDocument===A.ownerDocument?'a':t.ownerDocument===B.ownerDocument?'b':t.id;"
+        "globalThis.io=new IntersectionObserver(es=>es.forEach(e=>rows.push(who(e.target)+':'+e.isIntersecting)));"
+        "globalThis.ro=new ResizeObserver(es=>es.forEach(e=>sizes.push(who(e.target)+':'+e.contentRect.width)));"
+        "for(const t of [own,A,B]){io.observe(t);ro.observe(t)}",
+        "frames door members: the parent observes its element and each frame's");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the first steps");
+    door_run(page.realm, "assert(rows.join()==='plain:true,a:true,b:true'&&sizes.join()==='plain:7,a:9,b:11',"
+        "rows.join()+' '+sizes.join());rows=[];sizes=[];", "frames door members: all three measured");
+
+    /* SCENARIO A: the binding's own document refuses twice, then a frame
+     * refuses for the first time: the frame is waited for, as it would be
+     * had the root never refused. */
+    top.left = ma.left = mb.left = 500;
+    top.width = ma.width = mb.width = 3;
+    top.refuse = 2;
+    bool held = !os64_dom_intersections_update(page.binding) && !os64_dom_intersections_update(page.binding);
+    ma.refuse = 1;
+    door_check(held && !os64_dom_intersections_update(page.binding),
+        "frames door members: after the root's own refusals, a frame's first refusal holds the update");
+    door_check(door_io_step(&page), "frames door members: and the next update observes all three");
+    door_run(page.realm, "assert(rows.join()==='plain:false,a:false,b:false',rows.join());rows=[];",
+        "frames door members: one measurement for every target");
+    top.refuse = 2;
+    held = !os64_dom_resizes_step(page.binding, &out) && !os64_dom_resizes_step(page.binding, &out);
+    ma.refuse = 1;
+    door_check(held && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: after the root's own refusals, a frame's first refusal holds the resize step");
+    door_check(door_ro_step(&page), "frames door members: and the next step reports all three");
+    door_run(page.realm, "assert(sizes.join()==='plain:3,a:3,b:3',sizes.join());sizes=[];",
+        "frames door members: every size from one gather");
+
+    /* SCENARIO B: frame A refuses for good and is passed over; frame B's
+     * first refusal is still waited for. */
+    top.left = ma.left = mb.left = 0;
+    top.width = ma.width = mb.width = 4;
+    ma.refuse = 1000;
+    held = !os64_dom_intersections_update(page.binding) && !os64_dom_intersections_update(page.binding);
+    mb.refuse = 1;
+    door_check(held && !os64_dom_intersections_update(page.binding),
+        "frames door members: with one frame passed over, another's first refusal holds the update");
+    door_check(door_io_step(&page) && os64_dom_intersections_owed(page.binding),
+        "frames door members: then the rest are observed and the refusing frame's pair is owed");
+    door_run(page.realm, "assert(rows.join()==='plain:true,b:true',rows.join());rows=[];",
+        "frames door members: the root's and the answering frame's together");
+    held = !os64_dom_resizes_step(page.binding, &out) && !os64_dom_resizes_step(page.binding, &out);
+    mb.refuse = 1;
+    door_check(held && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: with one frame passed over, another's first refusal holds the resize step");
+    door_check(door_ro_step(&page) && os64_dom_resizes_owed(page.binding),
+        "frames door members: then the rest are reported and the refusing frame's target is owed");
+    door_run(page.realm, "assert(sizes.join()==='plain:4,b:4',sizes.join());sizes=[];",
+        "frames door members: the root's and the answering frame's sizes together");
+    ma.refuse = 0;
+    door_check(door_io_step(&page) && door_ro_step(&page) && !os64_dom_intersections_owed(page.binding) &&
+        !os64_dom_resizes_owed(page.binding), "frames door members: the frame answers at last");
+    door_run(page.realm, "assert(rows.join()==='a:true'&&sizes.join()==='a:4',rows.join()+' '+sizes.join());"
+        "rows=[];sizes=[];", "frames door members: its pair and its size");
+
+    /* THE FINAL REPORT, nothing else moving: frame B's document goes. */
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: nothing owed before the frame goes");
+    door_check(os64_dom_depart(b.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(b.binding, &out) == OS64_JS_OK,
+        "frames door members: frame B's document departs");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: its targets' final reports are owed, though nothing moved");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: one step each delivers them");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding) &&
+        !os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: and nothing is owed or reported after");
+    door_run(page.realm, "assert(rows.join()==='b:false'&&sizes.join()==='b:0',rows.join()+' '+sizes.join());"
+        "rows=[];sizes=[];", "frames door members: not intersecting, and 0 by 0, once");
+
+    /* OUT OF SERVICE, THEN GONE: frame A's realm is retired and its
+     * departure waits; its target is left as it was until the finish. */
+    door_check(os64_dom_depart(a.binding, &out) == OS64_JS_OK, "frames door members: frame A's document departs");
+    /* A target in it observed for the first time now is owed nothing
+     * either: it waits, as the one observed before does. */
+    door_run(page.realm, "globalThis.late=[];globalThis.io2=new IntersectionObserver(es=>es.forEach(e=>late.push(e.isIntersecting)));"
+        "io2.observe(A.ownerDocument.body);", "frames door members: a new target in the departing document");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding) &&
+        !os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: out of service, its target owes and reports nothing");
+    door_run(page.realm, "assert(rows.length===0&&sizes.length===0,rows.join()+' '+sizes.join());",
+        "frames door members: its last state kept");
+    /* Two more targets make each step's batch grow, the cut's
+     * allocation: the first try fails, and the final reports wait. */
+    door_run(page.realm, "for(const id of ['x','y']){const e=document.createElement('p');e.id=id;"
+        "document.body.appendChild(e);io.observe(e);ro.observe(e)}", "frames door members: two targets more");
+    door_check(os64_dom_depart_finish(a.binding, &out) == OS64_JS_OK, "frames door members: the departure finishes");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: its final reports are owed");
+    cut(1);
+    bool starved = os64_dom_intersections_update(page.binding);
+    cut(0);
+    if (starved) (void)os64_dom_intersections_fire(page.binding, &out);
+    cut(1);
+    bool ran = os64_dom_resizes_step(page.binding, &out);
+    cut(0);
+    door_check(starved && !ran, "frames door members: the steps' batches are refused");
+    door_run(page.realm, "assert(!rows.includes('a:false')&&!sizes.includes('a:0'),rows.join()+' '+sizes.join());",
+        "frames door members: no final report from a step that failed");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: still owed after the failed try");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the retry");
+    door_run(page.realm, "assert(rows.filter(r=>r[0]==='a').join()==='a:false'&&sizes.filter(s=>s[0]==='a').join()==='a:0',"
+        "rows.join()+' '+sizes.join());rows=[];sizes=[];", "frames door members: the final reports, once, at the retry");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: nothing owed after");
+
+    /* A CREATED DOCUMENT is its creating member's (its nodes are in that
+     * member's arena), so an observed element adopted into one is measured
+     * by the member's provider, which finds no box: 0 by 0, once, as
+     * outside a cluster (test_dom_resize.inc). */
+    door_run(page.realm, "document.implementation.createHTMLDocument('').body.appendChild(own);",
+        "frames door members: the parent's element adopted into a created document");
+    door_check(door_ro_step(&page) && !door_ro_step(&page), "frames door members: one report for the adopted target");
+    door_run(page.realm, "assert(sizes.join()==='plain:0',sizes.join());",
+        "frames door members: 0 by 0, as with no cluster");
+    door_close(&page);
+    door_check(settled(), "frames door members: teardown returns every allocation");
+
+    /* A FRAME WITH NO OBSERVED TARGET GOES: which observers watch a target
+     * in its document is not kept, so one step of each kind is owed, finds
+     * nothing moved, reports nothing, and is owed no more. */
+    door_check(door_open(&page, true, true) && door_root(&page), "frames door members: a second parent");
+    a = door_child_showing(&page, &page.a, "https://a.test/first", door_child_html, &inner_a);
+    door_check(os64_dom_context_create(page.cluster, page.context, a.binding, door_find(page.document->document, "one"),
+                   "first", &out).context != NULL, "frames door members: its frame");
+    top = (DoorMeasure){.document = page.document, .width = 7, .view_w = 100, .view_h = 50};
+    os64_dom_set_intersections(page.binding, door_io, &top);
+    os64_dom_set_resizes(page.binding, door_ro, &top);
+    os64_dom_view_provider_t view = {.read = door_view, .opaque = &top};
+    os64_dom_set_view(page.binding, &view);
+    door_run(page.realm, "globalThis.rows=[];globalThis.sizes=[];const own=document.getElementById('plain');"
+        "globalThis.io=new IntersectionObserver(es=>es.forEach(e=>rows.push(e.isIntersecting)));"
+        "globalThis.ro=new ResizeObserver(es=>es.forEach(e=>sizes.push(e.contentRect.width)));io.observe(own);ro.observe(own);",
+        "frames door members: the parent observes its own element alone");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: its first steps");
+    door_check(os64_dom_depart(a.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(a.binding, &out) == OS64_JS_OK,
+        "frames door members: the frame's document departs");
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: one step of each kind is owed");
+    door_check(!os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
+        "frames door members: and finds nothing moved");
+    door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: and is owed no more");
+    door_run(page.realm, "assert(rows.join()==='true'&&sizes.join()==='7',rows.join()+' '+sizes.join());",
+        "frames door members: nothing reported but the first");
+    door_close(&page);
+    door_check(settled(), "frames door members: the second parent's teardown returns every allocation");
+}
+
+void dom_frames_door_cases(door_check_fn check, door_settled_fn settled, door_cut_fn cut)
 {
     door_check = check;
     door_tree_cases(settled);
@@ -1829,4 +2021,5 @@ void dom_frames_door_cases(door_check_fn check, door_settled_fn settled)
     door_reader_enum_cases(settled);
     door_reader_cap_cases(settled);
     door_observer_cases(settled);
+    door_observer_member_cases(settled, cut);
 }

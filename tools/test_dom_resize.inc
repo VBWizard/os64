@@ -266,6 +266,21 @@ static void dom_resize_cases(void)
     check(os64_dom_bytes(f.binding) < before, "resize: the next observer sweeps the dropped");
     fixture_free(&f);
 
+    /* A target adopted into a created document is measured by its
+     * binding's provider, which finds no box: 0 by 0, once. The frames
+     * door's member cases hold a cluster to the same. */
+    ro_fixture(&f);
+    if (!fixture_ready(&f)) return;
+    ro_script(&f, "globalThis.L=[];globalThis.box=document.getElementById('box');box.setAttribute('data-w','3');"
+        "new ResizeObserver(es=>es.forEach(e=>L.push(e.contentRect.width))).observe(box);", "resize: adopted, setup");
+    ro_step(&f, "resize: adopted, the first report");
+    ro_script(&f, "assert(L.join()==='3',L.join());L=[];document.implementation.createHTMLDocument('').body.appendChild(box);",
+        "resize: adopted into a created document");
+    check(ro_step(&f, "resize: adopted, the step after") && !ro_step(&f, "resize: adopted, and the next"),
+          "resize: adopted, one report");
+    ro_script(&f, "assert(L.join()==='0',L.join());", "resize: adopted, 0 by 0");
+    fixture_free(&f);
+
     ro_sweep_step(false);
     ro_sweep_step(true);
     static const char *const kOperations[] = {
