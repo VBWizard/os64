@@ -600,9 +600,9 @@ static void dom_allocation_cases(void)
     size_t count=dom_attempts-start;
     check(baseline.binding&&count>0,"measure binding construction native allocations");printf("Native installer allocation points: %zu\n",count);fixture_free(&baseline);
     for(size_t cut=1;cut<=count;cut++){
-        DomFixture f=fixture_base(0,0,0);size_t target=dom_attempts+cut;dom_fail_at=target;
+        DomFixture f=fixture_base(0,0,0);size_t target=dom_attempts+cut;cut_arm(&binding_cut, target);
         f.binding=os64_dom_create(f.runtime,f.document,f.state,NULL,&outcome);
-        dom_fail_at=0;dom_sweeps++;check(dom_attempts>=target,"native installer injection point reached");
+        cut_disarm(&binding_cut);dom_sweeps++;check(dom_attempts>=target,"native installer injection point reached");
         check(!f.binding&&outcome.status!=OS64_JS_OK,"each native construction allocation refusal reports failure");
         os64_js_outcome_t access;JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&access);
         JSValue pending=JS_GetException(ctx);check(JS_IsNull(pending)||JS_VALUE_GET_TAG(pending)==JS_TAG_UNINITIALIZED,"failed installation consumes pending exception");JS_FreeValue(ctx,pending);
@@ -626,8 +626,8 @@ static void dom_allocation_full_cases(unsigned stripe, unsigned stripes)
     size_t count=attempts-start;check(baseline.binding&&count>0,"measure full installer allocation points");printf("Full installer engine/native allocation points: %zu\n",count);fixture_free(&baseline);
     if(stripe)dom_setup_end(setup,"full installer sweep");
     for(size_t cut=1+stripe;cut<=count;cut+=stripes){
-        DomFixture f=fixture_base(0,0,0);size_t target=attempts+cut;fail_at=target;
-        f.binding=os64_dom_create(f.runtime,f.document,f.state,NULL,&outcome);fail_at=0;dom_sweeps++;check(attempts>=target,"full installer injection point reached");
+        DomFixture f=fixture_base(0,0,0);size_t target=attempts+cut;cut_arm(&engine_cut, target);
+        f.binding=os64_dom_create(f.runtime,f.document,f.state,NULL,&outcome);cut_disarm(&engine_cut);dom_sweeps++;check(attempts>=target,"full installer injection point reached");
         if(f.binding)fprintf(stderr,"Installer allocation cut %zu/%zu succeeded safely (attempts after cut: %zu)\n",cut,count,attempts);
         check(f.binding?outcome.status==OS64_JS_OK:outcome.status!=OS64_JS_OK,"every engine/native installer allocation failure has consistent outcome");
         os64_js_outcome_t access;JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&access);
@@ -665,7 +665,7 @@ static void dom_allocation_operation_cases(void)
             f=fixture_new(NULL);if(!fixture_ready(&f))break;
             char source[1024];snprintf(source,sizeof(source),"try{%s;globalThis.refused=false}catch(e){if(e.name!=='QuotaExceededError')throw e;globalThis.refused=true}",operations[op]);
             char *before=native_serialized(f.document->document);uint64_t version=os64_html_version(f.document),state_version=os64_page_state_version(f.state);
-            size_t target=dom_attempts+cut;dom_fail_at=target;int ok=dom_script(&f,source,"binding-allocation-cut.js");dom_fail_at=0;dom_sweeps++;check(dom_attempts>=target,"operation injection point reached");
+            size_t target=dom_attempts+cut;cut_arm(&binding_cut, target);int ok=dom_script(&f,source,"binding-allocation-cut.js");cut_disarm(&binding_cut);dom_sweeps++;check(dom_attempts>=target,"operation injection point reached");
             if(ok){dom_script(&f,DOM_ASSERT "assert(refused)","allocation-caught.js");}
             char *after=native_serialized(f.document->document);
             check(!strcmp(before,after)&&version==os64_html_version(f.document)&&state_version==os64_page_state_version(f.state),"binding failure preflights before visible mutation");

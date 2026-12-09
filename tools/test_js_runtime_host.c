@@ -113,10 +113,10 @@ static void tracked_allocator_cases(void)
     owner.allocation_limit = SIZE_MAX;
     check(f->js_malloc(&state, SIZE_MAX) == NULL && f->js_realloc(&state, a, SIZE_MAX) == NULL &&
           owner.live_bytes == bytes, "tracked header arithmetic refuses overflow");
-    fail_at = attempts + 1;
+    cut_arm(&engine_cut, attempts + 1);
     check(f->js_realloc(&state, a, 4096) == NULL && owner.live_bytes == bytes,
           "tracked allocation refusal preserves the ledger");
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     a = f->js_realloc(&state, a, 257);
     check(a != NULL && ((unsigned char *)a)[16] == 0x5a && owner.live_blocks == 2 &&
           owner.live_bytes == state.malloc_size, "tracked resize replaces an interior ledger link");
@@ -144,10 +144,10 @@ static void tracked_construction_cases(void)
     if (runtime == NULL) return;
     os64_js_destroy(runtime);
     for (size_t cut = 1; cut <= inventory; cut++) {
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         os64_js_status_t result = os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM,
             OS64_JS_ABI_ID, &runtime, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         check(result == OS64_JS_HOST_FAILURE && runtime == NULL && live == 0,
               "tracked constructor allocation refusal publishes no handle and reclaims its ledger");
         if (runtime != NULL) os64_js_destroy(runtime);
@@ -212,9 +212,9 @@ static void set_prototype_refused_cases(void)
         }
         JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
         JSValue proto = JS_NewObject(context), object = JS_NewObject(context), sibling = JS_NewObject(context);
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         int set = JS_SetPrototype(context, object, proto);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (set < 0) {
             refused++;
             JS_FreeValue(context, JS_GetException(context));
@@ -339,10 +339,10 @@ static void allocation_cases(void)
     if (!runtime) return;
     os64_js_destroy(runtime);
     for (size_t i = 1; i <= allocations; i++) {
-        fail_at = attempts + i;
+        cut_arm(&engine_cut, attempts + i);
         runtime = NULL;
         os64_js_status_t value = os64_js_create(&config, OS64_JS_ABI_ID, &runtime, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         check(value == OS64_JS_HOST_FAILURE && !runtime && outcome.host_error == 0,
               "constructor allocation failure is unpublished and classified");
         if (runtime) os64_js_destroy(runtime);
@@ -351,10 +351,10 @@ static void allocation_cases(void)
     runtime = create_fixture(&config);
     if (!runtime) return;
     char source[8192]; memset(source, ' ', sizeof(source)); memcpy(source, "true", 4);
-    fail_at = attempts + 1;
+    cut_arm(&engine_cut, attempts + 1);
     check(os64_js_run(runtime, source, sizeof(source), "allocation.js", &outcome) == OS64_JS_HOST_FAILURE,
           "source buffer allocation failure is host failure");
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     check(os64_js_eval(runtime, "true", 4, "after", &outcome) == OS64_JS_FAILED_RUNTIME,
           "allocation failure retires runtime");
     os64_js_destroy(runtime);
@@ -385,9 +385,9 @@ static void compile_failure_sweep(const char *name, const char *source)
     JS_FreeValue(context, whole);
     unsigned out_of_memory = 0, wrong = 0;
     for (size_t cut = 1; cut <= count; cut++) {
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         JSValue value = JS_Eval(context, source, length, "compile.js", JS_EVAL_TYPE_GLOBAL);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (!JS_IsException(value)) {
             int32_t got = 0;
             if (JS_ToInt32(context, &got, value) != 0 || got != expected) {
@@ -656,12 +656,12 @@ static void file_cases(void)
         reset_io(source);
         runtime = create_fixture(&config);
         if (!runtime) return;
-        fail_at = attempts + mode + 1;
+        cut_arm(&engine_cut, attempts + mode + 1);
         check(os64_js_run_file(runtime, "allocation.js", &outcome) == OS64_JS_HOST_FAILURE &&
               input_closes == 1, "file initial and growth allocation failures close input");
         check(input_position == (mode == 0 ? 0 : 4096),
               "growth allocation refusal follows the confirmed extra input byte");
-        fail_at = 0; os64_js_destroy(runtime);
+        cut_disarm(&engine_cut); os64_js_destroy(runtime);
         check(live == 0, "file allocation failure reclaims buffers and engine");
     }
     reset_io("throw Error('file exception')");
@@ -872,10 +872,10 @@ static void transaction_descriptor_cases(void)
               JS_SetPropertyStr(context, global, "console", JS_DupValue(context, console)) > 0,
               "transaction accessor descriptors prepared");
         size_t before = attempts;
-        if (refused != 0) fail_at = attempts + refused;
+        if (refused != 0) cut_arm(&engine_cut, attempts + refused);
         os64_js_status_t result = os64_js_install_output(runtime, 42,
             OS64_JS_OUTPUT_PRINT | OS64_JS_OUTPUT_CONSOLE, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (refused == 0) {
             inventory = attempts - before;
             check(result == OS64_JS_OK, "accessor replacement allocation inventory succeeds");
@@ -968,10 +968,10 @@ static void setup_allocation_cases(void)
             if (!runtime) return;
             JSContext *inspection = mode == 1 ? os64_js_context(runtime, OS64_JS_ABI_ID, &outcome) : NULL;
             JSValue global = inspection ? JS_GetGlobalObject(inspection) : JS_UNDEFINED;
-            fail_at = attempts + i;
+            cut_arm(&engine_cut, attempts + i);
             result = mode == 0 ? os64_js_install_args(runtime, 3, args, &outcome) :
                 os64_js_install_output(runtime, 42, OS64_JS_OUTPUT_PRINT | OS64_JS_OUTPUT_CONSOLE, &outcome);
-            fail_at = 0;
+            cut_disarm(&engine_cut);
             check(result == OS64_JS_HOST_FAILURE, "installer allocation refusal is sticky host failure");
             if (mode == 1) {
                 /* The context was borrowed before failure for native inspection;
@@ -1084,9 +1084,9 @@ static void intl_first_sweep(const os64_js_config_t *config, const char *setup, 
         JS_FreeValue(context, global);
         check(os64_js_task_begin(runtime, OS64_JS_ABI_ID, "intl first", &outcome) == OS64_JS_OK, "the first construction's task opens");
         size_t before = attempts;
-        if (i > 0) fail_at = attempts + i;
+        if (i > 0) cut_arm(&engine_cut, attempts + i);
         os64_js_status_t result = os64_js_call(runtime, OS64_JS_ABI_ID, function, JS_UNDEFINED, 0, NULL, NULL, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (i == 0) {
             inventory = attempts - before;
             check(result == OS64_JS_OK, "a realm's first construction loads the data");
@@ -1239,9 +1239,9 @@ static void intl_cases(void)
         if (runtime == NULL) return;
         JSContext *inspection = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
         JSValue global = JS_GetGlobalObject(inspection);
-        fail_at = attempts + i;
+        cut_arm(&engine_cut, attempts + i);
         os64_js_status_t result = os64_js_install_intl(runtime, "en-US", &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         JSValue intl = JS_GetPropertyStr(inspection, global, "Intl");
         check(result == OS64_JS_HOST_FAILURE && JS_IsUndefined(intl),
               "an Intl install refused an allocation is a sticky failure and defines nothing");
@@ -2004,9 +2004,9 @@ static void module_sweep_cases(void)
         os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID, &runtime, &outcome);
         if (!runtime) { check(false, "sweep runtime"); return; }
         module_scenario_compile(runtime, graph);
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         module_scenario_run(runtime, graph);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         os64_js_teardown_report_t report;
         os64_js_destroy_report(runtime, &report);
         failed += live != 0;
@@ -2087,9 +2087,9 @@ static void module_watch_sweep_cases(void)
         os64_js_module_compile(runtime, OS64_JS_ABI_ID, source, strlen(source), "https://m.test/watched.js", NULL,
                                &module, &outcome);
         size_t start = attempts;
-        if (cut > 0) fail_at = attempts + cut;
+        if (cut > 0) cut_arm(&engine_cut, attempts + cut);
         bool reported = module != NULL && module_watch_scenario(runtime, module);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (cut == 0) {
             inventory = attempts - start;
             check(reported, "uncut, a watched module's late failure is its failing task's outcome");
@@ -2181,9 +2181,9 @@ static void bytecode_keep_sweep(const char *name, const char *source)
     for (size_t cut = 1; cut <= inventory; cut++) {
         runtime = create_fixture(&config);
         bc = (os64_js_bytecode_t){.keep = true};
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         os64_js_status_t result = os64_js_run_bytecode(runtime, source, strlen(source), "sweep.js", &bc, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         bool bad = false;
         if (result == OS64_JS_OK && bc.kept == NULL) {
             absorbed++;
@@ -2238,9 +2238,9 @@ static void bytecode_read_sweep(const char *name, const char *source)
     for (size_t cut = 1; cut <= inventory; cut++) {
         runtime = create_fixture(&config);
         bc = (os64_js_bytecode_t){.blob = blob, .blob_length = length};
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         os64_js_status_t result = os64_js_run_bytecode(runtime, source, strlen(source), "read.js", &bc, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         bool bad = result != OS64_JS_HOST_FAILURE;
         os64_js_destroy(runtime);
         bad |= live != held;
@@ -2412,9 +2412,9 @@ static void module_bytecode_keep_sweep(const char *name, const char *source)
         swept++;
         runtime = create_fixture(&config);
         bc = (os64_js_bytecode_t){.keep = true};
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         os64_js_status_t result = module_bytecode_compile(runtime, source, &bc, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         bool bad = result != OS64_JS_OK && result != OS64_JS_HOST_FAILURE;
         if (result == OS64_JS_OK && bc.kept == NULL) absorbed++;
         os64_js_destroy(runtime);
@@ -2462,9 +2462,9 @@ static void module_bytecode_read_sweep(const char *name, const char *source)
     for (size_t cut = 1; cut <= inventory; cut++) {
         runtime = create_fixture(&config);
         bc = (os64_js_bytecode_t){.blob = blob, .blob_length = length};
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         os64_js_status_t result = module_bytecode_compile(runtime, source, &bc, &outcome);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         bool bad = result != OS64_JS_HOST_FAILURE;
         os64_js_destroy(runtime);
         bad |= live != held;
@@ -2725,8 +2725,8 @@ static void owner_failure_host_cases(void)
             check(js_owner_runtime_create_with_failure_records(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,
                 (JSOwnerLimits){3,3,1},&runtime,&out)==OS64_JS_OK &&
                 js_owner_runtime_primary_ticket(runtime,&primary)==JS_OWNER_OK,"checked failures: reserved child failure fixture");
-            child=(JSOwnerTicket){{91,92},93};fail_at=attempts+cut;
-            os64_js_status_t result=js_owner_runtime_child(runtime,OS64_JS_ABI_ID,1,&child,&out);fail_at=0;
+            child=(JSOwnerTicket){{91,92},93};cut_arm(&engine_cut, attempts+cut);
+            os64_js_status_t result=js_owner_runtime_child(runtime,OS64_JS_ABI_ID,1,&child,&out);cut_disarm(&engine_cut);
             check(js_owner_runtime_observe_failure(runtime,OS64_JS_ABI_ID,&snapshot)==OS64_JS_OK,
                 "checked failures: allocation refusal still permits scalar diagnostics");
             if(result==OS64_JS_OK)check(snapshot.original.status==OS64_JS_OK,"checked failures: successful allocation cut invents no failure");
@@ -2739,10 +2739,10 @@ static void owner_failure_host_cases(void)
         }
         printf("checked failures: policy%u %zu child allocation cuts balanced\n",policy,cuts);
         for(size_t cut=1;cut<=3;cut++) {
-            runtime=(void *)1;fail_at=attempts+cut;
+            runtime=(void *)1;cut_arm(&engine_cut, attempts+cut);
             check(js_owner_runtime_create_with_failure_records(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,
                 (JSOwnerLimits){3,3,1},&runtime,&out)==OS64_JS_HOST_FAILURE && !runtime,
-                "checked failures: wrapper metadata and engine construction refusal publish no runtime");fail_at=0;
+                "checked failures: wrapper metadata and engine construction refusal publish no runtime");cut_disarm(&engine_cut);
             check(live==baseline && live_bytes==bytes,"checked failures: explicit diagnostic construction refusal balances storage");
         }
     }
@@ -2850,9 +2850,9 @@ static JSValue owner_callback_host_capture(JSOwnerRuntimeScope *scope,JSContext 
     if(s->mode==3)owner_invocation_table->_last_token=UINT64_MAX;
     size_t initial=attempts;JSOwnerCallbackKey key={91,92};JSOwnerRuntimeMetadata before,after;
     owner_callback_assert(js_owner_runtime_metadata(s->runtime,&before),"checked callbacks: passive capture metadata baseline");
-    if(!s->allocating){clock_error=-97;fail_at=attempts+1;}
+    if(!s->allocating){clock_error=-97;cut_arm(&engine_cut, attempts+1);}
     JSOwnerStatus result=js_owner_callback_capture(scope,OS64_JS_ABI_ID,value,&key);
-    if(!s->allocating){clock_error=0;fail_at=0;}
+    if(!s->allocating){clock_error=0;(void)cut_end(&engine_cut);}
     if(s->mode==2 || s->mode==3) {
         owner_callback_assert(result==JS_OWNER_EXHAUSTED && key.incarnation==91 && key.serial==92 &&
             js_owner_runtime_metadata(s->runtime,&after) && before.summary.tickets==after.summary.tickets && before.summary.unknown_escape==after.summary.unknown_escape,
@@ -2900,9 +2900,9 @@ static void owner_callback_host_cases(void)
         unsigned calls=0;
         owner_callback_assert(js_owner_callback_invoke(quiet.runtime,OS64_JS_ABI_ID,quiet.key,quiet.ticket,owner_callback_never,&calls,&out)==OS64_JS_OK && calls==1,
             "checked callbacks: earlier live record survives callback namespace exhaustion");
-        size_t initial=attempts;clock_error=-97;fail_at=attempts+1;owner_realm_loan_fault=1;
+        size_t initial=attempts;clock_error=-97;cut_arm(&engine_cut, attempts+1);owner_realm_loan_fault=1;
         JSOwnerStatus closed=js_owner_callback_close(quiet.runtime,OS64_JS_ABI_ID,quiet.key);
-        clock_error=0;fail_at=0;owner_realm_loan_fault=0;
+        clock_error=0;(void)cut_end(&engine_cut);owner_realm_loan_fault=0;
         owner_callback_assert(closed==JS_OWNER_OK && attempts==initial && js_owner_callback_summary(quiet.runtime,&counts) && !counts.live && !counts.closing,
             "checked callbacks: idle close uses reserved storage and no clock allocation or extra loan");
         os64_js_teardown_report_t report;os64_js_destroy_report(quiet.runtime,&report);
@@ -2946,9 +2946,9 @@ static void owner_callback_host_cases(void)
                 OwnerCallbackHost state={0};owner_callback_host_create(&state,&config,policy,1);
                 if(phase)owner_callback_assert(js_owner_runtime_with_settings(state.runtime,OS64_JS_ABI_ID,state.ticket,&state.ticket,
                     owner_callback_host_capture,&state,&out)==OS64_JS_OK,"checked callbacks: real capture before invocation allocation cut");
-                state.allocating=true;fail_at=attempts+cut;
+                state.allocating=true;cut_arm(&engine_cut, attempts+cut);
                 result=phase?js_owner_callback_invoke(state.runtime,OS64_JS_ABI_ID,state.key,state.ticket,owner_callback_host_allocate,&state,&out):
-                    js_owner_runtime_with_settings(state.runtime,OS64_JS_ABI_ID,state.ticket,&state.ticket,owner_callback_host_capture,&state,&out);fail_at=0;
+                    js_owner_runtime_with_settings(state.runtime,OS64_JS_ABI_ID,state.ticket,&state.ticket,owner_callback_host_capture,&state,&out);cut_disarm(&engine_cut);
                 JSOwnerRuntimeMetadata m;
                 owner_callback_assert((result==OS64_JS_OK || result==OS64_JS_EXCEPTION || result==OS64_JS_LIMIT || result==OS64_JS_HOST_FAILURE) &&
                     js_owner_callback_summary(state.runtime,&counts) && !counts.closing && !counts.invocations &&
@@ -2972,8 +2972,8 @@ static void owner_callback_host_cases(void)
         owner_callback_reuse_block=NULL;owner_callback_reuse_size=0;
         owner_callback_assert(!report.leaked && live==baseline && live_bytes==bytes,"checked callbacks: forced wrapper-slab cohort balances after both engine lifetimes");
         for(unsigned cut=1;cut<=3;cut++) {
-            os64_js_runtime_t *runtime=(void *)1;fail_at=attempts+cut;
-            os64_js_status_t result=js_owner_runtime_create_with_callbacks(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,(JSOwnerLimits){1,2,2},64,&runtime,&out);fail_at=0;
+            os64_js_runtime_t *runtime=(void *)1;cut_arm(&engine_cut, attempts+cut);
+            os64_js_status_t result=js_owner_runtime_create_with_callbacks(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,(JSOwnerLimits){1,2,2},64,&runtime,&out);cut_disarm(&engine_cut);
             owner_callback_assert(result==OS64_JS_HOST_FAILURE && !runtime && live==baseline && live_bytes==bytes,
                 "checked callbacks: wrapper metadata and initial engine allocation refusals publish no runtime");
         }
@@ -3027,8 +3027,8 @@ static void owner_invocation_host_cases(void)
             js_owner_runtime_primary_ticket(runtime,&a)==JS_OWNER_OK && js_owner_runtime_child(runtime,OS64_JS_ABI_ID,1,&b,&out)==OS64_JS_OK &&
             os64_js_task_begin(runtime,OS64_JS_ABI_ID,"actual role metadata",&out)==OS64_JS_OK,"checked invocation: per-owner loan fixture");
         OwnerInvocationCase s={.runtime=runtime,.entry=a,.incumbent=b};owner_invocation_observe=true;owner_invocation_admissions=0;
-        size_t initial=attempts;fail_at=attempts+1;
-        os64_js_status_t result=js_owner_runtime_with_settings(runtime,OS64_JS_ABI_ID,a,&b,owner_invocation_host_body,&s,&out);fail_at=0;
+        size_t initial=attempts;cut_arm(&engine_cut, attempts+1);
+        os64_js_status_t result=js_owner_runtime_with_settings(runtime,OS64_JS_ABI_ID,a,&b,owner_invocation_host_body,&s,&out);(void)cut_end(&engine_cut);
         owner_invocation_observe=false;owner_invocation_table=NULL;
         owner_invocation_assert(result==OS64_JS_OK && owner_invocation_admissions==2 && s.calls==1 && attempts==initial,
             "checked invocation: role admission and empty body allocate no hidden storage");
@@ -3059,8 +3059,8 @@ static void owner_invocation_host_cases(void)
         for(size_t cut=1;cut<=cuts;cut++) {
             owner_invocation_assert(js_owner_runtime_create(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,(JSOwnerLimits){1,1,2},&runtime,&out)==OS64_JS_OK &&
                 js_owner_runtime_primary_ticket(runtime,&a)==JS_OWNER_OK && os64_js_task_begin(runtime,OS64_JS_ABI_ID,"native allocation cut",&out)==OS64_JS_OK,
-                "checked invocation: allocation cut fixture");s=(OwnerInvocationCase){.runtime=runtime};fail_at=attempts+cut;
-            result=js_owner_runtime_with_settings(runtime,OS64_JS_ABI_ID,a,&a,owner_invocation_allocate,&s,&out);fail_at=0;JSOwnerRuntimeMetadata m;
+                "checked invocation: allocation cut fixture");s=(OwnerInvocationCase){.runtime=runtime};cut_arm(&engine_cut, attempts+cut);
+            result=js_owner_runtime_with_settings(runtime,OS64_JS_ABI_ID,a,&a,owner_invocation_allocate,&s,&out);cut_disarm(&engine_cut);JSOwnerRuntimeMetadata m;
             owner_invocation_assert(s.calls==1 && (result==OS64_JS_OK || result==OS64_JS_EXCEPTION || result==OS64_JS_HOST_FAILURE || result==OS64_JS_LIMIT) &&
                 js_owner_runtime_metadata(runtime,&m) && !m.summary.loans && !m.summary.unknown_escape,
                 "checked invocation: allocation faults clean temporary values and both role loans");
@@ -3079,9 +3079,9 @@ static JSValue owner_settings_quiet(JSOwnerRuntimeScope *scope,JSContext *contex
 {
     (void)context;OwnerSettingsCase *s=opaque;JSOwnerRuntimeMetadata before,after;JSOwnerSettingsSnapshot snapshot;
     owner_settings_assert(js_owner_runtime_metadata(s->runtime,&before),"checked settings: read metadata before passive observation");
-    size_t initial=attempts;clock_error=-97;fail_at=attempts+1;owner_realm_loan_fault=1;
+    size_t initial=attempts;clock_error=-97;cut_arm(&engine_cut, attempts+1);owner_realm_loan_fault=1;
     JSOwnerStatus result=js_owner_scope_settings(scope,OS64_JS_SETTINGS_ENTRY,&snapshot);
-    clock_error=0;fail_at=0;owner_realm_loan_fault=0;
+    clock_error=0;(void)cut_end(&engine_cut);owner_realm_loan_fault=0;
     owner_settings_assert(result==JS_OWNER_OK && snapshot.kind==JS_OWNER_SETTINGS_MAPPED && snapshot.realm.primary &&
         owner_settings_id(snapshot.admitting_owner,s->ticket.owner) && owner_settings_id(snapshot.realm.owner,s->ticket.owner) &&
         attempts==initial && js_owner_runtime_metadata(s->runtime,&after) && before.summary.tickets==after.summary.tickets &&
@@ -3143,7 +3143,7 @@ static void owner_provider_host_cases(void)
             s=owner_provider_state(runtime,ticket,&out,owner_provider_assert);owner_provider_register(&s);s.command=cached;
             owner_provider_assert(owner_provider_invoke(&s)==OS64_JS_OK && s.loads==2,
                 "checked providers: graph compiles uncut before runtime provider fault");s.mode=7;s.command=NULL;
-            fail_at=attempts+cut;os64_js_status_t result=owner_provider_invoke(&s);fail_at=0;JSOwnerRuntimeMetadata m;
+            cut_arm(&engine_cut, attempts+cut);os64_js_status_t result=owner_provider_invoke(&s);cut_disarm(&engine_cut);JSOwnerRuntimeMetadata m;
             owner_provider_assert((result==OS64_JS_OK || result==OS64_JS_EXCEPTION || result==OS64_JS_UNHANDLED_REJECTION || result==OS64_JS_HOST_FAILURE || result==OS64_JS_LIMIT) &&
                 s.calls==2 && s.loads==2 && js_owner_runtime_metadata(runtime,&m) && !m.summary.loans && !m.summary.unknown_escape,
                 "checked providers: allocation faults preserve task cleanup and pure provider export boundary");
@@ -3160,7 +3160,7 @@ static void owner_provider_host_cases(void)
                 "checked providers: source-copy and base-return allocation failure fixture");
             s=owner_provider_state(runtime,ticket,&out,owner_provider_assert);owner_provider_register(&s);
             if(phase){s.mode=3;s.before_base=owner_provider_fail_next;}else s.after_source=owner_provider_fail_next;
-            os64_js_status_t result=owner_provider_invoke(&s);fail_at=0;JSOwnerRuntimeMetadata m;
+            os64_js_status_t result=owner_provider_invoke(&s);cut_disarm(&engine_cut);JSOwnerRuntimeMetadata m;
             owner_provider_assert(result==OS64_JS_LIMIT && (phase?s.bases==1:s.loads==1) &&
                 js_owner_runtime_metadata(runtime,&m) && !m.summary.loans && m.summary.unknown_escape==(phase!=0),
                 "checked providers: native source-copy or raw base-return failure retains global verdict and export classification");
@@ -3216,7 +3216,7 @@ static void owner_task_host_cases(void)
                 JSContext *context=NULL;
                 owner_task_assert(js_owner_runtime_scoped_run(runtime,OS64_JS_ABI_ID,ticket,"export",owner_task_export,&context,&out)==OS64_JS_OK,
                     "checked tasks: prepare legacy allocator-failure fixture");
-                fail_at=attempts+1;void *block=js_malloc(context,4096);fail_at=0;
+                cut_arm(&engine_cut, attempts+1);void *block=js_malloc(context,4096);cut_disarm(&engine_cut);
                 owner_task_assert(!block,"checked tasks: raw allocator failure outside wrapper observation");if(block)js_free(context,block);
                 JSValue error=JS_GetException(context);JS_FreeValue(context,error);owner_realm_loan_fault=1;
                 owner_task_assert(owner_task_invoke(&s)==OS64_JS_HOST_FAILURE && !s.calls,
@@ -3260,7 +3260,7 @@ static void owner_task_host_cases(void)
             owner_task_assert(js_owner_runtime_create(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,(JSOwnerLimits){1,2,1},&runtime,&out)==OS64_JS_OK &&
                 js_owner_runtime_primary_ticket(runtime,&ticket)==JS_OWNER_OK,"checked tasks: allocating task failure fixture");
             OwnerTaskCase s=owner_task_state(runtime,ticket,&out,owner_task_assert);s.source=code;
-            fail_at=attempts+cut;os64_js_status_t result=owner_task_invoke(&s);fail_at=0;JSOwnerRuntimeMetadata m;
+            cut_arm(&engine_cut, attempts+cut);os64_js_status_t result=owner_task_invoke(&s);cut_disarm(&engine_cut);JSOwnerRuntimeMetadata m;
             owner_task_assert((result==OS64_JS_OK || result==OS64_JS_EXCEPTION || result==OS64_JS_HOST_FAILURE || result==OS64_JS_LIMIT) && s.calls==1 &&
                 js_owner_runtime_metadata(runtime,&m) && !m.summary.loans && !m.summary.unknown_escape &&
                 os64_js_task_end(runtime,OS64_JS_ABI_ID,&out)!=OS64_JS_OK,
@@ -3324,7 +3324,7 @@ static void owner_rejection_host_cases(void)
                 JSContext *context=NULL;
                 check(js_owner_runtime_scoped_run(runtime,OS64_JS_ABI_ID,ticket,"export",owner_rejection_export,&context,&out)==OS64_JS_OK,
                     "checked rejections: prepare raw allocator compatibility test");
-                fail_at=attempts+1;void *block=js_malloc(context,4096);fail_at=0;
+                cut_arm(&engine_cut, attempts+1);void *block=js_malloc(context,4096);cut_disarm(&engine_cut);
                 check(!block,"checked rejections: raw engine allocator failed outside wrapper observation");if(block)js_free(context,block);
                 JSValue error=JS_GetException(context);JS_FreeValue(context,error);owner_realm_loan_fault=1;
                 check(owner_rejection_consume(&s)==OS64_JS_HOST_FAILURE && s.consumed && !s.calls && !s.reason_freed,
@@ -3390,7 +3390,7 @@ static void owner_rejection_host_cases(void)
                 js_owner_runtime_set_script_host(runtime,OS64_JS_ABI_ID,ticket,&host,&out)==OS64_JS_OK,
                 "checked rejections: consumer allocation-cut fixture");
             OwnerRejectionCase s=owner_rejection_state(runtime,ticket,&out,owner_runtime_assert);owner_rejection_enqueue(&s);s.mode=6;
-            fail_at=attempts+cut;os64_js_status_t result=owner_rejection_consume(&s);fail_at=0;
+            cut_arm(&engine_cut, attempts+cut);os64_js_status_t result=owner_rejection_consume(&s);cut_disarm(&engine_cut);
             check((result==OS64_JS_OK || result==OS64_JS_EXCEPTION || result==OS64_JS_HOST_FAILURE || result==OS64_JS_LIMIT) &&
                 s.consumed && s.calls==1 && s.reason_freed==1 && js_owner_runtime_metadata(runtime,&metadata) &&
                 !metadata.summary.loans && !metadata.summary.unknown_escape,
@@ -3415,7 +3415,7 @@ static os64_js_status_t owner_setup_never_installer(JSOwnerRuntimeScope *scope,J
 static JSValue owner_setup_raw_allocator(JSOwnerRuntimeScope *scope,JSContext *context,void *opaque)
 {
     (void)scope;OwnerSetupCase *s=opaque;
-    fail_at=attempts+1;void *block=js_malloc(context,4096);fail_at=0;
+    cut_arm(&engine_cut, attempts+1);void *block=js_malloc(context,4096);cut_disarm(&engine_cut);
     check(!block,"checked setup: raw allocator failure fixture");
     if(block)js_free(context,block);
     JSValue error=JS_GetException(context);JS_FreeValue(context,error);
@@ -3446,8 +3446,8 @@ static void owner_setup_failure_cases(void)
                 js_owner_runtime_stage(runtime,OS64_JS_ABI_ID,1,&ticket,&out)==OS64_JS_OK &&
                 js_owner_runtime_duplicate(runtime,ticket,&kept)==JS_OWNER_OK,"checked setup: allocation-refusal fixture");
             s=(OwnerSetupCase){.runtime=runtime,.ticket=ticket,.outer=&out,.check=owner_runtime_assert,.loans=1};
-            fail_at=attempts+cut;
-            os64_js_status_t result=js_owner_runtime_setup(runtime,OS64_JS_ABI_ID,ticket,owner_setup_failure_body,&s,&out);fail_at=0;
+            cut_arm(&engine_cut, attempts+cut);
+            os64_js_status_t result=js_owner_runtime_setup(runtime,OS64_JS_ABI_ID,ticket,owner_setup_failure_body,&s,&out);cut_disarm(&engine_cut);
             check((result==OS64_JS_HOST_FAILURE || result==OS64_JS_LIMIT || result==OS64_JS_EXCEPTION) && s.calls==1 &&
                 js_owner_runtime_owner(runtime,kept,&state)==JS_OWNER_OK && state.staged && state.retired &&
                 js_owner_runtime_metadata(runtime,&m) && !m.summary.loans && !m.summary.unknown_escape &&
@@ -3535,9 +3535,9 @@ static void owner_scope_failure_cases(void)
                 (JSOwnerLimits){1,2,1},&runtime,&out)==OS64_JS_OK &&
                 js_owner_runtime_primary_ticket(runtime,&ticket)==JS_OWNER_OK,"owner scopes: allocation-refusal fixture");
             state=(OwnerScopeCase){.runtime=runtime,.ticket=ticket,.owner=ticket.owner};
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             os64_js_status_t result=js_owner_runtime_scoped_run(runtime,OS64_JS_ABI_ID,ticket,"scope-alloc.js",
-                owner_scope_failure_body,&state,&out);fail_at=0;
+                owner_scope_failure_body,&state,&out);cut_disarm(&engine_cut);
             JSOwnerRuntimeMetadata m;
             check(state.calls==1 && (result==OS64_JS_HOST_FAILURE || result==OS64_JS_LIMIT || result==OS64_JS_EXCEPTION) &&
                 js_owner_runtime_metadata(runtime,&m) && !m.summary.loans && !m.summary.tickets &&
@@ -3597,9 +3597,9 @@ static void owner_realm_failure_cases(void)
                 (JSOwnerLimits){3,2,1},&runtime,&out)==OS64_JS_OK,"realm owners: fresh child allocation-cut runtime");
             JSOwnerTicket primary,sentinel={{81,82},83};ticket=sentinel;
             check(js_owner_runtime_primary_ticket(runtime,&primary)==JS_OWNER_OK,"realm owners: live sibling before failed admission");
-            fail_at=attempts+i;
+            cut_arm(&engine_cut, attempts+i);
             os64_js_status_t status=js_owner_runtime_child(runtime,OS64_JS_ABI_ID,1,&ticket,&out);
-            fail_at=0;
+            cut_disarm(&engine_cut);
             JSOwnerRuntimeMetadata m;JSOwnerRealmSnapshot view;
             check(js_owner_runtime_metadata(runtime,&m) && m.summary.owners==2 && !m.summary.loans &&
                 js_owner_runtime_owner(runtime,primary,&view)==JS_OWNER_OK && owner_realm_id_equal(view.owner,primary.owner),
@@ -3658,10 +3658,10 @@ static void owner_admission_failure_cases(void)
         size_t cuts=attempts-start;
         os64_js_destroy(runtime);
         for(size_t i=1;i<=cuts;i++) {
-            runtime=(void *)1; fail_at=attempts+i;
+            runtime=(void *)1; cut_arm(&engine_cut, attempts+i);
             os64_js_status_t status=js_owner_runtime_create(&config,(os64_js_teardown_policy_t)policy,
                 OS64_JS_ABI_ID,(JSOwnerLimits){3,5,2},&runtime,&out);
-            fail_at=0;
+            cut_disarm(&engine_cut);
             if(status==OS64_JS_OK) os64_js_destroy(runtime);
             else check(!runtime && (status==OS64_JS_HOST_FAILURE || status==OS64_JS_LIMIT),
                 "owner admission: failed construction publishes no partial runtime");
@@ -3696,10 +3696,10 @@ static void owner_runtime_failure_cases(void)
         check(js_owner_incarnation_next(&before)==JS_OWNER_OK,"runtime identity: bracket failed admission");
         os64_js_runtime_t *runtime=(void *)1; os64_js_outcome_t out;
         size_t base=live,bytes=live_bytes;
-        fail_at=attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         check(os64_js_create_with_teardown(&config,(os64_js_teardown_policy_t)policy,OS64_JS_ABI_ID,&runtime,&out)==OS64_JS_HOST_FAILURE && !runtime,
             "runtime identity: failed allocation publishes no runtime");
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(js_owner_incarnation_next(&after)==JS_OWNER_OK && after==before+2 && live==base && live_bytes==bytes,
             "runtime identity: failed admission burns ID without leaking wrapper");
     }
@@ -3940,10 +3940,10 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc >= 2 && !strcmp(argv[1], "--raw-construction")) {
-        fail_at = attempts + (argc == 3 ? strtoul(argv[2], NULL, 10) : 12);
+        cut_arm(&engine_cut, attempts + (argc == 3 ? strtoul(argv[2], NULL, 10) : 12));
         JSRuntime *engine = JS_NewRuntime();
         JSContext *context = JS_NewContext(engine);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (context) JS_FreeContext(context);
         JS_FreeRuntime(engine);
         check(context == NULL && live == 0, "raw engine reclaims context prototype allocation failure");

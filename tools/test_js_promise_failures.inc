@@ -19,9 +19,9 @@ static void promise_failure_cases(void)
             check(os64_js_realm_task_begin(f.realm[0],OS64_JS_ABI_ID,"promise-failure",&out)==OS64_JS_OK,
                   "Promise failure: task begins before injection");
             size_t start=attempts;
-            if(cut)fail_at=start+cut;
+            if(cut)cut_arm(&engine_cut, start+cut);
             os64_js_status_t status=os64_js_realm_call(f.realm[0],OS64_JS_ABI_ID,fn,JS_UNDEFINED,0,NULL,NULL,&out);
-            fail_at=0;
+            cut_disarm(&engine_cut);
             if(!cut)inventory=attempts-start;
             check(status==(cut?OS64_JS_HOST_FAILURE:OS64_JS_OK),
                   "Promise failure: allocation refusal remains terminal and classified");

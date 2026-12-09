@@ -52,10 +52,10 @@ static void custom_allocation_cases(void)
         custom_script(&f, "window.L=[];document.getElementById('box').innerHTML='<x-s a=1></x-s>';",
                       "custom-cut-setup");
         size_t target = dom_attempts + cut;
-        dom_fail_at = target;
+        cut_arm(&binding_cut, target);
         os64_js_outcome_t outcome;
         os64_js_run(f.runtime, kDefine, sizeof(kDefine) - 1, "custom-cut.js", &outcome);
-        bool reached = dom_cut_end();
+        bool reached = cut_end(&binding_cut);
         os64_dom_script_ended(f.binding, "custom-cut.js", &outcome);
         for (int i = 0; i < 8 && outcome.jobs_pending; i++)
             os64_js_drain_jobs(f.runtime, UINT64_MAX, &outcome);

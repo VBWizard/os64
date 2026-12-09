@@ -238,11 +238,11 @@ static void dom_listener_settings_cases(void)
                 JS_RunGC(JS_GetRuntime(b));
                 realm_script(listener_settings_realms[0], "assert(weak.deref()===undefined);", "listener settings: captured edge participates in cycle collection");
                 for (unsigned cut = 1; cut <= 3; cut++) {
-                    dom_fail_at = dom_attempts + cut;
+                    cut_arm(&binding_cut, dom_attempts + cut);
                     const char *registration = "D.addEventListener('cut',B.listener)";
                     check(os64_js_realm_run(listener_settings_realms[0], registration, strlen(registration), "listener-allocation-cut", &out)
                           == OS64_JS_EXCEPTION, "listener settings: native registration allocation refusal");
-                    dom_fail_at = 0;
+                    cut_disarm(&binding_cut);
                     os64_dom_script_ended(bindings[0], "listener-allocation-cut", &out);
                 }
             } else if (mode <= 4) {

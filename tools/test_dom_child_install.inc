@@ -76,10 +76,10 @@ static void child_install_close(ChildInstallFixture *f, int policy)
 static os64_dom_child_t child_install_attempt(ChildInstallFixture *f, os64_js_outcome_t *out)
 {
     unsigned before=f->providers;
-    if(f->cut) dom_fail_at=dom_attempts+f->cut;
+    if(f->cut) cut_arm(&binding_cut, dom_attempts+f->cut);
     os64_dom_child_t child=os64_dom_create_child(f->cluster,f->pending.document,f->pending.state,
                                                &f->options,&f->installation,out);
-    dom_fail_at=0;
+    cut_disarm(&binding_cut);
     check(f->providers==before,"child install: bootstrap never calls external providers");
     return child;
 }
@@ -348,9 +348,9 @@ static void dom_child_install_engine_cases(void)
         f.pending=child_install_document();
         /* Binding header is the first target allocation; the next allocation
          * is the fresh engine context. This is actual host OOM, not a cap. */
-        fail_at=attempts+2;
+        cut_arm(&engine_cut, attempts+2);
         child=child_install_attempt(&f,&out);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(child.state==OS64_DOM_CHILD_RUNTIME_FAILED && !child.consumed,
               "child install: engine context host OOM preserves unconsumed backing and sticky failure");
         child_install_unconsumed(&f.pending,child);

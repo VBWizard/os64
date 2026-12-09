@@ -512,9 +512,9 @@ static void attributes_quota_cases(void)
             char source[256];
             snprintf(source, sizeof(source), "try{%s;globalThis.done=true}catch(e){if(e.name!=='QuotaExceededError')"
                      "throw e;globalThis.done=false}", kRefused[r]);
-            dom_fail_at = dom_attempts + cut;
+            cut_arm(&binding_cut, dom_attempts + cut);
             dom_script(&f, source, "refused: an allocation cut");
-            bool reached = dom_cut_end();
+            bool reached = cut_end(&binding_cut);
             dom_script(&f, ATTR_ASSERT
                 "if(done){assert(a.ownerElement===null&&a.value==='old','done: detached with its value');"
                 "assert(fresh.ownerElement===(b.getAttributeNode('class')===fresh?b:null))}"

@@ -1581,7 +1581,8 @@ static void script_lifecycle(void) {
 }
 static void native_refusals(void) {
     unsigned refused_model=0, refused_layout=0, survived=0;
-    for(size_t cut=1;cut<=160;cut++) {
+    // Until a cut no allocation of the rebuild meets: that rebuild completes.
+    for(size_t cut=1;;cut++) {
         probe_page("<style>h1{color:red}</style><h1 id=heading>old text</h1>"
             "<a id=old href=/old>old link</a><input id=field value=keep>",false);
         FormWidget *field=probe_field("field");
@@ -1591,9 +1592,9 @@ static void native_refusals(void) {
         os64_html_node_t *heading=probe_id("heading");
         const char *old_text=heading->first_child->text;
         check(os64_html_set_text(g.page.way.doc,heading->first_child,"new text",8)==OS64_HTML_OK,"native mutation succeeds");
-        fail_at=attempts+cut;
+        cut_arm(&engine_cut, attempts+cut);
         bool rebuilt=script_rebuild();
-        fail_at=0;
+        bool reached=cut_end(&engine_cut);
         if(!rebuilt) {
             check(g.page.tree==old_tree && os64_streq(old_text,"old text"),"failed rebuild retains usable pinned layout bytes");
             if(g.page.model_version!=os64_html_version(g.page.way.doc)) {
@@ -1608,6 +1609,7 @@ static void native_refusals(void) {
         } else survived++;
         check(probe_field("field")==field && field->u.field.cursor==2,"failure sweep preserves existing field identity/caret");
         probe_drop();
+        if(!reached) break;
     }
     check(refused_model>0 && refused_layout>0 && survived>0,"allocation sweep crosses model, layout and successful rebuild paths");
     printf("Yonder refusal cuts: model=%u layout=%u completed=%u\n",refused_model,refused_layout,survived);
@@ -2752,9 +2754,9 @@ static void reclaim_browser_holders(void) {
     // widget refusal; the layout gate requires its matching document version.
     g.page.rendered_version=os64_html_version(page_doc(&g.page));
     check(page_lay_out(&g.page,800,600,g.zoom,NULL),"widget replacement layout builds");
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     forms_build();
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(g.nfw==2 && g.fw[0]==gone,"refused widget replacement retains the previous widget");
     // Release presentation/state owners before inspecting the retained widget:
     // neither an older nor a late model pin may mask its own node hold.
@@ -2881,9 +2883,9 @@ static void stylesheet_reuse(void) {
         for(int i=0; i<4; i++) arenas[i]=g.page.sheets[i].source->parsed.arena;
         check(os64_html_set_text(g.page.way.doc,probe_id("heading")->first_child,"new",3)==OS64_HTML_OK,
             "linked sheet fixture text changes");
-        if(cut) fail_at=attempts+cut;
+        if(cut) cut_arm(&engine_cut, attempts+cut);
         bool complete=script_rebuild();
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!complete) {
             refused++;
             check(g.page.sheets[0].source->parsed.arena==arenas[0] && g.page.sheets[0].ready,
@@ -2928,10 +2930,10 @@ static void bounded_resources(void) {
     probe_drop();
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true)==NULL,
         "a script host the heap refuses publishes nothing");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     probe_drop();
     size_t count=4097, one=sizeof("<script></script>")-1;
     char *many=malloc(count*one+1);
@@ -5750,7 +5752,7 @@ static void loop_view_history_short(void) {
         loop_page(page);
         if(!loop_settle() || g.page.tree==NULL) { check(false,"history short: the page arrives"); loop_drop(); return; }
         size_t start=attempts;
-        if(cut) fail_at=attempts+cut;
+        if(cut) cut_arm(&engine_cut, attempts+cut);
         input_click_at("a");
         view_turns();
         if(!cut) check(g.way.depth==1 && g.way.ahead==1 && os64_streq(g.page.way.url,"http://fixture.test/one#r"),
@@ -5758,7 +5760,9 @@ static void loop_view_history_short(void) {
         moved+=g.way.depth>0;
         click_back(NULL,NULL);            // a person's traversal, under the same cut
         view_turns();
-        fail_at=0;
+        // The run that measured the count warmed what the later runs then
+        // find made: the sweep ends at the first cut no allocation meets.
+        bool reached=cut_end(&engine_cut) || !cut;
         if(!cut) count=attempts-start;
         if(!cut) check(g.way.depth==0 && os64_streq(g.page.way.url,"http://fixture.test/final"),
                        "history short: and Back to where the page arrived");
@@ -5779,6 +5783,7 @@ static void loop_view_history_short(void) {
         }
         check(agree,"history short: the page and the window agree on the entries and the address");
         loop_drop();
+        if(!reached) break;
     }
     check(count>0 && moved>0 && asked>retired,"history short: the sweep reaches the session's allocations");
 }
@@ -6071,9 +6076,9 @@ static void loop_view_refetch_short(void) {
         loop_settle();
         view_turns();
         size_t start=attempts;
-        if(cut && cut<=clicked) fail_at=attempts+cut;
+        if(cut && cut<=clicked) cut_arm(&engine_cut, attempts+cut);
         click_back(NULL,NULL);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!cut) clicked=attempts-start;
         if(g.stream.active)
             post_arriving("<p id=out>-</p><script src=wait.js></script><script>document.getElementById('out')"
@@ -6083,15 +6088,17 @@ static void loop_view_refetch_short(void) {
         // and run (a compile that runs out of memory is an exception,
         // libjs patch 0010). Landing `wait.js` is the worker's, and is not.
         start=attempts;
-        if(cut>clicked) fail_at=attempts+(cut-clicked);
+        if(cut>clicked) cut_arm(&engine_cut, attempts+(cut-clicked));
         loop_settle();
-        size_t settled=attempts-start, left=fail_at>attempts ? fail_at-attempts : 0;
-        fail_at=0;
+        // A cut the settle did not reach is carried past `wait.js`, which
+        // is not cut: ended here uncounted, armed again below for the rest.
+        size_t armed=cut_armed_at(&engine_cut), settled=attempts-start, left=armed>attempts ? armed-attempts : 0;
+        (void)cut_end(&engine_cut);
         script_land("wait.js","0");
         start=attempts;
-        if(left) fail_at=attempts+left;
+        if(left) cut_arm(&engine_cut, attempts+left);
         loop_settle();
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!cut) arrived=settled+(attempts-start);
         view_turns();
         // A page whose own script could not write its answer under the
@@ -7232,8 +7239,7 @@ os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *clu
     /* The start sweep cuts only the start: once the root context is made,
      * the script it was made for runs uncut. */
     if (probe_start_cut && r.context != NULL) {
-        probe_host_cut_reached = fail_at != 0 && attempts >= fail_at;
-        fail_at = 0;
+        probe_host_cut_reached = cut_end(&engine_cut);
         probe_start_cut = false;
     }
     return r;
@@ -9081,23 +9087,25 @@ static void diag_fact_short_case(void) {
     yonder_diag_t *d=yonder_diag_new("http://fixture.test/",1,0);
     static char text[8192];
     yonder_diag_fact(d,"kept","first");
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     yonder_diag_fact(d,"kept","second");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nkept: no memory to write this line\n")!=NULL,"diag: a value with no memory to keep is said to be gone");
     yonder_diag_fact(d,"kept","third");
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nkept: third\n")!=NULL,"diag: and the next value that fits is the line again");
     unsigned empty=0;
-    for(size_t cut=1;cut<=6;cut++) {
+    // Until a cut no allocation of the new fact meets, which writes it whole.
+    for(size_t cut=1;;cut++) {
         char key[16]; snprintf(key,sizeof(key),"new%u",(unsigned)cut);
-        fail_at=attempts+cut;
+        cut_arm(&engine_cut, attempts+cut);
         yonder_diag_fact(d,key,"value");
-        fail_at=0;
+        bool reached=cut_end(&engine_cut);
         yonder_diag_render(d,text,sizeof(text));
         char empty_line[32]; snprintf(empty_line,sizeof(empty_line),"\n%s: \n",key);
         empty+=strstr(text,empty_line)!=NULL;
+        if(!reached) break;
     }
     check(empty==0,"diag: a new fact short of memory is never an empty line");
     yonder_diag_free(d);
@@ -10161,11 +10169,11 @@ static void diag_keep_cases(void) {
             snprintf(passed,sizeof(passed),"/tmp/kept/p.test-%04u.txt",1u);
             snprintf(taken,sizeof(taken),"/tmp/kept/p.test-%04u.txt",2u);
             yonder_diag_t *d=yonder_diag_new("http://p.test/",1,0);
-            if(how==0) fail_at=attempts+1;
+            if(how==0) cut_arm(&engine_cut, attempts+1);
             if(how==1) fake_fail_write_at=passed;
             if(how==2) fake_fail_close_at=passed;
             int64_t got=d!=NULL ? yonder_diag_claim(d,"/tmp/kept",false) : -9;
-            fail_at=0; fake_fail_write_at=fake_fail_close_at=NULL;
+            cut_disarm(&engine_cut); fake_fail_write_at=fake_fail_close_at=NULL;
             char what[160]; snprintf(what,sizeof(what),"claim: %s is no claim; its file goes and the next number is claimed",
                                      kHow[how]);
             check(got==0 && yonder_diag_seq(d)==2 && fake_text(passed)==NULL &&
@@ -11550,16 +11558,17 @@ static void webfont_cases(void) {
      * to be. */
     {
         unsigned short_said=0;
-        for(size_t cut=1;cut<=400;cut++) {
+        // Until a cut no allocation of the layout meets.
+        for(size_t cut=1;;cut++) {
             web_page("<style>@font-face{font-family:Web;src:url(w.ttf)}</style>"
                      "<p style='font-family:Aa'>a</p><p style='font-family:Bb'>b</p>");
             /* A fresh record, so the lines are this layout's alone. */
             yonder_diag_free(g.page.diag);
             g.page.diag=diag_new_claimed(g.page.way.url,1);
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             bool laid=lay_out_page(&g.page,800,600);
             diag_fonts(&g.page);
-            fail_at=0;
+            bool reached=cut_end(&engine_cut);
             static char rec[16384];
             yonder_diag_render(g.page.diag,rec,sizeof(rec));
             bool told=strstr(rec,"not kept")!=NULL;
@@ -11573,6 +11582,7 @@ static void webfont_cases(void) {
                   missing_told,
                   "web fonts: short of memory, the record never claims the cap and says what it lost");
             web_drop();
+            if(!reached) break;
         }
         check(short_said>0,"web fonts: the memory sweep reaches the families' own allocations");
     }
@@ -11587,11 +11597,12 @@ static void webfont_cases(void) {
         for(int i=1;i<40;i++) at+=(size_t)snprintf(page+at,sizeof(page)-at,",F%d",i);
         snprintf(page+at,sizeof(page)-at,"}</style><p>hello");
         unsigned silent=0, reached=0;
-        for(size_t cut=1;cut<=300;cut++) {
+        // Until a cut no allocation of the layout meets.
+        for(size_t cut=1;;cut++) {
             web_page(page);
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             bool laid=lay_out_page(&g.page,800,600);
-            fail_at=0;
+            bool refused=cut_end(&engine_cut);
             diag_fonts(&g.page);
             static char rec[32768];
             yonder_diag_render(g.page.diag,rec,sizeof(rec));
@@ -11600,6 +11611,7 @@ static void webfont_cases(void) {
             reached+=strstr(rec,"families not kept: no memory for them")!=NULL;
             silent+=laid && strstr(rec,"\nfont family F39: ")==NULL && !told;
             web_drop();
+            if(!refused) break;
         }
         check(silent==0 && reached>0,"web fonts: a list's scratch short of memory is said on the record");
         /* Every lookup's scratch failing through one layout, which goes on
@@ -11639,9 +11651,9 @@ static void webfont_cases(void) {
     {
         WebFontFamilies t={0};
         webfonts_served(&t,"First",5,WF_SERVED_NONE,"Test Sans");
-        fail_at=attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         webfonts_served(&t,"Gone",4,WF_SERVED_NONE,"Test Sans");
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(t.n==1 && t.short_of_memory && !t.full,
               "web fonts: a family with no memory to keep flags its table, and is not taken for the cap");
         webfonts_families_free(&t);
@@ -12599,11 +12611,10 @@ static void storage_disk_cases(void) {
             yonder_storage_t *sw=yonder_storage_new("/tmp/profile");
             if(yonder_storage_commit(sw,area?S:L,origin,kOne,strlen(kOne),NULL)!=OS64_DOM_STORAGE_OK) { whole=false; break; }
             size_t before=live;
-            attempts=0; fail_at=cut;
+            attempts=0; cut_arm(&engine_cut, cut);
             os64_dom_storage_status_t status=yonder_storage_commit(sw,area?S:L,origin,kTwo,strlen(kTwo),NULL);
             int64_t loaded=yonder_storage_load(sw,area?S:L,origin,out,sizeof(out));
-            swept=attempts<cut;
-            fail_at=0;
+            swept=!cut_end(&engine_cut);
             const char *want=status==OS64_DOM_STORAGE_OK ? kTwo : kOne;
             if(status!=OS64_DOM_STORAGE_OK && status!=OS64_DOM_STORAGE_FAILED) whole=false;
             if(area==0 && (!store_holds("k",status==OS64_DOM_STORAGE_OK ? "2" : "1") || fake_temps()!=0)) whole=false;
@@ -12903,9 +12914,9 @@ static void cookie_file_cases(void) {
     jar=way_jar_new();
     k=yonder_cookies_new(jar,"/tmp/profile",YONDER_COOKIES_ON);
     cookie_file_seed("k.test\tFALSE\t/\tFALSE\t1800000000\tsid\tkept\nk.test\tFALSE\t/\tFALSE\t1800000000\tother\t2\n");
-    fail_at=attempts+2;                 /* the file's bytes, then the follow's line */
+    cut_arm(&engine_cut, attempts+2);                 /* the file's bytes, then the follow's line */
     yonder_cookies_look(k);
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(strstr(cookie_sent(jar),"other=2")==NULL,"cookie file: a follow short of memory takes nothing");
     yonder_cookies_look(k);
     check(strstr(cookie_sent(jar),"other=2")!=NULL,"cookie file: and the next look reads the file again");
@@ -13861,9 +13872,9 @@ static void blob_picture_sweep(void)
         job->blob = os64_dom_blob_hold(blob);
         void *out = NULL;
         size_t before = attempts;
-        fail_at = cut == 0 ? 0 : attempts + cut;
+        cut_arm(&engine_cut, cut == 0 ? 0 : attempts + cut);
         int64_t r = yonder_picture_run(job, picture_cancel, NULL, &out);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (cut == 0) {
             allocations = attempts - before;
             check(r == 1 && out != NULL && ((yonder_picture_t *)out)->encoded != NULL,
@@ -15098,11 +15109,10 @@ static void frames_root_cases(void) {
         probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
         probe_start_cut = true;
         probe_host_cut_reached = false;
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         script_turn();
         if (probe_start_cut) {
-            probe_host_cut_reached = attempts >= fail_at;
-            fail_at = 0;
+            probe_host_cut_reached = cut_end(&engine_cut);
             probe_start_cut = false;
         }
         bool reached = probe_host_cut_reached;
@@ -15404,10 +15414,9 @@ static void frames_child_cases(void) {
         held = a!=NULL ? a->way.doc->document->first_child : NULL;
         modelled = a!=NULL && frame_model(a);
         if (held != NULL) os64_html_hold(a->way.doc,held);
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         frames_js("document.getElementById('a').contentWindow");
-        bool reached = attempts >= fail_at;
-        fail_at = 0;
+        bool reached = cut_end(&engine_cut);
         bool consumed_failure = a!=NULL && a->frame_doc_cluster && a->frame_host==NULL;
         if (consumed_failure && modelled) child_consumed++;
         if (held != NULL) os64_html_release(a->way.doc,held);
@@ -18976,9 +18985,9 @@ static void frames_layout_round(bool measure) {
             b=frames_of(&g.page,"b");
             frames_budget(true);
             laid=s_frames_laid;
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             (void)frames_lay_out();
-            fail_at=0;
+            cut_disarm(&engine_cut);
             frames_budget(false);
             if (a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid) {
                 found=true;
@@ -19075,9 +19084,9 @@ static void frames_layout_round(bool measure) {
                 break;
             }
             uint32_t parts=s_damage_since.parts_frame;
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             (void)frames_lay_out();
-            fail_at=0;
+            cut_disarm(&engine_cut);
             if (a->tree==NULL && a->frame_judged.refused && sheet_asked("t.css")) {
                 found=true;
                 check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
@@ -19139,9 +19148,9 @@ static void frames_layout_round(bool measure) {
                     frames_load_drop();
                     break;
                 }
-                fail_at=attempts+cut;
+                cut_arm(&engine_cut, attempts+cut);
                 (void)frames_lay_out();
-                fail_at=0;
+                cut_disarm(&engine_cut);
                 if (a->frame_judged.refused) {
                     found=true;
                     check(!b->frame_restage_owed && b->tree==NULL && b->cascade==NULL && sheet_asked("t.css"),what);
@@ -19149,9 +19158,9 @@ static void frames_layout_round(bool measure) {
             } else {
                 (void)frames_js("document.getElementById('a').style.width='280px'");
                 (void)script_rebuild();
-                fail_at=attempts+cut;
+                cut_arm(&engine_cut, attempts+cut);
                 (void)frames_lay_out();
-                fail_at=0;
+                cut_disarm(&engine_cut);
                 if (a->frame_judged.refused && a->tree!=NULL && b->tree!=NULL) {
                     found=true;
                     (void)frames_js(link_b);

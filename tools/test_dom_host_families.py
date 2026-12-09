@@ -44,7 +44,7 @@ WHOLE_RUN_FLAGS = {
 
 SOURCE = "tools/test_dom_host.c"
 NOT_FAMILIES = {"if", "for", "while", "switch", "return", "sizeof", "strcmp", "printf", "fprintf",
-                "puts", "atoi", "strtoul", "fflush", "strchr", "dom_part", "cut_watch"}
+                "puts", "atoi", "strtoul", "fflush", "strchr", "dom_part"}
 CALL = re.compile(r"\b([A-Za-z_][A-Za-z_0-9]*)\s*\(")
 
 

@@ -50,36 +50,17 @@ static os64_js_runtime_t *create_fixture(const os64_js_config_t *config)
           "runtime creation");
     return runtime;
 }
-static size_t dom_attempts, dom_fail_at, dom_live, dom_sweeps;
+static size_t dom_attempts, dom_live, dom_sweeps;
 typedef struct DomAllocation {
     void *pointer;
     size_t size;
     struct DomAllocation *next;
 } DomAllocation;
 static DomAllocation *dom_allocations;
-/* The binding's refusals are watched as the engine's are (cut_watch, in
- * test_js_port_host.c). A run that ends with an unreached refusal fails. */
-static size_t dom_cut_armed, dom_cut_unreached;
-static bool dom_cut_fired;
-/* Ends an armed refusal and says whether an allocation met it. A sweep that
- * stops at the first cut its operation never reaches asks here: that
- * refusal is the sweep's answer, so it is not counted as unreached. */
-static bool cut_disarm(size_t *armed_at, size_t *watched, bool *fired, size_t *unreached)
-{
-    cut_watch(*armed_at, watched, fired, unreached);
-    bool reached = *armed_at != 0 && *fired;
-    *armed_at = 0;
-    *watched = 0;
-    *fired = false;
-    return reached;
-}
-static bool dom_cut_end(void) { return cut_disarm(&dom_fail_at, &dom_cut_armed, &dom_cut_fired, &dom_cut_unreached); }
+/* The binding's refusals are binding_cut's (test_js_port_host.c's CUTS). */
 void *dom_host_malloc(size_t size)
 {
-    cut_watch(dom_fail_at, &dom_cut_armed, &dom_cut_fired, &dom_cut_unreached);
-    if (dom_fail_at != 0 && dom_attempts + 1 == dom_fail_at) dom_cut_fired = true;
-    dom_attempts++;
-    if (dom_fail_at && dom_attempts == dom_fail_at)
+    if (cut_refuses(&binding_cut, ++dom_attempts))
         return NULL;
     void *pointer = os64_malloc(size);
     if (!pointer)
@@ -1019,15 +1000,6 @@ int main(int argc, char **argv)
         unsigned named=1;
         for(const char *at=dom_part_only;(at=strchr(at,','));at++)named++;
         if(dom_part_hits!=named){fprintf(stderr,"DOM host: %s names %u parts and %u ran (--parts lists them)\n",dom_part_only,named,dom_part_hits);return 2;}
-    }
-    cut_watch(0, &cut_armed, &cut_fired, &cut_unreached);
-    cut_watch(0, &dom_cut_armed, &dom_cut_fired, &dom_cut_unreached);
-    if (cut_unreached != 0 || dom_cut_unreached != 0) {
-        /* Not a check: a check's count would differ between one process
-         * and a process a part. */
-        fprintf(stderr, "DOM host: FAIL: refusals armed and never reached: engine %zu, binding %zu "
-                "(a sweep passed cuts that refused nothing)\n", cut_unreached, dom_cut_unreached);
-        failures++;
     }
     printf("DOM host: %u checks, %u failed; binding allocation sweeps=%zu\n", checks, failures, dom_sweeps);
     return failures ? 1 : 0;

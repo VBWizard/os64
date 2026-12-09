@@ -144,9 +144,9 @@ static void dom_lifetime_cases(void)
         DBrowsingContext *root=d_browsing_context_create(f.cluster,NULL,f.binding[0],"root",&out);
         DBrowsingContext *child=d_browsing_context_create(f.cluster,root,f.binding[1],"child",&out);
         lifetime_assert(root&&child,"C3 lifetimes: original contexts created");size_t before=f.cluster->bytes;
-        dom_fail_at=dom_attempts+1;
+        cut_arm(&binding_cut, dom_attempts+1);
         lifetime_assert(d_lifetime_select(f.cluster,4,&host,&out)==OS64_JS_ADMISSION_REFUSED && f.cluster->bytes==before,
-            "C3 lifetimes: adapter allocation refusal publishes no partial charge");dom_fail_at=0;
+            "C3 lifetimes: adapter allocation refusal publishes no partial charge");cut_disarm(&binding_cut);
         size_t limit=f.cluster->limits.dom_bytes;f.cluster->limits.dom_bytes=before;
         lifetime_assert(d_lifetime_select(f.cluster,4,&host,&out)==OS64_JS_ADMISSION_REFUSED,"C3 lifetimes: aggregate native limit includes adapter");
         f.cluster->limits.dom_bytes=limit;

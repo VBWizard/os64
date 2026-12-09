@@ -18,7 +18,8 @@ run is written as PARTS (main() in tools/test_dom_host.c): `--parts` lists
 them and `--part NAME` runs one. Each part of each profile is one process
 here, with the environment this script was given (ASAN_OPTIONS and
 UBSAN_OPTIONS included), its own log and a deadline, killed by its process
-group at the deadline. Each part's time is kept in userland/obj/ and read
+group at the deadline, and by a watchdog if this script is killed first
+(THE WATCHDOG, below). Each part's time is kept in userland/obj/ and read
 back by the next run, which starts the longest parts first (a part with no
 time yet before every timed one) and gives every part one deadline: the
 longest recorded time several times over (DEADLINE_FACTOR, within
@@ -71,6 +72,59 @@ DEADLINE_FACTOR, DEADLINE_FLOOR, DEADLINE_CAP = 4, 600, 5400
 live = {}               # pid -> (profile, part), the parts running now
 live_lock = threading.Lock()
 stopping = False        # set under live_lock when the run is stopped
+child_env = None        # the environment of every process the run starts (main)
+
+# THE WATCHDOG. A part runs in a session of its own, so its process group
+# can be killed at its deadline; a runner killed by SIGTERM kills them in
+# its `finally`, but a runner killed by SIGKILL runs nothing, and its parts
+# would outlive it with nothing left to end them. So every process the run
+# starts carries MARK=<this run's directory> in its environment, and a
+# watchdog in a session of its own holds the read end of a pipe whose write
+# end only the runner holds. The runner's death by any means closes it; the
+# watchdog then kills every process carrying the mark, with its process
+# group, until two passes find none (a part being started as the runner died
+# may not carry its environment yet on the first).
+MARK = "DOM_HOST_PARALLEL_RUN"
+WATCHDOG = r"""
+import os, signal, sys, time
+fd, mark = int(sys.argv[1]), sys.argv[2].encode()
+while os.read(fd, 4096):
+    pass
+mine = os.getpgid(0)
+quiet = 0
+while quiet < 2:
+    found = False
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/environ", "rb") as environ:
+                marked = mark in environ.read().split(b"\0")
+            group = os.getpgid(int(name))
+        except OSError:
+            continue
+        if marked:
+            found = True
+            for kill, target in ((os.killpg, group), (os.kill, int(name))):
+                if kill is os.killpg and target == mine:
+                    continue
+                try:
+                    kill(target, signal.SIGKILL)
+                except OSError:
+                    pass
+    quiet = 0 if found else quiet + 1
+    time.sleep(0.2)
+"""
+
+
+def start_watchdog(token):
+    """The watchdog for this run, and the environment its processes carry."""
+    read_end, write_end = os.pipe()     # neither inherited by default
+    subprocess.Popen([sys.executable, "-I", "-c", WATCHDOG, str(read_end), f"{MARK}={token}"],
+                     pass_fds=(read_end,), stdin=subprocess.DEVNULL, start_new_session=True)
+    os.close(read_end)
+    # write_end stays open, unwritten, for the life of this process.
+    return dict(os.environ, **{MARK: token})
 
 
 def kill_live():
@@ -107,7 +161,7 @@ def run_part(probe, profile, part, logs, deadline):
     log = logs / f"{profile}.{part}.log"
     start = time.monotonic()
     with open(log, "wb") as out:
-        proc = subprocess.Popen([str(probe), "--part", part], cwd=ROOT, stdout=out,
+        proc = subprocess.Popen([str(probe), "--part", part], cwd=ROOT, env=child_env, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         with live_lock:
             live[proc.pid] = (profile, part)
@@ -146,7 +200,8 @@ def run_part(probe, profile, part, logs, deadline):
 
 
 def list_parts(probe):
-    out = subprocess.run([str(probe), "--parts"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    out = subprocess.run([str(probe), "--parts"], cwd=ROOT, env=child_env, capture_output=True, text=True,
+                         timeout=120)
     parts = out.stdout.split()
     if out.returncode != 0 or not parts:
         raise SystemExit(f"{probe} --parts: exit {out.returncode}, {len(parts)} parts\n{out.stderr}")
@@ -186,8 +241,10 @@ def main():
         if sorted(expect) != sorted(PROFILES):
             ap.error(f"{args.against}: no summary for {', '.join(p for p in PROFILES if p not in expect)}")
 
+    global child_env
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     work = Path(tempfile.mkdtemp(prefix="os64-dom-host-parallel."))
+    child_env = start_watchdog(str(work))
     keep = os.environ.get("DOM_HOST_KEEP", "0") != "0"
     ok = False
     try:
@@ -207,7 +264,7 @@ def run(args, expect, work):
     logs = work / "logs"
     logs.mkdir()
     began = time.monotonic()
-    env = dict(os.environ, DOM_HOST_WORK=str(build), DOM_HOST_BUILD_ONLY="1",
+    env = dict(child_env, DOM_HOST_WORK=str(build), DOM_HOST_BUILD_ONLY="1",
                DOM_HOST_BUILD_JOBS=str(args.jobs))
     with open(work / "build.log", "wb") as out:
         built = subprocess.Popen(["bash", "tools/test_dom_host.sh"], cwd=ROOT, env=env, stdout=out,

@@ -10,9 +10,9 @@ int __wrap_d_location_exotic_install(os64_dom_t *dom, JSContext *ctx, JSValueCon
     if(!location_install_armed||!dom->binding_origin)
         return __real_d_location_exotic_install(dom,ctx,global);
     size_t before=attempts;
-    fail_at=location_install_cut?attempts+location_install_cut:0;
+    cut_arm(&engine_cut, location_install_cut?attempts+location_install_cut:0);
     int result=__real_d_location_exotic_install(dom,ctx,global);
-    fail_at=0;location_install_allocations=attempts-before;
+    cut_disarm(&engine_cut);location_install_allocations=attempts-before;
     return result;
 }
 
@@ -45,9 +45,9 @@ typedef struct {
 static JSValue location_cache_cut(JSContext *ctx, void *opaque)
 {
     LocationCacheCut *probe=opaque;size_t before=attempts;
-    fail_at=probe->cut?attempts+probe->cut:0;
+    cut_arm(&engine_cut, probe->cut?attempts+probe->cut:0);
     JSValue result=JS_GetPropertyStr(ctx,probe->target->location->value,"replace");
-    fail_at=0;probe->allocations=attempts-before;
+    cut_disarm(&engine_cut);probe->allocations=attempts-before;
     return result;
 }
 
@@ -187,9 +187,9 @@ static void dom_location_exotic_cases(void)
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
     for(unsigned cut=1;cut<=2;cut++) {
         CeFixture f;if(!authority_open(&f,policy,0)){ce_close(&f);continue;}
-        size_t charge=f.cluster->bytes;dom_fail_at=dom_attempts+cut;
+        size_t charge=f.cluster->bytes;cut_arm(&binding_cut, dom_attempts+cut);
         realm_script(ce_realms[0],"let e;try{B.loc.replace}catch(x){e=x}assert(e&&e.name==='QuotaExceededError')",
-            "Location exotic: cache allocation/hold refusal");dom_fail_at=0;
+            "Location exotic: cache allocation/hold refusal");cut_disarm(&binding_cut);
         check(f.cluster->bytes==charge,"Location exotic: cache refusal rolls back native charge");
         realm_script(ce_realms[0],"assert(typeof B.loc.replace==='function'&&B.loc.replace===B.loc.replace)",
             "Location exotic: clean retry after cache allocation failure");
