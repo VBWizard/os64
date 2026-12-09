@@ -118,7 +118,7 @@ mutants = [
     # The frames' motion runs in the display's frames, and asks for them.
     ('frames-motion-not-run', YONDER,
      '        tick_page(animation_time_ms(), true);\n    frames_motion(now);\n',
-     '        tick_page(animation_time_ms(), true);\n', CASES),
+     '        tick_page(animation_time_ms(), true);\n    (void)frames_motion;\n', CASES),
     ('frames-motion-not-asked-for', YONDER,
      '    if ((next = frames_motion_next()) < due)\n        due = next;\n',
      '', CASES),
@@ -138,7 +138,7 @@ mutants = [
     # the stamp moves with the boxes' moves and the scrolls.
     ('place-judged-every-time', YONDER,
      '    if (pl->judged && place_stamp_same(&pl->at, &now))\n        return pl->shown;\n',
-     '', CASES),
+     '    (void)place_stamp_same;\n', CASES),
     ('place-stamp-misses-ticks', YONDER,
      '    return a->trees == b->trees && a->ticks == b->ticks && a->scrolls == b->scrolls',
      '    return a->trees == b->trees && a->scrolls == b->scrolls', CASES),
@@ -165,7 +165,7 @@ mutants = [
      '        (void)frame_animations_tick(c, sample, now);\n', CASES),
     ('frames-budget-no-rotation', YONDER,
      '    if (put_off != NULL)\n        frames_motion_rotate(&g.page, put_off);\n',
-     '', CASES),
+     '    (void)frames_motion_rotate;\n', CASES),
     # A frame's tick is its frame, its paint added; the paint is charged to
     # the frames that moved.
     ('frame-tick-not-a-frame', YONDER,
@@ -178,7 +178,7 @@ mutants = [
     # A frame's pause is said on the root's record.
     ('frames-pause-not-said', YONDER,
      '    frames_pause_said();\n    char why[64]',
-     '    char why[64]', CASES),
+     '    (void)frames_pause_said;\n    char why[64]', CASES),
     # A frame's layout for its animations is the walk's, and their frame.
     ('motion-layout-not-owed', YONDER,
      'c->frame_owed || c->motion_owed || c->frame_laid_at',
@@ -195,7 +195,7 @@ mutants = [
     # A frame come into view is brought to now before the paint.
     ('frames-came-in-not-ticked', YONDER,
      '    frames_ticks_before_paint();\n    const os64_gui_rect_t v = g.view.bounds;',
-     '    const os64_gui_rect_t v = g.view.bounds;', CASES),
+     '    (void)frames_ticks_before_paint;\n    const os64_gui_rect_t v = g.view.bounds;', CASES),
     # Each page is charged its own work and the paint, measured, which they
     # share (s_motion, motion_paint_counted, motion_painted).
     ('paint-not-measured', YONDER,
@@ -233,7 +233,7 @@ mutants = [
      '    return g.laid_ms * 1000;', CASES),
     ('frame-layout-time-not-kept', YONDER,
      '    p->laid_ticks = cost_layout_ticks() - own_from;',
-     '    p->laid_ticks = 0;', CASES),
+     '    (void)own_from;\n    p->laid_ticks = 0;', CASES),
     # A refused layout holds the layouts' half still, is said, is no frame,
     # and leaves no tick owing a layout.
     ('refused-layout-still-due', YONDER,
@@ -293,7 +293,9 @@ mutants = [
     ('place-stamp-misses-struck', YONDER,
      ' && a->struck == b->struck &&',
      ' &&', CASES),
-    # No case reaches the reclaim retry for a frame; reported.
+    # No case reaches the reclaim retry for a frame: it takes a frame's
+    # layout coming back incomplete (the text engine's budget spent), which
+    # the host stages only for the page on screen; reported.
     ('reclaim-retry-strikes-nothing', YONDER,
      '        reclaim->tree = NULL;\n        s_places_struck++;\n',
      '        reclaim->tree = NULL;\n', CASES),
