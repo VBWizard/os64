@@ -1997,6 +1997,133 @@ static size_t frames_motion_charged(void) {
     return live-before;
 }
 
+/* A FRAME'S CONTROLS FOLLOW ITS TICK: a tick that moves a frame's boxes,
+ * with no layout, owes its controls' widgets a place, which the frames'
+ * controls' step of the same display frame answers: a field a transform
+ * moves, in the frame's own display frame and in the tick that brings it
+ * to now as it comes into view, and a field in a frame inside one whose
+ * tick moves the inner frame; and the root's tick moving the iframe, whose
+ * place of every widget takes the frame's. The cost pinned: a moving
+ * frame owes no place while no frame has a control. */
+#define FRAMES_MOTION_SLIDES(sel) "<style>@keyframes sl{to{transform:translateX(100px)}}" sel \
+    "{animation:sl 1s linear infinite}</style>"
+
+/* Whether `fw`'s widget is where placing every widget again puts it, that
+ * place's left edge left in `x`. */
+static bool frames_motion_widget_placed(FormWidget *fw, int32_t *x) {
+    os64_gui_rect_t had=fw->w->bounds, clip=fw->w->clip;
+    bool hidden=fw->w->hidden;
+    forms_place();
+    *x=fw->w->bounds.x;
+    bool same=hidden==fw->w->hidden && os64_memcmp(&had,&fw->w->bounds,sizeof(had))==0 &&
+              os64_memcmp(&clip,&fw->w->clip,sizeof(clip))==0;
+    if (!same) printf("  widget at %d,%d, placed again at %d,%d\n",had.x,had.y,fw->w->bounds.x,fw->w->bounds.y);
+    return same;
+}
+
+/* One display frame at `at` up to its paint, as the window loop runs it
+ * with nothing for a layout to do: the animations, the work before the
+ * paint, the frames' controls' step. */
+static void frames_motion_controls_frame(uint64_t at) {
+    now_ms=at;
+    host_frame();
+    motion_tick();
+    ticks_before_paint();
+    forms_frames_turn();
+}
+static void frames_motion_controls_painted(void) {
+    host_paint(0);
+    motion_painted();
+    frame_close();
+}
+
+static size_t frames_motion_controls(void) {
+    size_t before=live;
+    Page *a=fi_page("","https://fixture.test/f.html",
+                    FI_W_CHILD FRAMES_MOTION_SLIDES("#f1") "<input id=f1><p id=log></p>",true);
+    frames_motion_settle();
+    FormWidget *fw=fi_widget(a,"f1");
+    uint64_t start=frames_motion_start(a);
+    int32_t was=0, x=0;
+    check(a!=NULL && a->moving && start!=0 && fw!=NULL && !fw->w->hidden && frames_motion_widget_placed(fw,&was),
+          "frames motion: a frame whose field a transform moves, its widget placed");
+    uint64_t laid=s_frames_laid;
+    const flow_tree_t *tree=g.page.tree;
+    frames_motion_controls_frame(start+1500);
+    bool ticked=a!=NULL && a->motion.tick.began==start+1500;
+    check(ticked && fw!=NULL && frames_motion_widget_placed(fw,&x) && x!=was && s_frames_laid==laid &&
+          g.page.tree==tree,
+          "frames motion: a frame's tick moving its field places the field's widget in that display frame, "
+          "with no layout");
+    frames_motion_controls_painted();
+    /* Out of view while it does not tick, then back: the tick before the
+     * paint brings it to now, and places the field as it moves it. */
+    scroll_to(0,1200);
+    frames_motion_controls_painted();
+    scroll_to(0,0);
+    now_ms=start+2750;
+    was=fw!=NULL ? fw->w->bounds.x : 0;
+    ticks_before_paint();
+    forms_frames_turn();
+    check(fw!=NULL && frames_motion_widget_placed(fw,&x) && x!=was && s_frames_laid==laid,
+          "frames motion: the tick bringing a frame come into view to now places its field's widget");
+    frames_load_drop();
+
+    /* A field in a frame inside the frame whose tick moves it. */
+    fake_answer(NULL,"https://fixture.test/i.html",200,FI_HTML_TYPE,FI_W_CHILD "<input id=g1><p id=log></p>");
+    a=fi_page("","https://fixture.test/m.html",
+              "<style>html,body{margin:0}iframe{border:0;width:150px;height:60px}</style>" FRAMES_MOTION_SLIDES("#m")
+              "<div id=m><iframe id=i src=i.html></iframe></div>",true);
+    fi_settle();
+    frames_motion_settle();
+    Page *in=a!=NULL ? frames_of(a,"i") : NULL;
+    fw=fi_widget(in,"g1");
+    start=frames_motion_start(a);
+    check(a!=NULL && a->moving && start!=0 && fw!=NULL && !fw->w->hidden && frames_motion_widget_placed(fw,&was),
+          "frames motion: a field in a frame inside a moving frame, its widget placed");
+    laid=s_frames_laid;
+    frames_motion_controls_frame(start+1500);
+    check(a!=NULL && a->motion.tick.began==start+1500 && fw!=NULL && frames_motion_widget_placed(fw,&x) && x!=was &&
+          s_frames_laid==laid,
+          "frames motion: a frame's tick moving the frame inside it places that frame's field's widget");
+    frames_motion_controls_painted();
+    frames_load_drop();
+
+    /* The root's tick moving the iframe of a frame with a field: the
+     * root's place of every widget takes the frame's too. */
+    a=fi_page(FRAMES_MOTION_SLIDES("#a"),"https://fixture.test/f.html",FI_W_CHILD "<input id=f1><p id=log></p>",true);
+    relayout(true);
+    frames_motion_settle();
+    fw=fi_widget(a,"f1");
+    check(a!=NULL && fw!=NULL && !fw->w->hidden && tick_next()!=YONDER_NEVER && frames_motion_widget_placed(fw,&was),
+          "frames motion: a frame whose iframe the root's transform moves, its field's widget placed");
+    laid=s_frames_laid;
+    uint64_t moves=s_ticks_moved;
+    frames_motion_controls_frame(tick_next()+500);
+    check(s_ticks_moved>moves && fw!=NULL && frames_motion_widget_placed(fw,&x) && x!=was && s_frames_laid==laid,
+          "frames motion: the root's tick moving a frame's iframe places the frame's field's widget");
+    frames_motion_controls_painted();
+    frames_load_drop();
+
+    /* Moving, and no frame with a control: nothing owed. */
+    a=fi_page("<input id=p1 style=position:absolute;left:400px;top:20px>","https://fixture.test/go.html",
+              FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO,true);
+    frames_motion_settle();
+    start=frames_motion_start(a);
+    uint64_t places=s_frame_forms_places;
+    now_ms=start+1500;
+    host_frame();
+    motion_tick();
+    bool owed=s_frame_forms_place || (a!=NULL && a->fw_place_owed);
+    forms_frames_turn();
+    check(a!=NULL && a->moving && a->motion.tick.began==start+1500 && g.page.frames_with_controls==0 && !owed &&
+          s_frame_forms_places==places,
+          "frames motion: a frame's tick owes no place while no frame has a control");
+    frames_motion_controls_painted();
+    frames_load_drop();
+    return live-before;
+}
+
 static void frames_motion_cases(void) {
     if (!s_frames_switch) {
         /* Frames off: no Page, no member, nothing of it drawn. */
@@ -2018,7 +2145,7 @@ static void frames_motion_cases(void) {
         frames_motion_unrecorded,frames_motion_own_last,frames_motion_refused_layout,frames_motion_owed_later,frames_motion_counts,
         frames_motion_struck,frames_motion_came_in_refused,frames_motion_step_script,frames_motion_asked_in_step,
         frames_motion_scrolls,frames_motion_two_levels,frames_motion_stamp_view,frames_motion_grouped,
-        frames_motion_resets,frames_motion_forced,frames_motion_charged};
+        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_controls};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -2056,7 +2183,8 @@ static void frames_motion_cases(void) {
         "frames motion: the groups' drop returns the heap",
         "frames motion: the resets' drop returns the heap",
         "frames motion: the forced whole views' drop returns the heap",
-        "frames motion: the charged whole views' drop returns the heap"};
+        "frames motion: the charged whole views' drop returns the heap",
+        "frames motion: the moving controls' drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
