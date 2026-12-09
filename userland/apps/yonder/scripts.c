@@ -159,8 +159,12 @@ struct yonder_scripts {
     // the page (yonder_scripts_activated).
     bool activated;
     // When the last of those arrived (yonder_now_us), for the transient
-    // activation the Fullscreen API uses up; -1 for none since the last use.
+    // activation the Fullscreen API uses up and a navigation reads; -1 for
+    // none since the last use.
     int64_t activated_us;
+    // A root's: its navigation policy accepted an ask since the frames'
+    // turn last took them (yonder_scripts_navigations_owed).
+    bool navs_owed;
     // Whether the document holds a media element, as of the tree version
     // it was last looked at (media_in_document): a page with no script
     // gets its runtime for one.
@@ -1226,6 +1230,10 @@ static void binding_services(yonder_scripts_t *s)
     }
 }
 
+static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+                                os64_dom_frame_nav_snapshot_t *out);
+static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase);
+
 // The runtime and its binding, made at the page's first need of script;
 // with `frames` on, the binding in a cluster of its own and its root context
 // (frames_admit, frames_root). The document and its state join that cluster
@@ -1329,6 +1337,13 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     if (s->options.frames && s->options.frame_wanted != NULL &&
         os64_dom_frames_wanted(s->kept->cluster, s->options.frame_wanted, s->options.opaque, out) != OS64_JS_OK)
         return false;
+    // The navigation policy, before any author script can ask (§ The
+    // navigation policy): without one libdom refuses every request.
+    if (s->options.frames) {
+        os64_dom_frame_nav_policy_t policy = {s, navigation_snapshot, navigation_allow};
+        if (os64_dom_frames_navigation_policy(s->kept->cluster, &policy, out) != OS64_JS_OK)
+            return false;
+    }
     // The module map comes with the runtime, so a classic script's
     // dynamic import() has its loader; a map that cannot be made leaves
     // the page's modules failing, not its classic scripts.
@@ -1503,6 +1518,199 @@ uint64_t yonder_scripts_frames_removed(const yonder_scripts_t *s)
 bool yonder_scripts_frames_failed(const yonder_scripts_t *s)
 {
     return s != NULL && s->frames_failed && !s->dead;
+}
+
+// ── The navigation policy (dom/frames.h § NAVIGATION; IFRAME.md § As built, F.7.22)
+//
+// libdom makes a request of every ask to navigate a context but a
+// document's of itself at the top, and refuses all of them while no policy
+// is set; this is the page's, set with its root context (ensure_runtime).
+// Its opaque is the root host. libdom asks it only from a script's ask and
+// from the frames' turn's take, and neither happens once the root has
+// retired: the drained cluster runs no script and refuses the take.
+//
+// THE RULE (HTML's "familiar with"): a source may
+// navigate its own context, and any target that is, or has above it, a
+// document of the source's origin (a source that is itself above the
+// target is such a document). Chromium and Firefox add one refusal: a
+// frame of another origin than the top page navigates it only with the
+// person's transient activation, which the snapshot carries from the
+// source. A refusal is a SecurityError at the call (libdom's) and one
+// counted FAILED line a kind on the root's record, never one a call: a
+// source or a target that is no live window of the page (the snapshot's),
+// a target the source is not familiar with, the top page without the
+// person's activation. The rule is applied at the ask and at no later
+// point (A REQUEST OUTLIVES ITS SOURCE, frames.h § NAVIGATION). A request
+// the take drops (its target's document has changed since the ask) is one
+// counted line a kind too, so a lost ask is seen on the record.
+
+// The host acting for `binding`: the root's own, or a live frame's member.
+// NULL for a binding of no window this page holds.
+static yonder_scripts_t *host_of_binding(yonder_scripts_t *s, const os64_dom_t *binding)
+{
+    if (binding == NULL)
+        return NULL;
+    if (s->dom == binding)
+        return s;
+    for (struct yonder_frame *f = s->frames; f != NULL; f = f->next)
+        if (f->state == FRAME_LIVE && f->binding == binding)
+            return f->own;
+    return NULL;
+}
+
+bool yonder_scripts_activation_transient(const yonder_scripts_t *s)
+{
+    return s != NULL && s->activated_us >= 0 && yonder_now_us() - s->activated_us <= YONDER_ACTIVATION_US;
+}
+
+typedef enum { NAV_ALLOWED, NAV_NOT_FAMILIAR, NAV_TOP_UNACTIVATED, NAV_WINDOWLESS } NavVerdict;
+
+static NavVerdict navigation_verdict(yonder_scripts_t *s, const os64_dom_frame_nav_request_t *r)
+{
+    if (r->source_context == r->target_context)
+        return NAV_ALLOWED;
+    const yonder_scripts_t *source = host_of_binding(s, r->source);
+    if (source == NULL)
+        return NAV_WINDOWLESS;
+    for (os64_dom_context_t *c = r->target_context; c != NULL; c = os64_dom_context_parent(c)) {
+        const yonder_scripts_t *h = host_of_binding(s, os64_dom_context_active(c, os64_dom_context_generation(c)));
+        if (h != NULL && way_origin_same(&h->origin, &source->origin))
+            return NAV_ALLOWED;
+    }
+    if (os64_dom_context_parent(r->target_context) == NULL)
+        return r->snapshot.transient_activation ? NAV_ALLOWED : NAV_TOP_UNACTIVATED;
+    return NAV_NOT_FAMILIAR;
+}
+
+// The snapshot, at the ask: the source's activation, whether the target
+// has loaded, and the source's address and origin (the options'
+// navigation_source), which the request carries to its perform, so it is
+// performed from the document that asked whatever becomes of that
+// document's window before its turn. The source's authority is judged here
+// and at no later point: a source allowed now and replaced, even by a
+// document of another origin, before the frames' turn is still performed,
+// from this record, as HTML starts a navigation at its ask; and no later
+// point reads the source's window, so the document that replaces it lends
+// the request nothing of its own. A source whose address does not fit the
+// record is refused with its line.
+// A source or a target that is no live window of this page is refused
+// with its line. NOTHING REACHES THAT REFUSAL TODAY, and
+// no case does: a frame stops being LIVE once its context is discarded,
+// alone (frame_step) or with an ancestor's (frames_departed_with), and
+// libdom's identity check, which runs before the snapshot, refuses an ask
+// from or to a discarded context's document; otherwise only when its
+// runtime has failed (frame_step) or the root retires (children_end),
+// and neither runs script after.
+// It becomes reachable when a window libdom still holds current is not
+// LIVE in the root's frame list: a frame able to run script before it is
+// LIVE, or LIVE ending before its context is discarded.
+static bool navigation_snapshot(void *opaque, os64_dom_t *source, os64_dom_t *target,
+                                os64_dom_frame_nav_snapshot_t *out)
+{
+    yonder_scripts_t *s = opaque;
+    const yonder_scripts_t *from = host_of_binding(s, source), *to = host_of_binding(s, target);
+    if (from == NULL || to == NULL) {
+        yonder_diag_failed(s->options.diag, "navigation",
+            from == NULL ? "refused: the asking document's window is gone"
+                         : "refused: the window asked to navigate is gone");
+        return false;
+    }
+    bool fits = s->options.navigation_source != NULL
+        ? s->options.navigation_source(s->options.opaque, from, out->source_url, sizeof(out->source_url),
+                                       &out->source_origin)
+        : os64_strcopy(out->source_url, sizeof(out->source_url), from->url) < sizeof(out->source_url);
+    if (!fits) {
+        yonder_diag_failed(s->options.diag, "navigation",
+            "refused: the asking document's address is too long to carry");
+        return false;
+    }
+    if (s->options.navigation_source == NULL)
+        out->source_origin = from->origin;
+    out->transient_activation = yonder_scripts_activation_transient(from);
+    out->target_loaded = s->options.navigation_loaded == NULL || s->options.navigation_loaded(s->options.opaque, to);
+    out->restrictions = 0;
+    return true;
+}
+
+// At the ask, after a snapshot that found both windows, the verdict is
+// said (a refusal's line; an acceptance marks the root, navs_owed). At the
+// take the request is allowed as it stands: the ask judged it, and libdom
+// hands the take a request naming its target alone (frames.h § NAVIGATION,
+// A REQUEST OUTLIVES ITS SOURCE), which libdom has already checked is the
+// document it was asked of.
+static bool navigation_allow(void *opaque, const os64_dom_frame_nav_request_t *r, os64_dom_frame_nav_phase_t phase)
+{
+    yonder_scripts_t *s = opaque;
+    if (phase != OS64_DOM_FRAME_NAV_ENQUEUE)
+        return true;
+    NavVerdict verdict = navigation_verdict(s, r);
+    if (verdict == NAV_ALLOWED) {
+        s->navs_owed = true;
+        return true;
+    }
+    yonder_diag_failed(s->options.diag, "navigation",
+        verdict == NAV_TOP_UNACTIVATED
+            ? "refused: a frame of another origin asked the page to navigate without the person's activation"
+            : "refused: a document asked to navigate a frame neither of its origin nor under one of its origin");
+    return false;
+}
+
+// The take's copy, made inside libdom's dispatch, where nothing may be
+// published: the frames' turn performs it after the dispatch returns.
+typedef struct {
+    yonder_scripts_t *root;
+    yonder_navigation_t *out;
+    bool taken;
+} NavTake;
+
+static void navigation_consume(void *opaque, const os64_dom_frame_nav_request_t *r)
+{
+    NavTake *take = opaque;
+    yonder_navigation_t *out = take->out;
+    out->action = r->action;
+    out->replace = r->kind == OS64_DOM_NAVIGATE_REPLACE;
+    out->activated = r->snapshot.transient_activation;
+    os64_strcopy(out->url, sizeof(out->url), r->url);
+    os64_strcopy(out->from, sizeof(out->from), r->snapshot.source_url);
+    out->origin = r->snapshot.source_origin;
+    take->taken = true;
+}
+
+bool yonder_scripts_navigations_owed(const yonder_scripts_t *root)
+{
+    return root != NULL && root->navs_owed;
+}
+
+void yonder_scripts_navigations_clear(yonder_scripts_t *root)
+{
+    if (root != NULL)
+        root->navs_owed = false;
+}
+
+bool yonder_scripts_navigation_take(yonder_scripts_t *root, os64_dom_context_t *context, yonder_navigation_t *out)
+{
+    if (root == NULL || context == NULL || member_refused(root) || root->dead || root->kept == NULL)
+        return false;
+    NavTake take = {root, out, false};
+    os64_js_outcome_t outcome;
+    os64_memset(&outcome, 0, sizeof(outcome));
+    if (os64_dom_context_navigation_dispatch(context, navigation_consume, &take, &outcome) && take.taken)
+        return true;
+    // libdom answers BAD_ARGUMENT for a request it held and let go: its
+    // target's document has moved on, or the policy changed, since the ask.
+    // NOTHING REACHES THAT DROP TODAY: a request waits only until its
+    // task's frames' turn, the page sets its policy once (with its root
+    // context) and never changes it, and in the turn a target's document
+    // changes only by a commit that spends or lets go of its request first
+    // (its own perform, its `src` followed) or takes its context with it
+    // (an ancestor's, whose frames the walk then passes over, and which
+    // the walk makes after theirs).
+    // It becomes reachable when a request waits across a commit of its
+    // target, as one held past its turn would.
+    if (outcome.status == OS64_JS_BAD_ARGUMENT)
+        yonder_diag_failed(root->options.diag, "navigation",
+            "dropped at its turn: the document it was to navigate has changed since the ask");
+    return false;
 }
 
 // The origin a frame's document is bound with: `origin` when it is a tuple;
@@ -1981,6 +2189,32 @@ bool yonder_frame_dispatch_fire(yonder_frame_t *f, const os64_html_node_t *node,
     // A move nothing heard ran no task, and is not counted as one.
     if (!dispatch_event(m, node, event, NULL, out))
         return false;
+    judged(m, out);
+    return true;
+}
+
+bool yonder_frame_fragment(yonder_frame_t *f, const char *url)
+{
+    if (url == NULL || !yonder_frame_serves(f))
+        return false;
+    yonder_scripts_t *m = f->own;
+    if (!os64_dom_history_moved(m->dom, url, NULL, 0))
+        return false;
+    m->url_cut = os64_strcopy(m->url, sizeof(m->url), url) >= sizeof(m->url);
+    return true;
+}
+
+bool yonder_frame_history_fire(yonder_frame_t *f, const os64_dom_history_event_t *event, os64_js_outcome_t *out)
+{
+    if (!frame_task_begin(f, out))
+        return false;
+    yonder_scripts_t *m = f->own;
+    if (!os64_dom_listens(m->dom, event->hashchange ? "hashchange" : "popstate"))
+        return false;
+    m->task_address = NULL;
+    m->task_us = -1;
+    m->written = 0;
+    os64_dom_history_event(m->dom, event, out);
     judged(m, out);
     return true;
 }

@@ -113,9 +113,9 @@ static size_t import_map_sweep_run(const char *json, size_t cut)
     MapWalkLog log = {0};
     os64_js_outcome_t outcome;
     size_t start = attempts;
-    if (cut != 0) fail_at = attempts + cut;
+    if (cut != 0) cut_arm(&engine_cut, attempts + cut);
     map_parse(&f, json, strlen(json), &log, &outcome);
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     size_t count = attempts - start;
     fixture_free(&f);
     return count;

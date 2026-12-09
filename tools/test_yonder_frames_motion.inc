@@ -129,7 +129,9 @@ static size_t frames_motion_buried(void) {
  * since that tree may still read it. `fake_tree` stands for it (a tree of
  * the member's that outlives the frame's later layouts, as its measured
  * layout may), and `cut` fails the cut-th allocation from its making through
- * the frame's first layout: 1 is the entry's, 0 none. Whether the frame is
+ * the frame's first layout: 1 is the entry's, 0 none. A cut must be met
+ * unless `sweeping`, where the cut past the last allocation is the sweep's
+ * end (cut_end; *span says which it was). Whether the frame is
  * laid out after rounds that bury, and drawn when `held` is asked for (a
  * refused allocation may cost a frame a sheet, which nothing here mends);
  * whether those rounds held everything they buried (`held`; NULL: one
@@ -137,7 +139,7 @@ static size_t frames_motion_buried(void) {
  * and the first layout asked for; and the blocks live once the frame is
  * removed with its page still shown (`removed`, when asked). */
 static char frames_motion_fake_tree[1];
-static bool frames_motion_refused_entry(size_t cut, bool *held, size_t *span, size_t *removed) {
+static bool frames_motion_refused_entry(size_t cut, bool sweeping, bool *held, size_t *span, size_t *removed) {
     const char *html_type="Content-Type: text/html\r\n";
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_MOTION_CHILD("var anim=" FRAMES_MOTION_RED));
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
@@ -151,10 +153,11 @@ static bool frames_motion_refused_entry(size_t cut, bool *held, size_t *span, si
         return false;
     }
     size_t from=attempts;
-    fail_at=attempts+cut;
+    if (cut!=0) cut_arm(&engine_cut,attempts+cut);
     yonder_scripts_tree_made(m,frames_motion_fake_tree);
     (void)frames_lay_all();
-    fail_at=0;
+    if (sweeping) (void)cut_end(&engine_cut);
+    else cut_disarm(&engine_cut);
     *span=attempts-from;
     frames_motion_settle();
     if (held!=NULL) {
@@ -188,9 +191,9 @@ static void frames_motion_refused_entries(void) {
     size_t span=0, before=live, plain=0, refused=0;
     /* cut 0 refuses nothing: the same rounds with the entry made, which
      * follows the standing tree and so holds as much. */
-    check(frames_motion_refused_entry(0,&held,&span,&plain) && held,
+    check(frames_motion_refused_entry(0,false,&held,&span,&plain) && held,
           "frames motion: a member's standing tree holds what the binding buries past its later trees");
-    check(frames_motion_refused_entry(1,&held,&span,&refused) && held,
+    check(frames_motion_refused_entry(1,false,&held,&span,&refused) && held,
           "frames motion: a member's tree with no entry holds what the binding buries past the member's later trees");
     check(refused==plain,"frames motion: what a member held for a tree with no entry goes when the member is freed");
     if (refused!=plain) printf("  %zu blocks with the entry refused, %zu with it made\n",refused,plain);
@@ -202,7 +205,7 @@ static void frames_motion_refused_entries(void) {
     bool all=true;
     size_t cut=1;
     for (; cut<4000; cut++) {
-        if (!frames_motion_refused_entry(cut,NULL,&span,NULL)) {
+        if (!frames_motion_refused_entry(cut,true,NULL,&span,NULL)) {
             all=false;
             break;
         }

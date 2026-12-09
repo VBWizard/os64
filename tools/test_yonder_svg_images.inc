@@ -34,8 +34,8 @@ static void picture_svg_worker_cases(void)
     yonder_picture_release(job,product);
     check(live==baseline,"SVG worker release owns the unclaimed document");
     for(size_t i=1;i<=allocations;i++) {
-        job=picture_svg_job("file:///svg-image.svg");out=NULL;fail_at=attempts+i;
-        (void)yonder_picture_run(job,picture_cancel,NULL,&out);fail_at=0;
+        job=picture_svg_job("file:///svg-image.svg");out=NULL;cut_arm(&engine_cut, attempts+i);
+        (void)yonder_picture_run(job,picture_cancel,NULL,&out);cut_disarm(&engine_cut);
         yonder_picture_release(job,out);
         check(live==baseline,"SVG worker allocation cut releases partial ownership");
     }

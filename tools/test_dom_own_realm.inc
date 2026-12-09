@@ -96,7 +96,7 @@ static void dom_own_realm_left_behind(ChildInstallFixture *f, os64_dom_child_t c
 static JSValue own_realm_cut(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)ctx; (void)self; (void)argc; (void)argv;
-    dom_fail_at = dom_attempts + 1;
+    cut_arm(&binding_cut, dom_attempts + 1);
     return JS_UNDEFINED;
 }
 
@@ -120,7 +120,7 @@ static void dom_own_realm_reactions(ChildInstallFixture *f)
         "assert(e instanceof W.DOMException&&!(e instanceof DOMException),'in its own realm');"
         "Reflect.apply(wa,wb,[wt]);assert(wt.parentNode===wb,'and runs once the stack can grow');",
         "own realm: the [CEReactions] trampoline refuses in its own realm");
-    dom_fail_at = 0;
+    cut_disarm(&binding_cut);
 }
 
 /* d_context asks nothing of a function's caller (IFRAME.md F.7.21): a

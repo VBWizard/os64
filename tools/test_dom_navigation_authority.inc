@@ -3,19 +3,25 @@ typedef struct {
     bool permit, activation, loaded;
     int retire_snapshot, retire_allow, retire_dispatch;
     unsigned snapshots, authorizations, deliveries;
-    DNavigationRequest seen;
+    DNavigationRequest seen, enqueued;
 } NavigationFixture;
 static bool navigation_snapshot(void *opaque,os64_dom_t *source,os64_dom_t *target,DNavigationSnapshot *out)
 {
     NavigationFixture *f=opaque;f->snapshots++;
     check(source&&target,"navigation: policy receives explicit source and target");
-    *out=(DNavigationSnapshot){f->activation,f->loaded,UINT64_C(0x1234)};
+    *out=(DNavigationSnapshot){.transient_activation=f->activation,.target_loaded=f->loaded,
+        .restrictions=UINT64_C(0x1234)};
+    for(unsigned i=0;i<5;i++)if(f->fixture->bindings[i]==source)
+        snprintf(out->source_url,sizeof(out->source_url),"https://source-%c.test/",'a'+i);
     if(f->retire_snapshot>=0){os64_js_outcome_t result;os64_dom_depart(f->fixture->bindings[f->retire_snapshot],&result);}
     return true;
 }
 static bool navigation_allow(void *opaque,const DNavigationRequest *request,DNavigationPhase phase)
 {
     NavigationFixture *f=opaque;f->authorizations++;f->seen=*request;
+    if(phase==D_NAV_ENQUEUE)f->enqueued=*request;
+    else check(!request->source&&!request->entry&&!request->source_context&&!request->entry_context,
+               "navigation: the dispatch's policy is handed the target alone");
     os64_js_outcome_t result;
     check(d_navigation_policy(f->fixture->cluster,NULL,&result)==OS64_JS_BUSY,
           "navigation: policy loan prevents reentrant revocation");
@@ -26,6 +32,8 @@ static bool navigation_allow(void *opaque,const DNavigationRequest *request,DNav
 static void navigation_consume(void *opaque,const DNavigationRequest *request)
 {
     NavigationFixture *f=opaque;f->deliveries++;f->seen=*request;
+    check(!request->source&&!request->entry&&!request->source_context&&!request->entry_context,
+          "navigation: the consumer is handed the target alone");
     os64_js_outcome_t out;
     check(d_browsing_context_discard(request->target_context,request->target_generation,&out)==OS64_JS_BUSY,
           "navigation: delivery loan excludes target replacement/discard");
@@ -64,9 +72,9 @@ static void dom_navigation_authority_cases(void)
         realm_script(ce_realms[0],"let conversions=0;denied(()=>B.loc.href={toString(){conversions++;return 'next'}});assert(conversions===0)",
             "navigation: absent policy refuses before conversion");
         size_t before=f.cluster->bytes;
-        dom_fail_at=dom_attempts+1;
+        cut_arm(&binding_cut, dom_attempts+1);
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_ADMISSION_REFUSED&&f.cluster->bytes==before,
-            "navigation: policy allocation refusal preserves charge");dom_fail_at=0;
+            "navigation: policy allocation refusal preserves charge");cut_disarm(&binding_cut);
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_OK,"navigation: host policy installed");
         realm_script(ce_realms[0],"B.loc.href={toString(){base.href='https://converted.test/base/';return 'next'}}",
             "navigation: conversion updates entry base before resolution");
@@ -88,9 +96,10 @@ static void dom_navigation_authority_cases(void)
               "navigation: independent checked entry C and incumbent A");
         JS_FreeValue(ce_contexts[2],result);
         check(os64_js_task_end(ce_runtime,OS64_JS_ABI_ID,&out)==OS64_JS_OK,"navigation: role task completes");
-        check(d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.seen.entry==f.bindings[2]&&
-              n.seen.source==f.bindings[0]&&n.seen.target==f.bindings[1]&&
-              !strcmp(n.seen.url,"https://base-c.test/folder/next")&&n.seen.kind==OS64_DOM_NAVIGATE_REPLACE,
+        check(n.enqueued.entry==f.bindings[2]&&n.enqueued.source==f.bindings[0]&&
+              d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.seen.target==f.bindings[1]&&
+              !strcmp(n.seen.url,"https://base-c.test/folder/next")&&n.seen.kind==OS64_DOM_NAVIGATE_REPLACE&&
+              !strcmp(n.seen.snapshot.source_url,"https://source-a.test/"),
               "navigation: entry controls URL base while incumbent controls source");
         n.loaded=false;n.activation=false;
         realm_script(ce_realms[0],"B.loc.href='https://destination.test/loading'","navigation: unloaded target without activation");
@@ -106,8 +115,9 @@ static void dom_navigation_authority_cases(void)
               !strcmp(n.seen.url,"https://authority-b.test/document#hello%20world"),
               "navigation: hash is queued with encoded target fragment");
         realm_script(ce_realms[0],"C.loc.reload()","navigation: reload routed through policy");
-        check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&n.seen.source==f.bindings[2]&&
-              n.seen.kind==OS64_DOM_NAVIGATE_RELOAD,"navigation: reload source is its relevant document");
+        check(n.enqueued.source==f.bindings[2]&&d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&
+              n.seen.kind==OS64_DOM_NAVIGATE_RELOAD&&!strcmp(n.seen.snapshot.source_url,"https://source-c.test/"),
+              "navigation: reload source is its relevant document");
         realm_script(ce_realms[0],"B.loc.href='https://destination.test/kept'","navigation: preserve admitted predecessor");
         n.permit=false;
         realm_script(ce_realms[0],"denied(()=>B.loc.href='https://destination.test/denied')","navigation: denied replacement refuses");
@@ -138,7 +148,7 @@ static void dom_navigation_authority_cases(void)
         ce_close(&f);
     }
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
-    for(unsigned mode=0;mode<9;mode++) {
+    for(unsigned mode=0;mode<10;mode++) {
         CeFixture f;DBrowsingContext *c[5];if(!navigation_open(&f,policy,c)){ce_close(&f);continue;}
         NavigationFixture n={.fixture=&f,.permit=true,.loaded=true,.retire_snapshot=-1,.retire_allow=-1,.retire_dispatch=-1};
         DNavigationPolicy host={&n,navigation_snapshot,navigation_allow};os64_js_outcome_t out;
@@ -152,9 +162,9 @@ static void dom_navigation_authority_cases(void)
         if(mode==7) {
             realm_script(ce_realms[0],"Object.getOwnPropertyDescriptor(B.loc,'href')",
                 "navigation: prepare descriptor before request allocation refusal");
-            size_t before=f.cluster->bytes;dom_fail_at=dom_attempts+2;
+            size_t before=f.cluster->bytes;cut_arm(&binding_cut, dom_attempts+2);
             realm_script(ce_realms[0],"let e;try{B.loc.href='next'}catch(x){e=x}assert(e&&e.name==='QuotaExceededError')",
-                "navigation: request allocation refusal");dom_fail_at=0;
+                "navigation: request allocation refusal");cut_disarm(&binding_cut);
             check(!c[1]->navigation&&f.cluster->bytes==before,"navigation: failed request leaves no slot or charge");
         }
         if(mode==8) {
@@ -169,12 +179,23 @@ static void dom_navigation_authority_cases(void)
             if(mode==5)n.permit=false;
             if(mode==6)check(d_browsing_context_discard(c[0],1,&out)==OS64_JS_OK,"navigation: source discarded before dispatch");
         }
+        /* A REQUEST OUTLIVES ITS SOURCE: a source replaced after the ask
+         * voids nothing. (A source that is its target goes with the target:
+         * the Location context cases.) */
+        if(mode==9) {
+            realm_script(ce_realms[0],"B.loc.href='next'","navigation: queue before the source is replaced");
+            os64_dom_child_t child=context_candidate_prepare(&f,0,&out);
+            check(child.state==OS64_DOM_CHILD_ACTIVE&&d_browsing_context_replace(c[0],1,child.binding,&out)==OS64_JS_OK,
+                  "navigation: source replaced before dispatch");
+        }
         if(mode<=1)check(!n.snapshots&&!n.authorizations,"navigation: conversion retirement never calls a detached policy provider");
         if(mode==2)check(!n.authorizations,"navigation: snapshot retirement prevents authorization callback");
-        unsigned authorizations=n.authorizations;
-        check(!d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&!n.deliveries,
+        if(mode==6||mode==9) {
+            check(d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.deliveries==1&&n.seen.target==f.bindings[1]&&
+                  !strcmp(n.seen.snapshot.source_url,"https://source-a.test/"),
+                  "navigation: a source gone after the ask voids nothing, and its record travels");
+        } else check(!d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&!n.deliveries,
               "navigation: no stale or unauthorized request reaches consumer");
-        if(mode==6)check(n.authorizations==authorizations,"navigation: discarded source refuses before dispatch policy");
         ce_close(&f);
     }
 }

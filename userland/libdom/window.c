@@ -37,6 +37,10 @@ void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_htm
 {
     /* Clearing an owed ask releases its node holds even after departure. */
     if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom, kind))) return;
+    /* An ask of a root's own replaces the request waiting on its context
+     * (context_navigate's), as it replaces an earlier ask of its own
+     * (d_navigation_cancel; dom/frames.h § NAVIGATION). */
+    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);
     /* The last ask of a task wins, as the last location= does in a browser;
      * but with the Modern Web switch on, history.go()s add up, as HTML
      * queues each traversal after the one before it: go(-2) then go(-1) is
