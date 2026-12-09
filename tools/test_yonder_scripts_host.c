@@ -494,12 +494,15 @@ uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
  * (frame_answered), for the case's next turn of frame work. The window
- * painted since anything marked before it, so no mark made then forces
- * or charges this frame's paint (s_whole_forced, s_whole_charged). */
+ * painted since anything marked before it, and took the marks as a paint
+ * takes them (whole_take), so no mark made then forces or charges this
+ * frame's paint. */
 static void host_frame(void)
 {
     frame_close();
-    s_whole_forced = s_whole_charged = false;
+    WholeBy painted_by;
+    os64_gui_rect_t painted_reach;
+    (void)whole_take(&painted_by,&painted_reach);
     s_frames.asked = true;
     uint64_t number = s_frames.number + 1, blank = yonder_now_us();
     os64_gui_event_t ev = {.type = OS64_GUI_EVENT_FRAME,
@@ -2296,7 +2299,9 @@ static void tick_forced_cases(void) {
  * stops all the same. A tick that hides a control, which libui marks
  * without mark_whole, the page scrolled after it, stops too
  * (motion_work_end); the mirror, the page scrolled before a tick of
- * parts, is the scroll's. A tick whose parts together cover the view,
+ * parts, is the scroll's, and the next display frame's parts, which
+ * nothing forced, are charged again (whole_take). A tick whose parts
+ * together cover the view,
  * the page scrolled before it, is the scroll's too: their reach grew by
  * no backdrop (backdrop_damage). Its paint past the rule at the
  * next display frame, which nothing forced, stops the tick: the limit
@@ -2393,6 +2398,23 @@ static void tick_charged_cases(void) {
           "ticks: the page scrolled before its tick in a display frame: the paint past the rule is charged to no "
           "tick");
     if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    /* The scroll forced that paint alone: the next display frame's parts,
+     * which nothing forced, are charged their paint, and it stops the tick. */
+    now_ms=900;
+    host_frame();
+    host_glass_clean();
+    motion_tick();
+    frame_close();
+    ticked=g.page.motion.tick.began==900 && !os64_ui_dirty_covers(&g.ui,g.view.bounds);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=1150;
+    motion_painted();
+    check(ticked && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: after the scrolled display frame, the next one's parts, nothing forced, their paint past the "
+          "rule: the tick stops");
+    if (!ticked || ticks_run(&g.page))
+        printf("  began %lu tick us %lu\n",(unsigned long)g.page.motion.tick.began,
+               (unsigned long)g.page.motion.tick.us);
     probe_drop();
     /* A tick's parts that together cover the view, the page scrolled
      * before them: none is a whole of its own, and their reach grew by no

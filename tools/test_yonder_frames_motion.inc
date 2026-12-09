@@ -1831,7 +1831,9 @@ static size_t frames_motion_forced(void) {
  * its paint past the rule stops the animation, alone and with the page
  * scrolled after the work or before it, when the view is whole as the work
  * begins. Then a tick not taken before a whole view's paint, whose layout
- * resizes a frame under a group, stops the page's ticks; and the mirror, a
+ * resizes a frame under a group, stops the page's ticks, and so does one
+ * whose layout of parts gives the page the tree a frame under a group
+ * owing a layout of its own is laid out after; and the mirror, a
  * layout of the page at another zoom resizing a frame under a group beside
  * a frame that ticks, is forced. The page's own are tick_charged_cases;
  * the measured ones that stay exempt are frames_motion_forced and
@@ -1974,6 +1976,43 @@ static size_t frames_motion_charged(void) {
     if (ticks_run(&g.page))
         printf("  framed %lu tick had %d us %lu\n",(unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),
                (int)g.page.motion.tick.had,(unsigned long)g.page.motion.tick.us);
+    frames_load_drop();
+    /* A tick not taken before a whole view's paint, a script's rebuild
+     * before it, its layout repainting only its parts, beside a frame
+     * under a group that owes a layout of its own: the tick's work gave
+     * the page its tree, so the frame's layout is counted the animation's
+     * (frame_lay_out, motion_tree_given) and its whole view is charged. */
+    (void)frames_motion_forced_load(FRAMES_MOTION_CHILD(""),
+                                    FRAMES_MOTION_ROOT_GO "<div id=r></div><div style='opacity:.5'>","</div>");
+    relayout(true);
+    frames_motion_settle();
+    a=frames_of(&g.page,"a");
+    start=frames_motion_start(&g.page);
+    framed=s_damage_since.whole[WHOLE_FRAME];
+    uint64_t refused=s_damage_since.whole[WHOLE_REFUSED];
+    now_ms=start+500;
+    host_frame();
+    host_glass_clean();
+    mark_whole(WHOLE_SCRIPT,false);
+    if (a!=NULL)
+        frame_owes(a);
+    tick_refuse_tree=g.page.tree;
+    ticks_before_paint();
+    tick_refuse_tree=NULL;
+    bool parts=s_damage_since.whole[WHOLE_REFUSED]==refused;
+    (void)frames_lay_all();
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000);
+    motion_painted();
+    frame_close();
+    check(a!=NULL && parts && s_damage_since.whole[WHOLE_FRAME]>framed && g.page.motion.tick.had &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000 && !ticks_run(&g.page),
+          "frames motion: a tick not taken before a whole view's paint, a script's rebuild before it, its layout of "
+          "parts beside a frame under a group owing a layout of its own, the paint past the rule, stops the page's "
+          "ticks");
+    if (!parts || ticks_run(&g.page))
+        printf("  refused %d parts %d framed %lu tick had %d us %lu\n",(int)s_cost.refused_last,(int)parts,
+               (unsigned long)(s_damage_since.whole[WHOLE_FRAME]-framed),(int)g.page.motion.tick.had,
+               (unsigned long)g.page.motion.tick.us);
     frames_load_drop();
     /* The mirror: the page laid out at another zoom, which resizes a frame
      * under a group, beside a frame that ticks, is forced: the tick goes on. */
