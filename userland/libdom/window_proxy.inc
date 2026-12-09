@@ -251,8 +251,17 @@ static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom 
     return found;
 }
 
-/* These functions perform the original IDL operation, not an author replacement
- * or an invocation on the supplied receiver. The anchor fixes relevant Window. */
+/* These functions perform the original IDL operation, whatever the target
+ * holds under the key and whatever receiver they are called on: the
+ * descriptor that hands them out never reads the target's own property, so
+ * neither an object the target stored there nor its replacement function
+ * reaches a reader of another origin. The anchor fixes relevant Window.
+ * Each is made for one reader, in its realm (window_cross_descriptor), and
+ * runs there (patch 0051), so what it makes and throws is that reader's:
+ * the caller's own, or a same-origin sibling's whose copy it holds. What
+ * each returns is a primitive, a WindowProxy or the guarded Location
+ * (IFRAME.md, F.7.21, the table of what a cross-origin reader can
+ * obtain). Who may call is still asked of NATIVE_CALLER (d_member_access). */
 static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
     JSValueConst *argv, int magic, JSValue *data)
 {
@@ -290,6 +299,11 @@ static void window_descriptor_free(JSContext *ctx, JSPropertyDescriptor *desc)
     JS_FreeValue(ctx, desc->value); JS_FreeValue(ctx, desc->getter); JS_FreeValue(ctx, desc->setter);
 }
 
+/* The descriptor a reader of another origin gets for cross key `key`, made
+ * once for each reader, target and key and kept, so a reader sees one
+ * function each time it reads. Its functions are made for the key alone,
+ * in the reader's realm: nothing the target holds under the key is read,
+ * because what a page stores there may be an object of its own realm. */
 static int window_cross_descriptor(DWindowProxy *proxy, JSContext *ctx, os64_dom_t *source,
     unsigned key, JSPropertyDescriptor *desc)
 {
@@ -307,19 +321,17 @@ static int window_cross_descriptor(DWindowProxy *proxy, JSContext *ctx, os64_dom
             JSValue value = JS_UNDEFINED;
             bool method = window_method(key);
             if ((method && i == 0) || (!method && i == 1) || (key == 2 && i == 2)) {
-                if (method) {
-                    JSPropertyDescriptor original;
-                    int found = JS_GetOwnProperty(ctx, &original, target->window->value, proxy->keys[key]);
-                    if (found < 0) goto fail;
-                    if (found) {
-                        value = JS_DupValue(ctx, original.value);
-                        window_descriptor_free(ctx, &original);
+                value = JS_NewCFunctionDataOwnRealm(realm, window_cross_call,
+                    key == 12 || i == 2 ? 1 : 0, (int)key | (i == 2 ? D_SET : 0), 1, &target->anchor->value);
+                /* A method is named for its operation, as HTML's
+                 * cross-origin functions are. */
+                if (method && !JS_IsException(value)) {
+                    JSValue name = JS_AtomToString(realm, proxy->keys[key]);
+                    if (JS_IsException(name) ||
+                        JS_DefinePropertyValueStr(realm, value, "name", name, JS_PROP_CONFIGURABLE) < 0) {
+                        JS_FreeValue(ctx, value);
+                        goto fail;
                     }
-                }
-                if (!method || JS_IsFunction(ctx, value)) {
-                    JS_FreeValue(ctx, value);
-                    value = JS_NewCFunctionData(realm, window_cross_call,
-                        key == 12 || i == 2 ? 1 : 0, (int)key | (i == 2 ? D_SET : 0), 1, &target->anchor->value);
                 }
             }
             if (JS_IsException(value)) goto fail;

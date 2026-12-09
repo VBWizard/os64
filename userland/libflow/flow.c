@@ -54,6 +54,14 @@ typedef struct {
     LayerPart part;
 } Layer;
 
+// A group still open in group_bounds_into's walk: the layer of its OPEN and
+// the bounds of what it holds so far.
+typedef struct {
+    int32_t layer;
+    os64_gui_rect_t r;
+    bool any;
+} FGroupOpen;
+
 // An element whose animations tick (FMotion.ticks; PILE3.md § Animations in
 // place): its styles, its boxes, the layer of its group's OPEN or -1 when
 // it is no group, and what a tick works before it writes — its style, the
@@ -118,6 +126,13 @@ struct flow_tree {
     // spent; and the time of the last tick, or the layout's.
     FTick *ticking;
     int32_t nticking;
+    // Every group's bounds for a tick's marks and the walk's stack
+    // (tick_group_bounds): `tick_bounds_cap` layers each, made at the first
+    // tick that marks a group and kept for the rest, so a steady tick
+    // allocates nothing for them.
+    os64_gui_rect_t *tick_bounds;
+    FGroupOpen *tick_open;
+    int32_t tick_bounds_cap;
     FArena tick_lists[2];
     int live;
     size_t tick_room;
@@ -1961,6 +1976,8 @@ void flow_free(flow_tree_t *tree)
     f_arena_free(&tree->arena);
     f_arena_free(&tree->tick_lists[0]);
     f_arena_free(&tree->tick_lists[1]);
+    os64_free(tree->tick_bounds);
+    os64_free(tree->tick_open);
     f_arena_free(&tree->restyle);
     os64_free(tree->reach_base_ranges);
     os64_html_reader_free(tree->pending_reader);
@@ -3867,27 +3884,16 @@ static os64_gui_rect_t group_bounds(const flow_tree_t *tree, int32_t i, flow_poi
 // Every group's bounds at once, by the layer of its OPEN, bottom up: each
 // group's layers joined as the walk passes them, and at its CLOSE handed,
 // through its matrix, to the group it is in — so a page of N nested
-// groups costs one pass, not N. NULL when there is no memory, and each
-// group is then worked alone (group_bounds). The caller frees it.
-static os64_gui_rect_t *all_group_bounds(const flow_tree_t *tree, flow_point_t scroll)
+// groups costs one pass, not N. `out` and `stack` hold a layer count each.
+static void group_bounds_into(const flow_tree_t *tree, flow_point_t scroll, os64_gui_rect_t *out,
+                              FGroupOpen *stack)
 {
     int32_t n = tree->nlayers;
-    os64_gui_rect_t *out = os64_malloc((size_t)(n > 0 ? n : 1) * sizeof(*out));
-    struct Open {
-        int32_t layer;
-        os64_gui_rect_t r;
-        bool any;
-    } *stack = os64_malloc((size_t)(n > 0 ? n : 1) * sizeof(*stack));
-    if (out == NULL || stack == NULL) {
-        os64_free(out);
-        os64_free(stack);
-        return NULL;
-    }
     int32_t depth = 0;
     for (int32_t k = 0; k <= n; k++) {
         const Layer *l = k < n ? &tree->layers[k] : NULL;
         if (l != NULL && l->part == PART_OPEN) {
-            stack[depth++] = (struct Open){k, {0, 0, 0, 0}, false};
+            stack[depth++] = (FGroupOpen){k, {0, 0, 0, 0}, false};
             continue;
         }
         // A CLOSE finishes the innermost group; past the last layer, every
@@ -3895,24 +3901,64 @@ static os64_gui_rect_t *all_group_bounds(const flow_tree_t *tree, flow_point_t s
         int32_t finish = l == NULL ? depth : l->part == PART_CLOSE ? 1 : 0;
         os64_gui_rect_t at;
         if (finish == 0 && depth > 0 && layer_reach(l, scroll, &at)) {
-            struct Open *top = &stack[depth - 1];
+            FGroupOpen *top = &stack[depth - 1];
             top->r = top->any ? join(top->r, at) : at;
             top->any = true;
         }
         for (; finish > 0 && depth > 0; finish--) {
-            struct Open done = stack[--depth];
+            FGroupOpen done = stack[--depth];
             done.r = mask_cut(tree->layers[done.layer].box,
                               filter_grown(tree->layers[done.layer].box, done.r), scroll);
             out[done.layer] = done.r;
             if (depth > 0 && nested_reach(tree->layers[done.layer].box, done.r, scroll, &at)) {
-                struct Open *top = &stack[depth - 1];
+                FGroupOpen *top = &stack[depth - 1];
                 top->r = top->any ? join(top->r, at) : at;
                 top->any = true;
             }
         }
     }
+}
+
+// group_bounds_into in storage of its own, which the caller frees: NULL
+// when there is no memory, and each group is then worked alone
+// (group_bounds).
+static os64_gui_rect_t *all_group_bounds(const flow_tree_t *tree, flow_point_t scroll)
+{
+    size_t n = (size_t)(tree->nlayers > 0 ? tree->nlayers : 1);
+    os64_gui_rect_t *out = os64_malloc(n * sizeof(*out));
+    FGroupOpen *stack = os64_malloc(n * sizeof(*stack));
+    if (out != NULL && stack != NULL)
+        group_bounds_into(tree, scroll, out, stack);
+    else {
+        os64_free(out);
+        out = NULL;
+    }
     os64_free(stack);
     return out;
+}
+
+// group_bounds_into in the tree's own storage for a tick's marks
+// (`tick_bounds`), grown when the layer count passes what it holds and
+// kept for the next tick: NULL when it cannot grow, as all_group_bounds.
+static const os64_gui_rect_t *tick_group_bounds(flow_tree_t *tree, flow_point_t scroll)
+{
+    int32_t n = tree->nlayers > 0 ? tree->nlayers : 1;
+    if (n > tree->tick_bounds_cap) {
+        os64_gui_rect_t *out = os64_malloc((size_t)n * sizeof(*out));
+        FGroupOpen *stack = os64_malloc((size_t)n * sizeof(*stack));
+        if (out == NULL || stack == NULL) {
+            os64_free(out);
+            os64_free(stack);
+            return NULL;
+        }
+        os64_free(tree->tick_bounds);
+        os64_free(tree->tick_open);
+        tree->tick_bounds = out;
+        tree->tick_open = stack;
+        tree->tick_bounds_cap = n;
+    }
+    group_bounds_into(tree, scroll, tree->tick_bounds, tree->tick_open);
+    return tree->tick_bounds;
 }
 
 // Step 10 of a context `b`: the outlines of every box painted in it — its
@@ -5076,14 +5122,15 @@ static void mark_reach(const flow_tree_t *t, const flow_box_t *b, os64_gui_rect_
 // through every matrix; any other element's boxes' overflow rects grown by
 // their ink and cut to their clips, as a group holds them (layer_reach);
 // either spread by the filters it is drawn through and taken out through
-// every matrix (mark_reach).
-static void tick_marks(const flow_tree_t *t, flow_point_t scroll,
+// every matrix (mark_reach). Every group's bounds are worked in the tree's
+// own storage (tick_group_bounds) when a changed element is a group.
+static void tick_marks(flow_tree_t *t, flow_point_t scroll,
                        void (*mark)(void *ctx, const flow_box_t *box, os64_gui_rect_t r), void *ctx)
 {
     bool groups = false;
     for (int32_t i = 0; i < t->nticking; i++)
         groups |= t->ticking[i].changed && t->ticking[i].open >= 0;
-    os64_gui_rect_t *bounds = groups ? all_group_bounds(t, scroll) : NULL;
+    const os64_gui_rect_t *bounds = groups ? tick_group_bounds(t, scroll) : NULL;
     MarkMemo memo = {.marked = false};
     for (int32_t i = 0; i < t->nticking; i++) {
         const FTick *e = &t->ticking[i];
@@ -5110,7 +5157,6 @@ static void tick_marks(const flow_tree_t *t, flow_point_t scroll,
                 mark_reach(t, b, r, true, scroll, &memo, bounds, mark, ctx);
         }
     }
-    os64_free(bounds);
 }
 
 bool flow_motion_tick(flow_tree_t *tree, uint64_t now, flow_point_t scroll,

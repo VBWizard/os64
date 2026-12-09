@@ -1056,14 +1056,64 @@ static os64_font_status_t budget_face_open(os64_font_engine_t *engine,
 }
 flow_tree_t *__real_flow_layout(const os64_html_document_t *,const os64_page_t *,int32_t,
     const flow_env_t *);
-/* A tick refused as one whose lists find no room is (flow_motion_tick). */
+/* Work made slow on the counter and the clock alike, as a slow layout or
+ * tick is: each layout of `cost_doc`, or of every frame's document with
+ * `cost_frames`, and each tick of `cost_tree`, or of every tree with
+ * `cost_every_tick`, takes `cost_us` more, a million of the counter's
+ * ticks a microsecond (motion_rate_pin sets that rate). */
+static const os64_html_document_t *cost_doc;
+static const flow_tree_t *cost_tree;
+static bool cost_frames, cost_every_tick;
+static int64_t cost_us;
+#define COST_TICKS_PER_US 1000000ull
+static void cost_spend(PaintStage s) {
+    s_cost.now[s]+=(uint64_t)cost_us*COST_TICKS_PER_US;
+    clock_us+=cost_us;
+}
+/* With `layout_delay_counted`, a slow layout (geometry_layout_delay) is
+ * slow on the counter as well as the clock, at the rate last found,
+ * rounded up so that counter_us gives back the same microseconds. */
+static bool layout_delay_counted;
+static void layout_delay_spend(void) {
+    if(layout_delay_counted && geometry_layout_delay>0)
+        s_cost.now[PS_LAYOUTS]+=((uint64_t)geometry_layout_delay*s_counter_per_ms+999)/1000;
+}
+/* The window loop's paint, `us` long: on the clock, and on the counter as
+ * the loop measures it (motion_paint_counted), at the rate last found,
+ * rounded up as layout_delay_spend rounds. */
+static void host_paint(int64_t us) {
+    clock_us+=us;
+    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000);
+}
+/* A tick refused as one whose lists find no room is (flow_motion_tick):
+ * every tree's with `tick_refuse`, `tick_refuse_tree`'s alone. */
 static bool tick_refuse;
+static const flow_tree_t *tick_refuse_tree;
 bool __real_flow_motion_tick(flow_tree_t *,uint64_t,flow_point_t,
     void (*)(void *,const flow_box_t *,os64_gui_rect_t),void *,bool *);
 bool __wrap_flow_motion_tick(flow_tree_t *tree,uint64_t now,flow_point_t scroll,
     void (*mark)(void *,const flow_box_t *,os64_gui_rect_t),void *ctx,bool *moved) {
-    if(tick_refuse) { if(moved!=NULL) *moved=false; return false; }
+    if(cost_every_tick || (cost_tree!=NULL && tree==cost_tree)) cost_spend(PS_TICKS);
+    if(tick_refuse || (tick_refuse_tree!=NULL && tree==tick_refuse_tree)) {
+        if(moved!=NULL) *moved=false;
+        return false;
+    }
     return __real_flow_motion_tick(tree,now,scroll,mark,ctx,moved);
+}
+/* What the frames' motion asks, counted: libflow's walks of a tree's
+ * animations for what is left to show (flow_motion_pending_in), and the
+ * frames asked when their rendering step is due
+ * (yonder_frame_rendering_next). */
+static uint64_t pending_walks, rendering_asks;
+bool __real_flow_motion_pending_in(const flow_tree_t *,bool);
+bool __wrap_flow_motion_pending_in(const flow_tree_t *tree,bool ticks) {
+    pending_walks++;
+    return __real_flow_motion_pending_in(tree,ticks);
+}
+uint64_t __real_yonder_frame_rendering_next(const yonder_frame_t *,uint64_t *);
+uint64_t __wrap_yonder_frame_rendering_next(const yonder_frame_t *frame,uint64_t *step) {
+    rendering_asks++;
+    return __real_yonder_frame_rendering_next(frame,step);
 }
 /* The frames root's retirement case: the bytes the document holds retired
  * as the next layout begins, read once while armed, before that layout's
@@ -1087,7 +1137,9 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
     if(geometry_refuse_layout) return NULL;
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
+    if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
+    layout_delay_spend();
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
     return tree;
 }
@@ -1108,7 +1160,9 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
+    if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
+    layout_delay_spend();
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
     return tree;
 }
@@ -1221,7 +1275,7 @@ static bool attr_is(const os64_html_node_t *node, const char *name, const char *
     return a!=NULL && os64_streq(a->value,value);
 }
 static FormWidget *probe_field(const char *id) {
-    return form_widget(os64_page_control_for(page_model(&g.page),probe_id(id)));
+    return form_widget(&g.page,os64_page_control_for(page_model(&g.page),probe_id(id)));
 }
 static bool probe_text_is(const char *id, const char *text) {
     os64_html_node_t *n=probe_id(id);
@@ -1581,7 +1635,8 @@ static void script_lifecycle(void) {
 }
 static void native_refusals(void) {
     unsigned refused_model=0, refused_layout=0, survived=0;
-    for(size_t cut=1;cut<=160;cut++) {
+    // Until a cut no allocation of the rebuild meets: that rebuild completes.
+    for(size_t cut=1;;cut++) {
         probe_page("<style>h1{color:red}</style><h1 id=heading>old text</h1>"
             "<a id=old href=/old>old link</a><input id=field value=keep>",false);
         FormWidget *field=probe_field("field");
@@ -1591,9 +1646,9 @@ static void native_refusals(void) {
         os64_html_node_t *heading=probe_id("heading");
         const char *old_text=heading->first_child->text;
         check(os64_html_set_text(g.page.way.doc,heading->first_child,"new text",8)==OS64_HTML_OK,"native mutation succeeds");
-        fail_at=attempts+cut;
+        cut_arm(&engine_cut, attempts+cut);
         bool rebuilt=script_rebuild();
-        fail_at=0;
+        bool reached=cut_end(&engine_cut);
         if(!rebuilt) {
             check(g.page.tree==old_tree && os64_streq(old_text,"old text"),"failed rebuild retains usable pinned layout bytes");
             if(g.page.model_version!=os64_html_version(g.page.way.doc)) {
@@ -1608,6 +1663,7 @@ static void native_refusals(void) {
         } else survived++;
         check(probe_field("field")==field && field->u.field.cursor==2,"failure sweep preserves existing field identity/caret");
         probe_drop();
+        if(!reached) break;
     }
     check(refused_model>0 && refused_layout>0 && survived>0,"allocation sweep crosses model, layout and successful rebuild paths");
     printf("Yonder refusal cuts: model=%u layout=%u completed=%u\n",refused_model,refused_layout,survived);
@@ -1886,17 +1942,26 @@ static void tick_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A frame costs its page's own work on the counter and the paint as
+     * the loop measures it (host_paint): the counter's rate pinned as
+     * motion_cases pins it, a slow layout slow on the counter too. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kTickPage,false);
     relayout(true);
     check(motion_next()==YONDER_NEVER && tick_next()==100 && s_frames.asked,
         "ticks: what only painting reads is due for a tick, not a layout, and asks for a frame");
     int32_t field_was=g.nfw==1 ? g.fw[0]->w->bounds.x : -1;
-    uint64_t laid_began=g.motion_began;
+    uint64_t laid_began=g.page.motion.layout.began;
     g.ui.any_dirty=false;
     now_ms=600;
     frame_tick();
-    check(tick_x("t")==50 && g.ticked && g.tick_painting && g.tick_began==600 && g.motion_began==laid_began,
+    check(tick_x("t")==50 && g.page.motion.tick.had && g.page.motion.tick.painting &&
+          g.page.motion.tick.began==600 && g.page.motion.layout.began==laid_began,
         "ticks: a tick moves its element at its moment and lays nothing out");
     check(g.nfw==1 && g.fw[0]->w->bounds.x==field_was+50,
         "ticks: a control inside a frame that moved is placed again");
@@ -1904,28 +1969,30 @@ static void tick_cases(void) {
     os64_gui_rect_t d=g.ui.dirty, v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.x+d.w>=v.x+90 && d.w<v.w && d.y+d.h<=v.y+40,
         "ticks: a tick marks where its element was and is, cut to the view, and none of what is out of it");
-    clock_us+=3000; now_ms=603;
+    host_paint(3000); now_ms=603;
     motion_painted();
-    check(g.tick_us==3000 && g.tick_ended==603 && !g.tick_painting && tick_next()==606,
+    check(g.page.motion.tick.us==3000 && g.page.motion.tick.ended==603 && !g.page.motion.tick.painting &&
+          tick_next()==606,
         "ticks: a tick costs its arithmetic and its paint, and the next waits as long again after it ends");
     /* A frame answered at 616 whose tick runs at 619 ticks at 616: one
      * time a frame, the blank's, not the moment the work runs. */
     now_ms=616;
     host_frame(); now_ms=619; motion_tick(); frame_close();
-    check(g.tick_began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
-    clock_us+=30000; now_ms=646;
+    check(g.page.motion.tick.began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
+    host_paint(30000); now_ms=646;
     motion_painted();
     check(tick_next()==676,"ticks: a costlier tick waits as long again after it ends");
     /* A tick not taken is a layout instead, which is that tick's frame. */
     tick_refuse=true; geometry_layout_delay=4000; now_ms=676;
-    uint64_t laid_was=g.motion_began, for_motion=s_cost.layouts_motion;
+    uint64_t laid_was=g.page.motion.layout.began, for_motion=s_cost.layouts_motion;
     frame_tick();
     tick_refuse=false; geometry_layout_delay=0;
     check(s_cost.layouts_motion==for_motion+1,
         "ticks: the record counts a tick's layout as one for animations");
-    clock_us+=2000; now_ms=678;
+    host_paint(2000); now_ms=678;
     motion_painted();
-    check(g.motion_began==laid_was && tick_x("t")==58 && g.tick_began==676 && g.tick_us==6000 &&
+    check(g.page.motion.layout.began==laid_was && tick_x("t")==58 && g.page.motion.tick.began==676 &&
+          g.page.motion.tick.us==6000 &&
           tick_next()==684,
         "ticks: a tick not taken lays the page out instead, which with its paint is the tick's frame");
     /* A whole view marked for any reason — a box's scroll among them —
@@ -1934,19 +2001,19 @@ static void tick_cases(void) {
     now_ms=685;
     os64_ui_mark_dirty(&g.ui,&g.view);
     before_paint();
-    check(tick_x("t")==59 && !g.tick_painting && g.tick_began==676,
+    check(tick_x("t")==59 && !g.page.motion.tick.painting && g.page.motion.tick.began==676,
         "ticks: a whole view marked to be painted shows the ticks at its time, and is no tick's frame");
     tick_refuse=true; now_ms=690;
     os64_ui_mark_dirty(&g.ui,&g.view);
     before_paint();
     tick_refuse=false;
-    check(g.tick_painting && g.tick_began==690 && tick_x("t")==59,
+    check(g.page.motion.tick.painting && g.page.motion.tick.began==690 && tick_x("t")==59,
         "ticks: one not taken lays out instead, as the tick's frame");
     motion_painted();
     g.page.diag=diag_new_claimed("http://t.test/",1);
     now_ms=710;
     frame_tick();
-    clock_us+=201000; now_ms=911;
+    host_paint(201000); now_ms=911;
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -2005,12 +2072,12 @@ static void tick_cases(void) {
     check(motion_next()==1000 && tick_next()==1000,"ticks: a page of both is due for both");
     now_ms=1100;
     frame_tick();
-    check(g.motion_began==1100 && !g.tick_painting && tick_x("t")==10,
+    check(g.page.motion.layout.began==1100 && !g.page.motion.tick.painting && tick_x("t")==10,
         "ticks: a layout due by then wins, and brings what ticks to its time");
     motion_painted();
     geometry_layout_delay=201000; now_ms=1200;
     frame_tick();
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     geometry_layout_delay=0;
     g.page.diag=diag_new_claimed("http://t.test/",2);
@@ -2023,14 +2090,14 @@ static void tick_cases(void) {
     g.ui.any_dirty=false;
     now_ms=1500;
     frame_tick();
-    check(tick_x("t")==50 && g.tick_began==1500,
+    check(tick_x("t")==50 && g.page.motion.tick.began==1500,
         "ticks: a page whose layouts cost too much keeps its ticking animations moving");
     check(!motion_pause_said() && strstr(g.status_text,"SOME ANIMATIONS PAUSED")!=NULL,
         "ticks: a pause said stays said while the other half's frame waits for its paint");
     d=g.ui.dirty; v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.y<=v.y && d.x+d.w>=v.x+v.w && d.y+d.h>=v.y+v.h,
         "ticks: the canvas's owner repaints the whole view");
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     now_ms=1700;
     g.ui.any_dirty=false;
@@ -2054,7 +2121,7 @@ static void tick_cases(void) {
     }
     scroll_to(0,1);
     before_paint();
-    check(tick_x("t")==70 && g.tick_began==1500 && !g.tick_painting,
+    check(tick_x("t")==70 && g.page.motion.tick.began==1500 && !g.page.motion.tick.painting,
         "ticks: a scroll's paint shows the ticks at its time, and is no tick's frame");
     /* With the layouts stopped, a tick not taken stops the ticks, said
      * where it failed. */
@@ -2062,12 +2129,15 @@ static void tick_cases(void) {
     frame_tick();
     tick_refuse=false;
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(tick_next()==YONDER_NEVER && g.motion_began==1200 &&
+    check(tick_next()==YONDER_NEVER && g.page.motion.layout.began==1200 &&
           strstr(g.status_text,"No room to move the page's animations between layouts")!=NULL &&
           strstr(record,"No room to move the page's animations between layouts")!=NULL,
         "ticks: with the layouts stopped, a tick not taken stops the ticks and says so");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
     clock_step=0;
 }
@@ -2177,6 +2247,15 @@ static void motion_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A page's own layout for its animations is timed on the counter
+     * (motion_own): a slow layout is slow on it too (layout_delay_spend),
+     * at a rate near a thousand million of its ticks a microsecond, at
+     * which the host's own cycles add nothing a microsecond can show. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kMotionPage,false);
     check(g.page.timeline==NULL && motion_next()==YONDER_NEVER,
@@ -2192,7 +2271,8 @@ static void motion_cases(void) {
     now_ms=600; geometry_layout_delay=5000;
     g.laid_ms=37;
     frame_tick();
-    check(motion_x("a")==50 && g.motion_laid && g.motion_began==600 && g.motion_us==5000 &&
+    check(motion_x("a")==50 && g.page.motion.layout.had && g.page.motion.layout.began==600 &&
+          g.page.motion.layout.us==5000 &&
           os64_streq(status,g.status_text) && g.laid_ms==37,
         "motion: a tick lays the page out at its moment, quietly, and keeps what it cost apart");
     check(s_cost.layouts_motion==for_motion+1,
@@ -2213,20 +2293,21 @@ static void motion_cases(void) {
         "motion: a rest past the next blank wakes the loop a period before the blank that carries it (699.3 ms)");
     now_ms=650;
     frame_tick();
-    check(g.motion_began==616,"motion: a ring before an animation's layout is due lays nothing out");
+    check(g.page.motion.layout.began==616,"motion: a ring before an animation's layout is due lays nothing out");
     /* A frame's paint is part of its cost: a layout of 5 ms at 700 whose
-     * paint ends at 730, 30 ms of micros later, costs 35 ms and ends at
-     * 730, so the next waits until 800. */
+     * paint takes 30 ms and ends at 730 costs 35 ms and ends at 730, so
+     * the next waits until 800. */
     geometry_layout_delay=5000; now_ms=700;
     frame_tick();
-    clock_us+=30000; now_ms=730;
+    host_paint(30000); now_ms=730;
     motion_painted();
-    check(g.motion_began==700 && g.motion_us==35000 && g.motion_ended==730 && !g.motion_painting &&
+    check(g.page.motion.layout.began==700 && g.page.motion.layout.us==35000 &&
+          g.page.motion.layout.ended==730 && !g.page.motion.layout.painting &&
           motion_next()==800,
         "motion: a frame costs its layout and its paint, and ends when it is painted");
-    clock_us+=10000; now_ms=740;
+    host_paint(10000); now_ms=740;
     motion_painted();
-    check(g.motion_us==35000 && g.motion_ended==730,
+    check(g.page.motion.layout.us==35000 && g.page.motion.layout.ended==730,
         "motion: a paint with no frame before it costs nothing");
     g.covered=true;
     pictures_schedule();
@@ -2235,12 +2316,12 @@ static void motion_cases(void) {
     geometry_layout_delay=201000; now_ms=800;
     g.page.diag=diag_new_claimed("http://m.test/",1);
     frame_tick();
-    check(g.motion_began==800 && motion_next()==YONDER_NEVER,
+    check(g.page.motion.layout.began==800 && motion_next()==YONDER_NEVER,
         "motion: a page whose frame for an animation took more than MOTION_COST_MS lays out for none");
     say_laid_out(g.laid_ms);
     check(!motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: a frame is judged when its paint ends, not before, whatever says the line meanwhile");
-    clock_us+=30000;
+    host_paint(30000);
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -2281,7 +2362,7 @@ static void motion_cases(void) {
     geometry_refuse_layout=true;
     frame_tick();
     geometry_refuse_layout=false;
-    check(g.page.tree!=NULL && g.motion_us==UINT64_MAX && motion_next()==YONDER_NEVER,
+    check(g.page.tree!=NULL && g.page.motion.layout.us==UINT64_MAX && motion_next()==YONDER_NEVER,
         "motion: a layout for an animation that fails keeps the page and is its last");
     say_laid_out(g.laid_ms);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
@@ -2464,11 +2545,14 @@ static void motion_cases(void) {
         "motion: while a script's change waits for its rebuild, nothing is due");
     now_ms=3100;
     frame_tick();
-    check(script_rebuild() && g.motion_us!=UINT64_MAX && motion_next()==YONDER_NEVER,
+    check(script_rebuild() && g.page.motion.layout.us!=UINT64_MAX && motion_next()==YONDER_NEVER,
         "motion: the rebuilt frame waits for paint");
     motion_painted();
     check(motion_next()==3100,"motion: after the rebuild paints, frames are due again");
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
@@ -2752,9 +2836,9 @@ static void reclaim_browser_holders(void) {
     // widget refusal; the layout gate requires its matching document version.
     g.page.rendered_version=os64_html_version(page_doc(&g.page));
     check(page_lay_out(&g.page,800,600,g.zoom,NULL),"widget replacement layout builds");
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     forms_build();
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(g.nfw==2 && g.fw[0]==gone,"refused widget replacement retains the previous widget");
     // Release presentation/state owners before inspecting the retained widget:
     // neither an older nor a late model pin may mask its own node hold.
@@ -2881,9 +2965,9 @@ static void stylesheet_reuse(void) {
         for(int i=0; i<4; i++) arenas[i]=g.page.sheets[i].source->parsed.arena;
         check(os64_html_set_text(g.page.way.doc,probe_id("heading")->first_child,"new",3)==OS64_HTML_OK,
             "linked sheet fixture text changes");
-        if(cut) fail_at=attempts+cut;
+        if(cut) cut_arm(&engine_cut, attempts+cut);
         bool complete=script_rebuild();
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!complete) {
             refused++;
             check(g.page.sheets[0].source->parsed.arena==arenas[0] && g.page.sheets[0].ready,
@@ -2928,10 +3012,10 @@ static void bounded_resources(void) {
     probe_drop();
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true)==NULL,
         "a script host the heap refuses publishes nothing");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     probe_drop();
     size_t count=4097, one=sizeof("<script></script>")-1;
     char *many=malloc(count*one+1);
@@ -5750,7 +5834,7 @@ static void loop_view_history_short(void) {
         loop_page(page);
         if(!loop_settle() || g.page.tree==NULL) { check(false,"history short: the page arrives"); loop_drop(); return; }
         size_t start=attempts;
-        if(cut) fail_at=attempts+cut;
+        if(cut) cut_arm(&engine_cut, attempts+cut);
         input_click_at("a");
         view_turns();
         if(!cut) check(g.way.depth==1 && g.way.ahead==1 && os64_streq(g.page.way.url,"http://fixture.test/one#r"),
@@ -5758,7 +5842,9 @@ static void loop_view_history_short(void) {
         moved+=g.way.depth>0;
         click_back(NULL,NULL);            // a person's traversal, under the same cut
         view_turns();
-        fail_at=0;
+        // The run that measured the count warmed what the later runs then
+        // find made: the sweep ends at the first cut no allocation meets.
+        bool reached=cut_end(&engine_cut) || !cut;
         if(!cut) count=attempts-start;
         if(!cut) check(g.way.depth==0 && os64_streq(g.page.way.url,"http://fixture.test/final"),
                        "history short: and Back to where the page arrived");
@@ -5779,6 +5865,7 @@ static void loop_view_history_short(void) {
         }
         check(agree,"history short: the page and the window agree on the entries and the address");
         loop_drop();
+        if(!reached) break;
     }
     check(count>0 && moved>0 && asked>retired,"history short: the sweep reaches the session's allocations");
 }
@@ -6071,9 +6158,9 @@ static void loop_view_refetch_short(void) {
         loop_settle();
         view_turns();
         size_t start=attempts;
-        if(cut && cut<=clicked) fail_at=attempts+cut;
+        if(cut && cut<=clicked) cut_arm(&engine_cut, attempts+cut);
         click_back(NULL,NULL);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!cut) clicked=attempts-start;
         if(g.stream.active)
             post_arriving("<p id=out>-</p><script src=wait.js></script><script>document.getElementById('out')"
@@ -6083,15 +6170,17 @@ static void loop_view_refetch_short(void) {
         // and run (a compile that runs out of memory is an exception,
         // libjs patch 0010). Landing `wait.js` is the worker's, and is not.
         start=attempts;
-        if(cut>clicked) fail_at=attempts+(cut-clicked);
+        if(cut>clicked) cut_arm(&engine_cut, attempts+(cut-clicked));
         loop_settle();
-        size_t settled=attempts-start, left=fail_at>attempts ? fail_at-attempts : 0;
-        fail_at=0;
+        // A cut the settle did not reach is carried past `wait.js`, which
+        // is not cut: ended here uncounted, armed again below for the rest.
+        size_t armed=cut_armed_at(&engine_cut), settled=attempts-start, left=armed>attempts ? armed-attempts : 0;
+        (void)cut_end(&engine_cut);
         script_land("wait.js","0");
         start=attempts;
-        if(left) fail_at=attempts+left;
+        if(left) cut_arm(&engine_cut, attempts+left);
         loop_settle();
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!cut) arrived=settled+(attempts-start);
         view_turns();
         // A page whose own script could not write its answer under the
@@ -6725,7 +6814,7 @@ static void loop_modern(void) {
 static void stream_motion(void) {
     stream_window();
     now_ms=5000;
-    g.motion_laid=true; g.motion_us=UINT64_MAX;
+    g.page.motion.layout.had=true; g.page.motion.layout.us=UINT64_MAX;
     start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     static const char page[]="<!doctype html><style>@keyframes slide{to{margin-left:100px}}"
         "#a{animation:slide 1s infinite}</style><div id=a>x</div>";
@@ -6734,7 +6823,7 @@ static void stream_motion(void) {
     stream_post_body((const uint8_t *)page,strlen(page),YONDER_STREAM_CHUNK);
     stream_post_verdict(true,OS64_FETCH_OK,"");
     while(stream_turn()) {}
-    check(g.page.tree!=NULL && g.page.timeline!=NULL && !g.motion_laid && motion_next()==5000,
+    check(g.page.tree!=NULL && g.page.timeline!=NULL && !g.page.motion.layout.had && motion_next()==5000,
         "motion: an arriving page starts its animations at the layout that shows it, judged by its own cost");
     stream_window_drop();
 }
@@ -7232,8 +7321,7 @@ os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *clu
     /* The start sweep cuts only the start: once the root context is made,
      * the script it was made for runs uncut. */
     if (probe_start_cut && r.context != NULL) {
-        probe_host_cut_reached = fail_at != 0 && attempts >= fail_at;
-        fail_at = 0;
+        probe_host_cut_reached = cut_end(&engine_cut);
         probe_start_cut = false;
     }
     return r;
@@ -9081,23 +9169,25 @@ static void diag_fact_short_case(void) {
     yonder_diag_t *d=yonder_diag_new("http://fixture.test/",1,0);
     static char text[8192];
     yonder_diag_fact(d,"kept","first");
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     yonder_diag_fact(d,"kept","second");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nkept: no memory to write this line\n")!=NULL,"diag: a value with no memory to keep is said to be gone");
     yonder_diag_fact(d,"kept","third");
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nkept: third\n")!=NULL,"diag: and the next value that fits is the line again");
     unsigned empty=0;
-    for(size_t cut=1;cut<=6;cut++) {
+    // Until a cut no allocation of the new fact meets, which writes it whole.
+    for(size_t cut=1;;cut++) {
         char key[16]; snprintf(key,sizeof(key),"new%u",(unsigned)cut);
-        fail_at=attempts+cut;
+        cut_arm(&engine_cut, attempts+cut);
         yonder_diag_fact(d,key,"value");
-        fail_at=0;
+        bool reached=cut_end(&engine_cut);
         yonder_diag_render(d,text,sizeof(text));
         char empty_line[32]; snprintf(empty_line,sizeof(empty_line),"\n%s: \n",key);
         empty+=strstr(text,empty_line)!=NULL;
+        if(!reached) break;
     }
     check(empty==0,"diag: a new fact short of memory is never an empty line");
     yonder_diag_free(d);
@@ -10161,11 +10251,11 @@ static void diag_keep_cases(void) {
             snprintf(passed,sizeof(passed),"/tmp/kept/p.test-%04u.txt",1u);
             snprintf(taken,sizeof(taken),"/tmp/kept/p.test-%04u.txt",2u);
             yonder_diag_t *d=yonder_diag_new("http://p.test/",1,0);
-            if(how==0) fail_at=attempts+1;
+            if(how==0) cut_arm(&engine_cut, attempts+1);
             if(how==1) fake_fail_write_at=passed;
             if(how==2) fake_fail_close_at=passed;
             int64_t got=d!=NULL ? yonder_diag_claim(d,"/tmp/kept",false) : -9;
-            fail_at=0; fake_fail_write_at=fake_fail_close_at=NULL;
+            cut_disarm(&engine_cut); fake_fail_write_at=fake_fail_close_at=NULL;
             char what[160]; snprintf(what,sizeof(what),"claim: %s is no claim; its file goes and the next number is claimed",
                                      kHow[how]);
             check(got==0 && yonder_diag_seq(d)==2 && fake_text(passed)==NULL &&
@@ -11550,16 +11640,17 @@ static void webfont_cases(void) {
      * to be. */
     {
         unsigned short_said=0;
-        for(size_t cut=1;cut<=400;cut++) {
+        // Until a cut no allocation of the layout meets.
+        for(size_t cut=1;;cut++) {
             web_page("<style>@font-face{font-family:Web;src:url(w.ttf)}</style>"
                      "<p style='font-family:Aa'>a</p><p style='font-family:Bb'>b</p>");
             /* A fresh record, so the lines are this layout's alone. */
             yonder_diag_free(g.page.diag);
             g.page.diag=diag_new_claimed(g.page.way.url,1);
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             bool laid=lay_out_page(&g.page,800,600);
             diag_fonts(&g.page);
-            fail_at=0;
+            bool reached=cut_end(&engine_cut);
             static char rec[16384];
             yonder_diag_render(g.page.diag,rec,sizeof(rec));
             bool told=strstr(rec,"not kept")!=NULL;
@@ -11573,6 +11664,7 @@ static void webfont_cases(void) {
                   missing_told,
                   "web fonts: short of memory, the record never claims the cap and says what it lost");
             web_drop();
+            if(!reached) break;
         }
         check(short_said>0,"web fonts: the memory sweep reaches the families' own allocations");
     }
@@ -11587,11 +11679,12 @@ static void webfont_cases(void) {
         for(int i=1;i<40;i++) at+=(size_t)snprintf(page+at,sizeof(page)-at,",F%d",i);
         snprintf(page+at,sizeof(page)-at,"}</style><p>hello");
         unsigned silent=0, reached=0;
-        for(size_t cut=1;cut<=300;cut++) {
+        // Until a cut no allocation of the layout meets.
+        for(size_t cut=1;;cut++) {
             web_page(page);
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             bool laid=lay_out_page(&g.page,800,600);
-            fail_at=0;
+            bool refused=cut_end(&engine_cut);
             diag_fonts(&g.page);
             static char rec[32768];
             yonder_diag_render(g.page.diag,rec,sizeof(rec));
@@ -11600,6 +11693,7 @@ static void webfont_cases(void) {
             reached+=strstr(rec,"families not kept: no memory for them")!=NULL;
             silent+=laid && strstr(rec,"\nfont family F39: ")==NULL && !told;
             web_drop();
+            if(!refused) break;
         }
         check(silent==0 && reached>0,"web fonts: a list's scratch short of memory is said on the record");
         /* Every lookup's scratch failing through one layout, which goes on
@@ -11639,9 +11733,9 @@ static void webfont_cases(void) {
     {
         WebFontFamilies t={0};
         webfonts_served(&t,"First",5,WF_SERVED_NONE,"Test Sans");
-        fail_at=attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         webfonts_served(&t,"Gone",4,WF_SERVED_NONE,"Test Sans");
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(t.n==1 && t.short_of_memory && !t.full,
               "web fonts: a family with no memory to keep flags its table, and is not taken for the cap");
         webfonts_families_free(&t);
@@ -12599,11 +12693,10 @@ static void storage_disk_cases(void) {
             yonder_storage_t *sw=yonder_storage_new("/tmp/profile");
             if(yonder_storage_commit(sw,area?S:L,origin,kOne,strlen(kOne),NULL)!=OS64_DOM_STORAGE_OK) { whole=false; break; }
             size_t before=live;
-            attempts=0; fail_at=cut;
+            attempts=0; cut_arm(&engine_cut, cut);
             os64_dom_storage_status_t status=yonder_storage_commit(sw,area?S:L,origin,kTwo,strlen(kTwo),NULL);
             int64_t loaded=yonder_storage_load(sw,area?S:L,origin,out,sizeof(out));
-            swept=attempts<cut;
-            fail_at=0;
+            swept=!cut_end(&engine_cut);
             const char *want=status==OS64_DOM_STORAGE_OK ? kTwo : kOne;
             if(status!=OS64_DOM_STORAGE_OK && status!=OS64_DOM_STORAGE_FAILED) whole=false;
             if(area==0 && (!store_holds("k",status==OS64_DOM_STORAGE_OK ? "2" : "1") || fake_temps()!=0)) whole=false;
@@ -12903,9 +12996,9 @@ static void cookie_file_cases(void) {
     jar=way_jar_new();
     k=yonder_cookies_new(jar,"/tmp/profile",YONDER_COOKIES_ON);
     cookie_file_seed("k.test\tFALSE\t/\tFALSE\t1800000000\tsid\tkept\nk.test\tFALSE\t/\tFALSE\t1800000000\tother\t2\n");
-    fail_at=attempts+2;                 /* the file's bytes, then the follow's line */
+    cut_arm(&engine_cut, attempts+2);                 /* the file's bytes, then the follow's line */
     yonder_cookies_look(k);
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(strstr(cookie_sent(jar),"other=2")==NULL,"cookie file: a follow short of memory takes nothing");
     yonder_cookies_look(k);
     check(strstr(cookie_sent(jar),"other=2")!=NULL,"cookie file: and the next look reads the file again");
@@ -13861,9 +13954,9 @@ static void blob_picture_sweep(void)
         job->blob = os64_dom_blob_hold(blob);
         void *out = NULL;
         size_t before = attempts;
-        fail_at = cut == 0 ? 0 : attempts + cut;
+        cut_arm(&engine_cut, cut == 0 ? 0 : attempts + cut);
         int64_t r = yonder_picture_run(job, picture_cancel, NULL, &out);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (cut == 0) {
             allocations = attempts - before;
             check(r == 1 && out != NULL && ((yonder_picture_t *)out)->encoded != NULL,
@@ -15098,11 +15191,10 @@ static void frames_root_cases(void) {
         probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
         probe_start_cut = true;
         probe_host_cut_reached = false;
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         script_turn();
         if (probe_start_cut) {
-            probe_host_cut_reached = attempts >= fail_at;
-            fail_at = 0;
+            probe_host_cut_reached = cut_end(&engine_cut);
             probe_start_cut = false;
         }
         bool reached = probe_host_cut_reached;
@@ -15404,10 +15496,9 @@ static void frames_child_cases(void) {
         held = a!=NULL ? a->way.doc->document->first_child : NULL;
         modelled = a!=NULL && frame_model(a);
         if (held != NULL) os64_html_hold(a->way.doc,held);
-        fail_at = attempts + cut;
+        cut_arm(&engine_cut, attempts + cut);
         frames_js("document.getElementById('a').contentWindow");
-        bool reached = attempts >= fail_at;
-        fail_at = 0;
+        bool reached = cut_end(&engine_cut);
         bool consumed_failure = a!=NULL && a->frame_doc_cluster && a->frame_host==NULL;
         if (consumed_failure && modelled) child_consumed++;
         if (held != NULL) os64_html_release(a->way.doc,held);
@@ -15935,7 +16026,8 @@ static void frames_turns_cases(void) {
         os64_js_outcome_t out;
         (void)yonder_scripts_animation_fire(g.page.scripts,now_ms,animation_time_us(),&out);
         PassClock pass={0};
-        (void)frames_animation_frames(&pass,animation_time_us());
+        FramesRendering rendering={0};
+        (void)frames_animation_frames(&pass,animation_time_us(),&rendering);
         snprintf(name,sizeof(name),"turns: %s",what[how]);
         check(probe_text_is("out",want[how]),name);
         if (!probe_text_is("out",want[how])) printf("  saw %s\n",probe_text_of("out"));
@@ -15961,7 +16053,8 @@ static void frames_turns_cases(void) {
     s_script_audit=true; micros_hook=turns_free_b;
     uint64_t freed=s_frames_freed;
     PassClock pass={0};
-    bool phase=frames_animation_frames(&pass,animation_time_us());
+    FramesRendering rendering={0};
+    bool phase=frames_animation_frames(&pass,animation_time_us(),&rendering);
     s_script_audit=false; micros_hook=NULL;
     check(phase && probe_text_is("out","a") && s_frames_freed==freed+1 && frames_of(&g.page,"b")==NULL,
           "turns: a frame Page freed after the first callback ends the phase before the next");
@@ -18597,19 +18690,22 @@ static void frames_navigation_cases(void) {
     frames_scripts_settle();
     a=frames_of(&g.page,"a");
     check(a!=NULL && a->load==NULL,"frame navigation: and the load ends");
-    /* A commit lets go of a hashchange still owed. */
+    /* A commit lets go of a hashchange still owed: the fragment moves while
+     * a load is in hand, and the load commits before any script turn takes
+     * the hashchange's task (frames_js would: its drain runs owed steps). */
     check(frames_js("document.getElementById('a').contentWindow.location.href='a4.html'"),
           "frame navigation: the page sends frame a to a4.html");
     frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a3.html'"),
+          "frame navigation: the page sends frame a on to a3.html");
+    frames_turn(); (void)frames_load_turn();
+    check(fnav_job("https://fixture.test/a3.html")!=NULL,"frame navigation: a3.html's load is in hand");
     check(frames_js("document.getElementById('a').contentWindow.location.hash='gone'"),
-          "frame navigation: the page moves frame a's fragment once more");
+          "frame navigation: the page moves frame a's fragment while that load is in hand");
     frames_turn();
     a=frames_of(&g.page,"a");
-    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_HASHCHANGE)!=0 && a->nevents==1,
-          "frame navigation: the frame owes its hashchange");
-    check(frames_js("document.getElementById('a').contentWindow.location.href='a3.html'"),
-          "frame navigation: the page sends frame a on before that task runs");
-    frames_turn(); (void)frames_load_turn();
+    check(a!=NULL && a->load!=NULL && (a->frame_events_owed&FRAME_OWES_HASHCHANGE)!=0 && a->nevents==1,
+          "frame navigation: the frame owes its hashchange, its load still in hand");
     check(frame_land("https://fixture.test/a3.html"),"frame navigation: a3.html answers");
     (void)frames_load_turn();
     a=frames_of(&g.page,"a");
@@ -19066,10 +19162,11 @@ static void frames_resource_cases(void) {
  * sheets, a nested frame, a commit, and the idle pass. */
 static unsigned frames_micros_reads;
 static void frames_micros_count(void) { frames_micros_reads++; }
-/* The frames' layouts, pass after pass, until none is left; the passes. */
+/* The frames' layouts, pass after pass, until none is left, each followed
+ * by the frames' controls' step as the loop follows it; the passes. */
 static int frames_lay_all(void) {
     int passes=0;
-    while (passes<400) { passes++; if (!frames_lay_out()) break; }
+    while (passes<400) { passes++; bool owed=frames_lay_out(); forms_frames_turn(); if (!owed) break; }
     return passes;
 }
 /* The budget, set through the counter's rate (counter_per_ms): a tick a
@@ -19349,9 +19446,9 @@ static void frames_layout_round(bool measure) {
             b=frames_of(&g.page,"b");
             frames_budget(true);
             laid=s_frames_laid;
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             (void)frames_lay_out();
-            fail_at=0;
+            cut_disarm(&engine_cut);
             frames_budget(false);
             if (a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid) {
                 found=true;
@@ -19448,9 +19545,9 @@ static void frames_layout_round(bool measure) {
                 break;
             }
             uint32_t parts=s_damage_since.parts_frame;
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             (void)frames_lay_out();
-            fail_at=0;
+            cut_disarm(&engine_cut);
             if (a->tree==NULL && a->frame_judged.refused && sheet_asked("t.css")) {
                 found=true;
                 check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
@@ -19512,9 +19609,9 @@ static void frames_layout_round(bool measure) {
                     frames_load_drop();
                     break;
                 }
-                fail_at=attempts+cut;
+                cut_arm(&engine_cut, attempts+cut);
                 (void)frames_lay_out();
-                fail_at=0;
+                cut_disarm(&engine_cut);
                 if (a->frame_judged.refused) {
                     found=true;
                     check(!b->frame_restage_owed && b->tree==NULL && b->cascade==NULL && sheet_asked("t.css"),what);
@@ -19522,9 +19619,9 @@ static void frames_layout_round(bool measure) {
             } else {
                 (void)frames_js("document.getElementById('a').style.width='280px'");
                 (void)script_rebuild();
-                fail_at=attempts+cut;
+                cut_arm(&engine_cut, attempts+cut);
                 (void)frames_lay_out();
-                fail_at=0;
+                cut_disarm(&engine_cut);
                 if (a->frame_judged.refused && a->tree!=NULL && b->tree!=NULL) {
                     found=true;
                     (void)frames_js(link_b);
@@ -20640,8 +20737,9 @@ static size_t frames_member_refused(void) {
  * list's listener, an animation, history listeners and a finalization
  * registry; the root runs its loop through every door (idle callbacks, the
  * view, intersections, resizes, Web Animations, history, cleanup, the
- * census, the budget). The frame's work is not served (the rows booked with
- * F.7.5), and no door is asked of it. */
+ * census, the budget). The frame's work behind those doors is not served
+ * (the rows booked with F.7.5), and no door is asked of it; its animation
+ * is, by its own update step (frames_web_animations). */
 static size_t frames_member_doors(void) {
     char code[1024];
     size_t before=live;
@@ -20674,10 +20772,15 @@ static size_t frames_member_doors(void) {
         yonder_census_sheet_t sheet;
         census_fill(&g.page,&sheet,true);
         yonder_scripts_set_execution_ms(g.page.scripts,7000);
-        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL &&
-              strstr(probe_text_of("out"),"a ")==NULL,
-              "member: the root's loop runs through its doors, the frame's work is not served, and no door is asked of a member");
-        if (strstr(probe_text_of("out"),"a ")!=NULL) printf("  saw %s\n",probe_text_of("out"));
+        static const char *const unserved[]={"a idle","a io","a ro","a mq","a pop","a hash","a cleanup"};
+        bool none=true;
+        for (size_t i=0;i<sizeof(unserved)/sizeof(unserved[0]);i++)
+            none=none && strstr(probe_text_of("out"),unserved[i])==NULL;
+        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL && none,
+              "member: the root's loop runs through its doors, the frame's work they serve is not served, and no door is asked of a member");
+        check(strstr(probe_text_of("out"),"a anim")!=NULL,
+              "member: the frame's Web Animations step is the frame's own, run in the root's display frames");
+        if (!none || strstr(probe_text_of("out"),"a anim")==NULL) printf("  saw %s\n",probe_text_of("out"));
         frames_turn();
         probe_drop();
     }
@@ -20689,8 +20792,7 @@ static size_t frames_member_doors(void) {
  * case that happens to pass. */
 static void frames_member_tripwires(void) {
     static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
-        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step",
-        "web_animations_update","tree_made","free"};
+        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step","free"};
     check(turns_open(),"member tripwires: a page with two frames admitted");
     Page *a=frames_of(&g.page,"a");
     yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
@@ -20714,9 +20816,7 @@ static void frames_member_tripwires(void) {
             case 7: (void)yonder_scripts_view_step(m,&out); break;
             case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
             case 9: (void)yonder_scripts_resizes_step(m,&out); break;
-            case 10: (void)yonder_scripts_web_animations_update(m,0,16666,&out); break;
-            case 11: yonder_scripts_tree_made(m,&sheet); break;
-            case 12: yonder_scripts_free(m); break;
+            case 10: yonder_scripts_free(m); break;
             }
             _exit(0);
         }
@@ -21150,6 +21250,7 @@ static void frames_navigation_review_cases(void) {
 }
 
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_frames_motion.inc"
 
 int main(void)
 {
@@ -21170,9 +21271,9 @@ int main(void)
          * =member the member hosts alone; =scripts a frame's scripts, its
          * load, its modules and its navigations alone; =input the input a
          * frame takes alone; =nav a frame's navigations alone; =modules a
-         * frame's modules and import maps alone; =fonts a frame's web
-         * fonts alone, and =fonts-cost what page_fonts and a text measure
-         * cost. */
+         * frame's modules and import maps alone; =motion a frame's
+         * animations alone; =fonts a frame's web fonts alone, and
+         * =fonts-cost what page_fonts and a text measure cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
@@ -21183,6 +21284,8 @@ int main(void)
             frames_navigation_fairness_cases();
             frames_navigation_asker_cases();
             frames_navigation_review_cases();
+        } else if (os64_streq(only,"motion")) {
+            frames_motion_cases();
         } else if (os64_streq(only,"fonts")) {
             frames_fonts_cases();
         } else if (os64_streq(only,"fonts-cost")) {
@@ -21514,6 +21617,7 @@ int main(void)
     frames_navigation_asker_cases();
     frames_navigation_review_cases();
     frames_input_cases();
+    frames_motion_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

@@ -16,11 +16,11 @@ static void host_promise_failure_cases(void)
             JSValue fn=realm_property(f.ctx[0],"run");
             check(os64_js_realm_task_begin(f.realm[0],OS64_JS_ABI_ID,"host-promise-cut",&out)==OS64_JS_OK,
                   "host Promise failure: task begins before allocation seam");
-            size_t start=attempts;if(!phase&&cut)fail_at=start+cut;
+            size_t start=attempts;if(!phase&&cut)cut_arm(&engine_cut, start+cut);
             os64_js_status_t called=os64_js_realm_call(f.realm[0],OS64_JS_ABI_ID,fn,JS_UNDEFINED,0,NULL,NULL,&out);
-            if(phase){start=attempts;if(cut)fail_at=start+cut;}
+            if(phase){start=attempts;if(cut)cut_arm(&engine_cut, start+cut);}
             os64_js_status_t ended=os64_js_task_end(f.runtime,OS64_JS_ABI_ID,&out);
-            fail_at=0;if(!cut)inventory=attempts-start;
+            cut_disarm(&engine_cut);if(!cut)inventory=attempts-start;
             check(cut?ended==OS64_JS_HOST_FAILURE:called==OS64_JS_OK&&ended==OS64_JS_OK,
                   "host Promise failure: refusal at capability enqueue forwarding or species stays terminal");
             JS_FreeValue(f.ctx[0],fn);neutral_close(&f);

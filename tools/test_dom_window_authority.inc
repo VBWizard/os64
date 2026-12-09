@@ -18,6 +18,17 @@ static void dom_window_authority_cases(void)
             "let traps=0;const p=new Proxy(C,{get(){traps++;throw 1},getPrototypeOf(){traps++;throw 2}});"
             "badType(()=>Reflect.apply(A.alert,p,[value]));assert(n===3&&traps===0);",
             "Window authority: receiver, defining owner and source are independent; no conversion on refusal");
+        /* A member's body runs in its own realm (patch 0051), so a
+         * same-origin window's member refusing a cross-origin receiver
+         * throws its own realm's SecurityError, before any conversion. */
+        realm_script(ce_realms[0],
+            "n=0;let refused;try{Reflect.apply(C.alert,B,[value])}catch(x){refused=x}"
+            "assert(refused&&refused.name==='SecurityError'&&refused instanceof C.DOMException&&"
+            "!(refused instanceof DOMException),'the member\\'s own realm\\'s SecurityError');assert(n===0);"
+            "refused=null;try{Reflect.apply(desc(C,'document').get,B,[])}catch(x){refused=x}"
+            "assert(refused&&refused.name==='SecurityError'&&refused instanceof C.DOMException&&"
+            "!(refused instanceof DOMException),'a kept value\\'s getter refuses in its own realm');",
+            "Window authority: a same-origin member's refusal of a cross-origin receiver is its own realm's error");
         realm_script(ce_realms[0],
             "const s=desc(B,'status');Reflect.apply(s.set,C,['receiver']);"
             "assert(C.status==='receiver'&&A.status==='');assert(Reflect.apply(s.get,C,[])==='receiver');"

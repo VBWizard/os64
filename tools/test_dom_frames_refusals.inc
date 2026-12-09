@@ -59,10 +59,10 @@ static void frames_identity_wanted(void *opaque, os64_dom_t *holder, const os64_
     /* A cut that lands before the record (its allocation) is an unconsumed
      * refusal and the candidate is tried again with the next cut. */
     for (size_t cut = 1; candidate.binding && cut < 4096; cut++) {
-        dom_fail_at = dom_attempts + cut;
+        cut_arm(&binding_cut, dom_attempts + cut);
         os64_dom_context_result_t r = os64_dom_context_create(h->cluster, h->parent, candidate.binding, element, "",
             &out);
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         if (r.context) { h->cut_too_far = true; return; }
         if (r.consumed) {
             h->failed = candidate.binding;

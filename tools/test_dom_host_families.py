@@ -16,6 +16,17 @@ closed: an `if` that reads argv and has no braced block is an error, and
 so is any other read of argv, since a flag set from argv could dispatch a
 family where this parse cannot see it. WHOLE_RUN_FLAGS names the flags
 allowed, each usable only as `if(!flag)`.
+
+THE WHOLE RUN IN PARTS. tools/test_dom_host_parallel.py runs the whole run
+a part at a time (`--part NAME`, the parts `--parts` lists), so a family
+outside every part would be run by the serial suite and by nobody in the
+parallel one, and a family in two parts would be run twice there. A PART is
+`if(dom_part("name")){...}` in the whole run, its condition that call and
+nothing else, holding no part inside it. This fails when a call in the
+whole run is in no part, when one call (its name with its arguments) is in
+two, and when two parts share a name. A family split inside itself (one
+teardown policy, one stripe of cuts) is a call for each argument list, and
+each of those must be in exactly one part.
 """
 import re
 import sys
@@ -33,7 +44,7 @@ WHOLE_RUN_FLAGS = {
 
 SOURCE = "tools/test_dom_host.c"
 NOT_FAMILIES = {"if", "for", "while", "switch", "return", "sizeof", "strcmp", "printf", "fprintf",
-                "puts", "atoi", "strtoul", "fflush"}
+                "puts", "atoi", "strtoul", "fflush", "strchr", "dom_part"}
 CALL = re.compile(r"\b([A-Za-z_][A-Za-z_0-9]*)\s*\(")
 
 
@@ -76,7 +87,8 @@ def closing(text, start, opener, closer):
 
 
 def split(source):
-    """(filters, whole): each filter branch's (names, block), and the rest of main()."""
+    """(filters, whole, text): each filter branch's (names, block), the rest of
+    main() blanked, and the same rest as written (its strings kept)."""
     clean = blank(source)
     match = None
     for match in re.finditer(r"^int main\(", clean, re.M):
@@ -85,7 +97,7 @@ def split(source):
         raise ValueError("no main()")
     body_start = clean.index("{", match.end())
     body_end = closing(clean, body_start, "{", "}")
-    filters, whole, at = [], [], body_start + 1
+    filters, spans, at = [], [], body_start + 1
     for found in re.finditer(r"\bif\s*\(", clean[:body_end]):
         if found.start() < at:
             continue
@@ -100,16 +112,71 @@ def split(source):
         # The names are in the strings, which `clean` blanked.
         names = re.findall(r'"(--[a-z0-9-]+)"', source[found.end():condition_end])
         filters.append((names, clean[block_start:block_end]))
-        whole.append(clean[at:found.start()])
+        spans.append((at, found.start()))
         at = block_end
-    whole.append(clean[at:body_end])
-    return filters, "".join(whole)
+    spans.append((at, body_end))
+    # Blanking keeps every offset, so the two texts line up.
+    return (filters, "".join(clean[a:b] for a, b in spans),
+            "".join(source[a:b] for a, b in spans))
+
+
+PART = re.compile(r"\bif\s*\(\s*dom_part\s*\(")
+
+
+def calls(text):
+    """Each call in blanked `text` as its name and arguments, spaces taken out."""
+    found = []
+    for call in CALL.finditer(text):
+        if call.group(1) not in NOT_FAMILIES:
+            arguments = text[call.end() - 1:closing(text, call.end() - 1, "(", ")")]
+            found.append(call.group(1) + re.sub(r"\s+", "", arguments))
+    return found
+
+
+def partition(whole, text):
+    """The complaints about the whole run's parts: a call in none or in two,
+    a name used twice, a part that is not `if(dom_part("name")){...}`."""
+    complaints, owner, names, outside, at = [], {}, [], [], 0
+    for found in PART.finditer(whole):
+        if found.start() < at:
+            continue
+        opened = whole.index("(", found.start())
+        condition_end = closing(whole, opened, "(", ")")
+        name = re.fullmatch(r'\s*dom_part\s*\(\s*"([a-z0-9-]+)"\s*\)\s*', text[opened + 1:condition_end - 1])
+        rest = whole[condition_end:]
+        if name is None or not rest.lstrip().startswith("{"):
+            complaints.append(f"{SOURCE}: a part at offset {found.start()} is not "
+                              f"`if(dom_part(\"name\")){{...}}`")
+            continue
+        block_start = condition_end + len(rest) - len(rest.lstrip())
+        block_end = closing(whole, block_start, "{", "}")
+        block = whole[block_start + 1:block_end - 1]
+        if PART.search(block):
+            complaints.append(f"{SOURCE}: part {name.group(1)} holds another part")
+        names.append(name.group(1))
+        for call in calls(block):
+            if call in owner:
+                complaints.append(f"{SOURCE}: {call} is in part {owner[call]} and part {name.group(1)}; "
+                                  f"the parallel run would run it twice")
+            else:
+                owner[call] = name.group(1)
+        outside.append(whole[at:found.start()])
+        at = block_end
+    outside.append(whole[at:])
+    if not names:
+        return [f"{SOURCE}: the whole run has no parts; has main() changed shape?"]
+    for name in sorted({n for n in names if names.count(n) > 1}):
+        complaints.append(f"{SOURCE}: two parts are named {name}")
+    for call in calls("".join(outside)):
+        complaints.append(f"{SOURCE}: {call} is in the whole run but in no part; the parallel run "
+                          f"would leave it out (put it in an `if(dom_part(\"name\")){{...}}` block)")
+    return complaints
 
 
 def judge(source):
     """The complaints about `source`, none when it is sound."""
     try:
-        filters, whole = split(source)
+        filters, whole, text = split(source)
     except ValueError as error:
         return [f"{SOURCE}: {error}; has main() changed shape?"]
     if not filters:
@@ -145,41 +212,74 @@ def judge(source):
         elif family not in filtered:
             complaints.append(f"tools/test_dom_host_families.py: EXEMPT names {family}(), which no "
                               f"filter calls")
-    return complaints
+    return complaints + partition(whole, text)
 
 
 def selftest():
     """The parse against the branch shapes main() has, and the ones it must refuse."""
     def main_of(body):
         return "int main(int argc, char **argv)\n{\n" + body + "\n    return 0;\n}\n"
-    sound = main_of('    if(argc==2&&!strcmp(argv[1],"--a")){a_cases();printf("a) {");return 0;}\n'
-                    '    if (argc == 2 && !strcmp(argv[1], "--b")) {\n        b_cases();\n        return 0;\n    }\n'
-                    '    if(argc==2&&(!strcmp(argv[1],"--c")||!strcmp(argv[1],"--d"))){c_cases();return 0;}'
-                    '    if(argc==2&&!strcmp(argv[1],"--e")){a_cases();return 0;}\n'
-                    '    bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");\n'
-                    '    a_cases();b_cases();c_cases();\n    if(!mutation_mode){b_cases();}')
+    filters = ('    if(argc==2&&!strcmp(argv[1],"--a")){a_cases();printf("a) {");return 0;}\n'
+               '    if (argc == 2 && !strcmp(argv[1], "--b")) {\n        b_cases();\n        return 0;\n    }\n'
+               '    if(argc==2&&(!strcmp(argv[1],"--c")||!strcmp(argv[1],"--d"))){c_cases();return 0;}'
+               '    if(argc==2&&!strcmp(argv[1],"--e")){a_cases();return 0;}\n'
+               '    if(argc==3&&!strcmp(argv[1],"--part")){dom_part_only=argv[2];}\n'
+               '    bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");\n')
+    part_a = '    if(dom_part("a")){a_cases();}\n'
+    sound = main_of(filters + part_a +
+                    '    if (dom_part( "bc" )) {\n        b_cases();\n        c_cases();\n    }\n'
+                    '    if(dom_part("s-off")){s(false);}if(dom_part("s-on")){s(true);}\n'
+                    '    if(!mutation_mode){if(dom_part("sweeps")){b_sweeps();}\n'
+                    '        if(dom_part("stripe-0")){t(0, 2);}if(dom_part("stripe-1")){t(1,2);}}\n'
+                    '    if(dom_part_only&&!dom_part_hits){fprintf(stderr,"none");return 2;}')
+    # Each case and the complaint it must draw (None: no complaint at all).
     cases = [
-        ("every family in the whole run", sound, 0),
-        ("a one-line branch's family missing", sound.replace("    a_cases();b_cases();", "    b_cases();"), 1),
+        ("every family in the whole run, each in one part", sound, None),
+        ("a one-line branch's family missing", sound.replace(part_a, ""), "a_cases() runs only under --a"),
         ("a spaced, many-line branch's family missing",
-         sound.replace("b_cases();c_cases();\n    if(!mutation_mode){b_cases();}", "c_cases();"), 1),
+         sound.replace("        b_cases();\n        c_cases();", "        c_cases();"), "b_cases() runs only under --b"),
         ("a family dispatched through a flag set from argv",
-         sound.replace("    a_cases();b_cases();", '    bool only=argc==2&&!strcmp(argv[1],"--a");\n'
-                       "    if(only){a_cases();return 0;}\n    b_cases();"), 1),
+         sound.replace(part_a, '    bool only=argc==2&&!strcmp(argv[1],"--a");\n'
+                       "    if(only){a_cases();return 0;}\n"), "reads argv outside"),
         ("a family under the known flag used un-negated",
-         sound.replace("    a_cases();b_cases();", "    if(mutation_mode){a_cases();}\n    b_cases();"), 1),
-        ("a two-name branch's family missing", sound.replace("b_cases();c_cases();\n", "b_cases();\n"), 1),
+         sound.replace(part_a, "    if(mutation_mode){" + part_a + "}\n"), "used other than"),
+        ("a two-name branch's family missing", sound.replace("        c_cases();\n", ""),
+         "c_cases() runs only under --c/--d"),
         ("a family named only in a comment or a string",
-         sound.replace("    a_cases();b_cases();", '    /* a_cases(); */ puts("a_cases();"); b_cases();'), 1),
-        ("a branch with no braces", sound + main_of('    if(argc==2&&!strcmp(argv[1],"--f")) f_cases();'), 1),
+         sound.replace(part_a, '    if(dom_part("a")){/* a_cases(); */ puts("a_cases();");}\n'),
+         "a_cases() runs only under --a"),
+        ("a branch with no braces", sound + main_of('    if(argc==2&&!strcmp(argv[1],"--f")) f_cases();'),
+         "no braced block"),
+        ("a family in no part", sound.replace(part_a, part_a + "    d_cases();\n"), "d_cases() is in the whole "
+         "run but in no part"),
+        ("a family in two parts", sound.replace(part_a, part_a + '    if(dom_part("d")){c_cases();}\n'),
+         "c_cases() is in part d and part bc"),
+        ("one sub-part (a family and its arguments) in two parts",
+         sound.replace(part_a, part_a + '    if(dom_part("s-again")){s(true);}\n'),
+         "s(true) is in part s-again and part s-on"),
+        ("a sub-part in no part", sound.replace(part_a, part_a + "    s(2);\n"),
+         "s(2) is in the whole run but in no part"),
+        ("a stripe in two parts", sound.replace(part_a, part_a + '    if(dom_part("stripe-again")){t(1,2);}\n'),
+         "t(1,2) is in part stripe-again and part stripe-1"),
+        ("a stripe in no part", sound.replace('if(dom_part("stripe-1")){t(1,2);}', "t(1,2);"),
+         "t(1,2) is in the whole run but in no part"),
+        ("two parts of one name",sound.replace(part_a, part_a + '    if(dom_part("a")){d_cases();}\n'),
+         "two parts are named a"),
+        ("a part inside a part",
+         sound.replace(part_a, part_a + '    if(dom_part("d")){if(dom_part("e")){d_cases();}}\n'),
+         "part d holds another part"),
+        ("a part with more to its condition",
+         sound.replace(part_a, part_a + '    if(dom_part("d")&&argc>1){d_cases();}\n'), "is not `if(dom_part"),
+        ("a whole run with no parts", main_of(filters + "    a_cases();b_cases();c_cases();"), "has no parts"),
     ]
     saved = dict(EXEMPT)
     EXEMPT.clear()
     failed = 0
     for name, source, want in cases:
-        got = len(judge(source))
-        if (got != 0) != (want != 0):
-            print(f"selftest: {name}: {got} complaints, wanted {'some' if want else 'none'}", file=sys.stderr)
+        got = judge(source)
+        if bool(got) if want is None else not any(want in line for line in got):
+            print(f"selftest: {name}: wanted {repr(want) if want else 'no complaint'}, got {got}",
+                  file=sys.stderr)
             failed += 1
     EXEMPT.update(saved)
     return failed

@@ -2,7 +2,8 @@
  * frames_mark, wheel_in, frame_bars): what a frame's document marks lands
  * where it shows, less its scroll and cut to its content box, or the whole
  * view under an effect, through a frame inside a frame and a scrolled
- * container; the wheel scrolls the frame under the pointer while it can,
+ * container, where the climb a frame's controls are placed by agrees with
+ * it; the wheel scrolls the frame under the pointer while it can,
  * then its parent, passing over a frame drawn through a matrix or past the
  * paint's depth but not one a transform only moves; `scrolling=no`, set
  * in markup or by script, and a hidden root keep it still, the answer
@@ -307,6 +308,44 @@ static void frames_scroll_round(void) {
     if (a!=NULL) doc_mark(a,(os64_gui_rect_t){10,10,20,20});
     check(a!=NULL && g.sy==0 && frames_reach_is(114,64-step,20,20),
           "frames scroll: a frame in a scrolled container marks less the container's scroll");
+    frames_load_drop();
+
+    /* THE TWO CLIMBS AGREE: a rect of a frame inside a frame inside a
+     * scrolled container, every level scrolled, marked by frames_mark and
+     * placed by the climb a frame's controls are placed by
+     * (frame_climb_take, frame_climb_rect) lands on the same window rect,
+     * so neither can drift from the other unseen. The rect is inside every
+     * content box, so the cut and the uncut places are one. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FRAMES_PAINT_CHILD);
+    fake_answer(NULL,"https://fixture.test/n.html",200,html_type,
+                "<style>html{background:#00ff00}body{margin:0}iframe{position:absolute;left:20px;top:30px;"
+                "width:100px;height:50px;border:0}</style><iframe id=b src=f.html></iframe>"
+                "<div style=height:500px></div>");
+    frames_load_page(FRAMES_PAINT_PARENT "<div id=s style='position:absolute;left:0;top:40px;width:400px;height:300px;"
+                     "overflow:auto'><iframe id=a src=n.html></iframe><div style=height:2000px></div></div>",
+                     "https://fixture.test/page",true);
+    frames_paint_settle();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    frames_wheel(50,320,1);
+    if (b!=NULL) {
+        (void)frame_scroll_set(a,(flow_point_t){0,7});
+        (void)frame_scroll_set(b,(flow_point_t){0,4});
+    }
+    os64_gui_rect_t r={10,10,20,20}, place={0,0,0,0};
+    int64_t cut[4]={0,0,0,0};
+    FrameClimb climb;
+    bool climbed=b!=NULL && b->tree!=NULL && frame_climb_take(b,&climb)==CLIMB_TAKEN &&
+                 frame_climb_rect(&climb,&r,cut,false);
+    if (climbed) place=frame_climb_place(&climb,r);
+    s_parts_reach=(os64_gui_rect_t){0,0,0,0};
+    if (b!=NULL) doc_mark(b,r);
+    os64_gui_rect_t view=g.view.bounds;
+    check(climbed && step>0 && g.sy==0 && s_parts_reach.w==20 && s_parts_reach.h==20 &&
+          s_parts_reach.x==view.x+place.x-g.sx && s_parts_reach.y==view.y+place.y-g.sy && place.w==20 && place.h==20 &&
+          cut[0]==place.x && cut[1]==place.y && cut[2]==(int64_t)place.x+20 && cut[3]==(int64_t)place.y+20 &&
+          frames_reach_is(134,54+30+10-7-4+40-step,20,20),
+          "frames scroll: a frame's controls' climb and frames_mark place a nested frame's rect in a scrolled container alike");
     frames_load_drop();
 
     /* An effect round the frame marks the whole view. */

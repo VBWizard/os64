@@ -11,7 +11,7 @@ static JSValue scheduled_arm(JSContext *ctx, JSValueConst self, int argc, JSValu
 {
     (void)ctx; (void)self; (void)argc; (void)argv;
     scheduled_started = attempts;
-    if (scheduled_cut) fail_at = attempts + scheduled_cut;
+    if (scheduled_cut) cut_arm(&engine_cut, attempts + scheduled_cut);
     return JS_UNDEFINED;
 }
 
@@ -163,7 +163,7 @@ static void dom_scheduled_settings_cases(void)
                 scheduled_cut = mode > 13 ? mode - 13 : 0;
                 os64_js_realm_call(scheduled_realms[0],OS64_JS_ABI_ID,enqueue,JS_UNDEFINED,0,NULL,NULL,&out);
                 size_t measured = attempts - scheduled_started;
-                fail_at = 0;
+                cut_disarm(&engine_cut);
                 if (scheduled_cut) {
                     /* libjs makes any allocator refusal the runtime's
                      * failure, so the page sees the same whichever of the
@@ -216,10 +216,10 @@ static void dom_scheduled_settings_cases(void)
                 check(!scheduled_clock_retire,"scheduled settings: retirement clock was reached");
                 check(!scheduled_drive(bindings[3],family,&out),"scheduled settings: reentrant retirement publishes no work");
             } else if (mode == 6 && family != 3) {
-                dom_fail_at = dom_attempts + 1;
+                cut_arm(&binding_cut, dom_attempts + 1);
                 check(os64_js_realm_run(scheduled_realms[0],requests[family],strlen(requests[family]),"scheduled-cut",&out)
                       == OS64_JS_EXCEPTION, "scheduled settings: native allocation refusal");
-                dom_fail_at = 0;
+                cut_disarm(&binding_cut);
                 os64_dom_script_ended(bindings[0],"scheduled-cut",&out);
                 check(!scheduled_drive(bindings[3],family,&out), "scheduled settings: allocation refusal leaves no queue entry");
             } else {

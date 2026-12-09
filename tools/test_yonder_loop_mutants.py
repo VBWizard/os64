@@ -133,7 +133,7 @@ mutants = [
      '                input_queue(IN_OUT, g.hover_node, over, x, y, false);',
      '', WINDOW),
     ('input-text-edit-is-input', YONDER,
-     '            fw->u.field.on_change = field_changed;',
+     '        fw->u.field.on_change = field_changed;',
      '', WINDOW),
     # libui's change callback
     ('libui-change-only-on-edits', UI,

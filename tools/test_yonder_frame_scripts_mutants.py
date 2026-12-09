@@ -502,7 +502,7 @@ mutants = [
      "        if (url[n] == '#' && n == before_fragment(p->way.url)",
      "        if (url[n] == 1 && n == before_fragment(p->way.url)", NAV),
     ('nav-frame-hashchange-owed', YONDER,
-     '        frame_hashchange_owe(c, old);\n', '', NAV),
+     '        frame_hashchange_owe(c, old);\n', '        (void)frame_hashchange_owe;\n', NAV),
     # A frame's reload is a load, whatever fragment its address has.
     ('nav-frame-reload-is-a-load', YONDER,
      '        frame_navigate_to(p, again, &ask);',
@@ -525,7 +525,7 @@ mutants = [
     # Activation spares a page not yet loaded its entry.
     ('nav-activation-pushes', YONDER,
      '    return p != NULL && !p->loaded && !activated;',
-     '    return p != NULL && !p->loaded;', NAV),
+     '    (void)activated;\n    return p != NULL && !p->loaded;', NAV),
     ('nav-root-asks-activation', YONDER,
      'page_navigation_replaces(p, yonder_scripts_activation_transient(host))',
      'page_navigation_replaces(p, false)', NAV),
@@ -553,7 +553,7 @@ mutants = [
     # The initiator is the asker's origin, handed down.
     ('nav-initiator-handed-down', YONDER,
      '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer, 0, &from);',
-     '    way_origin_of(referrer, 0, &from);', NAV),
+     '    (void)initiator;\n    way_origin_of(referrer, 0, &from);', NAV),
     # An empty fragment is the top, owed like any other.
     ('nav-empty-fragment-owed', YONDER,
      '                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment);',
@@ -581,8 +581,11 @@ mutants = [
      'c != NULL; c = os64_dom_context_parent(c)) {',
      'c != NULL && (c == r->target_context || c == os64_dom_context_parent(r->target_context));\n'
      '         c = os64_dom_context_parent(c)) {', NAV),
-    # A commit lets an owed hashchange go.
+    # A commit lets an owed hashchange go: the mark, and the events.
     ('nav-commit-drops-hashchange', YONDER,
+     '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
+     '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;\n    page_session_free(c);', NAV),
+    ('nav-commit-drops-the-events', YONDER,
      '    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);\n    page_session_free(c);',
      '    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;', NAV),
     # For one context one navigation waits, the last asked, whichever door

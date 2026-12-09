@@ -1547,8 +1547,8 @@ static size_t stream_sweep_run(int step, bool engine, size_t cut)
     for (int s = 0; s < 3; s++) {
         size_t start = *counter;
         if (s == step && cut != 0) {
-            if (engine) fail_at = attempts + cut;
-            else dom_fail_at = dom_attempts + cut;
+            if (engine) cut_arm(&engine_cut, attempts + cut);
+            else cut_arm(&binding_cut, dom_attempts + cut);
         }
         os64_js_outcome_t outcome;
         for (size_t which = 0; which < net.count; which++) {
@@ -1556,8 +1556,8 @@ static size_t stream_sweep_run(int step, bool engine, size_t cut)
             else if (s == 1) os64_dom_fetch_body(f.binding, net.seen[which].token, "abc", 3, &outcome);
             else os64_dom_fetch_end(f.binding, net.seen[which].token, true, &outcome);
         }
-        fail_at = 0;
-        dom_fail_at = 0;
+        cut_disarm(&engine_cut);
+        cut_disarm(&binding_cut);
         if (s == step) made = *counter - start;
     }
     fixture_free(&f);

@@ -494,9 +494,9 @@ static void dom_shadow_adopted_sweep(void)
         f = fixture_new(&options);
         if (!fixture_ready(&f)) break;
         dom_script(&f, kSetup, "adopted-sweep-setup");
-        dom_fail_at = dom_attempts + cut;
+        cut_arm(&binding_cut, dom_attempts + cut);
         (void)os64_js_run(f.runtime, kStep, sizeof(kStep) - 1, "adopted-sweep-step", &outcome);
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         dom_sweeps++;
         if (os64_js_run(f.runtime, kRead, sizeof(kRead) - 1, "adopted-sweep-read", &outcome) == OS64_JS_OK) {
             const os64_html_attr_t *seen = os64_html_attr(f.document->body, "data-n");

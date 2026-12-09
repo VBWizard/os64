@@ -72,9 +72,9 @@ static void dom_navigation_authority_cases(void)
         realm_script(ce_realms[0],"let conversions=0;denied(()=>B.loc.href={toString(){conversions++;return 'next'}});assert(conversions===0)",
             "navigation: absent policy refuses before conversion");
         size_t before=f.cluster->bytes;
-        dom_fail_at=dom_attempts+1;
+        cut_arm(&binding_cut, dom_attempts+1);
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_ADMISSION_REFUSED&&f.cluster->bytes==before,
-            "navigation: policy allocation refusal preserves charge");dom_fail_at=0;
+            "navigation: policy allocation refusal preserves charge");cut_disarm(&binding_cut);
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_OK,"navigation: host policy installed");
         realm_script(ce_realms[0],"B.loc.href={toString(){base.href='https://converted.test/base/';return 'next'}}",
             "navigation: conversion updates entry base before resolution");
@@ -162,9 +162,9 @@ static void dom_navigation_authority_cases(void)
         if(mode==7) {
             realm_script(ce_realms[0],"Object.getOwnPropertyDescriptor(B.loc,'href')",
                 "navigation: prepare descriptor before request allocation refusal");
-            size_t before=f.cluster->bytes;dom_fail_at=dom_attempts+2;
+            size_t before=f.cluster->bytes;cut_arm(&binding_cut, dom_attempts+2);
             realm_script(ce_realms[0],"let e;try{B.loc.href='next'}catch(x){e=x}assert(e&&e.name==='QuotaExceededError')",
-                "navigation: request allocation refusal");dom_fail_at=0;
+                "navigation: request allocation refusal");cut_disarm(&binding_cut);
             check(!c[1]->navigation&&f.cluster->bytes==before,"navigation: failed request leaves no slot or charge");
         }
         if(mode==8) {

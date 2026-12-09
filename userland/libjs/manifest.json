@@ -328,6 +328,11 @@
       "path": "patches/0050-job-payloads.patch",
       "sha256": "a6976cf8d45943a852129504cae024948db658c8c69a192fc9873a5bc2c1c9f1",
       "reason": "An owned job may carry a host payload inside its queue entry, with a run and a finalize hook, so a scheduled callback costs the entry alone; the payload is finalized once (after its run, on discard and at teardown, or for failed code) and is a root as job arguments are. Ordinary entries keep their size, their peek and their executed path, and the shared entry helper is inlined so their enqueue is unchanged."
+    },
+    {
+      "path": "patches/0051-own-realm-data-functions.patch",
+      "sha256": "5d7e49e64c42db6561d16ad5160bdecc0c3551af944a135284d7d4d3b33cf7fa",
+      "reason": "A data function may be made with JS_NewCFunctionDataOwnRealm, whose body is handed the context that made it, as a plain C function's is, instead of the incoming one, so a host binding's member makes, throws and queues in its own realm whoever calls it. NATIVE_CALLER and CURRENT, the function realm, job ownership, budget charging and installation tagging are unchanged; the record keeps its 24 bytes (0021's flag and the new one are a byte each, asserted at build), and every other data function's body still gets the incoming context."
     }
   ],
   "configuration_scope": "Atomics-disabled, stack-checked target engine and complete standalone embedding interface; slice review/merge and runner integration are tracked in JAVASCRIPT_TASKS.md"

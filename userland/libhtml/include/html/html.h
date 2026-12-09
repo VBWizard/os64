@@ -435,6 +435,10 @@ void os64_html_holders(const os64_html_document_t *doc, const os64_html_node_t *
                        os64_html_holders_t *out);
 void os64_html_release(const os64_html_document_t *doc, const os64_html_node_t *node);
 uint64_t os64_html_version(const os64_html_document_t *doc);
+/* How many times any document of this program has been made or has moved
+ * its version: one compare tells a reader holding many documents that none
+ * of them has a version it has not seen. */
+uint64_t os64_html_versions_moved(void);
 /* Owned HTML input nodes carrying an unnamespaced form attribute. Includes
  * detached nodes and template contents, independent of input type/value.
  * NULL answers zero. Zero permits skipping explicit-owner scans; a nonzero
