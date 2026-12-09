@@ -27,12 +27,25 @@ and the second arrives. The frame's own strip counts its checks, and the frame t
 this page what it found. With <code>frames = on</code> in
 <code>yonder.conf</code> every line should read <code>pass</code> once the
 second level is reached; with it off the frame loads nothing, so its lines
-read <code>FAIL</code>. The lines go to the console too.</p>
+read <code>FAIL</code>. The lines go to the console too. Opened from a file
+it runs nothing and says it must be served.</p>
 </main>
 <script>
-document.getElementById('game').src = 'http://10.0.2.2:8771/frames-modules-game.html';
+// The page needs two origins, which a file: address cannot give it: it loads
+// no frame there, writes no pass or FAIL line, and says so.
+var served = location.protocol !== 'file:';
+if (served) {
+    document.getElementById('game').src = 'http://10.0.2.2:8771/frames-modules-game.html';
+} else {
+    var serve = document.createElement('li');
+    serve.textContent = 'This page needs two origins, so it must be served: see below.';
+    document.getElementById('out').appendChild(serve);
+    document.title = 'frames modules: serve me';
+    console.log('RESULT ' + document.title);
+}
 var lines = {}, order = [];
 function line(key, label, ok) {
+    if (!served) return;
     if (!(key in lines)) order.push(key);
     lines[key] = (ok ? 'pass' : 'FAIL') + '  ' + label;
     var out = document.getElementById('out');
