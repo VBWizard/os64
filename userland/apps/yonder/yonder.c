@@ -6243,7 +6243,16 @@ static void frame_forms_set(Page *c, int32_t n)
 }
 
 // Frame `c`'s view or boxes moved: its widgets, and those of the frames
-// inside it, are placed again (forms_frames_turn) when its tree has any.
+// inside it, are placed again (forms_frames_turn) while a frame of the
+// page on screen's tree has controls. WHATEVER MOVES A FRAME'S BOXES OR
+// VIEW WITHOUT A LAYOUT OF THE ROOT OWES ITS CONTROLS THIS PLACE, and this
+// is the door. What owes it:
+//   - its layout gave it a new tree;
+//   - its tree went;
+//   - its view scrolled;
+//   - a tick moved its boxes, in its display frame or as it came into view.
+// A tick or a layout of the root places every widget, the frames' with
+// the root's (forms_place).
 static void frame_forms_moved(Page *c)
 {
     if (g.page.frames_with_controls > 0 && page_root(c) == &g.page) {
@@ -16881,8 +16890,10 @@ static void frame_motion_owe(Page *c, bool tick, uint64_t now)
 // (flow_motion_tick) and what they repainted marked (frame_tick_mark): the
 // frame's tick, begun at `now`, timed as a tick (s_cost) and its work the
 // frame's own (motion_own), its paint added when it is done
-// (motion_painted). One that moved a box of a frame holding frames moved
-// what lies inside it (s_ticks_moved). One not taken is a layout instead
+// (motion_painted). One that moved a box owes the frame's controls'
+// widgets, and those of the frames inside it, a place (frame_forms_moved),
+// and one that moved a box of a frame holding frames moved what lies
+// inside it (s_ticks_moved). One not taken is a layout instead
 // (frame_motion_owe), whose frame costs this tick's work too
 // (motion_carried), unless its layouts are stopped, by what they cost or
 // a refusal that holds (motion_refused): then its ticks stop too, said on
@@ -16914,8 +16925,11 @@ static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
         frame_motion_owe(c, true, now);
         return own;
     }
-    if (moved && c->first_child != NULL)
-        s_ticks_moved++;
+    if (moved) {
+        frame_forms_moved(c);
+        if (c->first_child != NULL)
+            s_ticks_moved++;
+    }
     c->motion.tick.had = true;
     c->motion.tick.painting = true;
     c->motion.tick.began = now;
@@ -17005,7 +17019,9 @@ static void frames_motion(uint64_t now)
 // (frame_place, FramePlace.came_in) brought to now when its ticking
 // animations are behind, unpaced and marking nothing, as the page's are
 // before a whole view's paint (ticks_before_paint): nothing ticked it
-// while it could not be seen. A tick not taken leaves it as it was, and
+// while it could not be seen. One that moved a box owes the frame's
+// controls a place and moved what lies inside it, as the frame's tick does
+// (frame_animations_tick). A tick not taken leaves it as it was, and
 // asks for nothing: the paint that brought it in is not its animations'
 // frame (frames_motion), so its next display frame's tick, finding no room
 // in turn, has its layout stand in there (frame_animations_tick).
@@ -17022,8 +17038,11 @@ static void frames_ticks_before_paint(void)
             now = animation_time_ms();
         bool moved = false;
         if (flow_motion_tick_due(c->tree, motion_view(c), page_scroll(c)) <= now &&
-            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved && c->first_child != NULL)
-            s_ticks_moved++;
+            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved) {
+            frame_forms_moved(c);
+            if (c->first_child != NULL)
+                s_ticks_moved++;
+        }
     }
 }
 

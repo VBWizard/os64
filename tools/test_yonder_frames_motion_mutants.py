@@ -146,8 +146,27 @@ mutants = [
      'a->sx == b->sx && a->sy == b->sy && a->w',
      'a->sx == b->sx && a->w', CASES),
     ('frame-tick-moves-nothing-inside', YONDER,
-     '    if (moved && c->first_child != NULL)\n        s_ticks_moved++;\n    c->motion.tick.had = true;',
-     '    c->motion.tick.had = true;', CASES),
+     '        frame_forms_moved(c);\n        if (c->first_child != NULL)\n            s_ticks_moved++;\n'
+     '    }\n    c->motion.tick.had = true;',
+     '        frame_forms_moved(c);\n    }\n    c->motion.tick.had = true;', CASES),
+    # Whatever moves a frame's boxes without a layout owes its controls a
+    # place (frame_forms_moved), and only while a frame has controls.
+    ('frame-tick-places-no-controls', YONDER,
+     '    if (moved) {\n        frame_forms_moved(c);\n        if (c->first_child != NULL)\n'
+     '            s_ticks_moved++;\n    }\n    c->motion.tick.had = true;',
+     '    if (moved) {\n        if (c->first_child != NULL)\n'
+     '            s_ticks_moved++;\n    }\n    c->motion.tick.had = true;', CASES),
+    ('came-in-places-no-controls', YONDER,
+     '            frame_forms_moved(c);\n            if (c->first_child != NULL)\n                s_ticks_moved++;\n'
+     '        }\n    }\n}',
+     '            if (c->first_child != NULL)\n                s_ticks_moved++;\n'
+     '        }\n    }\n}', CASES),
+    ('root-tick-places-nothing', YONDER,
+     '    if (moved) {\n        forms_place();\n        s_ticks_moved++;',
+     '    if (moved) {\n        s_ticks_moved++;', CASES),
+    ('controls-owed-without-controls', YONDER,
+     '    if (g.page.frames_with_controls > 0 && page_root(c) == &g.page) {\n        c->fw_place_owed = true;',
+     '    if (page_root(c) == &g.page) {\n        c->fw_place_owed = true;', CASES),
     # A frame's tick marks where it shows, and nothing else.
     ('frame-tick-marks-the-window', YONDER,
      '        frame_place_mark(c, &meet);\n    s_tick_marking = false;',
@@ -190,8 +209,8 @@ mutants = [
      '|| motion_unpainted(p) ||\n        p->motion_owed)\n        return YONDER_NEVER;\n    // The rule first',
      '|| motion_unpainted(p))\n        return YONDER_NEVER;\n    // The rule first', CASES),
     ('frame-tick-refused-not-laid', YONDER,
-     '        frame_motion_owe(c, true, now);\n        return own;\n    }\n    if (moved && c->first_child',
-     '        return own;\n    }\n    if (moved && c->first_child', CASES),
+     '        frame_motion_owe(c, true, now);\n        return own;\n    }\n    if (moved) {\n        frame_forms_moved(c);',
+     '        return own;\n    }\n    if (moved) {\n        frame_forms_moved(c);', CASES),
     # A frame come into view is brought to now before the paint.
     ('frames-came-in-not-ticked', YONDER,
      '    frames_ticks_before_paint();\n    const os64_gui_rect_t v = g.view.bounds;',
@@ -317,11 +336,9 @@ mutants = [
      '    case GARB_BORDER_LEFT_COLOR: case GARB_BOX_SHADOW: case GARB_VISIBILITY:\n        return true;', CASES),
     # A tick not taken as a frame comes in asks for nothing.
     ('came-in-refused-owes', YONDER,
-     '            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved && c->first_child != NULL)\n'
-     '            s_ticks_moved++;',
+     '            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved) {\n',
      '            !flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved))\n'
-     '            frame_motion_owe(c, true, now);\n        else if (moved && c->first_child != NULL)\n'
-     '            s_ticks_moved++;', CASES),
+     '            frame_motion_owe(c, true, now);\n        else if (moved) {\n', CASES),
     # The scrolls that move a place.
     ('frame-scroll-moves-no-scroll', YONDER,
      '    c->frame_scroll = to;\n    s_scrolls_moved++;\n',
