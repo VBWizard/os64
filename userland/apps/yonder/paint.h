@@ -334,6 +334,12 @@ extern int32_t yonder_paint_groups_open;
 // none, as content_of's does; TEXT is the border box.
 os64_gui_rect_t yonder_box_edge(const flow_box_t *box, os64_gui_rect_t rect, flow_edge_t edge);
 
+// Whether `box`'s visibility lets the painter draw it at all: visible, or
+// an SVG root, whose children may be visible inside a hidden one. The
+// painter asks it of every box; what is drawn inside a box (a frame's
+// document) is drawn only where the box is.
+bool yonder_box_visible(const flow_box_t *box);
+
 // A sheet's background layer, one copy of it: where it is and how big, and
 // on which axes it repeats (CSS Backgrounds 3 § 3.4–§ 3.9), from layer `l`
 // and its ORIGIN box `area`. `iw` x `ih` is the picture's own size, 0 x 0

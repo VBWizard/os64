@@ -1056,14 +1056,64 @@ static os64_font_status_t budget_face_open(os64_font_engine_t *engine,
 }
 flow_tree_t *__real_flow_layout(const os64_html_document_t *,const os64_page_t *,int32_t,
     const flow_env_t *);
-/* A tick refused as one whose lists find no room is (flow_motion_tick). */
+/* Work made slow on the counter and the clock alike, as a slow layout or
+ * tick is: each layout of `cost_doc`, or of every frame's document with
+ * `cost_frames`, and each tick of `cost_tree`, or of every tree with
+ * `cost_every_tick`, takes `cost_us` more, a million of the counter's
+ * ticks a microsecond (motion_rate_pin sets that rate). */
+static const os64_html_document_t *cost_doc;
+static const flow_tree_t *cost_tree;
+static bool cost_frames, cost_every_tick;
+static int64_t cost_us;
+#define COST_TICKS_PER_US 1000000ull
+static void cost_spend(PaintStage s) {
+    s_cost.now[s]+=(uint64_t)cost_us*COST_TICKS_PER_US;
+    clock_us+=cost_us;
+}
+/* With `layout_delay_counted`, a slow layout (geometry_layout_delay) is
+ * slow on the counter as well as the clock, at the rate last found,
+ * rounded up so that counter_us gives back the same microseconds. */
+static bool layout_delay_counted;
+static void layout_delay_spend(void) {
+    if(layout_delay_counted && geometry_layout_delay>0)
+        s_cost.now[PS_LAYOUTS]+=((uint64_t)geometry_layout_delay*s_counter_per_ms+999)/1000;
+}
+/* The window loop's paint, `us` long: on the clock, and on the counter as
+ * the loop measures it (motion_paint_counted), at the rate last found,
+ * rounded up as layout_delay_spend rounds. */
+static void host_paint(int64_t us) {
+    clock_us+=us;
+    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000);
+}
+/* A tick refused as one whose lists find no room is (flow_motion_tick):
+ * every tree's with `tick_refuse`, `tick_refuse_tree`'s alone. */
 static bool tick_refuse;
+static const flow_tree_t *tick_refuse_tree;
 bool __real_flow_motion_tick(flow_tree_t *,uint64_t,flow_point_t,
     void (*)(void *,const flow_box_t *,os64_gui_rect_t),void *,bool *);
 bool __wrap_flow_motion_tick(flow_tree_t *tree,uint64_t now,flow_point_t scroll,
     void (*mark)(void *,const flow_box_t *,os64_gui_rect_t),void *ctx,bool *moved) {
-    if(tick_refuse) { if(moved!=NULL) *moved=false; return false; }
+    if(cost_every_tick || (cost_tree!=NULL && tree==cost_tree)) cost_spend(PS_TICKS);
+    if(tick_refuse || (tick_refuse_tree!=NULL && tree==tick_refuse_tree)) {
+        if(moved!=NULL) *moved=false;
+        return false;
+    }
     return __real_flow_motion_tick(tree,now,scroll,mark,ctx,moved);
+}
+/* What the frames' motion asks, counted: libflow's walks of a tree's
+ * animations for what is left to show (flow_motion_pending_in), and the
+ * frames asked when their rendering step is due
+ * (yonder_frame_rendering_next). */
+static uint64_t pending_walks, rendering_asks;
+bool __real_flow_motion_pending_in(const flow_tree_t *,bool);
+bool __wrap_flow_motion_pending_in(const flow_tree_t *tree,bool ticks) {
+    pending_walks++;
+    return __real_flow_motion_pending_in(tree,ticks);
+}
+uint64_t __real_yonder_frame_rendering_next(const yonder_frame_t *,uint64_t *);
+uint64_t __wrap_yonder_frame_rendering_next(const yonder_frame_t *frame,uint64_t *step) {
+    rendering_asks++;
+    return __real_yonder_frame_rendering_next(frame,step);
 }
 /* The frames root's retirement case: the bytes the document holds retired
  * as the next layout begins, read once while armed, before that layout's
@@ -1087,7 +1137,9 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
     if(geometry_refuse_layout) return NULL;
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
+    if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
+    layout_delay_spend();
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
     return tree;
 }
@@ -1108,7 +1160,9 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
+    if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
+    layout_delay_spend();
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
     return tree;
 }
@@ -1886,17 +1940,26 @@ static void tick_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A frame costs its page's own work on the counter and the paint as
+     * the loop measures it (host_paint): the counter's rate pinned as
+     * motion_cases pins it, a slow layout slow on the counter too. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kTickPage,false);
     relayout(true);
     check(motion_next()==YONDER_NEVER && tick_next()==100 && s_frames.asked,
         "ticks: what only painting reads is due for a tick, not a layout, and asks for a frame");
     int32_t field_was=g.nfw==1 ? g.fw[0]->w->bounds.x : -1;
-    uint64_t laid_began=g.motion_began;
+    uint64_t laid_began=g.page.motion.layout.began;
     g.ui.any_dirty=false;
     now_ms=600;
     frame_tick();
-    check(tick_x("t")==50 && g.ticked && g.tick_painting && g.tick_began==600 && g.motion_began==laid_began,
+    check(tick_x("t")==50 && g.page.motion.tick.had && g.page.motion.tick.painting &&
+          g.page.motion.tick.began==600 && g.page.motion.layout.began==laid_began,
         "ticks: a tick moves its element at its moment and lays nothing out");
     check(g.nfw==1 && g.fw[0]->w->bounds.x==field_was+50,
         "ticks: a control inside a frame that moved is placed again");
@@ -1904,28 +1967,30 @@ static void tick_cases(void) {
     os64_gui_rect_t d=g.ui.dirty, v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.x+d.w>=v.x+90 && d.w<v.w && d.y+d.h<=v.y+40,
         "ticks: a tick marks where its element was and is, cut to the view, and none of what is out of it");
-    clock_us+=3000; now_ms=603;
+    host_paint(3000); now_ms=603;
     motion_painted();
-    check(g.tick_us==3000 && g.tick_ended==603 && !g.tick_painting && tick_next()==606,
+    check(g.page.motion.tick.us==3000 && g.page.motion.tick.ended==603 && !g.page.motion.tick.painting &&
+          tick_next()==606,
         "ticks: a tick costs its arithmetic and its paint, and the next waits as long again after it ends");
     /* A frame answered at 616 whose tick runs at 619 ticks at 616: one
      * time a frame, the blank's, not the moment the work runs. */
     now_ms=616;
     host_frame(); now_ms=619; motion_tick(); frame_close();
-    check(g.tick_began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
-    clock_us+=30000; now_ms=646;
+    check(g.page.motion.tick.began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
+    host_paint(30000); now_ms=646;
     motion_painted();
     check(tick_next()==676,"ticks: a costlier tick waits as long again after it ends");
     /* A tick not taken is a layout instead, which is that tick's frame. */
     tick_refuse=true; geometry_layout_delay=4000; now_ms=676;
-    uint64_t laid_was=g.motion_began, for_motion=s_cost.layouts_motion;
+    uint64_t laid_was=g.page.motion.layout.began, for_motion=s_cost.layouts_motion;
     frame_tick();
     tick_refuse=false; geometry_layout_delay=0;
     check(s_cost.layouts_motion==for_motion+1,
         "ticks: the record counts a tick's layout as one for animations");
-    clock_us+=2000; now_ms=678;
+    host_paint(2000); now_ms=678;
     motion_painted();
-    check(g.motion_began==laid_was && tick_x("t")==58 && g.tick_began==676 && g.tick_us==6000 &&
+    check(g.page.motion.layout.began==laid_was && tick_x("t")==58 && g.page.motion.tick.began==676 &&
+          g.page.motion.tick.us==6000 &&
           tick_next()==684,
         "ticks: a tick not taken lays the page out instead, which with its paint is the tick's frame");
     /* A whole view marked for any reason — a box's scroll among them —
@@ -1934,19 +1999,19 @@ static void tick_cases(void) {
     now_ms=685;
     os64_ui_mark_dirty(&g.ui,&g.view);
     before_paint();
-    check(tick_x("t")==59 && !g.tick_painting && g.tick_began==676,
+    check(tick_x("t")==59 && !g.page.motion.tick.painting && g.page.motion.tick.began==676,
         "ticks: a whole view marked to be painted shows the ticks at its time, and is no tick's frame");
     tick_refuse=true; now_ms=690;
     os64_ui_mark_dirty(&g.ui,&g.view);
     before_paint();
     tick_refuse=false;
-    check(g.tick_painting && g.tick_began==690 && tick_x("t")==59,
+    check(g.page.motion.tick.painting && g.page.motion.tick.began==690 && tick_x("t")==59,
         "ticks: one not taken lays out instead, as the tick's frame");
     motion_painted();
     g.page.diag=diag_new_claimed("http://t.test/",1);
     now_ms=710;
     frame_tick();
-    clock_us+=201000; now_ms=911;
+    host_paint(201000); now_ms=911;
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -2005,12 +2070,12 @@ static void tick_cases(void) {
     check(motion_next()==1000 && tick_next()==1000,"ticks: a page of both is due for both");
     now_ms=1100;
     frame_tick();
-    check(g.motion_began==1100 && !g.tick_painting && tick_x("t")==10,
+    check(g.page.motion.layout.began==1100 && !g.page.motion.tick.painting && tick_x("t")==10,
         "ticks: a layout due by then wins, and brings what ticks to its time");
     motion_painted();
     geometry_layout_delay=201000; now_ms=1200;
     frame_tick();
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     geometry_layout_delay=0;
     g.page.diag=diag_new_claimed("http://t.test/",2);
@@ -2023,14 +2088,14 @@ static void tick_cases(void) {
     g.ui.any_dirty=false;
     now_ms=1500;
     frame_tick();
-    check(tick_x("t")==50 && g.tick_began==1500,
+    check(tick_x("t")==50 && g.page.motion.tick.began==1500,
         "ticks: a page whose layouts cost too much keeps its ticking animations moving");
     check(!motion_pause_said() && strstr(g.status_text,"SOME ANIMATIONS PAUSED")!=NULL,
         "ticks: a pause said stays said while the other half's frame waits for its paint");
     d=g.ui.dirty; v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.y<=v.y && d.x+d.w>=v.x+v.w && d.y+d.h>=v.y+v.h,
         "ticks: the canvas's owner repaints the whole view");
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     now_ms=1700;
     g.ui.any_dirty=false;
@@ -2054,7 +2119,7 @@ static void tick_cases(void) {
     }
     scroll_to(0,1);
     before_paint();
-    check(tick_x("t")==70 && g.tick_began==1500 && !g.tick_painting,
+    check(tick_x("t")==70 && g.page.motion.tick.began==1500 && !g.page.motion.tick.painting,
         "ticks: a scroll's paint shows the ticks at its time, and is no tick's frame");
     /* With the layouts stopped, a tick not taken stops the ticks, said
      * where it failed. */
@@ -2062,12 +2127,15 @@ static void tick_cases(void) {
     frame_tick();
     tick_refuse=false;
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(tick_next()==YONDER_NEVER && g.motion_began==1200 &&
+    check(tick_next()==YONDER_NEVER && g.page.motion.layout.began==1200 &&
           strstr(g.status_text,"No room to move the page's animations between layouts")!=NULL &&
           strstr(record,"No room to move the page's animations between layouts")!=NULL,
         "ticks: with the layouts stopped, a tick not taken stops the ticks and says so");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
     clock_step=0;
 }
@@ -2177,6 +2245,15 @@ static void motion_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A page's own layout for its animations is timed on the counter
+     * (motion_own): a slow layout is slow on it too (layout_delay_spend),
+     * at a rate near a thousand million of its ticks a microsecond, at
+     * which the host's own cycles add nothing a microsecond can show. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kMotionPage,false);
     check(g.page.timeline==NULL && motion_next()==YONDER_NEVER,
@@ -2192,7 +2269,8 @@ static void motion_cases(void) {
     now_ms=600; geometry_layout_delay=5000;
     g.laid_ms=37;
     frame_tick();
-    check(motion_x("a")==50 && g.motion_laid && g.motion_began==600 && g.motion_us==5000 &&
+    check(motion_x("a")==50 && g.page.motion.layout.had && g.page.motion.layout.began==600 &&
+          g.page.motion.layout.us==5000 &&
           os64_streq(status,g.status_text) && g.laid_ms==37,
         "motion: a tick lays the page out at its moment, quietly, and keeps what it cost apart");
     check(s_cost.layouts_motion==for_motion+1,
@@ -2213,20 +2291,21 @@ static void motion_cases(void) {
         "motion: a rest past the next blank wakes the loop a period before the blank that carries it (699.3 ms)");
     now_ms=650;
     frame_tick();
-    check(g.motion_began==616,"motion: a ring before an animation's layout is due lays nothing out");
+    check(g.page.motion.layout.began==616,"motion: a ring before an animation's layout is due lays nothing out");
     /* A frame's paint is part of its cost: a layout of 5 ms at 700 whose
-     * paint ends at 730, 30 ms of micros later, costs 35 ms and ends at
-     * 730, so the next waits until 800. */
+     * paint takes 30 ms and ends at 730 costs 35 ms and ends at 730, so
+     * the next waits until 800. */
     geometry_layout_delay=5000; now_ms=700;
     frame_tick();
-    clock_us+=30000; now_ms=730;
+    host_paint(30000); now_ms=730;
     motion_painted();
-    check(g.motion_began==700 && g.motion_us==35000 && g.motion_ended==730 && !g.motion_painting &&
+    check(g.page.motion.layout.began==700 && g.page.motion.layout.us==35000 &&
+          g.page.motion.layout.ended==730 && !g.page.motion.layout.painting &&
           motion_next()==800,
         "motion: a frame costs its layout and its paint, and ends when it is painted");
-    clock_us+=10000; now_ms=740;
+    host_paint(10000); now_ms=740;
     motion_painted();
-    check(g.motion_us==35000 && g.motion_ended==730,
+    check(g.page.motion.layout.us==35000 && g.page.motion.layout.ended==730,
         "motion: a paint with no frame before it costs nothing");
     g.covered=true;
     pictures_schedule();
@@ -2235,12 +2314,12 @@ static void motion_cases(void) {
     geometry_layout_delay=201000; now_ms=800;
     g.page.diag=diag_new_claimed("http://m.test/",1);
     frame_tick();
-    check(g.motion_began==800 && motion_next()==YONDER_NEVER,
+    check(g.page.motion.layout.began==800 && motion_next()==YONDER_NEVER,
         "motion: a page whose frame for an animation took more than MOTION_COST_MS lays out for none");
     say_laid_out(g.laid_ms);
     check(!motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: a frame is judged when its paint ends, not before, whatever says the line meanwhile");
-    clock_us+=30000;
+    host_paint(30000);
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -2281,7 +2360,7 @@ static void motion_cases(void) {
     geometry_refuse_layout=true;
     frame_tick();
     geometry_refuse_layout=false;
-    check(g.page.tree!=NULL && g.motion_us==UINT64_MAX && motion_next()==YONDER_NEVER,
+    check(g.page.tree!=NULL && g.page.motion.layout.us==UINT64_MAX && motion_next()==YONDER_NEVER,
         "motion: a layout for an animation that fails keeps the page and is its last");
     say_laid_out(g.laid_ms);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
@@ -2464,11 +2543,14 @@ static void motion_cases(void) {
         "motion: while a script's change waits for its rebuild, nothing is due");
     now_ms=3100;
     frame_tick();
-    check(script_rebuild() && g.motion_us!=UINT64_MAX && motion_next()==YONDER_NEVER,
+    check(script_rebuild() && g.page.motion.layout.us!=UINT64_MAX && motion_next()==YONDER_NEVER,
         "motion: the rebuilt frame waits for paint");
     motion_painted();
     check(motion_next()==3100,"motion: after the rebuild paints, frames are due again");
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
@@ -6725,7 +6807,7 @@ static void loop_modern(void) {
 static void stream_motion(void) {
     stream_window();
     now_ms=5000;
-    g.motion_laid=true; g.motion_us=UINT64_MAX;
+    g.page.motion.layout.had=true; g.page.motion.layout.us=UINT64_MAX;
     start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     static const char page[]="<!doctype html><style>@keyframes slide{to{margin-left:100px}}"
         "#a{animation:slide 1s infinite}</style><div id=a>x</div>";
@@ -6734,7 +6816,7 @@ static void stream_motion(void) {
     stream_post_body((const uint8_t *)page,strlen(page),YONDER_STREAM_CHUNK);
     stream_post_verdict(true,OS64_FETCH_OK,"");
     while(stream_turn()) {}
-    check(g.page.tree!=NULL && g.page.timeline!=NULL && !g.motion_laid && motion_next()==5000,
+    check(g.page.tree!=NULL && g.page.timeline!=NULL && !g.page.motion.layout.had && motion_next()==5000,
         "motion: an arriving page starts its animations at the layout that shows it, judged by its own cost");
     stream_window_drop();
 }
@@ -15935,7 +16017,8 @@ static void frames_turns_cases(void) {
         os64_js_outcome_t out;
         (void)yonder_scripts_animation_fire(g.page.scripts,now_ms,animation_time_us(),&out);
         PassClock pass={0};
-        (void)frames_animation_frames(&pass,animation_time_us());
+        FramesRendering rendering={0};
+        (void)frames_animation_frames(&pass,animation_time_us(),&rendering);
         snprintf(name,sizeof(name),"turns: %s",what[how]);
         check(probe_text_is("out",want[how]),name);
         if (!probe_text_is("out",want[how])) printf("  saw %s\n",probe_text_of("out"));
@@ -15961,7 +16044,8 @@ static void frames_turns_cases(void) {
     s_script_audit=true; micros_hook=turns_free_b;
     uint64_t freed=s_frames_freed;
     PassClock pass={0};
-    bool phase=frames_animation_frames(&pass,animation_time_us());
+    FramesRendering rendering={0};
+    bool phase=frames_animation_frames(&pass,animation_time_us(),&rendering);
     s_script_audit=false; micros_hook=NULL;
     check(phase && probe_text_is("out","a") && s_frames_freed==freed+1 && frames_of(&g.page,"b")==NULL,
           "turns: a frame Page freed after the first callback ends the phase before the next");
@@ -20266,8 +20350,9 @@ static size_t frames_member_refused(void) {
  * list's listener, an animation, history listeners and a finalization
  * registry; the root runs its loop through every door (idle callbacks, the
  * view, intersections, resizes, Web Animations, history, cleanup, the
- * census, the budget). The frame's work is not served (the rows booked with
- * F.7.5), and no door is asked of it. */
+ * census, the budget). The frame's work behind those doors is not served
+ * (the rows booked with F.7.5), and no door is asked of it; its animation
+ * is, by its own update step (frames_web_animations). */
 static size_t frames_member_doors(void) {
     char code[1024];
     size_t before=live;
@@ -20300,10 +20385,15 @@ static size_t frames_member_doors(void) {
         yonder_census_sheet_t sheet;
         census_fill(&g.page,&sheet,true);
         yonder_scripts_set_execution_ms(g.page.scripts,7000);
-        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL &&
-              strstr(probe_text_of("out"),"a ")==NULL,
-              "member: the root's loop runs through its doors, the frame's work is not served, and no door is asked of a member");
-        if (strstr(probe_text_of("out"),"a ")!=NULL) printf("  saw %s\n",probe_text_of("out"));
+        static const char *const unserved[]={"a idle","a io","a ro","a mq","a pop","a hash","a cleanup"};
+        bool none=true;
+        for (size_t i=0;i<sizeof(unserved)/sizeof(unserved[0]);i++)
+            none=none && strstr(probe_text_of("out"),unserved[i])==NULL;
+        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL && none,
+              "member: the root's loop runs through its doors, the frame's work they serve is not served, and no door is asked of a member");
+        check(strstr(probe_text_of("out"),"a anim")!=NULL,
+              "member: the frame's Web Animations step is the frame's own, run in the root's display frames");
+        if (!none || strstr(probe_text_of("out"),"a anim")==NULL) printf("  saw %s\n",probe_text_of("out"));
         frames_turn();
         probe_drop();
     }
@@ -20315,8 +20405,7 @@ static size_t frames_member_doors(void) {
  * case that happens to pass. */
 static void frames_member_tripwires(void) {
     static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
-        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step",
-        "web_animations_update","tree_made","free"};
+        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step","free"};
     check(turns_open(),"member tripwires: a page with two frames admitted");
     Page *a=frames_of(&g.page,"a");
     yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
@@ -20340,9 +20429,7 @@ static void frames_member_tripwires(void) {
             case 7: (void)yonder_scripts_view_step(m,&out); break;
             case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
             case 9: (void)yonder_scripts_resizes_step(m,&out); break;
-            case 10: (void)yonder_scripts_web_animations_update(m,0,16666,&out); break;
-            case 11: yonder_scripts_tree_made(m,&sheet); break;
-            case 12: yonder_scripts_free(m); break;
+            case 10: yonder_scripts_free(m); break;
             }
             _exit(0);
         }
@@ -20371,6 +20458,7 @@ static void frames_member_cases(void) {
     }
 }
 #include "test_yonder_frames_input.inc"
+#include "test_yonder_frames_motion.inc"
 
 int main(void)
 {
@@ -20389,12 +20477,14 @@ int main(void)
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
          * =member the member hosts alone; =scripts a frame's scripts and
-         * its load alone; =input the input a frame takes alone; =fonts a
-         * frame's web fonts alone, and =fonts-cost what page_fonts and a
-         * text measure cost. */
+         * its load alone; =input the input a frame takes alone; =motion a
+         * frame's animations alone; =fonts a frame's web fonts alone, and
+         * =fonts-cost what page_fonts and a text measure cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"motion")) {
+            frames_motion_cases();
         } else if (os64_streq(only,"fonts")) {
             frames_fonts_cases();
         } else if (os64_streq(only,"fonts-cost")) {
@@ -20716,6 +20806,7 @@ int main(void)
     frames_script_cases();
     frames_load_event_cases();
     frames_input_cases();
+    frames_motion_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;

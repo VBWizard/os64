@@ -197,7 +197,8 @@ typedef struct {
     os64_dom_text_provider_t canvas_text;
     os64_dom_history_t history;
     // The page's CSS animations as its scripts see them (CSSAnimation and
-    // the CSS animation events; dom.h), with their own opaque. Zeroed,
+    // the CSS animation events; dom.h), with their own opaque, which a
+    // frame's member is given as its frame's document. Zeroed,
     // getAnimations answers the page's script animations alone.
     os64_dom_css_animations_t css_animations;
     // The page's record (diag.h), borrowed for the host's life: a global
@@ -375,6 +376,12 @@ yonder_scripts_t *yonder_frame_root(const yonder_frame_t *frame);
 uint64_t yonder_frame_timer_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_message_next(const yonder_frame_t *frame);
 uint64_t yonder_frame_animation_next(const yonder_frame_t *frame);
+// Both halves of the frame's rendering step in one ask: when its animation
+// frame callbacks are due (yonder_frame_animation_next's answer), and in
+// `*step` when its Web Animations update step is, as the root's host reads
+// its own (yonder_scripts_web_animations_next). UINT64_MAX for none, and
+// both for a frame not served.
+uint64_t yonder_frame_rendering_next(const yonder_frame_t *frame, uint64_t *step);
 // When the frame's turn has a task: 0 while a script of its document is
 // ready (yonder_scripts_pending) or a sheet's event is owed it
 // (yonder_scripts_owed_pending), else the earlier of its next timer and
@@ -391,6 +398,8 @@ const char *yonder_frame_message_kind(const yonder_frame_t *frame);
 bool yonder_frame_timer_fire(yonder_frame_t *frame, uint64_t now, os64_js_outcome_t *out);
 bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
+bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
+                                        os64_js_outcome_t *out);
 // The sheets' `load` and `error` owed the frame's elements, as
 // yonder_scripts_owed_fire runs a root's: true when one ran (it was heard,
 // or its dispatch failed).
@@ -631,9 +640,11 @@ bool yonder_scripts_web_animations_update(yonder_scripts_t *scripts, uint64_t no
 // what the binding buried before the oldest generation of the page's trees
 // still standing is freed then. A dead page's trees keep reading what they
 // were laid out with: the drained binding stays until the last of them
-// goes, past yonder_scripts_free when a tree outlives the scripts. The
-// scripts follow a few trees; past that nothing buried is freed, nor the
-// binding.
+// goes, past yonder_scripts_free when a tree outlives the scripts. A
+// frame's member answers for its frame's trees as a page's scripts do for
+// the page's, and the page's cluster, which holds the member's binding,
+// stays until the last of them goes too. The scripts follow a few trees;
+// past that nothing buried is freed, nor the binding.
 struct garb_effect;
 int32_t yonder_scripts_effects(yonder_scripts_t *scripts, const os64_html_node_t *node,
                                const struct garb_effect *const **out);

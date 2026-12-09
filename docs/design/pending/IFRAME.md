@@ -1638,6 +1638,74 @@ through the tree and test hide/show, nested frames and navigation while
 an animation callback runs. Pin borrowed effect data until
 `yonder_scripts_tree_gone` releases the corresponding layout tree.
 
+**As built, F.8.1: a frame's animations move.** Each Page holds its
+animations' cost state, one `Motion` (the layouts' half and the ticks'),
+and the cost rule's functions take the Page, so a frame is held to the
+rule the page on screen is (MOTION_COST_MS, each half paced to half the
+time). A frame's layout reads its member's script effects, and the member
+follows the trees laid out with them (TreeMarks, `tree_gone`), as the
+root's host does. A frame's Web Animations update step runs after the
+root's in the window's display frames (`frames_web_animations`), and its
+document's `getAnimations` reads the timeline its frame's last layout
+built, made current first (`css_animations_of` through `layout_current`).
+A root keeps the list of its frames whose layout left motion to show
+(`Page.frames_moving`, singly linked from the root to heap frames, moved
+with them by `page_children_move`). In an open display frame, after the
+page's own motion, each listed frame that can be seen and has a layout or
+a tick due by its own rule has its layout asked of the frames' walk, or
+its tick run at the frame's time (`frames_motion`). The walk makes the
+layout before the paint while its budget lasts, recorded as the frame of
+the layouts' half; one it puts off begins in the display frame that
+makes it. A
+tick marks where it shows in the page on screen through the frame's
+PLACE (`frame_place`): whether it is shown and, per level from the frame
+up, its box's size and offset, judged again only when the place stamp
+moved (the trees given, the boxes moved without a new tree, the scrolls,
+the places struck when a frame above goes or loses its tree, the
+window's view and scroll, the full screen layer), so a frame animation
+that only ticks, with nothing else on the page moving, costs no walk of
+the frames above it and no `flow_box_for`. The stamp's counts are the
+whole page's, so any Page's new tree has every moving frame's place
+judged again (DEBTS: "A root animation that moves boxes has every moving
+frame's place judged again each display frame"). A
+frame that cannot be seen (out of view, or not drawn for its own box's
+`visibility` or a frame's above it, the painter's own test; one under
+`opacity: 0` can be seen, as other browsers render it) is neither ticked
+nor asks for a display frame;
+coming into view, it is brought to now before the paint, which is what
+brought it in (a scroll's, its first layout's) and not charged to its
+animations, and its ticks begin in the next display frame; a tick not
+taken then asks for nothing, and the next display frame's tick, finding
+no room in turn, has its layout stand in. The frames'
+ticks share a budget of 4 ms a display frame on the counter, past which
+the rest wait for the next, which begins with the first put off. The
+clock is read once for a display frame's animations, at the first page
+that ticks or is laid out for them (`motion_begin`). Each page is charged
+its own tick or layout as the counter measured it (a layout standing in
+for a tick not taken costs that tick's work too), and the window's paint,
+measured on the counter around it, which every page that moved in the
+display frame shares whole (DEBTS: "A display frame's paint is charged
+whole to every page that moved in it"); nothing is found by subtraction,
+so work no page recorded is charged to none. Before its
+first layout's frame, a frame's animations are held to its own last
+layout, on the counter. A frame's layout refused, while the refusal
+holds, holds its layouts' half still, said as "its layout was refused",
+and its ticks go on; a tick that then finds no room stops them, since no
+layout can stand in. A frame's pause is said
+on the root's record as a line of its own naming the frame's address
+("animations in frame ..."); the status row stays the root's. The costs
+are compared before any tree is walked for what is left to show. Each
+frame is asked once a pass whether its callbacks or its update step are
+due, and an open display frame's rendering step asks each once more,
+for both of its parts (DEBTS: "Every LIVE frame is asked whether its
+animations are due"). Measured on
+the host: a moving frame's place judged again costs 560 to 850 ns for one
+level, which a root animation that moves boxes spends at each of its ticks
+for each shown moving frame (DEBTS: "A root animation that moves boxes has
+every moving frame's place judged again each display frame").
+`tools/test_yonder_frames_motion.inc` holds the cases, and
+`tools/test_yonder_frames_motion_mutants.py` breaks each rule.
+
 ## Retained ownership
 
 F1 needs an explicit ownership table before independent realm retirement

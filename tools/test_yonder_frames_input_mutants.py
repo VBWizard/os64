@@ -114,7 +114,7 @@ mutants = [
     # pointer states let go, its binding owing the word that the pointer
     # left, and a gesture whose frame cannot be taken down to ends.
     ('frame-tree-drop-keeps-input', YONDER,
-     '        frames_mark(c, NULL);\n        input_treeless(c);\n', '        frames_mark(c, NULL);\n', CASES),
+     '    frames_mark(c, NULL);\n    input_treeless(c);\n', '    frames_mark(c, NULL);\n', CASES),
     ('frame-pointer-out-not-owed', POINTER,
      '    if (!p->frame_pointer_stale)\n        return;\n', '    if (p != NULL)\n        return;\n', CASES),
     ('frame-gesture-unplaced-sent', POINTER,
