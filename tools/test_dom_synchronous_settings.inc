@@ -231,7 +231,7 @@ static void dom_synchronous_failure_cases(void)
             check(os64_js_realm_task_begin(ce_realms[0],OS64_JS_ABI_ID,"sync-cut",&out)==OS64_JS_OK,
                   "synchronous failure: allocation task opened");
             os64_js_status_t result=os64_js_realm_call(ce_realms[0],OS64_JS_ABI_ID,fn,JS_UNDEFINED,0,NULL,NULL,&out);
-            size_t measured=(heap?attempts:dom_attempts)-ce_started;dom_fail_at=fail_at=0;JS_FreeValue(ctx,fn);
+            size_t measured=(heap?attempts:dom_attempts)-ce_started;cut_disarm(&binding_cut); cut_disarm(&engine_cut);JS_FreeValue(ctx,fn);
             if(!cut) {
                 check(result==OS64_JS_OK&&measured<256,"synchronous failure: bounded allocation inventory measured");
                 inventory=measured<256?measured:0;

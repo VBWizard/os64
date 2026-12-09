@@ -110,11 +110,11 @@ static void dom_location_context_cases(void)
             "Location: discard retains original-global IDL authority");
         check(n.snapshots==calls&&f.cluster->bytes==charge&&!d_navigation_dispatch(c[2],navigation_consume,&n,&out),
             "Location: tombstone never allocates requests or touches policy");
-        dom_fail_at=dom_attempts+1;
+        cut_arm(&binding_cut, dom_attempts+1);
         realm_script(ce_realms[0],"let allocationError;try{oldLoc.replace('allocation probe')}catch(e){allocationError=e}"
             "assert(allocationError&&allocationError.name==='QuotaExceededError')",
             "Location: tombstone conversion allocation refusal");
-        dom_fail_at=0;
+        cut_disarm(&binding_cut);
         check(n.snapshots==calls&&f.cluster->bytes==charge,
             "Location: refused conversion preserves charge and never enters policy");
         ce_close(&f);

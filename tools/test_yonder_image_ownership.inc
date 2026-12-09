@@ -91,8 +91,8 @@ static void image_ownership_failure(void)
         sizes_open("<!doctype html><img id=i src='data:image/png,SIZED%20400x200' width=100 height=50>","RASTER");
         pictures_start(&g.page);responsive_drain();
         Picture *pic=&g.page.pics[0];size_t kept=g.page.kept_bytes;
-        fail_at=attempts+cut;os64_dom_image_view_t view;
-        os64_dom_image_status_t status=canvas_source(g.page.way.doc,probe_id("i"),true,&view);fail_at=0;
+        cut_arm(&engine_cut, attempts+cut);os64_dom_image_view_t view;
+        os64_dom_image_status_t status=canvas_source(g.page.way.doc,probe_id("i"),true,&view);cut_disarm(&engine_cut);
         check(status==OS64_DOM_IMAGE_REFUSED && !pic->encoded && !pic->full && g.page.kept_bytes==kept,
               "image ownership: loan, owner and decode allocation failures preserve backing and metadata");
         canvas_source_release(g.page.way.doc,&view);

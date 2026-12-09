@@ -1134,10 +1134,10 @@ static void wa_replacement_refusals(void)
             "animation replacement: populate before allocation refusals");
         p2b_advance(20);
         size_t start = attempts;
-        if (cut != 0) fail_at = start + cut;
+        if (cut != 0) cut_arm(&engine_cut, start + cut);
         os64_js_outcome_t out;
         bool ran = os64_dom_web_animations_update(f.binding, p2b_ms, OS64_DOM_FRAME_NOW, &out);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         size_t reached = attempts - start;
         check(ran, "animation replacement: update attempted");
         if (cut == 0) {
