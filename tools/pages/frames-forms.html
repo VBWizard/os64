@@ -25,6 +25,13 @@
   postMessage and reaches no frame's document, so the lines stay at wait,
   each scripted frame's own text is the verdict, and the lower frame's is
   what it shows: "ok" typed and the box ticked.
+
+  Opened from a file (file:///tests/pages/frames-forms.html) each file is
+  an origin of its own and there is no other port: the left frame still
+  tells this page what it heard, so its six lines are judged, while the
+  right frame is not loaded and the lower frame's document cannot be read,
+  so those two lines say in plain words to look or to serve the page, and
+  the title counts the six.
 -->
 <style>
 body{margin:0;background:#efece6;color:#2f2b25;font:16px sans-serif}
@@ -55,11 +62,20 @@ the lower frame's field, Tab, Space; press CHECK.</p>
 <ul id="out"></ul>
 <script>
 (function () {
+    var fromFile = location.protocol === 'file:';
     var other = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
     // setAttribute, because the classic DOM reflects src on images alone.
-    document.getElementById('same').setAttribute('src', 'frames-forms-child.html?who=same');
-    document.getElementById('cross').setAttribute('src', other + '/frames-forms-child.html?who=cross');
+    // The left frame's source has no query (the child is "same" without
+    // one), so it opens from a file too.
+    document.getElementById('same').setAttribute('src', 'frames-forms-child.html');
+    if (!fromFile)
+        document.getElementById('cross').setAttribute('src', other + '/frames-forms-child.html?who=cross');
     document.getElementById('plain').setAttribute('src', 'frames-forms-plain.html');
+    // What a file cannot judge, by line, and why in plain words.
+    var unjudged = fromFile ? {
+        6: 'the other origin is another port: serve the page (tools/pages_serve.py, twice) to judge it',
+        7: 'from a file this page cannot read another file\'s frame: look at the box, "ok" typed and ticked'
+    } : {};
     var lines = [
         "the left frame's field, clicked into and typed in, is read back by its own script",
         "Tab from the left frame's top field reaches its second field",
@@ -70,24 +86,30 @@ the lower frame's field, Tab, Space; press CHECK.</p>
         "the right frame's field, typed in, is read back by its own script",
         "the lower frame, with no script, kept what was typed and ticked, read back by CHECK"
     ];
-    var passed = [], items = [], out = document.getElementById('out');
+    var passed = [], items = [], out = document.getElementById('out'), judged = 0;
     for (var i = 0; i < lines.length; i++) {
         var li = document.createElement('li');
-        li.className = 'fail';
-        li.textContent = 'wait  ' + lines[i];
+        if (unjudged[i]) {
+            li.textContent = 'look  ' + lines[i] + ': ' + unjudged[i];
+        } else {
+            li.className = 'fail';
+            li.textContent = 'wait  ' + lines[i];
+            judged++;
+        }
         out.appendChild(li);
         items.push(li);
         passed.push(false);
     }
+    document.title = 'frames forms 0/' + judged;
     function pass(i) {
-        if (passed[i]) return;
+        if (passed[i] || unjudged[i]) return;
         passed[i] = true;
         items[i].className = 'pass';
         items[i].textContent = 'pass  ' + lines[i];
         console.log(items[i].textContent);
         var n = 0;
         for (var k = 0; k < passed.length; k++) if (passed[k]) n++;
-        document.title = 'frames forms ' + n + '/' + passed.length;
+        document.title = 'frames forms ' + n + '/' + judged;
     }
     document.getElementById('check').addEventListener('click', function () {
         var d = document.getElementById('plain').contentDocument;

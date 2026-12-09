@@ -420,9 +420,12 @@ are skipped when one rule holds, `d_own_realm` (internal.h): the asking realm is
 the target's own realm, and that realm's document is its context's active
 one. Same realm is same origin by identity; the active test keeps a
 departed document's script, whose realm is still its own, away from the
-document now behind its old proxy. The asking realm is the one each full
-path resolves: the native's context for `d_context`, the native caller
-for a Window member, the current realm for the proxy. The own-realm paths
+document now behind its old proxy. The realm the rule compares is the
+one each full path resolves: the native caller for a Window member and
+the current realm for the proxy, both the caller's; for `d_context`, the
+context the native was handed, which since F.7.21 is the libdom
+function's own realm, so there the rule asks nothing of the caller
+(F.7.21's paragraph says what `d_context` answers). The own-realm paths
 keep the runtime's admission checks (libjs's `os64_js_query_lendable` and
 `os64_js_query_settings_open`, what each full path's query checks before
 it resolves) and skip only the source lookup and the origin compare. On
@@ -479,6 +482,88 @@ order before F.7.15, makes one a page and costs about 220 times as much;
 js-bench.html's start is 1.01x off. The P5 showed a page with no script
 arriving in 49 ms with the switch on against 22 ms off; that page is not
 yet measured on the P5 with this change.
+
+**As built, F.7.21: a member runs in its own realm, whoever calls it.**
+libdom's operations and attributes are made with
+`JS_NewCFunctionDataOwnRealm` (libjs patch 0051): the engine hands the
+body the context the function was made in, as WebIDL's operations and
+attributes run in their relevant realm, and keeps the realm current
+before the call as `NATIVE_CALLER` for the checks that ask. So is every
+other libdom function a page can hold: the `[CEReactions]` trampoline
+custom elements put over a member (custom.c), and the cross-origin
+descriptors' functions, which are made in the reader's realm, so a
+cross-origin caller's error is its own and a same-origin sibling calling
+another reader's copy gets that reader's. A copy is made for the realm
+current at the read and handed to it alone, and everything a cross-origin
+reader can obtain through the proxy and the guarded Location is a
+primitive, a proxy, or an object made in its own realm (the table after
+this paragraph), whichever window reads which. In particular a
+cross-origin method's function performs the ORIGINAL operation and is
+named for it, whatever the target holds under that name (captured in
+Firefox 161): `window_cross_descriptor` never reads the target's own
+property, because a page may store any object of its realm there (a
+global `var close` is enough), and from any object a realm can reach the
+`Function` and the global of the realm that made it. So a copy never
+reaches a realm of another origin: an object crosses an origin through
+that surface, which hands over nothing a page stored, or through
+`postMessage`, on a window or a port, which clones what it carries and
+refuses a function (`frameElement` and `contentDocument` answer `null`
+across origins). So a parent calling
+`w.matchMedia`, `w.getComputedStyle`, a frame canvas's `getContext`, `new
+w.Image`, `new w.Event` or `w.AbortSignal.timeout` gets the frame's
+objects, measured against the frame's view, and a refusal is the frame's
+`DOMException` or `TypeError`; a member refused to a cross-origin
+receiver throws its own realm's `SecurityError`. What a member leaves
+behind follows its owner (captured in Firefox 161): a promise the frame's
+`fetch` rejects for its parent is the frame's, its rejection told to the
+frame's window and to nobody once the frame has gone, and a signal a frame
+makes from its parent's `AbortSignal.timeout` is the parent's and aborts
+after the frame has gone. `d_context` (core.c) therefore asks nothing of
+a function's caller: that a member's own binding is open, its cluster
+neither poisoned nor drained, the ABI libjs's, and its realm usable.
+Refusing a caller because its binding is closed would be wrong by the
+web's rules once departed frames close (F.15): a detached document's
+script that still runs may call its parent's members in other browsers.
+Who may call is `member_access`'s question for a Window member
+(`NATIVE_CALLER`), and reachability's for any other. An exotic hook (a
+proxy's, a document's named properties) is the exception: it is handed
+the accessing realm's context, and `d_context` still refuses one that
+no usable member owns, so a realm outside the cluster may call a
+document's members taken from their prototypes but may not look a name
+up on the document. No departed binding is closed today, so no page can
+see it; F.15, which closes them, owes the question. The probe in `native_call_contexts.h`
+holds the engine half, a call and a construction; `test_dom_host.sh
+--own-realm` holds each family both ways, what is left behind, the
+trampoline's own refusal and a realm outside the cluster calling a
+frame's members; `--window-proxy` holds the cross-origin copies and
+walks the table below for children reading their parent and the parent
+its children, after each target stored objects, another origin's copies
+and replacement functions under the method names; and
+`test_own_realm_mutants.py` breaks each converted site a case can see. Measured on the host bench (six
+interleaved runs a build, one CPU): a getter, a method, an object made and
+a throw cost the same per call before and after within the runs' spread,
+frameless and framed, with the same allocations and clock reads.
+
+What a reader of another origin can obtain, through a WindowProxy
+(`window_proxy.inc`) and the guarded Location (`location_exotic.inc`).
+"The reader's" is the realm current at the access, or, for a copy a
+same-origin sibling handed it, that sibling's:
+
+| The reader | Gets | Because |
+|---|---|---|
+| reads `window`, `self`, `frames`, `top`, `parent`, `opener`, `closed`, `length` | the reader's getter; its result a WindowProxy, `null`, a boolean or a number | `window_cross_descriptor` makes the getter; `window_cross_call` answers with `d_window_identity`, `d_window_proxy`, `JS_NULL` or a number |
+| reads `location` | the reader's getter; its result the target's guarded Location | a window a proxy compares has an origin, so `d_location_exotic_install` replaced its Location |
+| sets `location` | the reader's setter; `undefined` or the reader's error | `location_member`, run in the setter's realm |
+| reads `close`, `focus`, `blur`, `postMessage` | the reader's function, named for the operation, never what the target stored | `window_cross_descriptor` makes it for the key alone |
+| calls one | `undefined`, or the reader's error | `window_cross_call`, `d_window_post_message` |
+| reads an index or a child's name | a WindowProxy, or the reader's `SecurityError` | `window_child_descriptor`, `window_denied(ctx)` |
+| reads `then` or the three symbols | `undefined` | `window_get_own`'s last loop |
+| reads anything else; defines, deletes, sets any key but `location` | the reader's `SecurityError` | `window_denied(ctx)`: the hook is handed the accessing realm |
+| asks for a descriptor | an object of the reader's realm holding the answers above | the engine makes it in the calling function's realm |
+| asks `Reflect.ownKeys`, `in`, `Object.getPrototypeOf`, `Object.isExtensible` | an array of the reader's realm of strings and symbols; a boolean; `null`; a boolean | `window_proxy_keys`, `window_proxy_has`, `window_proxy_prototype` |
+| reads Location's `href` setter or `replace` | the reader's function; calling it, `undefined` or the reader's error | `location_cached_function`, made in `source->realm` |
+| reads Location's `then` or the symbols | `undefined` | `location_cross_descriptor` |
+| reads Location's `href`, or a key of it not named above, or defines, deletes or sets any key but `href`; asks its prototype, its keys | the reader's `SecurityError`; `null`; an array of the reader's realm | `navigation_denied(ctx)`, `location_prototype`, `location_keys` |
 
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
 pictures.** A frame's Page gathers what its own document names, under its
@@ -1553,6 +1638,74 @@ through the tree and test hide/show, nested frames and navigation while
 an animation callback runs. Pin borrowed effect data until
 `yonder_scripts_tree_gone` releases the corresponding layout tree.
 
+**As built, F.8.1: a frame's animations move.** Each Page holds its
+animations' cost state, one `Motion` (the layouts' half and the ticks'),
+and the cost rule's functions take the Page, so a frame is held to the
+rule the page on screen is (MOTION_COST_MS, each half paced to half the
+time). A frame's layout reads its member's script effects, and the member
+follows the trees laid out with them (TreeMarks, `tree_gone`), as the
+root's host does. A frame's Web Animations update step runs after the
+root's in the window's display frames (`frames_web_animations`), and its
+document's `getAnimations` reads the timeline its frame's last layout
+built, made current first (`css_animations_of` through `layout_current`).
+A root keeps the list of its frames whose layout left motion to show
+(`Page.frames_moving`, singly linked from the root to heap frames, moved
+with them by `page_children_move`). In an open display frame, after the
+page's own motion, each listed frame that can be seen and has a layout or
+a tick due by its own rule has its layout asked of the frames' walk, or
+its tick run at the frame's time (`frames_motion`). The walk makes the
+layout before the paint while its budget lasts, recorded as the frame of
+the layouts' half; one it puts off begins in the display frame that
+makes it. A
+tick marks where it shows in the page on screen through the frame's
+PLACE (`frame_place`): whether it is shown and, per level from the frame
+up, its box's size and offset, judged again only when the place stamp
+moved (the trees given, the boxes moved without a new tree, the scrolls,
+the places struck when a frame above goes or loses its tree, the
+window's view and scroll, the full screen layer), so a frame animation
+that only ticks, with nothing else on the page moving, costs no walk of
+the frames above it and no `flow_box_for`. The stamp's counts are the
+whole page's, so any Page's new tree has every moving frame's place
+judged again (DEBTS: "A root animation that moves boxes has every moving
+frame's place judged again each display frame"). A
+frame that cannot be seen (out of view, or not drawn for its own box's
+`visibility` or a frame's above it, the painter's own test; one under
+`opacity: 0` can be seen, as other browsers render it) is neither ticked
+nor asks for a display frame;
+coming into view, it is brought to now before the paint, which is what
+brought it in (a scroll's, its first layout's) and not charged to its
+animations, and its ticks begin in the next display frame; a tick not
+taken then asks for nothing, and the next display frame's tick, finding
+no room in turn, has its layout stand in. The frames'
+ticks share a budget of 4 ms a display frame on the counter, past which
+the rest wait for the next, which begins with the first put off. The
+clock is read once for a display frame's animations, at the first page
+that ticks or is laid out for them (`motion_begin`). Each page is charged
+its own tick or layout as the counter measured it (a layout standing in
+for a tick not taken costs that tick's work too), and the window's paint,
+measured on the counter around it, which every page that moved in the
+display frame shares whole (DEBTS: "A display frame's paint is charged
+whole to every page that moved in it"); nothing is found by subtraction,
+so work no page recorded is charged to none. Before its
+first layout's frame, a frame's animations are held to its own last
+layout, on the counter. A frame's layout refused, while the refusal
+holds, holds its layouts' half still, said as "its layout was refused",
+and its ticks go on; a tick that then finds no room stops them, since no
+layout can stand in. A frame's pause is said
+on the root's record as a line of its own naming the frame's address
+("animations in frame ..."); the status row stays the root's. The costs
+are compared before any tree is walked for what is left to show. Each
+frame is asked once a pass whether its callbacks or its update step are
+due, and an open display frame's rendering step asks each once more,
+for both of its parts (DEBTS: "Every LIVE frame is asked whether its
+animations are due"). Measured on
+the host: a moving frame's place judged again costs 560 to 850 ns for one
+level, which a root animation that moves boxes spends at each of its ticks
+for each shown moving frame (DEBTS: "A root animation that moves boxes has
+every moving frame's place judged again each display frame").
+`tools/test_yonder_frames_motion.inc` holds the cases, and
+`tools/test_yonder_frames_motion_mutants.py` breaks each rule.
+
 ## Retained ownership
 
 F1 needs an explicit ownership table before independent realm retirement
@@ -1629,6 +1782,11 @@ script attribution, rejection reporting, console state and output to the
 proper host too. `d_context`, `d_binding` and `d_callback` must distinguish
 the calling realm from the object/provider's owning document; replacing
 one equality test with "same runtime" does not establish authorization.
+As built since F.7.21, the two halves live apart: a libdom function's
+`ctx` is its own realm (libjs patch 0051), so those three answer only
+for the owning binding, and the calling realm is asked where it decides
+something, by `member_access` (`NATIVE_CALLER`) for a Window member and
+by the proxy and Location exotics (the current realm).
 
 **Budgets and outcomes.** The memory limit, job queue and stack limit stay
 the runtime's. Cross-realm calls and checkpoints keep the enclosing task's
@@ -1755,8 +1913,9 @@ for the Window's own `postMessage` and the cross-origin proxy's. The
 poster is the incumbent settings object's binding (`d_settings_binding`,
 core.c, which the navigation authority asks too). The clone is written
 by the current realm's binding, the method's (the engine's current
-settings; a DataCloneError is thrown in the caller's context, as every
-libdom member's exception is), and read in the target's. The message
+settings; a DataCloneError is of the realm of the function that was
+called, as every libdom function's error is since F.7.21), and read in
+the target's. The message
 keeps the poster's origin serialized, its target origin as a
 `way_origin_t` judged at delivery against the target's binding origin
 (`way_origin_same`: opaque origins by token), and the poster's context

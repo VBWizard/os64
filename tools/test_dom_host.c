@@ -365,6 +365,7 @@ static void dom_warm_process(const char *family)
 #include "test_dom_departure.inc"
 #include "test_dom_stream_realms.inc"
 #include "test_dom_child_install.inc"
+#include "test_dom_own_realm.inc"
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_recovery.inc"
@@ -794,7 +795,7 @@ int main(int argc, char **argv)
         printf("DOM Web Audio probe: %u checks, %u failed\n", checks, failures);
         return failures ? 1 : 0;
     }
-    if(argc==2&&!strcmp(argv[1],"--media")){dom_media_cases();printf("DOM media probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--mse")){dom_mse_cases();dom_mse_frame_cases();printf("DOM MSE probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--fullscreen")){dom_fullscreen_cases();dom_fullscreen_host_cases();dom_fullscreen_frame_cases();printf("DOM fullscreen probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--walker")){dom_walker_cases();printf("DOM walker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--media")){dom_media_cases();printf("DOM media probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--mse")){dom_mse_cases();dom_mse_frame_cases();printf("DOM MSE probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--fullscreen")){dom_fullscreen_cases();dom_fullscreen_host_cases();dom_fullscreen_frame_cases();printf("DOM fullscreen probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--own-realm")){dom_own_realm_cases();printf("DOM own-realm probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--walker")){dom_walker_cases();printf("DOM walker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--performance")){dom_performance_cases();dom_performance_observer_cases();printf("DOM performance probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--p2b")){dom_p2b_cases();dom_p2b_sweep_cases();printf("DOM P2b probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -948,6 +949,7 @@ int main(int argc, char **argv)
     if(dom_part("fullscreen")){dom_fullscreen_cases();}
     if(dom_part("fullscreen-host")){dom_fullscreen_host_cases();}
     if(dom_part("fullscreen-frame")){dom_fullscreen_frame_cases();}
+    if(dom_part("own-realm")){dom_own_realm_cases();}
     if(dom_part("blob")){dom_blob_cases();}
     if(dom_part("file-reader")){dom_file_reader_cases();}
     if(dom_part("walker")){dom_walker_cases();}
