@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to a frame's observations in libdom
 (intersection.c, resize.c, core.c; F9f-2a), against tools/test_dom_host.sh
---frames-door, whose door_observer_cases hold them, and the realm, retirement,
-intersection and resize families (CASES): a mutant is CAUGHT when
-the suite fails, MISSED when it passes, which means a test is missing and
-gets written. A build failure is neither.
+--frames-door, whose door_observer_cases and door_observer_member_cases hold
+them, and the realm, retirement, intersection and resize families (CASES): a
+mutant is CAUGHT when the suite fails, MISSED when it passes, which means a
+test is missing and gets written. A build failure is neither.
 
 What is broken: an implicit-root pair measured by its target's document and
 told it is the implicit root; a given root's arithmetic, its rootMargin and
 its rootBounds, and a foreign target's null rootBounds with no margin; the
-patience one refusing member is given before the rest are committed, the
-binding's own refusal, the count starting again, and the passed-over work
-owed, for both kinds; a target whose document's departure finished reported
-at 0 by 0, and one whose document is only retired left alone; a target in
-another window not met by the implicit root; and the count of the frames' observations, at observe, removal
-and departure.
+patience one refusing member is given before the rest are committed, kept as
+each member's own count (not shared, not fed by the binding's own refusal,
+started again when the member answers), the binding's own refusal, and the
+passed-over work owed, for both kinds; a target whose document's departure
+finished owed and reported once (not intersecting, 0 by 0), the step owed
+from the finish until the report is made, and one whose document is only
+retired left alone and owing nothing; a target in another window not met by
+the implicit root; and the count of the frames' observations, at observe,
+removal and departure.
 
 The shape is test_dom_frames_door_mutants.py's: each mutant is applied to
 the tree's copy of its file, the suite is run, and the file is put back from
@@ -67,41 +70,100 @@ mutants = [
     ('given-bounds-ungrown', IO,
      '        root_bounds(o, a->root_bounds, reported);\n',
      '        for (int i = 0; i < 4; i++) reported[i] = a->root_bounds[i];\n'),
+    # THE PATIENCE: each member's own count, the binding's own refusal in none.
     ('io-no-patience', IO,
-     '            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {\n'
-     '                if (s->refusals < UINT8_MAX) s->refusals++;\n                return false;\n',
-     '            if (owner == dom) {\n                return false;\n'),
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n                s->refusals[i]++;\n'
+     '                return false;\n            }\n            group->deferred = deferred = true;\n',
+     '            group->deferred = deferred = true;\n'),
     ('io-patience-forever', IO,
-     '            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {\n'
-     '                if (s->refusals < UINT8_MAX) s->refusals++;\n                return false;\n',
-     '            if (owner == dom || s->refusals < UINT8_MAX) {\n'
-     '                if (s->refusals < UINT8_MAX) s->refusals++;\n                return false;\n'),
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n                s->refusals[i]++;\n'
+     '                return false;\n',
+     '            if (true) {\n                s->refusals[i]++;\n                return false;\n'),
     ('io-own-refusal-passed-over', IO,
-     '            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {\n'
-     '                if (s->refusals < UINT8_MAX) s->refusals++;\n                return false;\n',
-     '            if (s->refusals < D_OBSERVER_PATIENCE) {\n'
-     '                if (s->refusals < UINT8_MAX) s->refusals++;\n                return false;\n'),
+     '            if (owner == dom) return false;\n            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n',
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n'),
+    ('io-own-refusal-counted', IO,
+     '            if (owner == dom) return false;\n            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n',
+     '            if (owner == dom) {\n'
+     '                for (size_t k = 0; k < D_REALMS; k++)\n'
+     '                    if (s->refusals[k] < D_OBSERVER_PATIENCE) s->refusals[k]++;\n'
+     '                return false;\n            }\n'
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n'),
+    ('io-count-shared', IO,
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n                s->refusals[i]++;\n'
+     '                return false;\n',
+     '            if (s->refusals[0] < D_OBSERVER_PATIENCE) {\n                s->refusals[0]++;\n'
+     '                return false;\n'),
     ('io-refusals-kept', IO,
-     '    if (!deferred) s->refusals = 0;\n    s->undone = deferred;\n',
-     '    s->undone = deferred;\n'),
+     '        s->refusals[i] = 0;\n        os64_dom_view_t view = {0};\n',
+     '        os64_dom_view_t view = {0};\n'),
     ('io-passed-over-not-owed', IO,
-     '    if (!deferred) s->refusals = 0;\n    s->undone = deferred;\n',
-     '    if (!deferred) s->refusals = 0;\n    s->undone = false;\n'),
+     '    s->undone = deferred;\n    s->finals = false;\n',
+     '    s->undone = false;\n    s->finals = false;\n'),
     ('io-passed-over-committed', IO,
      '            if (group != NULL && group->deferred) continue;\n',
      ''),
     ('ro-no-patience', RO,
-     '            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {\n',
-     '            if (owner == dom) {\n'),
-    ('ro-own-refusal-passed-over', RO,
-     '            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {\n',
-     '            if (s->refusals < D_OBSERVER_PATIENCE) {\n'),
-    ('ro-refusals-kept', RO,
-     '    if (!*deferred) s->refusals = 0;\n',
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n                s->refusals[i]++;\n'
+     '                return -1;\n            }\n',
      ''),
+    ('ro-patience-forever', RO,
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n                s->refusals[i]++;\n'
+     '                return -1;\n',
+     '            if (true) {\n                s->refusals[i]++;\n                return -1;\n'),
+    ('ro-own-refusal-passed-over', RO,
+     '            if (owner == dom) return -1;\n            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n',
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n'),
+    ('ro-own-refusal-counted', RO,
+     '            if (owner == dom) return -1;\n            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n',
+     '            if (owner == dom) {\n'
+     '                for (size_t k = 0; k < D_REALMS; k++)\n'
+     '                    if (s->refusals[k] < D_OBSERVER_PATIENCE) s->refusals[k]++;\n'
+     '                return -1;\n            }\n'
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n'),
+    ('ro-count-shared', RO,
+     '            if (s->refusals[i] < D_OBSERVER_PATIENCE) {\n                s->refusals[i]++;\n'
+     '                return -1;\n',
+     '            if (s->refusals[0] < D_OBSERVER_PATIENCE) {\n                s->refusals[0]++;\n'
+     '                return -1;\n'),
+    ('ro-refusals-kept', RO,
+     '        } else {\n            s->refusals[i] = 0;\n        }\n',
+     '        }\n'),
     ('ro-passed-over-not-owed', RO,
      '    s->undone = active < 0 || deferred;\n',
      '    s->undone = active < 0;\n'),
+    # THE FINAL REPORT: owed from the departure's finish until delivered, and
+    # nothing for a document only out of service.
+    ('io-waits-measured', IO,
+     '                if (o->root == NULL && !d_binding_gone(groups[g].owner)) t->group = WAITS;\n',
+     ''),
+    ('io-waiting-target-owed', IO,
+     '(o->root != NULL || !target_waits(dom, t->node))) return true;\n',
+     '(o->root != NULL || true)) return true;\n'),
+    ('io-finals-not-raised', IO,
+     '    if (dom->intersections != NULL && dom->intersections->observed != 0) dom->intersections->finals = true;\n',
+     ''),
+    ('io-finals-not-owed', IO,
+     '        if (s->undone || s->finals) return true;\n',
+     '        if (s->undone) return true;\n'),
+    ('io-finals-kept', IO,
+     '    s->undone = deferred;\n    s->finals = false;\n',
+     '    s->undone = deferred;\n'),
+    ('ro-finals-not-raised', RO,
+     '    if (dom->resizes != NULL && dom->resizes->observed != 0) dom->resizes->finals = true;\n',
+     ''),
+    ('ro-finals-not-owed', RO,
+     '    if (s->finals && s->observed != 0) return true;\n',
+     ''),
+    ('ro-finals-kept-by-a-task', RO,
+     '    if (!s->undone) s->finals = false;\n    d_task_close(',
+     '    d_task_close('),
+    ('ro-finals-kept-by-nothing-moved', RO,
+     '        if (!s->undone) s->finals = false;\n        return false;\n',
+     '        return false;\n'),
+    ('finals-not-owed-at-finish', CORE,
+     '    dom->departure_finished = true;\n    d_observers_member_gone(dom);\n',
+     '    dom->departure_finished = true;\n'),
     ('ro-gone-skipped', RO,
      '                if (!owner_gone(owner)) continue;\n',
      '                continue;\n'),
@@ -109,14 +171,14 @@ mutants = [
      '                if (!owner_gone(owner)) continue;\n',
      ''),
     ('ro-gone-means-retired', RO,
-     '    return owner == NULL || owner->closed || owner->departure_finished;\n',
-     '    return owner == NULL || owner->closed || !d_delivery_active(owner);\n'),
+     '    return owner != NULL && d_binding_gone(owner);\n',
+     '    return owner != NULL && !d_delivery_active(owner);\n'),
     ('ro-broadcast-cuts-the-gone', RO,
      '            if (!d_delivery_active(owner) && !owner_gone(owner)) t->active = false;\n',
      '            if (!d_delivery_active(owner)) t->active = false;\n'),
     ('implicit-other-window-measured', IO,
-     '        if (top == NULL || d_browsing_context_top(groups[found].owner->browsing_context) != top) found = NO_GROUP;\n',
-     '        (void)top;\n'),
+     '    if (found != NO_GROUP && !same_window(dom, groups[found].owner)) found = NO_GROUP;\n',
+     ''),
     ('count-the-top-document', CORE,
      '    if (dom->cluster == NULL || dom->frame_observing_released || dom->browsing_context == NULL ||\n'
      '        dom->browsing_context->parent == NULL)\n',
