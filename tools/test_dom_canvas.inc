@@ -160,7 +160,8 @@ static void dom_canvas_cases(void)
 
 static void dom_canvas_refusals(void)
 {
-    for (size_t cut=1;cut<=12;++cut) {
+    /* Each allocation in turn, to the first cut the script never reaches. */
+    for (size_t cut=1;;++cut) {
         DomFixture f=fixture_new(NULL);
         if (!fixture_ready(&f)) return;
         dom_script(&f,"var c=document.createElement('canvas');c.width=4;c.height=4;", "canvas refusal setup");
@@ -170,9 +171,10 @@ static void dom_canvas_refusals(void)
                             "x.restore();x.getImageData(0,0,1,1)}}catch(e){}";
         check(os64_js_run(f.runtime,source,strlen(source),"canvas allocation refusal",&outcome)==OS64_JS_OK,
               "Canvas allocation refusal leaves a usable script runtime");
-        dom_fail_at=0;
+        bool reached=dom_cut_end();
         dom_script(&f,STORAGE_ASSERT "var x=c.getContext('2d');c.width=4;assert(x&&!x.isContextLost());",
                    "Canvas recovers on a later resize or context creation");
         fixture_free(&f);
+        if (!reached) break;
     }
 }

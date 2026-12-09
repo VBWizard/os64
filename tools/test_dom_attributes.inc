@@ -495,14 +495,15 @@ static void attributes_quota_cases(void)
     }
     /* A removal or a replacement refused for want of memory changed
      * nothing: each of their allocations failed in turn, the Attrs and the
-     * attribute read the same after as before. */
+     * attribute read the same after as before. The cuts end at the first
+     * the operation does not reach, which proves the success path once. */
     static const char *const kRefused[] = {
         "b.removeAttribute('class')",
         "b.setAttributeNode(fresh)",
         "b.attributes.removeNamedItem('class')",
     };
     for (size_t r = 0; r < sizeof(kRefused) / sizeof(kRefused[0]); r++) {
-        for (size_t cut = 1; cut <= 16; cut++) {
+        for (size_t cut = 1;; cut++) {
             DomFixture f = fixture_new(NULL);
             if (!fixture_ready(&f)) return;
             dom_script(&f, "globalThis.b=document.getElementById('box');globalThis.a=b.getAttributeNode('class');"
@@ -513,7 +514,7 @@ static void attributes_quota_cases(void)
                      "throw e;globalThis.done=false}", kRefused[r]);
             dom_fail_at = dom_attempts + cut;
             dom_script(&f, source, "refused: an allocation cut");
-            dom_fail_at = 0;
+            bool reached = dom_cut_end();
             dom_script(&f, ATTR_ASSERT
                 "if(done){assert(a.ownerElement===null&&a.value==='old','done: detached with its value');"
                 "assert(fresh.ownerElement===(b.getAttributeNode('class')===fresh?b:null))}"
@@ -521,6 +522,7 @@ static void attributes_quota_cases(void)
                 "b.getAttributeNode('class')===a&&fresh.ownerElement===null,'refused: as it was')}",
                 "refused: a refusal changed nothing");
             fixture_free(&f);
+            if (!reached) break;
         }
     }
 }
