@@ -769,9 +769,10 @@ static void frames_view_rule(const char *html_type) {
           "ten do, and the frame not at all");
     check(os64_streq(frames_read("(fa.style.width='260px',A.innerWidth)"),"260"),
           "frames view: the parent widens the frame and reads its innerWidth in the same task: the new width");
-    /* The frame's own code asks (A.eval, its realm): a MediaQueryList
-     * made by a call from the parent's realm takes the parent's prototype,
-     * whose `matches` reads the parent's view (a DEBTS.md row). */
+    /* The frame's own code asks (A.eval, its realm), then the parent calls
+     * the frame's members itself: a member's body runs in the realm it was
+     * made in (patch 0051), so what it makes is the frame's, and the
+     * MediaQueryList's `matches` reads the frame's view. */
     check(os64_streq(frames_read("(fa.style.width='350px',(function(){var s=D.createElement('style');"
                                  "s.textContent='@media (min-width:300px){#b{width:77px}}';D.head.appendChild(s);"
                                  "return A.eval(\"[matchMedia('(min-width:300px)').matches,"
@@ -779,6 +780,12 @@ static void frames_view_rule(const char *html_type) {
           os64_streq(frames_read("(fa.style.width='280px',A.eval(\"[matchMedia('(min-width:300px)').matches,"
                                  "getComputedStyle(document.getElementById('b')).width]\"))"),"false,50px"),
           "frames view: in the task that resized the frame, matchMedia in it agrees with its own media queries");
+    check(os64_streq(frames_read("(function(){var m=A.matchMedia('(min-width:300px)'),"
+                                 "c=A.getComputedStyle(A.document.getElementById('b'));"
+                                 "return [m.matches,m instanceof A.MediaQueryList,!(m instanceof MediaQueryList),"
+                                 "c instanceof A.CSSStyleDeclaration,c.width]})()"),"false,true,true,true,50px"),
+          "frames view: the parent's call of the frame's matchMedia and getComputedStyle makes the frame's objects, "
+          "and the list reads the frame's view");
     check(frames_js("var f=document.getElementById('a');f.style.width='240px';f.src='n.html'"),
           "frames view: the parent widens the frame and navigates it");
     frames_reads_settle();

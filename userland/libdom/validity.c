@@ -340,7 +340,7 @@ int d_validity_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     dom->regexp_exec = d_intrinsic(dom, ctx, regexp_prototype, "exec");
     JS_FreeValue(ctx, regexp_prototype);
     if (dom->regexp_exec == NULL) return -1;
-    JSValue validate = JS_NewCFunctionData(ctx, validate_form, 1, 0, 1, &dom->anchor->value);
+    JSValue validate = JS_NewCFunctionDataOwnRealm(ctx, validate_form, 1, 0, 1, &dom->anchor->value);
     if (JS_IsException(validate)) return -1;
     dom->validate = d_retain(dom, ctx, validate);
     if (dom->validate == NULL) return -1;
