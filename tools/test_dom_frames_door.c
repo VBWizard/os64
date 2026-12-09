@@ -1849,7 +1849,14 @@ static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
         "globalThis.who=t=>t.ownerDocument===A.ownerDocument?'a':t.ownerDocument===B.ownerDocument?'b':t.id;"
         "globalThis.io=new IntersectionObserver(es=>es.forEach(e=>rows.push(who(e.target)+':'+e.isIntersecting)));"
         "globalThis.ro=new ResizeObserver(es=>es.forEach(e=>sizes.push(who(e.target)+':'+e.contentRect.width)));"
-        "for(const t of [own,A,B]){io.observe(t);ro.observe(t)}",
+        "for(const t of [own,A,B]){io.observe(t);ro.observe(t)}"
+        /* Watchers of B that, once armed, observe its document's body
+         * from the callback delivering B's final report. */
+        "globalThis.fin=[];globalThis.armed=false;globalThis.tag=t=>t===B?'B':'body';"
+        "globalThis.io3=new IntersectionObserver(es=>es.forEach(e=>{fin.push('io:'+tag(e.target)+':'+e.isIntersecting);"
+        "if(armed&&e.target===B)io3.observe(B.ownerDocument.body)}));"
+        "globalThis.ro3=new ResizeObserver(es=>es.forEach(e=>{fin.push('ro:'+tag(e.target)+':'+e.contentRect.width);"
+        "if(armed&&e.target===B)ro3.observe(B.ownerDocument.body)}));io3.observe(B);ro3.observe(B);",
         "frames door members: the parent observes its element and each frame's");
     door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the first steps");
     door_run(page.realm, "assert(rows.join()==='plain:true,a:true,b:true'&&sizes.join()==='plain:7,a:9,b:11',"
@@ -1907,11 +1914,20 @@ static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
     /* THE FINAL REPORT, nothing else moving: frame B's document goes. */
     door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
         "frames door members: nothing owed before the frame goes");
+    door_run(page.realm, "fin=[];armed=true;", "frames door members: the watchers armed");
     door_check(os64_dom_depart(b.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(b.binding, &out) == OS64_JS_OK,
         "frames door members: frame B's document departs");
     door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
         "frames door members: its targets' final reports are owed, though nothing moved");
     door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: one step each delivers them");
+    /* The body, observed by the callbacks delivering B's finals: the
+     * resize step passes it over for its depth (no deeper than B's), and
+     * neither kind has reported it. Each is owed its own final. */
+    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
+        "frames door members: a target observed while the finals were delivered is owed its own");
+    door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: the next steps deliver it");
+    door_run(page.realm, "assert(fin.join()==='io:B:false,ro:B:0,io:body:false,ro:body:0',fin.join());armed=false;",
+        "frames door members: B's finals, then the body's, once each");
     door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding) &&
         !os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
         "frames door members: and nothing is owed or reported after");
@@ -1967,9 +1983,10 @@ static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
     door_close(&page);
     door_check(settled(), "frames door members: teardown returns every allocation");
 
-    /* A FRAME WITH NO OBSERVED TARGET GOES: which observers watch a target
-     * in its document is not kept, so one step of each kind is owed, finds
-     * nothing moved, reports nothing, and is owed no more. */
+    /* A FRAME WITH NO OBSERVED TARGET GOES: which intersection observers
+     * watch a target in its document is not kept, so one update is owed,
+     * finds nothing moved, reports nothing, and is owed no more; the resize
+     * observer reads its targets' last reports and owes nothing. */
     door_check(door_open(&page, true, true) && door_root(&page), "frames door members: a second parent");
     a = door_child_showing(&page, &page.a, "https://a.test/first", door_child_html, &inner_a);
     door_check(os64_dom_context_create(page.cluster, page.context, a.binding, door_find(page.document->document, "one"),
@@ -1986,8 +2003,8 @@ static void door_observer_member_cases(door_settled_fn settled, door_cut_fn cut)
     door_check(door_io_step(&page) && door_ro_step(&page), "frames door members: its first steps");
     door_check(os64_dom_depart(a.binding, &out) == OS64_JS_OK && os64_dom_depart_finish(a.binding, &out) == OS64_JS_OK,
         "frames door members: the frame's document departs");
-    door_check(os64_dom_intersections_owed(page.binding) && os64_dom_resizes_owed(page.binding),
-        "frames door members: one step of each kind is owed");
+    door_check(os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
+        "frames door members: one intersection update is owed, and no resize step");
     door_check(!os64_dom_intersections_update(page.binding) && !os64_dom_resizes_step(page.binding, &out),
         "frames door members: and finds nothing moved");
     door_check(!os64_dom_intersections_owed(page.binding) && !os64_dom_resizes_owed(page.binding),
