@@ -24475,8 +24475,9 @@ static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size
 // The batch's provider, whose opaque is its page's document: answered for
 // the page on screen only from the layout that is about to be painted,
 // never one made for it — the step is part of the rendering, not a
-// script's reach for geometry. A frame's document (a parent's observer
-// whose root is in the frame asks it) answers the empty success: every
+// script's reach for geometry. A frame's document (asked for a parent's
+// observer whose target is in the frame, with the implicit root, or
+// whose root is) answers the empty success: every
 // pair as one with no box, which is not intersecting, so the parent's
 // other observations are made in the same step. False
 // otherwise, and the step is tried again at the next turn
