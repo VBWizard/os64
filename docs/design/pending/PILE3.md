@@ -2160,7 +2160,9 @@ paint, and no page that ticked or was laid out for its animations in that
 display frame is charged for it, the root and its frames alike; a page
 whose every display frame is forced whole (a scroll held down) is
 charged no paint while that lasts, and is measured again at its first
-frame of parts. A paint of a part (a picture's frame) does not tick: what it repaints of
+frame of parts. The paint scratch a scroll's layers grew is let go after
+the paint's measure (`scratch_let_go`), so its release, an unmap per
+buffer, is no animation's cost either. A paint of a part (a picture's frame) does not tick: what it repaints of
 an animation is what is on the glass beside it already, and a tick would
 join its marks to the part's.
 

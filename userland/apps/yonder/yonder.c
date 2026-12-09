@@ -8602,15 +8602,21 @@ static inline uint64_t cycles(void)
     return (uint64_t)hi << 32 | lo;
 }
 
-// The counter since `from`: nothing, and counted, when it reads behind it.
-static uint64_t cycles_since(uint64_t from)
+// A counter's `now` since `from`: nothing, and counted, when it reads
+// behind it.
+static uint64_t counter_since(uint64_t now, uint64_t from)
 {
-    uint64_t now = cycles();
     if (now < from) {
         s_cost.backward++;
         return 0;
     }
     return now - from;
+}
+
+// The counter since `from` (counter_since).
+static uint64_t cycles_since(uint64_t from)
+{
+    return counter_since(cycles(), from);
 }
 
 static uint64_t tr_now(void)
@@ -17229,6 +17235,40 @@ static bool glass_paint(void)
         yonder_lt_inside(&s_lt, YONDER_LT_IN_DRAWING, (uint64_t)(os64_micros() - drawn_from));
     tr_inside(YONDER_TR_IN_DRAWING, tr_drawn);
     return forced;
+}
+
+// The view's paints (view_paint, view_damage_check) since the scratch they
+// borrow from last let go of what sat idle (scratch_let_go).
+static uint32_t s_scratch_paints;
+
+// Each paint counted since the last time ends for the paint scratch
+// (yonder_scratch_paint_end), which lets go of the buffers no paint used
+// in YONDER_SCRATCH_IDLE_PAINTS. A buffer of 128 KB or more goes back to
+// the kernel by an unmap, which on many CPUs can take a display frame's
+// time or more (DEBTS: batch TLB shootdowns), and what it frees no paint
+// in that while used, so it is the cost of whatever grew it (a scroll's
+// layers), never an animation's: this runs after the paint's measure has
+// closed (frame_paint_measured). It frees only idle buffers, never one
+// lent, so what runs between the paints and here may take and give
+// freely; what must not come between is a pointer kept to a buffer
+// already given back, which is idle and may be freed here.
+static void scratch_let_go(void)
+{
+    for (; s_scratch_paints > 0; s_scratch_paints--)
+        yonder_scratch_paint_end(g.paint_scratch);
+}
+
+// The window loop's paint for a display frame: `paint` measured on
+// `counter` (the window's paint, on the cycle counter), which the frame's
+// animations share (motion_paint_counted), and only after that measure the
+// scratch let go (scratch_let_go). Its frames are charged when the loop
+// asks motion_painted.
+static void frame_paint_measured(bool (*paint)(void), uint64_t (*counter)(void))
+{
+    uint64_t painted_from = counter();
+    bool forced = paint();
+    motion_paint_counted(counter_since(counter(), painted_from), forced);
+    scratch_let_go();
 }
 
 // What the window loop does before each paint: a whole view's paint shows
@@ -30687,7 +30727,7 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     damage_check(&gl, &v, w->bounds, whole);
     if (pane.canvas_label.run != NULL)
         os64_text_run_release(pane.canvas_label.run);
-    yonder_scratch_paint_end(g.paint_scratch);
+    s_scratch_paints++;   // let go of what sat idle later (scratch_let_go)
 }
 
 // The verbs a layer pass paints with: the panes' own, not view_verbs' timed
@@ -30786,7 +30826,8 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
     box_bars(&gl, view, &g.page);
     if (pane.canvas_label.run != NULL)
         os64_text_run_release(pane.canvas_label.run);
-    yonder_scratch_paint_end(g.paint_scratch);
+    // What sat idle is let go after the paint's measure (scratch_let_go).
+    s_scratch_paints++;
     cost_end(PS_VIEW);
 }
 
@@ -34413,10 +34454,9 @@ int main(int argc, char **argv)
         bool frames_owed = frames_lay_out();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
-        // The paint the display frame's animations share, measured.
-        uint64_t painted_from = cycles();
-        bool forced = glass_paint();
-        motion_paint_counted(cycles_since(painted_from), forced);
+        // The paint the display frame's animations share, measured, and the
+        // scratch let go outside the measure.
+        frame_paint_measured(glass_paint, cycles);
         bool painted_frame = frame_unpainted() || g.raf_painting;
         tr_call(YONDER_TR_MOTION_PAINTED);
         motion_painted();

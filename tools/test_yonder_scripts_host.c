@@ -23,7 +23,11 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 /* Every page_of_doc answer, the embedder slot's, compared with a walk of
  * every Page: a disagreement stops the run. */
 #define YONDER_PAGE_OF_DOC_CHECK
+/* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
+ * below): a case may have it take time on the fixture's counter. */
+#define yonder_scratch_paint_end host_scratch_paint_end
 #include "../userland/apps/yonder/yonder.c"
+#undef yonder_scratch_paint_end
 #include "paint_cache.h"
 #include <png/png.h>
 #undef main
@@ -2153,6 +2157,86 @@ static void tick_cases(void) {
  * The frames' are frames_motion_forced. */
 static void forced_root_scroll(void) { scroll_to(0,40); }
 static void forced_root_layout(void) { (void)relayout(true); }
+/* THE PAINT'S SCRATCH LET GO OUTSIDE ITS MEASURE (scratch_let_go): the
+ * window loop's measured paint (frame_paint_measured) on the fixture's
+ * counter, the real view_paint inside it taking `host_view_paint_us`, and
+ * each end of a paint for the scratch `host_scratch_end_us`, as a release
+ * that unmaps can on many CPUs. */
+static uint64_t host_counter_now;
+static int64_t host_view_paint_us, host_scratch_end_us;
+static unsigned host_scratch_ends;
+void yonder_scratch_paint_end(yonder_scratch_t *s);
+static uint64_t host_counter(void) { return host_counter_now; }
+static void host_counter_spend(int64_t us) {
+    host_counter_now+=((uint64_t)us*s_counter_per_ms+999)/1000;
+    clock_us+=us;
+}
+void host_scratch_paint_end(yonder_scratch_t *s) {
+    host_scratch_ends++;
+    host_counter_spend(host_scratch_end_us);
+    yonder_scratch_paint_end(s);
+}
+/* The window's paint, stood in for: the view painted whole by its real
+ * paint, forced whole when a mark since the last one forced it, taken as
+ * glass_paint takes it. */
+static bool host_view_paint(void) {
+    os64_draw_ctx_t screen={0};
+    screen.surf.width=screen.surf.pitch_px=800; screen.surf.height=600;
+    screen.surf.pixels=os64_calloc(800u*600u,sizeof(uint32_t));
+    g.ui.dirty=g.view.bounds;
+    host_counter_spend(host_view_paint_us);
+    view_paint(&g.view,&screen,NULL);
+    os64_free(screen.surf.pixels);
+    bool forced=s_whole_forced;
+    s_whole_forced=false;
+    return forced;
+}
+static void tick_scratch_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    now_ms=100;
+    probe_page(kTickPage,false);
+    relayout(true);
+    /* After the probe, which starts the window afresh. */
+    g.paint_cache=yonder_paint_cache_new(32u<<20); g.paint_scratch=yonder_scratch_new();
+    s_scratch_paints=0;
+    /* A tick's paint of 2 ms, then a release past the rule. */
+    now_ms=600;
+    frame_tick();
+    bool ticked=g.page.motion.tick.painting;
+    unsigned ends=host_scratch_ends;
+    host_view_paint_us=2000; host_scratch_end_us=(int64_t)(MOTION_COST_MS+100)*1000;
+    frame_paint_measured(host_view_paint,host_counter);
+    now_ms=902;
+    motion_painted();
+    check(ticked && host_scratch_ends==ends+1 && s_scratch_paints==0 && ticks_run(&g.page) &&
+          tick_next()!=YONDER_NEVER && g.page.motion.tick.us<10000,
+          "ticks: the paint scratch let go after a tick's paint, past the rule, is charged to no tick");
+    if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    /* The mirror: the same paint's own time past the rule is charged. */
+    now_ms=1000;
+    frame_tick();
+    host_view_paint_us=(int64_t)(MOTION_COST_MS+50)*1000; host_scratch_end_us=0;
+    frame_paint_measured(host_view_paint,host_counter);
+    now_ms=1252;
+    motion_painted();
+    check(g.page.motion.tick.began==1000 && !ticks_run(&g.page) &&
+          g.page.motion.tick.us>=(uint64_t)(MOTION_COST_MS+50)*1000,
+          "ticks: a tick's paint past the rule is charged, its scratch let go after it or not");
+    probe_drop();
+    host_view_paint_us=host_scratch_end_us=0;
+    yonder_paint_cache_free(g.paint_cache); g.paint_cache=NULL;
+    yonder_scratch_free(g.paint_scratch); g.paint_scratch=NULL;
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
+}
 static void tick_forced_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
@@ -20819,6 +20903,7 @@ int main(void)
     motion_part_cases();
     tick_cases();
     tick_forced_cases();
+    tick_scratch_cases();
     edit_and_kind_changes();
     field_selection_hook();
     field_selection_click();

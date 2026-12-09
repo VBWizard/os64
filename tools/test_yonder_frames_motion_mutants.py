@@ -384,6 +384,19 @@ mutants = [
     ('forced-kept-into-the-next-frame', YONDER,
      '    s_motion.on = true;\n    s_motion.forced = false;',
      '    s_motion.on = true;', CASES),
+    # The paint's scratch is let go after the paint's measure
+    # (scratch_let_go), never inside it, and never forgotten.
+    ('scratch-let-go-inside-the-paint', YONDER,
+     "    // What sat idle is let go after the paint's measure (scratch_let_go).\n    s_scratch_paints++;",
+     '    yonder_scratch_paint_end(g.paint_scratch);', ROOT),
+    ('scratch-let-go-inside-the-measure', YONDER,
+     '    bool forced = paint();\n    motion_paint_counted(counter_since(counter(), painted_from), forced);\n'
+     '    scratch_let_go();',
+     '    bool forced = paint();\n    scratch_let_go();\n'
+     '    motion_paint_counted(counter_since(counter(), painted_from), forced);', ROOT),
+    ('scratch-never-let-go', YONDER,
+     '    motion_paint_counted(counter_since(counter(), painted_from), forced);\n    scratch_let_go();',
+     '    motion_paint_counted(counter_since(counter(), painted_from), forced);', ROOT),
     # The three that grew from parts stay charged.
     ('parts-forced', YONDER,
      '    case WHOLE_PARTS:\n    case WHOLE_REFUSED:\n    case WHOLE_BIG_PART:\n        return false;',
