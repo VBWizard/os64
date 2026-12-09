@@ -707,8 +707,8 @@ static size_t p2b_sweep_run(const char *operation, int drive, bool engine, size_
     size_t *counter = engine ? &attempts : &dom_attempts;
     size_t start = *counter;
     if (cut != 0) {
-        if (engine) fail_at = attempts + cut;
-        else dom_fail_at = dom_attempts + cut;
+        if (engine) cut_arm(&engine_cut, attempts + cut);
+        else cut_arm(&binding_cut, dom_attempts + cut);
     }
     os64_js_outcome_t outcome;
     os64_js_run(f.runtime, operation, strlen(operation), "sweep.js", &outcome);
@@ -718,8 +718,8 @@ static size_t p2b_sweep_run(const char *operation, int drive, bool engine, size_
         p2b_advance(10);
         os64_dom_timer_fire(f.binding, p2b_ms, &outcome);
     }
-    fail_at = 0;
-    dom_fail_at = 0;
+    cut_disarm(&engine_cut);
+    cut_disarm(&binding_cut);
     size_t count = *counter - start;
     fixture_free(&f);
     return count;
@@ -741,10 +741,10 @@ static size_t p2b_detach_run(size_t cut)
                    "if(b.byteLength===0&&!ok)globalThis.wrong=new ArrayBuffer(8<<20)}",
                "detach sweep: setup");
     size_t start = attempts, asks = large_asks;
-    if (cut != 0) fail_at = attempts + cut;
+    if (cut != 0) cut_arm(&engine_cut, attempts + cut);
     os64_js_outcome_t outcome;
     os64_js_run(f.runtime, "go()", 4, "detach.js", &outcome);
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     size_t count = attempts - start;
     check(large_asks == asks, "clone: a clone refused anywhere leaves its transfer list attached");
     fixture_free(&f);
@@ -766,12 +766,12 @@ static size_t p2b_port_detach_run(size_t cut, bool engine)
                "port detach sweep: setup");
     size_t start = engine ? attempts : dom_attempts, asks = large_asks;
     if (cut != 0) {
-        if (engine) fail_at = attempts + cut;
-        else dom_fail_at = dom_attempts + cut;
+        if (engine) cut_arm(&engine_cut, attempts + cut);
+        else cut_arm(&binding_cut, dom_attempts + cut);
     }
     os64_js_outcome_t outcome;
     os64_js_run(f.runtime, "go()", 4, "port-detach.js", &outcome);
-    fail_at = dom_fail_at = 0;
+    cut_disarm(&engine_cut); cut_disarm(&binding_cut);
     size_t count = (engine ? attempts : dom_attempts) - start;
     check(large_asks == asks, "channel: a port's message refused anywhere leaves its transfer list attached");
     fixture_free(&f);

@@ -10,11 +10,11 @@ static void dom_browser_jobs_cases(void)
         options.url="https://browser.test/";
         options.now_ms=p2b_now_ms; options.now_us=p2b_now_us;
         dom_attempts=0;
-        dom_fail_at=cut==0?0:cut<9?cut:allocations-(11-cut);
+        cut_arm(&binding_cut, cut==0?0:cut<9?cut:allocations-(11-cut));
         os64_js_outcome_t out;
         f.binding=os64_dom_create_with_browser_jobs(f.runtime,f.document,f.state,&options,&out);
         if(cut==0)allocations=dom_attempts;
-        dom_fail_at=0;
+        cut_disarm(&binding_cut);
         if(cut) {
             if(!f.binding)refused++;
             check((f.binding!=NULL)==(out.status==OS64_JS_OK),

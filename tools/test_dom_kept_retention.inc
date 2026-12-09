@@ -48,14 +48,14 @@ static void dom_kept_retention_native_cases(DomRecoveryFixture *f)
         "kept retention: full quota stays visible when the charged prefix is empty");
     size_t allocated = attempts, native_allocated = dom_attempts, old_live = dom_live;
     int64_t now = dom_clock;
-    fail_at = allocated + 1; dom_fail_at = native_allocated + 1; dom_clock_step = 5000000;
+    cut_arm(&engine_cut, allocated + 1); cut_arm(&binding_cut, native_allocated + 1); dom_clock_step = 5000000;
     for (size_t i = 0; i < 100; i++) {
         os64_dom_kept_retention_t again = os64_dom_kept_retention_snapshot(dom, OS64_JS_ABI_ID, SIZE_MAX);
         check(again.quota_bytes == probe.quota_bytes && again.records_seen == 2 &&
             again.shared_records == 1 && again.max_record_references == 3 && again.segmented_records == 1,
             "kept retention: inspection neither joins bytes nor consumes references");
     }
-    fail_at = dom_fail_at = 0; dom_clock_step = 0;
+    (void)cut_end(&engine_cut); (void)cut_end(&binding_cut); dom_clock_step = 0;
     check(allocated == attempts && native_allocated == dom_attempts && old_live == dom_live && now == dom_clock,
         "kept retention: queries allocate/free nothing and do not poll a clock");
     check(d_kept_join(body) && !memcmp(d_kept_bytes(body), "abcde", 5),

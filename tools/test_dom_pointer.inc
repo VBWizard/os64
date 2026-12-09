@@ -182,9 +182,9 @@ static void dom_pointer_cases(void)
             pointer_send(&failure,"a",OS64_DOM_POINTER_DOWN,0,1);
             sample.action=OS64_DOM_POINTER_MOVE;sample.event.button=-1;
         }
-        dom_fail_at=dom_attempts+cut;
+        cut_arm(&binding_cut, dom_attempts+cut);
         (void)os64_dom_pointer_dispatch(failure.binding,&sample,NULL,NULL,NULL,&out);
-        bool reached=dom_cut_end();
+        bool reached=cut_end(&binding_cut);
         fixture_free(&failure);
         if (!reached) break;
     }

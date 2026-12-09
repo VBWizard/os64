@@ -549,18 +549,18 @@ static void dom_intersection_starved_cases(void)
     os64_js_outcome_t out;
     /* The step's first allocation is its batch. */
     size_t target = dom_attempts + 1;
-    dom_fail_at = target;
+    cut_arm(&binding_cut, target);
     check(os64_dom_intersections_update(f.binding), "starved: the first refusal queues its report");
-    dom_fail_at = 0;
+    cut_disarm(&binding_cut);
     check(dom_attempts >= target, "starved: the batch was refused");
     (void)os64_dom_intersections_fire(f.binding, &out);
     io_script(&f, "assert(errors.length===1&&/3 intersection observations were lost/.test(errors[0])&&L.length===0,"
         "errors.join())", "starved: the loss is said");
     for (int again = 0; again < 3; again++) {
-        dom_fail_at = dom_attempts + 1;
+        cut_arm(&binding_cut, dom_attempts + 1);
         check(!os64_dom_intersections_update(f.binding) && !os64_dom_intersections_due(f.binding),
               "starved: a refusal again queues nothing");
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
     }
     check(os64_dom_intersections_owed(f.binding), "starved: its targets are still owed");
     check(os64_dom_intersections_update(f.binding), "starved: a step with a batch observes");
@@ -569,9 +569,9 @@ static void dom_intersection_starved_cases(void)
     /* A fourth target outgrows the batch: refused after one was had, said again. */
     io_script(&f, "new IntersectionObserver(es=>L.push(...es)).observe(document.getElementById('one'));",
               "starved: a fourth target");
-    dom_fail_at = dom_attempts + 1;
+    cut_arm(&binding_cut, dom_attempts + 1);
     check(os64_dom_intersections_update(f.binding), "starved: a refusal after a batch is said again");
-    dom_fail_at = 0;
+    cut_disarm(&binding_cut);
     (void)os64_dom_intersections_fire(f.binding, &out);
     io_script(&f, "assert(errors.length===2,errors.join())", "starved: the second loss is said");
     fixture_free(&f);
@@ -596,11 +596,11 @@ static void dom_intersection_sweep_cases(void)
         io_place("box", 0, 0, 10, 10);
         io_script(&f, setup, "intersection sweep: setup");
         size_t start = dom_attempts;
-        if (cut != 0) dom_fail_at = start + cut;
+        if (cut != 0) cut_arm(&binding_cut, start + cut);
         bool due = os64_dom_intersections_update(f.binding);
         os64_js_outcome_t out;
         if (due) (void)os64_dom_intersections_fire(f.binding, &out);
-        dom_fail_at = 0;
+        cut_disarm(&binding_cut);
         if (cut == 0) {
             count = dom_attempts - start;
             printf("intersection step and task allocation points: %zu\n", count);

@@ -30,6 +30,7 @@ import importlib.util
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -283,14 +284,45 @@ def run_one(suite, out_dir, timeout, build_jobs):
     with open(log, 'wb') as f:
         f.write((' '.join(argv) + '\n\n').encode())
         f.flush()
+        proc = subprocess.Popen(argv, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
+                                env=env, start_new_session=True)
         try:
-            proc = subprocess.run(argv, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                                  env=env, timeout=timeout, start_new_session=True)
-            verdict = 'PASS' if proc.returncode == 0 else 'FAIL'
-            detail = '' if proc.returncode == 0 else f'exit {proc.returncode}'
+            returncode = proc.wait(timeout=timeout)
+            verdict = 'PASS' if returncode == 0 else 'FAIL'
+            detail = '' if returncode == 0 else f'exit {returncode}'
         except subprocess.TimeoutExpired:
+            stop_suite(proc)
             verdict, detail = 'TIMEOUT', f'past {timeout}s'
+        except BaseException:
+            stop_suite(proc)
+            raise
     return name, verdict, time.monotonic() - start, detail
+
+
+# How long a suite told to stop may take to clean up after itself.
+STOP_GRACE = 30
+
+
+def stop_suite(proc):
+    """Stop a suite and everything in its process group: SIGTERM first, so a
+    suite that starts processes in sessions of their own can stop them, then
+    SIGKILL for whatever is left in the group once the suite has gone, or for
+    the whole group if it has not gone in STOP_GRACE seconds."""
+    for sig, grace in ((signal.SIGTERM, STOP_GRACE), (signal.SIGKILL, None)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=grace)
+            if sig == signal.SIGTERM:
+                # The suite is gone; anything it left in its group goes too.
+                os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except ProcessLookupError:
+            return
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def main():

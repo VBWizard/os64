@@ -40,11 +40,11 @@ static void dom_path2d_cases(void)
     for(size_t cut=1;cut<=128;cut++) {
         f=fixture_new(NULL);if(!fixture_ready(&f))return;
         dom_script(&f,"var c=document.createElement('canvas');c.width=32;c.height=32;var x=c.getContext('2d');x.fillStyle='green';x.fillRect(0,0,32,32);x.fillStyle='red';", "Path2D refusal setup");
-        size_t start=dom_attempts;dom_fail_at=start+cut;
+        size_t start=dom_attempts;cut_arm(&binding_cut, start+cut);
         os64_js_outcome_t outcome;
         const char *source="var failed=false;try{x.fill(new Path2D(new Path2D('M2 2A8 8 0 0 1 18 2L18 18L2 18Z')))}catch(e){failed=true}";
         check(os64_js_run(f.runtime,source,strlen(source),"Path2D allocation refusal",&outcome)==OS64_JS_OK,"Path2D refusal is catchable");
-        bool reached=dom_cut_end();
+        bool reached=cut_end(&binding_cut);
         dom_script(&f,STORAGE_ASSERT "if(failed)assert(x.getImageData(4,4,1,1).data[0]===0);x.fill(new Path2D('M2 2h8v8h-8z'));assert(x.getImageData(4,4,1,1).data[0]===255);", "Path2D refusal preserves pixels and permits recovery");
         fixture_free(&f);
         if(!reached)break;

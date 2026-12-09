@@ -193,7 +193,7 @@ static JSValue window_proxy_cut(JSContext *ctx, void *opaque)
     if(key==JS_ATOM_NULL)return JS_EXCEPTION;
     size_t attempts_before=attempts;
     probe->before=probe->context->cluster->bytes;
-    fail_at=probe->cut?attempts+probe->cut:0;
+    cut_arm(&engine_cut, probe->cut?attempts+probe->cut:0);
     JSValue result=JS_UNDEFINED;
     if(!probe->operation) result=d_window_proxy(ctx,probe->context);
     else if(probe->operation==1) {
@@ -207,7 +207,7 @@ static JSValue window_proxy_cut(JSContext *ctx, void *opaque)
             result=JS_EXCEPTION;
         JS_FreePropertyEnum(ctx,keys,count);
     }
-    fail_at=0;probe->allocations=attempts-attempts_before;
+    cut_disarm(&engine_cut);probe->allocations=attempts-attempts_before;
     probe->after=probe->context->cluster->bytes;
     JS_FreeAtom(ctx,key);
     return result;

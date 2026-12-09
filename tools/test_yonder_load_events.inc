@@ -227,10 +227,10 @@ static void load_owe_ring_case(void) {
     os64_html_node_t *heard=probe_id("heard"), *quiet=probe_id("quiet");
     os64_js_outcome_t out;
     size_t was=live;
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     check(!yonder_scripts_owe(s,quiet,false) && !yonder_scripts_owed_pending(s) && live==was,
           "load events: an owe refused for want of memory keeps nothing");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     const char *one="h", *two="hh";
     check(yonder_scripts_owe(s,quiet,false) && yonder_scripts_owed_pending(s),"load events: the next owe is kept");
     for(int i=0;i<4;i++) (void)yonder_scripts_owe(s,quiet,false);
