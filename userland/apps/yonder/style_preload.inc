@@ -265,7 +265,7 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
     style_job_request(p, &sh->request,
                       response != NULL && !entry->body_dropped ? response->url : entry->url, job);
     job->page = p->serial;
-    job->index = (int32_t)(sh - p->sheets);
+    job->index = sh->at;
     job->input_present = !entry->body_dropped;
     if (response != NULL && job->input_present) {
         job->input_fetched = response->fetched;
@@ -369,8 +369,8 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         preload_refused(p, "style preload: response retention failed or exceeded document limit");
     preloads_tell(p);
     for (int32_t i = 0; i < p->nsheets; i++)
-        if (p->sheets[i].preload == job->index + 1 && p->sheets[i].waiting)
-            preload_parse(p, &p->sheets[i], entry);
+        if (p->sheets[i]->preload == job->index + 1 && p->sheets[i]->waiting)
+            preload_parse(p, p->sheets[i], entry);
     if (p == &g.coming.page && p->sheets_waiting == 0) coming_show();
 }
 

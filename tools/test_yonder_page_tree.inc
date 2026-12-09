@@ -94,13 +94,13 @@ static void page_tree_shown(void) {
     /* A sheet naming the frame. */
     uint64_t root_serial=g.page.serial;
     int32_t root_sheets_waiting=g.page.sheets_waiting;
-    child->sheets=os64_calloc(1,sizeof(Sheet));
-    child->nsheets=1;
-    child->sheets[0].waiting=child->sheets[0].holds=true;
+    Sheet *named=sheet_new(child,NULL,NULL,-1,-1);
+    check(named!=NULL && child->nsheets==1 && child->sheets[0]==named,"page tree: the frame's table takes an entry");
+    child->sheets[0]->waiting=child->sheets[0]->holds=true;
     child->sheets_waiting=1;
     yonder_sheet_job_t sheet_job={.page=child->serial,.index=0};
     sheet_arrived(&sheet_job,NULL);
-    check(!child->sheets[0].waiting && child->sheets_waiting==0 &&
+    check(!child->sheets[0]->waiting && child->sheets_waiting==0 &&
           g.page.serial==root_serial && g.page.sheets_waiting==root_sheets_waiting,
         "page tree: a sheet naming the frame is the frame's");
 

@@ -555,7 +555,7 @@ static void frames_reads_owed(const char *html_type) {
     (void)frame_land("https://fixture.test/f.html");
     for (int i=0;i<60;i++) { (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn(); }
     Page *a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting &&
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting &&
           (a->frame_events_owed&FRAME_OWES_LOAD) && strstr(probe_text_of("out"),"load")==NULL,
           "frames owed: a frame's load waits for its sheet");
     check(frames_js("var f=document.getElementById('a');f.style.width='260px';f.contentDocument.body.offsetWidth;"

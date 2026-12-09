@@ -387,8 +387,9 @@ too, which is the cascade's share of the flat-tree change.
   own walk and keeps to the document. yonder groups its cascade input by
   that scope. Every shadow `<style>` is still a sheet of its own in
   yonder's table, so a page with many component instances that each
-  carry one fills `SHEETS_MAX`: a DEBTS row, which D4b's shared adopted
-  sheets answer for Lit, the case § 1 measured.
+  carry one pays an entry, a parse and a cascade read for each: a DEBTS
+  row, which D4b's shared adopted sheets answer for Lit, the case § 1
+  measured.
 
 ## 7. The script surface
 
