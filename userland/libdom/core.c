@@ -224,6 +224,25 @@ void d_observing_release(os64_dom_t *dom)
     dom->frame_observing = 0;
 }
 
+bool d_binding_gone(const os64_dom_t *dom)
+{
+    return dom->closed || dom->departure_finished;
+}
+
+/* Which observers watch a target in `gone`'s document is not kept, so
+ * every live member with observers owes one step for each member that
+ * goes: a member with no such target finds nothing moved. */
+void d_observers_member_gone(os64_dom_t *gone)
+{
+    if (gone->cluster == NULL) return;
+    for (size_t i = 0; i < gone->cluster->count; ++i) {
+        os64_dom_t *member = gone->cluster->members[i];
+        if (member == gone || member->closed) continue;
+        d_intersections_final_owed(member);
+        d_resizes_final_owed(member);
+    }
+}
+
 size_t os64_dom_frames_observing(const os64_dom_t *dom)
 {
     return dom != NULL && dom->cluster != NULL ? dom->cluster->frames_observing : 0;
@@ -1697,6 +1716,7 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
      * first quiescent call libdom is given. */
     if (dom->cluster) d_context_release_frames(dom->cluster, dom);
     dom->departure_finished = true;
+    d_observers_member_gone(dom);
 done:
     dom->departure_finishing = false;
     return status;
@@ -1711,6 +1731,7 @@ static void binding_drain(os64_dom_t *dom)
     if (dom == NULL || dom->closed) return;
     dom->closed = true;
     d_observing_release(dom);
+    d_observers_member_gone(dom);
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);

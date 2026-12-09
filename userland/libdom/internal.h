@@ -445,11 +445,14 @@ os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
 
 #define D_REALMS 65
-/* How many steps in a row an intersection or resize step waits, whole,
- * for another member's refusing provider before it passes that member's
- * targets over and commits the rest (intersection.c, resize.c): a frame
- * that owes a layout answers by the next step, and one that never answers
- * holds the others no longer than this. */
+/* How many of a member's refusals in a row an intersection or resize step
+ * waits for, whole, before it passes that member's targets over and
+ * commits the rest (intersection.c, resize.c). The count is each member's
+ * own, kept by the observing binding, and the binding's own document's
+ * refusals are in none: they always hold the step. So a frame that owes a
+ * layout, answering by the next step, is always waited for, and N frames
+ * that begin to refuse for good hold the step at most this many steps
+ * each. */
 #define D_OBSERVER_PATIENCE 2
 /* Stable native identity; descendant links describe the published tree.
  * Discard keeps ancestry and the copied name, but removes the live child link. */
@@ -1078,6 +1081,16 @@ bool d_custom_busy(const os64_dom_t *);
 bool d_observers_busy(const os64_dom_t *);
 bool d_intersections_busy(const os64_dom_t *);
 bool d_resizes_busy(const os64_dom_t *);
+/* A binding whose departure finished, or that was drained: a target in its
+ * document has no box any more, which an observer elsewhere reports once.
+ * One only out of service (its realm retired) is not gone. */
+bool d_binding_gone(const os64_dom_t *);
+/* `gone` just became gone: every other live member's intersection and
+ * resize observers owe a step for the final reports of targets in its
+ * document (d_intersections_final_owed, d_resizes_final_owed). */
+void d_observers_member_gone(os64_dom_t *gone);
+void d_intersections_final_owed(os64_dom_t *);
+void d_resizes_final_owed(os64_dom_t *);
 void d_custom_cancel(os64_dom_t *);
 void d_observers_cancel(os64_dom_t *);
 void d_intersections_cancel(os64_dom_t *);

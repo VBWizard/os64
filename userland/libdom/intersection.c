@@ -42,11 +42,13 @@ typedef struct DTarget {
     /* The cluster's frames_observing counts it (d_observing_add). */
     bool counted;
     /* The update's measurement group: the index in the cluster's members
-     * of the binding asked for this pair, NO_GROUP when none is. Set and
-     * read within one update, which runs no script. */
+     * of the binding asked for this pair, NO_GROUP when none is, WAITS
+     * when its measuring member is out of service but not gone (left as it
+     * was). Set and read within one update, which runs no script. */
     uint8_t group;
 } DTarget;
 #define NO_GROUP 0xFF
+#define WAITS 0xFE
 
 typedef struct DEntry {
     struct DEntry *next;
@@ -110,9 +112,15 @@ struct DIntersections {
     /* A required measurement provider or batch allocation refused, or a
      * member's pairs were passed over. */
     bool undone;
-    /* Updates in a row a member's provider refused (D_OBSERVER_PATIENCE),
-     * up to UINT8_MAX; an update that passes nothing over starts it again. */
-    uint8_t refusals;
+    /* By member index, the updates in a row that member's provider refused,
+     * up to D_OBSERVER_PATIENCE: an update that member
+     * answers, or asks it nothing, starts its count again. The binding's
+     * own document's refusals are counted in none. */
+    uint8_t refusals[D_REALMS];
+    /* A member went (d_binding_gone) since the last update that committed:
+     * a target in its document is owed its final report, not intersecting
+     * (the table at the update), and the step is owed until it is made. */
+    bool finals;
     /* When, on the host's clock (options.now_ms), the first target the
      * last step passed over for its observer's `delay` may be observed:
      * the step is owed then whatever moves. UINT64_MAX for none. */
@@ -272,20 +280,44 @@ uint64_t os64_dom_intersections_next(const os64_dom_t *dom)
     return UINT64_MAX;
 }
 
+/* An implicit-root pair's target whose document's binding is out of
+ * service and not gone: it keeps its observation and is measured once it
+ * is in an active document again, or reported once its binding is gone.
+ * (An explicit root's pair is measured by the root's document, which a
+ * target out of service is not in.) */
+static bool same_window(const os64_dom_t *dom, const os64_dom_t *member)
+{
+    if (member == dom) return true;
+    const DBrowsingContext *top = d_browsing_context_top(dom->browsing_context);
+    return top != NULL && d_browsing_context_top(member->browsing_context) == top;
+}
+
+static bool target_waits(const os64_dom_t *dom, const os64_html_node_t *node)
+{
+    os64_dom_t *owner = d_owner((os64_dom_t *)dom, node);
+    return owner != NULL && !d_delivery_active(owner) && !d_binding_gone(owner) && same_window(dom, owner);
+}
+
+void d_intersections_final_owed(os64_dom_t *dom)
+{
+    if (dom->intersections != NULL && dom->intersections->observed != 0) dom->intersections->finals = true;
+}
+
 bool os64_dom_intersections_owed(const os64_dom_t *dom)
 {
     if (!d_delivery_active(dom) || dom->intersections == NULL) return false;
     const struct DIntersections *s = dom->intersections;
     for (DIObserver *o = s->observers; o != NULL; o = o->next) {
         if (!observation_active(dom, o)) continue;
-        if (s->undone) return true;
+        if (s->undone || s->finals) return true;
         if (s->delayed_due != UINT64_MAX) {
             uint64_t now = host_now(dom);
             if (!d_delivery_active(dom)) return false;
             if (now >= s->delayed_due) return true;
         }
+        /* The owner is looked up only for a target never observed. */
         for (DTarget *t = o->targets; t != NULL; t = t->next)
-            if (t->previous_index < 0) return true;
+            if (t->previous_index < 0 && (o->root != NULL || !target_waits(dom, t->node))) return true;
     }
     return false;
 }
@@ -496,10 +528,7 @@ static uint8_t group_of_node(const os64_dom_t *dom, const DGroup *groups, size_t
     uint8_t found = NO_GROUP;
     for (size_t i = 0; i < members && found == NO_GROUP; i++)
         if (groups[i].owner->document == document) found = (uint8_t)i;
-    if (found != NO_GROUP && groups[found].owner != dom) {
-        const DBrowsingContext *top = d_browsing_context_top(dom->browsing_context);
-        if (top == NULL || d_browsing_context_top(groups[found].owner->browsing_context) != top) found = NO_GROUP;
-    }
+    if (found != NO_GROUP && !same_window(dom, groups[found].owner)) found = NO_GROUP;
     cache->document = document;
     cache->group = found;
     return found;
@@ -537,9 +566,29 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
      * cluster member: an explicit root's current document's (host_root),
      * and for the implicit root the target's own document's, a frame's
      * when the target is in one, if it is under the binding's top-level
-     * browsing context (group_of_node). A pair whose measuring binding is
-     * inactive, or whose target is not in that binding's window document,
-     * is in no group: asked nothing, and observed with no answer. */
+     * browsing context (group_of_node). An implicit pair whose target's
+     * binding is out of service and not gone WAITS: asked nothing and left
+     * as it was. An explicit root's pair whose root's binding is out of
+     * service is asked nothing, and the commit leaves its observer as it
+     * was. Any other pair with no binding to measure it (the target's
+     * binding gone, the target in no member's document or another window's,
+     * or not in the root's window document) is in no group: asked nothing,
+     * and observed with no answer.
+     *
+     * A TARGET WHOSE DOCUMENT GOES, for an implicit root (resize.c's gather
+     * keeps the same table for the resize observers):
+     *   its binding                 the step                `_owed`
+     *   out of service, not gone    left as it was          not for it
+     *   gone, never observed        one entry, not          yes (finals,
+     *                               intersecting            d_observers_member_gone)
+     *   gone, last intersecting     one entry, not          yes (finals)
+     *                               intersecting
+     *   gone, last not intersecting nothing new             yes until a commit
+     *   gone, the update refused    nothing committed       yes (finals kept)
+     *   gone, the entry not kept    reported as the page's  no: the loss is said
+     *                               quota (`lost`)          at the next notify
+     * `finals` is raised when a member goes and lowered by the update that
+     * commits, so neither `_owed` walks anything more for it. */
     DGroup groups[D_REALMS] = {0};
     size_t members = dom->cluster != NULL ? dom->cluster->count : 1;
     for (size_t i = 0; i < members; i++) groups[i].owner = dom->cluster != NULL ? dom->cluster->members[i] : dom;
@@ -552,8 +601,12 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
             t->group = NO_GROUP;
             if (o->dead) continue;
             uint8_t g = o->root != NULL ? fixed : group_of_node(dom, groups, members, t->node, &cache);
-            if (g == NO_GROUP || !d_delivery_active(groups[g].owner) || !d_window_document(groups[g].owner, t->node))
+            if (g == NO_GROUP) continue;
+            if (!d_delivery_active(groups[g].owner)) {
+                if (o->root == NULL && !d_binding_gone(groups[g].owner)) t->group = WAITS;
                 continue;
+            }
+            if (!d_window_document(groups[g].owner, t->node)) continue;
             t->group = g;
             groups[g].count++;
         }
@@ -568,22 +621,26 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
         if (o->dead) continue;
         if (o->root != NULL) (void)host_root(dom, o, &root);
         for (DTarget *t = o->targets; t != NULL; t = t->next)
-            if (t->group != NO_GROUP)
+            if (t->group != NO_GROUP && t->group != WAITS)
                 s->batch[groups[t->group].next++] =
                     (os64_dom_intersection_t){.target = t->node, .root = root, .implicit = o->root == NULL};
     }
     /* Each group asked once. A refusal by the binding's own document, or
-     * by any within D_OBSERVER_PATIENCE refused updates in a row, refuses
-     * the whole update: nothing is committed and it stays owed, so every
-     * target's entries come from one measurement. Past that, a refusing
-     * member's pairs are passed over (`deferred`: left as they were, still
-     * owed) and the rest are committed, so a frame that never answers
-     * holds the other observations no longer than that. */
+     * by a member whose own count of refusals in a row has not reached
+     * D_OBSERVER_PATIENCE, refuses the whole update: nothing is committed
+     * and it stays owed, so every target's entries come from one
+     * measurement. Past that, the member's pairs are passed over
+     * (`deferred`: left as they were, still owed) and the rest are
+     * committed, so each frame that never answers holds the other
+     * observations that many updates and no more. */
     bool deferred = false;
     for (size_t i = 0; i < members; i++) {
         DGroup *group = &groups[i];
         os64_dom_t *owner = group->owner;
-        if (group->count == 0) continue;
+        if (group->count == 0) {
+            s->refusals[i] = 0;
+            continue;
+        }
         os64_dom_geometry_stats_t cost = {0};
         bool answered = false;
         if (owner->intersections_provider != NULL && d_provider_enter(owner)) {
@@ -596,13 +653,15 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
         if (!d_delivery_active(dom)) return false;
         if (!d_delivery_active(owner)) continue;
         if (!answered) {
-            if (owner == dom || s->refusals < D_OBSERVER_PATIENCE) {
-                if (s->refusals < UINT8_MAX) s->refusals++;
+            if (owner == dom) return false;
+            if (s->refusals[i] < D_OBSERVER_PATIENCE) {
+                s->refusals[i]++;
                 return false;
             }
             group->deferred = deferred = true;
             continue;
         }
+        s->refusals[i] = 0;
         os64_dom_view_t view = {0};
         if (owner->view.read != NULL && d_provider_enter(owner)) {
             owner->view.read(owner->view.opaque, &view);
@@ -617,8 +676,8 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
     /* Providers run no script: roots, groups and target order are stable
      * across gathering and this original-order walk, in which each group's
      * answers come in the order they were placed. */
-    if (!deferred) s->refusals = 0;
     s->undone = deferred;
+    s->finals = false;
     double time = d_performance_now(dom);
     if (!d_delivery_active(dom)) return false;
     s->delayed_due = UINT64_MAX;
@@ -631,6 +690,7 @@ bool os64_dom_intersections_update(os64_dom_t *dom)
         os64_dom_t *owner = host_root(dom, o, &root);
         if (owner != NULL && !d_delivery_active(owner)) continue;
         for (DTarget *t = o->targets; t != NULL; t = t->next) {
+            if (t->group == WAITS) continue;
             DGroup *group = t->group != NO_GROUP ? &groups[t->group] : NULL;
             if (group != NULL && group->deferred) continue;
             bool asked = group != NULL && group->answered;

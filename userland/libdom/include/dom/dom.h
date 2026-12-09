@@ -1493,10 +1493,13 @@ size_t os64_dom_frames_observing(const os64_dom_t *dom);
  * its first observation, or the last step passed one over for its
  * observer's `delay` and that delay has run (options.now_ms's clock), or a
  * required provider or batch allocation refused, or a refusing member's
- * pairs were passed over (os64_dom_intersections_update). And
+ * pairs were passed over (os64_dom_intersections_update), or a member's
+ * binding finished its departure or was drained and a target in its
+ * document is owed its final report. And
  * when that delay runs out, for the host to wake at; UINT64_MAX for none.
  * Inactive observer documents and inactive explicit-root documents owe no
- * measurements; retained registrations can resume after root adoption. */
+ * measurements, nor does an implicit-root target whose document is only
+ * inactive; retained registrations can resume after root adoption. */
 bool os64_dom_intersections_owed(const os64_dom_t *dom);
 uint64_t os64_dom_intersections_next(const os64_dom_t *dom);
 /* THE UPDATE INTERSECTION OBSERVATIONS STEPS: the host calls it in its
@@ -1511,11 +1514,16 @@ uint64_t os64_dom_intersections_next(const os64_dom_t *dom);
  * is, when a required provider is absent or refused (no observation changes
  * and the step stays owed), and when the budget refuses the batch again
  * before a step has had one. Another member's refusal refuses the step
- * only for two steps in a row: from the third, that member's pairs are
- * passed over, left as they were and owed, and the rest are observed, so
- * a frame that never answers holds the others for two steps, and the step
- * stays owed, asking it again each time, while it refuses. The binding's
- * own document's refusal always refuses the step. */
+ * only for that member's first two refusals in a row: from its third, its
+ * pairs are passed over, left as they were and owed, and the rest are
+ * observed, so each frame that never answers holds the others for two
+ * steps, and the step stays owed, asking it again each time, while it
+ * refuses. The binding's own document's refusal always refuses the step
+ * and counts toward no member's two. An implicit-root target whose
+ * document is only inactive is left as it was; one whose document's
+ * binding finished its departure or was drained (its frame removed) is
+ * reported not intersecting once, unless that is what it last reported,
+ * and the step is owed until the update that commits it. */
 bool os64_dom_intersections_update(os64_dom_t *dom);
 /* RESIZE OBSERVATIONS (Resize Observer 1; INTERSECTION_OBSERVER.md § 11):
  * the binding keeps the observers; each target's current-document provider
@@ -1541,8 +1549,10 @@ void os64_dom_set_resizes(os64_dom_t *dom, os64_dom_resizes_provider_t provider,
  * which the next step reports, or the last step left work undone (the
  * provider refused or a refusing member's targets were passed over, or a
  * callback's entries could not be made), so what it did not measure or
- * deliver waits for the next. Inactive observer or target documents owe no
- * measurements. Registrations remain intact so
+ * deliver waits for the next, or a member's binding finished its departure
+ * or was drained and a target in its document is owed its final 0 by 0.
+ * Inactive observer or target documents owe no measurements otherwise.
+ * Registrations remain intact so
  * adopting a target into an active document can make it eligible again. */
 size_t os64_dom_resizes_observed(const os64_dom_t *dom);
 bool os64_dom_resizes_owed(const os64_dom_t *dom);
@@ -1555,14 +1565,15 @@ bool os64_dom_resizes_owed(const os64_dom_t *dom);
  * A cluster host must also step observers whose targets changed in a sibling.
  * A target whose document's binding has finished its departure or been
  * drained (its frame removed) has no box: it reports 0 by 0, once, as one
- * that lost its box. One whose document is only inactive is measured
+ * that lost its box, and the step is owed until it has. One whose document
+ * is only inactive, or is no member's, is left as it was, and measured
  * again once it is in an active document.
  * True when a task ran, its outcome filled; false when nothing had moved,
  * or a required provider is absent or refused. Another member's refusal
- * refuses the step for two gathers in a row; from the third, that
- * member's targets are passed over, their sizes kept and owed, and the
- * rest are reported. The binding's own document's refusal always refuses
- * the step. */
+ * refuses the step only for that member's first two refusals in a row;
+ * from its third, its targets are passed over, their sizes kept and owed,
+ * and the rest are reported. The binding's own document's refusal always
+ * refuses the step and counts toward no member's two. */
 bool os64_dom_resizes_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* "NOTIFY INTERSECTION OBSERVERS": whether its task is queued, and the
  * task: each observer with entries, in the order the page made them,
