@@ -212,9 +212,9 @@ mutants = [
      '        if (!JS_IsException(result)) d_made_in(dom, element, document);\n    }\n    d_string_free(dom, &ns);',
      '    }\n    d_string_free(dom, &ns);', (DOM,)),
     ('formless-button-quiet-without-scripts', YONDER_C,
-     '        bool scripts_own_it = scripts_live() && (', '        bool scripts_own_it = true && (', (SCRIPTS,)),
+     '    bool scripts_own_it = scripts_live() && (', '    bool scripts_own_it = true && (', (SCRIPTS,)),
     ('formless-button-refused-with-scripts', YONDER_C,
-     '        bool scripts_own_it = scripts_live() && (', '        bool scripts_own_it = false && (', (SCRIPTS,)),
+     '    bool scripts_own_it = scripts_live() && (', '    bool scripts_own_it = false && (', (SCRIPTS,)),
     # P1b: EventTarget.prototype holds the methods, and every target reaches it
     ('target-methods-on-node', EVENT_C,
      '        if (d_method(dom, ctx, target, targets[i].name, target_method, targets[i].argc, targets[i].magic) < 0)',
@@ -686,23 +686,23 @@ mutants = [
      (DOM,)),
     # P4a. yonder: a person's submission validated, the report, the refusal's sentence
     ('person-submit-unvalidated', YONDER_C,
-     '                if (!page_validates(control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
-     '                if (false && !page_validates(control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n'
+     '                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n                    break;',
+     '                if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))\n'
      '                    break;', (SCRIPTS,)),
     ('enter-unvalidated', YONDER_C,
-     '            if (!page_validates(control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     '            if (false && !page_validates(control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
-     (SCRIPTS,)),
+     '            if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n                break;',
+     '            if (false && !page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))\n'
+     '                break;', (SCRIPTS,)),
     ('report-unfocused', YONDER_C,
      '                if (fw != NULL && !fw->w->hidden)\n                    os64_ui_set_focus(&g.ui, fw->w);\n'
      '                if (yonder_scripts_report_message',
      '                if (yonder_scripts_report_message', (SCRIPTS,)),
-    ('report-unsaid', YONDER_C, "sizeof(said)) && said[0] != '\\0')\n                    status_rest(said);",
-     "sizeof(said)) && said[0] != '\\0')\n                    (void)said;", (SCRIPTS,)),
+    ('report-unsaid', YONDER_C, "sizeof(said)) &&\n                    said[0] != '\\0')\n                    status_rest(said);",
+     "sizeof(said)) &&\n                    said[0] != '\\0')\n                    (void)said;", (SCRIPTS,)),
     ('refusal-says-its-reason', YONDER_C,
-     "            // The control's own sentence, as the page's report says it.\n            status_rest(sentence);",
-     "            // The control's own sentence, as the page's report says it.\n"
-     "            status_rest(os64_page_reason_name(request.reason));", (SCRIPTS,)),
+     "        // The control's own sentence, as the page's report says it.\n        status_rest(sentence);",
+     "        // The control's own sentence, as the page's report says it.\n"
+     "        status_rest(os64_page_reason_name(request->reason));", (SCRIPTS,)),
     # P5. valueAsNumber, valueAsDate, stepUp and stepDown: a number spelled
     ('time-exponent-ignored', VALUE_C, '            whole = whole * 2 % day;', '            whole = whole % day;', (PAGE,)),
     ('negative-time-fraction-kept', VALUE_C, '    return (int64_t)(day - whole - fraction);',
@@ -974,10 +974,11 @@ mutants = [
     ('focus-related-dropped', YONDER_C,
      '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, in.related);',
      '            kind_event("focus", false, false, OS64_DOM_EVENT_FOCUS, in.node, NULL);', (SCRIPTS,)),
-    ('blur-related-dropped', YONDER_C, '        input_queue(IN_BLUR, left, reached, 0, 0, false);',
-     '        input_queue(IN_BLUR, left, NULL, 0, 0, false);', (SCRIPTS,)),
-    ('submit-no-submitter', YONDER_C, '                      by != NULL ? by->node : NULL);',
-     '                      (by != NULL && false) ? by->node : NULL);', (SCRIPTS,)),
+    ('blur-related-dropped', YONDER_C,
+     '            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);',
+     '            input_queue_in(lp, IN_BLUR, left, NULL, 0, 0, NULL, 0);', (SCRIPTS,)),
+    ('submit-no-submitter', YONDER_C, '                           .related = by != NULL ? by->node : NULL};',
+     '                           .related = (by != NULL && false) ? by->node : NULL};', (SCRIPTS,)),
     ('keypress-key-code', YONDER_C, '    key.char_code = a;\n    key.key_code = a;\n', '    key.char_code = a;\n', (SCRIPTS,)),
     ('input-plain', YONDER_C, '            kind_event("input", true, false, OS64_DOM_EVENT_INPUT, in.node, NULL);',
      '            plain_event("input", true, false, in.node);', (SCRIPTS,)),

@@ -2003,6 +2003,13 @@ bool yonder_frame_input_fire(yonder_frame_t *f, const os64_html_node_t *node, co
     return true;
 }
 
+bool yonder_frame_form_validate(yonder_frame_t *f, const os64_html_node_t *form, const os64_html_node_t *submitter,
+                                bool *valid, os64_js_outcome_t *out)
+{
+    *valid = true;
+    return frame_task_begin(f, out) && yonder_scripts_form_validate(f->own, form, submitter, valid, out);
+}
+
 bool yonder_frame_pointer_fire(yonder_frame_t *f, const os64_dom_pointer_sample_t *sample,
                                os64_dom_pointer_default_t action, void *opaque, bool *ran, os64_js_outcome_t *out)
 {

@@ -346,7 +346,7 @@ int d_browsing_classic(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         return -1;
     JSAtom atom = JS_NewAtom(ctx, "top");
     if (atom == JS_ATOM_NULL) return -1;
-    JSValue get = JS_NewCFunctionData(ctx, browsing_member, 0, d_window_member_magic(dom, ctx, global, "top", B_CONTEXT + C_TOP, 1), 1, &dom->anchor->value);
+    JSValue get = JS_NewCFunctionDataOwnRealm(ctx, browsing_member, 0, d_window_member_magic(dom, ctx, global, "top", B_CONTEXT + C_TOP, 1), 1, &dom->anchor->value);
     int result = JS_IsException(get) ? -1 : JS_DefinePropertyGetSet(ctx, global, atom, get, JS_UNDEFINED,
                                                                      JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, atom);

@@ -2845,7 +2845,7 @@ typedef struct { const char *name; int magic, argc; bool accessor; } Member;
 
 int d_iterator_next(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSCFunctionData *fn, int magic)
 {
-    JSValue function = JS_NewCFunctionData(ctx, fn, 0, magic, 1, &dom->anchor->value);
+    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, 0, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
     return JS_DefinePropertyValueStr(ctx, prototype, "next", function, JS_PROP_C_W_E);
 }

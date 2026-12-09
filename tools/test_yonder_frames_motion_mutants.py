@@ -307,8 +307,8 @@ mutants = [
     # A frame the painter does not draw for its box's visibility, or a
     # frame's above it, is not shown.
     ('hidden-frame-is-shown', YONDER,
-     '        if (b == NULL || !yonder_box_visible(b))\n            return false;\n        os64_gui_rect_t content',
-     '        if (b == NULL)\n            return false;\n        os64_gui_rect_t content', CASES),
+     '        if (b == NULL || !yonder_box_visible(b))\n            return CLIMB_NONE;',
+     '        if (b == NULL)\n            return CLIMB_NONE;', CASES),
     # No tick changes `visibility`: it inherits, so it is outside the tick
     # set, and an animation of it is the page's layout, which gives a tree
     # and moves the place stamp. Ticked in place, it would move no stamp.
