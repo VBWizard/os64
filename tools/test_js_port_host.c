@@ -29,10 +29,27 @@ static char output[16384];
 static size_t output_len, write_limit = SIZE_MAX;
 static int write_failed;
 
+/* A REFUSAL THAT NEVER CAME. A sweep arms fail_at at an allocation it
+ * expects the operation to reach; one armed past the operation's last
+ * allocation, then cleared or moved, refused nothing and tested nothing.
+ * Each allocation notices an arm that changed since the last one and
+ * counts the old one as unreached if no allocation met it. */
+static size_t cut_armed, cut_unreached;
+static bool cut_fired;
+static void cut_watch(size_t armed, size_t *watched, bool *fired, size_t *unreached)
+{
+    if (armed == *watched) return;
+    if (*watched != 0 && !*fired) (*unreached)++;
+    *watched = armed;
+    *fired = false;
+}
+
 typedef union { max_align_t alignment; struct { size_t size; } meta; } Block;
 void *os64_malloc(size_t n)
 {
     if (n >= ((size_t)8 << 20)) large_asks++;
+    cut_watch(fail_at, &cut_armed, &cut_fired, &cut_unreached);
+    if (fail_at != 0 && attempts + 1 == fail_at) cut_fired = true;
     if (++attempts == fail_at || (fail_size != 0 && n == fail_size) || n > SIZE_MAX - 15 - sizeof(Block)) return NULL;
     n = (n + 15) & ~(size_t)15;
     Block *block = malloc(sizeof(*block) + n);

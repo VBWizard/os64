@@ -44,10 +44,10 @@ static void dom_path2d_cases(void)
         os64_js_outcome_t outcome;
         const char *source="var failed=false;try{x.fill(new Path2D(new Path2D('M2 2A8 8 0 0 1 18 2L18 18L2 18Z')))}catch(e){failed=true}";
         check(os64_js_run(f.runtime,source,strlen(source),"Path2D allocation refusal",&outcome)==OS64_JS_OK,"Path2D refusal is catchable");
-        size_t attempts=dom_attempts-start;dom_fail_at=0;
+        bool reached=dom_cut_end();
         dom_script(&f,STORAGE_ASSERT "if(failed)assert(x.getImageData(4,4,1,1).data[0]===0);x.fill(new Path2D('M2 2h8v8h-8z'));assert(x.getImageData(4,4,1,1).data[0]===255);", "Path2D refusal preserves pixels and permits recovery");
         fixture_free(&f);
-        if(cut>attempts)break;
+        if(!reached)break;
         check(cut<128,"Path2D refusal sweep reaches successful allocation");
     }
 }

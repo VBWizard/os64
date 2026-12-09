@@ -169,7 +169,8 @@ static void dom_pointer_cases(void)
     fixture_free(&f);
     // Refuse early down and capture-transition allocations. Teardown must
     // release persistent capture, transition snapshots and ancestor paths.
-    for (int transition=0;transition<2;transition++) for (size_t cut=1;cut<=24;cut++) {
+    // Each allocation in turn, to the first cut the dispatch never reaches.
+    for (int transition=0;transition<2;transition++) for (size_t cut=1;;cut++) {
         DomFixture failure=fixture_new(NULL);
         if (!fixture_ready(&failure)) { fixture_free(&failure); break; }
         dom_script(&failure,"document.body.innerHTML='<div id=a></div>';"
@@ -183,8 +184,9 @@ static void dom_pointer_cases(void)
         }
         dom_fail_at=dom_attempts+cut;
         (void)os64_dom_pointer_dispatch(failure.binding,&sample,NULL,NULL,NULL,&out);
-        dom_fail_at=0;
+        bool reached=dom_cut_end();
         fixture_free(&failure);
+        if (!reached) break;
     }
 
 }

@@ -55,8 +55,7 @@ static void custom_allocation_cases(void)
         dom_fail_at = target;
         os64_js_outcome_t outcome;
         os64_js_run(f.runtime, kDefine, sizeof(kDefine) - 1, "custom-cut.js", &outcome);
-        dom_fail_at = 0;
-        bool reached = dom_attempts >= target;
+        bool reached = dom_cut_end();
         os64_dom_script_ended(f.binding, "custom-cut.js", &outcome);
         for (int i = 0; i < 8 && outcome.jobs_pending; i++)
             os64_js_drain_jobs(f.runtime, UINT64_MAX, &outcome);

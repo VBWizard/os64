@@ -17,8 +17,10 @@ else
 fi
 # DOM_HOST_BUILD_JOBS=N compiles N objects at once (absent, one at a time); a
 # compile that fails leaves its mark, and each link waits for every compile
-# before it and stops at a mark.
+# before it and stops at a mark. A work directory used again starts without
+# the last build's mark.
 build_jobs=${DOM_HOST_BUILD_JOBS:-1}
+rm -f "$work/compile-failed"
 compiling=0
 compile() {
     if [ "$build_jobs" -le 1 ]; then "$@"; return; fi
