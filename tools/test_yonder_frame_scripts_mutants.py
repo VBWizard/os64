@@ -112,20 +112,25 @@ mutants = [
     # ended at member_end, dropped at DONE, at the root's retire and at the
     # member's free; the page's totals are the root's; a frame keeps no
     # module source on the record.
+    # Four of those lines have no mutant, since no case can tell them
+    # removed. member_end's yonder_modules_end: the map's drop, which ends
+    # it first, follows every member_end in the same call or the same
+    # frames' turn, with no script run and no answer handed in between
+    # (frame_step, frames_drop and a frame's navigation run with the engine
+    # idle, where a finish never answers BUSY). The drop at DONE: the
+    # frame's free (member_free, which drops) follows it in the same
+    # frames' turn. The run_module realm (os64_js_realm_task_begin's
+    # instead of the primary's): libjs reads a task's realm only to refuse
+    # a retired or installing one, which os64_js_realm_module_run refuses
+    # again for the module's own, and runs the module with its own realm
+    # as entry and incumbent. The orphans' drop at the root's retire: an
+    # orphan holds a map only when a navigated frame's old binding did not
+    # finish, which takes a failed runtime no case makes.
     ('mod-member-map-at-bound', SCRIPTS,
      '    if (m->options.modern)\n        m->modules = module_map_new(m);\n', '', MODS),
-    ('mod-member-end-ends-map', SCRIPTS,
-     '    m->owed_next = m->owed_count = 0;\n    yonder_modules_end(m->modules);\n',
-     '    m->owed_next = m->owed_count = 0;\n', MODS),
-    ('mod-done-drops-map', SCRIPTS,
-     '            f->state = FRAME_DONE;\n            yonder_modules_drop(f->own->modules);\n',
-     '            f->state = FRAME_DONE;\n', MODS),
     ('mod-retire-drops-member-map', SCRIPTS,
      '        member_end(f->own);\n        yonder_modules_drop(f->own->modules);\n',
      '        member_end(f->own);\n', MODS),
-    ('mod-retire-drops-orphan-map', SCRIPTS,
-     '    for (yonder_scripts_t *m = s->orphans; m != NULL; m = m->orphan_next)\n        yonder_modules_drop(m->modules);\n',
-     '', MODS),
     ('mod-member-free-drops-map', SCRIPTS,
      '    member_end(m);\n    yonder_modules_drop(m->modules);\n    yonder_modules_free(m->modules);\n',
      '    member_end(m);\n    yonder_modules_free(m->modules);\n', MODS),
@@ -136,9 +141,6 @@ mutants = [
      '&top(s)->modules_page, s->frame != NULL', '&s->modules_page, s->frame != NULL', MODS),
     ('mod-frame-said-a-frame', SCRIPTS,
      '&top(s)->modules_page, s->frame != NULL', '&top(s)->modules_page, false', MODS),
-    ('mod-run-in-members-realm', SCRIPTS,
-     '    os64_js_status_t opened = s->realm != NULL\n',
-     '    os64_js_status_t opened = s->realm == (void *)1\n', MODS),
     # The page's caps: counted on the page's totals, refused before
     # anything is stored, on one counted FAILED line, and given back when a
     # map is dropped.
@@ -160,8 +162,10 @@ mutants = [
     ('mod-source-cap-before-text', MODULES,
      '    if (response->has_body && response->body_length > room) {',
      '    if (response->has_body && response->body_length > room && room == 0) {', MODS),
-    ('mod-inline-cap', MODULES,
-     '    if (length > room(m)) {\n        refuse(m, i);\n        return i;\n    }\n', '', MODS),
+    # yonder_modules_entry_inline's own cap check has no removal mutant:
+    # compile judges the same length against the same room, and refuses
+    # the same way. The check spares the copy of a text that cannot be
+    # kept; its line is mod-inline-cap-says-nothing's.
     # A module the caps refuse writes no line of its own from the map, at
     # each place a cap is judged; an element's keeps its element's line,
     # counted once.
@@ -172,10 +176,10 @@ mutants = [
      '        os64_free(source);\n        refused(m);\n        fail(m, i, k_over);\n        return;\n', MODS),
     ('mod-loaded-cap-says-nothing', MODULES,
      '        if (why == k_over)\n            refuse(m, i);\n        else\n',
-     '        if (why == k_over)\n            refused(m);\n', MODS),
+     '        if (why == k_over) {\n            refused(m);\n        }\n', MODS),
     ('mod-answered-cap-says-nothing', MODULES,
      '        if (why == k_over)\n            refuse(m, (int32_t)slot);\n        else\n',
-     '        if (why == k_over)\n            refused(m);\n', MODS),
+     '        if (why == k_over) {\n            refused(m);\n        }\n', MODS),
     ('mod-inline-cap-says-nothing', MODULES,
      '    if (length > room(m)) {\n        refuse(m, i);\n        return i;\n',
      '    if (length > room(m)) {\n        refused(m);\n        fail(m, i, k_over);\n        return i;\n', MODS),
@@ -200,18 +204,17 @@ mutants = [
      '    for (uint32_t i = 0; m->pending == 0 && i < m->count; i++)', MODS),
     ('mod-compiles-in-frames-counted', MODULES,
      '        p->in_frames += m->frame;\n', '', MODS),
-    # A map ended cancels what it has out and answers the engine nothing;
-    # dropped, it lets go of its realm's loader.
+    # A map ended cancels what it has out. Three lines have no mutant, since
+    # no case can tell them removed: engine_resolve's and engine_source's
+    # refusal once ended, because libjs asks no retired realm's loader
+    # (module_normalize, module_load) and a member's map ends only after
+    # its realm is retired, by the context's discard or replacement; and the
+    # drop's letting go of the realm's loader, because a frame's finish
+    # (os64_dom_depart_finish) has let go of it already, and the root's
+    # drop is at its retire, after which no script runs before the engine
+    # goes.
     ('mod-end-cancels', MODULES,
      '            m->net.cancel(m->net.opaque, mod->job);\n', '', MODS),
-    ('mod-ended-resolves-nothing', MODULES,
-     '    yonder_modules_t *m = opaque;\n    if (m->ended)\n        return NULL;\n    int32_t from = find(m, base);',
-     '    yonder_modules_t *m = opaque;\n    int32_t from = find(m, base);', MODS),
-    ('mod-ended-sources-nothing', MODULES,
-     '    yonder_modules_t *m = opaque;\n    if (m->ended)\n        return false;\n    int32_t i = find(m, name);',
-     '    yonder_modules_t *m = opaque;\n    int32_t i = find(m, name);', MODS),
-    ('mod-drop-lets-loader-go', MODULES,
-     '    (void)os64_js_realm_set_module_loader(m->realm, OS64_JS_ABI_ID, NULL, &out);\n', '', MODS),
     # A frame's document.write during its parse writes into its own parser,
     # and into no other parser that is live: the page's while it arrives,
     # or another frame's.

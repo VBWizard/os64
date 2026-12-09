@@ -577,6 +577,115 @@ done:
     fake_resolve=NULL;
 }
 
+/* A frame navigated to a document of no modules gives the page its old
+ * document's share back: that document's map goes with its member, freed
+ * once the new document is bound. */
+static void fmod_navigated_share_case(void) {
+    fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
+                "<script>var ok=0,no=0;function many(n,at){for(var i=0;i<n;i++)"
+                "import(at+i+'.js').then(function(){ok++},function(){no++})}</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,FMOD_HTML,"<p>next</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fake_resolve=fmod_cap_answer;
+    char code[512];
+    snprintf(code,sizeof(code),"window.ok=0;window.no=0;for(var i=0;i<%d;i++)import('/cap/r'+i+'.js')"
+             ".then(function(){ok++},function(){no++})",YONDER_MODULES_MAX-548);
+    check(frames_js(code) && (frames_scripts_settle(),true) && frames_js("out.textContent=ok+' '+no") &&
+          probe_text_is("out","1500 0"),"frame modules, navigated: the root's imports fill the page's caps but 548");
+    check(frames_js("document.getElementById('a').contentWindow.many(548,'/cap/f')") && (frames_scripts_settle(),true) &&
+          frames_js("var w=document.getElementById('a').contentWindow;out.textContent=w.ok+' '+w.no") &&
+          probe_text_is("out","548 0"),"frame modules, navigated: the frame's imports take the 548 left");
+    check(frames_js("document.getElementById('a').src='g.html'") && (frames_scripts_settle(),true) &&
+          frames_of(&g.page,"a")!=NULL && os64_streq(frames_of(&g.page,"a")->way.url,"https://fixture.test/g.html"),
+          "frame modules, navigated: the frame navigates to a document of no modules");
+    check(frames_js("ok=0;no=0;for(var i=0;i<549;i++)import('/cap/s'+i+'.js').then(function(){ok++},function(){no++})") &&
+          (frames_scripts_settle(),true) && frames_js("out.textContent=ok+' '+no") && probe_text_is("out","548 1"),
+          "frame modules, navigated: the frame's old document's share comes back with its member");
+    fake_resolve=NULL;
+    frames_load_drop();
+}
+
+/* The page's source cap counts every module's bytes: a dynamic import's,
+ * fetched where it is made, as a module script's; a frame's share comes
+ * back when the frame goes; and a body past the room left is refused
+ * before its text is made, though its text would fit: a BOM is three bytes
+ * the text does not keep. */
+static char *s_cap_bom;
+static const size_t kCapBom=(3u<<20)+2;    /* 3 MiB of room, and two bytes past it */
+static bool fmod_bytes_answer(const char *method, const char *url, fake_answer_t *out, char **scratch) {
+    if (strcmp(url,"https://fixture.test/big/bom.js")!=0) return fmod_cap_lines_answer(method,url,out,scratch);
+    memset(out,0,sizeof(*out));
+    out->url=url; out->status=200; out->reason="OK"; out->headers=FMOD_JS; out->body=s_cap_bom; out->body_len=kCapBom;
+    return true;
+}
+static void fmod_bytes_case(void) {
+    s_cap_fill=malloc(kCapFill); s_cap_over=malloc(kCapOver); s_cap_bom=malloc(kCapBom);
+    check(s_cap_fill!=NULL && s_cap_over!=NULL && s_cap_bom!=NULL,"frame modules, bytes: the bodies are made");
+    if (s_cap_fill==NULL || s_cap_over==NULL || s_cap_bom==NULL) goto done;
+    memset(s_cap_fill,' ',kCapFill); memcpy(s_cap_fill,"window.filled++;",16);
+    memset(s_cap_over,' ',kCapOver);
+    memset(s_cap_bom,' ',kCapBom); memcpy(s_cap_bom,"\xEF\xBB\xBFwindow.bom=1;",16);
+    /* A dynamic import's source is counted: three of 15 MiB leave 3 MiB,
+     * and a fourth of 4 MiB is refused. */
+    frames_load_page("<p id=out>-</p>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fake_resolve=fmod_bytes_answer;
+    check(frames_js("window.filled=0;window.heard='';import('/big/fill1.js').then(function(){return import('/big/fill2.js')})"
+                    ".then(function(){return import('/big/fill3.js')}).then(function(){return import('/big/over-d.js')})"
+                    ".then(function(){heard='loaded'},function(){heard='refused'})") &&
+          (frames_scripts_settle(),true) && frames_js("out.textContent=filled+' '+heard") && probe_text_is("out","3 refused"),
+          "frame modules, bytes: a dynamic import's source counts, and one past the cap is refused");
+    frames_load_drop();
+    /* A frame's 30 MiB, and the root's 15, fill the cap; the frame's come
+     * back when it goes, and two more of the root's fit. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
+                "<script type=module src=/big/fill1.js></script><script type=module src=/big/fill2.js></script>");
+    frames_load_page("<p id=out>-</p><script>window.filled=0;window.heard=0;function add(n){var s=document.createElement('script');"
+                     "s.type='module';s.src='/big/'+n+'.js';s.addEventListener('error',function(){heard++});"
+                     "document.body.appendChild(s)}</script><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fake_resolve=fmod_bytes_answer;     /* the drop above reset it */
+    fmod_settle();
+    frames_scripts_settle();
+    check(frames_js("add('fill3')") && (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
+          frames_js("add('fill6')") && (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
+          frames_js("out.textContent=filled+' '+heard") && probe_text_is("out","1 1"),
+          "frame modules, bytes: the frame's two and the root's one fill the cap, and the root's next is refused");
+    check(frames_js("document.getElementById('a').remove()") && (frames_scripts_settle(),true) &&
+          frames_js("add('fill4');add('fill5')") && (frames_scripts_settle(),true) && (fmod_settle(),true) &&
+          (frames_scripts_settle(),true) && frames_js("out.textContent=filled+' '+heard") && probe_text_is("out","3 1"),
+          "frame modules, bytes: the frame's bytes come back when it goes, and two more of the root's fit");
+    /* 45 MiB held: a body of 3 MiB and two bytes is past the 3 MiB left,
+     * and refused before its text is made, whose BOM gone would fit. */
+    check(frames_js("add('bom')") && (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
+          frames_js("out.textContent=String(window.bom)+' '+heard") && probe_text_is("out","undefined 2") &&
+          strstr(fmod_record(),"FAILED script https://fixture.test/big/bom.js: the page's modules are more than yonder keeps (1)\n")!=NULL,
+          "frame modules, bytes: a body past the room is refused before its text is made, though its text would fit");
+    frames_load_drop();
+done:
+    free(s_cap_fill); free(s_cap_over); free(s_cap_bom);
+    s_cap_fill=s_cap_over=s_cap_bom=NULL;
+    fake_resolve=NULL;
+}
+
+/* A frame's module runs with the frame's realm as its entry (libjs runs a
+ * module with its own realm as entry and incumbent): a cross-origin frame's
+ * module may read its own document's address, location's access being
+ * judged by the entry's origin. */
+static void fmod_entry_case(void) {
+    fake_answer(NULL,"https://b.test/e.html",200,FMOD_HTML,
+                "<p id=x>-</p><script type=module>var x=document.getElementById('x');"
+                "try{x.textContent=location.href}catch(e){x.textContent=e.name}</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/e.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"https://b.test/e.html"),
+          "frame modules: a frame's module runs with its realm as the entry, which may read its own location");
+    frames_load_drop();
+}
+
 /* keep_pages with a frame's modules: the root's are kept as they land, the
  * frame's are not (its map's tokens would name the root's modules in the
  * index, and a replay loads no frame). */
@@ -687,6 +796,9 @@ static void frames_module_cases(void) {
     fmod_retire_case();
     fmod_cap_case();
     fmod_cap_lines_case();
+    fmod_navigated_share_case();
+    fmod_bytes_case();
+    fmod_entry_case();
     fmod_parent_navigates_case();
     fmod_keep_case();
     fmod_modern_off_case();
