@@ -359,7 +359,7 @@ static bool page_in(const Page *p, const Page *c)
     return false;
 }
 
-// `c` lost its tree (frame_tree_drop), so neither it nor a frame inside it
+// `c` lost its tree (frame_tree_goes), so neither it nor a frame inside it
 // can be pointed at until it is laid out again. The hover chain (the hit's
 // memo too) forgets their levels (hover_forget), since no place in them
 // can be computed to say the pointer left now, and with the classic DOM a

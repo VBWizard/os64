@@ -308,8 +308,8 @@ mutants = [
      '    } else if (!r->asked || r->ran) {', CASES),
     # What strikes a moving frame's place.
     ('tree-drop-strikes-nothing', YONDER,
-     '        input_treeless(c);\n        s_places_struck++;\n',
-     '        input_treeless(c);\n', CASES),
+     '    input_treeless(c);\n    s_places_struck++;\n',
+     '    input_treeless(c);\n', CASES),
     ('going-strikes-nothing', YONDER,
      '        s_places_struck++;\n        input_going(c);',
      '        input_going(c);', CASES),
@@ -321,10 +321,16 @@ mutants = [
      ' &&', CASES),
     # No case reaches the reclaim retry for a frame: it takes a frame's
     # layout coming back incomplete (the text engine's budget spent), which
-    # the host stages only for the page on screen; reported.
+    # the host stages only for the page on screen; reported. For the same
+    # reason no case and no mutant reaches the rest of what that retry
+    # owes a frame (frame_tree_goes from the reclaim: its widgets' place,
+    # hidden when the retry is refused, its pointer states, its box
+    # marked); this one keeps all of that and strikes nothing.
     ('reclaim-retry-strikes-nothing', YONDER,
-     '        reclaim->tree = NULL;\n        s_places_struck++;\n',
-     '        reclaim->tree = NULL;\n', CASES),
+     '        if (reclaim->parent != NULL)\n            frame_tree_goes(reclaim);\n'
+     '        else\n            s_places_struck++;\n',
+     '        if (reclaim->parent != NULL) {\n            frames_mark(reclaim, NULL);\n'
+     '            input_treeless(reclaim);\n            frame_forms_moved(reclaim);\n        }\n', CASES),
     # Expected to be equivalent: a frame past FRAME_PAINT_DEPTH has no
     # layout, so no tree, and is never judged this far.
     ('place-past-the-depth', YONDER,
