@@ -262,6 +262,25 @@ static char *native_serialized(const os64_html_node_t *node)
     return text;
 }
 
+/* SETUP IS NOT A CASE. Work a family does to put the process in the state
+ * it measures from runs between dom_setup_begin and dom_setup_end: the
+ * assertions the fixtures make there are not counted as checks, so the
+ * count does not depend on how many processes the family's parts run in,
+ * and one that fails stops the probe, naming the family. */
+typedef struct { unsigned checks, failures; } DomSetup;
+static DomSetup dom_setup_begin(void)
+{
+    return (DomSetup){checks, failures};
+}
+static void dom_setup_end(DomSetup setup, const char *family)
+{
+    if (failures != setup.failures) {
+        fprintf(stderr, "%s: its setup failed (above)\n", family);
+        abort();
+    }
+    checks = setup.checks;
+}
+
 /* A FAMILY THAT COUNTS A BINDING'S ALLOCATIONS COUNTS THEM WARM. libdom
  * learns its shorthand table once per process, at the first binding
  * (view.c shorts_learn), through allocations no later binding makes. A
@@ -271,23 +290,17 @@ static char *native_serialized(const os64_html_node_t *node)
  * script run in that binding's runtime finds the engine's arenas filled
  * differently, so it makes another number of engine allocations. Such a
  * family makes and frees one binding first, so it measures the same alone
- * as after any other family. That is setup, not a case: the fixture's
- * assertions are not counted as checks, and one that fails stops the
- * probe. */
+ * as after any other family. That is setup, not a case. */
 static void dom_warm_process(const char *family)
 {
-    unsigned counted = checks, failed = failures;
+    DomSetup setup = dom_setup_begin();
     DomFixture warm = fixture_new(NULL);
     if (warm.binding == NULL) {
         fprintf(stderr, "%s: the binding made to warm the process failed\n", family);
         abort();
     }
     fixture_free(&warm);
-    if (failures != failed) {
-        fprintf(stderr, "%s: the binding made to warm the process failed\n", family);
-        abort();
-    }
-    checks = counted;
+    dom_setup_end(setup, family);
 }
 #include "test_dom_cases.inc"
 #include "test_libpage_clone.inc"
@@ -803,7 +816,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--retention")){dom_recovery_host_cases();dom_retention_cases();printf("DOM retention: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--recovery")){dom_recovery_cases();printf("DOM recovery: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--stream-continuations")){dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();printf("DOM stream continuations: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--stream-callback-settings")){dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();printf("DOM stream callback settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--stream-callback-settings")){dom_stream_callback_settings_cases();dom_stream_callback_failure_cases(-1,-1);printf("DOM stream callback settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--synchronous-settings")){dom_synchronous_settings_cases();dom_synchronous_failure_cases();printf("DOM synchronous settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--neutral-promise-settings")){dom_neutral_promise_cases();printf("DOM neutral Promise: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--import-settings")){dom_import_settings_cases();printf("DOM import settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -835,9 +848,9 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--departure")){dom_departure_cases();printf("DOM departure: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--stream-realms")){dom_stream_realm_cases();printf("DOM stream realms: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install")){dom_child_install_cases();printf("DOM child installation: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--child-install-sweeps")){dom_child_install_sweeps(false);printf("DOM child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--child-install-sweeps")){dom_child_install_sweeps(false,-1,-1);printf("DOM child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();printf("DOM child installation engine: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true,-1,-1);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==3&&!strcmp(argv[1],"--part")){dom_part_only=argv[2];}
     if(argc==2&&!strcmp(argv[1],"--parts")){dom_part_listing=true;}
     bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");
@@ -873,7 +886,13 @@ int main(int argc, char **argv)
     if(dom_part("c3-lifetimes")){dom_lifetime_cases();}
     if(dom_part("import-settings")){dom_import_settings_cases();}
     if(dom_part("neutral-promise")){dom_neutral_promise_cases();}
-    if(dom_part("stream-callback-settings")){dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();}
+    if(dom_part("stream-callback-settings")){dom_stream_callback_settings_cases();}
+    if(dom_part("stream-callback-failures-fatal-construct")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_FATAL,0);}
+    if(dom_part("stream-callback-failures-fatal-write")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_FATAL,1);}
+    if(dom_part("stream-callback-failures-fatal-abort")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_FATAL,2);}
+    if(dom_part("stream-callback-failures-reclaim-construct")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_RECLAIM,0);}
+    if(dom_part("stream-callback-failures-reclaim-write")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_RECLAIM,1);}
+    if(dom_part("stream-callback-failures-reclaim-abort")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_RECLAIM,2);}
     if(dom_part("stream-continuations")){dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();}
     if(dom_part("synchronous-settings")){dom_synchronous_settings_cases();dom_synchronous_failure_cases();}
     if(dom_part("animation-retirement")){dom_animation_retirement_cases();}
@@ -884,8 +903,14 @@ int main(int argc, char **argv)
     if(dom_part("retention")){dom_retention_cases();}
     if(dom_part("stream-realms")){dom_stream_realm_cases();}
     if(dom_part("child-install")){dom_child_install_cases();}
-    if(dom_part("child-install-sweeps")){dom_child_install_sweeps(false);}
-    if(dom_part("child-install-nested-sweeps")){dom_child_install_sweeps(true);}
+    if(dom_part("child-install-sweeps-fatal-classic")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_FATAL,0);}
+    if(dom_part("child-install-sweeps-fatal-modern")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_FATAL,1);}
+    if(dom_part("child-install-sweeps-reclaim-classic")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_RECLAIM,0);}
+    if(dom_part("child-install-sweeps-reclaim-modern")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_RECLAIM,1);}
+    if(dom_part("child-install-nested-sweeps-fatal-classic")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_FATAL,0);}
+    if(dom_part("child-install-nested-sweeps-fatal-modern")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_FATAL,1);}
+    if(dom_part("child-install-nested-sweeps-reclaim-classic")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_RECLAIM,0);}
+    if(dom_part("child-install-nested-sweeps-reclaim-modern")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_RECLAIM,1);}
     if(dom_part("child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();}
     if(dom_part("classic")){dom_classic_cases();}
     if(dom_part("modern")){dom_modern_cases();}
@@ -961,6 +986,11 @@ int main(int argc, char **argv)
         if(dom_part("p2b-sweeps")){dom_p2b_sweep_cases();}
         if(dom_part("importmap-sweeps")){dom_import_map_sweep_cases();}
         if(dom_part("allocation-sweeps")){dom_allocation_cases();}
+        if(dom_part("allocation-full-sweeps-0")){dom_allocation_full_cases(0,4);}
+        if(dom_part("allocation-full-sweeps-1")){dom_allocation_full_cases(1,4);}
+        if(dom_part("allocation-full-sweeps-2")){dom_allocation_full_cases(2,4);}
+        if(dom_part("allocation-full-sweeps-3")){dom_allocation_full_cases(3,4);}
+        if(dom_part("allocation-operation-sweeps")){dom_allocation_operation_cases();}
         if(dom_part("clone-allocation-sweeps")){dom_clone_allocation_cases();}
         if(dom_part("view-allocation-sweeps")){dom_view_allocation_cases();}
         if(dom_part("view-host-allocation-sweeps")){dom_view_host_allocation_cases();}
