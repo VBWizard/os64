@@ -2197,12 +2197,16 @@ static void ellipsis(const Painter *p, const flow_box_t *line)
 // clips is drawn only inside the clip, asked in the coordinates being
 // painted — what clips a sticky box from outside stays put as the box
 // moves — and every verb is handed the view, so the view is narrowed.
+// SVG visibility is inherited inside the viewport; a child may explicitly
+// become visible even when the outer SVG's own frame is hidden.
+bool yonder_box_visible(const flow_box_t *b)
+{
+    return b->style->visibility == FLOW_VISIBLE || (b->replaced && flow_svg_root(b->node));
+}
+
 static bool box_painter(const Painter *outer, const flow_box_t *b, Painter *out)
 {
-    // SVG visibility is inherited inside the viewport; a child may explicitly
-    // become visible even when the outer SVG's own frame is hidden.
-    if ((b->style->visibility != FLOW_VISIBLE && !(b->replaced && flow_svg_root(b->node))) ||
-        outer->groups->hidden != 0)
+    if (!yonder_box_visible(b) || outer->groups->hidden != 0)
         return false;
     Painter clipped = *outer;
     clipped.off = flow_box_doc_offset(b, outer->scroll);
