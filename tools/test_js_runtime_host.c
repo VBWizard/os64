@@ -361,12 +361,15 @@ static void allocation_cases(void)
 }
 
 /* Every allocation an eval of one script makes is failed in turn, on a
- * fresh raw engine: no cut crashes or asserts, each cut that lets the
- * script finish answers its value, each cut it cannot finish answers
- * exactly InternalError: "out of memory", and the engine's storage is all
- * reclaimed. Both probes run it (tools/test_js_runtime_host.sh): the
- * target core fails an arena at a time, the instrumented engine each
- * small allocation alone, which is what reaches the parser's paths. */
+ * fresh raw engine that has run the script whole once: no cut crashes or
+ * asserts, each cut that lets the script finish answers its value, each
+ * cut it cannot finish answers exactly InternalError: "out of memory", and
+ * the engine's storage is all reclaimed. The whole run is counted as the
+ * bound, but what it made for the first time (the script's atoms) a later
+ * eval finds made, so the sweep ends at the first cut no allocation meets.
+ * Both probes run it (tools/test_js_runtime_host.sh): the target core
+ * fails an arena at a time, the instrumented engine each small allocation
+ * alone, which is what reaches the parser's paths. */
 static void compile_failure_sweep(const char *name, const char *source)
 {
     JSRuntime *engine = JS_NewRuntime();
@@ -384,10 +387,11 @@ static void compile_failure_sweep(const char *name, const char *source)
     check(!JS_IsException(whole) && JS_ToInt32(context, &expected, whole) == 0, "compile failure: the script runs whole");
     JS_FreeValue(context, whole);
     unsigned out_of_memory = 0, wrong = 0;
+    size_t swept = 0;
     for (size_t cut = 1; cut <= count; cut++) {
         cut_arm(&engine_cut, attempts + cut);
         JSValue value = JS_Eval(context, source, length, "compile.js", JS_EVAL_TYPE_GLOBAL);
-        cut_disarm(&engine_cut);
+        bool reached = cut_end(&engine_cut);
         if (!JS_IsException(value)) {
             int32_t got = 0;
             if (JS_ToInt32(context, &got, value) != 0 || got != expected) {
@@ -396,8 +400,11 @@ static void compile_failure_sweep(const char *name, const char *source)
                 wrong++;
             }
             JS_FreeValue(context, value);
+            if (!reached) break;
+            swept++;
             continue;
         }
+        swept++;
         JSValue error = JS_GetException(context);
         const char *text = JS_ToCString(context, error);
         if (text != NULL && strcmp(text, "InternalError: out of memory") == 0) out_of_memory++;
@@ -408,7 +415,7 @@ static void compile_failure_sweep(const char *name, const char *source)
         if (text) JS_FreeCString(context, text);
         JS_FreeValue(context, error);
     }
-    printf("libjs compile failure: %s: %zu cuts, %u out of memory\n", name, count, out_of_memory);
+    printf("libjs compile failure: %s: %zu cuts, %u out of memory\n", name, swept, out_of_memory);
     check(wrong == 0, "compile failure: each cut is the script's value or out of memory");
     check(out_of_memory > 0, "compile failure: the sweep reaches cuts that are out of memory");
     JS_FreeContext(context);
