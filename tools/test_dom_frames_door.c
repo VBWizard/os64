@@ -1550,7 +1550,9 @@ static bool door_io(void *opaque, os64_dom_intersection_t *items, size_t count, 
         a->rect[3] = 10;
         a->clip[0] = a->clip[1] = -OS64_DOM_UNCLIPPED;
         a->clip[2] = a->clip[3] = OS64_DOM_UNCLIPPED;
-        if (a->implicit && m->give_root) {
+        /* The window is given to every pair, a document root's too: the
+         * binding reads it for an implicit root alone. */
+        if (m->give_root) {
             a->root_given = true;
             a->root_foreign = m->foreign;
             double window[4] = {-100, -50, 200, 150}, own[4] = {0, 0, 300, 200};

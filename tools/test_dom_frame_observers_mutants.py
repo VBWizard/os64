@@ -57,7 +57,7 @@ mutants = [
     ('implicit-grouped-by-observer', IO,
      '            uint8_t g = o->root != NULL ? fixed : group_of_node(dom, groups, members, t->node, &cache);\n',
      '            uint8_t g = o->root != NULL ? fixed : group_of_binding(groups, members, dom);\n'
-     '            (void)cache;\n'),
+     '            (void)cache;\n            (void)group_of_node;\n'),
     ('implicit-flag-unset', IO,
      '.root = root, .implicit = o->root == NULL};\n',
      '.root = root, .implicit = false};\n'),
@@ -145,10 +145,10 @@ mutants = [
      ''),
     ('io-waiting-target-owed', IO,
      '(o->root != NULL || !target_waits(dom, t->node))) return true;\n',
-     '(o->root != NULL || true)) return true;\n'),
+     '(o->root != NULL || ((void)target_waits, true))) return true;\n'),
     ('io-finals-not-raised', IO,
      '    if (dom->intersections != NULL && dom->intersections->observed != 0) dom->intersections->finals = true;\n',
-     ''),
+     '    (void)dom;\n'),
     ('io-finals-not-owed', IO,
      '        if (s->undone || s->finals) return true;\n',
      '        if (s->undone) return true;\n'),
@@ -159,7 +159,7 @@ mutants = [
     # observed: owed by that alone when its document is gone.
     ('io-new-target-unowed', IO,
      '(o->root != NULL || !target_waits(dom, t->node))) return true;\n',
-     '(o->root != NULL)) return true;\n'),
+     '(o->root != NULL || ((void)target_waits, false))) return true;\n'),
     # The resize observer's final is read from the target: owed while a gone
     # document's target last reported anything but 0 by 0.
     ('ro-gone-not-owed', RO,
@@ -196,7 +196,7 @@ mutants = [
     ('count-removal-ignored', CORE,
      '    if (!counted || dom->frame_observing_released) return;\n    dom->frame_observing--;\n'
      '    dom->cluster->frames_observing--;\n',
-     '    (void)counted;\n'),
+     '    (void)counted;\n    (void)dom;\n'),
     ('count-kept-at-departure', CORE,
      '    d_observing_release(dom);\n    /* Keep copied',
      '    /* Keep copied'),
