@@ -18574,6 +18574,437 @@ static void frames_load_event_cases(void) {
     load_drop();
 }
 
+/* A FRAME'S NAVIGATIONS (IFRAME.md § As built, F.7.22; yonder.c § THE
+ * NAVIGATION DOOR, scripts.c § The navigation policy). The page is
+ * https://fixture.test/page with three frames: a and c of its origin, b of
+ * https://b.test. b and c act on a message naming the act; b also on a
+ * click, its activation. */
+static yonder_trip_t *fnav_job(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) if (os64_streq(frame_jobs[i].job->url,url)) return frame_jobs[i].job;
+    return NULL;
+}
+/* The tasks and turns, the frames' loads started but none landed, until
+ * nothing moves: a navigation's job can be read before its answer. */
+static void fnav_rounds(void) {
+    for (int round=0;round<40;round++) {
+        frames_turn();
+        bool stepped=frames_load_turn();
+        bool ran=script_turn();
+        if (!stepped && !ran) break;
+    }
+}
+#define FNAV_A "<p id=x>-</p><p id=r>-</p><script>document.getElementById('r').textContent=document.referrer;" \
+    "addEventListener('hashchange',function(e){" \
+    "document.getElementById('x').textContent='hashchange '+location.hash+' '+e.oldURL})</script>"
+#define FNAV_B "<p id=x>-</p><script>function say(r){document.getElementById('x').textContent=r}" \
+    "onmessage=function(e){try{if(e.data=='sibling')parent.frames[0].location.href='https://fixture.test/a2.html';" \
+    "else if(e.data=='top')top.location.href='https://fixture.test/elsewhere';" \
+    "else if(e.data=='loop'){for(var i=0;i<3;i++)try{parent.frames[0].location.href='https://fixture.test/a2.html'}" \
+    "catch(x){}throw {name:'looped'}}say('ok')}catch(x){say(x.name)}};" \
+    "addEventListener('click',function(){top.location.href='https://fixture.test/elsewhere';say('clicked')})</script>"
+#define FNAV_C "<p id=x>-</p><script>onmessage=function(e){try{if(e.data=='a')" \
+    "parent.frames[0].location.href='https://fixture.test/a2.html';" \
+    "else parent.frames[1].location.href='https://b.test/b2.html';" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FNAV_PAGE "<p id=out>-</p><iframe id=a src=a.html></iframe><iframe id=b src=https://b.test/b.html></iframe>" \
+    "<iframe id=c src=c.html></iframe>"
+static void fnav_open(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    static const char *const as[]={"https://fixture.test/a.html","https://fixture.test/a2.html",
+        "https://fixture.test/a3.html","https://fixture.test/a4.html","https://fixture.test/a5.html"};
+    for (size_t i=0;i<sizeof(as)/sizeof(as[0]);i++) fake_answer(NULL,as[i],200,html_type,FNAV_A);
+    fake_answer(NULL,"https://b.test/b.html",200,html_type,FNAV_B);
+    fake_answer(NULL,"https://b.test/b2.html",200,html_type,FNAV_B);
+    fake_answer(NULL,"https://fixture.test/c.html",200,html_type,FNAV_C);
+    frames_load_page(FNAV_PAGE,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+static const char *const FNAV_FAMILIAR =
+    "FAILED navigation: refused: a document asked to navigate a frame neither of its origin nor under one of its origin";
+static const char *const FNAV_TOP =
+    "FAILED navigation: refused: a frame of another origin asked the page to navigate without the person's activation";
+static void frames_navigation_cases(void) {
+    if (!s_frames_switch) return;
+    fnav_open();
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b"), *c=frames_of(&g.page,"c");
+    check(a!=NULL && b!=NULL && c!=NULL && a->frame_host!=NULL && b->frame_host!=NULL && c->frame_host!=NULL &&
+          a->load==NULL && b->load==NULL && c->load==NULL && nframe_jobs==0,
+          "frame navigation: the page's three frames have loaded, each with a window");
+
+    /* THE COUNTING CASE: passes nobody asked in walk nothing, read no
+     * clock and allocate nothing. */
+    uint64_t walks=s_frames_nav_walks, reads=now_reads;
+    size_t before=live;
+    for (int i=0;i<4;i++) frames_turn();
+    check(s_frames_nav_walks==walks && live==before && now_reads==reads && !yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation: frames' turns nobody asked in walk nothing, read no clock and allocate nothing");
+
+    /* THE PAGE NAVIGATES ITS OWN FRAME, after the asking task: in the call
+     * nothing moves, the mark is up; the frames' turn starts the load, the
+     * page's address its Referer and its origin the initiator. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a2.html'"),
+          "frame navigation: the page asks its frame a to go to a2.html");
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && yonder_scripts_navigations_owed(g.page.scripts) && fnav_job("https://fixture.test/a2.html")==NULL,
+          "frame navigation: nothing is performed in the asking task; the root's mark is up");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    yonder_trip_t *t=fnav_job("https://fixture.test/a2.html");
+    check(a!=NULL && t!=NULL && !yonder_scripts_navigations_owed(g.page.scripts) && s_frames_nav_walks==walks+1 &&
+          os64_streq(t->referrer,"https://fixture.test/page") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation: the frames' turn performs it, the page its Referer and its initiator, in one walk");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(a->way.url,"https://fixture.test/a2.html"),
+          "frame navigation: frame a shows a2.html");
+
+    /* THE LAST ASK WINS: two asks in one task, one navigation. */
+    check(frames_js("var l=document.getElementById('a').contentWindow.location;l.href='a3.html';l.href='a4.html'"),
+          "frame navigation: the page asks frame a twice in one task");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/a4.html")!=NULL && fnav_job("https://fixture.test/a3.html")==NULL,
+          "frame navigation: the second ask replaces the first; only it is performed");
+    frames_scripts_settle();
+
+    /* replace() in a frame navigates as assign does (DIVERGENCES: no
+     * history either way). */
+    check(frames_js("document.getElementById('a').contentWindow.location.replace('a5.html')"),
+          "frame navigation: the page asks frame a to replace itself with a5.html");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/a5.html")!=NULL,"frame navigation: replace() in a frame loads as assign does");
+    frames_scripts_settle();
+
+    /* A FRAME OF ANOTHER ORIGIN: its parent may navigate it. */
+    check(frames_js("document.getElementById('b').contentWindow.location.href='https://b.test/b2.html'"),
+          "frame navigation: the page asks the other origin's frame b to go to b2.html");
+    fnav_rounds();
+    t=fnav_job("https://b.test/b2.html");
+    check(t!=NULL && os64_streq(t->referrer,"https://fixture.test/page"),
+          "frame navigation: a page navigates a frame of another origin it holds");
+    frames_scripts_settle();
+
+    /* b MAY NOT NAVIGATE ITS SIBLING a: neither a nor anything above a is of
+     * b's origin. A SecurityError at the call; one counted line a kind. */
+    check(frames_js("frames[1].postMessage('sibling','*')"),"frame navigation: b is asked to navigate its sibling");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"SecurityError") && frames_record_times(FNAV_FAMILIAR)==1 &&
+          nframe_jobs==0,
+          "frame navigation: a frame of another origin asking for its sibling is a SecurityError, said once");
+    check(frames_js("frames[1].postMessage('loop','*')"),"frame navigation: b asks for its sibling three times more");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"looped") && frames_record_times(FNAV_FAMILIAR)==4 &&
+          frames_record_count(FNAV_FAMILIAR)==1,
+          "frame navigation: refusals in a loop are one line, counted");
+
+    /* c, OF THE PAGE'S ORIGIN, MAY NAVIGATE b: b's parent is of c's origin. */
+    check(frames_js("frames[2].postMessage('b','*')"),"frame navigation: c is asked to navigate b");
+    fnav_rounds();
+    c=frames_of(&g.page,"c");
+    t=fnav_job("https://b.test/b2.html");
+    check(c!=NULL && os64_streq(frames_text_in(c,"x"),"ok") && t!=NULL &&
+          os64_streq(t->referrer,"https://fixture.test/c.html") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation: a frame navigates its sibling under a document of its origin, its own address the Referer");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && b->frame_asker!=NULL && os64_streq(b->frame_asker,"https://fixture.test/c.html"),
+          "frame navigation: the document b shows keeps who asked for it, for its document.referrer");
+
+    /* b MAY NOT NAVIGATE THE PAGE without the person's activation. */
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation: b is asked to navigate the page");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"SecurityError") && frames_record_times(FNAV_TOP)==1 &&
+          !g.stream.active,
+          "frame navigation: a frame of another origin asking the page without activation is a SecurityError");
+
+    /* A HASH IN A FRAME: no load; its address moves and it hears hashchange. */
+    check(frames_js("document.getElementById('a').contentWindow.location.hash='here'"),
+          "frame navigation: the page moves frame a's fragment");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 && os64_streq(a->way.url,"https://fixture.test/a5.html#here") &&
+          os64_streq(frames_text_in(a,"x"),"hashchange #here https://fixture.test/a5.html") &&
+          (a->frame_events_owed&FRAME_OWES_HASHCHANGE)==0 && a->nevents==0,
+          "frame navigation: a fragment navigation in a frame loads nothing and fires its hashchange");
+
+    /* A RELOAD OF A FRAME: its own address again. */
+    check(frames_js("document.getElementById('a').contentWindow.location.reload()"),
+          "frame navigation: the page reloads frame a");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/a5.html#here")!=NULL,"frame navigation: a frame's reload loads its address");
+    /* javascript: with that load in hand: the load goes on. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 1'"),
+          "frame navigation: the page sends frame a, loading, to a javascript: address");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && fnav_job("https://fixture.test/a5.html#here")!=NULL,
+          "frame navigation: a javascript: address leaves a frame's load in hand going on");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL,"frame navigation: and the load ends");
+    /* A commit lets go of a hashchange still owed: the fragment moves while
+     * a load is in hand, and the load commits before any script turn takes
+     * the hashchange's task (frames_js would: its drain runs owed steps). */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a4.html'"),
+          "frame navigation: the page sends frame a to a4.html");
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a3.html'"),
+          "frame navigation: the page sends frame a on to a3.html");
+    frames_turn(); (void)frames_load_turn();
+    check(fnav_job("https://fixture.test/a3.html")!=NULL,"frame navigation: a3.html's load is in hand");
+    check(frames_js("document.getElementById('a').contentWindow.location.hash='gone'"),
+          "frame navigation: the page moves frame a's fragment while that load is in hand");
+    frames_turn();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && (a->frame_events_owed&FRAME_OWES_HASHCHANGE)!=0 && a->nevents==1,
+          "frame navigation: the frame owes its hashchange, its load still in hand");
+    check(frame_land("https://fixture.test/a3.html"),"frame navigation: a3.html answers");
+    (void)frames_load_turn();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/a3.html") &&
+          (a->frame_events_owed&FRAME_OWES_HASHCHANGE)==0 && a->nevents==0,
+          "frame navigation: the commit lets the owed hashchange go");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-"),"frame navigation: and the new document hears none");
+
+    /* javascript: IN A FRAME runs nothing, and says so (DIVERGENCES). */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 0'"),
+          "frame navigation: the page sends frame a to a javascript: address");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 &&
+          frames_record_has("FAILED navigation: not run: a script asked a frame to go to a javascript: address"),
+          "frame navigation: a javascript: address in a frame runs nothing and is said on the record");
+
+    /* c SENDS ITS SIBLING a ON, both of the page's origin: the document a
+     * shows then reads c's address as its referrer. */
+    check(frames_js("frames[2].postMessage('a','*')"),"frame navigation: c is asked to navigate a");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/a2.html") &&
+          os64_streq(frames_text_in(a,"r"),"https://fixture.test/c.html"),
+          "frame navigation: a document a frame sends its sibling to reads that frame's address as its referrer");
+
+    /* WITH THE PERSON'S ACTIVATION b may navigate the page: its task ends
+     * first, then the frames' turn sends the page from b's origin. */
+    b=frames_of(&g.page,"b");
+    os64_dom_event_t click={.kind=OS64_DOM_EVENT_MOUSE,.type="click",.bubbles=true,.cancelable=true};
+    os64_js_outcome_t out;
+    bool prevented=false;
+    check(b!=NULL && yonder_frame_input_fire(b->frame_host,b->way.doc->document,&click,&prevented,&out),
+          "frame navigation: a person clicks in b");
+    check(os64_streq(frames_text_in(b,"x"),"clicked") && !g.stream.active && yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation: the clicked frame's task ends before the page navigates");
+    frames_turn();
+    t=g.stream.active && pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP ? pool_work.job : NULL;
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") && os64_streq(t->metadata.origin.host,"b.test") &&
+          os64_streq(t->referrer,b->way.url),
+          "frame navigation: with activation a frame of another origin navigates the page, from its own address and origin");
+    if (g.stream.active) stream_drop();
+    if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+    frames_load_drop();
+}
+
+/* The page's own trip, when a navigation sent it: the pool's job. */
+static yonder_trip_t *fnav_trip(void) {
+    return g.stream.active && pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP
+        ? pool_work.job : NULL;
+}
+static void fnav_trip_drop(void) {
+    if (g.stream.active) stream_drop();
+    if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+}
+/* Tasks and frames' turns, one each a round, until the page's trip goes. */
+static yonder_trip_t *fnav_until_trip(void) {
+    for (int round=0;round<40 && fnav_trip()==NULL;round++) {
+        frames_turn();
+        (void)frames_load_turn();
+        (void)script_turn();
+    }
+    return fnav_trip();
+}
+#define FNAV_S "<p id=x>-</p><script>function go(){top.location.href='https://fixture.test/elsewhere'}" \
+    "onmessage=function(e){if(e.data=='self'){go();frameElement.remove()}" \
+    "else if(e.data=='replace')top.location.replace('page#x');else if(e.data=='assign')top.location.href='page#y'}</script>"
+
+static int frames_lay_all(void);
+/* THE DOOR'S ASKER (#867's first review round): a removed asker's
+ * navigation of the page is still performed, from its address and origin
+ * (Firefox 161 does so); replace() of the page's fragment from a frame
+ * pushes no entry; an about:blank frame's navigation of the page goes from
+ * the origin it inherited, never one rebuilt from "about:blank"; and an
+ * empty fragment in a frame is its document's top. */
+static void fnav_asker_load(const char *html) {
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/s.html",200,html_type,FNAV_S);
+    fake_answer(NULL,"https://fixture.test/t.html",200,html_type,FNAV_S);
+    fake_answer(NULL,"https://fixture.test/tall.html",200,html_type,"<div style='height:3000px'></div><p id=far>far</p>");
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+static void frames_navigation_asker_cases(void) {
+    if (!s_frames_switch) return;
+
+    /* The frame asks, then removes itself in the same task: the frames'
+     * turn performs the ask before it settles the removed frame. */
+    fnav_asker_load("<p id=out>-</p><iframe id=s src=s.html></iframe>");
+    check(frames_js("frames[0].postMessage('self','*')"),"frame navigation asker: the frame is told to ask and go");
+    yonder_trip_t *t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") &&
+          os64_streq(t->referrer,"https://fixture.test/s.html") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation asker: a frame that removes itself after asking still sends the page, from its address");
+    check(frames_of(&g.page,"s")==NULL,"frame navigation asker: and the removed frame is gone after the turn");
+    fnav_trip_drop();
+    frames_load_drop();
+
+    /* The parent has the frame ask, then removes it in the same task. */
+    fnav_asker_load("<p id=out>-</p><iframe id=t src=t.html></iframe>");
+    check(frames_js("frames[0].go();document.getElementById('t').remove()"),
+          "frame navigation asker: the parent has the frame ask, then removes it");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") &&
+          os64_streq(t->referrer,"https://fixture.test/t.html") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation asker: a frame its parent removes after it asked still sends the page, from its address");
+    fnav_trip_drop();
+    frames_load_drop();
+
+    /* replace() of the page's fragment, from a frame: no entry. An
+     * assignment of one pushes one. */
+    fnav_asker_load("<p id=out>-</p><iframe id=s src=s.html></iframe>");
+    int32_t depth=g.way.depth;
+    check(frames_js("frames[0].postMessage('replace','*')"),"frame navigation asker: the frame replaces the page's fragment");
+    frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#x") && g.way.depth==depth && !g.stream.active,
+          "frame navigation asker: a frame's replace() of the page's fragment pushes no entry");
+    check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns the page a fragment");
+    frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth+1,
+          "frame navigation asker: a frame's assignment of the page's fragment pushes one");
+    frames_load_drop();
+    /* The page's address moved through the address field, which laid out
+     * its text; the field is in no tree here, so it is given as one. */
+    os64_ui_widget_t *ui_root=g.ui.root;
+    g.ui.root=&g.field.w;
+    (void)os64_ui_font_release(&g.ui);
+    g.ui.root=ui_root;
+
+    /* An about:blank frame of the page's origin sends the page: the
+     * request's initiator is that origin, which "about:blank" cannot
+     * rebuild. */
+    fnav_asker_load("<p id=out>-</p><iframe id=e></iframe>");
+    check(frames_js("var d=document.getElementById('e').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"top.location.href='https://fixture.test/elsewhere'\";d.body.appendChild(s)"),
+          "frame navigation asker: the page has its about:blank frame run a script that sends the page");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") && os64_streq(t->metadata.origin.scheme,"https") &&
+          os64_streq(t->metadata.origin.host,"fixture.test") && !os64_streq(t->referrer,"https://fixture.test/page"),
+          "frame navigation asker: an about:blank frame sends the page from the origin it inherited");
+    fnav_trip_drop();
+    frames_load_drop();
+
+    /* An empty fragment is the top of a frame's document: now, when it
+     * is laid out, and at its next layout when it waits for one. */
+    fnav_asker_load("<p id=out>-</p><iframe id=a src=tall.html style='width:300px;height:150px'></iframe>");
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && frame_scroll_set(a,(flow_point_t){0,500}) && a->frame_scroll.y==500,
+          "frame navigation asker: the frame is laid out and scrolled down");
+    /* The address resolves against the asking document's, the page's. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='tall.html#'"),
+          "frame navigation asker: the page sends the frame to its empty fragment");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/tall.html#") && a->frame_scroll.y==0 &&
+          !a->frame_fragment_owed,
+          "frame navigation asker: an empty fragment scrolls a laid-out frame to its top");
+    check(frame_scroll_set(a,(flow_point_t){0,500}),"frame navigation asker: scrolled down again");
+    frame_tree_drop(a);
+    check(frames_js("document.getElementById('a').contentWindow.location.href='tall.html#'"),
+          "frame navigation asker: the page sends the frame to its empty fragment again, the frame waiting for its layout");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree==NULL && a->frame_fragment_owed && a->frame_scroll.y==500,
+          "frame navigation asker: with no tree the scroll is owed");
+    s_frames_layout_owed=true;
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->frame_scroll.y==0 && !a->frame_fragment_owed,
+          "frame navigation asker: its next layout scrolls it to its top");
+    frames_load_drop();
+}
+
+/* THE ROOT'S TURN RUNS BETWEEN A SELF-RELOADING FRAME'S LOADS (ruling 4;
+ * DEBTS: nothing bounds the reloads), and an activation keeps a page not
+ * yet loaded from replacing its entry (C3a's DEBTS row, paid). */
+static void frames_navigation_fairness_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/r.html",200,html_type,"<script>onload=function(){location.reload()}</script>");
+    frames_load_page("<p id=out>0</p><script>var n=0;onmessage=function(){n++;document.getElementById('out')"
+                     ".textContent=n;postMessage(1,'*')};postMessage(1,'*')</script><iframe id=a src=r.html></iframe>",
+                     "https://fixture.test/page",true);
+    int loads=0, between=0;
+    char at_last[32]="";
+    for (int round=0;round<60 && loads<6;round++) {
+        frames_turn();
+        while (nframe_jobs>0) {
+            (void)frame_land(frame_jobs[0].job->url);
+            if (loads>0 && !os64_streq(at_last,frames_text_in(&g.page,"out"))) between++;
+            os64_strcopy(at_last,sizeof(at_last),frames_text_in(&g.page,"out"));
+            loads++;
+        }
+        (void)frames_load_turn();
+        (void)script_turn();
+    }
+    check(loads>=3 && between==loads-1,
+          "frame navigation: a frame that reloads at every load leaves the page's turn running between its loads");
+    frames_load_drop();
+
+    /* A frame of the page's origin sends the page away while the page's
+     * load waits for another frame, and no person asked: the page's entry
+     * is replaced (libdom's kind, from the snapshot's target_loaded). */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script src=hold.js></script>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<p>g</p><script>top.location.href='/elsewhere'</script>");
+    load_open("<p id=out>-</p><script>var x=1</script><iframe id=a src=f.html></iframe>"
+              "<iframe id=b src=g.html></iframe>");
+    fload_settle();
+    {
+        yonder_trip_t *t=g.stream.active && pool_work.job!=NULL &&
+            *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP ? pool_work.job : NULL;
+        check(!g.page.loaded && t!=NULL && os64_streq(t->url,"http://fixture.test/elsewhere") &&
+              g.stream.kind==NAV_REFRESH,
+              "frame navigation: a frame's navigation of the page before the page has loaded replaces its entry");
+    }
+    load_drop();
+
+    /* A click's navigation while the page's load waits for a frame pushes;
+     * a script's with no activation replaces. */
+    for (int clicked=0;clicked<2;clicked++) {
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script src=hold.js></script>");
+        load_open("<p id=out>-</p><iframe id=a src=f.html></iframe>"
+                  "<script>addEventListener('click',function(){location.href='/next'})</script>");
+        fload_settle();
+        check(g.page.tree!=NULL && !g.page.loaded && g.page.frames_wait_due!=0,
+              "frame navigation activation: the page is shown, its load waiting for its frame");
+        if (clicked) {
+            os64_dom_event_t click={.kind=OS64_DOM_EVENT_MOUSE,.type="click",.bubbles=true,.cancelable=true};
+            os64_js_outcome_t out;
+            yonder_scripts_dispatch(g.page.scripts,NULL,&click,NULL,&out);
+            asks_perform(g.page.scripts,page_doc(&g.page),true);
+        } else {
+            (void)frames_js("location.href='/next'");
+        }
+        check(g.stream.active && g.stream.kind==(clicked ? NAV_GO : NAV_REFRESH),
+              clicked ? "frame navigation activation: a click's navigation before the page has loaded pushes"
+                      : "frame navigation activation: a script's navigation before the page has loaded replaces");
+        load_drop();
+    }
+}
+
 /* The Sec-Fetch-Site a picture's fetch writes from its job's metadata: the
  * hop to its address, then libway's lines; "" when it writes none. */
 static const char *frames_site_sent(const yonder_picture_job_t *pj) {
@@ -20466,6 +20897,411 @@ static void frames_member_cases(void) {
         if (left!=0) printf("  left %zu\n",left);
     }
 }
+/* THE NAVIGATIONS' REVIEW CASES (#867's cold read): activation is a
+ * document's and ends at a commit; the asks of one task are judged against
+ * the state it left (the page's request taken first and performed last,
+ * the frames' walked until none is left); a drop at the take is said; the
+ * activation's window and owner; nested frames; every way a frame of
+ * another origin can ask the page, each refused without activation. */
+#define FREV_EVIL "<p id=x>evil</p><script>top.location.href='https://fixture.test/elsewhere'</script>"
+#define FREV_HOLD "<iframe src=k1.html></iframe><iframe src=k2.html></iframe>"
+#define FREV_S "<p id=x>-</p><script>function go(u){top.location=u}" \
+    "function up(u){parent.location=u}function sib(n,u){parent.frames[n].location=u}" \
+    "onmessage=function(e){var d=e.data,f=parent.frames;try{" \
+    "if(d=='chain'){f[0].frames[0].location='k3.html';f[0].frames[1].location='k3.html';f[0].location='about:blank';" \
+    "f[1].frames[0].location='k3.html';f[1].frames[1].location='k3.html';f[1].location='about:blank';" \
+    "f[3].location='t2.html'}" \
+    "else if(d=='later'){top.location='next';f[3].location='t2.html'}" \
+    "else if(d=='earlier'){f[0].location='k3.html';top.location='next'}" \
+    "else if(d=='blank'){top.location='next';location='about:blank'}" \
+    "else if(d=='self-blank'){f[3].location='t2.html';location='about:blank'}" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FREV_E "<p id=x>-</p><script>var U='https://fixture.test/elsewhere';" \
+    "onmessage=function(e){var d=e.data;try{" \
+    "if(d=='location')top.location=U;else if(d=='href')top.location.href=U;" \
+    "else if(d=='replace')top.location.replace(U);else if(d=='parent')parent.location.href=U;" \
+    "else if(d=='window-top')window.top.location.href=U;" \
+    "else if(d=='borrowed-replace'){var r=top.location.replace;r.call(top.location,U)}" \
+    "else if(d=='borrowed-setter')Object.getOwnPropertyDescriptor(top.location,'href').set.call(top.location,U);" \
+    "else if(d=='reflect')Reflect.apply(top.location.replace,top.location,[U]);" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FREV_O "<p id=x>-</p><script>onmessage=function(e){try{" \
+    "if(e.data=='top')top.location.href='https://fixture.test/elsewhere';" \
+    "else parent.location.href='https://b.test/n2.html';" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FREV_C "<p id=x>-</p><script>onmessage=function(){try{" \
+    "parent.frames[0].frames[0].frames[0].location.href='https://b.test/o2.html';" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+static void frev_answers(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    static const char *const plain[]={"https://fixture.test/plain.html","https://fixture.test/k1.html",
+        "https://fixture.test/k2.html","https://fixture.test/k3.html","https://fixture.test/t.html",
+        "https://fixture.test/t2.html","https://b.test/n2.html"};
+    for (size_t i=0;i<sizeof(plain)/sizeof(plain[0]);i++) fake_answer(NULL,plain[i],200,html_type,"<p id=x>plain</p>");
+    fake_answer(NULL,"https://b.test/evil.html",200,html_type,FREV_EVIL);
+    fake_answer(NULL,"https://fixture.test/F.html",200,html_type,FREV_HOLD);
+    fake_answer(NULL,"https://fixture.test/F2.html",200,html_type,FREV_HOLD);
+    fake_answer(NULL,"https://fixture.test/S.html",200,html_type,FREV_S);
+    fake_answer(NULL,"https://b.test/e.html",200,html_type,FREV_E);
+    fake_answer(NULL,"https://fixture.test/m.html",200,html_type,"<iframe id=n src=https://b.test/n.html></iframe>");
+    fake_answer(NULL,"https://b.test/n.html",200,html_type,"<iframe id=o src=o.html></iframe>");
+    fake_answer(NULL,"https://b.test/o.html",200,html_type,FREV_O);
+    fake_answer(NULL,"https://b.test/o2.html",200,html_type,FREV_O);
+    fake_answer(NULL,"https://fixture.test/c.html",200,html_type,FREV_C);
+}
+static void frev_load(const char *html) {
+    frev_answers();
+    frames_load_page(html,"https://fixture.test/page",true);
+}
+/* The page's trip and every frame's load let go, the page dropped. */
+static void frev_drop(void) {
+    fnav_trip_drop();
+    frames_scripts_settle();
+    frames_load_drop();
+}
+static bool frev_refused_top(Page *p, const char *x, int times) {
+    return !g.stream.active && (x==NULL || (p!=NULL && os64_streq(frames_text_in(p,"x"),x))) &&
+           frames_record_times(FNAV_TOP)==(unsigned long)times;
+}
+#define FREV_SET "<p id=out>-</p><iframe id=f src=F.html></iframe><iframe id=f2 src=F2.html></iframe>" \
+    "<iframe id=s src=S.html></iframe><iframe id=t src=t.html></iframe>"
+#define FREV_DROPPED "FAILED navigation: dropped at its turn: the document it was to navigate has changed since the ask"
+/* A REQUEST OUTLIVES ITS SOURCE (#867's third review; dom/frames.h
+ * § NAVIGATION): once asked, only the target voids a request. The source
+ * s (S.html) asks a target, then in the same task the page does something
+ * to s. Each target is a different walk (the page's request is taken
+ * before the frames' walk and performed after it; a sibling's and a
+ * parent's are frames' requests; a child goes with its source), and each
+ * fate a different way the source's window moves (settled away, a blank
+ * committed at once by the follow, a load started by the follow, a
+ * refused address committing an empty document of an opaque origin at
+ * once). The take and the perform read nothing of the source but the
+ * record its ask made, so every fate of one target shares one path; the
+ * fates are each a case because each moves the window differently.
+ * document.open() replaces no document here (it answers the document over
+ * a running parser), so it is no fate. */
+#define FSRC_P "<iframe id=s src=S.html></iframe>"
+#define FSRC_Q "<iframe id=k src=k1.html></iframe><script>function down(u){frames[0].location=u}</script>"
+static void fsrc_load(const char *html) {
+    const char *html_type="Content-Type: text/html\r\n";
+    frev_answers();
+    fake_answer(NULL,"https://fixture.test/P.html",200,html_type,FSRC_P);
+    fake_answer(NULL,"https://fixture.test/Q.html",200,html_type,FSRC_Q);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+/* The frame load asked for `url`, sent from S.html's address and origin,
+ * and nothing dropped at a take. */
+static bool fsrc_sent_from_s(const char *url) {
+    yonder_trip_t *j=fnav_job(url);
+    return j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") &&
+           !j->metadata.origin.opaque && os64_streq(j->metadata.origin.host,"fixture.test") &&
+           frames_record_times(FREV_DROPPED)==0;
+}
+static void frames_navigation_source_cases(void) {
+    static const char *const fates[]={"remove()","src='about:blank'","src='plain.html'","src='about:nothing'"};
+    static const char *const fate_names[]={"removed","emptied by its src","sent elsewhere by its src",
+        "replaced by a document of an opaque origin"};
+    char js[256],name[192];
+    for (size_t i=0;i<sizeof(fates)/sizeof(fates[0]);i++) {
+        /* The page: the source asks the top, then its window moves. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].go('next');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks the page, then the page moves s");
+        yonder_trip_t *t=fnav_until_trip();
+        snprintf(name,sizeof(name),"frame navigation source: the page, its asker %s, is still sent from it",fate_names[i]);
+        check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") &&
+              os64_streq(t->referrer,"https://fixture.test/S.html") &&
+              !t->metadata.origin.opaque && os64_streq(t->metadata.origin.host,"fixture.test"),name);
+        frev_drop();
+        /* A sibling: s asks t. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].sib(3,'t2.html');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its sibling, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a sibling, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+        /* A parent: s, in frame p, asks p. */
+        fsrc_load("<p id=out>-</p><iframe id=p src=P.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].frames[0].up('t2.html');frames[0].document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its parent, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a parent, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+    }
+    /* A child: q asks its own frame, then the page removes or empties q.
+     * The target goes with its source, the one thing that voids it: no
+     * load, and no drop said, since the walk passes a going frame over. */
+    static const char *const q_fates[]={"remove()","src='about:blank'"};
+    for (size_t i=0;i<sizeof(q_fates)/sizeof(q_fates[0]);i++) {
+        fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].down('k3.html');document.getElementById('q').%s",q_fates[i]);
+        check(frames_js(js),"frame navigation source: q asks its child, then the page moves q");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a child that goes with its asker (%s) is not sent",
+                 fate_names[i]);
+        check(fnav_job("https://fixture.test/k3.html")==NULL && frames_record_times(FREV_DROPPED)==0,name);
+        frev_drop();
+    }
+    /* A child whose asker stays: sent from q's address, the control for
+     * the two above. */
+    fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+    check(frames_js("frames[0].down('k3.html')"),"frame navigation source: q asks its child and stays");
+    fnav_rounds();
+    yonder_trip_t *j=fnav_job("https://fixture.test/k3.html");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/Q.html"),
+          "frame navigation source: a child whose asker stays is sent from it");
+    frev_drop();
+}
+static void frames_navigation_review_cases(void) {
+    if (!s_frames_switch) return;
+    yonder_trip_t *t;
+
+    /* ACTIVATION IS A DOCUMENT'S. A person clicks a scriptless frame; its
+     * parent then sends it to another origin, whose first script asks the
+     * page to navigate: the click was on the document before, so it is
+     * refused. */
+    frev_load("<p id=out>-</p><iframe id=x src=plain.html></iframe>");
+    frames_scripts_settle();
+    Page *x=frames_of(&g.page,"x");
+    check(x!=NULL && x->frame_host==NULL && x->tree==NULL && os64_streq(x->way.url,"https://fixture.test/plain.html"),
+          "frame navigation review: a scriptless frame with no host");
+    frames_touch(x);
+    check(x->touched,"frame navigation review: a person touches it");
+    check(frames_js("document.getElementById('x').src='https://b.test/evil.html'"),
+          "frame navigation review: its parent sends it to another origin");
+    frames_scripts_settle();
+    x=frames_of(&g.page,"x");
+    check(x!=NULL && os64_streq(x->way.url,"https://b.test/evil.html") && frev_refused_top(x,NULL,1),
+          "frame navigation review: the new document's script may not navigate the page on the old one's touch");
+    frev_drop();
+
+    /* A touch on a frame still loading, before its document commits: that
+     * document has had no touch. */
+    frev_load("<p id=out>-</p><iframe id=y src=https://b.test/evil.html></iframe>");
+    frames_turn(); (void)frames_load_turn();
+    Page *y=frames_of(&g.page,"y");
+    check(y!=NULL && y->load!=NULL && fnav_job("https://b.test/evil.html")!=NULL,
+          "frame navigation review: a frame of another origin is loading");
+    frames_touch(y);
+    frames_scripts_settle();
+    y=frames_of(&g.page,"y");
+    check(y!=NULL && y->frame_host!=NULL && frev_refused_top(y,NULL,1),
+          "frame navigation review: a touch before its document commits does not let that document navigate the page");
+    /* The page holds the activation that touch gave it; the frame does not. */
+    check(yonder_scripts_activation_transient(g.page.scripts),
+          "frame navigation review: the touch reached the page above the frame");
+    frev_drop();
+
+    /* A touch AFTER the commit, before the document's first script: the
+     * person touched that document. */
+    frev_load("<p id=out>-</p><iframe id=z src=https://b.test/late.html></iframe>");
+    frames_turn(); (void)frames_load_turn();
+    /* Past the bytes the encoding's prescan holds back, and no script. */
+    char *first=frames_long_body("one",4096);
+    check(frame_land_part("https://b.test/late.html",first,strlen(first)),"frame navigation review: half a document posted");
+    free(first);
+    (void)frames_load_turn();
+    Page *z=frames_of(&g.page,"z");
+    check(z!=NULL && z->load!=NULL && z->load->state==FRAME_LOAD_PARSING && z->frame_host==NULL &&
+          os64_streq(z->way.url,"https://b.test/late.html") && os64_streq(frames_text_in(z,"x"),"one"),
+          "frame navigation review: its document committed and parsing, no script met");
+    frames_touch(z);
+    static const char rest[]="<script>top.location.href='https://fixture.test/elsewhere'</script><p>tail</p>";
+    yonder_trip_t *job=fnav_job("https://b.test/late.html");
+    check(job!=NULL && yonder_mail_post(job->mail,rest,sizeof(rest)-1,frames_never_cancelled,NULL),
+          "frame navigation review: the rest, a script asking the page to navigate, posted");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") && os64_streq(t->metadata.origin.host,"b.test") &&
+          os64_streq(t->referrer,"https://b.test/late.html"),
+          "frame navigation review: a touch after the commit lets that document's first script navigate the page");
+    fnav_trip_drop();
+    frames_pool_breaks();
+    frames_orphaned();
+    frames_load_drop();
+
+    /* The page's own new document starts with no activation. */
+    frev_load("<p id=out>-</p>");
+    yonder_scripts_activate(g.page.scripts);
+    frames_load_drop();
+    frev_load("<p id=out>-</p>");
+    check(!yonder_scripts_activation_transient(g.page.scripts),"frame navigation review: the page's new document has no activation");
+    frames_load_drop();
+
+    /* THE ACTIVATION'S WINDOW AND OWNER: older than five seconds is none;
+     * the page's activation is not the frame's. */
+    fnav_open();
+    now_ms+=10000;                          /* so six seconds ago is a time */
+    Page *b=frames_of(&g.page,"b");
+    yonder_scripts_activate_since(yonder_frame_member(b->frame_host),(int64_t)yonder_now_us()-6000000);
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation review: b, touched six seconds ago, asks the page");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && frev_refused_top(b,"SecurityError",1),"frame navigation review: an activation older than five seconds is none");
+    yonder_scripts_activate(g.page.scripts);
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation review: the page is activated, b is not, b asks");
+    frames_scripts_settle();
+    check(frev_refused_top(b,"SecurityError",2),"frame navigation review: the page's activation is not the frame's");
+    yonder_scripts_activate_since(yonder_frame_member(b->frame_host),(int64_t)yonder_now_us()-4000000);
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation review: b, touched four seconds ago, asks");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->metadata.origin.host,"b.test"),"frame navigation review: within five seconds it may");    fnav_trip_drop();
+    frames_load_drop();
+
+    /* EVERY WAY A FRAME OF ANOTHER ORIGIN CAN ASK THE PAGE is judged with
+     * the frame as the source, and refused without activation. */
+    frev_load("<p id=out>-</p><iframe id=e src=https://b.test/e.html></iframe>");
+    frames_scripts_settle();
+    static const char *const ways[]={"location","href","replace","parent","window-top","borrowed-replace",
+                                     "borrowed-setter","reflect"};
+    for (int i=0;i<(int)(sizeof(ways)/sizeof(ways[0]));i++) {
+        char js[80], name[160];
+        snprintf(js,sizeof(js),"frames[0].postMessage('%s','*')",ways[i]);
+        check(frames_js(js),"frame navigation review: the frame of another origin is told how to ask");
+        frames_scripts_settle();
+        Page *e=frames_of(&g.page,"e");
+        snprintf(name,sizeof(name),"frame navigation review: %s from a frame of another origin is refused, the frame its source",
+                 ways[i]);
+        check(e!=NULL && frev_refused_top(e,"SecurityError",i+1),name);
+    }
+    frev_drop();
+
+    /* NESTED FRAMES: a frame of the page's origin may navigate a frame two
+     * levels under a document of its origin; a frame three deep is found
+     * as the source of its asks. */
+    frev_load("<p id=out>-</p><iframe id=m src=m.html></iframe><iframe id=c src=c.html></iframe>");
+    frames_scripts_settle();
+    Page *m=frames_of(&g.page,"m"), *n=m!=NULL ? frames_of(m,"n") : NULL, *o=n!=NULL ? frames_of(n,"o") : NULL;
+    check(o!=NULL && o->frame_host!=NULL && os64_streq(o->way.url,"https://b.test/o.html"),
+          "frame navigation review: a frame three deep, of another origin, under one of its origin");
+    check(frames_js("frames[1].postMessage('deep','*')"),"frame navigation review: c asks the frame three deep to navigate");
+    fnav_rounds();
+    t=fnav_job("https://b.test/o2.html");
+    check(t!=NULL && os64_streq(t->referrer,"https://fixture.test/c.html"),
+          "frame navigation review: allowed by the document of its origin two above the target");
+    frames_scripts_settle();
+    check(frames_js("frames[0].frames[0].frames[0].postMessage('top','*')"),"frame navigation review: the frame three deep asks the page");
+    frames_scripts_settle();
+    o=frames_of(frames_of(frames_of(&g.page,"m"),"n"),"o");
+    check(o!=NULL && frev_refused_top(o,"SecurityError",1),
+          "frame navigation review: the frame three deep is the source, refused without activation");
+    check(frames_js("frames[0].frames[0].frames[0].postMessage('parent','*')"),"frame navigation review: and asks its parent");
+    fnav_rounds();
+    t=fnav_job("https://b.test/n2.html");
+    check(t!=NULL && os64_streq(t->referrer,"https://b.test/o2.html"),
+          "frame navigation review: a frame navigates its parent of its origin, its address the Referer");
+    frev_drop();
+
+    /* THE ASKS OF ONE TASK. Seven frames: a chain of navigations that
+     * commit at once shrinks the tree as the walk goes, and the last ask
+     * is still performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(g.page.frames_count==8,"frame navigation review: eight frames, two holding two each");
+    check(frames_js("frames[2].postMessage('chain','*')"),"frame navigation review: s asks a chain of navigations");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/t2.html")!=NULL && g.page.frames_count==4,
+          "frame navigation review: two frames emptied at once, and the last ask still performed");
+    frev_drop();
+    /* A frame's ask and the page's in one task, the frame after s in the
+     * tree, then before it: both performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('later','*')"),"frame navigation review: s asks the page and t, after it");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") && fnav_job("https://fixture.test/t2.html")!=NULL,
+          "frame navigation review: the page's ask and a later frame's, both performed");
+    frev_drop();
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('earlier','*')"),"frame navigation review: s asks f, before it, and the page");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") && fnav_job("https://fixture.test/k3.html")!=NULL,
+          "frame navigation review: an earlier frame's ask and the page's, both performed");
+    frev_drop();
+    /* The page asked, then the asker empties itself at once: the page's
+     * request was taken first, from s's address. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('blank','*')"),"frame navigation review: s asks the page, then empties itself");
+    t=fnav_until_trip();
+    Page *s=frames_of(&g.page,"s");
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") && os64_streq(t->referrer,"https://fixture.test/S.html") &&
+          os64_streq(t->metadata.origin.host,"fixture.test") && s!=NULL && os64_streq(s->way.url,"about:blank"),
+          "frame navigation review: the page is still sent, from the asker's address and origin");
+    frev_drop();
+    /* A frame's ask whose asker empties itself first in the walk: A
+     * REQUEST OUTLIVES ITS SOURCE, so t is still sent, from s's address
+     * and origin as they were at the ask. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('self-blank','*')"),"frame navigation review: s asks t, then empties itself");
+    fnav_rounds();
+    yonder_trip_t *j=fnav_job("https://fixture.test/t2.html");
+    s=frames_of(&g.page,"s");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") && os64_streq(j->metadata.origin.host,"fixture.test") &&
+          s!=NULL && os64_streq(s->way.url,"about:blank") && frames_record_times(FREV_DROPPED)==0,
+          "frame navigation review: an asker that empties itself after asking its sibling still sends it");
+    frev_drop();
+
+    /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
+     * (#867's second review). The page's own: s's function asks the top
+     * through the context's request, then the page asks for itself; the
+     * page's own ask, the later, is the one performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].go('older');location.href='newer'"),
+          "frame navigation doors: a frame's function asks the page, then the page asks for itself");
+    fnav_rounds();
+    t=fnav_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/newer"),
+          "frame navigation doors: the page's own ask, the later, is performed and the frame's is let go");
+    frev_drop();
+    /* The other order: the page's own ask is let go at the frame's, so
+     * nothing starts after the task, and the frames' turn sends the page
+     * where the frame asked. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("location.href='older';frames[2].go('newer')"),
+          "frame navigation doors: the page asks for itself, then a frame's function asks the page");
+    check(fnav_trip()==NULL && yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation doors: the page's own ask went at the frame's; nothing starts after the task");
+    fnav_rounds();
+    t=fnav_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/newer"),
+          "frame navigation doors: the frame's ask, the later, is performed");
+    frev_drop();
+    /* A frame's `src` and its `location` in one task, each order: the
+     * later is the frame's load. A `src` after the request lets the
+     * request go when the frames' turn follows it. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("var f=document.getElementById('t');f.contentWindow.location.href='t2.html';f.src='k3.html'"),
+          "frame navigation doors: the page asks frame t to go to t2.html, then sets its src to k3.html");
+    fnav_rounds();
+    Page *tf=frames_of(&g.page,"t");
+    check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/k3.html"),
+          "frame navigation doors: the src, the later, is the frame's load");
+    frev_drop();
+    /* A request after the `src` unmarks it at the ask, so the frames' turn
+     * follows nothing and performs the request. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("var f=document.getElementById('t');f.src='k3.html';f.contentWindow.location.href='t2.html'"),
+          "frame navigation doors: the page sets frame t's src, then asks it to go to t2.html");
+    tf=frames_of(&g.page,"t");
+    check(tf!=NULL && !os64_html_iframe_src_marked(tf->frame),
+          "frame navigation doors: the request unmarked the src at its ask");
+    fnav_rounds();
+    tf=frames_of(&g.page,"t");
+    check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/t2.html"),
+          "frame navigation doors: the request, the later, is the frame's load");
+    frev_drop();
+    frames_navigation_source_cases();
+}
+
 #include "test_yonder_frames_input.inc"
 #include "test_yonder_frames_motion.inc"
 
@@ -20485,13 +21321,19 @@ int main(void)
          * subresources, layouts, paints, web fonts and geometry alone;
          * =layout the layouts alone; =paint the paints, damage and scrolls
          * alone; =geometry what a frame's script reads and draws alone;
-         * =member the member hosts alone; =scripts a frame's scripts and
-         * its load alone; =input the input a frame takes alone; =motion a
-         * frame's animations alone; =fonts a frame's web fonts alone, and
+         * =member the member hosts alone; =scripts a frame's scripts, its
+         * load and its navigations alone; =input the input a frame takes
+         * alone; =nav a frame's navigations alone; =motion a frame's
+         * animations alone; =fonts a frame's web fonts alone, and
          * =fonts-cost what page_fonts and a text measure cost. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
+        } else if (os64_streq(only,"nav")) {
+            frames_navigation_cases();
+            frames_navigation_fairness_cases();
+            frames_navigation_asker_cases();
+            frames_navigation_review_cases();
         } else if (os64_streq(only,"motion")) {
             frames_motion_cases();
         } else if (os64_streq(only,"fonts")) {
@@ -20510,6 +21352,10 @@ int main(void)
         } else if (os64_streq(only,"scripts")) {
             frames_script_cases();
             frames_load_event_cases();
+            frames_navigation_cases();
+            frames_navigation_fairness_cases();
+            frames_navigation_asker_cases();
+            frames_navigation_review_cases();
         } else if (os64_streq(only,"load")) {
             frames_load_cases();
             frames_load_rules_cases();
@@ -20814,6 +21660,10 @@ int main(void)
     frames_member_cases();
     frames_script_cases();
     frames_load_event_cases();
+    frames_navigation_cases();
+    frames_navigation_fairness_cases();
+    frames_navigation_asker_cases();
+    frames_navigation_review_cases();
     frames_input_cases();
     frames_motion_cases();
     os64_text_font_release(probe_font);

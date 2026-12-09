@@ -22,11 +22,17 @@ typedef os64_dom_frame_nav_policy_t DNavigationPolicy;
  * successful replacement/revocation or root teardown. Changes invalidate asks. */
 __attribute__((visibility("hidden")))
 os64_js_status_t d_navigation_policy(os64_dom_cluster_t *, const DNavigationPolicy *, os64_js_outcome_t *);
-/* One last-successful ask per context. Dispatch consumes it and rechecks policy
- * and source/entry/target generations before calling the host under provider
- * loans. The request is borrowed for that callback only. Async loaders must
- * carry generations and revalidate before their eventual commit (F.7). */
+/* One last-successful ask per context. Dispatch consumes it and rechecks the
+ * policy and the target's generation, never the source's or the entry's (A
+ * REQUEST OUTLIVES ITS SOURCE, dom/frames.h § NAVIGATION), before calling the
+ * host under the target's provider loan with source and entry cleared. The
+ * request is borrowed for that callback only. Async loaders must carry the
+ * target's generation and revalidate before their eventual commit (F.7). */
 __attribute__((visibility("hidden")))
 bool d_navigation_dispatch(DBrowsingContext *, void (*consume)(void *, const DNavigationRequest *),
     void *, os64_js_outcome_t *);
+/* Lets go of the context's request, if one waits (NULL is no context). A
+ * newer ask of the same context through another door calls it. */
+__attribute__((visibility("hidden")))
+void d_navigation_cancel(DBrowsingContext *);
 #endif
