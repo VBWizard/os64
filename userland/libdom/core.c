@@ -153,6 +153,21 @@ JSValue d_page_error(JSContext *ctx, int64_t status)
                    "Control property refused");
 }
 
+/* Whether a native may use `dom` with `ctx`: the binding is open, its
+ * cluster neither poisoned nor drained, the native was compiled against
+ * libjs's ABI, and `ctx` is a usable member's realm (a cluster's) or the
+ * binding's own (a binding alone). It asks nothing of a function's
+ * caller: a libdom function a page holds is handed its own realm's ctx
+ * (patch 0051), a member's its binding's, so for a member this asks only
+ * about the member's own binding, and a cross-origin descriptor's the
+ * reader's it was made for. Who may call is answered elsewhere:
+ * member_access asks NATIVE_CALLER for a Window member, and any other
+ * member is reached only by a realm that holds it, which a cross-origin
+ * document cannot (it holds proxies). Exotic hooks (a proxy's, a
+ * document's named properties) are handed the ACCESSING realm's context,
+ * and the internal callbacks made with JS_NewCFunctionData the context
+ * they were called in; either may be no usable member's, and the walk
+ * below refuses it, the one question here about the caller. */
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
 {
     if (dom == NULL || dom->closed || (dom->cluster && (dom->cluster->poisoned || dom->cluster->drained))) {
@@ -167,12 +182,13 @@ bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi)
         d_error(ctx, "InvalidStateError", "DOM runtime is unavailable");
         return false;
     }
-    /* The own-realm rule (d_own_realm): `ctx` is the asking realm here, and
-     * a binding asked from its own realm while it is its context's active
-     * document is the usable member the walk below would find. It skips
-     * only that walk: the checks the query below makes before its scan
-     * (the primary realm's lending) are asked, and a refusal is left to the
-     * full path's own error. */
+    /* The own-realm rule (d_own_realm): `ctx` is the binding's own realm,
+     * whose document is its context's active one, the usable member the
+     * walk below would find. It skips only that walk: the check the walk's
+     * query makes before its scan (the primary realm's lending) is asked,
+     * and a refusal is left to the full path's own error. The walk is what
+     * a member whose document is not active (departed, or with no
+     * browsing context) takes, and what every other ctx takes. */
     if (dom->cluster && d_own_realm(dom, ctx) && os64_js_query_lendable(&dom->query)) return true;
     if (dom->cluster) {
         os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, ctx);
@@ -564,7 +580,7 @@ int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic)
 {
     magic = d_window_member_magic(dom, ctx, target, name, magic, 0);
-    JSValue function = JS_NewCFunctionData(ctx, fn, argc, magic, 1, &dom->anchor->value);
+    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, argc, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
     name_host_function((const void *)fn, magic, "", name);
     return JS_DefinePropertyValueStr(ctx, target, name, function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
@@ -574,7 +590,7 @@ int d_method_named(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
                    const char *name, JSCFunctionData *fn, int argc, int magic)
 {
     magic = d_window_member_magic(dom, ctx, target, name, magic, 0);
-    JSValue function = JS_NewCFunctionData(ctx, fn, argc, magic, 1, &dom->anchor->value);
+    JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, argc, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
     name_host_function((const void *)fn, magic, "", name);
     JSValue text = JS_NewString(ctx, name);
@@ -592,12 +608,12 @@ int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
     JSAtom atom = JS_NewAtom(ctx, name);
     if (atom == JS_ATOM_NULL) return -1;
     int get_magic = d_window_member_magic(dom, ctx, target, name, magic, 1);
-    JSValue get = JS_NewCFunctionData(ctx, fn, 0, get_magic, 1, &dom->anchor->value);
+    JSValue get = JS_NewCFunctionDataOwnRealm(ctx, fn, 0, get_magic, 1, &dom->anchor->value);
     JSValue set = JS_UNDEFINED;
     int set_magic = 0;
     if (!JS_IsException(get) && writable) {
         set_magic = d_window_member_magic(dom, ctx, target, name, magic | D_SET, 2);
-        set = JS_NewCFunctionData(ctx, fn, 1, set_magic, 1, &dom->anchor->value);
+        set = JS_NewCFunctionDataOwnRealm(ctx, fn, 1, set_magic, 1, &dom->anchor->value);
     }
     if (JS_IsException(get) || JS_IsException(set)) {
         JS_FreeValue(ctx, get);
@@ -684,7 +700,7 @@ static int unforgeable_window(os64_dom_t *dom, JSContext *ctx, JSValueConst glob
     JSAtom atom = JS_NewAtom(ctx, "window");
     if (atom == JS_ATOM_NULL) return -1;
     JSValue get = dom->binding_origin
-        ? JS_NewCFunctionData(ctx, window_alias, 0, D_WINDOW_MEMBER | D_WINDOW_CROSS, 1, &dom->anchor->value)
+        ? JS_NewCFunctionDataOwnRealm(ctx, window_alias, 0, D_WINDOW_MEMBER | D_WINDOW_CROSS, 1, &dom->anchor->value)
         : JS_NewCFunction2(ctx, window_get, "get window", 0, JS_CFUNC_generic, 0);
     int result = JS_IsException(get)
         ? -1 : JS_DefinePropertyGetSet(ctx, global, atom, get, JS_UNDEFINED, JS_PROP_ENUMERABLE);
@@ -736,7 +752,7 @@ int d_held_getter(os64_dom_t *dom, JSContext *ctx, JSValueConst target, const ch
         }
         magic |= member;
     }
-    JSValue get = JS_NewCFunctionData(ctx, held_get, 0, magic, 2, data);
+    JSValue get = JS_NewCFunctionDataOwnRealm(ctx, held_get, 0, magic, 2, data);
     int result = JS_IsException(get) ? -1 : JS_DefinePropertyGetSet(ctx, target, atom, get, JS_UNDEFINED, flags);
     JS_FreeAtom(ctx, atom);
     return result;

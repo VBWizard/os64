@@ -329,6 +329,14 @@ static size_t frames_motion_list(void) {
     page_move(&g.page,&held);
     check(moved && g.page.frames_moving==a && a->parent==&g.page && held.frames_moving==NULL,
           "frames motion: the list moves with the root's frames between slots");
+    /* A page that takes another's frames alone (an arriving page takes
+     * the stream's) takes the list too. */
+    Page taken={0};
+    page_children_move(&taken,&g.page);
+    bool took=taken.frames_moving==a && g.page.frames_moving==NULL && a->parent==&taken;
+    page_children_move(&g.page,&taken);
+    check(took && g.page.frames_moving==a && a->parent==&g.page && taken.frames_moving==NULL,
+          "frames motion: the list moves with the frames to a page that takes them");
     uint64_t owed=s_frames_motion_owed, start=frames_motion_start(a);
     frames_motion_one(start+500,0);
     check(start!=0 && s_frames_motion_owed==owed+1 && a->motion.layout.had,
@@ -987,6 +995,28 @@ static size_t frames_motion_own_root(void) {
         printf("  root %lu us, frame %lu us\n",(unsigned long)root_us,(unsigned long)frame_us);
     motion_rate_unpin();
     frames_load_drop();
+    /* The mirror: the page's tick slow, the frame's cheap. */
+    fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+    frames_load_page(FRAMES_PAINT_PARENT "<style>@keyframes r{to{transform:translateX(50px)}}"
+                     "#r{width:10px;height:10px;margin-top:300px;background:#fff;animation:r 1s linear infinite}</style>"
+                     FRAMES_MOTION_MOVING("a") "<div id=r></div>","https://fixture.test/page",true);
+    relayout(true);
+    frames_motion_settle();
+    a=frames_of(&g.page,"a");
+    start=frames_motion_start(a);
+    motion_rate_pin();
+    cost_tree=g.page.tree; cost_us=(int64_t)FRAMES_MOTION_OVER+50000;
+    frames_motion_one(start+500,1000);
+    cost_tree=NULL;
+    root_us=g.page.motion.tick.us, frame_us=a!=NULL ? a->motion.tick.us : 0;
+    check(a!=NULL && g.page.motion.tick.had && a->motion.tick.had && root_us>FRAMES_MOTION_OVER &&
+          frame_us>=1000 && frame_us<FRAMES_MOTION_OVER && !ticks_run(&g.page) && ticks_run(a),
+          "frames motion: the page's slow tick stops its ticks, and the frame's, charged its own tick and the paint, go on");
+    if (root_us<=FRAMES_MOTION_OVER || frame_us>=FRAMES_MOTION_OVER)
+        printf("  root %d %lu us, frame %d %lu us, start %lu\n",(int)g.page.motion.tick.had,(unsigned long)root_us,
+               a!=NULL && a->motion.tick.had,(unsigned long)frame_us,(unsigned long)start);
+    motion_rate_unpin();
+    frames_load_drop();
     return live-before;
 }
 
@@ -1303,11 +1333,12 @@ static size_t frames_motion_counts(void) {
 }
 
 /* WHAT STRIKES A PLACE (cold read E): a frame holding a moving frame that
- * loses its tree, or goes, leaves the moving frame not shown. */
+ * loses its tree, or goes, under the full screen layer as well, leaves the
+ * moving frame not shown. */
 static size_t frames_motion_struck(void) {
     const char *html_type="Content-Type: text/html\r\n";
     size_t before=live;
-    for (int how=0;how<2;how++) {
+    for (int how=0;how<3;how++) {
         fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
         fake_answer(NULL,"https://fixture.test/o.html",200,html_type,
                     "<style>html,body{margin:0}iframe{width:100px;height:50px;border:0}</style><iframe id=i src=go.html></iframe>");
@@ -1316,11 +1347,18 @@ static size_t frames_motion_struck(void) {
         frames_motion_settle();
         Page *a=frames_of(&g.page,"a"), *i=a!=NULL ? frames_of(a,"i") : NULL;
         bool shown=i!=NULL && i->moving && frame_place(i);
+        /* Under the full screen layer frame_on_screen answers yes without
+         * a look, so the place's own walk is what sees the frame going. */
+        bool active=s_fs.active; const os64_html_node_t *top=s_fs.top;
+        if (how==2 && a!=NULL) s_fs.active=true, s_fs.top=a->frame;
         if (how==0) frame_tree_drop(a);
         else frames_going(a);
         bool after=i!=NULL && frame_place(i);
-        check(shown && !after,how==0 ? "frames motion: a frame holding a moving frame loses its tree: it is not shown"
-                                     : "frames motion: a frame holding a moving frame goes: it is not shown");
+        s_fs.active=active; s_fs.top=top;
+        static const char *const what[]={"frames motion: a frame holding a moving frame loses its tree: it is not shown",
+            "frames motion: a frame holding a moving frame goes: it is not shown",
+            "frames motion: a frame holding a moving frame goes under the full screen layer: it is not shown"};
+        check(shown && !after,what[how]);
         frames_load_drop();
     }
     return live-before;
@@ -1426,6 +1464,35 @@ static size_t frames_motion_asked_in_step(void) {
         same=os64_streq(text,"fin+raf");
     }
     check(fin && same,"frames motion: an animation frame asked for in a frame's update step is called in that display frame");
+    frames_load_drop();
+    /* Asked of another frame, one with a host of its own and nothing due,
+     * which no walk before the step found. Read after the display frame's
+     * one pass: a later pass in the same open frame walks again and would
+     * find it whether or not the step's script said it ran. */
+    fake_answer(NULL,"https://fixture.test/c.html",200,html_type,"<p id=x>-</p><script>window.k=1</script>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                FRAMES_MOTION_CHILD("b.animate([{opacity:0},{opacity:1}],50).onfinish=function(){"
+                                    "b.textContent='fin';var d=parent.document.getElementById('c').contentDocument;"
+                                    "d.defaultView.requestAnimationFrame(function(){d.getElementById('x').textContent='raf'})}"));
+    frames_load_page(FRAMES_PAINT_PARENT "<style>#c{top:200px}</style><iframe id=a src=f.html></iframe>"
+                     "<iframe id=c src=c.html></iframe>","https://fixture.test/page",true);
+    frames_motion_settle();
+    frames_motion_settle();
+    same=false, fin=false;
+    const char *other="";
+    for (int i=0;i<10 && !fin;i++) {
+        now_ms+=20;
+        host_frame();
+        (void)turns_pass();
+        Page *a=frames_of(&g.page,"a"), *c=frames_of(&g.page,"c");
+        fin=a!=NULL && frames_text_in(a,"b")[0]!='\0';
+        other=c!=NULL ? frames_text_in(c,"x") : "";
+        same=os64_streq(other,"raf");
+        frames_motion_settle();
+    }
+    check(fin && same,"frames motion: an animation frame a frame's update step asks of another frame, with nothing "
+          "due, is called in that display frame");
+    if (!fin || !same) printf("  fin %d x %s\n",(int)fin,other);
     frames_load_drop();
     check(turns_open(),"frames motion: the root's callbacks ask for a frame's");
     check(frames_js("requestAnimationFrame(function(){A.requestAnimationFrame(function(){note('a')})})"),
@@ -1545,8 +1612,8 @@ static size_t frames_motion_stamp_view(void) {
 }
 
 /* UNDER A GROUP (cold read G): a moving frame inside a box drawn as a group
- * of the page, by opacity and by a transform: its tick marks where the
- * frame shows, through the group. */
+ * of the page, by opacity and by a transform: its tick marks the whole
+ * view, as frames_mark does under a group, which holds where it shows. */
 static size_t frames_motion_grouped(void) {
     const char *html_type="Content-Type: text/html\r\n";
     size_t before=live;
@@ -1563,18 +1630,23 @@ static size_t frames_motion_grouped(void) {
         frames_motion_one(start+400,0);
         g.ui.any_dirty=false;
         now_ms=start+440;
+        uint64_t framed=s_damage_since.whole[WHOLE_FRAME];
         host_frame();
         motion_tick();
         os64_gui_rect_t d=g.ui.dirty;
         frame_close();
         int32_t dx=k==1 ? 30 : 0;
         /* The box moves from 40px to 44px of the frame: what is marked
-         * holds both of its places, where the frame shows. */
+         * holds both of its places, where the frame shows; a group's
+         * change cannot be bounded, so it is the whole view (frames_mark's
+         * rule, kept by the frame's place). */
         bool holds=g.ui.any_dirty && d.x<=104+dx+40 && d.x+d.w>=104+dx+200 && d.y<=54 && d.y+d.h>=154;
+        bool whole=s_damage_since.whole[WHOLE_FRAME]>framed;
         char name[128];
-        snprintf(name,sizeof(name),"frames motion: under a group (%s), a frame's tick marks where it shows",group[k]);
-        check(holds,name);
-        if (!holds) printf("  marked %d,%d %dx%d\n",d.x,d.y,d.w,d.h);
+        snprintf(name,sizeof(name),"frames motion: under a group (%s), a frame's tick marks where it shows, the whole "
+                 "view",group[k]);
+        check(holds && whole,name);
+        if (!holds || !whole) printf("  marked %d,%d %dx%d whole %d\n",d.x,d.y,d.w,d.h,(int)whole);
         frames_load_drop();
     }
     return live-before;

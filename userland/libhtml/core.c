@@ -295,12 +295,25 @@ static void fatal(const char *sentence)
     os64_write(2, sentence, h_len(sentence));
     os64_exit((int32_t)OS64_HTML_FATAL_EXIT);
 }
+/* Every document's births and version moves, counted together
+ * (os64_html_versions_moved). Atomic, since nothing says one program makes
+ * and changes its documents from one thread. */
+static uint64_t s_versions_moved;
+static void d_versions_moved(void)
+{
+    __atomic_add_fetch(&s_versions_moved, 1, __ATOMIC_RELAXED);
+}
+uint64_t os64_html_versions_moved(void)
+{
+    return __atomic_load_n(&s_versions_moved, __ATOMIC_RELAXED);
+}
 void d_version_advance(HDoc *d)
 {
     if (d->version == UINT64_MAX || (d->group && d->group->epoch == UINT64_MAX))
         fatal("libhtml: mutation epoch exhausted\n");
     d->version++;
     if (d->group) d->group->epoch++;
+    d_versions_moved();
 }
 
 os64_html_group_t *os64_html_group_create(size_t max_bytes)
@@ -1025,6 +1038,7 @@ HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why)
     }
     d->budget = budget;
     d->version = 1;
+    d_versions_moved();
     d->max_depth = depth;
     d->pub.is_xml = true;
     d->pub.arena_bytes = d->pub.peak_arena_bytes = sizeof(*d);
@@ -1076,6 +1090,7 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
         return NULL;
     d->budget = opt.max_arena_bytes;
     d->version = 1;
+    d_versions_moved();
     d->max_depth = opt.max_depth;
     d->pub.arena_bytes = d->pub.peak_arena_bytes = sizeof(*d);
     os64_html_parser_t bootstrap = {0};

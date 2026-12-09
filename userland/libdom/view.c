@@ -1025,8 +1025,8 @@ int d_element_scroll_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         }
         JS_FreeValue(ctx, desc.value);
         JS_FreeValue(ctx, desc.setter);
-        JSValue setter = JS_NewCFunctionData(ctx, element_scroll_member, 1, kSetters[i].magic | D_SET, 1,
-                                             &dom->anchor->value);
+        JSValue setter = JS_NewCFunctionDataOwnRealm(ctx, element_scroll_member, 1, kSetters[i].magic | D_SET, 1,
+                                                     &dom->anchor->value);
         int status = JS_IsException(setter) ? -1
             : JS_DefinePropertyGetSet(ctx, element, atom, desc.getter, setter,
                                       JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
