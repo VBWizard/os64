@@ -7911,6 +7911,31 @@ static void sheets_wait_cases(void) {
             "sheets: as many again put above the last by a script leave it in the cascade");
         loop_drop();
     }
+    /* A url() in a sheet is resolved against that sheet's address, which
+     * is found by the entry the winning rule's cascade input is: here a
+     * linked sheet in a directory of its own, below an inline one. */
+    loop_page("<style>p{margin:0}</style><link rel=stylesheet href=dir/a.css>"
+        "<div id=box style='height:10px'></div><script></script><p>tail</p>");
+    {
+        /* The fake pool keeps one job: the picture's takes the trip's
+         * slot, so the trip's is held here and released at the end. */
+        void *trip=pool_work.job;
+        bool landed=loop_settle() && sheet_land("dir/a.css","#box{background:url(pic.gif)}") && loop_settle() &&
+            g.page.tree!=NULL;
+        if(landed) css_pictures(&g.page);
+        bool beside_sheet=false, beside_page=false;
+        for(int32_t k=0;k<g.page.npics;k++) {
+            beside_sheet=beside_sheet || os64_streq(g.page.pics[k].url,"http://fixture.test/dir/pic.gif");
+            beside_page=beside_page || os64_streq(g.page.pics[k].url,"http://fixture.test/pic.gif");
+        }
+        check(landed && g.page.nsheets==2 && beside_sheet && !beside_page,
+            "sheets: a url() in the second sheet is resolved against that sheet's address");
+        if(pool_work.job!=NULL && pool_work.job!=trip) {
+            pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
+        }
+        if(trip!=NULL && pool_work.job!=trip) yonder_trip_release(trip,NULL);
+    }
+    loop_drop();
     /* The end of the parse looks again: a style below the last script is
      * in the table DOMContentLoaded measures against. */
     loop_page("<script>document.addEventListener('DOMContentLoaded',function(){var b=document.getElementById('box');"
@@ -12381,7 +12406,7 @@ static void webfont_cases(void) {
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK &&
               strcmp(info.family,"Test Sans")==0,
               "web fonts: the shown page draws its own face");
-        s_laying.cascade=NULL; s_laying.entry=NULL;
+        s_laying.cascade=NULL; s_laying.entry=NULL; s_laying.entries=0;
         os64_html_document_free(other.way.doc);
     }
     web_drop();
@@ -12569,7 +12594,7 @@ static void webfont_cases(void) {
               os64_text_font_info(list[1],&second)==OS64_FONT_OK && strcmp(info.family,"Test Serif")==0 &&
               strcmp(second.family,"Test Sans")==0,
               "web fonts: the system face, then the page face named after it, then the fallbacks");
-        s_laying.cascade=NULL; s_laying.entry=NULL;
+        s_laying.cascade=NULL; s_laying.entry=NULL; s_laying.entries=0;
     }
     yonder_diag_render(g.page.diag,record,sizeof(record));
     check(strstr(record,"MISSING font test")==NULL,"web fonts: a second system family named is not missing");
@@ -12588,7 +12613,7 @@ static void webfont_cases(void) {
         laying_as_page();
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK && strcmp(info.family,"Test Sans")==0,
               "web fonts: a system family named past 32 names is found");
-        s_laying.cascade=NULL; s_laying.entry=NULL;
+        s_laying.cascade=NULL; s_laying.entry=NULL; s_laying.entries=0;
         web_drop();
     }
     /* A face in a linked sheet resolves against the sheet. */
