@@ -18,8 +18,7 @@ static size_t teardown_leaks;
 
 size_t yonder_scripts_teardown_leaks(void) { return teardown_leaks; }
 
-// A page's scripts, at most: a page with more is refused the rest, as a
-// page with more sheets than SHEETS_MAX is.
+// A page's scripts, at most: a page with more is refused the rest.
 #define SCRIPT_COUNT_MAX 4096
 
 typedef enum {

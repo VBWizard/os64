@@ -519,6 +519,7 @@ static struct {
 static struct {
     const garb_cascade_t *cascade;
     const int32_t *entry;
+    int32_t entries;                // how many inputs `entry` names
 } s_laying;
 
 typedef struct Page Page;
@@ -814,14 +815,17 @@ typedef struct {
 } Picture;
 
 // One of a page's style sheets (GARB.md, G3 and G4): a `style` element's,
-// a linked one, or one an @import brought. Entries never move once made —
-// the cascade's input points at their parses — and an @import's entry is
-// made when its importer is ready. A table is filled as its page's tree
+// a linked one, or one an @import brought. A table holds as many as its
+// page has: its entries are made a block of SHEETS_BLOCK at a time and
+// reached through a list of pointers, one an entry, so an entry never
+// moves once made and one in hand stays good while another is made (a
+// ready sheet's @imports are, sheet_ready). An @import's entry is made
+// when its importer is ready. A table is filled as its page's tree
 // reveals sheets, so its order is the order they were found in; the
 // cascade takes them in the order the page's model lists their elements
 // (page_lay_out), which is the document's, and leaves out one whose element
 // the model no longer lists.
-#define SHEETS_MAX 64           // a page's sheets, @imports included
+#define SHEETS_BLOCK 64         // the entries a table grows by, and the most a layout lists on its stack
 #define SHEET_IMPORTS_MAX 16    // the @imports one sheet may make
 #define SHEETS_WAIT_MS 3000     // how long a page waits for its sheets before it is shown
 // How long a page's `load` waits for its frames' loads once its own
@@ -952,6 +956,13 @@ typedef struct Sheet {
     // own. It has no node, and no @imports are fetched for it (CSSOM drops
     // them).
     bool constructed;
+    int32_t at;                     // its own place in the table
+    // Not this sheet's: the entry the cascade's input of this number is,
+    // as the page's last layout gave its sheets in (page_lay_out_over).
+    // What a url() in a winner is resolved against is found through it
+    // (flow_layer_t.sheet, page_input_sheet). It is kept in the table
+    // because the table is what it indexes, and goes where the table goes.
+    int32_t input_entry;
 } Sheet;
 
 // Where a person scrolled a box, by its element: a layout starts every box
@@ -1401,13 +1412,10 @@ typedef struct Page {
     // only once its source completes (image_sources_flush, which the
     // image check's update runs before the answers are read).
     uint64_t image_answers;
-    Sheet *sheets;
+    Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
     garb_cascade_t *cascade;
-    // For each of the cascade's inputs, the sheet entry it is: what a url()
-    // in a winner is resolved against (flow_layer_t.sheet).
-    int32_t cascade_entry[SHEETS_MAX];
     uint64_t serial;
     // What names the page to its pictures' and web fonts' jobs, for its
     // whole life (page_of_identity): its first serial, a root's being its
@@ -1664,19 +1672,21 @@ static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media
                         int32_t importer, int32_t import_index);
 
 // A sheet table's parses, records and element holds (on `doc`), and the
-// table.
-static void sheet_table_free(const os64_html_document_t *doc, Sheet *sheets, int32_t n)
+// table: each block by its first entry, then the list.
+static void sheet_table_free(const os64_html_document_t *doc, Sheet **sheets, int32_t n)
 {
     for (int32_t i = 0; i < n; i++) {
-        if (sheets[i].node != NULL)
-            os64_html_release(doc, sheets[i].node);
-        sheet_parse_release(sheets[i].source);
-        os64_free(sheets[i].url);
-        os64_free(sheets[i].asked);
-        os64_free(sheets[i].request.integrity);
-        os64_free(sheets[i].imports);
-        os64_free(sheets[i].child);
+        if (sheets[i]->node != NULL)
+            os64_html_release(doc, sheets[i]->node);
+        sheet_parse_release(sheets[i]->source);
+        os64_free(sheets[i]->url);
+        os64_free(sheets[i]->asked);
+        os64_free(sheets[i]->request.integrity);
+        os64_free(sheets[i]->imports);
+        os64_free(sheets[i]->child);
     }
+    for (int32_t i = 0; i < n; i += SHEETS_BLOCK)
+        os64_free(sheets[i]);
     os64_free(sheets);
 }
 
@@ -2003,7 +2013,7 @@ static void page_clear(Page *p)
 static int32_t sheet_of(const Page *p, const os64_html_node_t *node)
 {
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].node == node && p->sheets[e].importer < 0 && !p->sheets[e].constructed)
+        if (p->sheets[e]->node == node && p->sheets[e]->importer < 0 && !p->sheets[e]->constructed)
             return e;
     return -1;
 }
@@ -2013,8 +2023,8 @@ static int32_t sheet_of(const Page *p, const os64_html_node_t *node)
 static int32_t sheet_constructed(const Page *p, const char *text, size_t length)
 {
     for (int32_t e = 0; e < p->nsheets; e++) {
-        const SheetParse *source = p->sheets[e].source;
-        if (p->sheets[e].constructed && source != NULL && source->inline_text != NULL &&
+        const SheetParse *source = p->sheets[e]->source;
+        if (p->sheets[e]->constructed && source != NULL && source->inline_text != NULL &&
             source->inline_len == length && os64_memcmp(source->inline_text, text, length) == 0)
             return e;
     }
@@ -2027,7 +2037,7 @@ static int32_t sheet_constructed(const Page *p, const char *text, size_t length)
 // only reads the sheets, so the page is const here.
 static int32_t sheet_emit(const Page *p, int32_t e, garb_sheet_in_t *in, int32_t *entry, int32_t *n)
 {
-    const Sheet *sh = &p->sheets[e];
+    const Sheet *sh = p->sheets[e];
     if (!sh->ready)
         return -1;
     int32_t kids[SHEET_IMPORTS_MAX], nkids = 0;
@@ -2041,7 +2051,7 @@ static int32_t sheet_emit(const Page *p, int32_t e, garb_sheet_in_t *in, int32_t
     in[at] = (garb_sheet_in_t){
         .sheet = &sh->source->parsed,
         .media = sh->media,
-        .via = sh->importer >= 0 ? &p->sheets[sh->importer].imports[sh->import_index] : NULL,
+        .via = sh->importer >= 0 ? &p->sheets[sh->importer]->imports[sh->import_index] : NULL,
     };
     for (int32_t k = 0; k < nkids; k++)
         in[kids[k]].parent = at;
@@ -2122,7 +2132,7 @@ static int32_t scale_zoom(int32_t v, uint32_t to, uint32_t from)
 static bool page_model_refresh(Page *p);
 // A Page's sheet table, and what is counted and named with it.
 typedef struct {
-    Sheet *sheets;
+    Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
     uint64_t serial;
@@ -2786,8 +2796,8 @@ static bool page_scopes_group(PageScopes *s)
 
 // Every sheet `root` adopted, into `*buffer`, grown as the list needs
 // (`*cap` its room; the caller frees it): however many entries a root's
-// array holds, since entries of one text share one table entry and the
-// table's cap is on distinct texts. How many were written: with no memory
+// array holds, since entries of one text share one table entry, so the
+// array may be far longer than the table. How many were written: with no memory
 // to grow, those that fit.
 static size_t adopted_read(const yonder_scripts_t *scripts, const os64_html_node_t *root,
                            os64_dom_adopted_sheet_t **buffer, size_t *cap)
@@ -3207,17 +3217,19 @@ static void kept_read_check(const Page *p, const garb_cascade_t *built, const ga
 
 static void measured_fallback(Page *p);
 static void frame_tree_goes(Page *c);
-static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
+// One layout of `p` over lists its caller lends it, each with room for
+// every entry of the table: the cascade's inputs (`in`), the entry each is
+// (`entry`), and for each entry the input a constructed sheet went in as
+// (`input_of`). A table entry goes in at most once, so no list outgrows
+// the table.
+static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim,
+                              garb_sheet_in_t *in, int32_t *entry, int32_t *input_of)
 {
-    if (page_rebuild_owed(p))
-        return false;
     garb_cascade_t *cascade = p->cascade;
-    int32_t entry[SHEETS_MAX] = {0};
     garb_env_t view = css_view(width, height, zoom);
     view.modern_off = !p->modern;
     view.scripting = p->scripting;
     int64_t began = s_layout_profile && layout_profile_diag(p) ? os64_micros() : -1;
-    garb_sheet_in_t in[SHEETS_MAX];
     int32_t n = 0;
     PageScopes ps = {0};
     bool paired = true;
@@ -3234,8 +3246,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // a tree's own, then its adopted ones).
     const os64_html_document_t *doc = page_doc(p);
     const yonder_scripts_t *scripts = page_host(p);
-    int32_t input_of[SHEETS_MAX];
-    for (int32_t e = 0; e < SHEETS_MAX; e++)
+    for (int32_t e = 0; e < p->nsheets; e++)
         input_of[e] = -1;
     os64_dom_adopted_sheet_t *adopted = NULL;
     size_t adopted_cap = 0;
@@ -3402,6 +3413,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     s_env.cascade = cascade;
     s_laying.cascade = cascade;
     s_laying.entry = entry;
+    s_laying.entries = n;
     s_env.scripting = p->scripting;
     // A page's sound lives in script's Modern Web runtime (libdom), so only
     // such a page has players to draw.
@@ -3460,6 +3472,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     s_env.cascade = NULL;
     s_laying.cascade = NULL;
     s_laying.entry = NULL;
+    s_laying.entries = 0;
     s_env.timeline = NULL;
     s_env.ticks = false;
     if (fresh == NULL) {
@@ -3517,7 +3530,8 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
         garb_cascade_free(p->cascade);
         p->cascade = cascade;
     }
-    os64_memcpy(p->cascade_entry, entry, sizeof(entry));
+    for (int32_t at = 0; at < n; at++)
+        p->sheets[at]->input_entry = entry[at];
     p->laid_width = width;
     p->laid_height = height;
     p->laid_zoom = zoom;
@@ -3525,6 +3539,28 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     p->laid_settings = layout_settings_now();
     p->sheets_changed = false;
     return true;
+}
+
+// The layout's lists are on this stack while the table has no more than
+// SHEETS_BLOCK entries, so a page of few sheets allocates nothing for
+// them; a longer table's come from the heap, in one piece, for the one
+// layout. Without that memory the layout is refused.
+static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
+{
+    if (page_rebuild_owed(p))
+        return false;
+    garb_sheet_in_t in_few[SHEETS_BLOCK];
+    int32_t entry_few[SHEETS_BLOCK], input_few[SHEETS_BLOCK];
+    if (p->nsheets <= SHEETS_BLOCK)
+        return page_lay_out_over(p, width, height, zoom, reclaim, in_few, entry_few, input_few);
+    size_t room = (size_t)p->nsheets;
+    garb_sheet_in_t *in = os64_malloc(room * (sizeof(*in) + 2 * sizeof(int32_t)));
+    if (in == NULL)
+        return false;
+    int32_t *entry = (int32_t *)(in + room);
+    bool laid = page_lay_out_over(p, width, height, zoom, reclaim, in, entry, entry + room);
+    os64_free(in);
+    return laid;
 }
 
 // What `p`'s tree was laid out from that moves with no change to its
@@ -6333,7 +6369,7 @@ static void frame_sheets_asked(Page *c)
     if (c->frame_sheets_due != 0)
         return;
     for (int32_t e = 0; e < c->nsheets; e++)
-        if (c->sheets[e].waiting) {
+        if (c->sheets[e]->waiting) {
             c->frame_sheets_due = yonder_now_ms() + SHEETS_WAIT_MS;
             return;
         }
@@ -6652,9 +6688,9 @@ static bool frame_on_screen(Page *c)
 static void frame_sheets_lapse(Page *c)
 {
     for (int32_t e = 0; e < c->nsheets; e++)
-        if (c->sheets[e].waiting) {
-            c->sheets[e].lapsed = true;
-            c->sheets[e].holds = false;
+        if (c->sheets[e]->waiting) {
+            c->sheets[e]->lapsed = true;
+            c->sheets[e]->holds = false;
         }
     c->sheets_waiting = 0;
 }
@@ -7508,7 +7544,7 @@ static struct {
     // The tree's count among the trees given (s_trees_given), which a
     // frame's view compares (frame_view_box).
     uint64_t tree_given;
-    Sheet *sheets;
+    Sheet **sheets;
     int32_t nsheets, ready;
     flow_reuse_inputs_t inputs;
     LayoutSettings settings;
@@ -9805,9 +9841,9 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
     // Entries may share a parse (SheetParse.refs): each is counted once.
     uint64_t sheets = 0;
     for (int32_t i = 0; i < p->nsheets; i++) {
-        const SheetParse *source = p->sheets[i].source;
+        const SheetParse *source = p->sheets[i]->source;
         bool seen = source == NULL;
-        for (int32_t j = 0; j < i && !seen; j++) seen = p->sheets[j].source == source;
+        for (int32_t j = 0; j < i && !seen; j++) seen = p->sheets[j]->source == source;
         if (!seen) sheets += os64_arena_stats(source->parsed.arena).reserved_bytes;
     }
     yonder_census_owner(sheet, "sheets", sheets, (uint64_t)p->nsheets, "sheets");
@@ -9816,7 +9852,7 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
     uint64_t others = 0, nothers = 0;
     for (const SheetParse *source = s_live_parses; source != NULL; source = source->live_next) {
         bool named = false;
-        for (int32_t i = 0; i < p->nsheets && !named; i++) named = p->sheets[i].source == source;
+        for (int32_t i = 0; i < p->nsheets && !named; i++) named = p->sheets[i]->source == source;
         if (named) continue;
         others += os64_arena_stats(source->parsed.arena).reserved_bytes;
         nothers++;
@@ -12365,35 +12401,48 @@ static bool sheet_holds(const Page *p, const Sheet *sh)
         : css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
     view.scripting = p->scripting;
     if (sh->importer >= 0) {
-        const garb_import_t *im = &p->sheets[sh->importer].imports[sh->import_index];
-        return p->sheets[sh->importer].holds && garb_media_matches(im->media, im->nmedia, view);
+        const garb_import_t *im = &p->sheets[sh->importer]->imports[sh->import_index];
+        return p->sheets[sh->importer]->holds && garb_media_matches(im->media, im->nmedia, view);
     }
     return sh->media == NULL || garb_media_text_matches(sh->media, view);
 }
 
-// A new entry, NULL when the page has as many as it may.
+// A new entry, NULL without the memory for it. When the table's blocks
+// are full it gains one, and its list a pointer for each of that block's
+// entries: the list is made again longer, which may move it, so the
+// address a Page keeps for it (`sheets`) is good only until the table
+// grows, while the entries stay where they are.
 static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media,
                         int32_t importer, int32_t import_index)
 {
-    if (p->sheets == NULL)
-        p->sheets = os64_calloc(SHEETS_MAX, sizeof(Sheet));
-    if (p->sheets == NULL || p->nsheets == SHEETS_MAX)
+    StyleRequest request;
+    if (!style_request_read(node, &request))
         return NULL;
-    Sheet *sh = &p->sheets[p->nsheets++];
+    if (p->nsheets % SHEETS_BLOCK == 0) {
+        Sheet **list = p->nsheets <= INT32_MAX - SHEETS_BLOCK
+            ? os64_realloc(p->sheets, ((size_t)p->nsheets + SHEETS_BLOCK) * sizeof(*list)) : NULL;
+        if (list != NULL)
+            p->sheets = list;
+        Sheet *block = list != NULL ? os64_calloc(SHEETS_BLOCK, sizeof(*block)) : NULL;
+        if (block == NULL) {
+            os64_free(request.integrity);
+            return NULL;
+        }
+        for (int32_t k = 0; k < SHEETS_BLOCK; k++)
+            list[p->nsheets + k] = &block[k];
+    }
+    Sheet *sh = p->sheets[p->nsheets];
+    sh->at = p->nsheets++;
+    sh->request = request;
     // Held, so an element a script removes and frees cannot lend its
     // address to a new one the table would take for it.
     if (node != NULL)
         os64_html_hold(page_doc(p), node);
     sh->node = node;
-    if (!style_request_read(node, &sh->request)) {
-        if (node != NULL) os64_html_release(page_doc(p), node);
-        --p->nsheets;
-        return NULL;
-    }
     if (importer >= 0) {
-        sh->request.mode = p->sheets[importer].request.mode;
-        sh->request.credentials = p->sheets[importer].request.credentials;
-        sh->request.policy = p->sheets[importer].request.policy;
+        sh->request.mode = p->sheets[importer]->request.mode;
+        sh->request.credentials = p->sheets[importer]->request.credentials;
+        sh->request.policy = p->sheets[importer]->request.policy;
     }
     sh->media = media;
     sh->importer = importer;
@@ -12413,8 +12462,8 @@ static void sheets_rejudge(Page *p)
 {
     p->sheets_waiting = 0;
     for (int32_t i = 0; i < p->nsheets; i++) {
-        p->sheets[i].holds = sheet_holds(p, &p->sheets[i]);
-        if (p->sheets[i].waiting && p->sheets[i].holds)
+        p->sheets[i]->holds = sheet_holds(p, p->sheets[i]);
+        if (p->sheets[i]->waiting && p->sheets[i]->holds)
             p->sheets_waiting++;
     }
 }
@@ -12463,8 +12512,8 @@ static void sheets_tell(Page *p)
 {
     preloads_tell(p);
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].settled && !p->sheets[e].told)
-            sheet_owe(p, &p->sheets[e], p->sheets[e].failed);
+        if (p->sheets[e]->settled && !p->sheets[e]->told)
+            sheet_owe(p, p->sheets[e], p->sheets[e]->failed);
 }
 
 // A linked sheet's address sent to a worker, or its parse taken from the
@@ -12478,7 +12527,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     if (sh->url != NULL && p->reuse_sheets != NULL) {
         Page *old = p->reuse_sheets;
         for (int32_t i = 0; i < old->nsheets; i++) {
-            Sheet *source = &old->sheets[i];
+            Sheet *source = old->sheets[i];
             const char *asked = source->asked != NULL ? source->asked : source->url;
             if (!source->ready || asked == NULL || !os64_streq(asked, url) ||
                 !style_request_same(&source->request, &sh->request))
@@ -12490,7 +12539,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             sh->url = final;
             sh->source = source->source;
             ++sh->source->refs;
-            sheet_ready(p, (int32_t)(sh - p->sheets));
+            sheet_ready(p, sh->at);
             return;
         }
     }
@@ -12512,7 +12561,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     }
     style_job_request(p, &sh->request, url, job);
     job->page = p->serial;
-    job->index = (int32_t)(sh - p->sheets);
+    job->index = sh->at;
     job->blob = blob;
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
     sh->id = os64_work_submit(g.pool, &work);
@@ -12533,7 +12582,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
 // which would import itself for ever.
 static void sheet_ready(Page *p, int32_t e)
 {
-    Sheet *sh = &p->sheets[e];
+    Sheet *sh = p->sheets[e];
     sh->ready = true;
     p->sheets_ready++;
     p->sheets_changed = true;
@@ -12571,12 +12620,12 @@ static void sheet_ready(Page *p, int32_t e)
         if (!os64_page_url_absolute(base, written, url, sizeof(url)))
             continue;
         bool looping = false;
-        for (int32_t up = e; up >= 0 && !looping; up = p->sheets[up].importer)
-            looping = p->sheets[up].url != NULL && os64_streq(p->sheets[up].url, url);
+        for (int32_t up = e; up >= 0 && !looping; up = p->sheets[up]->importer)
+            looping = p->sheets[up]->url != NULL && os64_streq(p->sheets[up]->url, url);
         Sheet *child = looping ? NULL : sheet_new(p, NULL, NULL, e, k);
         if (child == NULL)
             continue;
-        sh->child[k] = (int32_t)(child - p->sheets);
+        sh->child[k] = child->at;
         sheet_fetch(p, child, url);
     }
 }
@@ -12598,12 +12647,12 @@ static void sheet_inline(Page *p, Sheet *sh)
 {
     if (p->reuse_sheets) {
         int32_t e = sheet_of(p->reuse_sheets, sh->node);
-        Sheet *old = e >= 0 ? &p->reuse_sheets->sheets[e] : NULL;
+        Sheet *old = e >= 0 ? p->reuse_sheets->sheets[e] : NULL;
         if (old && old->ready && old->url == NULL && old->source->refs < UINT32_MAX &&
             sheet_inline_matches(old->source, sh->node)) {
             sh->source = old->source;
             ++sh->source->refs;
-            sheet_ready(p, (int32_t)(sh - p->sheets));
+            sheet_ready(p, sh->at);
             return;
         }
     }
@@ -12630,7 +12679,7 @@ static void sheet_inline(Page *p, Sheet *sh)
         }
     source->inline_text[len] = '\0';
     if (garb_parse_sheet_text(source->inline_text, len, &source->parsed) == GARB_OK)
-        sheet_ready(p, (int32_t)(sh - p->sheets));
+        sheet_ready(p, sh->at);
     else
         sheet_owe(p, sh, true);
 }
@@ -12644,7 +12693,8 @@ static void sheet_inline(Page *p, Sheet *sh)
 // table this one replaces, ready or failed (LOAD_EVENTS.md § 3.3): a link's
 // by element and the address it asked for, a `style`'s by element and its
 // text, since HTML makes a `style` a new sheet, and fires again, when its
-// text changes. False once the table is full.
+// text changes. False with no memory for its entry, which ends the walk
+// that offered it.
 static bool sheet_add(void *page, const os64_page_sheet_t *one)
 {
     Page *p = page;
@@ -12652,11 +12702,11 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
         return true;
     Sheet *sh = sheet_new(p, one->node, one->media, -1, -1);
     if (sh == NULL)
-        return false;               // the table is full
+        return false;
     sh->asked = one->linked ? copy_text(one->href.url) : NULL;
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
     if (was >= 0) {
-        const Sheet *old = &p->reuse_sheets->sheets[was];
+        const Sheet *old = p->reuse_sheets->sheets[was];
         sh->told = old->told && (one->linked ? old->asked != NULL && sh->asked != NULL &&
                                                    os64_streq(old->asked, sh->asked) &&
                                                    style_request_same(&old->request, &sh->request)
@@ -12699,7 +12749,7 @@ static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, co
 // table has no entry for its text: the replaced table's parse of that text
 // when it had one, or parsed now, its text kept to be known by. A sheet
 // whose text will not parse, or that there is no memory for, is left out,
-// as a `style`'s is. False once the table is full.
+// as a `style`'s is. False with no memory for its entry.
 static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
 {
     if (sheet_constructed(p, one->text, one->length) >= 0)
@@ -12708,9 +12758,9 @@ static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
     if (sh == NULL)
         return false;
     sh->constructed = true;
-    int32_t e = (int32_t)(sh - p->sheets);
+    int32_t e = sh->at;
     int32_t old = p->reuse_sheets ? sheet_constructed(p->reuse_sheets, one->text, one->length) : -1;
-    Sheet *from = old >= 0 ? &p->reuse_sheets->sheets[old] : NULL;
+    Sheet *from = old >= 0 ? p->reuse_sheets->sheets[old] : NULL;
     if (from != NULL && from->ready && from->source->refs < UINT32_MAX) {
         sh->source = from->source;
         ++sh->source->refs;
@@ -12735,8 +12785,8 @@ static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
 
 // The constructed sheets the page's trees adopted, after the sheets its
 // model lists, every adoption read: one whose text the table already has
-// costs nothing, and a full table leaves out only new texts. A sheet that
-// will not parse is left out, as a `style`'s is.
+// costs nothing. A sheet that will not parse, or that there is no memory
+// for, is left out, as a `style`'s is.
 static void sheets_adopted(Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
@@ -12768,8 +12818,8 @@ static void sheets_start(Page *p)
 static void sheets_leave(Page *p)
 {
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].waiting && p->sheets[e].id != 0 && g.pool != NULL)
-            os64_work_cancel(g.pool, p->sheets[e].id);
+        if (p->sheets[e]->waiting && p->sheets[e]->id != 0 && g.pool != NULL)
+            os64_work_cancel(g.pool, p->sheets[e]->id);
 }
 
 // The page waiting for its sheets is shown, with what has come.
@@ -12818,7 +12868,7 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (p == NULL || job->index < 0 || job->index >= p->nsheets)
         return;
     diag_cookies_short(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks.cookies_short);
-    Sheet *sh = &p->sheets[job->index];
+    Sheet *sh = p->sheets[job->index];
     if (!sh->waiting)
         return;
     if (sh->preload > 0 && p->preloads != NULL &&
@@ -12868,6 +12918,18 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     }
 }
 
+// The sheet the cascade's input `in` is, NULL when `p` has no input of
+// that number: by the list of the layout in progress when the question is
+// about its cascade (`laying`, s_laying), else by what `p`'s last layout
+// left in its table (Sheet.input_entry).
+static const Sheet *page_input_sheet(const Page *p, bool laying, int32_t in)
+{
+    if (p == NULL || in < 0 || in >= (laying ? s_laying.entries : p->nsheets))
+        return NULL;
+    int32_t e = laying ? s_laying.entry[in] : p->sheets[in]->input_entry;
+    return e >= 0 && e < p->nsheets ? p->sheets[e] : NULL;
+}
+
 // ── Pictures a sheet names ──────────────────────────────────────────────
 
 // A background layer's url() resolved, as the cascade that chose it saw
@@ -12883,9 +12945,9 @@ static bool css_url(const Page *p, const flow_layer_t *l, char *out, size_t cap)
     const char *base = os64_page_base(page_model(p));
     int32_t in = l->sheet;
     if (in >= 0) {
-        if (in >= SHEETS_MAX || p->cascade == NULL)
+        const Sheet *sh = p->cascade != NULL ? page_input_sheet(p, false, in) : NULL;
+        if (sh == NULL)
             return false;
-        const Sheet *sh = &p->sheets[p->cascade_entry[in]];
         if (sh->url != NULL)
             base = sh->url;
     }
@@ -13892,8 +13954,9 @@ static bool webfonts_readable(const garb_face_src_t *s)
 // A url() source of a face resolved: against the sheet the rule was
 // written in, after its redirects, or the page's base for a `style`
 // element; held to the schemes yonder fetches, a blob: address's entry
-// taken when the font is sent for (BLOB_URLS.md).
-static bool webfonts_url(const Page *p, const int32_t *entry, const garb_font_face_t *f,
+// taken when the font is sent for (BLOB_URLS.md). `laying` says the face
+// is of the cascade of the layout in progress (page_input_sheet).
+static bool webfonts_url(const Page *p, bool laying, const garb_font_face_t *f,
                          const garb_face_src_t *s, char *out, size_t cap)
 {
     char written[OS64_FETCH_URL_MAX];
@@ -13903,9 +13966,9 @@ static bool webfonts_url(const Page *p, const int32_t *entry, const garb_font_fa
     written[s->len] = '\0';
     const char *base = os64_page_base(page_model(p));
     if (f->sheet >= 0) {
-        if (f->sheet >= SHEETS_MAX || entry == NULL)
+        const Sheet *sh = page_input_sheet(p, laying, f->sheet);
+        if (sh == NULL)
             return false;
-        const Sheet *sh = &p->sheets[entry[f->sheet]];
         if (sh->url != NULL)
             base = sh->url;
     }
@@ -13981,14 +14044,14 @@ static yonder_diag_t *webfonts_diag(const WebFonts *t, const Page *p)
 // there is none.
 // local() names a system font by its full name, and yonder's have none a
 // page writes: it is passed over to the next source.
-static int32_t webfonts_file(WebFonts *t, Page *p, const int32_t *entry, const garb_font_face_t *f,
+static int32_t webfonts_file(WebFonts *t, Page *p, bool laying, const garb_font_face_t *f,
                              int32_t face, uint8_t *face_use)
 {
     for (int32_t i = 0; i < f->nsrc; i++) {
         const garb_face_src_t *s = &f->src[i];
         char url[OS64_FETCH_URL_MAX];
         if (s->kind != GARB_FACE_URL || !webfonts_readable(s) ||
-            !webfonts_url(p, entry, f, s, url, sizeof(url)))
+            !webfonts_url(p, laying, f, s, url, sizeof(url)))
             continue;
         int32_t file = webfonts_find(t, url);
         const char *why = NULL;
@@ -14297,10 +14360,10 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
 {
     Page *p = ctx;
     // Canvas also resolves fonts between layouts. Its owning page keeps
-    // both the cascade and the sheet mapping needed for relative font URLs.
+    // the cascade, and its table the sheet mapping, needed for relative
+    // font URLs.
     bool laying = s_laying.cascade != NULL && s_env.ctx == p;
     const garb_cascade_t *cascade = laying ? s_laying.cascade : p != NULL ? p->cascade : NULL;
-    const int32_t *entry = laying ? s_laying.entry : p != NULL ? p->cascade_entry : NULL;
     WebFonts *t = page_web(p);
     bool root = t == &s_web;
     uint8_t *face_use = laying && root ? s_web.face_laying : NULL;
@@ -14393,7 +14456,7 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
             if (!webfonts_chosen(f, &families->names[k], bold, &pick) || f->nranges > (int32_t)OS64_TEXT_RANGES_MAX ||
                 !webfonts_meet(t, f))
                 continue;
-            int32_t file = webfonts_file(t, p, entry, f, i, face_use);
+            int32_t file = webfonts_file(t, p, laying, f, i, face_use);
             if (file < 0)
                 continue;
             bool ready = t->files[file].state == WF_READY, room = false;
@@ -15124,7 +15187,7 @@ static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
                 dt_put(&t, "format(%.*s) not read: %.*s", (int)s->format_len, s->format, (int)s->len, s->text);
             } else {
                 char url[OS64_FETCH_URL_MAX];
-                if (!webfonts_url(p, p->cascade_entry, f, s, url, sizeof(url))) {
+                if (!webfonts_url(p, false, f, s, url, sizeof(url))) {
                     dt_put(&t, "%.*s, an address yonder does not fetch", (int)s->len, s->text);
                 } else if (!shown) {
                     // The files are the shown page's: this page asked for none.
@@ -21794,8 +21857,10 @@ static SheetTable sheets_swap(Page *p, SheetTable t)
 // old table's job out of the new one. Sheets the scripts linked are fetched
 // and join when they arrive; the first paint does not wait for them. With
 // no `kept` the old table is freed, which only a Page with no cascade may
-// ask: a cascade names its sheets' objects, and its tree and the entries
-// (cascade_entry) index the table. Given `kept`, the old table is handed
+// ask: a cascade names its sheets' objects, and its tree names its inputs
+// by number, which the table turns into entries (Sheet.input_entry): the
+// new table has none of that until a layout is made over it. Given `kept`,
+// the old table is handed
 // back there, still whole, for the caller to free once a new cascade has
 // replaced the one built from it, or that cascade and its tree are freed
 // (frame_lay_out).
@@ -22694,7 +22759,6 @@ static bool script_rebuild(void)
         p->sheets_ready = next.sheets_ready;
         p->sheets_changed = next.sheets_changed;
         p->serial = next.serial;
-        os64_memcpy(p->cascade_entry, next.cascade_entry, sizeof(p->cascade_entry));
         p->rendered_version = version;
         g.hover_link = g.pressed_link = -1;
         // A rebuild can finish a zoom whose relayout waited for this
@@ -25098,7 +25162,7 @@ static bool frame_sheets_out(const Page *c)
     if (c->frame_sheets_due == 0)
         return false;
     for (int32_t e = 0; e < c->nsheets; e++)
-        if (c->sheets[e].waiting)
+        if (c->sheets[e]->waiting)
             return true;
     return false;
 }
@@ -29273,9 +29337,9 @@ static bool stream_sheets_hold(void)
     if (now < g.stream.sheets_due)
         return true;
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].waiting) {
-            p->sheets[e].lapsed = true;
-            p->sheets[e].holds = false;
+        if (p->sheets[e]->waiting) {
+            p->sheets[e]->lapsed = true;
+            p->sheets[e]->holds = false;
         }
     p->sheets_waiting = 0;
     return false;

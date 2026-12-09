@@ -3258,13 +3258,13 @@ static void sheet_parse_census(void) {
     SheetParse *other=sheet_parse_new();
     const char css[]="div{margin:1px}";
     check(other!=NULL && garb_parse_sheet_text(css,strlen(css),&other->parsed)==GARB_OK,"a parse no table names");
-    ++g.page.sheets[0].source->refs;          // held by another table too: still the page's
+    ++g.page.sheets[0]->source->refs;          // held by another table too: still the page's
     census_fill(&g.page,&sheet,false);
     e=census_owner_named(&sheet,"sheets");
     check(e!=NULL && e->bytes==own && e->aside!=NULL && e->aside_count==1 &&
         e->aside_bytes==os64_arena_stats(other->parsed.arena).reserved_bytes && e->aside_bytes>0,
         "a parse no table of the page names is beside its own, and a shared one is its own");
-    sheet_parse_release(g.page.sheets[0].source);
+    sheet_parse_release(g.page.sheets[0]->source);
     sheet_parse_release(other);
     census_fill(&g.page,&sheet,false);
     e=census_owner_named(&sheet,"sheets");
@@ -3281,7 +3281,7 @@ static void stylesheet_reuse(void) {
             "<h1 id=heading>old</h1>",false);
         const char css[]="@import '/child.css'; h1{color:#123456}";
         for (int32_t i=0; i<g.page.nsheets; i++) {
-            Sheet *sheet=&g.page.sheets[i];
+            Sheet *sheet=g.page.sheets[i];
             bool child=strstr(sheet->url,"child.css")!=NULL;
             const char *text=child?"h1{font-weight:bold}":css;
             sheet->source=sheet_parse_new();
@@ -3290,7 +3290,7 @@ static void stylesheet_reuse(void) {
         }
         check(g.page.nsheets==4 && page_lay_out(&g.page,800,600,g.zoom,&g.page),"duplicate links and imports lay out");
         const void *arenas[4];
-        for(int i=0; i<4; i++) arenas[i]=g.page.sheets[i].source->parsed.arena;
+        for(int i=0; i<4; i++) arenas[i]=g.page.sheets[i]->source->parsed.arena;
         check(os64_html_set_text(g.page.way.doc,probe_id("heading")->first_child,"new",3)==OS64_HTML_OK,
             "linked sheet fixture text changes");
         if(cut) cut_arm(&engine_cut, attempts+cut);
@@ -3298,16 +3298,16 @@ static void stylesheet_reuse(void) {
         cut_disarm(&engine_cut);
         if(!complete) {
             refused++;
-            check(g.page.sheets[0].source->parsed.arena==arenas[0] && g.page.sheets[0].ready,
+            check(g.page.sheets[0]->source->parsed.arena==arenas[0] && g.page.sheets[0]->ready,
                 "failed recascade keeps original linked parse");
             check(script_rebuild(),"linked parse survives failure and retry");
         }
         bool transferred=g.page.nsheets==4;
         for(int i=0; i<g.page.nsheets; i++) {
-            if(!g.page.sheets[i].source) { transferred=false; continue; }
+            if(!g.page.sheets[i]->source) { transferred=false; continue; }
             bool found=false;
-            for(int j=0; j<4; j++) found |= g.page.sheets[i].source->parsed.arena==arenas[j];
-            transferred &= found && g.page.sheets[i].ready && g.page.sheets[i].source->refs>0;
+            for(int j=0; j<4; j++) found |= g.page.sheets[i]->source->parsed.arena==arenas[j];
+            transferred &= found && g.page.sheets[i]->ready && g.page.sheets[i]->source->refs>0;
 
         }
         // An optional sheet metadata allocation can fail while geometry still
@@ -3316,7 +3316,7 @@ static void stylesheet_reuse(void) {
             check(g.page.nsheets<4,"sheet metadata refusal remains bounded");
         } else if(complete && !transferred) {
             bool omitted=false;
-            for(int i=0;i<g.page.nsheets;i++) omitted |= !g.page.sheets[i].ready;
+            for(int i=0;i<g.page.nsheets;i++) omitted |= !g.page.sheets[i]->ready;
             check(omitted,"refused import metadata may omit a sheet");
         } else {
             check(transferred,"ready duplicate parses and imports retain shared ownership");
@@ -7787,7 +7787,7 @@ static void sheets_wait_cases(void) {
           os64_streq(box_width(),"300"),
         "sheets: the sheet lands, and the script measures the styled box");
     check(sheet_submits==submits+1,"sheets: one job for the sheet across the page's life, from the stop to the arrival");
-    check(g.page.nsheets==1 && g.page.sheets[0].ready && flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
+    check(g.page.nsheets==1 && g.page.sheets[0]->ready && flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
         "sheets: the arrived page has the sheet the stream sent for, in its cascade");
     loop_drop();
     /* A link in the first slice is sent for after that slice, with no
@@ -7872,7 +7872,7 @@ static void sheets_wait_cases(void) {
     check(loop_settle() && g.page.tree!=NULL && flow_box_for(g.page.tree,probe_id("box"))->rect.w==120,
         "sheets: a style a script adds applies and one it removes does not");
     int added=0;
-    for(int32_t e=0;e<g.page.nsheets;e++) added+=g.page.sheets[e].node!=NULL;
+    for(int32_t e=0;e<g.page.nsheets;e++) added+=g.page.sheets[e]->node!=NULL;
     check(added==2,"sheets: each style element has one entry, however many looks found it");
     loop_drop();
     /* Found out of document order, applied in it: the style a script puts
@@ -7883,6 +7883,34 @@ static void sheets_wait_cases(void) {
     check(loop_settle() && g.page.tree!=NULL && flow_box_for(g.page.tree,probe_id("box"))->rect.w==200,
         "sheets: the cascade takes the sheets in document order, not the order they were found");
     loop_drop();
+    /* A table past one block of entries: the last sheet in the document
+     * is in the cascade of a page with more sheets than a block holds, and
+     * still is when a script puts as many again above it, which is what a
+     * page does that copies a template carrying its own style elements. */
+    {
+        static char many[64*1024];
+        int more=SHEETS_BLOCK+6;
+        size_t at=0;
+        for(int i=0;i<more;i++)
+            at+=(size_t)snprintf(many+at,sizeof(many)-at,"<style>.n%d{color:red}</style>",i);
+        snprintf(many+at,sizeof(many)-at,"<style id=last>#box{width:300px}</style>"
+            "<div id=box style='height:10px'></div><script>setTimeout(function(){"
+            "var last=document.getElementById('last');for(var i=0;i<%d;i++){var s=document.createElement('style');"
+            "s.textContent='.m'+i+'{color:blue}';last.parentNode.insertBefore(s,last);}},10);</script><p>tail</p>",more);
+        loop_page(many);
+        const flow_box_t *box=loop_settle() && g.page.tree!=NULL ? flow_box_for(g.page.tree,probe_id("box")) : NULL;
+        int ready=0;
+        for(int32_t e=0;e<g.page.nsheets;e++) ready+=g.page.sheets[e]->ready && g.page.sheets[e]->at==e;
+        check(box!=NULL && box->rect.w==300 && g.page.nsheets==more+1 && ready==more+1,
+            "sheets: a page with more sheets than a block of its table has every one in its cascade");
+        now_ms+=50; script_turn();
+        box=g.page.tree!=NULL ? flow_box_for(g.page.tree,probe_id("box")) : NULL;
+        ready=0;
+        for(int32_t e=0;e<g.page.nsheets;e++) ready+=g.page.sheets[e]->ready && g.page.sheets[e]->at==e;
+        check(box!=NULL && box->rect.w==300 && g.page.nsheets==2*more+1 && ready==2*more+1,
+            "sheets: as many again put above the last by a script leave it in the cascade");
+        loop_drop();
+    }
     /* The end of the parse looks again: a style below the last script is
      * in the table DOMContentLoaded measures against. */
     loop_page("<script>document.addEventListener('DOMContentLoaded',function(){var b=document.getElementById('box');"
@@ -9608,7 +9636,7 @@ static void diag_style_case(void) {
     probe_page(html,false);
     free(html);
     g.page.diag=diag_new_claimed("http://big.test/",1);
-    const garb_parsed_t *sheet=g.page.nsheets==1 ? &g.page.sheets[0].source->parsed : NULL;
+    const garb_parsed_t *sheet=g.page.nsheets==1 ? &g.page.sheets[0]->source->parsed : NULL;
     size_t parsed=sheet!=NULL ? os64_arena_stats(sheet->arena).used_bytes : 0;
     bool whole=sheet!=NULL && !sheet->incomplete;
     for(int i=0;i<8 && whole;i++) {
@@ -10784,6 +10812,14 @@ static void web_page_scripted(const char *html, bool scripts) {
     webfonts_feed(&g.page,&s_web,true);
 }
 static void web_page(const char *html) { web_page_scripted(html,false); }
+/* Stands in for a layout of the page in progress: its cascade, and the
+ * entry each of its inputs is as the page's table keeps it. */
+static void laying_as_page(void) {
+    static int32_t entry[SHEETS_BLOCK];
+    int32_t n=g.page.nsheets<SHEETS_BLOCK ? g.page.nsheets : SHEETS_BLOCK;
+    for(int32_t at=0; at<n; at++) entry[at]=g.page.sheets[at]->input_entry;
+    s_laying.cascade=g.page.cascade; s_laying.entry=entry; s_laying.entries=n;
+}
 static void web_drop(void) {
     webfonts_leave();
     pool_open=false; g.pool=NULL;
@@ -12337,7 +12373,7 @@ static void webfont_cases(void) {
         flow_family_name_t web={"Web",3};
         flow_family_list_t ask={.names=&web,.count=1,.generic=FLOW_GENERIC_SERIF};
         os64_text_font_t *const *list; size_t n; os64_font_face_info_t info;
-        s_laying.cascade=g.page.cascade; s_laying.entry=g.page.cascade_entry;
+        laying_as_page();
         int32_t files=s_web.nfiles; uint32_t handles=(uint32_t)s_web.nhandles;
         check(page_fonts(&other,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK &&
               s_web.nfiles==files && (uint32_t)s_web.nhandles==handles && strcmp(info.family,"Test Serif")==0,
@@ -12528,7 +12564,7 @@ static void webfont_cases(void) {
         flow_family_name_t names[]={{"test serif",10},{"Web",3}};
         flow_family_list_t ask={.names=names,.count=2,.generic=FLOW_GENERIC_SERIF};
         os64_text_font_t *const *list; size_t n; os64_font_face_info_t info, second;
-        s_laying.cascade=g.page.cascade; s_laying.entry=g.page.cascade_entry;
+        laying_as_page();
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK && n>=3 &&
               os64_text_font_info(list[1],&second)==OS64_FONT_OK && strcmp(info.family,"Test Serif")==0 &&
               strcmp(second.family,"Test Sans")==0,
@@ -12549,7 +12585,7 @@ static void webfont_cases(void) {
         names[34]=(flow_family_name_t){"test sans",9};
         flow_family_list_t ask={.names=names,.count=35,.generic=FLOW_GENERIC_SERIF};
         os64_text_font_t *const *list; size_t n; os64_font_face_info_t info;
-        s_laying.cascade=g.page.cascade; s_laying.entry=g.page.cascade_entry;
+        laying_as_page();
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK && strcmp(info.family,"Test Sans")==0,
               "web fonts: a system family named past 32 names is found");
         s_laying.cascade=NULL; s_laying.entry=NULL;
@@ -14370,7 +14406,7 @@ static void style_preload_cases(void)
         check(g.page.nsheets == 0 && g.page.preloads->bytes == strlen(css),
               "style preload: retained no-store response has not applied CSS");
         script_turn();
-        check(g.page.nsheets == 1 && g.page.sheets[0].waiting && nsheet_jobs == 1 && nfake_requests == 1,
+        check(g.page.nsheets == 1 && g.page.sheets[0]->waiting && nsheet_jobs == 1 && nfake_requests == 1,
               "style preload: onload activation queues parsing without another fetch");
         check(style_worker_land("/s.css", false), "style preload: activation worker consumes retained bytes");
         script_turn();
@@ -14386,7 +14422,7 @@ static void style_preload_cases(void)
     loop_page("<link id=pre rel=preload as=style href=pending.css><img id=box width=1920 height=1080><script>0</script>");
     check(loop_settle() && g.page.preloads && nsheet_jobs == 1, "style preload: pending request exists");
     check(os64_html_set_attr(g.page.way.doc, probe_id("pre"), "rel", "stylesheet", 10) == OS64_HTML_OK &&
-          script_rebuild() && g.page.nsheets == 1 && g.page.sheets[0].waiting && nsheet_jobs == 1,
+          script_rebuild() && g.page.nsheets == 1 && g.page.sheets[0]->waiting && nsheet_jobs == 1,
           "style preload: a consumer joins an in-flight request across a stylesheet rebuild");
     check(style_worker_land("/pending.css", true) && nsheet_jobs == 1,
           "style preload: pending handoff queues its parse");
@@ -14425,7 +14461,7 @@ static void style_preload_cases(void)
         check(style_worker_land("/fail.css", false), "style preload: failure is handed to the activated consumer");
         script_turn();
         check(probe_text_is("out", failure == 2 ? "EE" : "LE") && nfake_requests == requests &&
-              g.page.nsheets == 1 && !g.page.sheets[0].ready,
+              g.page.nsheets == 1 && !g.page.sheets[0]->ready,
               "style preload: fetch load and CSS failure differ; failure handoff never refetches");
         check(os64_html_set_attr(g.page.way.doc, probe_id("out"), "title", "changed", 7) == OS64_HTML_OK &&
               script_rebuild() && nsheet_jobs == 0 && nfake_requests == requests,
@@ -17511,7 +17547,7 @@ static void frames_script_cases(void) {
     (void)frame_land("https://fixture.test/f.html");
     for (int i=0;i<60;i++) { (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn(); }
     a=frames_of(&g.page,"a");
-    bool waits=a!=NULL && a->load==NULL && !a->load_begun && a->nsheets==1 && a->sheets[0].waiting;
+    bool waits=a!=NULL && a->load==NULL && !a->load_begun && a->nsheets==1 && a->sheets[0]->waiting;
     bool set=frames_js("document.getElementById('a').src='t.txt'");
     frames_turn();
     (void)frames_load_turn();
@@ -18361,13 +18397,13 @@ static void frames_load_event_cases(void) {
         (void)frame_land("https://fixture.test/f.html");
         for (int i=0;i<60;i++) { (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn(); }
         a=frames_of(&g.page,"a");
-        check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting && probe_text_is("out","-") &&
+        check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting && probe_text_is("out","-") &&
               (a->frame_events_owed&FRAME_OWES_LOAD),
               "frame load: a frame whose parse is over waits for the sheet it asked for");
         if (late) {
             now_ms=a->frame_sheets_due;
             frames_scripts_settle();
-            check(probe_text_is("out","f") && a->sheets[0].waiting,
+            check(probe_text_is("out","f") && a->sheets[0]->waiting,
                   "frame load: and loads at the sheets' deadline without it");
         } else {
             check(sheet_land("s.css","p{color:red}"),"frame load: the frame's sheet lands");
@@ -18539,7 +18575,7 @@ static void frames_load_event_cases(void) {
     load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
     fload_settle();
     a=frames_of(load_root(),"a");
-    check(os64_streq(load_log(),"-") && a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting &&
+    check(os64_streq(load_log(),"-") && a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting &&
           sheet_out("s.css") && load_count_true(load_root()),
           "frame load sheets: a frame parsed whole waits for the sheet it names, asked for at its parse's end");
     check(sheet_land("s.css","p{color:red}"),"frame load sheets: the sheet lands");
@@ -18559,9 +18595,9 @@ static void frames_load_event_cases(void) {
         a=frames_of(load_root(),"a");
         if (a!=NULL && a->load==NULL) break;
     }
-    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting && os64_streq(load_log(),"-"),
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting && os64_streq(load_log(),"-"),
           "frame load sheets: the pass that ends the parse has asked for the sheet");
-    check(sheet_land("s.css","p{color:red}") && !a->sheets[0].waiting,"frame load sheets: it lands in that pass");
+    check(sheet_land("s.css","p{color:red}") && !a->sheets[0]->waiting,"frame load sheets: it lands in that pass");
     fload_settle();
     check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
           "frame load sheets: and the iframe's load and the page's follow it");
@@ -18575,7 +18611,7 @@ static void frames_load_event_cases(void) {
     load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
     fload_settle();
     a=frames_of(load_root(),"a");
-    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0].waiting && a->sheets_waiting==0 &&
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting && a->sheets_waiting==0 &&
           (a->frame_events_owed&FRAME_OWES_LOAD) && os64_streq(load_log(),"-"),
           "frame load print sheet: a print sheet holds the frame's load and not its layout");
     pictures_schedule();
@@ -18598,7 +18634,7 @@ static void frames_load_event_cases(void) {
         load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
         fload_settle();
         a=frames_of(load_root(),"a");
-        check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0].waiting && os64_streq(load_log(),"-"),
+        check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0]->waiting && os64_streq(load_log(),"-"),
               "frame load print sheet past: the frame's load is judged held");
         now_ms=a->frame_sheets_due+(uint64_t)late;
         uint64_t past_was=s_cost.past[PAST_TIMERS];
@@ -18607,7 +18643,7 @@ static void frames_load_event_cases(void) {
               late ? "frame load print sheet past: a tick after the deadline, the schedule's next wake is its retry"
                    : "frame load print sheet past: at the deadline, the schedule's next wake is its retry");
         fload_settle();
-        check(os64_streq(load_log(),"a,page") && a->sheets[0].waiting && load_count_true(load_root()),
+        check(os64_streq(load_log(),"a,page") && a->sheets[0]->waiting && load_count_true(load_root()),
               "frame load print sheet past: the pass the retry wakes releases the load, the sheet still out");
         past_was=s_cost.past[PAST_TIMERS];
         pictures_schedule();
@@ -18624,7 +18660,7 @@ static void frames_load_event_cases(void) {
     load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
     fload_settle();
     a=frames_of(load_root(),"a");
-    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0].waiting && a->frames_loading==1 &&
+    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0]->waiting && a->frames_loading==1 &&
           os64_streq(load_log(),"-"),
           "frame load print sheet held twice: the frame's load waits for its sheet and its own frame");
     now_ms=a->frame_sheets_due+1;
@@ -18649,7 +18685,7 @@ static void frames_load_event_cases(void) {
               "document.getElementById('a').src='p.html'})</script>");
     fload_settle();
     a=frames_of(load_root(),"a");
-    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0].waiting &&
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0]->waiting &&
           !a->frame_counted && load_root()->frames_wait_due==0 && os64_streq(load_log(),"a,page"),
           "frame load print sheet: a frame navigated after the page's load waits for its print sheet");
     pictures_schedule();
@@ -18657,7 +18693,7 @@ static void frames_load_event_cases(void) {
     check(ticker_due==print_due,"frame load print sheet: its deadline is the loop's next wake");
     now_ms=print_due;
     fload_settle();
-    check(os64_streq(load_log(),"a,page,a") && a->sheets[0].waiting && load_count_true(load_root()),
+    check(os64_streq(load_log(),"a,page,a") && a->sheets[0]->waiting && load_count_true(load_root()),
           "frame load print sheet: its load fires at the deadline, the sheet still out");
     uint64_t past_was=s_cost.past[PAST_TIMERS];
     pictures_schedule();
@@ -18746,7 +18782,7 @@ static void frames_load_event_cases(void) {
     }
     a=frames_of(load_root(),"a");
     Page *c=a!=NULL ? frames_of(a,"c") : NULL;
-    check(os64_streq(load_log(),"-") && c!=NULL && c->nsheets==1 && c->sheets[0].waiting && a->frames_loading==1,
+    check(os64_streq(load_log(),"-") && c!=NULL && c->nsheets==1 && c->sheets[0]->waiting && a->frames_loading==1,
           "frame load look: the inner frame waits for its sheet, the outer for it");
     uint64_t before=now_ms;
     check(sheet_land("s.css","p{color:red}"),"frame load look: the sheet lands");
@@ -18818,7 +18854,7 @@ static void frames_load_event_cases(void) {
         (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn();
     }
     a=frames_of(&g.page,"a");
-    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->nsheets==1 && a->sheets[0].waiting &&
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->nsheets==1 && a->sheets[0]->waiting &&
           g.page.frames_loading==1,
           "frame load host gone: a frame's load step waits for its sheet, the page for the frame");
     yonder_scripts_free(g.page.scripts);
@@ -19349,7 +19385,7 @@ static void frames_resource_cases(void) {
               "frames resources: mid-parse, the sheet the parse has revealed is asked for under the frame's serial, "
               "from its document; no model yet");
         a->frame_owed=false;
-        check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0].source!=NULL && a->frame_owed &&
+        check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0]->source!=NULL && a->frame_owed &&
               g.page.nsheets==0,
               "frames resources: the sheet's arrival is the frame's and marks it, not the page on screen");
         (void)frames_load_settle(NULL);
@@ -19651,7 +19687,7 @@ static void frames_layout_round(bool measure) {
             pictures_schedule();
             check(s_frames_layout_owed && s_frames_sheets_due==0,"frames layout: the deadline passed, the ticker marks the frames");
             (void)frames_lay_all();
-            check(a->tree!=NULL && a->sheets_waiting==0 && a->nsheets==1 && a->sheets[0].lapsed,
+            check(a->tree!=NULL && a->sheets_waiting==0 && a->nsheets==1 && a->sheets[0]->lapsed,
                   "frames layout: past the deadline the frame is laid out without the sheet, which has lapsed");
             (void)sheet_land("s.css","p{color:red}");
         }
@@ -20053,7 +20089,7 @@ static void frames_layout_round(bool measure) {
           "frames layout: the box given area past the deadline");
     (void)script_rebuild();
     (void)frames_lay_all();
-    check(a->tree!=NULL && a->nsheets==1 && a->sheets[0].lapsed,
+    check(a->tree!=NULL && a->nsheets==1 && a->sheets[0]->lapsed,
           "frames layout: a box gaining area past the deadline is laid out without waiting again");
     (void)sheet_land("s.css","p{color:red}");
     frames_load_drop();
