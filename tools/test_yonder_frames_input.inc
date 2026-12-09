@@ -1941,9 +1941,11 @@ static const os64_page_control_t *fi_control(const Page *p, const char *id) {
 /* THE TREE A DISPATCH LEAVES (frame_input_still, pointer_still,
  * inputs_run): a frame's handler for each kind of input a person makes
  * there asks the window to go to a local file, by the parent's own
- * function or by setting parent.location or top.location. A frame's task
- * may not navigate the page round it (libdom's navigation authority, the
- * policy IFRAME.md's C.3 gives it), so each ask is refused there and then,
+ * function or by setting parent.location or top.location. The frame is
+ * the page's own origin, so its ask is accepted where it is made (HTML's
+ * familiar-with, IFRAME.md § As built, F.7.22), throws nothing, and waits
+ * for the frames' turn; there the page, which is from the network, may not
+ * go to a file (libway's refusal, one "link refused" line on the record),
  * and the input ends in the tree it began in, nothing of it read after a
  * page departed (ASan reads freed memory as a failure). The page round
  * the frame may take the window elsewhere itself in the middle of the
@@ -1986,17 +1988,16 @@ static void fi_still(bool modern) {
                 if (k==6 || k==8) fi_click(600,300);
                 if (k==9) fi_key('\r');
             }
-            char want[64];
-            snprintf(want,sizeof(want),"%s|SecurityError",kinds[k]);
-            snprintf(what,sizeof(what),"a frame's %s handler asking the window to a local file by %s is refused, "
+            snprintf(what,sizeof(what),"a frame's %s handler asking the window to a local file by %s throws nothing, "
                      "and its input ends in its tree",kinds[k],asks[v]);
-            check(a!=NULL && page_of_identity(id)==a && fi_log_is(a,want) && scripts_live() && !g.stream.active &&
+            check(a!=NULL && page_of_identity(id)==a && fi_log_is(a,kinds[k]) && scripts_live() && !g.stream.active &&
                   os64_streq(g.page.way.url,"https://fixture.test/page"),fi_name(name,sizeof(name),what));
-            if (a==NULL || page_of_identity(id)!=a || !fi_log_is(a,want)) fi_report(what,a);
+            if (a==NULL || page_of_identity(id)!=a || !fi_log_is(a,kinds[k])) fi_report(what,a);
             (void)loop_settle();
             fi_settle();
-            check(page_of_identity(id)==a && os64_streq(g.page.way.url,"https://fixture.test/page"),
-                  fi_name(name,sizeof(name),"and the window stays where it was"));
+            check(page_of_identity(id)==a && os64_streq(g.page.way.url,"https://fixture.test/page") &&
+                  frames_record_times("link refused")==1,
+                  fi_name(name,sizeof(name),"and at the frames' turn the file is refused, the window where it was"));
             frames_load_drop();
         }
 

@@ -1375,7 +1375,9 @@ Shift+Tab into and out of a frame and a frame in a frame with the queued
 events' order, a key, a press, the frame going with its field focused,
 reset, Enter, a script's value and `focus()` in a frame, a frame's
 handler for each kind of input asking the window to a local file
-(refused, the input ending in its tree, under ASan), a frame re-inserted
+(asked without a throw, the frame being the page's origin, and refused at
+the frames' turn since a page from the network may not go to a file; the
+input ending in its tree, under ASan), a frame re-inserted
 by its own handler sending nothing, a press on a button's span, a
 scriptless frame's controls with scripts on and off, the first click on a
 checkbox, choice in a list, key in a field and click on a button in a
