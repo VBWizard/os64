@@ -6475,7 +6475,7 @@ static void frame_document_leave(Page *c)
     c->laid_zoom = 0;
     c->laid_ticks = 0;
     c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
-    c->frame_model_said = c->frame_owed =c->frame_restage_owed = c->frame_boxless = false;
+    c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
     os64_memset(&c->frame_judged, 0, sizeof(c->frame_judged));
     s_frames_owed = true;
 }
