@@ -47,7 +47,9 @@ static JSValue location_cross_call(JSContext *ctx, JSValueConst self, int argc,
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (!dom) return JS_EXCEPTION;
     /* Cross-origin descriptor functions perform the IDL operation on their
-     * captured object, regardless of the receiver supplied to call/apply. */
+     * captured object, regardless of the receiver supplied to call/apply.
+     * Made for one reader, in its realm, and run there (patch 0051), as
+     * window_cross_call's are. */
     return location_member(dom, ctx, data[1], argc ? argv[0] : JS_UNDEFINED,
         magic == 0 ? L_HREF : L_REPLACE, magic == 0);
 }
@@ -63,7 +65,7 @@ static JSValue location_cached_function(DLocationExotic *e, JSContext *ctx,
     JSContext *realm = os64_js_realm_context(source->realm, OS64_JS_ABI_ID, &out);
     if (!realm) { d_free(e->dom, entry); return navigation_denied(ctx); }
     JSValue data[] = {e->dom->anchor->value, e->dom->location->value};
-    JSValue function = JS_NewCFunctionData(realm, location_cross_call, 1, (int)key, 2, data);
+    JSValue function = JS_NewCFunctionDataOwnRealm(realm, location_cross_call, 1, (int)key, 2, data);
     if (JS_IsException(function)) { d_free(e->dom, entry); return JS_EXCEPTION; }
     DValue *held = d_retain(e->dom, ctx, function);
     if (!held) { d_free(e->dom, entry); return d_error(ctx, "QuotaExceededError", "Location descriptor hold refused"); }

@@ -50,10 +50,12 @@ security boundary. Native ordering is the host's list order; mapping DOM
 container insertion/reordering into that list belongs to the frame adapter.
 
 Cross-origin descriptor caches distinguish accessing binding, relevant target
-binding and property key. Each descriptor owns an anonymous builtin in the
-accessing realm. It performs the original IDL operation on the captured Window,
-ignoring an alternate receiver. Noncallable original method values are cached
-as values; a callable author replacement does not replace the IDL steps.
+binding and property key. Each descriptor owns a builtin in the accessing
+realm (a method's named for its operation). It performs the original IDL
+operation on the captured Window, ignoring an alternate receiver, and is made
+for the key alone: whatever the target stored under a method's name, an object
+or a replacement function, is never read (IFRAME.md, F.7.21, and the table
+after it).
 Replacement changes the target key for new lookups. Retained getters keep the
 old relevant Window: its Location remains distinct, and its detached parent
 and top are null. Location setters use retained Location routing and recheck
