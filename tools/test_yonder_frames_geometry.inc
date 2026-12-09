@@ -47,6 +47,7 @@ static void frames_view_rule(const char *html_type);
 static void frames_view_lost(const char *html_type);
 static void frames_view_nested(const char *html_type);
 static void frames_doc_slot(const char *html_type);
+static void frames_observers_parent(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
         return;
@@ -220,6 +221,7 @@ static void frames_geometry_round(void) {
     frames_load_drop();
 
     frames_doc_slot(html_type);
+    frames_observers_parent(html_type);
 
     /* A frame that never had a tree (display:none from the start): its
      * canvas's damage is acknowledged unseen, so a later visit has nothing
@@ -1249,4 +1251,41 @@ static void frames_reads_unshown(const char *html_type) {
         loop_drop();
         fake_fetch_reset();
     }
+}
+/* A PARENT'S OBSERVERS REACHING INTO A FRAME (F9F2_RULING.md, A): a
+ * parent's ResizeObserver on an element of its frame, and its
+ * IntersectionObserver whose root is the frame's document, ask the frame's
+ * provider in the parent's step. The frame's document answers its kind's
+ * empty success, each pair or target as one with no box, and the parent's
+ * own observations are made in the same step: a frame's document never
+ * refuses the step for the observations around it. */
+static void frames_observers_parent(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/o.html",200,html_type,
+                "<style>body{margin:0}</style><div id=t style='width:120px;height:40px'></div>"
+                "<script>var here=1</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><div id=own style='width:30px;height:10px'></div>"
+                     "<iframe id=a src=o.html></iframe>","https://fixture.test/page",true);
+    frames_reads_settle();
+    Page *a=frames_of(&g.page,"a");
+    if (a==NULL || a->tree==NULL || a->frame_host==NULL) {
+        check(false,"frames observers: the frame is laid out with a host");
+        frames_load_drop();
+        return;
+    }
+    check(frames_js("var D=document.getElementById('a').contentDocument;window.seen=[];"
+                    "window.R=new ResizeObserver(function(es){es.forEach(function(e){"
+                    "seen.push('ro:'+e.target.id+':'+e.contentRect.width+'x'+e.contentRect.height)})});"
+                    "R.observe(document.getElementById('own'));R.observe(D.getElementById('t'))") &&
+          io_turns() && os64_streq(frames_read("seen.join(' ')"),"ro:own:30x10 ro:t:0x0") &&
+          !yonder_scripts_resizes_owed(g.page.scripts),
+          "frames observers: a parent's ResizeObserver on a frame's element reports its own target in the same step");
+    check(frames_js("R.disconnect();var D=document.getElementById('a').contentDocument;window.seen=[];"
+                    "new IntersectionObserver(function(es){es.forEach(function(e){"
+                    "seen.push('frame:'+e.target.id+':'+e.isIntersecting)})},{root:D}).observe(D.getElementById('t'));"
+                    "new IntersectionObserver(function(es){es.forEach(function(e){"
+                    "seen.push('own:'+e.target.id+':'+e.isIntersecting)})}).observe(document.getElementById('own'))") &&
+          io_turns() && os64_streq(frames_read("seen.join(' ')"),"frame:t:false own:own:true") &&
+          !yonder_scripts_intersections_owed(g.page.scripts),
+          "frames observers: a parent's IntersectionObserver rooted in a frame's document leaves its own observer reporting");
+    frames_load_drop();
 }

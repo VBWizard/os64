@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One deliberate break at a time to what a frame's script reads (IFRAME.md
 F.9.5, F9f-1, the as-built paragraphs for a frame's reads, its view, its
-document's Page and its canvas), against the scripted-page host's frames
+document's Page and its canvas, and the observers' providers asked of a
+frame's document, F9f-2a), against the scripted-page host's frames
 cases: a mutant is CAUGHT when they fail, and MISSED when they pass,
 which means a test is missing and gets written. A build failure is neither.
 
@@ -87,7 +88,11 @@ mutants = [
     # Codex R3 2: a frame with nothing laid out answers each kind's empty success.
     ('unlaid-svg-throws', Y, 'return read_unlaid_answers(doc)?OS64_GEOMETRY_OK:OS64_GEOMETRY_ENGINE_ERROR;',
                                'return OS64_GEOMETRY_ENGINE_ERROR;', CASES),
-    ('unlaid-answers-nothing', Y, '    return doc != page_doc(&g.page) && frame_of_doc(doc) != NULL;\n}\n\nstatic bool view_scroll(',
+    ('intersections-frame-refuses', Y, '    (void)cost;\n    const os64_html_document_t *doc = opaque;\n    if (doc != NULL && doc != page_doc(&g.page) && frame_of_doc(doc) != NULL) {',
+                                         '    (void)cost;\n    const os64_html_document_t *doc = opaque;\n    if (0) {', CASES),
+    ('resizes-frame-refuses', Y, 'os64_dom_geometry_stats_t *cost)\n{\n    const os64_html_document_t *doc = opaque;\n    if (doc != NULL && doc != page_doc(&g.page) && frame_of_doc(doc) != NULL) {',
+                                   'os64_dom_geometry_stats_t *cost)\n{\n    const os64_html_document_t *doc = opaque;\n    if (0) {', CASES),
+    ('unlaid-answers-nothing', Y,'    return doc != page_doc(&g.page) && frame_of_doc(doc) != NULL;\n}\n\nstatic bool view_scroll(',
                                     '    return (void)doc, false;\n}\n\nstatic bool view_scroll(', CASES),
     ('walk-view-unfound', Y, '    if (c->parent->tree != NULL)\n        frame_view_found(c, c->frame_boxless ?',
                                '    if (0)\n        frame_view_found(c, c->frame_boxless ?', CASES),
