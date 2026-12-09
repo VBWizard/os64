@@ -40,9 +40,15 @@ root = pathlib.Path(__file__).resolve().parent.parent
 args.logs.mkdir(parents=True, exist_ok=True)
 
 # The door's cases, and the families that hold the observers' rules outside
-# frames: a target in another window, a retired document's targets.
-CASES = ' && '.join('bash tools/test_dom_host.sh ' + family for family in
-                    ('--frames-door', '--realms', '--realm-retirement', '--intersection', '--resize'))
+# frames: a target in another window, a retired document's targets. Each
+# command is written whole: tools/mutants_parallel.py reads the suites to
+# run unmutated from this text, and a command assembled here would read to
+# it as the whole DOM host suite.
+CASES = ('bash tools/test_dom_host.sh --frames-door && '
+         'bash tools/test_dom_host.sh --realms && '
+         'bash tools/test_dom_host.sh --realm-retirement && '
+         'bash tools/test_dom_host.sh --intersection && '
+         'bash tools/test_dom_host.sh --resize')
 IO = 'userland/libdom/intersection.c'
 RO = 'userland/libdom/resize.c'
 CORE = 'userland/libdom/core.c'
