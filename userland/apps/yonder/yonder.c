@@ -1272,9 +1272,12 @@ typedef struct Page {
     os64_page_t *plain_model;
     // The tree it holds, and the count of trees given (s_trees_given) when
     // it was given it, which a frame compares to learn its parent was laid
-    // out since it last looked at its box (frames_lay_out).
+    // out since it last looked at its box (frames_lay_out). The last tree
+    // given while an animation's work was on the stack (s_motion_work) is
+    // `motion_tree_given`'s, 0 for none: a frame laid out again after it
+    // carries that work's provenance (frame_lay_out).
     flow_tree_t *tree;
-    uint64_t tree_given;
+    uint64_t tree_given, motion_tree_given;
     // The page's animations as its tree shows them (flow/flow.h): made
     // empty when it is first laid out to be shown (page_timeline), and
     // replaced each time a tree its layout built is (page_show). The tree
@@ -2113,6 +2116,23 @@ static bool page_rebuild_owed(const Page *p)
 // frame marked going.
 static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
 
+// An animation's work is on the stack: a tick, or a layout an animation
+// asked for, and everything either calls, whatever page it marks. Set
+// where that work begins and put back as it was where it ends
+// (motion_work_begin, motion_work_end), so work begun inside it stays
+// inside it; read where a whole mark is recorded (mark_whole) and where a
+// tree is given (page_tree_given).
+static bool s_motion_work;
+
+// Page `p` given a tree (tree_given), by an animation's work or not
+// (motion_tree_given).
+static void page_tree_given(Page *p)
+{
+    p->tree_given = ++s_trees_given;
+    if (s_motion_work)
+        p->motion_tree_given = p->tree_given;
+}
+
 // The tree a Page holds from now on, and with it the animations its layout
 // built (flow_timeline_commit): the old tree goes first, since it points
 // into the timeline they replace.
@@ -2124,7 +2144,7 @@ static void page_show(Page *p, flow_tree_t *tree)
     if (p->tree != tree)
         tree_free(p->tree);
     p->tree = tree;
-    p->tree_given = ++s_trees_given;
+    page_tree_given(p);
     flow_timeline_commit(&p->timeline, tree);
     webfonts_families_shown(p);
 }
@@ -2258,9 +2278,6 @@ static const char *s_marking_named;
 // says a mark is one.
 static uint64_t s_face_stamp;
 static bool s_tick_marking;
-// A frame's layout its animations asked for is marking what it shows
-// (frame_lay_out), for whole_forced.
-static bool s_motion_marking;
 // A video's new picture marks its box: no group holding a video is kept
 // (paint.c spoil), so no kept drawing changed and the stamp holds.
 static bool s_video_marking;
@@ -3433,7 +3450,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     if (reclaim != NULL && reclaim != p) {
         tree_free(p->tree);
         p->tree = fresh;
-        p->tree_given = ++s_trees_given;
+        page_tree_given(p);
     } else {
         page_show(p, fresh);
     }
@@ -6540,7 +6557,7 @@ static void frame_scroll_to_fragment(Page *c)
 // still stands (frame_refusal_holds) in a box of the same size is not
 // tried again, so a refusal stands under any root by construction, and it
 // answers a layout its animations owe (motion_owed), which is not made.
-static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
+static void frame_lay_out_run(Page *c, os64_gui_rect_t box, uint32_t zoom)
 {
     if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {
         c->motion_owed = c->motion_owed_tick = false;
@@ -6637,12 +6654,27 @@ static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
         frame_scroll_to_fragment(c);
         c->frame_fragment[0] = '\0';
     }
-    // What a layout its animations asked for shows is their own mark
-    // (whole_forced).
-    s_motion_marking = for_motion;
     frames_mark(c, NULL);
-    s_motion_marking = false;
     css_pictures(c);
+}
+
+// Frame `c`'s layout (frame_lay_out_run) as an animation's work
+// (s_motion_work) when its own animations asked for it (motion_owed), or
+// when its parent was given a tree by an animation's work since it last
+// looked at its box (motion_tree_given, frame_parent_tree): a parent's
+// animation that resized it. A layout owed for something else besides is
+// still counted the animation's, which errs toward charging it.
+static bool motion_work_begin(void);
+static void motion_work_end(bool was);
+static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
+{
+    if (!c->motion_owed && c->parent->motion_tree_given <= c->frame_parent_tree) {
+        frame_lay_out_run(c, box, zoom);
+        return;
+    }
+    bool was = motion_work_begin();
+    frame_lay_out_run(c, box, zoom);
+    motion_work_end(was);
 }
 
 // THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
@@ -6762,60 +6794,85 @@ typedef enum {
 static WholeBy s_whole_by;
 static os64_gui_rect_t s_parts_reach;
 
-// Whether a mark of the whole view by `by` FORCES the paint (s_whole_forced):
-// the whole view is something else's to paint, a scroll's, a layout's, and
-// no animation's frame is charged for it (motion_painted; PILE3.md § Before
-// a whole view is painted: "its paint is the scroll's"). Every reason, and
-// whether the animations that share the paint are charged for it:
-//   parts that reached across the view (WHOLE_PARTS)      charged
-//   an animations' layout that could not repaint only
-//     what it changed (WHOLE_REFUSED)                     charged
-//   one part as big as the view (WHOLE_BIG_PART)          charged
-//   the canvas's background (WHOLE_BACKDROP)              charged when a tick
-//     marks it (s_tick_marking), forced when a picture's frame does
-//   a frame's change under a group or a matrix, or past
-//     32 bits (WHOLE_FRAME)                               charged when the
-//     frame's tick or its animations' layout marks it (s_tick_marking,
-//     s_motion_marking), forced when anything else of the frame's does
-//   the page's layout (WHOLE_LAYOUT)                      forced
-//   a script's rebuild (WHOLE_SCRIPT)                     forced
-//   a scroll, the page's or a box's (WHOLE_SCROLL)        forced
-//   a picture arriving or moving (WHOLE_PICTURE)          forced
-//   a face arriving (WHOLE_FACE)                          forced
-//   the window: its size, its bars, a page arriving, the
-//     settings (WHOLE_WINDOW)                             forced
-//   libui's own marks: a hover, a focus (WHOLE_TOOLKIT)   forced, said by
-//     the paint (paint_counted), since libui marks without mark_whole
-// The three that grew from parts stay charged, so an animation too costly
-// by its own parts is still paused. A page whose every display frame is
-// forced whole (a scroll held down) is charged no paint while that lasts,
-// and is measured again at its first frame of parts.
+// A FORCED WHOLE VIEW IS NO ANIMATION'S COST, AND A CHARGED ONE WINS. A
+// display frame's paint of the whole view is FORCED when something other
+// than an animation made it whole, a scroll's, a layout's: no animation's
+// frame is charged for it (motion_painted; PILE3.md § Before a whole view
+// is painted: "its paint is the scroll's"). It is CHARGED when anything an
+// animation did made it whole, and a paint is exempt only when some whole
+// mark of its display frame was forced and none was charged
+// (s_whole_forced, s_whole_charged; whole_take). Who made a mark is not
+// read from the door it came through: while an animation's work is on the
+// stack (s_motion_work: a tick, a layout its animations asked for, a
+// frame's layout after a tree an animation's work gave its parent), every
+// whole mark is charged, whatever function makes it and whichever page it
+// is for. Outside that work a mark is charged by its reason
+// (whole_forced): those that grew from parts, so an animation too costly
+// by its own parts is still paused, whoever marked them. Every way the
+// view becomes whole, and what says who made it:
+//   mark_whole, by its reason, the flag read as the mark is recorded:
+//     parts that reached across the view (WHOLE_PARTS,
+//       said by the paint, paint_counted)               charged
+//     an animations' layout that could not repaint only
+//       what it changed (WHOLE_REFUSED)                 charged
+//     one part as big as the view (WHOLE_BIG_PART)      charged
+//     the canvas's background (WHOLE_BACKDROP): a tick's
+//       mark, or a picture's frame                      forced outside the work
+//     a frame's change under a group or a matrix, or
+//       past 32 bits (WHOLE_FRAME; frames_mark and
+//       frame_place_mark)                               forced outside the work
+//     the page's layout (WHOLE_LAYOUT)                  forced outside the work
+//     a script's rebuild (WHOLE_SCRIPT)                 forced outside the work
+//     a scroll, the page's or a box's (WHOLE_SCROLL)    forced outside the work
+//     a picture arriving or judged (WHOLE_PICTURE)      forced outside the work
+//     a face arriving (WHOLE_FACE)                      forced outside the work
+//     the window: its size, a bar shown, the full
+//       screen's rows, the badge, a page arriving, its
+//       controls dropped, the dark and motion settings
+//       (WHOLE_WINDOW)                                  forced outside the work
+//   libui marked directly (os64_ui_mark_dirty and libui's own calls: a
+//     control hidden or shown marks its parent, the window; a control's own
+//     mark; a player's; the bars'; a focus or a hover; the window laid
+//     out): inside the work, the view found whole at the work's end and not
+//     at its start is charged (motion_work_end); outside it, a whole view
+//     the paint finds that no mark_whole made is libui's (WHOLE_TOOLKIT),
+//     charged too, since with no mark_whole nothing forced the paint, and
+//     an animation that shares it is charged as any paint of parts is.
+//   a backdrop widening the parts it reaches to the view (backdrop_damage,
+//     at the paint, outside any work): charged, as parts that grew are,
+//     whoever marked them; it is asked of the parts' reach, which a whole
+//     mark does not hide, so a scroll in the same display frame cannot.
+// What none of these sees: libui's own marks inside the work when the view
+// was whole already as the work began, which leave the list as it was;
+// mark_whole's and the parts' are seen whatever the order.
+// A page whose every display frame is forced whole (a scroll held down) is
+// charged no paint while that lasts, and is measured again at its first
+// frame that is not.
 static bool whole_forced(WholeBy by)
 {
     switch (by) {
     case WHOLE_PARTS:
     case WHOLE_REFUSED:
     case WHOLE_BIG_PART:
+    case WHOLE_TOOLKIT:
         return false;
     case WHOLE_BACKDROP:
     case WHOLE_FRAME:
-        return !s_tick_marking && !s_motion_marking;
     case WHOLE_LAYOUT:
     case WHOLE_SCRIPT:
     case WHOLE_SCROLL:
     case WHOLE_PICTURE:
     case WHOLE_FACE:
     case WHOLE_WINDOW:
-    case WHOLE_TOOLKIT:
     case WHOLE_COUNT:
         break;
     }
     return true;
 }
 
-// Whether a mark since the last paint forced the whole view (whole_forced),
-// taken by the paint (glass_paint).
-static bool s_whole_forced;
+// Whether a whole mark since the last paint was forced, and whether one was
+// charged (whole_forced, s_motion_work), taken by the paint (whole_take).
+static bool s_whole_forced, s_whole_charged;
 
 // What changed the view from one `--damage-check` to the next (the
 // second's own rebuild or tick included), for a check that differs: a
@@ -6838,9 +6895,10 @@ static bool s_damage_marking;
 // A frame's change is being marked (frames_mark), for the parts' count.
 static bool s_marking_frame;
 
-// The whole view marked for repainting, by what (s_whole_by), and whether
-// that forces the paint (s_whole_forced): `root` marks the window's every
-// widget, the view among them.
+// The whole view marked for repainting, by what (s_whole_by), charged or
+// forced (s_whole_charged, s_whole_forced): charged inside an animation's
+// work, else as its reason says (whole_forced). `root` marks the window's
+// every widget, the view among them.
 static void mark_whole(WholeBy by, bool root)
 {
     if (!s_tick_marking)
@@ -6848,8 +6906,52 @@ static void mark_whole(WholeBy by, bool root)
     s_damage_since.whole[by]++;
     if (s_whole_by == WHOLE_PARTS)
         s_whole_by = by;
-    s_whole_forced = s_whole_forced || whole_forced(by);
+    if (s_motion_work || !whole_forced(by))
+        s_whole_charged = true;
+    else
+        s_whole_forced = true;
     os64_ui_mark_dirty(&g.ui, root ? &g.root : &g.view);
+}
+
+// Whether libui's list covered the view as the outermost animation's work
+// began (motion_work_begin).
+static bool s_motion_work_found_whole;
+
+// An animation's work begins (s_motion_work): the flag's old value is
+// returned for motion_work_end to put back, and the outermost work notes
+// whether the view is whole already.
+static bool motion_work_begin(void)
+{
+    bool was = s_motion_work;
+    if (!was)
+        s_motion_work_found_whole = os64_ui_dirty_covers(&g.ui, g.view.bounds);
+    s_motion_work = true;
+    return was;
+}
+
+// An animation's work ends, the flag put back as motion_work_begin found
+// it. The outermost work that leaves the view whole where it found it not
+// made it whole, through whatever door, libui's own included: charged.
+static void motion_work_end(bool was)
+{
+    if (!was && !s_motion_work_found_whole && os64_ui_dirty_covers(&g.ui, g.view.bounds))
+        s_whole_charged = true;
+    s_motion_work = was;
+}
+
+// The paint's take of what marked the view since the last one: the first
+// whole mark (`by`, s_whole_by), the parts' reach (`reach`,
+// s_parts_reach), each started again, and whether the paint is FORCED:
+// some whole mark was forced and none charged.
+static bool whole_take(WholeBy *by, os64_gui_rect_t *reach)
+{
+    *by = s_whole_by;
+    *reach = s_parts_reach;
+    bool forced = s_whole_forced && !s_whole_charged;
+    s_whole_by = WHOLE_PARTS;
+    s_parts_reach = (os64_gui_rect_t){0, 0, 0, 0};
+    s_whole_forced = s_whole_charged = false;
+    return forced;
 }
 
 // Whether a change inside `box` cannot be bounded by where the box lies:
@@ -16611,7 +16713,7 @@ static void tick_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
 // instead, the ticks' frame with its paint, costing the tick's work too
 // (LAID_FOR_TICK, motion_carried); with the
 // layouts stopped by what they cost, the ticks stop too, said where they
-// failed (say_failed).
+// failed (say_failed). All of it is an animation's work (motion_work_begin).
 static void tick_page_run(uint64_t now, bool frame);
 
 // The elements a tick changed, named for the record (flow_motion_ticked):
@@ -16686,7 +16788,9 @@ static void tick_named(void *ctx, const os64_html_node_t *node, uint8_t pseudo, 
 static void tick_page(uint64_t now, bool frame)
 {
     cost_begin(PS_TICKS);
+    bool was = motion_work_begin();
     tick_page_run(now, frame);
+    motion_work_end(was);
     cost_end(PS_TICKS);
     s_cost.ticks++;
     cost_fold(PS_TICKS, PS_TICKS);
@@ -16965,11 +17069,13 @@ static void ticks_before_paint(void)
 // In an open frame of the display, after script callbacks, meet a due CSS
 // layout (lay_out_shown) or tick (tick_page), sampled at the frame's time,
 // then the frames' (frames_motion). A fresh script layout waits for its
-// paint before another CSS frame can begin (frame_unpainted).
+// paint before another CSS frame can begin (frame_unpainted). All of it is
+// an animation's work (motion_work_begin).
 static void motion_tick(void)
 {
     if (!s_frames.open)
         return;
+    bool was = motion_work_begin();
     uint64_t now = yonder_now_ms();
     if (motion_next() <= now) {
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_MOTION);
@@ -16978,6 +17084,7 @@ static void motion_tick(void)
     } else if (tick_next() <= now)
         tick_page(animation_time_ms(), true);
     frames_motion(now);
+    motion_work_end(was);
 }
 
 // A frame for an animation whose paint is done ends at `ended` and costs
@@ -17089,9 +17196,9 @@ static void frames_pause_said(void)
 // pixels each covers, and when one covers the whole view, what marked it —
 // `by`, else the parts when what they reach (`reach`) spans the view (a
 // full list that became one rectangle, or one part as big as the view),
-// else libui's own marks. True when libui's own marks covered the whole
-// view: they force the paint (whole_forced) without passing mark_whole.
-static bool paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy by,
+// else libui's own marks (WHOLE_TOOLKIT, which forces no paint:
+// whole_forced).
+static void paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy by,
                           os64_gui_rect_t reach)
 {
     bool whole = false;
@@ -17116,7 +17223,6 @@ static bool paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy
     s_cost.rects += count;
     if (count > s_cost.rects_most)
         s_cost.rects_most = count;
-    return whole && by == WHOLE_TOOLKIT;
 }
 
 // A backdrop blurs what lies within its reach of anything that changed,
@@ -17124,7 +17230,13 @@ static bool paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy
 // with every backdrop box that part reaches (flow_backdrop_damage;
 // FILTER.md § 7). It is done here, over libui's own list, because not
 // every part comes through mark_part: libui marks a form control's part
-// itself, when it is hovered or focused.
+// itself, when it is hovered or focused. The parts yonder marked, joined
+// so with what they reach, that come to cover the view make it whole as
+// parts that grew do, which charges the paint (s_whole_charged): asked of
+// the parts' reach (s_parts_reach), which a whole mark beside them leaves
+// as it is where it swallows libui's list. The reach is one rectangle
+// round every part, so parts far apart may be joined to a backdrop between
+// them that neither reaches, which errs toward charging.
 static void backdrop_damage(void)
 {
     if (g.page.tree == NULL || !g.ui.any_dirty)
@@ -17134,6 +17246,15 @@ static void backdrop_damage(void)
     os64_memcpy(list, g.ui.damage, (size_t)n * sizeof(list[0]));
     const os64_gui_rect_t v = g.view.bounds;
     flow_point_t scroll = scroll_now();
+    os64_gui_rect_t reached;
+    if (os64_rect_intersect(s_parts_reach, v, &reached)) {
+        os64_gui_rect_t page = {reached.x - v.x + g.sx, reached.y - v.y + g.sy, reached.w, reached.h};
+        os64_gui_rect_t wide = flow_backdrop_damage(g.page.tree, page, scroll), in;
+        os64_gui_rect_t at = {v.x + wide.x - g.sx, v.y + wide.y - g.sy, wide.w, wide.h};
+        if ((wide.x != page.x || wide.y != page.y || wide.w != page.w || wide.h != page.h) &&
+            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)
+            s_whole_charged = true;
+    }
     for (uint32_t i = 0; i < n; i++) {
         os64_gui_rect_t in;
         if (!os64_rect_intersect(list[i], v, &in))
@@ -17171,7 +17292,7 @@ static void videos_glass_published(void);
 // again here. Each part is first widened to the backdrops it reaches. The
 // videos on planes decide their places around the render (the Videos on
 // planes section), and the publish carries them. True when the paint was
-// forced whole (whole_forced), for the display frame's motion
+// forced whole (whole_take), for the display frame's motion
 // (motion_paint_counted).
 static bool glass_paint(void)
 {
@@ -17182,12 +17303,9 @@ static bool glass_paint(void)
     uint64_t tr_drawn = tr_now();
     backdrop_damage();
     os64_gui_rect_t damage[PAINT_DAMAGE_MAX];
-    WholeBy by = s_whole_by;
-    os64_gui_rect_t reach = s_parts_reach;
-    bool forced = s_whole_forced;
-    s_whole_by = WHOLE_PARTS;
-    s_parts_reach = (os64_gui_rect_t){0, 0, 0, 0};
-    s_whole_forced = false;
+    WholeBy by;
+    os64_gui_rect_t reach;
+    bool forced = whole_take(&by, &reach);
     // One paint of the kept drawings for every part the view paints in it
     // (keep.h): a group asked about in two parts of one paint is not
     // asked about twice. One paint of the kept canvas pictures too
@@ -17229,7 +17347,7 @@ static bool glass_paint(void)
     videos_glass_published();
     planes_release();
     lt_mark(g.page.diag, YONDER_LT_MARK_PAINT);
-    forced = paint_counted(damage, count, by, reach) || forced;
+    paint_counted(damage, count, by, reach);
     cost_fold(PS_RENDER, PS_PUBLISH);
     if (s_lt.on)
         yonder_lt_inside(&s_lt, YONDER_LT_IN_DRAWING, (uint64_t)(os64_micros() - drawn_from));
