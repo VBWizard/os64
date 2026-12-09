@@ -1737,6 +1737,13 @@ static void frames_motion_controls_painted(void) {
     frame_close();
 }
 
+/* What owes a frame's controls a place without a layout of the root
+ * (frame_forms_moved). One owed it is not staged: a frame whose layout
+ * discards its tree to retry in the room it held, the retry refused,
+ * which takes a frame's layout coming back incomplete (the text
+ * engine's budget spent), and the host stages that only for the page on
+ * screen (reclaim-retry-strikes-nothing in the motion mutants says the
+ * same). */
 static size_t frames_motion_controls(void) {
     size_t before=live;
     Page *a=fi_page("","https://fixture.test/f.html",

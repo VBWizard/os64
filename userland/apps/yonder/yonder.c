@@ -3159,6 +3159,7 @@ static void kept_read_check(const Page *p, const garb_cascade_t *built, const ga
 }
 
 static void measured_fallback(Page *p);
+static void frame_tree_goes(Page *c);
 static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
 {
     if (page_rebuild_owed(p))
@@ -3387,13 +3388,19 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // budget — the discarded tree's animations with it, since it was never
     // shown: the retry reads the timeline the page shows, as the first
     // attempt did. The old tree placed the moving frames inside it, whose
-    // places it strikes (s_places_struck).
+    // places it strikes (s_places_struck); a frame's says all its going
+    // owes (frame_tree_goes), since a retry refused leaves the frame with
+    // no tree, and one laid out shows a tree its old one's widgets and
+    // pointer states do not stand at.
     if (fresh != NULL && flow_incomplete(fresh) && reclaim != NULL && reclaim->tree != NULL) {
         tree_free(fresh);
         if (p->restyle_from == reclaim->tree) p->restyle_from = NULL;
+        if (reclaim->parent != NULL)
+            frame_tree_goes(reclaim);
+        else
+            s_places_struck++;
         tree_free(reclaim->tree);
         reclaim->tree = NULL;
-        s_places_struck++;
         if (reclaim != p) {
             garb_cascade_free(reclaim->cascade);
             reclaim->cascade = NULL;
@@ -6041,25 +6048,33 @@ static void frame_passed(Page *c, uint32_t zoom, bool moved)
         frame_judged_now(c, zoom, false, 0, 0);
 }
 
+// Frame `c`'s tree is about to be freed with no tree given in its place,
+// which WHATEVER FREES A FRAME'S TREE SAYS HERE, while the tree still is:
+// what it painted goes with it, its box marked if it could show
+// (frames_mark), the pointer's states in it and in its frames let go
+// (input_treeless), the places of the moving frames inside it struck
+// (s_places_struck), and its controls' widgets, which stood at boxes of
+// that tree, owed a place, which hides them while it has no tree
+// (frame_forms_moved, control_box).
+static void frame_tree_goes(Page *c)
+{
+    frames_mark(c, NULL);
+    input_treeless(c);
+    s_places_struck++;
+    frame_forms_moved(c);
+}
+
 // `c`'s tree, then the cascade it borrows from, freed: a frame's cascade
 // names its sheet table's sheets, so a frame whose table goes while it
 // cannot build a new cascade gives them up first. It is then a frame with
 // a document and no tree, laid out when its box has area, as one never
-// laid out is; what it painted goes with the tree, its box marked if it
-// could show (frames_mark) and its paint cache emptied, the pointer's
-// states in it and in its frames let go (input_treeless), the places of
-// the moving frames inside it struck (s_places_struck), its controls'
-// widgets, which stood at boxes of that tree, owed a place that hides them
-// (frame_forms_moved), and with no tree it has no motion to show
+// laid out is; what the tree's going owes is said (frame_tree_goes), its
+// paint cache emptied, and with no tree it has no motion to show
 // (frame_moving_set).
 static void frame_tree_drop(Page *c)
 {
-    if (c->tree != NULL) {
-        frames_mark(c, NULL);
-        input_treeless(c);
-        s_places_struck++;
-        frame_forms_moved(c);
-    }
+    if (c->tree != NULL)
+        frame_tree_goes(c);
     tree_free(c->tree);
     c->tree = NULL;
     frame_moving_set(c, false);
@@ -6248,7 +6263,10 @@ static void frame_forms_set(Page *c, int32_t n)
 // VIEW WITHOUT A LAYOUT OF THE ROOT OWES ITS CONTROLS THIS PLACE, and this
 // is the door. What owes it:
 //   - its layout gave it a new tree;
-//   - its tree went;
+//   - its tree went with none in its place (frame_tree_goes): dropped, or
+//     discarded by its layout for a retry in the room it held, owed at
+//     the discard, so a retry refused leaves it owed, with the widgets
+//     hidden at that place (control_box);
 //   - its view scrolled;
 //   - a tick moved its boxes, in its display frame or as it came into view.
 // A tick or a layout of the root places every widget, the frames' with
