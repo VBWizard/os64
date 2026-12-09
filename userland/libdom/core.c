@@ -215,6 +215,54 @@ bool d_delivery_active(const os64_dom_t *dom)
     return d_activity_eligible(dom) && !(dom->cluster && dom->cluster->recovering);
 }
 
+bool d_observing_add(os64_dom_t *dom)
+{
+    if (dom->cluster == NULL || dom->frame_observing_released || dom->browsing_context == NULL ||
+        dom->browsing_context->parent == NULL)
+        return false;
+    dom->frame_observing++;
+    dom->cluster->frames_observing++;
+    return true;
+}
+
+void d_observing_remove(os64_dom_t *dom, bool counted)
+{
+    if (!counted || dom->frame_observing_released) return;
+    dom->frame_observing--;
+    dom->cluster->frames_observing--;
+}
+
+void d_observing_release(os64_dom_t *dom)
+{
+    if (dom->frame_observing_released) return;
+    dom->frame_observing_released = true;
+    if (dom->cluster != NULL) dom->cluster->frames_observing -= dom->frame_observing;
+    dom->frame_observing = 0;
+}
+
+bool d_binding_gone(const os64_dom_t *dom)
+{
+    return dom->closed || dom->departure_finished;
+}
+
+/* Which intersection observers watch a target in `gone`'s document is not
+ * kept, so every live member with them owes one update for each member
+ * that goes: a member with no such target finds nothing moved. */
+void d_observers_member_gone(os64_dom_t *gone)
+{
+    if (gone->cluster == NULL) return;
+    for (size_t i = 0; i < gone->cluster->count; ++i) {
+        os64_dom_t *member = gone->cluster->members[i];
+        if (member == gone || member->closed) continue;
+        d_intersections_final_owed(member);
+    }
+}
+
+size_t os64_dom_frames_observing(const os64_dom_t *dom)
+{
+    return dom != NULL && dom->cluster != NULL ? dom->cluster->frames_observing : 0;
+}
+
 bool d_require_active(os64_dom_t *dom, JSContext *ctx)
 {
     if (d_delivery_active(dom)) return true;
@@ -1420,6 +1468,7 @@ static bool departure_busy(const os64_dom_t *dom)
 
 static void departure_detach(os64_dom_t *dom)
 {
+    d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host
      * callbacks or opaque pointers may outlive a successful finish. */
     dom->options.alert = NULL;
@@ -1682,6 +1731,7 @@ os64_js_status_t os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outc
      * first quiescent call libdom is given. */
     if (dom->cluster) d_context_release_frames(dom->cluster, dom);
     dom->departure_finished = true;
+    d_observers_member_gone(dom);
 done:
     dom->departure_finishing = false;
     return status;
@@ -1695,6 +1745,8 @@ static void binding_drain(os64_dom_t *dom)
 {
     if (dom == NULL || dom->closed) return;
     dom->closed = true;
+    d_observing_release(dom);
+    d_observers_member_gone(dom);
     d_location_exotic_drain(dom);
     d_window_proxy_drain(dom);
     d_mutation_stop(dom);

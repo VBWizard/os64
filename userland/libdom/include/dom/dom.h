@@ -1420,14 +1420,19 @@ void os64_dom_set_css_animations(os64_dom_t *dom, const os64_dom_css_animations_
  * "update the rendering"; INTERSECTION_OBSERVER.md). The binding keeps the
  * observers and does the standard's arithmetic; the host answers the
  * geometry in one batch per measurement document, from its current layout.
- * An explicit root selects its current document; an implicit root keeps the
- * observer's window. Every rectangle is left, top, right, bottom in CSS pixels in the
+ * An explicit root selects its current document; an implicit-root pair is
+ * measured by the target's document, which may be a frame's, whoever made
+ * the observer, when that document is under the observer's top-level
+ * browsing context; a target in another window intersects nothing. Every rectangle is left, top, right, bottom in CSS pixels in the
  * viewport's coordinates: getBoundingClientRect's space. */
 typedef struct {
     /* In: an element of the binding's document, and the observer's root:
      * NULL for the viewport (the implicit root, or the document as root),
      * else an element. */
     const os64_html_node_t *target, *root;
+    /* In: the root is the implicit root (`root` is then NULL), the top
+     * document's viewport, which a host with frames may give below. */
+    bool implicit;
     /* Out. `boxed`: the target is in the document and has a box; when
      * false, nothing below is read. */
     bool boxed;
@@ -1450,11 +1455,23 @@ typedef struct {
      * rectangle is the viewport the view provider reads. */
     bool root_boxed;
     double root_rect[4];
+    /* For an implicit root, read when `root_given`: `root_rect` is the top
+     * document's viewport in this document's coordinates, and `clip`
+     * reaches the frames above it, so the arithmetic meets the target with
+     * the window; `root_bounds` is that viewport in the top document's own
+     * coordinates, which rootBounds reports. `root_foreign`: the target's
+     * document is not same-origin-domain with the top document, and
+     * rootBounds is null and rootMargin is not applied (Intersection
+     * Observer § 3.2.8). Left false, the arithmetic is the binding's own
+     * viewport, as for a document root. */
+    bool root_given, root_foreign;
+    double root_bounds[4];
 } os64_dom_intersection_t;
 #define OS64_DOM_UNCLIPPED 1e18
 /* Fills in each item's answers; false when it could not (no current
- * layout, no memory), and the binding's step then observes nothing and
- * is owed again. Owner thread; must not enter JS or pump events; `cost`
+ * layout, no memory), and the binding's step then observes nothing, or
+ * nothing measured by this document (os64_dom_intersections_update says
+ * which), and is owed again. Owner thread; must not enter JS or pump events; `cost`
  * as the geometry provider's. */
 typedef bool (*os64_dom_intersections_provider_t)(void *opaque, os64_dom_intersection_t *items, size_t count,
                                                  os64_dom_geometry_stats_t *cost);
@@ -1464,13 +1481,25 @@ void os64_dom_set_intersections(os64_dom_t *dom, os64_dom_intersections_provider
 /* How many targets the page's observers observe: 0, and the host need not
  * watch for movement at all. */
 size_t os64_dom_intersections_observed(const os64_dom_t *dom);
+/* How many targets the intersection and resize observers of `dom`'s
+ * cluster's frames observe: the members whose browsing context has a
+ * parent, until a member's departure finishes or it is drained (its
+ * targets then go at once). 0 outside a cluster. A host with frames steps the frames'
+ * observers only while it is not 0: a top document's own observers,
+ * whatever their targets, are stepped with the top document and count
+ * nothing here. One read, no walk. */
+size_t os64_dom_frames_observing(const os64_dom_t *dom);
 /* Whether a step is owed whether or not anything moved: a target waits for
  * its first observation, or the last step passed one over for its
  * observer's `delay` and that delay has run (options.now_ms's clock), or a
- * required provider or batch allocation refused. And
+ * required provider or batch allocation refused, or a refusing member's
+ * pairs were passed over (os64_dom_intersections_update), or a member's
+ * binding finished its departure or was drained and a target in its
+ * document is owed its final report. And
  * when that delay runs out, for the host to wake at; UINT64_MAX for none.
  * Inactive observer documents and inactive explicit-root documents owe no
- * measurements; retained registrations can resume after root adoption. */
+ * measurements, nor does an implicit-root target whose document is only
+ * inactive; retained registrations can resume after root adoption. */
 bool os64_dom_intersections_owed(const os64_dom_t *dom);
 uint64_t os64_dom_intersections_next(const os64_dom_t *dom);
 /* THE UPDATE INTERSECTION OBSERVATIONS STEPS: the host calls it in its
@@ -1484,7 +1513,17 @@ uint64_t os64_dom_intersections_next(const os64_dom_t *dom);
  * among them (the task reports the observations lost); false when nothing
  * is, when a required provider is absent or refused (no observation changes
  * and the step stays owed), and when the budget refuses the batch again
- * before a step has had one. */
+ * before a step has had one. Another member's refusal refuses the step
+ * only for that member's first two refusals in a row: from its third, its
+ * pairs are passed over, left as they were and owed, and the rest are
+ * observed, so each frame that never answers holds the others for two
+ * steps, and the step stays owed, asking it again each time, while it
+ * refuses. The binding's own document's refusal always refuses the step
+ * and counts toward no member's two. An implicit-root target whose
+ * document is only inactive is left as it was; one whose document's
+ * binding finished its departure or was drained (its frame removed) is
+ * reported not intersecting once, unless that is what it last reported,
+ * and the step is owed until the update that commits it. */
 bool os64_dom_intersections_update(os64_dom_t *dom);
 /* RESIZE OBSERVATIONS (Resize Observer 1; INTERSECTION_OBSERVER.md § 11):
  * the binding keeps the observers; each target's current-document provider
@@ -1508,9 +1547,12 @@ void os64_dom_set_resizes(os64_dom_t *dom, os64_dom_resizes_provider_t provider,
  * is owed whether or not anything was laid out: a target waits for its
  * first report, the last step's loop passed one over (its loop error),
  * which the next step reports, or the last step left work undone (the
- * provider refused, or a callback's entries could not be made), so what
- * it did not measure or deliver waits for the next. Inactive observer or
- * target documents owe no measurements. Registrations remain intact so
+ * provider refused or a refusing member's targets were passed over, or a
+ * callback's entries could not be made), so what it did not measure or
+ * deliver waits for the next, or a member's binding finished its departure
+ * or was drained and a target in its document is owed its final 0 by 0.
+ * Inactive observer or target documents owe no measurements otherwise.
+ * Registrations remain intact so
  * adopting a target into an active document can make it eligible again. */
 size_t os64_dom_resizes_observed(const os64_dom_t *dom);
 bool os64_dom_resizes_owed(const os64_dom_t *dom);
@@ -1521,8 +1563,17 @@ bool os64_dom_resizes_owed(const os64_dom_t *dom);
  * step after the animation frame callbacks and before the intersection
  * step, when a target document was laid out since the last or one is owed.
  * A cluster host must also step observers whose targets changed in a sibling.
+ * A target whose document's binding has finished its departure or been
+ * drained (its frame removed) has no box: it reports 0 by 0, once, as one
+ * that lost its box, and the step is owed until it has. One whose document
+ * is only inactive, or is no member's, is left as it was, and measured
+ * again once it is in an active document.
  * True when a task ran, its outcome filled; false when nothing had moved,
- * or a required provider is absent or refused. */
+ * or a required provider is absent or refused. Another member's refusal
+ * refuses the step only for that member's first two refusals in a row;
+ * from its third, its targets are passed over, their sizes kept and owed,
+ * and the rest are reported. The binding's own document's refusal always
+ * refuses the step and counts toward no member's two. */
 bool os64_dom_resizes_step(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* "NOTIFY INTERSECTION OBSERVERS": whether its task is queued, and the
  * task: each observer with entries, in the order the page made them,
