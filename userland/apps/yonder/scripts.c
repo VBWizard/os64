@@ -1778,9 +1778,10 @@ static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const
 // A binding for member `m`'s document, a frame of root `s`'s page, bound
 // with `origin` (frame_origin's), made with the member's options
 // (binding_options), its clocks the window's and its navigation timing the
-// member's, its realm born as the page's (realm_birth). CHILD_ACTIVE, shown in no context yet and with none of the
-// providers set after a binding is made (member_bound gives them once it
-// is shown); `why` says what a refusal was.
+// member's, its realm born as the page's (realm_birth). CHILD_ACTIVE, shown
+// in no context yet and with none of the providers set after a binding is
+// made (member_bound gives them once it is shown); `why` says what a
+// refusal was.
 static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, const way_origin_t *origin,
                                       yonder_frame_why_t *why)
 {

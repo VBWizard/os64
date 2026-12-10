@@ -576,8 +576,9 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *, os64_js_real
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
 
 /* Admission allowance for the installed DOM interfaces, including shadow
- * trees and ranges, and a birth of console and Intl, plus sibling work. Validated under the 64 MiB engine cap
- * with both allocator profiles; this check does not reserve heap storage. */
+ * trees and ranges, and a birth of console and Intl, plus sibling work.
+ * Validated under the 64 MiB engine cap with both allocator profiles; this
+ * check does not reserve heap storage. */
 #define OS64_DOM_CHILD_ENGINE_HEADROOM (8u * 1024u * 1024u)
 
 /* Fresh private child installation. The host supplies measured engine peak
