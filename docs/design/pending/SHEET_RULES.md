@@ -102,10 +102,14 @@ A style rule is `<selectors> { <declarations> }` (`a { }` when empty), a
 declaration `name: value;` with ` !important` before the semicolon, the
 name lowercased unless it is a custom property. A declaration libgarb
 would not read (`garb_read_declaration`, the test `style.c` applies) is
-left out; a later declaration of a property replaces an earlier one. A
+left out; a later declaration of the same name replaces an earlier one
+when it sets every longhand the earlier one sets and is not less
+important (the cascade could never apply the earlier one). A custom
+property whose value is not a `<declaration-value>` is left out too, as
+Syntax 3 says, where the cascade still reads one (DEBTS.md). A
 grouping rule's rules are written inside it in the capture's layout. Rules
 nested in a STYLE rule are left out: the cascade does not read them
-(DEBTS, CSS Nesting), and the writer follows the cascade.
+(GARB.md § Booked, CSS Nesting), and the writer follows the cascade.
 
 **The rule all four keep: the writer is LOSSLESS TO THE CASCADE.** A
 cascade reading what was written reads what it read from the original.

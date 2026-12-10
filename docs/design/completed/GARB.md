@@ -407,7 +407,7 @@ center`, a 400px line cut at its 120px `overflow: hidden` box, and a
 | `@namespace` | a prefix other than `*` or none makes a selector invalid, so its rule drops | a page whose sheets declare one |
 | wend honouring `display: none` | libgarb proven in one face before a second leans on it | pile 1 proven |
 | User stylesheets | a person's own sheet is the user origin; nobody has asked | a person who asks |
-| CSS Nesting | a style rule's nested rules are parsed (G1) and not cascaded; only its declarations count | the first page whose sheets nest |
+| CSS Nesting | a style rule's nested rules are parsed (G1) and not cascaded; only its declarations count. `garb_rule_write` leaves them out too, nested style rules and nested at-rules (`@media` inside a style rule) alike, and must follow the day the cascade reads them | the first page whose sheets nest |
 | `@layer`'s order | a layer's rules are cascaded as if unlayered, so a layered rule may beat an unlayered one it should lose to | a page whose sheets use layers against each other |
 | Pseudo-elements' styles | rules for `::before` and the rest are matched and set aside: nothing generates their boxes yet | G5's generated content |
 | `unicode-range` | the draft reads it from component values, in `@font-face`, not as a token | pile 3's web fonts |
