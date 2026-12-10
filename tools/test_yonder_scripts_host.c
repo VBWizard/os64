@@ -7517,6 +7517,78 @@ static void adopted_style_cases(void)
     s_shadow_dom = had;
 }
 
+/* A Changed constructed sheet whose join libdom cannot make has NO text
+ * (dom.h, os64_dom_adopted_sheet_t): the table leaves it out, and never
+ * reads the text replaceSync gave it, which holds the rule a script
+ * deleted. Every allocation of the turn that deletes the rule and rebuilds
+ * is refused in turn: once the delete has run, a rebuild that completes
+ * never shows the deleted rule's width; some refusal leaves the sheet out
+ * of one; and the next rebuild with memory shows the rest. A refusal that
+ * cut the table's own parse of the joined text short is the exception:
+ * the table keeps a short parse as what came back, and reuses it while the
+ * text is the same (DEBTS.md). */
+static int32_t adopted_out_width(void)
+{
+    const flow_box_t *box=g.page.tree!=NULL ? flow_box_for(g.page.tree,probe_id("out")) : NULL;
+    return box!=NULL ? flow_box_doc_rect(box,scroll_now()).w : -1;
+}
+/* Whether the sheet's rules, read with memory, still hold the 55px rule. */
+static bool adopted_holds_deleted(void)
+{
+    os64_dom_adopted_sheet_t one[2];
+    size_t n=yonder_scripts_adopted(g.page.scripts,g.page.way.doc->document,one,2);
+    return n==1 && one[0].text!=NULL && strstr(one[0].text,"55px")!=NULL;
+}
+/* Whether the table's constructed sheet is a parse cut short. */
+static bool adopted_parse_short(void)
+{
+    for(int32_t e=0;e<g.page.nsheets;e++)
+        if(g.page.sheets[e]->constructed && g.page.sheets[e]->source!=NULL &&
+           g.page.sheets[e]->source->parsed.incomplete)
+            return true;
+    return false;
+}
+static void adopted_refused_join_cases(void)
+{
+    bool had = s_shadow_dom;
+    s_shadow_dom = true;
+    unsigned left_out=0, completed=0, other=0, short_parses=0;
+    for(size_t cut=1;;cut++) {
+        probe_page("<!doctype html><style>body{margin:0}p{display:block;width:10px}</style><p id=out>o</p><script>"
+            "var page=new CSSStyleSheet();page.replaceSync('#out{width:44px} #out{width:55px}');"
+            "document.adoptedStyleSheets=[page];"
+            "if(document.getElementById('out').offsetWidth!==55)throw Error('the second rule styles');"
+            "setTimeout(function(){page.deleteRule(1);document.body.setAttribute('data-deleted','yes')},0);"
+            "</script>",true);
+        check(script_turn() && adopted_out_width()==55,"refused join: the second rule styles");
+        cut_arm(&engine_cut, attempts+cut);
+        bool rendered=script_turn();
+        bool reached=cut_end(&engine_cut);
+        int32_t width=adopted_out_width();
+        bool cut_short=adopted_parse_short();
+        if(rendered && attr_is(g.page.way.doc->body,"data-deleted","yes")) {
+            completed++;
+            if(width==10) left_out++;
+            check(width!=55,"refused join: a rebuild after the delete never shows the deleted rule");
+        } else other++;
+        /* Nothing moves the version for a sheet left out: the next change
+         * that restyles does (one the shown tree advances over with no
+         * layout reads no sheet again). */
+        check(os64_html_set_attr(g.page.way.doc,probe_id("out"),"class","next",4)==OS64_HTML_OK,
+            "refused join: the next change");
+        for(int i=0;i<3 && page_rebuild_owed(&g.page);i++) (void)script_rebuild();
+        if(cut_short) short_parses++;
+        else check(adopted_out_width()==(adopted_holds_deleted() ? 55 : 44),
+                   "refused join: the next rebuild with memory shows the rest");
+        probe_drop();
+        if(!reached) break;
+    }
+    check(left_out>0 && completed>0,"refused join: some refusal leaves the sheet out of a rebuild that completes");
+    printf("Yonder refused join cuts: left out %u of %u completed, %u other, %u parses cut short\n",
+           left_out,completed,other,short_parses);
+    s_shadow_dom = had;
+}
+
 static void geometry_publish_cases(void)
 {
     probe_page("<!doctype html><style>html,body{margin:0;padding:0}</style>"
@@ -22109,6 +22181,7 @@ int main(void)
     geometry_shadow_cases();
     shadow_style_cases();
     adopted_style_cases();
+    adopted_refused_join_cases();
     geometry_publish_cases();
     geometry_scroll_cases();
     geometry_fragment_cases();

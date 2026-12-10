@@ -1283,7 +1283,11 @@ bool os64_dom_custom_failure(const os64_dom_t *dom, const char *name, char *out,
  * sheet whose rules a script changed: its key, the same for the sheet's
  * life and never another sheet's; its generation, which moves each time
  * its text or its rules change; and its text, valid until the sheet's next
- * change or the binding's free. */
+ * change or the binding's free. A NULL text (length 0) is a sheet whose
+ * rules a script changed and whose joined text could not be made for want
+ * of memory: the host leaves the sheet out, as one it has no memory for,
+ * and asks again at its next rebuild. No version moves for it; a sheet
+ * left out waits for whatever next makes the host rebuild. */
 typedef struct {
     uint64_t key, generation;
     const char *text;
@@ -1293,17 +1297,20 @@ typedef struct {
  * the order its adoptedStyleSheets holds them: writes at most `cap` and
  * answers how many there are. A sheet whose rules a script has changed
  * (insertRule, deleteRule, a rule's selectorText or style) gives its rules'
- * texts joined, made here when they changed since last asked; the text
- * replace gave it otherwise. A change to any of them moves the document's
- * version (os64_html_touch at the root), which is when to ask again. */
+ * texts joined, made here when they changed since last asked, or a NULL
+ * text when they cannot be made, never the text it had before; an
+ * unchanged sheet gives the text replace gave it ("" when empty, never
+ * NULL). A change to any of them moves the document's version
+ * (os64_html_touch at the root), which is when to ask again. */
 size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os64_dom_adopted_sheet_t *out,
                         size_t cap);
 /* What a `style` element's sheet says once a script has changed its rules
  * (SHEET_RULES.md § 5): its key and generation as an adopted sheet's are,
  * and its rules' texts joined, which the host reads in place of the
- * element's text. False while no script has changed them, or when the
- * text cannot be made: the element's own text is the sheet then. A change
- * moves the document's version, which is when to ask again. For an
+ * element's text, or a NULL text when they cannot be made (never the
+ * element's own text, which is what the sheet said before). False while no
+ * script has changed them: the element's own text is the sheet then. A
+ * change moves the document's version, which is when to ask again. For an
  * element whose `sheet` no script has read since its sheet was last made,
  * the answer costs one load of the node, so the host may ask for every
  * `style` at every rebuild. */

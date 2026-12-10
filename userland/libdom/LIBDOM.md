@@ -1125,8 +1125,9 @@ else TypeError or NotAllowedError) and report each change. A change moves the
 document's version (`os64_html_touch` at the root, and at every root adopting
 a replaced sheet), since an adoption moves no node and the host restyles on
 the version; the host reads a root's sheets with `os64_dom_adopted`, each
-one's replaced text, or its rules' joined once a script changed them (the
-rules row; a replace starts again from the text).
+one's replaced text, or its rules' joined once a script changed them, NULL
+when they cannot be joined (the rules row; a replace starts again from the
+text).
 
 ## The CSS namespace
 
@@ -2275,8 +2276,9 @@ CSSStyleDeclaration whose store is the rule's declarations (style.c's
 `Store`), read with the mode the sheet was made in. Once a script inserts,
 deletes or edits a rule, the sheet is changed: the host reads its rules'
 texts joined (`os64_dom_sheet_text` for an element's,
-`os64_dom_adopted` for a constructed one's) and each change touches the
-sheet's tree. A `style`'s sheet is made again (the old object Detached:
+`os64_dom_adopted` for a constructed one's), or no text when the join
+cannot be made, never the text it had before, and each change touches
+the sheet's tree. A `style`'s sheet is made again (the old object Detached:
 no `ownerNode`, its rules kept) when its text, `media`, `title` or `type`
 changes or it leaves its tree; a link's only when it leaves. The
 document's mutation listener does it, registered at the binding's first

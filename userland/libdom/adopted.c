@@ -8,8 +8,8 @@
  * generation that moves with each and with each change of its rules, and a
  * key the host knows it by. The host's cascade reads the text, as it reads
  * a `style` element's; once a script has changed the sheet's rules
- * (rules.c), it reads their texts joined instead, and replace starts again
- * from the text it is given.
+ * (rules.c), it reads their texts joined instead (or no text, when they
+ * cannot be joined), and replace starts again from the text it is given.
  *
  * A root's adoptedStyleSheets — the document node's or a shadow root's — is
  * one array object for the root's life, a Proxy over a plain array that an
@@ -427,7 +427,8 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
         const struct DSheetText *text = d_more_peek(list->sheets[i])->constructed;
         out[i] = (os64_dom_adopted_sheet_t){text->key, text->generation, text->text != NULL ? text->text : "",
                                             text->length};
-        /* A sheet whose rules a script changed is read from its rules. */
+        /* A sheet whose rules a script changed is read from its rules, or
+         * has no text when they cannot be joined: never replace's. */
         (void)d_sheet_rules_joined(list->sheets[i], &out[i].text, &out[i].length);
     }
     return list->n;

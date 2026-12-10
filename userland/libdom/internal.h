@@ -2636,8 +2636,9 @@ void d_adopters_touch(os64_dom_t *dom, const DValue *entry);
  *   whose listener hears the element.
  * - d_sheet_detached: whether the sheet's element's sheet was made again.
  * - d_sheet_rules_reset: replace and replaceSync's: every rule out.
- * - d_sheet_rules_joined: a changed sheet's rules' texts joined for the
- *   host, false when unchanged or when they cannot be joined.
+ * - d_sheet_rules_joined: false when no script changed the sheet's rules;
+ *   true when one did, with their texts joined for the host, or NULL and
+ *   0 when they cannot be joined (never the text it had before).
  * - d_sheet_class_mark: CSSStyleSheet's class mark.
  * - d_rule_*: a style rule's declarations as rule.style's store (style.c)
  *   reads and writes them, the reading it is read with, and the rule's

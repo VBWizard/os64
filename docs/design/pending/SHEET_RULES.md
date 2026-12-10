@@ -177,7 +177,7 @@ and the named properties serves both.
 | **None** | the element names no sheet, or is in no document | `sheet` is null | nothing |
 | **Unread** | a sheet object exists; no records | makes the records, goes to Read | the element's text |
 | **Read** | records made from the text; `changed` false | the list | the element's text |
-| **Changed** | a script inserted, deleted or edited a rule | the list | the sheet's joined text, by generation |
+| **Changed** | a script inserted, deleted or edited a rule | the list | the sheet's joined text, by generation, or no text when it cannot be joined |
 | **Detached** | the element left, or its sheet was made again | the list it had (empty if never read) | nothing of it |
 
 A constructed sheet has the same Unread, Read and Changed; its text is
@@ -236,7 +236,13 @@ nothing and calls nothing in the engine.
                              os64_dom_adopted_sheet_t *out);
 
 True when `node`'s current sheet is Changed: `out` is its joined text and
-generation, valid until the sheet's next change. For a `style` whose
+generation, valid until the sheet's next change. A Changed sheet's text is
+its rules' joined or NONE, never the text it had before a script changed
+them: when the join cannot be made for want of memory, `out` has the key
+and generation with a NULL text, and the host leaves the sheet out, as one
+it has no memory for, and asks again at its next rebuild (no version moves
+for it); `os64_dom_adopted` writes such an adopted sheet the same way. Read
+back, the element's own text would restore a deleted rule. For a `style` whose
 `sheet` no script has read since its sheet was made it is false from one
 load of the node (`D_BINDING_SHEET`, the bit the listener reads), so
 asking for every `style` at every rebuild costs a page nothing more.

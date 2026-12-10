@@ -3254,6 +3254,10 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
              ? adopting_root(doc, NULL) : NULL; root; root = adopting_root(doc, root)) {
         size_t count = adopted_read(scripts, root, &adopted, &adopted_cap);
         for (size_t i = 0; i < count; i++) {
+            // No text: rules a script changed that libdom had no memory to
+            // join, left out as a sheet with no memory is (dom.h).
+            if (adopted[i].text == NULL)
+                continue;
             int32_t e = sheet_constructed(p, adopted[i].text, adopted[i].length);
             if (e < 0)
                 continue;
@@ -12749,9 +12753,12 @@ static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, co
 // table has no entry for its text: the replaced table's parse of that text
 // when it had one, or parsed now, its text kept to be known by. A sheet
 // whose text will not parse, or that there is no memory for, is left out,
-// as a `style`'s is. False with no memory for its entry.
+// as a `style`'s is, and so is one with no text (changed rules libdom had
+// no memory to join, dom.h). False with no memory for its entry.
 static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
 {
+    if (one->text == NULL)
+        return true;
     if (sheet_constructed(p, one->text, one->length) >= 0)
         return true;
     Sheet *sh = sheet_new(p, NULL, NULL, -1, -1);

@@ -16,8 +16,9 @@
  * parsed CSS. Once a script has inserted, deleted or edited a rule, the
  * sheet is CHANGED: the host reads it from its rules' texts joined
  * (os64_dom_sheet_text, os64_dom_adopted) in place of the element's text,
- * and every change touches the sheet's tree, since the host restyles when
- * the document's version moves.
+ * or reads no text when they cannot be joined, never the text from before
+ * the change; and every change touches the sheet's tree, since the host
+ * restyles when the document's version moves.
  *
  * A `style` or `link` element's sheet object stands for its element's sheet
  * until that sheet is made again, which CSSOM does at every update of the
@@ -1019,17 +1020,23 @@ bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node, os
     DValue *record = dom != NULL ? d_find((os64_dom_t *)dom, node) : NULL;
     DValue *sheet = record != NULL ? d_more_peek(record)->sheet : NULL;
     struct DSheetRules *r = sheet != NULL ? sheet->more->rules : NULL;
-    if (r == NULL || !r->changed || !joined_text(sheet, r)) return false;
-    *out = (os64_dom_adopted_sheet_t){r->key, r->generation, r->joined, r->joined_len};
+    if (r == NULL || !r->changed) return false;
+    *out = (os64_dom_adopted_sheet_t){r->key, r->generation, NULL, 0};
+    (void)d_sheet_rules_joined(sheet, &out->text, &out->length);
     return true;
 }
 
+/* A Changed sheet's text is its rules' joined or none, never the text it
+ * had before a script changed them: the host leaves a sheet with no text
+ * out, as one it has no memory for, and a refused join leaves joined_text's
+ * generation test failing, so the next ask joins again. */
 bool d_sheet_rules_joined(DValue *sheet, const char **text, size_t *len)
 {
     struct DSheetRules *r = d_more_peek(sheet)->rules;
-    if (r == NULL || !r->changed || !joined_text(sheet, r)) return false;
-    *text = r->joined;
-    *len = r->joined_len;
+    if (r == NULL || !r->changed) return false;
+    bool made = joined_text(sheet, r);
+    *text = made ? r->joined : NULL;
+    *len = made ? r->joined_len : 0;
     return true;
 }
 

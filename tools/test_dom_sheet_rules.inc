@@ -11,8 +11,9 @@
  * parses to exactly as many rules as the sheet's cssRules lists, so no
  * rule's text closes its block or opens another. hostRules(id) answers the
  * rule count of the joined text os64_dom_sheet_text gives for the element
- * with that id, or -1 when the host would read the element's own text;
- * hostAdopted(i) answers it for the document's i-th adopted sheet. The
+ * with that id, or -1 when it gives no text to count (the sheet unchanged,
+ * or Changed with a join that could not be made); hostAdopted(i) answers
+ * it for the document's i-th adopted sheet. The
  * script's agree(el, S) asks after every mutation in the family. */
 static DomFixture *s_rules_fixture;
 
@@ -37,13 +38,14 @@ static JSValue rules_host_count(JSContext *ctx, JSValueConst self, int argc, JSV
         if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
         os64_dom_adopted_sheet_t sheets[8];
         size_t n = os64_dom_adopted(f->binding, f->document->document, sheets, 8);
-        return JS_NewInt32(ctx, index < n ? rules_in(sheets[index].text, sheets[index].length) : -1);
+        return JS_NewInt32(ctx, index < n && sheets[index].text != NULL ? rules_in(sheets[index].text, sheets[index].length)
+                                                                        : -1);
     }
     const char *id = JS_ToCString(ctx, argv[0]);
     if (id == NULL) return JS_EXCEPTION;
     const os64_html_node_t *node = native_id(f->document->document, id);
     JS_FreeCString(ctx, id);
-    if (node == NULL || !os64_dom_sheet_text(f->binding, node, &out)) return JS_NewInt32(ctx, -1);
+    if (node == NULL || !os64_dom_sheet_text(f->binding, node, &out) || out.text == NULL) return JS_NewInt32(ctx, -1);
     return JS_NewInt32(ctx, rules_in(out.text, out.length));
 }
 
@@ -429,6 +431,20 @@ static void dom_sheet_rules_shadow_cases(void)
     check(n == 1 && got[0].generation > generation && got[0].length == sizeof(kJoined) - 1 &&
           memcmp(got[0].text, kJoined, sizeof(kJoined) - 1) == 0 && os64_html_version(f.document) > version,
           "sheet rules: an adopted sheet's changed rules, joined, a new generation, the version moved");
+    /* The join refused after a delete: no text, never replace's, and the
+     * next ask joins again under the same generation. */
+    dom_script(&f, "adopted.deleteRule(0);", "sheet-rules-adopted-delete");
+    got[0] = (os64_dom_adopted_sheet_t){0, 0, "untouched", 9};
+    cut_arm(&binding_cut, dom_attempts + 1);
+    n = os64_dom_adopted(f.binding, doc, got, 2);
+    cut_disarm(&binding_cut);
+    uint64_t refused_generation = got[0].generation;
+    check(n == 1 && got[0].text == NULL && got[0].length == 0 && refused_generation > generation,
+          "sheet rules: an adopted sheet's refused join is no text");
+    n = os64_dom_adopted(f.binding, doc, got, 2);
+    check(n == 1 && got[0].generation == refused_generation && got[0].length == 5 &&
+          memcmp(got[0].text, "a { }", 5) == 0,
+          "sheet rules: an adopted sheet's next ask joins again, the same generation");
     dom_script(&f, "adopted.replaceSync('y{}');", "sheet-rules-adopted-replace");
     n = os64_dom_adopted(f.binding, doc, got, 2);
     check(n == 1 && got[0].length == 3 && memcmp(got[0].text, "y{}", 3) == 0,
@@ -516,15 +532,24 @@ static void dom_sheet_rules_host_cases(DomFixture *f)
     size_t made = dom_attempts;
     check(os64_dom_sheet_text(f->binding, node, &out) && dom_attempts == made && out.text == before.text,
           "sheet rules: an unchanged sheet's text is kept");
-    /* The join refused: the host is told no, and asks again. */
-    dom_script(f, "hs.sheet.insertRule('d{}',0);", "sheet-rules-host-refused");
+    /* The join refused after a delete: the sheet is Changed with no text,
+     * never the element's own (which holds the deleted rule), and the next
+     * ask joins again under the same generation. */
+    dom_script(f, "hs.sheet.insertRule('d{}',0);", "sheet-rules-host-insert-d");
+    check(os64_dom_sheet_text(f->binding, node, &out) && out.text != NULL, "sheet rules: the insert joined");
+    dom_script(f, "hs.sheet.deleteRule(1);", "sheet-rules-host-refused");
+    os64_dom_adopted_sheet_t refused = {0, 0, "untouched", 9};
     cut_arm(&binding_cut, dom_attempts + 1);
-    bool refused = !os64_dom_sheet_text(f->binding, node, &out);
+    bool answered = os64_dom_sheet_text(f->binding, node, &refused);
     cut_disarm(&binding_cut);
-    static const char kAgain[] = "d { }\nc { color: blue; }";
-    check(refused && os64_dom_sheet_text(f->binding, node, &out) && out.length == sizeof(kAgain) - 1 &&
-          memcmp(out.text, kAgain, out.length) == 0,
-          "sheet rules: a refused join is no text, and the next asks again");
+    check(answered && refused.text == NULL && refused.length == 0 && refused.key == before.key &&
+          refused.generation > before.generation,
+          "sheet rules: a refused join is a Changed sheet with no text");
+    static const char kAgain[] = "d { }";
+    check(os64_dom_sheet_text(f->binding, node, &out) && out.generation == refused.generation &&
+          out.length == sizeof(kAgain) - 1 && memcmp(out.text, kAgain, out.length) == 0,
+          "sheet rules: the next ask joins again, the same generation");
+    dom_script(f, RULES_ASSERT "agree(hs,hs.sheet,'joined again');", "sheet-rules-host-refused-agree");
     /* The listener Detaches with the binding's allocator refusing, and the
      * set costs the shared allocator (libhtml's and the engine's) what the
      * same set on a div does: it allocates nothing and makes no value. */
