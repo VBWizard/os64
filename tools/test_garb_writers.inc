@@ -590,6 +590,14 @@ static const struct {
     {"*/**//", "*/"},
     {"</**/!/**/-->", "</**/!-->"},
     {"</**/!/**/-/**/-", "</**/!-/**/-"},
+    {"</**/!/**/--", "</**/!--"},
+    // `--` and `>` would read as `-->`: the tokenizer tests for it before
+    // an identifier.
+    {"--/**/>", "--/**/>"},
+    {"--a/**/>", "--a>"},
+    {"a/**/>", "a>"},
+    {"-/**/-/**/>", "-/**/->"},
+    {"\\2d -/**/>", "\\2d -/**/>"},
     {"a/**/+10px", "a/**/+10px"},
     {"1/**/.5", "1/**/.5"},
     {"+12 1e3 -.5e-2 1E+2 1.50 0010", "+12 1e3 -.5e-2 1E+2 1.50 0010"},
@@ -695,6 +703,65 @@ static void writer_values(void)
     garb_write_values(made, (int32_t)(sizeof(made) / sizeof(made[0])), out, sizeof(out));
     writer_expect("values made by hand", strcmp(out, "\\\na 1\\65 3 2.5 2.5\\65 3 a\xEF\xBF\xBD" "b") == 0, out,
                   "\\\\\\na 1\\65 3 2.5 2.5\\65 3 a\\xEF\\xBF\\xBDb");
+}
+
+// Every two values side by side, and every three of the delimiters and
+// `--`, written and read back as the same values: so a pair the § 9
+// table and its additions miss, because the tokenizer looks ahead past
+// where a token starts, cannot hide behind the cases written by hand.
+// Each text is one value as the tokenizer reads it.
+static const char *const kAdjacent[] = {
+    "--", "\\-", "a", "--a", "-", "+", ".", "<", ">", "!", "/", "*", "#", "@", "1", ".5", "1e3", "1px", "1e3px",
+    "5%", "\"s\"", "url(x)", "#h", "#1", "@k", "<!--", "-->", "f(x)", "(x)", "[x]", "{x}", ")", "]", "}", ",", ":",
+    ";", "%", "-1", "+.5", "\\61 ",
+};
+static const char *const kAdjacentThree[] = {"--", "-", "+", ".", "<", ">", "!", "/", "*", "#", "@"};
+
+static int adjacent_one(const garb_value_t *const *v, int n, int *checked)
+{
+    garb_value_t row[3];
+    for (int k = 0; k < n; k++)
+        row[k] = *v[k];
+    char *written;
+    const char *why = values_round_trip(row, n, false, &written);
+    (*checked)++;
+    if (why != NULL) {
+        char what[160];
+        snprintf(what, sizeof(what), "adjacent %d: %s", n, why);
+        writer_expect(what, false, written, "(reads back the same)");
+    }
+    free(written);
+    return why != NULL;
+}
+
+static void writer_adjacent(void)
+{
+    enum { N = sizeof(kAdjacent) / sizeof(kAdjacent[0]), N3 = sizeof(kAdjacentThree) / sizeof(kAdjacentThree[0]) };
+    garb_parsed_t parsed[N];
+    const garb_value_t *one[N];
+    for (int k = 0; k < N; k++) {
+        (void)garb_parse_values(kAdjacent[k], strlen(kAdjacent[k]), &parsed[k]);
+        one[k] = parsed[k].nvalues == 1 ? &parsed[k].values[0] : NULL;
+        if (one[k] == NULL)
+            writer_expect("adjacent: a text that is not one value", false, kAdjacent[k], "(one value)");
+    }
+    const garb_value_t *three[N3] = {0};
+    for (int k = 0; k < N3; k++)
+        for (int j = 0; j < N; j++)
+            if (strcmp(kAdjacentThree[k], kAdjacent[j]) == 0)
+                three[k] = one[j];
+    int checked = 0, failed = 0;
+    for (int a = 0; a < N; a++)
+        for (int b = 0; b < N && one[a] != NULL; b++)
+            if (one[b] != NULL)
+                failed += adjacent_one((const garb_value_t *[]){one[a], one[b]}, 2, &checked);
+    for (int a = 0; a < N3; a++)
+        for (int b = 0; b < N3; b++)
+            for (int c = 0; c < N3; c++)
+                failed += adjacent_one((const garb_value_t *[]){three[a], three[b], three[c]}, 3, &checked);
+    for (int k = 0; k < N; k++)
+        garb_free(&parsed[k]);
+    printf("libgarb writers: %d pairs and triples of values side by side, %d failed\n", checked, failed);
 }
 
 // The selector writer's table (SHEET_RULES.md § 4): each prelude, the
@@ -877,6 +944,38 @@ static void writer_statuses(void)
     }
 }
 
+// A block of 1,024 declarations is tidied (cascade.h's contract); one of
+// 1,025 is written with every declaration it keeps, an overridden one
+// among them.
+static void writer_tidy_limit(void)
+{
+    for (int count = 1024; count <= 1025; count++) {
+        size_t cap = 64 + (size_t)count * 16;
+        char *text = malloc(cap);
+        size_t len = (size_t)sprintf(text, "a{color:red;color:blue;");
+        for (int k = 2; k < count; k++)
+            len += (size_t)sprintf(text + len, "margin-top:1px;");
+        len += (size_t)sprintf(text + len, "}");
+        garb_parsed_t r;
+        (void)garb_parse_one_rule(text, len, &r);
+        garb_status_t st;
+        char *one = rule_text(&r, r.rule, kWriteReading, &st);
+        bool red = one != NULL && strstr(one, "color: red;") != NULL;
+        bool blue = one != NULL && strstr(one, "color: blue;") != NULL;
+        int margins = 0;
+        for (const char *at = one; at != NULL && (at = strstr(at, "margin-top")) != NULL; at++)
+            margins++;
+        bool ok = count == 1024 ? !red && blue && margins == 1 : red && blue && margins == count - 2;
+        writer_expect(count == 1024 ? "a block at the tidying limit is tidied"
+                                    : "a block past the tidying limit is written whole",
+                      ok, one != NULL ? (red ? "color: red; kept" : "color: red; left out") : "(no text)",
+                      count == 1024 ? "color: red; left out, one margin-top" : "color: red; kept, every margin-top");
+        free(one);
+        garb_free(&r);
+        free(text);
+    }
+}
+
 // Every allocation of a write failing alone (the read of a block, a
 // selector list, a declaration's value, the writer's own flags): the
 // answer is the whole text, or NO_MEMORY with nothing written and the
@@ -981,6 +1080,8 @@ static void writer_whole_sheets(void)
         // A unicode-range whose number has an exponent of its own: the
         // unit after it needs no escape, and an escape refuses the range.
         "@font-face{font-family:x;src:url(x);unicode-range:U+1e0e3}",
+        // `--` before `>`, which written together read as `-->`.
+        "@supports selector(--/**/> p) { p { color:red } }",
     };
     os64_html_options_t opt = os64_html_options_default();
     os64_html_parser_t *hp = os64_html_parser_new(&opt);
@@ -1036,9 +1137,11 @@ static int writers(void)
 {
     writer_cases();
     writer_values();
+    writer_adjacent();
     writer_selectors();
     writer_truncation();
     writer_statuses();
+    writer_tidy_limit();
     writer_sweep();
     writer_whole_sheets();
     printf("libgarb writers: %zu rule cases, %zu value cases, %zu selector cases, %d failed\n",
