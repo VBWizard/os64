@@ -51,11 +51,9 @@ mutants = [
     # Born started: UTF-8 text with no sniff, parsed as it is appended.
     ('born-started', CORE,
      "    p->started = p->straight = true;", "    p->straight = true;"),
-    # Its nodes are its document's, and its scripts carry the host's bits.
-    ('made-node-is-its-documents', CORE,
-     "    if (p->made)\n        h_meta(n)->document = p->root;", ""),
+    # Its scripts carry the host's bits.
     ('script-born-marked', TREE,
-     "        n->binding |= p->created_binding;", ""),
+     "        n->binding |= p->created_binding;", "        (void)p;"),
     # It takes text by append alone.
     ('feed-is-not-the-made-parsers', CORE,
      "    if (p->ended || p->made)", "    if (p->ended)"),

@@ -816,8 +816,12 @@ HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
         return NULL;
     }
     h_meta(n)->ordinal = ordinal;
-    /* A document of its own's node is its document's until a link says
-     * otherwise (h_link), not the arena's. */
+    /* A document of its own's node is born its document's rather than the
+     * arena's, which nothing can tell apart: h_link sets a node's document,
+     * and its template contents', as it links it, and a node never linked
+     * is nobody's to reach (both documents are this arena's, so the owner
+     * an iframe count asks for is the same). Born right, its link is spared
+     * that walk (d_document_walk). */
     if (p->made)
         h_meta(n)->document = p->root;
     return n;
