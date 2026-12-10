@@ -1144,6 +1144,23 @@ static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
     return root.context != NULL;
 }
 
+// WHAT EVERY WINDOW'S REALM IS BORN WITH, the page's and each frame's
+// alike: the console, writing where the page's lines go, and with the
+// Modern Web surface ECMA-402's Intl (INTL.md § 9.4: a classic page keeps
+// the engine it was written against, with no Intl at all). The page's realm
+// takes it through the runtime's installers, a frame's through its
+// installation, so a frame's script finds what the page's does.
+static os64_dom_realm_birth_t realm_birth(const yonder_scripts_t *s)
+{
+    return (os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE, 1, s->options.modern ? OS64_JS_LOCALE : NULL};
+}
+
+static bool realm_born(os64_js_runtime_t *runtime, const os64_dom_realm_birth_t *birth, os64_js_outcome_t *out)
+{
+    return os64_js_install_output(runtime, birth->output_handle, birth->output_names, out) == OS64_JS_OK &&
+           (birth->locale == NULL || os64_js_install_intl(runtime, birth->locale, out) == OS64_JS_OK);
+}
+
 // THE PROVIDERS A BINDING IS MADE WITH, a root's or a member's: what `s`
 // answers for its own document, `s` the opaque of the ones this file keeps
 // and its options' providers given their own opaques. The surfaces of the
@@ -1302,9 +1319,8 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
      * does the cluster's. Facilities requiring an unused realm must be
      * installed before that task begins. */
     bool early = s->options.browser_jobs || s->options.frames;
-    if (early &&
-        (os64_js_install_output(s->runtime, 1, OS64_JS_OUTPUT_CONSOLE, out) != OS64_JS_OK ||
-         (s->options.modern && os64_js_install_intl(s->runtime, OS64_JS_LOCALE, out) != OS64_JS_OK)))
+    const os64_dom_realm_birth_t birth = realm_birth(s);
+    if (early && !realm_born(s->runtime, &birth, out))
         return false;
     os64_dom_options_t options;
     binding_options(s, &options);
@@ -1328,15 +1344,8 @@ static bool ensure_runtime(yonder_scripts_t *s, os64_js_outcome_t *out)
     os64_free(s->entry_state);
     s->entry_state = NULL;
     binding_services(s);
-    if (s->dom == NULL || (!early &&
-        os64_js_install_output(s->runtime, 1, OS64_JS_OUTPUT_CONSOLE, out) != OS64_JS_OK)) {
+    if (s->dom == NULL || (!early && !realm_born(s->runtime, &birth, out))) {
         // A runtime a binding could not be built in is not evaluated again.
-        out->status = OS64_JS_HOST_FAILURE;
-        return false;
-    }
-    // ECMA-402 is the Modern Web's (INTL.md § 9.4): a classic page keeps
-    // the engine it was written against, with no Intl at all.
-    if (!early && s->options.modern && os64_js_install_intl(s->runtime, OS64_JS_LOCALE, out) != OS64_JS_OK) {
         out->status = OS64_JS_HOST_FAILURE;
         return false;
     }
@@ -1769,7 +1778,7 @@ static bool member_asks_as(yonder_scripts_t *m, const yonder_scripts_t *s, const
 // A binding for member `m`'s document, a frame of root `s`'s page, bound
 // with `origin` (frame_origin's), made with the member's options
 // (binding_options), its clocks the window's and its navigation timing the
-// member's. CHILD_ACTIVE, shown in no context yet and with none of the
+// member's, its realm born as the page's (realm_birth). CHILD_ACTIVE, shown in no context yet and with none of the
 // providers set after a binding is made (member_bound gives them once it
 // is shown); `why` says what a refusal was.
 static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, const way_origin_t *origin,
@@ -1778,7 +1787,8 @@ static os64_dom_child_t frame_binding(yonder_scripts_t *s, yonder_scripts_t *m, 
     os64_dom_options_t options;
     binding_options(m, &options);
     os64_dom_installation_t installation = {.engine_headroom = OS64_DOM_CHILD_ENGINE_HEADROOM,
-                                            .now_ms = now_ms(m), .now_us = yonder_now_us(), .timing = m->timing};
+                                            .now_ms = now_ms(m), .now_us = yonder_now_us(), .timing = m->timing,
+                                            .birth = realm_birth(s)};
     os64_js_outcome_t out;
     os64_dom_child_t child = os64_dom_create_child_with_origin(s->kept->cluster, m->doc, m->state, &options,
                                                                &installation, origin, &out);

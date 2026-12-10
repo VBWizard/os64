@@ -60,6 +60,9 @@ static bool child_install_open_capped(ChildInstallFixture *f, int policy, bool m
     f->installation.timing.origin_us=1000000;
     f->installation.timing.origin_epoch_us=1234000000;
     for (unsigned i=0;i<OS64_DOM_TIMING_COUNT;++i) f->installation.timing.at[i]=OS64_DOM_TIMING_NOT_YET;
+    /* Each child is born as a host's frame is, so the native sweeps and
+     * the engine measurements include what a birth costs. */
+    f->installation.birth=(os64_dom_realm_birth_t){OS64_JS_OUTPUT_CONSOLE,1,OS64_JS_LOCALE};
     return f->binding!=NULL;
 }
 static bool child_install_open(ChildInstallFixture *f, int policy, bool modern)

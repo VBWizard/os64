@@ -1509,11 +1509,33 @@ static bool child_runtime_failed(os64_js_status_t status)
         status == OS64_JS_CANCELLED || status == OS64_JS_HOST_FAILURE;
 }
 
+typedef struct {
+    os64_dom_t *dom;
+    const os64_dom_realm_birth_t *birth;
+} ChildSetup;
+
+static bool birth_valid(const os64_dom_realm_birth_t *birth)
+{
+    const uint32_t names = OS64_JS_OUTPUT_PRINT | OS64_JS_OUTPUT_CONSOLE;
+    return (birth->output_names & ~names) == 0 && (birth->output_names == 0 || birth->output_handle >= 0) &&
+           (birth->locale == NULL || birth->locale[0] != '\0');
+}
+
+/* The host's birth first: the engine takes these installs only in a realm
+ * that has evaluated nothing, and the binding's installation runs settings
+ * bodies that count as evaluation. Each install's refusal is in its own
+ * outcome, its exception already taken: a sticky engine failure is the
+ * setup's to report, anything else refuses the candidate. */
 static os64_js_status_t child_install(os64_js_realm_t *realm, JSContext *ctx, void *opaque)
 {
-    (void)realm;
-    os64_dom_t *dom = opaque;
-    if (install_binding(dom, ctx) == 0) return OS64_JS_OK;
+    const ChildSetup *setup = opaque;
+    os64_js_outcome_t out;
+    if (setup->birth->output_names != 0 &&
+        os64_js_realm_install_output(realm, setup->birth->output_handle, setup->birth->output_names, &out) != OS64_JS_OK)
+        return OS64_JS_ADMISSION_REFUSED;
+    if (setup->birth->locale != NULL && os64_js_realm_install_intl(realm, setup->birth->locale, &out) != OS64_JS_OK)
+        return OS64_JS_ADMISSION_REFUSED;
+    if (install_binding(setup->dom, ctx) == 0) return OS64_JS_OK;
     return JS_HasException(ctx) ? OS64_JS_EXCEPTION : OS64_JS_ADMISSION_REFUSED;
 }
 
@@ -1566,8 +1588,8 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
         if (child_runtime_failed(status)) child.state = OS64_DOM_CHILD_RUNTIME_FAILED;
         return child;
     }
-    if (!installation || cluster->poisoned || cluster->drained || !document || !state ||
-        os64_page_state_document(state) != document) {
+    if (!installation || !birth_valid(&installation->birth) || cluster->poisoned || cluster->drained ||
+        !document || !state || os64_page_state_document(state) != document) {
         outcome->status = OS64_JS_BAD_ARGUMENT;
         return child;
     }
@@ -1623,7 +1645,8 @@ static os64_dom_child_t create_child(os64_dom_cluster_t *cluster,
     child.consumed = true;
     struct DObservers *observers = cluster->observers;
     struct DCustomAgent *custom = cluster->custom_agent;
-    status = os64_js_realm_setup(child.realm, OS64_JS_ABI_ID, child_install, dom, outcome);
+    ChildSetup setup = {dom, &installation->birth};
+    status = os64_js_realm_setup(child.realm, OS64_JS_ABI_ID, child_install, &setup, outcome);
     if (status == OS64_JS_OK)
         status = os64_js_realm_activate(child.realm, OS64_JS_ABI_ID, outcome);
     if (status == OS64_JS_OK) {

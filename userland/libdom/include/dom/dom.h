@@ -576,7 +576,7 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *, os64_js_real
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
 
 /* Admission allowance for the installed DOM interfaces, including shadow
- * trees and ranges, plus sibling work. Validated under the 64 MiB engine cap
+ * trees and ranges, and a birth of console and Intl, plus sibling work. Validated under the 64 MiB engine cap
  * with both allocator profiles; this check does not reserve heap storage. */
 #define OS64_DOM_CHILD_ENGINE_HEADROOM (8u * 1024u * 1024u)
 
@@ -590,11 +590,25 @@ os64_dom_admission_t os64_dom_create_in_realm(os64_dom_cluster_t *, os64_js_real
  * true, the cluster retains the binding shell and backing, including failure;
  * only CHILD_ACTIVE publishes a usable child. CHILD_FAILED leaves siblings usable;
  * CHILD_RUNTIME_FAILED requires root teardown after executing stacks unwind.
- * Failed consumed slots and native charges are retained until root teardown. */
+ * Failed consumed slots and native charges are retained until root teardown.
+ * `birth` is what the host gives a window's realm, installed in it before
+ * the binding is (zeroed, nothing). One the engine would refuse (names it
+ * does not know, a negative handle, an empty locale) is BAD_ARGUMENT before
+ * anything is consumed; an install refused inside setup fails the child as
+ * any setup failure does. */
+typedef struct {
+    /* OS64_JS_OUTPUT_* names written to output_handle (os64_js_install_output);
+     * 0 installs no output. */
+    uint32_t output_names;
+    int32_t output_handle;
+    /* Intl's default locale (os64_js_install_intl); NULL installs no Intl. */
+    const char *locale;
+} os64_dom_realm_birth_t;
 typedef struct {
     size_t engine_headroom;
     uint64_t now_ms, now_us;
     os64_dom_timing_t timing;
+    os64_dom_realm_birth_t birth;
 } os64_dom_installation_t;
 typedef enum {
     OS64_DOM_CHILD_REFUSED = 0,
