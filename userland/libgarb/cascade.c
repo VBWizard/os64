@@ -1182,17 +1182,11 @@ static bool face_style(const garb_decl_t *d, garb_face_style_t *out)
 // descriptor's last valid declaration is the one kept; one written wrong
 // is dropped, as a property's is. A face any allocation failed for is
 // dropped whole and counted lost: half a source list is not the rule.
+// `r` is one rule_kind answers FONT_FACE for, so its shape is checked.
 static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t *r, int32_t sheet)
 {
     garb_item_t *items;
     int32_t n;
-    if (!r->has_block)
-        return;
-    // The rule has no prelude (Fonts 4 § 4.1): one written with one is no
-    // rule at all.
-    for (int32_t i = 0; i < r->nprelude; i++)
-        if (r->prelude[i].kind != GARB_WHITESPACE)
-            return;
     // Past the cap, a rule is counted and nothing of it read or kept.
     if (c->nfaces == GARB_FONT_FACES_MAX) {
         c->faces_lost++;
@@ -1335,13 +1329,10 @@ static bool read_decl(garb_cascade_t *c, garb_parsed_t *owner, const garb_decl_t
     return true;
 }
 
+// `sel` is the rule's selector list, parsed by rule_kind.
 static void add_style_rule(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t *r,
-                           uint32_t *order, int32_t sheet)
+                           garb_selectors_t *sel, uint32_t *order, int32_t sheet)
 {
-    garb_selectors_t *sel = garb_selectors_parse(owner, r->prelude, r->nprelude, c->quirks,
-                                                 c->env.modern_off);
-    if (sel == NULL)
-        return;                         // an invalid selector drops the rule
     garb_item_t *items;
     int32_t nitems;
     (void)garb_items_of(owner, r->block, r->nblock, &items, &nitems);
@@ -1479,13 +1470,14 @@ static bool key_dropped(const garb_cascade_t *c, const garb_decl_t *d, bool *eas
 // blocks' declarations are read as a style rule's are, and a block's last
 // timing function kept apart from them as its easing; `!important` ones,
 // and the custom properties a keyframe would set (PILE3.md § Animations,
-// Booked), are not kept.
+// Booked), are not kept. `r` is one rule_kind answers KEYFRAMES for, so it
+// has a block and a name.
 static void add_keyframes(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t *r,
                           int32_t sheet)
 {
     const char *name;
     size_t len;
-    if (!r->has_block || !keyframes_name(r, &name, &len))
+    if (!keyframes_name(r, &name, &len))
         return;
     garb_item_t *inner;
     int32_t ninner;
@@ -1542,6 +1534,67 @@ static void add_keyframes(garb_cascade_t *c, garb_parsed_t *owner, const garb_ru
     c->keyframes[c->nkeyframes++] = (Keyframes){name, len, blocks, nblocks, sheet, pending, NULL, 0};
 }
 
+static bool read_import(const garb_rule_t *r, garb_import_t *out);
+
+// Which rule `r` is to the cascade (garb_rule_kind): the one test add_rules
+// dispatches on. A style rule's selectors are parsed here, into `owner`, and
+// handed back in `*sel` (NULL for any other kind) so the reader that keeps
+// them parses them once. `owner->incomplete` is cleared for that parse and
+// set again after it to what it was or what the parse made it, since a
+// list that is NULL is either invalid or short and only the mark tells
+// which.
+static garb_rule_kind_t rule_kind(garb_parsed_t *owner, const garb_rule_t *r, os64_html_quirks_t quirks,
+                                  bool modern_off, garb_selectors_t **sel)
+{
+    if (sel != NULL)
+        *sel = NULL;
+    if (!r->at) {
+        if (!r->has_block)
+            return GARB_RULE_NONE;
+        bool was = owner->incomplete;
+        owner->incomplete = false;
+        garb_selectors_t *list = garb_selectors_parse(owner, r->prelude, r->nprelude, quirks, modern_off);
+        bool short_ = owner->incomplete;
+        owner->incomplete = was || short_;
+        if (sel != NULL)
+            *sel = list;
+        return list != NULL ? GARB_RULE_STYLE : short_ ? GARB_RULE_SHORT : GARB_RULE_NONE;
+    }
+    if (at(r, "media"))
+        return r->has_block ? GARB_RULE_MEDIA : GARB_RULE_NONE;
+    if (at(r, "supports"))
+        return r->has_block ? GARB_RULE_SUPPORTS : GARB_RULE_NONE;
+    if (at(r, "layer"))
+        return r->has_block ? GARB_RULE_LAYER_BLOCK : GARB_RULE_LAYER_STATEMENT;
+    if (at(r, "import")) {
+        garb_import_t import;
+        return !r->has_block && read_import(r, &import) ? GARB_RULE_IMPORT : GARB_RULE_NONE;
+    }
+    if (at(r, "font-face")) {
+        // The rule has no prelude (Fonts 4 § 4.1): one written with one is
+        // no rule at all.
+        if (!r->has_block)
+            return GARB_RULE_NONE;
+        for (int32_t i = 0; i < r->nprelude; i++)
+            if (r->prelude[i].kind != GARB_WHITESPACE)
+                return GARB_RULE_NONE;
+        return GARB_RULE_FONT_FACE;
+    }
+    if (at(r, "keyframes") || at(r, "-webkit-keyframes")) {
+        const char *name;
+        size_t len;
+        return r->has_block && keyframes_name(r, &name, &len) ? GARB_RULE_KEYFRAMES : GARB_RULE_NONE;
+    }
+    if (at(r, "charset"))
+        return GARB_RULE_CHARSET;
+    return GARB_RULE_NONE;
+}
+
+garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how)
+{
+    return rule_kind(owner, rule, how.quirks ? OS64_HTML_QUIRKS : OS64_HTML_NO_QUIRKS, how.modern_off, NULL);
+}
+
 // A sheet's rules, `items`, joined to the cascade. `owner` keeps what is
 // read of them, through every helper below it: the cascade's reading of
 // its sheets (`reads`), never the sheet's own parse.
@@ -1556,29 +1609,43 @@ static void add_rules(garb_cascade_t *c, garb_parsed_t *owner, const garb_item_t
         if (items[i].kind != GARB_ITEM_RULE)
             continue;
         const garb_rule_t *r = items[i].rule;
-        if (!r->at) {
-            if (r->has_block)
-                add_style_rule(c, owner, r, order, sheet);
+        garb_selectors_t *sel = NULL;
+        // The grouping rules' contents join the sheet when they hold.
+        // @layer's contents are cascaded as if unlayered (booked: layers).
+        // @keyframes and @font-face are kept apart. What is read elsewhere
+        // is passed over without a word: @import's sheet is the face's to
+        // fetch, and joins at its place (GARB.md, G4); @charset was the
+        // decoder's; a @layer statement names layers, which are booked.
+        bool group;
+        switch (rule_kind(owner, r, c->quirks, c->env.modern_off, &sel)) {
+        case GARB_RULE_STYLE:
+            add_style_rule(c, owner, r, sel, order, sheet);
+            continue;
+        case GARB_RULE_FONT_FACE:
+            add_face(c, owner, r, sheet);
+            continue;
+        case GARB_RULE_KEYFRAMES:
+            add_keyframes(c, owner, r, sheet);
+            continue;
+        case GARB_RULE_MEDIA:
+            group = garb_media_matches(r->prelude, r->nprelude, c->env);
+            break;
+        case GARB_RULE_SUPPORTS:
+            group = supports(reading(c), owner, r->prelude, r->nprelude);
+            break;
+        case GARB_RULE_LAYER_BLOCK:
+            group = true;
+            break;
+        case GARB_RULE_NONE:
+            // A style rule whose selectors do not parse is dropped as the
+            // standard drops it; an at-rule is recorded as passed over.
+            if (r->at)
+                skipped(c, GARB_SKIP_AT_RULE, r->name, r->len);
+            continue;
+        default:
             continue;
         }
-        // The grouping rules whose contents join the sheet when they hold.
-        // @layer's contents are cascaded as if unlayered (booked: layers).
-        // @keyframes is kept apart (add_keyframes). Every other at-rule is
-        // passed over here, @import among them: its sheet is the face's to
-        // fetch, and joins at its place (GARB.md, G4).
-        bool group = at(r, "media") ? garb_media_matches(r->prelude, r->nprelude, c->env)
-                   : at(r, "supports") ? supports(reading(c), owner, r->prelude, r->nprelude)
-                   : at(r, "layer") && r->has_block;
-        // What is read elsewhere is not passed over: @import's sheet is the
-        // face's, @charset was the decoder's.
-        if (at(r, "font-face"))
-            add_face(c, owner, r, sheet);
-        else if (at(r, "keyframes") || at(r, "-webkit-keyframes"))
-            add_keyframes(c, owner, r, sheet);
-        else if (!at(r, "media") && !at(r, "supports") && !at(r, "layer") && !at(r, "import") &&
-                 !at(r, "charset"))
-            skipped(c, GARB_SKIP_AT_RULE, r->name, r->len);
-        if (!group || !r->has_block)
+        if (!group)
             continue;
         garb_item_t *inner;
         int32_t ninner;

@@ -68,6 +68,35 @@ typedef struct {
 // how many there are and writes at most `cap` of them.
 int32_t garb_sheet_imports(const garb_parsed_t *sheet, garb_import_t *out, int32_t cap);
 
+// Which rule `rule` is to the cascade: the test a cascade applies when it
+// reads a sheet's rules, the same code, so a list of a sheet's rules and the
+// cascade cannot disagree about what counts. A style rule has a block and a
+// selector list that parses; @media and @supports have a block; @layer has
+// one (a block) or none (a statement); @import has none and an address;
+// @font-face has a block and no prelude; @keyframes (and
+// @-webkit-keyframes) a block and a name. Anything else, and a style rule
+// whose selectors do not parse, is NONE. @charset is CHARSET whatever it
+// holds: the decoder read it, and no cascade reads it again.
+//
+// Deciding a style rule parses its selectors into `owner`'s arena (the
+// rule's parse, or a result of the caller's that outlives the answer); no
+// other kind allocates. SHORT: that parse ran out of memory, and `owner`
+// is marked incomplete.
+typedef enum {
+    GARB_RULE_NONE,
+    GARB_RULE_STYLE,
+    GARB_RULE_MEDIA,
+    GARB_RULE_SUPPORTS,
+    GARB_RULE_LAYER_BLOCK,
+    GARB_RULE_LAYER_STATEMENT,
+    GARB_RULE_IMPORT,
+    GARB_RULE_FONT_FACE,
+    GARB_RULE_KEYFRAMES,
+    GARB_RULE_CHARSET,
+    GARB_RULE_SHORT,
+} garb_rule_kind_t;
+garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how);
+
 // One sheet, in cascade order: a parse the caller owns (it must outlive
 // the cascade, which never writes to it), and the `media` its element
 // gave, or NULL. An imported sheet comes BEFORE the sheet importing it —
