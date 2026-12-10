@@ -1992,6 +1992,28 @@ in a cluster member and in a standalone binding, with the scripted host's
 port between frames and `/tests/pages/frames-port.html`; WPT's
 webmessaging/ joins the runner, its frame pages excluded by name.
 
+**As built (F.19): a frame's window is born with console and Intl.** A
+window's realm is born with what the host gives every window, decided in
+one place (`apps/yonder/scripts.c` `realm_birth`): the console, writing
+where the page's lines go, and with the Modern Web surface ECMA-402's Intl
+(INTL.md § 9.4; a classic page's frames have the console and no Intl, as
+the page has). The page's realm takes it through the runtime's installers;
+a frame's through its installation's `birth` (`dom/dom.h`), which
+libdom's child setup installs with `os64_js_realm_install_output` and
+`os64_js_realm_install_intl` before the binding, since the engine takes
+those only in a realm that has evaluated nothing. So every realm a frame
+has, the parser's, an inserted one, an about:blank one, and the new realm
+after it navigates, finds a console and Intl of its own (`w.console !==
+console`), whose group depth, counts and timers are the realm's own. A
+birth the engine would refuse is BAD_ARGUMENT before anything is
+consumed; an install's engine refusal fails the child as any setup
+refusal does. A frame's birth keeps 4 to 8 KiB of script heap for the
+console and about 350 KiB more for Intl, inside the child headroom. The proof:
+`tools/test_dom_frame_birth.inc` (`--frame-birth`, with the engine sweep
+over the stage and the birth), the scripted host's frame console cases,
+and `/tests/pages/frames-console.html`. A `srcdoc` frame, which has no
+window until F3, and a worker are not born here.
+
 **The `storage` event** is queued for other eligible documents sharing
 the storage area; it is not a synchronous callback in the writing task.
 Same-origin frames share the top-level context's sessionStorage, while

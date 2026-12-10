@@ -861,6 +861,8 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--child-install-sweeps")){dom_child_install_sweeps(false,-1,-1);printf("DOM child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();printf("DOM child installation engine: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--frame-birth")){dom_frame_birth_cases();dom_frame_birth_cost();dom_frame_birth_engine_sweep();printf("DOM frame birth: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    /* The cases and the sweep without the cost: the birth mutants' probe. */
+    if(argc==2&&!strcmp(argv[1],"--frame-birth-cases")){dom_frame_birth_cases();dom_frame_birth_engine_sweep();printf("DOM frame birth: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true,-1,-1);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==3&&!strcmp(argv[1],"--part")){dom_part_only=argv[2];}
     if(argc==2&&!strcmp(argv[1],"--parts")){dom_part_listing=true;}

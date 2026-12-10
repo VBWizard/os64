@@ -1,0 +1,107 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's window is born with console and Intl</title>
+<!-- A frame's window is born with what the page's is: its own console,
+     writing where the page's lines go, and its own Intl (IFRAME.md F.19).
+     A library that binds console.log as its script starts finds it. -->
+<style>
+body{margin:0;background:#e9ece4;color:#262b22;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#5f6a55;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{display:inline-block;width:260px;height:90px;border:2px solid #7a8a6a;margin:12px 12px 12px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / CONSOLE</p>
+<h1>A frame's window is born with console and Intl</h1>
+<p>This page stands alone. It gives the empty frame below, and one it
+inserts, a script that binds <code>console.log</code> as it starts, calls
+it, formats 1234.5 with <code>Intl.NumberFormat</code> and tells this
+page what it found. This page also checks that each frame's
+<code>console</code> and <code>Intl</code> are the frame's own. With
+<code>frames = on</code> every line reads <code>pass</code>, the title is
+<code>frames console 8/8</code>, and the frames' lines appear in the
+console beside this page's. With it off no frame has a window, each line
+says so, and the title is <code>frames console 0/8</code>. The Intl lines
+need the Modern Web surface, as Intl does on this page.</p>
+<iframe id="blank"></iframe>
+<ol id="out"></ol>
+<script>
+var heard = {};
+addEventListener('message', function (e) {
+    var parts = String(e.data).split('|');
+    if (parts[0] === 'frames-console') heard[parts[1]] = {bound: parts[2] === 'true', formatted: parts[3]};
+});
+// The script each frame is given: it runs in the frame's realm, binds
+// console.log before anything else, and posts what it found.
+function teach(w, name) {
+    var d = w.document, s = d.createElement('script');
+    s.textContent = "var log = console.log.bind(console);" +
+        "log('frames console: the " + name + " frame binds console.log as it starts');" +
+        "var f = typeof Intl == 'object' ? new Intl.NumberFormat('en-US').format(1234.5) : 'no Intl';" +
+        "log('frames console: the " + name + " frame formats ' + f);" +
+        "parent.postMessage('frames-console|" + name + "|' + (typeof log == 'function') + '|' + f, '*');";
+    (d.body || d.documentElement).appendChild(s);
+}
+function own(w) {
+    return w !== null && w !== undefined && typeof w.console === 'object' &&
+        typeof w.console.log === 'function' && w.console !== console;
+}
+function ownIntl(w) {
+    return w !== null && w !== undefined && typeof w.Intl === 'object' && w.Intl !== Intl;
+}
+var blank = document.getElementById('blank').contentWindow, inserted = null;
+var made = document.createElement('iframe');
+made.id = 'inserted';
+document.querySelector('main').insertBefore(made, document.getElementById('out'));
+inserted = made.contentWindow;
+var taught = {};
+[['blank', blank], ['inserted', inserted]].forEach(function (pair) {
+    try { if (pair[1]) { teach(pair[1], pair[0]); taught[pair[0]] = true; } } catch (e) { taught[pair[0]] = e.name; }
+});
+function line(name, w, kind) {
+    var none = 'frames = off: the ' + name + ' iframe has no window, so nothing runs in it';
+    if (w === null || w === undefined) return [false, none];
+    if (kind === 'console') return [own(w), 'its console is not its own'];
+    if (kind === 'intl') return [ownIntl(w), typeof Intl !== 'object' ? 'this page has no Intl (Modern Web off)' :
+                                              'its Intl is not its own'];
+    var h = heard[name];
+    if (taught[name] !== true) return [false, 'its script could not be given: ' + taught[name]];
+    if (kind === 'bound') return [h !== undefined && h.bound, h === undefined ? 'its script never told this page' :
+                                                               'console.log could not be bound'];
+    return [h !== undefined && h.formatted === '1,234.5', h === undefined ? 'its script never told this page' :
+                                                          'it formatted ' + h.formatted];
+}
+function say() {
+    var rows = [
+        ["the empty frame's console is its own", line('blank', blank, 'console')],
+        ["the empty frame's Intl is its own", line('blank', blank, 'intl')],
+        ["the empty frame's script binds console.log as it starts, calls it and tells this page", line('blank', blank, 'bound')],
+        ["the empty frame's script formats 1234.5 as 1,234.5", line('blank', blank, 'format')],
+        ["the inserted frame's console is its own", line('inserted', inserted, 'console')],
+        ["the inserted frame's Intl is its own", line('inserted', inserted, 'intl')],
+        ["the inserted frame's script binds console.log as it starts, calls it and tells this page", line('inserted', inserted, 'bound')],
+        ["the inserted frame's script formats 1234.5 as 1,234.5", line('inserted', inserted, 'format')]
+    ];
+    var out = document.getElementById('out'), passed = 0;
+    for (var i = 0; i < rows.length; i++) {
+        var ok = rows[i][1][0], item = document.createElement('li');
+        item.className = ok ? 'pass' : 'fail';
+        item.textContent = (ok ? 'pass  ' : 'FAIL  ') + rows[i][0] + (ok ? '' : ': ' + rows[i][1][1]);
+        out.appendChild(item);
+        console.log(item.textContent);
+        if (ok) passed++;
+    }
+    document.title = 'frames console ' + passed + '/' + rows.length;
+    console.log('RESULT ' + document.title);
+}
+// The frames' messages come in later tasks: wait for both, at most five
+// seconds.
+var polls = 0, poll = setInterval(function () {
+    if ((heard.blank && heard.inserted) || ++polls === 20) {
+        clearInterval(poll);
+        say();
+    }
+}, 250);
+</script>
+</main>

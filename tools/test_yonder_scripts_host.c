@@ -18174,6 +18174,55 @@ static bool load_record_says(const char *said) {
     return strstr(record,said)!=NULL;
 }
 
+/* WHAT A FRAME'S WINDOW IS BORN WITH (F.19, scripts.c realm_birth): every
+ * realm a frame has finds the page's console and, on a modern page, Intl,
+ * each its own: the parser's frame (whose library binds console.log as it
+ * starts and whose load handler logs), the new realm after that frame
+ * navigates itself, and on a modern page an about:blank frame the page
+ * touches and one a script inserts (a classic page has no contentWindow to
+ * reach them by). Every frame's lines go where the page's do. A classic
+ * page's frames have a console and no Intl, as the page has. */
+#define F19_FRAME(name, then) "<p id=x>-</p><script>var log=console.log.bind(console);log('F19 " name " start');" \
+    "addEventListener('load',function(){log('F19 " name " load');document.getElementById('x').textContent=" \
+    "[typeof console.log,typeof Intl,typeof Intl=='object'?new Intl.NumberFormat('en-US').format(1234.5):'none']" \
+    ".join(' ');parent.note('" name "');" then "})</script>"
+static void frames_console_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    for (int modern=1;modern>=0;modern--) {
+        loop_modern_off=!modern;
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,F19_FRAME("f","location.href='g.html'"));
+        fake_answer(NULL,"http://fixture.test/g.html",200,html_type,F19_FRAME("g",""));
+        output_len=0;
+        load_open(FLOAD_LOG "<p id=got>-</p><iframe id=a src=f.html></iframe><iframe id=b></iframe>"
+            "<script>hear('a');function born(w){w.console.log('F19 touched');"
+            "return [typeof w.console.log,typeof w.Intl,w.console!==console,w.Intl!==Intl].join(' ')}"
+            "if(typeof Intl=='object')addEventListener('load',function(){var i=document.createElement('iframe');"
+            "document.body.appendChild(i);document.getElementById('got').textContent="
+            "born(document.getElementById('b').contentWindow)+' / '+born(i.contentWindow)})</script>");
+        fload_settle();
+        Page *a=frames_of(load_root(),"a");
+        char want[96], name[200];
+        snprintf(want,sizeof(want),"function %s",modern ? "object 1,234.5" : "undefined none");
+        snprintf(name,sizeof(name),"frame console (%s): the parser's frame binds console.log as it starts, "
+                 "and its load handler logs; after it navigates, the new realm does the same",
+                 modern ? "modern" : "classic");
+        check(a!=NULL && os64_streq(a->way.url,"http://fixture.test/g.html") && os64_streq(frames_text_in(a,"x"),want) &&
+              strstr(load_log(),"f")!=NULL && strstr(load_log(),"g")!=NULL,name);
+        output[output_len<sizeof(output) ? output_len : sizeof(output)-1]='\0';
+        snprintf(name,sizeof(name),"frame console (%s): every frame realm's lines go where the page's do",
+                 modern ? "modern" : "classic");
+        check(strstr(output,"F19 f start\nF19 f load\n") && strstr(output,"F19 g start\nF19 g load\n"),name);
+        if (modern) {
+            check(os64_streq(frames_text_in(load_root(),"got"),"function object true true / function object true true") &&
+                  strstr(output,"F19 touched\nF19 touched\n"),
+                  "frame console (modern): an about:blank frame and one a script inserts each have their own "
+                  "console and Intl, and write where the page's lines go");
+        }
+        load_drop();
+    }
+    loop_modern_off=false;
+}
 static void frames_load_event_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     const char *mode=s_frames_switch ? "frames on" : "frames off";
@@ -21740,6 +21789,7 @@ int main(void)
             frames_script_cases();
             frames_module_cases();
             frames_load_event_cases();
+            frames_console_cases();
             frames_navigation_cases();
             frames_navigation_fairness_cases();
             frames_navigation_asker_cases();
@@ -22052,6 +22102,7 @@ int main(void)
     frames_script_cases();
     frames_module_cases();
     frames_load_event_cases();
+    frames_console_cases();
     frames_navigation_cases();
     frames_navigation_fairness_cases();
     frames_navigation_asker_cases();

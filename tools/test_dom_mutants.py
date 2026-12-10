@@ -24,7 +24,8 @@ test_dom_fullscreen.inc); and Media Source Extensions' rules (`mse`, against
 the --mse probe, test_dom_mse.inc, MSE_DOM.md); and posting between windows
 and a port moving (`messages`, against the --frame-message probe,
 test_dom_frame_message.inc and test_dom_port_transfer.inc, IFRAME.md
-§ postMessage).
+§ postMessage); and what a frame's window is born with (`birth`, against the
+--frame-birth-cases probe, test_dom_frame_birth.inc, IFRAME.md F.19).
 """
 import argparse
 import os
@@ -44,6 +45,7 @@ parser.add_argument('--turn',action='store_true',help="run the every-turn checks
 parser.add_argument('--fullscreen',action='store_true',help="run the Fullscreen API's mutants")
 parser.add_argument('--mse',action='store_true',help="run Media Source Extensions' mutants")
 parser.add_argument('--messages',action='store_true',help="run the mutants of posting between windows")
+parser.add_argument('--birth',action='store_true',help="run the mutants of what a frame's window is born with")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -55,7 +57,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','birth':'--frame-birth-cases'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -463,6 +465,16 @@ mutants = [
     # overflows its 1 MiB stack.
     ('port-give-up-recursive', 'messages', 'message', '            if (carried == NULL) continue;\n            work = pending_take(carried, work);', '            if (carried == NULL) continue;\n            continue;\n            work = pending_take(carried, work);'),
     ('port-never-sent', 'messages', 'clone', '            if (clone != NULL && i < clone->transfer_count) clone->transfers[i].sent = true;', '            (void)clone;'),
+    # What a frame's window is born with (IFRAME.md F.19): the console and
+    # Intl given to a child's realm, a birth the engine would refuse refused
+    # before anything is consumed, and the birth before the binding.
+    # (Not written: an install's refusal ignored. Its refusals are an engine
+    # allocation failing, which is sticky, so the binding's installation after
+    # it fails the creation the same way.)
+    ('birth-no-console', 'birth', 'core', 'if (setup->birth->output_names != 0 &&', 'if (false && setup->birth->output_names != 0 &&'),
+    ('birth-no-intl', 'birth', 'core', 'if (setup->birth->locale != NULL && os64_js_realm_install_intl', 'if (false && setup->birth->locale != NULL && os64_js_realm_install_intl'),
+    ('birth-unchecked', 'birth', 'core', '!birth_valid(&installation->birth) ||', ''),
+    ('birth-after-binding', 'birth', 'core', '    os64_js_outcome_t out;\n    if (setup->birth->output_names != 0 &&', '    os64_js_outcome_t out;\n    if (install_binding(setup->dom, ctx) != 0) return OS64_JS_ADMISSION_REFUSED;\n    if (setup->birth->output_names != 0 &&'),
     ('port-list-reversed', 'messages', 'clone', '            ports[count++] = clone->transfers[i].arrived;', '            ports[clone->ports - 1 - count++] = clone->transfers[i].arrived;'),
     ('port-list-unfrozen', 'messages', 'clone', '    JSValue array = d_frozen_array(ctx, ports, count);', '    JSValue array = JS_NewArray(ctx);\n    for (size_t k = 0; !JS_IsException(array) && k < count; k++)\n        JS_SetPropertyUint32(ctx, array, (uint32_t)k, JS_DupValue(ctx, ports[k]));'),
     ('port-pending-gate-inverted', 'messages', 'message', '    if (p->pending_ports != 0)\n', '    if (p->pending_ports == 0)\n'),
@@ -483,7 +495,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'birth' if args.birth else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -506,7 +518,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','birth') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
