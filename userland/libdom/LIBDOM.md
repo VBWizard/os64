@@ -872,7 +872,7 @@ How it differs, beyond the standard's own words:
 | `open()`'s removal of the children | one MutationObserver record a child | one record for the whole "replace all" |
 | `readystatechange` for `loading` at `open()` | not fired: the erase has just removed every listener that could hear it | fired |
 | A written `<script>` | never runs, then or after it moves into the page | the same in other browsers |
-| `<noscript>` written | markup | the same (scripting is off for a document with no window) |
+| `<noscript>` written | markup, since scripting is off for a document with no window, as the standard says | Firefox 161 keeps its contents as raw text (DEBTS.md) |
 | Text told to listeners | a character at a time, as the page's own parse tells it (DEBTS.md has the cost) | |
 | Two parsers open at once (the page's and a made document's, or two made documents') | allowed: the guard is per document | allowed |
 

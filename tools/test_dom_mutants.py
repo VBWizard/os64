@@ -498,13 +498,25 @@ mutants = [
     ('made-compat-mode', 'made', 'document', '(window ? dom->document->quirks : d_made_quirks(dom, document))', '(dom->document->quirks)'),
     ('made-departure-abandons', 'made', 'core', 'the arena may go before the binding does. */\n    d_writers_abandon(dom);', 'the arena may go before the binding does. */'),
     ('made-drain-abandons', 'made', 'core', '    dom->closed = true;\n    d_writers_abandon(dom);', '    dom->closed = true;'),
+    ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    for (DQuery *query', '    for (DQuery *query'),
+    ('made-refused-open-mode-kept', 'made', 'implementation',
+     '    if (d_handlers_erase_ready(owner, ctx, document) < 0) {\n        d_free(owner, made);\n        return NULL;\n    }\n'
+     '    int64_t status = OS64_HTML_OK;\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
+     '                                                               D_BINDING_STARTED, &status);\n',
+     '    int64_t status = OS64_HTML_OK;\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
+     '                                                               D_BINDING_STARTED, &status);\n'
+     '    if (parser != NULL && d_handlers_erase_ready(owner, ctx, document) < 0) {\n'
+     '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
 # a mutant's unbounded log into memory; a timeout/signal alone is not a catch.
 # A catch is a failed exit whose log carries a failed check, a sanitizer's
-# report, or the engine's own invariant line (libjs's assert: a collection
-# that met a reference count a broken mark function left wrong).
+# report, the engine's own invariant line (libjs's assert: a collection
+# that met a reference count a broken mark function left wrong), or libhtml's
+# lifetime fatal (a group or document freed with a parser still open).
 def child_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (8*1024*1024, 8*1024*1024))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -582,7 +594,8 @@ with tempfile.TemporaryDirectory(prefix='os64-dom-mutants.') as directory:
             with (args.logs/f'{name}.log').open('rb') as evidence:
                 excerpt=evidence.read(128*1024).decode('utf-8', errors='replace')
             recognized=result.returncode and any(mark in excerpt for mark in
-                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:'])
+                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:',
+                 'libhtml: group freed with live borrowers', 'libhtml: a document was freed while'])
             if recognized:
                 caught+=1;print(f'CAUGHT {name}\n{name}: caught',flush=True)
             else: print(f'NOT CAUGHT {name} (exit {result.returncode})\n{name}: MISSED',flush=True)

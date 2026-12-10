@@ -138,7 +138,10 @@ static void writer_free(os64_dom_t *owner, DMadeWriter *writer)
 }
 
 /* The parsers are freed and the trees stay as they stand. No script of the
- * binding runs after its departure or drain, so none could write again. */
+ * binding runs after its departure or drain, and a script of another
+ * binding that writes to one of these documents is refused by the owner's
+ * d_require_active in writer_admit, so none writes again. A second call
+ * finds no writer. */
 void d_writers_abandon(os64_dom_t *dom)
 {
     while (dom->writers != NULL) writer_free(dom, dom->writers);
@@ -180,11 +183,13 @@ static bool writer_admit(os64_dom_t *owner, JSContext *ctx, const os64_html_node
 
 /* The document open steps from "erase all event listeners and handlers"
  * on, for an admitted document: its writer, the record new or `writer`
- * reused, with a new parser; NULL with the exception thrown. The record
- * and the parser are made, and the listeners' records readied, before
- * anything changes, so a refusal of any of them leaves the document and an
- * old parser as they were; a removal refused part way leaves the children
- * it did not reach, with the new parser open. Each child is removed by a
+ * reused, with a new parser; NULL with the exception thrown. The record is
+ * made, the listeners' records readied and then the parser made before
+ * anything changes, so a refusal of any of them leaves the document, its
+ * mode and an old parser as they were. A removal refused part way leaves
+ * the children it did not reach, with the new parser open, and a later
+ * write links that parser's own html element beside an old one still
+ * there (the parser does not look for one). Each child is removed by a
  * verb of its own, so an observer gets a record a child where the
  * standard's "replace all" makes one. The standard's readystatechange for
  * "loading" is not fired: the erase has just removed every listener that
@@ -201,12 +206,17 @@ static DMadeWriter *writer_open(os64_dom_t *owner, JSContext *ctx, const os64_ht
         }
         *made = (DMadeWriter){.document = document};
     }
+    /* The parser last: one abandoned unused would still write its mode,
+     * no-quirks, onto the document. */
+    if (d_handlers_erase_ready(owner, ctx, document) < 0) {
+        d_free(owner, made);
+        return NULL;
+    }
     int64_t status = OS64_HTML_OK;
     os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,
                                                                D_BINDING_STARTED, &status);
-    if (parser == NULL || d_handlers_erase_ready(owner, ctx, document) < 0) {
-        if (parser == NULL) d_html_error(ctx, status);
-        else os64_html_parser_abandon(parser);
+    if (parser == NULL) {
+        d_html_error(ctx, status);
         d_free(owner, made);
         return NULL;
     }

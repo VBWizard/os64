@@ -7,8 +7,9 @@
  * scripts that never run; XML; a stream into an element moved into the
  * page, and the radio group and select it lands in; a refusal; no
  * allocation per write; frames on (a cluster) and off; departure and drain
- * with a writer open; and every allocation open, write and close make,
- * refused in turn. */
+ * with a writer open; a refused open that keeps the document's mode; a
+ * cluster freed with writers open and no drain; and every allocation open,
+ * write and close make, refused in turn. */
 
 #define MW_ASSERT STORAGE_ASSERT
 
@@ -446,6 +447,68 @@ static void made_write_frames_cases(void)
     }
 }
 
+/* A refused open() of a closed quirks document leaves its mode: every one
+ * of the binding's allocations the open makes refused in turn (the record,
+ * the slot the erase readies for a handler attribute nobody has read), and
+ * each refusal still reads BackCompat and complete, as Firefox's refused
+ * open would leave it. */
+static const char kRefusedOpenSetup[] = MW_ASSERT
+    "globalThis.d=document.implementation.createHTMLDocument('');d.write('<body onclick=1><p>x');d.close();"
+    "assert(d.compatMode==='BackCompat'&&d.readyState==='complete','a closed quirks document');"
+    "globalThis.refused=0;globalThis.op=()=>{try{d.open()}catch(e){if(e.name!=='QuotaExceededError')throw e;"
+    "refused++;assert(d.compatMode==='BackCompat'&&d.readyState==='complete'&&d.body!==null,"
+    "'a refused open keeps the mode: '+d.compatMode)}};";
+
+static void made_write_refused_open_cases(void)
+{
+    DomFixture f = made_fixture();
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, kRefusedOpenSetup, "made write: a closed quirks document");
+    size_t start = dom_attempts;
+    dom_script(&f, "op()", "made write: an open measured");
+    size_t count = dom_attempts - start;
+    dom_script(&f, MW_ASSERT "assert(refused===0&&d.compatMode==='CSS1Compat','an open that is not refused');",
+               "made write: an open not refused");
+    fixture_free(&f);
+    size_t refusals = 0;
+    for (size_t cut = 1; cut <= count; cut++) {
+        f = made_fixture();
+        if (!fixture_ready(&f)) return;
+        dom_script(&f, kRefusedOpenSetup, "made write: a closed quirks document");
+        cut_arm(&binding_cut, dom_attempts + cut);
+        dom_script(&f, "op()", "made write: an open refused");
+        cut_disarm(&binding_cut);
+        JSContext *ctx = os64_js_context(f.runtime, OS64_JS_ABI_ID, &(os64_js_outcome_t){0});
+        JSValue global = JS_GetGlobalObject(ctx), value = JS_GetPropertyStr(ctx, global, "refused");
+        int32_t n = 0;
+        if (JS_ToInt32(ctx, &n, value) == 0 && n > 0) refusals++;
+        JS_FreeValue(ctx, value);
+        JS_FreeValue(ctx, global);
+        fixture_free(&f);
+    }
+    check(refusals >= 2, "made write: the record's and the erase's allocations were each refused");
+}
+
+/* A cluster freed with writers open and no drain (os64_dom_cluster_free
+ * allows it): binding_free abandons them, or the group's free ends the
+ * program. Surviving, with every allocation returned, is the pass. */
+static void made_write_undrained_cases(void)
+{
+    CeFixture f;
+    DBrowsingContext *c[5];
+    if (!fm_open(&f, OS64_JS_TEARDOWN_RECLAIM, 0, c)) { check(false, "made write undrained: fixture"); ce_close(&f); return; }
+    fm_script(ce_realms[0], "globalThis.d=document.implementation.createHTMLDocument('');d.write('<div><p>left open');",
+              "made write undrained: the parent leaves one open");
+    fm_script(ce_realms[2], "globalThis.dc=document.implementation.createHTMLDocument('');dc.write('<b>left open');",
+              "made write undrained: a child leaves one open");
+    check(f.bindings[0]->writers != NULL && f.bindings[2]->writers != NULL, "made write undrained: two writers open");
+    os64_js_destroy(ce_runtime);
+    ce_runtime = NULL;
+    os64_dom_cluster_free(f.cluster);
+    check(live == 0 && dom_live == 0 && !dom_allocations,
+          "made write undrained: the cluster freed with no drain returns every allocation");
+}
+
 /* Every allocation open, write and close make, the binding's and the
  * engine's, refused in turn (test_dom_storage.inc's sweeps). */
 static void made_write_allocation_sweep_cases(void)
@@ -478,4 +541,6 @@ static void dom_made_write_cases(void)
     made_write_allocation_cases();
     made_write_tell_cost_cases();
     made_write_frames_cases();
+    made_write_refused_open_cases();
+    made_write_undrained_cases();
 }

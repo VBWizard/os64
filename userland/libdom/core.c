@@ -1797,8 +1797,13 @@ static void binding_drain(os64_dom_t *dom)
 static void binding_free(os64_dom_t *dom)
 {
     if (dom == NULL) return;
-    /* The public teardown order drains before engine destruction. No engine
-     * call belongs here because its runtime has already been destroyed. */
+    /* Free follows engine destruction, so no engine call belongs here. The
+     * header's order drains first, but a cluster may be freed without a
+     * drain (os64_dom_cluster_free), and a writer's parser left open would
+     * end the program when the group or document is freed: the writers go
+     * here too (abandoning a parser calls libhtml, never the engine). A
+     * drained binding has none left. */
+    d_writers_abandon(dom);
     for (DQuery *query = dom->queries; query != NULL;) {
         DQuery *next = query->next;
         d_query_free(dom, query);
