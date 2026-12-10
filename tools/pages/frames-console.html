@@ -40,6 +40,8 @@ function teach(w, name) {
         "log('frames console: the " + name + " frame binds console.log as it starts');" +
         "var f = typeof Intl == 'object' ? new Intl.NumberFormat('en-US').format(1234.5) : 'no Intl';" +
         "log('frames console: the " + name + " frame formats ' + f);" +
+        "var p = document.createElement('p'); p.textContent = 'the " + name + " frame: console.log bound, 1234.5 is ' + f;" +
+        "(document.body || document.documentElement).appendChild(p);" +
         "parent.postMessage('frames-console|" + name + "|' + (typeof log == 'function') + '|' + f, '*');";
     (d.body || d.documentElement).appendChild(s);
 }
