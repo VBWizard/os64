@@ -35,64 +35,64 @@ TREE = "userland/libhtml/tree.c"
 mutants = [
     # The status is the parser's own, in both directions: what a made parse
     # meets is not said of the page...
-    ("status-refusal-is-the-parsers", CORE,
+    ('status-refusal-is-the-parsers', CORE,
      "        p->status->refusal = status;", "        p->d->pub.refusal = status;"),
-    ("status-work-is-the-parsers", CORE,
+    ('status-work-is-the-parsers', CORE,
      "    p->status->work += n;", "    p->d->pub.work += n;"),
     # ...and the page's refusal does not stop the made parse.
-    ("status-page-refusal-not-the-made", CORE,
+    ('status-page-refusal-not-the-made', CORE,
      "    if (p->status->refusal)\n        return p->status->refusal;\n    if (len && !d_text_ok",
      "    if (p->d->pub.refusal)\n        return p->d->pub.refusal;\n    if (len && !d_text_ok"),
     # Its caps are the arena's own parser's, not libhtml's defaults.
-    ("caps-bytes-are-the-pages", CORE,
+    ('caps-bytes-are-the-pages', CORE,
      "    p->opt.max_bytes = d->max_bytes;", ""),
-    ("caps-work-is-the-pages", CORE,
+    ('caps-work-is-the-pages', CORE,
      "    p->opt.max_work = d->max_work;", ""),
     # Born started: UTF-8 text with no sniff, parsed as it is appended.
-    ("born-started", CORE,
+    ('born-started', CORE,
      "    p->started = p->straight = true;", "    p->straight = true;"),
     # Its nodes are its document's, and its scripts carry the host's bits.
-    ("made-node-is-its-documents", CORE,
+    ('made-node-is-its-documents', CORE,
      "    if (p->made)\n        h_meta(n)->document = p->root;", ""),
-    ("script-born-marked", TREE,
+    ('script-born-marked', TREE,
      "        n->binding |= p->created_binding;", ""),
     # It takes text by append alone.
-    ("feed-is-not-the-made-parsers", CORE,
+    ('feed-is-not-the-made-parsers', CORE,
      "    if (p->ended || p->made)", "    if (p->ended)"),
     # The tell's owner: an append with an element it may link under in
     # another arena is refused whole, and so is the end, however it is
     # reached; an open template's contents count; `end` is not its verb.
-    ("foreign-append-refused", CORE,
+    ('foreign-append-refused', CORE,
      "    if (foreign(p)) {", "    if (false && foreign(p)) {"),
-    ("foreign-end-refused", CORE,
+    ('foreign-end-refused', CORE,
      "    if ((p->cut || p->ended) && !p->status->refusal && p->made && foreign(p))\n"
      "        h_refuse(p, OS64_HTML_NOT_SUPPORTED);",
      ""),
-    ("foreign-template-contents", CORE,
+    ('foreign-template-contents', CORE,
      "            (open->template_contents && !os64_html_owns_node(doc, open->template_contents)))",
      "            false)"),
-    ("end-is-not-the-made-parsers", CORE,
+    ('end-is-not-the-made-parsers', CORE,
      "    if (p->made)\n        return OS64_HTML_BAD_ARGUMENT;\n    p->moved = false;\n    p->ended = true;",
      "    p->moved = false;\n    p->ended = true;"),
     # Every way out releases the writer: the count, the references it took,
     # and destroy as abandon.
-    ("release-drops-the-writer", CORE,
+    ('release-drops-the-writer', CORE,
      "        d->writers--;", ""),
-    ("release-drops-its-own-refs", CORE,
+    ('release-drops-its-own-refs', CORE,
      "    d_ref(d, p->root, true, false);\n    d_ref(d, p->html, true, false);",
      "    d_ref(d, &d->root, true, false);\n    d_ref(d, &d->html, true, false);"),
-    ("destroy-abandons", CORE,
+    ('destroy-abandons', CORE,
      "    if (p->made) {\n        os64_html_parser_abandon(p);\n        return;\n    }", ""),
     # The writers count guards both frees.
-    ("writers-guard-document-free", CORE,
+    ('writers-guard-document-free', CORE,
      "    if (d->writers)\n        fatal(", "    if (false)\n        fatal("),
-    ("writers-guard-group-free", CORE,
+    ('writers-guard-group-free', CORE,
      "        if (d->held || d->pinned || d->readers || d->ranges || d->parser || d->writers)",
      "        if (d->held || d->pinned || d->readers || d->ranges || d->parser)"),
-    ("writers-counted", CORE,
+    ('writers-counted', CORE,
      "    d->writers++;", ""),
     # The input buffer keeps its storage between appends.
-    ("buffer-compacted-not-freed", CORE,
+    ('buffer-compacted-not-freed', CORE,
      "            p->written_len = p->written_at = p->insertion = 0;", "            written_free(p);"),
 ]
 ARGUMENT = "--made"
