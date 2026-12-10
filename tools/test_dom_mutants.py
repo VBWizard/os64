@@ -28,7 +28,8 @@ test_dom_frame_message.inc and test_dom_port_transfer.inc, IFRAME.md
 close() (`made`, against the --made-write probe, test_dom_made_write.inc,
 implementation.c § THE WRITER); and what a frame's window is born with
 (`birth`, against the --frame-birth-cases probe, test_dom_frame_birth.inc,
-IFRAME.md F.19).
+IFRAME.md F.19); and the members the classic-methods cases read (`methods`,
+against the --classic-methods probe, test_dom_cases.inc).
 """
 import argparse
 import os
@@ -50,6 +51,7 @@ parser.add_argument('--mse',action='store_true',help="run Media Source Extension
 parser.add_argument('--messages',action='store_true',help="run the mutants of posting between windows")
 parser.add_argument('--made',action='store_true',help="run the mutants of a made document's open, write and close")
 parser.add_argument('--birth',action='store_true',help="run the mutants of what a frame's window is born with")
+parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -61,7 +63,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -522,6 +524,13 @@ mutants = [
      '                                                               D_BINDING_STARTED, &status);\n'
      '    if (parser != NULL && d_handlers_erase_ready(owner, ctx, document) < 0) {\n'
      '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
+    # A script's text (elements.c): its own accessor, and its child text.
+    ('script-text-installed', 'methods', 'elements',
+     'if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,',
+     'if (false && d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,'),
+    ('script-text-is-child-text', 'methods', 'elements',
+     'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
+     'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -537,7 +546,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -560,7 +569,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')

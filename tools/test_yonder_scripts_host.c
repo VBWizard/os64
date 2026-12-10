@@ -5766,9 +5766,32 @@ static void loop_write_made(void) {
         "made write: the streamed frame names its document as a parsed one does");
     loop_drop();
 }
+/* A stream's scripts, run by the page: a written script never runs
+ * (LIBDOM.md § Documents of their own), so a page that streams one reads
+ * its code from `text`, gives it to a script it makes and puts that in the
+ * written one's place; the script it made runs, once, after the script
+ * that connected it. */
+static void loop_write_made_script(void) {
+    loop_page("<p id=out>-</p><p id=ran>-</p><div id=host></div><script>"
+        "var d=document.implementation.createHTMLDocument('');"
+        "d.write('<section id=m><script>window.streamed=(window.streamed||0)+1<\\/script><p id=w>w</p></section>');"
+        "d.close();var host=document.getElementById('host');host.appendChild(d.getElementById('m'));"
+        "var old=host.querySelector('script'),was=typeof streamed,code=old.text;"
+        "var made=document.createElement('script');made.text=code;old.replaceWith(made);"
+        "document.getElementById('out').textContent=was+' '+(code==='window.streamed=(window.streamed||0)+1')+' '+"
+        "(made.text===code);"
+        "setTimeout(function(){document.getElementById('ran').textContent=String(window.streamed)},0);</script>");
+    check(loop_settle() && g.page.tree!=NULL,"made script: the page that streamed a script is parsed");
+    check(probe_text_is("out","undefined true true"),
+        "made script: the written script did not run when it moved into the page, and its text is its code");
+    now_ms+=10;
+    check(loop_settle() && probe_text_is("ran","1"),"made script: a script given that text ran, once");
+    loop_drop();
+}
 static void loop_write_cases(void) {
     loop_write_order();
     loop_write_made();
+    loop_write_made_script();
     loop_names_parsed();
     loop_write_src();
     loop_write_refused();
