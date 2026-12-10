@@ -92,6 +92,15 @@ struct HDoc {
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
+    /* The input and work limits the arena's own parser was given, which a
+     * parser of a document of its own in this arena takes per open: what
+     * a script streams into one is the page's content by another door. */
+    size_t max_bytes;
+    uint64_t max_work;
+    /* Parsers of documents of their own in this arena that are not yet
+     * finished or abandoned (os64_html_parser_for_document). Each holds
+     * parser references, so the arena may not be freed under it. */
+    size_t writers;
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
     os64_html_parser_t *parser; /* active parser references protect identity */
@@ -324,6 +333,20 @@ typedef struct {
 } HNodes;
 struct os64_html_parser {
     HDoc *d;
+    /* How the parse stands: its refusal, work, errors, input, mode and
+     * landmarks. The arena's own parser keeps them on the document
+     * (`&d->pub`); a parser of a document of its own keeps a block of its
+     * own, so that nothing it meets is said of the page. The arena's facts
+     * (its bytes and node count) stay on `d->pub` for every parser. */
+    os64_html_document_t *status;
+    /* The document the parse builds and its `html` element: the arena's
+     * embedded pair, or a document of its own and an element made for it. */
+    HNode *root, *html;
+    /* `made`: os64_html_parser_for_document's. Its input is script-written
+     * text appended at the end, it never stops, and `created_binding` is
+     * ORed onto each HTML `script` element it makes (the host's bits). */
+    bool made;
+    uint8_t created_binding;
     os64_html_options_t opt;
     size_t offset;
     HState state, return_state;

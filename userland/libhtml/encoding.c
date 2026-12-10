@@ -196,7 +196,7 @@ static const unsigned char *prescan(const unsigned char *s, size_t n, size_t *ou
 }
 void h_codepoint(os64_html_parser_t *p, uint32_t cp)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return;
     if (cp == '\n' && p->previous_cr) {
         p->previous_cr = false;
@@ -314,10 +314,10 @@ void h_decode(os64_html_parser_t *p, unsigned char b, size_t offset)
 }
 void h_decode_finish(os64_html_parser_t *p)
 {
-    if (p->eof_sent || p->d->pub.refusal)
+    if (p->eof_sent || p->status->refusal)
         return;
     h_moving(p);
-    p->offset = p->d->pub.input_bytes;
+    p->offset = p->status->input_bytes;
     if (p->decoder_need || p->high_surrogate || p->utf16_byte >= 0) {
         h_error(p, "invalid-character-encoding");
         h_codepoint(p, 0xfffd);
@@ -330,7 +330,7 @@ void h_decode_finish(os64_html_parser_t *p)
 }
 void h_encoding_start(os64_html_parser_t *p)
 {
-    if (p->started || p->d->pub.refusal)
+    if (p->started || p->status->refusal)
         return;
     p->started = true;
     unsigned char *s = p->prescan;
@@ -359,7 +359,7 @@ void h_encoding_start(os64_html_parser_t *p)
             if (!transport && (encoding == E_UTF16LE || encoding == E_UTF16BE))
                 encoding = E_UTF8;
             if (encoding < 0 || encoding == E_UTF16LE || encoding == E_UTF16BE) {
-                p->d->pub.charset_unsupported = h_copy(p, (const char *)label, len);
+                p->status->charset_unsupported = h_copy(p, (const char *)label, len);
                 encoding = E_1252;
             }
         }
@@ -367,15 +367,16 @@ void h_encoding_start(os64_html_parser_t *p)
     if (encoding < 0)
         encoding = E_1252;
     p->encoding = (unsigned)encoding;
-    p->d->pub.charset = encoding_name(encoding);
+    p->status->charset = encoding_name(encoding);
     p->parsed = skip;
     h_pump(p);
 }
 void h_late_meta(os64_html_parser_t *p, HNode *n)
 {
-    if (p->fragment_context)
+    /* Text a script wrote has no encoding to change. */
+    if (p->fragment_context || p->made)
         return;
-    if (p->offset < 1024 || p->d->pub.charset_late_meta)
+    if (p->offset < 1024 || p->status->charset_late_meta)
         return;
     const HAttr *a = os64_html_attr(n, "charset");
     const char *label = a ? a->value : NULL;
@@ -389,5 +390,5 @@ void h_late_meta(os64_html_parser_t *p, HNode *n)
                                                   h_len(content->value), &len);
     }
     if (label && label_encoding((const unsigned char *)label, len) != (int)p->encoding)
-        p->d->pub.charset_late_meta = h_copy(p, label, len);
+        p->status->charset_late_meta = h_copy(p, label, len);
 }

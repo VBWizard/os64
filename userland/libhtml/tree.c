@@ -144,7 +144,7 @@ static bool template_open(os64_html_parser_t *p)
 }
 static void implied(os64_html_parser_t *p, const char *except, bool thorough)
 {
-    while (p->stack.n && !p->d->pub.refusal) {
+    while (p->stack.n && !p->status->refusal) {
         HNode *n = h_current(p);
         if (!h_work(p, 1))
             return;
@@ -282,13 +282,13 @@ static void insertion_place(os64_html_parser_t *p, HNode *override, HNode **pare
             *parent = p->stack.v[templ]->template_contents;
 
         else if (table == NONE)
-            *parent = p->stack.n ? p->stack.v[0] : &p->d->html;
+            *parent = p->stack.n ? p->stack.v[0] : p->html;
 
         else if (p->stack.v[table]->parent) {
             *parent = p->stack.v[table]->parent;
             *before = p->stack.v[table];
         } else
-            *parent = table ? p->stack.v[table - 1] : &p->d->html;
+            *parent = table ? p->stack.v[table - 1] : p->html;
     }
     if (named(*parent, "template"))
         *parent = (*parent)->template_contents;
@@ -334,7 +334,7 @@ static HNode *tree_root(os64_html_parser_t *p, HNode *n)
 static void associate_form(os64_html_parser_t *p, HNode *n, HNode *parent)
 {
     if (!p->form || !named_in(n, "button fieldset input object output select textarea img") ||
-        template_open(p) || p->d->pub.refusal)
+        template_open(p) || p->status->refusal)
         return;
 
     /* img is form-associated but not listed: its form attribute does not
@@ -377,7 +377,7 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
     n->name = h_copy(p, t->name.s, t->name.len);
     n->attrs = t->attrs;
 
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
 
     /* A formatting element's clones share its attribute records, unless a
@@ -388,10 +388,14 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
         return NULL;
     }
 
-    if (ns == HTML)
+    if (ns == HTML) {
         n->tag = os64_html_tag_from_name(n->name);
-
-    else {
+        /* A document of its own's script is born marked by its host (a
+         * script it writes never runs, wherever it is moved); zero bits for
+         * every other parser. */
+        if (n->tag == OS64_HTML_TAG_SCRIPT)
+            n->binding |= p->created_binding;
+    } else {
         if (ns == SVG)
             n->name = adjust(n->name, svg_tags, H_ARRAY(svg_tags));
         if (!like)
@@ -410,11 +414,11 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
     HNode *parent, *before;
     insertion_place(p, NULL, &parent, &before);
 
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
 
     associate_form(p, n, parent);
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
 
     /* An element that did not reach the tree is no form's control: its
@@ -424,7 +428,7 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
         n->form_owner = NULL;
         p->d->records--;
     }
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
 
     /* In a tree a verb has moved, the landmarks are what the links make
@@ -432,10 +436,10 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
     if (named(n, "head")) {
         h_ref_set(p, &p->head, n);
         if (!p->d->disturbed)
-            p->d->pub.head = n;
+            p->status->head = n;
     }
     if (named(n, "body") && !p->d->disturbed)
-        p->d->pub.body = n;
+        p->status->body = n;
 
     if (named(n, "meta"))
         h_late_meta(p, n);
@@ -467,7 +471,7 @@ static void insert_comment(os64_html_parser_t *p, HToken *t, HNode *parent)
     if (!parent)
         insertion_place(p, NULL, &parent, &before);
 
-    if (!p->d->pub.refusal)
+    if (!p->status->refusal)
         attach(p, parent, before, n);
 }
 static void insert_character(os64_html_parser_t *p, uint32_t c)
@@ -475,7 +479,7 @@ static void insert_character(os64_html_parser_t *p, uint32_t c)
     HNode *parent, *before;
     insertion_place(p, NULL, &parent, &before);
 
-    if (p->d->pub.refusal || parent->kind == OS64_HTML_DOCUMENT)
+    if (p->status->refusal || parent->kind == OS64_HTML_DOCUMENT)
         return;
 
     HNode *n = before ? before->prev : parent->last_child;
@@ -548,7 +552,7 @@ static void reconstruct(os64_html_parser_t *p)
             break;
         i--;
     }
-    for (; i < p->formatting.n && !p->d->pub.refusal; i++) {
+    for (; i < p->formatting.n && !p->status->refusal; i++) {
         HNode *n = clone(p, p->formatting.v[i], true);
         if (!n)
             return;
@@ -609,7 +613,7 @@ static void add_formatting(os64_html_parser_t *p, HNode *n)
     if (matches >= 3)
         remove_index(p, &p->formatting, earliest);
 
-    if (!p->d->pub.refusal)
+    if (!p->status->refusal)
         h_nodes_push(p, &p->formatting, n);
 }
 static void ordinary_end(os64_html_parser_t *p, const char *name)
@@ -644,7 +648,7 @@ static HNode *adopt(os64_html_parser_t *p, HNode *format, size_t furthest, HNode
     size_t index = furthest;
     unsigned inner = 0;
 
-    while (index && !p->d->pub.refusal) {
+    while (index && !p->status->refusal) {
         HNode *node = p->stack.v[--index];
         if (node == format)
             break;
@@ -677,7 +681,7 @@ static HNode *adopt(os64_html_parser_t *p, HNode *format, size_t furthest, HNode
     }
     HNode *parent, *before;
     insertion_place(p, ancestor, &parent, &before);
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
 
     attach(p, parent, before, *last);
@@ -695,7 +699,7 @@ static HNode *adopt(os64_html_parser_t *p, HNode *format, size_t furthest, HNode
         if (!h_work(p, 1) || !attach(p, copy, NULL, block->first_child))
             return NULL;
     }
-    return p->d->pub.refusal ? NULL : copy;
+    return p->status->refusal ? NULL : copy;
 }
 /* The adoption agency repairs misnested formatting by moving existing
  * subtrees and replacing list/stack entries with clones. The bookmark tracks
@@ -708,7 +712,7 @@ static void adoption(os64_html_parser_t *p, const char *subject)
         pop(p);
         return;
     }
-    for (unsigned outer = 0; outer < 8 && !p->d->pub.refusal; outer++) {
+    for (unsigned outer = 0; outer < 8 && !p->status->refusal; outer++) {
         size_t fi = NONE;
 
         for (size_t i = p->formatting.n; i; i--) {
@@ -903,7 +907,7 @@ void h_fragment_start(os64_html_parser_t *p)
  * this parse stops, so a document costs the same work however it is driven. */
 static void script_done(os64_html_parser_t *p, HNode *script)
 {
-    if (!p->opt.scripting || template_open(p) || p->straight || p->d->pub.refusal)
+    if (!p->opt.scripting || template_open(p) || p->straight || p->status->refusal)
         return;
     h_ref_set(p, &p->script, script);
 }
@@ -947,9 +951,9 @@ static void doctype(os64_html_parser_t *p, HToken *t)
 
     n->system_id = t->has_system ? h_copy(p, t->system_id.s, t->system_id.len) : NULL;
 
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return;
-    attach(p, &p->d->root, NULL, n);
+    attach(p, p->root, NULL, n);
 
     if (!h_eq(n->name, "html") || t->has_public ||
         (t->has_system && !h_eq(n->system_id, "about:legacy-compat")))
@@ -976,7 +980,7 @@ static void doctype(os64_html_parser_t *p, HToken *t)
                    ascii_ci_prefix(n->public_id, "-//W3C//DTD XHTML 1.0 Transitional//") ||
                    (html4 && t->has_system);
 
-    p->d->pub.quirks = quirks    ? OS64_HTML_QUIRKS
+    p->status->quirks = quirks    ? OS64_HTML_QUIRKS
                        : limited ? OS64_HTML_LIMITED_QUIRKS
                                  : OS64_HTML_NO_QUIRKS;
 }
@@ -989,7 +993,7 @@ static void merge_attrs(os64_html_parser_t *p, HNode *n, HAttr *attrs)
         if (!h_work(p, 1))
             return;
 
-    for (HAttr *a = attrs; a && !p->d->pub.refusal; a = a->next) {
+    for (HAttr *a = attrs; a && !p->status->refusal; a = a->next) {
         bool exists = false;
 
         for (HAttr *b = n->attrs; b; b = b->next) {
@@ -1051,7 +1055,7 @@ static bool body(os64_html_parser_t *p, HToken *t)
         if (h_eq(name, "html")) {
             h_error(p, "unexpected-start-tag");
             if (!template_open(p))
-                merge_attrs(p, &p->d->html, t->attrs);
+                merge_attrs(p, p->html, t->attrs);
             return false;
         }
         if (h_in(name, "base basefont bgsound link meta noframes script style template title"))
@@ -1074,7 +1078,7 @@ static bool body(os64_html_parser_t *p, HToken *t)
 
             detach(p, p->stack.v[1]);
             if (!p->d->disturbed)
-                p->d->pub.body = NULL;
+                p->status->body = NULL;
             h_nodes_trim(p, &p->stack, 1);
             element(p, t, HTML, true);
             p->mode = M_FRAMESET;
@@ -1203,7 +1207,7 @@ static bool body(os64_html_parser_t *p, HToken *t)
             return false;
         }
         if (h_eq(name, "table")) {
-            if (p->d->pub.quirks != OS64_HTML_QUIRKS)
+            if (p->status->quirks != OS64_HTML_QUIRKS)
                 close_p(p);
             element(p, t, HTML, true);
             p->frameset_ok = false;
@@ -1473,7 +1477,7 @@ static void flush_table(os64_html_parser_t *p)
     p->foster = nonwhite;
 
     /* The pending buffer contains UTF-8 from already-decoded character tokens. */
-    for (size_t i = 0; i < p->table_text.len && !p->d->pub.refusal;) {
+    for (size_t i = 0; i < p->table_text.len && !p->status->refusal;) {
         uint32_t c = (unsigned char)p->table_text.s[i++];
         unsigned need = c < 0x80 ? 0 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
 
@@ -1505,7 +1509,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             return false;
 
         if (t->type == H_COMMENT) {
-            insert_comment(p, t, &p->d->root);
+            insert_comment(p, t, p->root);
             return false;
         }
         if (t->type == H_DOCTYPE) {
@@ -1514,7 +1518,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             return false;
         }
         h_error(p, "missing-doctype");
-        p->d->pub.quirks = OS64_HTML_QUIRKS;
+        p->status->quirks = OS64_HTML_QUIRKS;
         p->mode = M_BEFORE_HTML;
         return true;
 
@@ -1524,7 +1528,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             return false;
         }
         if (t->type == H_COMMENT) {
-            insert_comment(p, t, &p->d->root);
+            insert_comment(p, t, p->root);
             return false;
         }
         if (white(t))
@@ -1534,7 +1538,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             h_error(p, "unexpected-end-tag");
             return false;
         }
-        if (!push_open(p, &p->d->html))
+        if (!push_open(p, p->html))
             return false;
 
         /* The tag's attributes are the element's before it is linked, so
@@ -1543,15 +1547,15 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
          * element attributes before the parser reached its tag; the tag
          * then adds to them once it is linked, each addition told, as a
          * second tag's would be. */
-        bool merge = start(t, "html") && (p->d->html.attrs || (*h_word(&p->d->html) & H_ATTRS_PRIVATE));
+        bool merge = start(t, "html") && (p->html->attrs || (*h_word(p->html) & H_ATTRS_PRIVATE));
         if (start(t, "html") && !merge)
-            p->d->html.attrs = t->attrs;
-        attach(p, &p->d->root, NULL, &p->d->html);
+            p->html->attrs = t->attrs;
+        attach(p, p->root, NULL, p->html);
         p->mode = M_BEFORE_HEAD;
 
         if (start(t, "html")) {
             if (merge)
-                merge_attrs(p, &p->d->html, t->attrs);
+                merge_attrs(p, p->html, t->attrs);
             return false;
         }
         return true;
@@ -1651,7 +1655,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             if (!named(h_current(p), "template"))
                 h_error(p, "unexpected-end-tag");
 
-            while (p->stack.n && !p->d->pub.refusal) {
+            while (p->stack.n && !p->status->refusal) {
                 if (!h_work(p, 1))
                     return false;
                 HNode *n = h_current(p);
@@ -2199,7 +2203,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
                 return false;
             h_error(p, "eof-in-template");
 
-            while (p->stack.n && !p->d->pub.refusal) {
+            while (p->stack.n && !p->status->refusal) {
                 if (!h_work(p, 1))
                     return false;
                 HNode *n = h_current(p);
@@ -2228,7 +2232,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             return body(p, t);
 
         if (t->type == H_COMMENT) {
-            insert_comment(p, t, &p->d->html);
+            insert_comment(p, t, p->html);
             return false;
         }
         if (t->type == H_DOCTYPE) {
@@ -2330,7 +2334,7 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
     case M_AFTER_AFTER_BODY:
     case M_AFTER_AFTER_FRAMESET:
         if (t->type == H_COMMENT) {
-            insert_comment(p, t, &p->d->root);
+            insert_comment(p, t, p->root);
             return false;
         }
         if (white(t) || t->type == H_DOCTYPE || start(t, "html"))
@@ -2482,7 +2486,7 @@ void h_tree(os64_html_parser_t *p, HToken *t)
     }
     bool again = true;
 
-    while (again && !p->d->pub.refusal) {
+    while (again && !p->status->refusal) {
         if (!h_work(p, 1))
             return;
 

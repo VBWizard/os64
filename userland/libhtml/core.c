@@ -76,27 +76,27 @@ uint32_t h_lower(uint32_t c)
 
 void h_refuse(os64_html_parser_t *p, int64_t status)
 {
-    if (!p->d->pub.refusal)
-        p->d->pub.refusal = status;
+    if (!p->status->refusal)
+        p->status->refusal = status;
 }
 bool h_work(os64_html_parser_t *p, uint64_t n)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return false;
-    if (n > p->opt.max_work - p->d->pub.work) {
+    if (n > p->opt.max_work - p->status->work) {
         h_refuse(p, OS64_HTML_WORK_EXHAUSTED);
         return false;
     }
-    p->d->pub.work += n;
+    p->status->work += n;
     return true;
 }
 void h_error(os64_html_parser_t *p, const char *name)
 {
-    size_t n = p->d->pub.parse_errors;
-    if (n < H_ARRAY(p->d->pub.first_errors))
-        p->d->pub.first_errors[n] = (os64_html_parse_error_t){p->offset, name};
+    size_t n = p->status->parse_errors;
+    if (n < H_ARRAY(p->status->first_errors))
+        p->status->first_errors[n] = (os64_html_parse_error_t){p->offset, name};
     if (n != SIZE_MAX)
-        p->d->pub.parse_errors++;
+        p->status->parse_errors++;
 }
 // A region the heap takes for the block is booked to d_alloc's caller
 // (os64/mem.h, the `_from` doors).
@@ -183,7 +183,7 @@ void d_transfer_blocks(HDoc *to, HDoc *from)
 }
 void *h_alloc(os64_html_parser_t *p, size_t size)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
     void *out = d_alloc(p->d, size, &why);
@@ -443,7 +443,7 @@ void os64_html_group_free(os64_html_group_t *group)
 {
     if (!group) return;
     for (HDoc *d = group->first; d; d = d->group_next)
-        if (d->held || d->pinned || d->readers || d->ranges || d->parser)
+        if (d->held || d->pinned || d->readers || d->ranges || d->parser || d->writers)
             fatal("libhtml: group freed with live borrowers\n");
     for (HDoc *d = group->first, *next; d; d = next) {
         next = d->group_next;
@@ -642,7 +642,7 @@ void *d_permanent(HDoc *d, size_t size, int64_t *why)
 }
 void *h_permanent(os64_html_parser_t *p, size_t size)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
     void *out = d_permanent(p->d, size, &why);
@@ -664,7 +664,7 @@ char *h_copy(os64_html_parser_t *p, const char *s, size_t n)
 }
 bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return false;
     if (n >= SIZE_MAX - b->len) {
         h_refuse(p, OS64_HTML_ARENA_EXHAUSTED);
@@ -802,19 +802,24 @@ void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *n)
 }
 HNode *h_current(os64_html_parser_t *p)
 {
-    return p->stack.n ? p->stack.v[p->stack.n - 1] : &p->d->root;
+    return p->stack.n ? p->stack.v[p->stack.n - 1] : p->root;
 }
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
     uint32_t ordinal = (uint32_t)p->d->pub.node_count;
     HNode *n = d_node_new(p->d, kind, &why);
-    if (n)
-        h_meta(n)->ordinal = ordinal;
-    else
+    if (!n) {
         h_refuse(p, why);
+        return NULL;
+    }
+    h_meta(n)->ordinal = ordinal;
+    /* A document of its own's node is its document's until a link says
+     * otherwise (h_link), not the arena's. */
+    if (p->made)
+        h_meta(n)->document = p->root;
     return n;
 }
 /* Whether `n`'s subtree, shadow trees included, holds an HTML iframe. A
@@ -982,6 +987,8 @@ void os64_html_document_free(os64_html_document_t *doc)
         fatal("libhtml: a document was freed while change readers still owned it\n");
     if (d->held)
         fatal("libhtml: a document was freed while nodes were still held\n");
+    if (d->writers)
+        fatal("libhtml: a document was freed while a parser of a document of its own was open\n");
     for (size_t i = 0; i < H_PINS; i++)
         if (d->pins[i])
             fatal("libhtml: a document was freed while a snapshot still had it pinned\n");
@@ -996,6 +1003,12 @@ void os64_html_parser_destroy(os64_html_parser_t *p)
 {
     if (!p)
         return;
+    /* A document of its own's parser owns no arena: destroying it is
+     * abandoning it. */
+    if (p->made) {
+        os64_html_parser_abandon(p);
+        return;
+    }
     os64_free(p->hold);     /* the heap's, so the ledger below does not free it */
     os64_free(p->written);
     os64_html_document_free(&p->d->pub);
@@ -1092,9 +1105,12 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
     d->version = 1;
     d_versions_moved();
     d->max_depth = opt.max_depth;
+    d->max_bytes = opt.max_bytes;
+    d->max_work = opt.max_work;
     d->pub.arena_bytes = d->pub.peak_arena_bytes = sizeof(*d);
     os64_html_parser_t bootstrap = {0};
     bootstrap.d = d;
+    bootstrap.status = &d->pub;
     os64_html_parser_t *p = h_alloc(&bootstrap, sizeof(*p));
     d->id = p ? document_mark() : 0;
     if (!d->id) {
@@ -1102,6 +1118,9 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
         return NULL;
     }
     p->d = d;
+    p->status = &d->pub;
+    p->root = &d->root;
+    p->html = &d->html;
     p->opt = opt;
     p->frameset_ok = true;
     p->utf16_byte = -1;
@@ -1126,6 +1145,68 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
         p->opt.charset = p->charset_label.s;
     }
     return p;
+}
+/* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4, a script-created parser):
+ * a parser that builds in place, in the arena that owns `document`, so that
+ * an element a verb moves out of it (into the page) goes on receiving what
+ * later appends add, as browsers do. Its status block is its own (see
+ * `status` in internal.h), its caps are the arena's own parser's, it
+ * starts as a fragment parser does (UTF-8, no sniff, a late meta inert),
+ * and its scripting is off, so it never stops. Its html element is a new
+ * one, made here for `document`; the embedded pair is the arena's
+ * parser's. */
+os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
+                                                  uint8_t created_binding, int64_t *status)
+{
+    HDoc *d = (HDoc *)doc;
+    int64_t why = OS64_HTML_OK;
+    if (!d || !document || document->kind != OS64_HTML_DOCUMENT || document == &d->root ||
+        !os64_html_owns_node(doc, document) || d->pub.is_xml || document->xml_document) {
+        if (status)
+            *status = OS64_HTML_BAD_ARGUMENT;
+        return NULL;
+    }
+    os64_html_parser_t *p = d_alloc(d, sizeof(*p), &why);
+    os64_html_document_t *block = p ? d_alloc(d, sizeof(*block), &why) : NULL;
+    HNode *html = block ? d_node_new(d, OS64_HTML_ELEMENT, &why) : NULL;
+    if (!html) {
+        if (block)
+            h_free(d, block);
+        if (p)
+            h_free(d, p);
+        if (status)
+            *status = why;
+        return NULL;
+    }
+    html->name = "html";
+    html->ns = OS64_HTML_NS_HTML;
+    html->tag = OS64_HTML_TAG_HTML;
+    h_meta(html)->document = (HNode *)document;
+    p->d = d;
+    p->status = block;
+    p->root = (HNode *)document;
+    p->html = html;
+    p->made = true;
+    p->created_binding = created_binding;
+    p->opt = os64_html_options_default();
+    p->opt.max_bytes = d->max_bytes;
+    p->opt.max_work = d->max_work;
+    p->opt.max_depth = d->max_depth;
+    p->opt.max_arena_bytes = d->budget;
+    p->frameset_ok = true;
+    p->utf16_byte = -1;
+    /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass. */
+    p->started = p->straight = true;
+    d_ref(d, p->root, true, true);
+    d_ref(d, p->html, true, true);
+    d->writers++;
+    if (status)
+        *status = OS64_HTML_OK;
+    return p;
+}
+const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p)
+{
+    return p ? p->status : NULL;
 }
 /* ── The parse, call by call ─────────────────────────────────────────────
  *
@@ -1180,7 +1261,6 @@ static bool stopped(const os64_html_parser_t *p)
 }
 void h_pump(os64_html_parser_t *p)
 {
-    HDoc *d = p->d;
     if (!p->started)
         return;
     /* While a script runs, what it wrote is read as far as where it writes
@@ -1189,9 +1269,9 @@ void h_pump(os64_html_parser_t *p)
     size_t written_end = p->running ? p->insertion : p->written_len;
     bool waiting = p->written_at < written_end ||
                    (!p->running && (p->parsed < p->prescan_len || p->hold_at < p->hold_len));
-    if (!d->pub.refusal && !stopped(p) && waiting)
+    if (!p->status->refusal && !stopped(p) && waiting)
         h_moving(p);
-    while (!d->pub.refusal && !stopped(p)) {
+    while (!p->status->refusal && !stopped(p)) {
         if (p->written_at < written_end) {
             /* Written text has no byte offset of its own: a diagnostic gets
              * the input's position at the point it went in. */
@@ -1207,8 +1287,15 @@ void h_pump(os64_html_parser_t *p)
         else
             break;
     }
-    if (p->written_at == p->written_len)
-        written_free(p);
+    /* A document of its own is written to many times a second by a page
+     * that streams: its buffer keeps its capacity, so a write allocates
+     * nothing once the buffer has grown to the largest one. */
+    if (p->written_at == p->written_len) {
+        if (p->made)
+            p->written_len = p->written_at = p->insertion = 0;
+        else
+            written_free(p);
+    }
     if (p->hold_at == p->hold_len)
         hold_free(p);
 }
@@ -1259,8 +1346,7 @@ static void end_at_cut(os64_html_parser_t *p)
  * parse that is not stopped and not refused has parsed all it was given. */
 static int64_t settle(os64_html_parser_t *p)
 {
-    HDoc *d = p->d;
-    if ((p->cut || p->ended) && !d->pub.refusal) {
+    if ((p->cut || p->ended) && !p->status->refusal) {
         /* A document shorter than the sniff window is parsed here, and may
          * stop like any other. */
         if (!p->started)
@@ -1271,37 +1357,37 @@ static int64_t settle(os64_html_parser_t *p)
                 /* The end is parsed before the byte refusal is recorded, so a
                  * tag or character reference cut by the limit has prefix-EOF
                  * semantics. */
-                d->pub.truncated = true;
+                p->status->truncated = true;
                 h_refuse(p, OS64_HTML_TOO_LARGE);
             }
         }
     }
-    return d->pub.refusal ? d->pub.refusal : p->script ? OS64_HTML_SCRIPT : OS64_HTML_OK;
+    return p->status->refusal ? p->status->refusal : p->script ? OS64_HTML_SCRIPT : OS64_HTML_OK;
 }
 int64_t os64_html_parser_feed(os64_html_parser_t *p, const void *bytes, size_t len)
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    HDoc *d = p->d;
-    if (d->pub.refusal)
-        return d->pub.refusal;
-    if (p->ended)
+    if (p->status->refusal)
+        return p->status->refusal;
+    /* A document of its own takes text by append, never bytes. */
+    if (p->ended || p->made)
         return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
     const unsigned char *s = bytes;
-    size_t left = p->cut ? 0 : p->opt.max_bytes - d->pub.input_bytes;
+    size_t left = p->cut ? 0 : p->opt.max_bytes - p->status->input_bytes;
     size_t take = len < left ? len : left;
     /* Past the sniff window and not stopped, the bytes are parsed as they
      * come. */
     if (take && p->started && !p->script)
         h_moving(p);
-    for (size_t i = 0; i < take && !d->pub.refusal;) {
+    for (size_t i = 0; i < take && !p->status->refusal;) {
         if (p->script) {
             if (hold_bytes(p, s + i, take - i))
-                d->pub.input_bytes += take - i;
+                p->status->input_bytes += take - i;
             break;
         }
-        d->pub.input_bytes++;
+        p->status->input_bytes++;
         if (!p->started) {
             p->prescan[p->prescan_len++] = s[i++];
             if (p->prescan_len == sizeof(p->prescan))
@@ -1352,9 +1438,8 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    HDoc *d = p->d;
-    if (d->pub.refusal)
-        return d->pub.refusal;
+    if (p->status->refusal)
+        return p->status->refusal;
     if (!p->script || (!utf8 && len))
         return OS64_HTML_BAD_ARGUMENT;
     if (!d_text_ok(utf8, len))
@@ -1374,7 +1459,7 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
     /* Written bytes are input, and `max_bytes` bounds them as it bounds fed
      * ones: what fits is parsed, cut on a character, and the end of the input
      * is met where the cut falls (end_at_cut). */
-    size_t left = p->opt.max_bytes - d->pub.input_bytes;
+    size_t left = p->opt.max_bytes - p->status->input_bytes;
     size_t take = len;
     if (take > left) {
         take = left;
@@ -1383,10 +1468,69 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
     }
     if (take) {
         if (!written_insert(p, utf8, take))
-            return d->pub.refusal;
-        d->pub.input_bytes += take;
+            return p->status->refusal;
+        p->status->input_bytes += take;
     }
     if (take < len)
+        end_at_cut(p);
+    h_pump(p);
+    return settle(p);
+}
+/* Whether any element the parser could link under next is owned by another
+ * arena of the group: a verb adopted one of its open elements into another
+ * binding's document. The parser's links would be made in that arena's
+ * tree and told to its listener, with counts the parser keeps in its own;
+ * that is not built (DEBTS.md), so the parse refuses instead. Every node
+ * the tree builder links under, clones or ties a control to is an open
+ * element, the head or form pointer, a formatting entry, the html element
+ * or the document, or a template's contents, which go with their
+ * template. */
+static bool foreign(const os64_html_parser_t *p)
+{
+    const os64_html_document_t *doc = &p->d->pub;
+    if (!os64_html_owns_node(doc, p->html) || (p->head && !os64_html_owns_node(doc, p->head)) ||
+        (p->form && !os64_html_owns_node(doc, p->form)))
+        return true;
+    for (size_t i = 0; i < p->stack.n; i++)
+        if (!os64_html_owns_node(doc, p->stack.v[i]))
+            return true;
+    for (size_t i = 0; i < p->formatting.n; i++)
+        if (p->formatting.v[i] && !os64_html_owns_node(doc, p->formatting.v[i]))
+            return true;
+    return false;
+}
+int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len)
+{
+    if (!p)
+        return OS64_HTML_NO_MEMORY;
+    if (!p->made || p->ended || (!utf8 && len))
+        return OS64_HTML_BAD_ARGUMENT;
+    if (p->status->refusal)
+        return p->status->refusal;
+    if (len && !d_text_ok(utf8, len))
+        return OS64_HTML_BAD_TEXT;
+    /* Past a cut, as for write: ignored whole. */
+    if (p->cut || !len)
+        return settle(p);
+    if (foreign(p)) {
+        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
+        return p->status->refusal;
+    }
+    p->moved = false;
+    /* `max_bytes` bounds the text as it bounds a page's written bytes: what
+     * fits is parsed, cut on a character, and the end is met at the cut. All
+     * the input is written, so it always goes in at the end. */
+    size_t room = p->opt.max_bytes - p->status->input_bytes;
+    size_t fit = len <= room ? len : room;
+    while (fit < len && fit && ((unsigned char)utf8[fit] & 0xc0) == 0x80)
+        fit--;
+    if (fit) {
+        p->insertion = p->written_len;
+        if (!written_insert(p, utf8, fit))
+            return p->status->refusal;
+        p->status->input_bytes += fit;
+    }
+    if (fit != len)
         end_at_cut(p);
     h_pump(p);
     return settle(p);
@@ -1395,8 +1539,8 @@ int64_t os64_html_parser_resume(os64_html_parser_t *p)
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    if (p->d->pub.refusal)
-        return p->d->pub.refusal;
+    if (p->status->refusal)
+        return p->status->refusal;
     if (!p->script)
         return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
@@ -1417,8 +1561,8 @@ int64_t os64_html_parser_end(os64_html_parser_t *p)
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    if (p->d->pub.refusal)
-        return p->d->pub.refusal;
+    if (p->status->refusal)
+        return p->status->refusal;
     p->moved = false;
     p->ended = true;
     return settle(p);
@@ -1433,7 +1577,10 @@ os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p)
 static os64_html_document_t *release(os64_html_parser_t *p)
 {
     HDoc *d = p->d;
-    d_seat_html(d);
+    /* A document of its own leaves the arena's document and its embedded
+     * html where they are: they were never this parser's. */
+    if (!p->made)
+        d_seat_html(d);
     /* Internal tree algorithms do not collect their transient nodes. The
      * transfer drops protection for parser references at a stable boundary. */
     h_nodes_trim(p, &p->stack, 0);
@@ -1442,9 +1589,13 @@ static os64_html_document_t *release(os64_html_parser_t *p)
     h_ref_set(p, &p->form, NULL);
     h_ref_set(p, &p->script, NULL);
     h_ref_set(p, &p->running, NULL);
-    d_ref(d, &d->root, true, false);
-    d_ref(d, &d->html, true, false);
-    d->parser = NULL;
+    d_ref(d, p->root, true, false);
+    d_ref(d, p->html, true, false);
+    if (p->made) {
+        d->writers--;
+        h_free(d, p->status);
+    } else
+        d->parser = NULL;
     d_collect(d);
     HBuf *buffers[] = {&p->token.name, &p->token.data,   &p->token.public_id, &p->token.system_id,
                        &p->attr_name,  &p->attr_value,   &p->temporary,       &p->last_start,
@@ -1466,6 +1617,10 @@ os64_html_document_t *os64_html_parser_finish(os64_html_parser_t *p)
     /* The input has ended and finish does not stop: what is written and what
      * is held are parsed straight through, a script in them included. */
     p->moved = false;
+    /* The end may still link (table text held back), so a document of its
+     * own whose open elements went to another arena ends as refused. */
+    if (p->made && !p->status->refusal && foreign(p))
+        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
     p->ended = p->straight = true;
     h_ref_set(p, &p->script, NULL);
     h_ref_set(p, &p->running, NULL);

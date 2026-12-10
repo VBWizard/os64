@@ -52,6 +52,18 @@ script it contains stops the parse, the next `resume` answering
 `OS64_HTML_SCRIPT` for it. The contract is in `html.h` under THE PARSE THAT
 STOPS.
 
+A document a script made (`os64_html_create_document`) is written by a
+parser of a second kind: `os64_html_parser_for_document(doc, document,
+bits, &status)` builds in place in `doc`'s arena, beside the arena's own
+parser and any others like it, and takes UTF-8 text with
+`os64_html_parser_append` until `finish` (close) or `abandon`. It never
+stops, keeps a status block of its own (`os64_html_parser_status`) instead
+of the document's, and takes its limits from the arena's own parser. Inside,
+every parser reaches its status, document and html element through
+`p->status`, `p->root` and `p->html`, which for the arena's own parser are
+`&d->pub`, `&d->root` and `&d->html`. The contract is in `html.h` under A
+DOCUMENT OF ITS OWN, WRITTEN.
+
 Nodes and attributes are read-only views. A document is changed
 through the verbs at the foot of `html.h` (create, insert, replace, remove,
 attributes, text, clone, fragment parsing), which keep every rule a reader relies on; the design
@@ -205,7 +217,13 @@ longer fuzz budget. `tools/update_html_fixtures.py` and
 `tools/update_html_corpus.py` are explicit refresh commands; review their inputs
 and regenerated expectations together. `tools/test_html_dom_host.sh` proves the
 verbs: cases by hand, every allocation failed in turn, pins and retirement, and
-random walks checked step by step against a second tree kept by the test. Corpus snapshots can be regenerated
+random walks checked step by step against a second tree kept by the test,
+then, in a run of its own (`--made`), the parser of a document of its own:
+its status apart from the page's both ways, its elements moved into the
+page and still written to, two parsers open at once, appends that allocate
+only what their nodes keep, the refusal when an open element went to
+another arena, the frees it guards, and every allocation failed in turn
+(`--made-cost` times a 4 KiB text write with and without a listener). Corpus snapshots can be regenerated
 with `tools/test_html_corpus.py --driver <host-driver> --refresh-snapshots`.
 
 

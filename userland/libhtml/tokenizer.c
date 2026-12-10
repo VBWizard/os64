@@ -17,7 +17,7 @@ static bool alnum(uint32_t c)
 }
 static void character(os64_html_parser_t *p, uint32_t c)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return;
     HToken t = {0};
     t.type = c == H_EOF ? H_END_INPUT : H_CHAR;
@@ -29,7 +29,7 @@ static void character(os64_html_parser_t *p, uint32_t c)
 }
 static void literal(os64_html_parser_t *p, const char *s)
 {
-    while (*s && !p->d->pub.refusal)
+    while (*s && !p->status->refusal)
         character(p, (unsigned char)*s++);
 }
 static void begin_token(os64_html_parser_t *p, HType type)
@@ -77,7 +77,7 @@ static void attribute_finish(os64_html_parser_t *p)
         return;
     a->name = h_copy(p, p->attr_name.s, p->attr_name.len);
     a->value = p->attr_value.len ? h_copy(p, p->attr_value.s, p->attr_value.len) : "";
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return;
     if (p->token.last_attr)
         p->token.last_attr->next = a;
@@ -89,7 +89,7 @@ void h_emit(os64_html_parser_t *p)
 {
     attribute_finish(p);
     HToken *t = &p->token;
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return;
     if (t->type == H_START) {
         h_buf_reset(&p->last_start);
@@ -100,13 +100,13 @@ void h_emit(os64_html_parser_t *p)
         if (t->self_closing)
             h_error(p, "end-tag-with-trailing-solidus");
     }
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return;
     if (p->token_sink)
         p->token_sink(p, t, p->sink_context);
     else {
         h_tree(p, t);
-        if (t->type == H_START && t->self_closing && !t->acknowledged && !p->d->pub.refusal)
+        if (t->type == H_START && t->self_closing && !t->acknowledged && !p->status->refusal)
             h_error(p, "non-void-html-element-start-tag-with-trailing-solidus");
     }
 }
@@ -236,7 +236,7 @@ void h_tokenize(os64_html_parser_t *p, uint32_t c)
     /* Reconsumption is a state transition, not another input byte. Charging it
      * prevents malformed input from hiding repeated work behind one byte. */
     bool again = true;
-    while (again && !p->d->pub.refusal) {
+    while (again && !p->status->refusal) {
         if (!h_work(p, 1))
             return;
         again = false;
