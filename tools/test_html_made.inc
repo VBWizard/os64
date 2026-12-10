@@ -9,17 +9,19 @@
 //     page parser's refusal is never the made one's;
 //   - its caps are the arena's own parser's;
 //   - text split between appends, scripts born marked and never stopping,
-//     noscript as markup;
+//     noscript as markup, the page parser's verbs refused, a parse error's
+//     offset in the text appended;
 //   - an open element moved into the page, into another document of the
 //     arena, into a fragment, or removed, goes on receiving appends; foster
 //     parenting, a template and the html/body attributes after a move;
 //   - two parsers open at once, the page's stopped at a script or between
 //     feeds;
 //   - no allocation per append in the steady state but the nodes' own;
-//   - an open element adopted into another arena of the group refuses the
-//     append whole, and the end too;
+//   - an open element, or an open template's contents, adopted into another
+//     arena of the group refuses the append whole, and the end too;
 //   - the writers count guards both frees; abandon, destroy and finish
-//     release; every allocation failed in turn.
+//     release, an html element never linked included; every allocation
+//     failed in turn.
 
 static HNode *made_document(os64_html_document_t *doc)
 {
@@ -150,8 +152,13 @@ static void t_made_input(void)
           "text that is not UTF-8 or holds a NUL is refused and nothing is parsed");
     check(os64_html_parser_status(p)->refusal == OS64_HTML_OK, "a bad text append is no refusal");
     // The arena's parser's doors are shut to it, and its door to the page's.
+    v = os64_html_version(doc);
     check(os64_html_parser_feed(p, "x", 1) == OS64_HTML_BAD_ARGUMENT &&
-          os64_html_parser_write(p, "x", 1) == OS64_HTML_BAD_ARGUMENT, "feed and write are not a made parser's");
+          os64_html_parser_write(p, "x", 1) == OS64_HTML_BAD_ARGUMENT &&
+          os64_html_parser_resume(p) == OS64_HTML_BAD_ARGUMENT && os64_html_parser_end(p) == OS64_HTML_BAD_ARGUMENT,
+          "feed, write, resume and end are not a made parser's");
+    check(os64_html_version(doc) == v && made_append(p, "") == OS64_HTML_OK,
+          "and they change nothing: the input has not ended");
     check(os64_html_parser_finish(p) == doc, "close");
     const char *after_close = "#document[<html>[<head><body>[<div id='q' class='ab'>[\"t&u\n\"]<script>[\"window.ran=1\"]"
                               "<p id='after'>[<noscript>[<b id='ns'>[\"x\"]]<meta charset='windows-1252'>\"\xc3\xa9\"]]]]";
@@ -169,6 +176,18 @@ static void t_made_input(void)
     check(!os64_html_parser_for_document(elsewhere, made, 0, &status) && status == OS64_HTML_BAD_ARGUMENT,
           "a document of another arena");
     os64_html_document_free(elsewhere);
+
+    // A parse error's offset is its place in the text appended, across appends.
+    HNode *errs = made_document(doc);
+    p = made_parser(doc, errs, 0);
+    check(made_append(p, "<!DOCTYPE html><p>") == OS64_HTML_OK && os64_html_parser_status(p)->parse_errors == 0,
+          "a clean start");
+    check(made_append(p, "ab</q>") == OS64_HTML_OK && os64_html_parser_status(p)->parse_errors == 1,
+          "a stray end tag is one parse error");
+    const os64_html_parse_error_t *first = &os64_html_parser_status(p)->first_errors[0];
+    check(first->byte_offset == 23, "its offset is its '>' in the text appended (%zu, %s)", first->byte_offset,
+          first->name);
+    os64_html_parser_abandon(p);
     os64_html_document_free(doc);
 }
 
@@ -324,8 +343,9 @@ static void t_made_allocations(void)
     os64_html_document_free(doc);
 }
 
-// An open element adopted into another arena of the group: the append is
-// refused whole, the end too, and nothing is linked there.
+// An open element, or an open template's contents, adopted into another
+// arena of the group: the append is refused whole, the end too, `end` is
+// refused as not the made parser's, and nothing is linked there.
 static void t_made_foreign(void)
 {
     for (int closing = 0; closing < 2; closing++) {
@@ -350,6 +370,50 @@ static void t_made_foreign(void)
         free(b_after);
         os64_html_group_free(g);
     }
+
+    // Codex's sequence: table text held back, the table adopted into B, whose
+    // body holds text, and the end asked for by `end` and by finish. Neither
+    // links the held text into B (it would join B's "pre").
+    os64_html_document_t *a = parse("<body>"), *b = parse("<body>pre");
+    os64_html_group_t *g = os64_html_group_create(16u * 1024u * 1024u);
+    check(!os64_html_group_add(g, a, 1) && !os64_html_group_add(g, b, 2), "two arenas in a group");
+    HNode *made = made_document(a);
+    os64_html_parser_t *p = made_parser(a, made, 0);
+    check(made_append(p, "<table id=t>abc") == OS64_HTML_OK, "table text held back");
+    check(!os64_html_insert(b, b->body, by_id(made, "t"), NULL), "the table adopted into B");
+    char *b_before = spelled(b->document);
+    check(os64_html_parser_end(p) == OS64_HTML_BAD_ARGUMENT && os64_html_parser_status(p)->refusal == OS64_HTML_OK,
+          "end is not a made parser's, and refuses nothing");
+    os64_html_parser_finish(p);
+    char *b_after = spelled(b->document);
+    check(!strcmp(b_before, b_after) && b->body->first_child->text_len == 3,
+          "finish linked nothing in B: its text is still \"pre\" (%s)", b_after);
+    free(b_before);
+    free(b_after);
+    os64_html_group_free(g);
+
+    // An open template's contents adopted alone: the next append is refused
+    // whole, and the template's text, now B's, does not grow.
+    a = parse("<body>");
+    b = parse("<body>");
+    g = os64_html_group_create(16u * 1024u * 1024u);
+    check(!os64_html_group_add(g, a, 1) && !os64_html_group_add(g, b, 2), "two arenas in a group");
+    made = made_document(a);
+    p = made_parser(a, made, 0);
+    check(made_append(p, "<template id=tp>abc") == OS64_HTML_OK, "an open template with text");
+    HNode *template = by_id(made, "tp");
+    HNode *contents = template ? template->template_contents : NULL;
+    HNode *text = contents ? contents->first_child : NULL;
+    check(text && text->kind == OS64_HTML_TEXT && text->text_len == 3, "its contents hold \"abc\"");
+    check(contents && !os64_html_adopt(b, b->document, contents), "the contents adopted into B alone");
+    check(template->template_contents == contents && os64_html_owns_node(b, contents),
+          "still the template's contents, now B's");
+    check(made_append(p, "def<i>x</i>") == OS64_HTML_NOT_SUPPORTED &&
+          os64_html_parser_status(p)->refusal == OS64_HTML_NOT_SUPPORTED, "the append is refused whole");
+    check(text->text_len == 3 && text->next == NULL, "the text in B did not grow and nothing joined it");
+    os64_html_parser_finish(p);
+    check(text->text_len == 3 && text->next == NULL, "nor at the end");
+    os64_html_group_free(g);
 }
 
 static void t_made_lifetimes(void)
@@ -396,6 +460,27 @@ static void t_made_lifetimes(void)
     expecting_death = false;
     os64_html_parser_abandon(p);
     os64_html_group_free(g);
+
+    // A parser abandoned before its first token leaves nothing: its html
+    // element was never linked, and goes with it. Once round first, so the
+    // arena's free lists hold what one round takes.
+    doc = parse("<body>");
+    made = made_document(doc);
+    os64_html_parser_abandon(made_parser(doc, made, 0));
+    size_t nodes = doc->node_count, bytes = doc->arena_bytes, live_before = live, opened = 0;
+    for (int i = 0; i < 1000; i++) {
+        os64_html_parser_t *round = os64_html_parser_for_document(doc, made, 0, NULL);
+        opened += round != NULL;
+        os64_html_parser_abandon(round);
+    }
+    check(opened == 1000, "1,000 opens (%zu)", opened);
+    check(doc->node_count == nodes && doc->arena_bytes == bytes && live == live_before && !made->first_child,
+          "1,000 opens abandoned unparsed leave the arena as it was (nodes %zu to %zu, bytes %zu to %zu)", nodes,
+          doc->node_count, bytes, doc->arena_bytes);
+    // Finished with no input, the html element is linked and stays.
+    os64_html_parser_finish(made_parser(doc, made, 0));
+    check(made->first_child && made->first_child->tag == OS64_HTML_TAG_HTML, "finish with no input links one");
+    os64_html_document_free(doc);
 }
 
 // Every allocation the made path makes, failed in turn: the constructor

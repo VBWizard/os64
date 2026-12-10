@@ -307,8 +307,10 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * receiving what later appends add, wherever it now is, and a verb's rules
  * bind those links (see "A verb between two calls" above). Each link is
  * told to the arena's listener and logged, as the arena's own parser's
- * are. It may be open while the arena's own parser is, and beside other
- * such parsers.
+ * are. It may be open while the arena's own parser is, and beside such
+ * parsers of other documents: at most one such parser per document at a
+ * time, which the caller keeps (a second would link a second doctype and
+ * html element).
  *
  * It starts with `document` as it stands (os64_html_parser_for_document
  * removes nothing: emptying it is the caller's verb) and an `html` element
@@ -327,17 +329,26 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * written to `doc`'s own status. Its limits are the arena's own parser's
  * (the `max_bytes`, `max_work` and `max_depth` that os64_html_parser_new
  * was given), counted from zero for each parser; its nodes are charged to
- * the arena's budget. A refusal ends its parsing: later appends answer it
- * and change nothing, and the tree keeps what was parsed. An append made
- * while any of its open elements is owned by ANOTHER arena of the group (a
- * verb adopted it into another binding's document) is refused whole with
- * OS64_HTML_NOT_SUPPORTED, before anything of it is parsed.
+ * the arena's budget. Its parse errors' byte offsets are positions in the
+ * text appended to it, counted from its first append. A refusal ends its
+ * parsing: later appends answer it and change nothing, and the tree keeps
+ * what was parsed. An append made while an element it may link under next
+ * is owned by ANOTHER arena of the group (a verb adopted it into another
+ * binding's document) is refused whole with OS64_HTML_NOT_SUPPORTED,
+ * before anything of it is parsed, and so is its end; such an element is
+ * an open element or an open template's contents, its head or form
+ * element, an element in its formatting list, or its html element.
  *
  * `finish` is close(): the end of the input is parsed (unless refused) and
- * the parser is freed; `abandon` frees it without parsing the end (and so
- * does `destroy`). Both answer the arena's document, whose ownership does
- * not change. Until one of them, the arena may not be freed
- * (os64_html_document_free and os64_html_group_free end the program). */
+ * the parser is freed with its status, so a caller that wants the status
+ * reads it before finish, and a refusal the end itself meets is seen by
+ * nobody; `abandon` frees it without parsing the end (and so does
+ * `destroy`). Both answer the arena's document, whose ownership does not
+ * change. Until one of them, the arena may not be freed
+ * (os64_html_document_free and os64_html_group_free end the program).
+ * `feed`, `write`, `resume` and `end` are not its verbs: each answers
+ * OS64_HTML_BAD_ARGUMENT (its refusal, once it is refused) and changes
+ * nothing. */
 os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
                                                   uint8_t created_binding, int64_t *status);
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);

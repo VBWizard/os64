@@ -55,7 +55,7 @@ STOPS.
 A document a script made (`os64_html_create_document`) is written by a
 parser of a second kind: `os64_html_parser_for_document(doc, document,
 bits, &status)` builds in place in `doc`'s arena, beside the arena's own
-parser and any others like it, and takes UTF-8 text with
+parser and those of other documents (one per document, the caller's rule), and takes UTF-8 text with
 `os64_html_parser_append` until `finish` (close) or `abandon`. It never
 stops, keeps a status block of its own (`os64_html_parser_status`) instead
 of the document's, and takes its limits from the arena's own parser. Inside,
@@ -221,8 +221,8 @@ random walks checked step by step against a second tree kept by the test,
 then, in a run of its own (`--made`), the parser of a document of its own:
 its status apart from the page's both ways, its elements moved into the
 page and still written to, two parsers open at once, appends that allocate
-only what their nodes keep, the refusal when an open element went to
-another arena, the frees it guards, and every allocation failed in turn
+only what their nodes keep, the refusal when an element it may link under
+next went to another arena, the frees it guards, and every allocation failed in turn
 (`--made-cost` times a 4 KiB text write with and without a listener). Corpus snapshots can be regenerated
 with `tools/test_html_corpus.py --driver <host-driver> --refresh-snapshots`.
 

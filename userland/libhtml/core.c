@@ -1273,9 +1273,12 @@ void h_pump(os64_html_parser_t *p)
         h_moving(p);
     while (!p->status->refusal && !stopped(p)) {
         if (p->written_at < written_end) {
-            /* Written text has no byte offset of its own: a diagnostic gets
-             * the input's position at the point it went in. */
-            p->offset = p->parsed;
+            /* A script's written text has no byte offset of its own: a
+             * diagnostic gets the input's position at the point it went in.
+             * A document of its own's input is all appended text, so its
+             * position is the character's own in that text: the bytes
+             * appended so far less those not yet read. */
+            p->offset = p->made ? p->status->input_bytes - (p->written_len - p->written_at) : p->parsed;
             h_codepoint(p, written_next(p));
         } else if (p->running)
             break;
@@ -1341,11 +1344,42 @@ static void end_at_cut(os64_html_parser_t *p)
         p->prescan_len = p->parsed;
     hold_free(p);
 }
+/* Whether an element a document of its own's parser may link under next is
+ * owned by another arena of the group: a verb adopted it into another
+ * binding's document. The parser's links would be made in that arena's
+ * tree and told to its listener, with counts the parser keeps in its own;
+ * that is not built (DEBTS.md), so the parse refuses instead. What the tree
+ * builder may link under, clone or tie a control to next is an open
+ * element or an open template's contents (which a verb can adopt without
+ * its template), the head or form element, an element in the formatting
+ * list, or the html element; the document itself is never adopted. */
+static bool foreign(const os64_html_parser_t *p)
+{
+    const os64_html_document_t *doc = &p->d->pub;
+    if (!os64_html_owns_node(doc, p->html) || (p->head && !os64_html_owns_node(doc, p->head)) ||
+        (p->form && !os64_html_owns_node(doc, p->form)))
+        return true;
+    for (size_t i = 0; i < p->stack.n; i++) {
+        const HNode *open = p->stack.v[i];
+        if (!os64_html_owns_node(doc, open) ||
+            (open->template_contents && !os64_html_owns_node(doc, open->template_contents)))
+            return true;
+    }
+    for (size_t i = 0; i < p->formatting.n; i++)
+        if (p->formatting.v[i] && !os64_html_owns_node(doc, p->formatting.v[i]))
+            return true;
+    return false;
+}
 /* What a call answers. The end of the input, said by the host or met at
  * `max_bytes`, is acted on here, once nothing is waiting to be parsed: a
- * parse that is not stopped and not refused has parsed all it was given. */
+ * parse that is not stopped and not refused has parsed all it was given.
+ * The end may still link (table text held back, open elements popped), so
+ * for a document of its own it passes the check an append passes, here,
+ * where every way of ending its input arrives. */
 static int64_t settle(os64_html_parser_t *p)
 {
+    if ((p->cut || p->ended) && !p->status->refusal && p->made && foreign(p))
+        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
     if ((p->cut || p->ended) && !p->status->refusal) {
         /* A document shorter than the sniff window is parsed here, and may
          * stop like any other. */
@@ -1476,29 +1510,6 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
     h_pump(p);
     return settle(p);
 }
-/* Whether any element the parser could link under next is owned by another
- * arena of the group: a verb adopted one of its open elements into another
- * binding's document. The parser's links would be made in that arena's
- * tree and told to its listener, with counts the parser keeps in its own;
- * that is not built (DEBTS.md), so the parse refuses instead. Every node
- * the tree builder links under, clones or ties a control to is an open
- * element, the head or form pointer, a formatting entry, the html element
- * or the document, or a template's contents, which go with their
- * template. */
-static bool foreign(const os64_html_parser_t *p)
-{
-    const os64_html_document_t *doc = &p->d->pub;
-    if (!os64_html_owns_node(doc, p->html) || (p->head && !os64_html_owns_node(doc, p->head)) ||
-        (p->form && !os64_html_owns_node(doc, p->form)))
-        return true;
-    for (size_t i = 0; i < p->stack.n; i++)
-        if (!os64_html_owns_node(doc, p->stack.v[i]))
-            return true;
-    for (size_t i = 0; i < p->formatting.n; i++)
-        if (p->formatting.v[i] && !os64_html_owns_node(doc, p->formatting.v[i]))
-            return true;
-    return false;
-}
 int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len)
 {
     if (!p)
@@ -1563,6 +1574,9 @@ int64_t os64_html_parser_end(os64_html_parser_t *p)
         return OS64_HTML_NO_MEMORY;
     if (p->status->refusal)
         return p->status->refusal;
+    /* A document of its own ends at finish. */
+    if (p->made)
+        return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
     p->ended = true;
     return settle(p);
@@ -1591,6 +1605,12 @@ static os64_html_document_t *release(os64_html_parser_t *p)
     h_ref_set(p, &p->running, NULL);
     d_ref(d, p->root, true, false);
     d_ref(d, p->html, true, false);
+    /* A document of its own's html element is linked when the parse first
+     * needs it. One abandoned before that was seen by nobody, and goes with
+     * the rest of what the parser held; one a verb has removed is already
+     * the collector's. */
+    if (p->made && !p->html->parent && !(h_meta(p->html)->flags & H_NODE_PENDING))
+        d_detached(d, p->html);
     if (p->made) {
         d->writers--;
         h_free(d, p->status);
@@ -1617,10 +1637,6 @@ os64_html_document_t *os64_html_parser_finish(os64_html_parser_t *p)
     /* The input has ended and finish does not stop: what is written and what
      * is held are parsed straight through, a script in them included. */
     p->moved = false;
-    /* The end may still link (table text held back), so a document of its
-     * own whose open elements went to another arena ends as refused. */
-    if (p->made && !p->status->refusal && foreign(p))
-        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
     p->ended = p->straight = true;
     h_ref_set(p, &p->script, NULL);
     h_ref_set(p, &p->running, NULL);

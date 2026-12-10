@@ -59,13 +59,21 @@ mutants = [
     # It takes text by append alone.
     ("feed-is-not-the-made-parsers", CORE,
      "    if (p->ended || p->made)", "    if (p->ended)"),
-    # The tell's owner: an append with an open element in another arena is
-    # refused whole, and so is the end.
+    # The tell's owner: an append with an element it may link under in
+    # another arena is refused whole, and so is the end, however it is
+    # reached; an open template's contents count; `end` is not its verb.
     ("foreign-append-refused", CORE,
      "    if (foreign(p)) {", "    if (false && foreign(p)) {"),
     ("foreign-end-refused", CORE,
-     "    if (p->made && !p->status->refusal && foreign(p))\n        h_refuse(p, OS64_HTML_NOT_SUPPORTED);",
+     "    if ((p->cut || p->ended) && !p->status->refusal && p->made && foreign(p))\n"
+     "        h_refuse(p, OS64_HTML_NOT_SUPPORTED);",
      ""),
+    ("foreign-template-contents", CORE,
+     "            (open->template_contents && !os64_html_owns_node(doc, open->template_contents)))",
+     "            false)"),
+    ("end-is-not-the-made-parsers", CORE,
+     "    if (p->made)\n        return OS64_HTML_BAD_ARGUMENT;\n    p->moved = false;\n    p->ended = true;",
+     "    p->moved = false;\n    p->ended = true;"),
     # Every way out releases the writer: the count, the references it took,
     # and destroy as abandon.
     ("release-drops-the-writer", CORE,
