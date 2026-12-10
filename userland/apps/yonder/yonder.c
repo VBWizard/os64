@@ -940,9 +940,9 @@ typedef struct Sheet {
     // or `error` that says so (`told`). A sheet that settles before its
     // page has scripts is told when they are made (sheets_tell). A table
     // that replaces another copies `told` by element, request policy and
-    // address (`asked`, before redirects; NULL for a `style`, whose text is
-    // compared instead), so a reparse or a refetch tells the element
-    // nothing twice (LOAD_EVENTS.md § 3.3).
+    // address (`asked`, before redirects; NULL for a `style`, which is
+    // known by its sheet instead: sheet_add), so a reparse or a refetch
+    // tells the element nothing twice (LOAD_EVENTS.md § 3.3).
     bool settled, failed, told;
     char *asked;
     StyleRequest request;
@@ -956,6 +956,16 @@ typedef struct Sheet {
     // own. It has no node, and no @imports are fetched for it (CSSOM drops
     // them).
     bool constructed;
+    // A `style` element's sheet (`inline_style`), read from its element's
+    // children, or from its rules once a script changed them
+    // (os64_dom_sheet_text, SHEET_RULES.md § 6): then `rules_key` and
+    // `rules_generation` are the pair libdom gave when the entry was made,
+    // and 0 for the children. The key names the sheet object, which is how
+    // a replaced table carries `told` past a rule change and not past a new
+    // sheet; the pair names one text, which is how it shares the parse. An
+    // entry whose rules libdom could not join has the pair and no source.
+    bool inline_style;
+    uint64_t rules_key, rules_generation;
     int32_t at;                     // its own place in the table
     // Not this sheet's: the entry the cascade's input of this number is,
     // as the page's last layout gave its sheets in (page_lay_out_over).
@@ -4303,6 +4313,7 @@ static void css_pictures(Page *p);
 static void preloads_start(Page *p);
 static bool sheet_add(void *page, const os64_page_sheet_t *one);
 static void sheets_start(Page *p);
+static bool sheets_stale(const Page *p);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void input_scrub(Page *c, bool freed);
@@ -6351,9 +6362,18 @@ static void frame_gather(Page *c)
         c->frame_model_said = true;
         return;
     }
-    if (c->frame_gathered_at == 0)
+    if (c->frame_gathered_at == 0) {
+        // The table its parser began keeps its entries: a `style` a script
+        // changed after the parser took it is found by sheets_stale.
         sheets_start(c);
-    else if (c->cascade == NULL)
+        bool stale = sheets_stale(c);
+        if (stale && c->cascade == NULL) {
+            sheets_restage(c, NULL);
+        } else if (stale) {
+            c->frame_restage_owed = true;
+            frame_restage_stalled(c);
+        }
+    } else if (c->cascade == NULL)
         sheets_restage(c, NULL);
     else {
         c->frame_restage_owed = true;
@@ -11166,10 +11186,12 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     os64_ticks(&t0);
     // An async script or a timer may have changed the tree while the page
     // waited for its sheets: the layout, the controls and the sheet table
-    // are all made from the model, so all three follow the tree.
+    // are all made from the model, so all three follow the tree. The table
+    // the stream began keeps its entries, so a `style` a script changed
+    // after the stream took it is found by sheets_stale.
     uint64_t built = fresh->model_version;
     bool laid = page_model_refresh(fresh);
-    if (laid && fresh->model_version != built)
+    if (laid && (fresh->model_version != built || sheets_stale(fresh)))
         sheets_restage(fresh, NULL);
     page_timeline(fresh);
     yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_ARRIVAL);
@@ -12647,13 +12669,25 @@ static bool sheet_inline_matches(const SheetParse *source, const os64_html_node_
     return at == source->inline_len;
 }
 
-static void sheet_inline(Page *p, Sheet *sh)
+// A `style` element's sheet, from `rules` (what os64_dom_sheet_text gave,
+// its pair already on the entry) or, NULL, from its element's children.
+// The replaced table's parse is shared when its entry for the element was
+// made from the same pair, or holds the same text: a rule written with
+// the value it had moves the generation and not the text, and costs a
+// compare, not a parse. Rules libdom had no memory to join are left out,
+// owing nothing, and asked for again at the next rebuild (dom.h).
+static void sheet_inline(Page *p, Sheet *sh, const os64_dom_adopted_sheet_t *rules)
 {
+    if (rules != NULL && rules->text == NULL)
+        return;
     if (p->reuse_sheets) {
         int32_t e = sheet_of(p->reuse_sheets, sh->node);
         Sheet *old = e >= 0 ? p->reuse_sheets->sheets[e] : NULL;
         if (old && old->ready && old->url == NULL && old->source->refs < UINT32_MAX &&
-            sheet_inline_matches(old->source, sh->node)) {
+            (rules == NULL ? sheet_inline_matches(old->source, sh->node)
+                           : (old->rules_key == rules->key && old->rules_generation == rules->generation) ||
+                             (old->source->inline_text != NULL && old->source->inline_len == rules->length &&
+                              os64_memcmp(old->source->inline_text, rules->text, rules->length) == 0))) {
             sh->source = old->source;
             ++sh->source->refs;
             sheet_ready(p, sh->at);
@@ -12669,18 +12703,25 @@ static void sheet_inline(Page *p, Sheet *sh)
     }
     sh->source = source;
     size_t len = 0;
-    for (const os64_html_node_t *x = sh->node->first_child; x; x = x->next)
-        if (x->kind == OS64_HTML_TEXT) len += x->text_len;
-    source->inline_text = os64_malloc(len + 1);
+    if (rules != NULL)
+        len = rules->length;
+    else
+        for (const os64_html_node_t *x = sh->node->first_child; x; x = x->next)
+            if (x->kind == OS64_HTML_TEXT) len += x->text_len;
+    source->inline_text = len < SIZE_MAX ? os64_malloc(len + 1) : NULL;
     if (!source->inline_text) {
         sheet_owe(p, sh, true);
         return;
     }
-    for (const os64_html_node_t *x = sh->node->first_child; x; x = x->next)
-        if (x->kind == OS64_HTML_TEXT) {
-            os64_memcpy(source->inline_text + source->inline_len, x->text, x->text_len);
-            source->inline_len += x->text_len;
-        }
+    if (rules != NULL) {
+        os64_memcpy(source->inline_text, rules->text, len);
+        source->inline_len = len;
+    } else
+        for (const os64_html_node_t *x = sh->node->first_child; x; x = x->next)
+            if (x->kind == OS64_HTML_TEXT) {
+                os64_memcpy(source->inline_text + source->inline_len, x->text, x->text_len);
+                source->inline_len += x->text_len;
+            }
     source->inline_text[len] = '\0';
     if (garb_parse_sheet_text(source->inline_text, len, &source->parsed) == GARB_OK)
         sheet_ready(p, sh->at);
@@ -12696,9 +12737,15 @@ static void sheet_inline(Page *p, Sheet *sh)
 // is told `error`. Whether its element has been told is carried from the
 // table this one replaces, ready or failed (LOAD_EVENTS.md § 3.3): a link's
 // by element and the address it asked for, a `style`'s by element and its
-// text, since HTML makes a `style` a new sheet, and fires again, when its
-// text changes. False with no memory for its entry, which ends the walk
-// that offered it.
+// sheet, since HTML makes a `style` a new sheet, and fires again, when its
+// text changes, and CSSOM's rule changes make none. A `style` read from
+// its rules is the same sheet while libdom's key is (libdom makes a new
+// sheet object, with a new key, for each new sheet); one read from its
+// children is the same sheet while their text is the text it was read
+// from, as before any script changed a rule, which also carries a sheet
+// from its children to its rules. A text put back as it was is the same
+// sheet here, which other browsers fire again for (DEBTS.md). False with
+// no memory for its entry, which ends the walk that offered it.
 static bool sheet_add(void *page, const os64_page_sheet_t *one)
 {
     Page *p = page;
@@ -12708,14 +12755,23 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
     if (sh == NULL)
         return false;
     sh->asked = one->linked ? copy_text(one->href.url) : NULL;
+    os64_dom_adopted_sheet_t rules;
+    bool changed = !one->linked && yonder_scripts_sheet_text(page_host(p), one->node, &rules);
+    sh->inline_style = !one->linked;
+    if (changed) {
+        sh->rules_key = rules.key;
+        sh->rules_generation = rules.generation;
+    }
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
     if (was >= 0) {
         const Sheet *old = p->reuse_sheets->sheets[was];
         sh->told = old->told && (one->linked ? old->asked != NULL && sh->asked != NULL &&
                                                    os64_streq(old->asked, sh->asked) &&
                                                    style_request_same(&old->request, &sh->request)
-                                             : old->asked == NULL && (old->source == NULL ||
-                                                   sheet_inline_matches(old->source, one->node)));
+                                             : old->inline_style &&
+                                                   (old->rules_key != 0 ? old->rules_key == sh->rules_key
+                                                    : old->source == NULL ||
+                                                          sheet_inline_matches(old->source, one->node)));
         // A consumed preload failure stays settled across layout rebuilds;
         // retrying it would discard the failure that the preload handed off.
         if (one->linked && old->preload > 0 && p->preloads != NULL &&
@@ -12730,9 +12786,34 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
     if (one->linked) {
         sheet_fetch(p, sh, one->href.url);
     } else {
-        sheet_inline(p, sh);
+        sheet_inline(p, sh, changed ? &rules : NULL);
     }
     return true;
+}
+
+// Whether an entry for a `style` no longer says what its element's sheet
+// says: libdom gives another pair, or none for an entry read from rules
+// (the sheet made again), or the children's text is no longer what an
+// entry read from them holds. A table the stream began, or a frame's
+// parser began, keeps its entries when its page is gathered (sheet_add
+// takes an element once), so what a script changed in between is found
+// here. A `style` left out with no memory for its children's text holds
+// none to judge them by, and is not judged.
+static bool sheets_stale(const Page *p)
+{
+    const yonder_scripts_t *host = page_host(p);
+    for (int32_t e = 0; e < p->nsheets; e++) {
+        const Sheet *sh = p->sheets[e];
+        if (!sh->inline_style)
+            continue;
+        os64_dom_adopted_sheet_t rules;
+        if (yonder_scripts_sheet_text(host, sh->node, &rules)
+                ? sh->rules_key != rules.key || sh->rules_generation != rules.generation
+                : sh->rules_key != 0 || (sh->source != NULL && sh->source->inline_text != NULL &&
+                                         !sheet_inline_matches(sh->source, sh->node)))
+            return true;
+    }
+    return false;
 }
 
 // The roots whose adoptions count, in shadow-including order: the document

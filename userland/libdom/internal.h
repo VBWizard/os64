@@ -2624,8 +2624,12 @@ void d_adopted_free(os64_dom_t *dom, DValue *entry);
 const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation);
 void d_sheet_text_changed(DValue *entry);
 /* Every root adopting the constructed sheet `entry` touched, in every
- * member of the cluster (adopted.c). */
+ * member of the cluster (adopted.c), as d_sheet_root_touch touches. */
 void d_adopters_touch(os64_dom_t *dom, const DValue *entry);
+/* `root` touched (os64_html_touch) when it is a root a host reads: its
+ * owning binding's document node, or a shadow root its host connects to it
+ * (d_in_window_tree). A made document's roots are not touched. */
+void d_sheet_root_touch(os64_dom_t *dom, const os64_html_node_t *root);
 /* A STYLE SHEET'S RULES (rules.c, SHEET_RULES.md § 5): cssRules,
  * insertRule, deleteRule, CSSRuleList and the rule interfaces, one row of
  * the Modern Web table after the sheets row.

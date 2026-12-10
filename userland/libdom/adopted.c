@@ -20,7 +20,9 @@
  * change to `changed`, which keeps the root's list here
  * (DAdopted) for the host and touches the root (os64_html_touch), since the
  * host restyles when the document's version moves and an adoption moves no
- * node. Assigning to adoptedStyleSheets replaces the array's contents.
+ * node. A root no host reads, a made document's, is not touched
+ * (d_sheet_root_touch). Assigning to adoptedStyleSheets replaces the
+ * array's contents.
  *
  * Installed with the shadow surface (shadow.c): a page decides from these
  * names and ShadowRoot together. */
@@ -166,8 +168,19 @@ void d_adopters_touch(os64_dom_t *dom, const DValue *entry)
         os64_dom_t *binding = dom->cluster != NULL ? dom->cluster->members[i] : dom;
         for (struct DAdopted *a = binding->adoptions; a != NULL; a = a->next)
             if (holds(a, entry))
-                (void)os64_html_touch(d_owner(dom, a->root)->document, (os64_html_node_t *)a->root);
+                d_sheet_root_touch(dom, a->root);
     }
+}
+
+/* A made document's nodes live in the window's own document object
+ * (implementation.c), whose one version a touch moves, and no host reads
+ * a made document's sheets: touching its roots would buy the page a
+ * rebuild and nothing else. */
+void d_sheet_root_touch(os64_dom_t *dom, const os64_html_node_t *root)
+{
+    os64_dom_t *owner = d_owner(dom, root);
+    if (owner != NULL && d_in_window_tree(owner, root))
+        (void)os64_html_touch(owner->document, (os64_html_node_t *)root);
 }
 
 const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation)
@@ -251,7 +264,8 @@ static JSValue adopt_check(JSContext *ctx, JSValueConst self, int argc, JSValueC
 }
 
 /* changed(root, array): the array behind a root's Proxy changed; its list
- * here is read again and the root touched. */
+ * here is read again and the root touched, when it is one a host reads
+ * (d_sheet_root_touch). */
 static JSValue adopt_changed(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self;
@@ -279,7 +293,7 @@ static JSValue adopt_changed(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (sheet == NULL || d_more_peek(sheet)->constructed == NULL || list->n == list->cap) continue;
         list->sheets[list->n++] = sheet;
     }
-    (void)os64_html_touch(d_owner(dom, root)->document, (os64_html_node_t *)root);
+    d_sheet_root_touch(dom, root);
     return JS_UNDEFINED;
 }
 

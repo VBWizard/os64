@@ -1300,8 +1300,10 @@ typedef struct {
  * texts joined, made here when they changed since last asked, or a NULL
  * text when they cannot be made, never the text it had before; an
  * unchanged sheet gives the text replace gave it ("" when empty, never
- * NULL). A change to any of them moves the document's version
- * (os64_html_touch at the root), which is when to ask again. */
+ * NULL). A change to a sheet a host reads (adopted by the document node or
+ * a shadow root connected to it) moves the document's version
+ * (os64_html_touch at the root), which is when to ask again; a made
+ * document's adoptions move nothing, since no host reads them. */
 size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os64_dom_adopted_sheet_t *out,
                         size_t cap);
 /* What a `style` element's sheet says once a script has changed its rules
@@ -1310,7 +1312,9 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
  * element's text, or a NULL text when they cannot be made (never the
  * element's own text, which is what the sheet said before). False while no
  * script has changed them: the element's own text is the sheet then. A
- * change moves the document's version, which is when to ask again. For an
+ * change to a sheet a host reads (the element in the document or a shadow
+ * tree connected to it) moves the document's version, which is when to ask
+ * again; a made document's sheet moves nothing. For an
  * element whose `sheet` no script has read since its sheet was last made,
  * the answer costs one load of the node, so the host may ask for every
  * `style` at every rebuild. */

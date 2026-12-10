@@ -213,6 +213,20 @@ root, as an adoption does, since no node moved and the host restyles when
 the document's version does. `getComputedStyle` in the same task then
 reads the new rule, by the path a `style`'s text change already takes.
 
+A change touches a root only when it is one a host reads: the window's
+document node, or a shadow root whose host connects it to that document
+(`d_sheet_root_touch`, through `d_in_window_tree`, which asks libhtml's
+`os64_html_shadow_including_root`). A made document's sheets touch
+nothing: `createHTMLDocument`, `createDocument`, `new Document()`,
+`DOMParser` and a template's inert document all make their nodes in the
+window's own document object (`implementation.c`, `native_document`),
+whose one version a touch moves, so the touch bought the page a rebuild
+and nothing else; no host reads a made document's sheets. The same holds
+for a constructed sheet: one adopted only by a made document touches
+nothing, and one adopted by both the made document and the window's
+touches the window's document once. A made document's TREE changes still
+move the window's version (DEBTS.md).
+
 ### 5.5 Cost
 
 Reading `cssRules` the first time parses the sheet once and holds its

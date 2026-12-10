@@ -577,6 +577,75 @@ static void dom_sheet_rules_host_cases(DomFixture *f)
     dom_script(f, "hs.remove();delete globalThis.hs;delete globalThis.old;", "sheet-rules-host-done");
 }
 
+/* A change touches only a root a host reads (rules.c, sheet_touch): a made
+ * document's sheet moves no version, though its nodes share the window's
+ * document object; a connected shadow tree's and the document's do. A
+ * constructed sheet adopted only by a root in a made document, or by a
+ * shadow root whose host is in no tree, moves none, and adopted in a made
+ * document and by the document moves the version once. */
+static void dom_sheet_rules_made_cases(void)
+{
+    os64_dom_options_t options = os64_dom_default_options();
+    options.shadow_trees = true;
+    DomFixture f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, RULES_ASSERT
+        "var d=document.implementation.createHTMLDocument('');globalThis.made=sheet('a{}',d).sheet;made.cssRules;"
+        "var h=document.createElement('div');document.body.appendChild(h);var r=h.attachShadow({mode:'open'});"
+        "var s=document.createElement('style');s.textContent='a{}';r.appendChild(s);globalThis.shadow=s.sheet;shadow.cssRules;"
+        "globalThis.page=sheet('a{}').sheet;page.cssRules;",
+        "sheet-rules-made-setup");
+    static const char *const kSteps[] = {
+        "S.insertRule('b{color:red}',1);",
+        "S.cssRules[1].style.color='blue';",
+        "S.cssRules[1].selectorText='c';",
+        "S.deleteRule(1);",
+    };
+    static const struct { const char *sheet; bool moves; } kSheets[] = {
+        {"made", false}, {"shadow", true}, {"page", true},
+    };
+    for (size_t i = 0; i < sizeof(kSheets) / sizeof(kSheets[0]); i++) {
+        for (size_t j = 0; j < sizeof(kSteps) / sizeof(kSteps[0]); j++) {
+            char source[160];
+            snprintf(source, sizeof(source), "var S=%s;if(!S||S.cssRules===undefined)throw Error('no sheet');%s",
+                     kSheets[i].sheet, kSteps[j]);
+            uint64_t version = os64_html_version(f.document);
+            dom_script(&f, source, "sheet-rules-made-step");
+            bool moved = os64_html_version(f.document) != version;
+            char name[96];
+            snprintf(name, sizeof(name), "sheet rules: %s, step %zu, %s the version", kSheets[i].sheet, j,
+                     kSheets[i].moves ? "moves" : "moves not");
+            check(moved == kSheets[i].moves, name);
+        }
+    }
+    /* A shadow root moved into a made document keeps its adopted sheet
+     * here: the sheet is then adopted by a root no host reads. */
+    dom_script(&f, RULES_ASSERT
+        "var d=document.implementation.createHTMLDocument(''),h=document.createElement('div');"
+        "document.body.appendChild(h);var r=h.attachShadow({mode:'open'});"
+        "globalThis.c=new CSSStyleSheet();c.replaceSync('a{}');r.adoptedStyleSheets=[c];d.body.appendChild(h);"
+        "assert(r.adoptedStyleSheets.length===1&&r.adoptedStyleSheets[0]===c,'kept in the made document');",
+        "sheet-rules-made-adopted-setup");
+    uint64_t version = os64_html_version(f.document);
+    dom_script(&f, "c.insertRule('b{}',0);c.cssRules[0].style.color='red';c.cssRules[0].selectorText='i';c.deleteRule(0);",
+               "sheet-rules-made-adopted");
+    check(os64_html_version(f.document) == version,
+          "sheet rules: a constructed sheet adopted only in a made document moves no version");
+    /* A shadow root whose host is in no tree is read by no host either. */
+    dom_script(&f, "var r=document.createElement('div').attachShadow({mode:'open'});"
+               "globalThis.e=new CSSStyleSheet();r.adoptedStyleSheets=[e];", "sheet-rules-loose-adopted-setup");
+    version = os64_html_version(f.document);
+    dom_script(&f, "e.insertRule('b{}',0);", "sheet-rules-loose-adopted");
+    check(os64_html_version(f.document) == version,
+          "sheet rules: a constructed sheet adopted only by a disconnected shadow root moves no version");
+    dom_script(&f, "document.adoptedStyleSheets=[c];", "sheet-rules-made-adopted-both");
+    version = os64_html_version(f.document);
+    dom_script(&f, "c.insertRule('b{}',0);", "sheet-rules-made-adopted-both-insert");
+    check(os64_html_version(f.document) == version + 1,
+          "sheet rules: a constructed sheet adopted there and by the document moves the version once");
+    fixture_free(&f);
+}
+
 /* A frame's sheet read from its parent is the frame's, a write through its
  * rule's style touches the frame's document, and the frame's listener
  * makes it again (SR.2 Q3). */
@@ -714,6 +783,7 @@ static void dom_sheet_rules_cases(void)
     dom_sheet_rules_off_cases();
     dom_sheet_rules_shadow_cases();
     dom_sheet_rules_quirks_cases();
+    dom_sheet_rules_made_cases();
     dom_sheet_rules_cluster_cases();
     dom_sheet_rules_cost_cases();
 }
