@@ -15879,9 +15879,11 @@ static void frames_child_cases(void) {
      * borrowed by its model, its pin and a hold: refused before the join
      * (the Page keeps its document) or after it (consumed, no window), and
      * the root retired then frees the cluster with no borrower left standing
-     * and no fatal. */
+     * and no fatal. The sweep must reach the admission's end, the cut no
+     * allocation meets, or its last allocations went unswept. */
     unsigned child_rows = 0, child_consumed = 0;
-    for (size_t cut = 1; cut <= 4000; cut++) {
+    bool child_ended = false;
+    for (size_t cut = 1; cut <= 8000; cut++) {
         size_t cut_live = live;
         probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
         script_turn(); frames_turn();
@@ -15899,13 +15901,14 @@ static void frames_child_cases(void) {
         probe_drop();
         snprintf(name,sizeof(name),"frames child refusal %zu: the root retired frees the cluster and returns the heap",cut);
         check(modelled && s_kept==NULL && live==cut_live,name);
-        if (!reached) break;
+        if (!reached) { child_ended = true; break; }
         child_rows++;
     }
     printf("frames child: %u allocations of an admission refused in turn, %u consumed with the model standing\n",
            child_rows, child_consumed);
     check(child_rows > 0 && child_consumed > 0,
           "frames child: the sweep reached an admission consumed and failed with the child's model standing");
+    check(child_ended,"frames child: the sweep reached the admission's end");
 
     /* THE CAP: a page that makes, touches and removes a frame 70 times gets
      * 64 windows (the root is the 65th realm, discarded ones count); the

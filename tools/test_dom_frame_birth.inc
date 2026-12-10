@@ -163,7 +163,7 @@ static void dom_frame_birth_cases(void)
  * sanitized run stays short). An engine refusal anywhere in a child's
  * creation is the shared failure: CHILD_RUNTIME_FAILED, the page's script
  * refused after, and the teardown returns everything taken. */
-static size_t birth_shared;
+static size_t birth_shared, birth_first_shared;
 static size_t birth_engine_run(bool modern, bool with_birth, size_t cut)
 {
     ChildInstallFixture f;
@@ -191,6 +191,7 @@ static size_t birth_engine_run(bool modern, bool with_birth, size_t cut)
         check(os64_js_realm_run(f.parent,"1",1,"after-birth-cut",&out)==(shared?OS64_JS_FAILED_RUNTIME:OS64_JS_OK),
               "frame birth: an engine refusal refuses the page's script after, a binding's does not");
         birth_shared+=shared;
+        if (shared && birth_first_shared==0) birth_first_shared=cut;
         dom_sweeps++;
     } else check(child.state==OS64_DOM_CHILD_ACTIVE,"frame birth: the measured creation succeeds");
     child_install_close(&f,OS64_JS_TEARDOWN_RECLAIM);
@@ -221,12 +222,17 @@ static void dom_frame_birth_engine_sweep(void)
         size_t stage=birth_stage_count(modern), birth=born>bare?born-bare:0;
         check(birth>0,"frame birth: a birth makes engine allocations");
         size_t last=stage+birth+64, stride=birth/400+1, swept=0;
-        birth_shared=0;
+        birth_shared=birth_first_shared=0;
         for (size_t cut=1;cut<=last;cut+=cut<64?1:stride,++swept) {
             birth_engine_run(modern,true,cut);
             if (failures) { fprintf(stderr,"frame birth engine sweep stopped at cut %zu\n",cut); return; }
         }
         check(birth_shared>0,"frame birth: the sweep reaches the engine's allocations");
+        /* The first shared failure is the stage's first allocation, the
+         * shell's before it: the birth's last is the stage's and the birth's
+         * counts after it, and a sweep that ends there has missed none. */
+        check(birth_first_shared>0 && birth_first_shared+stage+birth<=last,
+              "frame birth: the sweep runs past the birth's last allocation");
         fprintf(stderr,"frame birth engine sweep: modern %u stage %zu birth %zu cuts %zu engine refusals %zu\n",
                 modern,stage,birth,swept,birth_shared);
     }
@@ -234,9 +240,9 @@ static void dom_frame_birth_engine_sweep(void)
 
 /* WHAT A BIRTH COSTS, printed and not judged: one child's creation given
  * nothing, a console, and a console with Intl, each the median of a run of
- * creations in fresh pages taken in turns, in the host's own time (CLOCK_MONOTONIC: the
- * probe's os64_micros is a clock that stands still) and in the engine's
- * heap bytes the child keeps. */
+ * creations in fresh pages taken in turns, in the host's own time
+ * (CLOCK_MONOTONIC: the probe's os64_micros is a clock that stands still)
+ * and in the engine's heap bytes the child keeps. */
 #include <time.h>
 static int birth_cost_order(const void *a, const void *b)
 { uint64_t x=*(const uint64_t *)a, y=*(const uint64_t *)b; return x<y?-1:x>y; }
