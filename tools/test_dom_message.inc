@@ -850,8 +850,11 @@ static void dom_channel_cases(void)
     p2b_script(&f,
         "assert(got.join()==='l1,l2','in the order sent');"
         "let e1=null,e2=null;try{d.port1.postMessage(1,[d.port1])}catch(e){e1=e.name}"
-        "try{d.port1.postMessage(1,{transfer:[d.port2]})}catch(e){e2=e.name}"
-        "assert(e1==='DataCloneError'&&e2==='DataCloneError','a port in a transfer list');"
+        "assert(e1==='DataCloneError','a port cannot transfer itself');"
+        "const dm=new MessageChannel();dm.port2.onmessage=()=>got.push('doomed');"
+        "try{dm.port1.postMessage(1,{transfer:[dm.port2]})}catch(e){e2=e.name}"
+        "assert(e2===null,'a message transferring its own target is doomed, not refused');"
+        "dm.port2.postMessage(2);dm.port1.postMessage(3);"
         "const g=new MessageChannel();g.port1.postMessage({get x(){g.port1.close();return 1}});"
         "const h=(new MessageChannel()).port1;h.postMessage({get x(){h.close();return 1}});"
         "const b=new ArrayBuffer(4);const s=new MessageChannel();s.port2.postMessage(b,new Set([b]));"
