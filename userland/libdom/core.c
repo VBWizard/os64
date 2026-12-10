@@ -1803,6 +1803,7 @@ static void binding_drain(os64_dom_t *dom)
     d_media_session_drain(dom);
     /* The requests out are cancelled with the host and forgotten. */
     d_fetch_drain(dom);
+    d_rules_drain(dom);
     /* The views' and collections' counts on their elements' wrappers go
      * here, not in their finalizers, which no teardown waits for. */
     for (DQuery *query = dom->queries; query != NULL; query = query->next) {
@@ -1863,6 +1864,7 @@ static void binding_free(os64_dom_t *dom)
         d_attr_free(dom, entry);
         d_canvas_free(entry);
         d_adopted_free(dom, entry);
+        d_sheet_rules_free(dom, entry);
         d_free(dom, d_more_peek(entry)->output_default);
         d_more_free(dom, entry);
         if (entry->node != NULL)
@@ -1872,6 +1874,7 @@ static void binding_free(os64_dom_t *dom)
         d_free(dom, entry);
         entry = next;
     }
+    d_rules_free_all(dom);
     d_free(dom, dom->images);
     d_free(dom, dom->canvases);
     d_free(dom, dom->sweeps);

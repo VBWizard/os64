@@ -26,7 +26,9 @@
 #include <dom/pointer.h>
 
 /* Embedded consumers of libdom's document listener. Registration happens
- * during binding construction; callbacks borrow records and never enter JS. */
+ * during binding construction, or later from outside any callback (the
+ * sheets' consumer registers with its binding's first owned sheet);
+ * callbacks borrow records and never enter JS. */
 typedef struct DMutationConsumer {
     struct DMutationConsumer *next;
     void (*changed)(os64_dom_t *, const os64_html_change_t *);
@@ -228,11 +230,16 @@ typedef struct DValueMore {
      * cells and a map's areas, each made once ([SameObject], tables.c). */
     DQuery *members, *bodies;
     /* A document's styleSheets, made once ([SameObject]), and a `style` or
-     * `link`'s CSSStyleSheet, made once (sheets.c). */
+     * `link`'s CSSStyleSheet: made when first asked for, and made again
+     * once that one Detaches (sheets.c, rules.c). */
     DQuery *style_sheets;
     DValue *sheet;
     /* A constructed CSSStyleSheet's own entry: its text (adopted.c). */
     struct DSheetText *constructed;
+    /* A CSSStyleSheet's own entry: its rules and state (rules.c). A rule
+     * wrapper's own entry, and its style's: the rule it stands for. */
+    struct DSheetRules *rules;
+    struct DRule *rule;
     /* A document node's or shadow root's adoptedStyleSheets (adopted.c). */
     struct DAdopted *adopted;
     /* A control's, fieldset's or output's ValidityState, made once
@@ -416,8 +423,15 @@ struct DTimer {
  * asks again; its holder counts these (frame_refusals), and a removal that
  * takes the iframe out of the document clears the bit (browsing_context.inc,
  * frame_watch). FRAME_RUN: a node of the removed run the removal watch is
- * reading, set and cleared within that one call. */
-enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4 };
+ * reading, set and cleared within that one call. SHEET: a `style` or
+ * `link` whose sheet object is on a binding's owned list (rules.c), so the
+ * sheets' listener tells a record about it by one load; cleared when the
+ * object Detaches. SHEET_RUN: SHEET's FRAME_RUN, a node of a removed run
+ * the sheets' listener is reading. */
+enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4, D_BINDING_SHEET = 8,
+       D_BINDING_SHEET_RUN = 16 };
+/* The rule interfaces a listed rule can be (rules.c's kKinds). */
+#define D_RULE_INTERFACES 8
 /* A document of its own's WRITER (implementation.c, THE WRITER): the
  * parser its open() made, on the `writers` list of the binding whose arena
  * holds the document, from that open until close() has fired its events,
@@ -660,6 +674,18 @@ struct os64_dom {
     struct DAdopted *adoptions;
     DValue *adopt_factory;
     uint64_t sheet_keys;
+    /* A sheet's rules (rules.c): every rule record of this binding's
+     * sheets, listed or not, freed at teardown; CSSRuleList's, CSSRule's
+     * and each rule interface's prototype (NULL with the modern switch
+     * off); and the sheet objects of elements in this binding's documents
+     * that still stand for their element's sheet, which the listener
+     * Detaches (sheet_watch, registered at the first). */
+    struct DRule *rules;
+    DValue *rule_list_prototype, *rule_prototype, *rule_prototypes[D_RULE_INTERFACES];
+    DValue **owned_sheets;
+    size_t nowned, owned_cap;
+    DMutationConsumer sheet_watch;
+    bool sheet_watching;
     /* Constraint validation (validity.c): ValidityState's prototype; the
      * RegExp constructor and RegExp.prototype.exec, taken before any page
      * ran, which judge a control's pattern; the native function a person's
@@ -2571,8 +2597,10 @@ int d_form_collections_install(os64_dom_t *dom, JSContext *ctx, JSValueConst glo
 JSValue d_style_sheets(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
 /* StyleSheetList's prototype and interface (collection.c). */
 int d_sheet_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
-/* A `style` or `link`'s CSSStyleSheet (sheets.c), made once, whether or
- * not the node names a sheet now. */
+/* A `style` or `link`'s CSSStyleSheet (sheets.c): the one its record keeps,
+ * or a new one made in the record's binding and realm when it keeps none
+ * (never yet, or the last Detached, rules.c). The caller has seen that the
+ * node names a sheet now. */
 JSValue d_sheet(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
 /* document.styleSheets, StyleSheet, CSSStyleSheet and LinkStyle's `sheet`
  * (sheets.c): one row of the Modern Web table. */
@@ -2590,6 +2618,47 @@ JSValue d_sheet_constructor(JSContext *ctx, JSValueConst new_target, int argc, J
 JSClassID d_sheet_class(void);
 bool d_sheet_constructed(const DValue *entry);
 void d_adopted_free(os64_dom_t *dom, DValue *entry);
+/* A constructed sheet's text as replace last gave it (its length, key and
+ * generation through any pointer that is not NULL), and its generation
+ * moved for a change of its rules (adopted.c). */
+const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation);
+void d_sheet_text_changed(DValue *entry);
+/* Every root adopting the constructed sheet `entry` touched, in every
+ * member of the cluster (adopted.c). */
+void d_adopters_touch(os64_dom_t *dom, const DValue *entry);
+/* A STYLE SHEET'S RULES (rules.c, SHEET_RULES.md § 5): cssRules,
+ * insertRule, deleteRule, CSSRuleList and the rule interfaces, one row of
+ * the Modern Web table after the sheets row.
+ * - d_sheet_rules_make: a new element sheet's records, keyed for the host,
+ *   read with its document's reading; NULL when they cannot be made.
+ * - d_sheet_owned_room / d_sheet_own: room on `owner`'s owned list, then
+ *   the sheet put there and its element marked; `owner` is the binding
+ *   whose listener hears the element.
+ * - d_sheet_detached: whether the sheet's element's sheet was made again.
+ * - d_sheet_rules_reset: replace and replaceSync's: every rule out.
+ * - d_sheet_rules_joined: a changed sheet's rules' texts joined for the
+ *   host, false when unchanged or when they cannot be joined.
+ * - d_sheet_class_mark: CSSStyleSheet's class mark.
+ * - d_rule_*: a style rule's declarations as rule.style's store (style.c)
+ *   reads and writes them, the reading it is read with, and the rule's
+ *   wrapper (parentRule).
+ * - d_rules_drain, d_sheet_rules_free, d_rules_free_all: teardown, at
+ *   drain, for each entry, and after every entry. */
+int d_rules_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
+struct DSheetRules *d_sheet_rules_make(os64_dom_t *dom, const os64_html_node_t *node);
+bool d_sheet_owned_room(os64_dom_t *owner);
+void d_sheet_own(os64_dom_t *owner, DValue *sheet, const os64_html_node_t *node);
+bool d_sheet_detached(const DValue *sheet);
+void d_sheet_rules_reset(os64_dom_t *dom, DValue *sheet);
+bool d_sheet_rules_joined(DValue *sheet, const char **text, size_t *len);
+void d_sheet_class_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark);
+void d_rule_declarations(const struct DRule *rule, const char **text, size_t *len);
+bool d_rule_quirks(const struct DRule *rule);
+int d_rule_set_declarations(os64_dom_t *dom, JSContext *ctx, struct DRule *rule, const char *text, size_t len);
+JSValue d_rule_parent(JSContext *ctx, const struct DRule *rule);
+void d_rules_drain(os64_dom_t *dom);
+void d_sheet_rules_free(os64_dom_t *dom, DValue *entry);
+void d_rules_free_all(os64_dom_t *dom);
 /* The CSS namespace (css.c): CSS.escape and CSS.supports; one row of the
  * Modern Web table. */
 int d_css_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
