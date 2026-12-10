@@ -95,7 +95,9 @@
  *     refused at its task, or its window departed): disentangled, its
  *     messages dropped, as if it had arrived and been closed. A message
  *     whose list holds the port it is posted to is serialized, its ports
- *     shipped, and given up whole (HTML's doomed message).
+ *     shipped, and given up whole (HTML's doomed message). So is one
+ *     whose port a getter ships during its own post, where HTML fixes the
+ *     target before serializing and would deliver it.
  *
  * The window's queue nodes are the receiving binding's memory, whichever
  * window posted them, and nothing bounds them (DEBTS.md); a port's are the
@@ -483,9 +485,9 @@ static JSClassID port_slot, channel_slot;
 
 typedef struct DPort {
     DValue target;              /* first: the plain target's entry, in the object */
-    /* The binding whose realm made the port. A shipped port keeps it, for
-     * the engine and for d_require_active only: its messages are no longer
-     * that binding's to deliver. */
+    /* The binding whose realm made the port. A shipped port keeps it, since
+     * its engine is that binding's and it was listed in that binding's
+     * ports, but its messages are no longer that binding's to deliver. */
     os64_dom_t *dom;
     JSValue partner;            /* the entangled port, traced; JS_UNDEFINED once disentangled */
     /* Shipped: sent in a transfer list, the port a record carries, which
@@ -566,7 +568,12 @@ static void port_unlist(DPort *p)
  * object's class and opaque (quickjs.c free_object, "p->class_id = 0"
  * after the finalizer runs) and keeps its shell while references remain,
  * so port_of answers NULL for it, and the hold on it is still released
- * here. */
+ * here. Or the partner may be live to that collection, held by nothing
+ * but this port, which the page keeps: then the last hold on it goes
+ * here, and the engine, which frees nothing at a count of zero while it
+ * removes cycles (quickjs.c __JS_FreeValueRT, the
+ * JS_GC_PHASE_REMOVE_CYCLES test), leaves it and what waits on it to the
+ * next collection. */
 static void port_disentangle(JSRuntime *rt, DPort *p)
 {
     DPort *other = port_of(p->partner);
@@ -811,7 +818,9 @@ static int is_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
  * written, which the page's getters may have sent elsewhere meanwhile (the
  * message follows it), or nowhere when there is none, or when the list
  * transfers that port (HTML's doomed message, whose ports are shipped and
- * given up). A shipped port is inert: posting on it does nothing. */
+ * given up). A shipped port is inert: posting on it does nothing, and a
+ * getter that ships this port during the post drops the message, its
+ * ports shipped and given up, where HTML would still deliver it. */
 static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                            JSValue *data)
 {

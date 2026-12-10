@@ -469,6 +469,7 @@ mutants = [
     ('port-pending-gate-inverted', 'messages', 'message', '    if (p->pending_ports != 0)\n', '    if (p->pending_ports == 0)\n'),
     ('port-mark-unheld', 'messages', 'message', '    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports', '    JS_MarkValue(rt, p->partner, mark);\n    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports'),
     ('port-hold-unmarked', 'messages', 'clone', '        JS_MarkValue(rt, clone->transfers[i].port, mark);\n', ''),
+    ('port-ship-tail-stale', 'messages', 'message', '        dom->messages_last = kept;', '        (void)kept;'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read

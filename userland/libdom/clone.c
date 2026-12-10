@@ -145,8 +145,8 @@ typedef struct {
      * from the read until then; JS_UNDEFINED in a buffer's slot. `sent`
      * from this record's d_clone_detach until its d_clone_land: while it
      * is set the port's partner and waiting messages are this record's to
-     * hand over or give up, which a port shipped by some other record
-     * never is. */
+     * hand over or give up; before it is set (the post refused before it
+     * shipped) and once it is cleared (landed) they are not. */
     JSValue port, arrived;
     bool sent;
 } DData;

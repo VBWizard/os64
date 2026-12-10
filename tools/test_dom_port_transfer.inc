@@ -136,6 +136,27 @@ static void pt_port_carries_port(PtWindow *w)
     pt_check(w, pt_drain(w) == 1, "port door: the two arrived ports are each other's partners");
 }
 
+/* Ship takes a started port's message out of the middle of the window's
+ * queue: the queue's end moves back to the message before it, so a window
+ * message posted after is heard after the first, and the port's message
+ * waits where the port lands. */
+static void pt_ship_mid_queue(PtWindow *w)
+{
+    pt_script(w,
+        "const c=new MessageChannel();globalThis.got=[];onmessage=e=>got.push('w:'+e.data);"
+        "c.port2.onmessage=e=>got.push('old:'+e.data);"
+        "postMessage('first','*');c.port1.postMessage('for the port');"
+        "globalThis.moved=structuredClone(c.port2,{transfer:[c.port2]});postMessage('second','*');",
+        "mid queue: a window message, one for a started port, the port shipped, a second window message");
+    pt_check(w, pt_drain(w) == 2, "mid queue: the two window messages run");
+    pt_script(w,
+        "assert(got.join()==='w:first,w:second',got.join());got.length=0;"
+        "moved.onmessage=e=>got.push('new:'+e.data);",
+        "mid queue: in order, the port's message gone with the port");
+    pt_check(w, pt_drain(w) == 1, "mid queue: the port's message waited where it landed");
+    pt_script(w, "assert(got.join()==='new:for the port',got.join());", "mid queue: and arrives there");
+}
+
 /* structuredClone of a port: the copy is a new port with the original's
  * partner and messages; and the refusals, each by its own text. */
 static void pt_structured_clone(PtWindow *w)
@@ -200,6 +221,14 @@ static void pt_give_up(PtWindow *w)
     pt_check(w, os64_dom_bytes(w->binding) == bytes, "give up: the doomed message was never made");
     pt_check(w, !pt_fire(w) && os64_dom_message_next(w->binding) == UINT64_MAX, "give up: nothing is queued");
     pt_script(w, "assert(got.length===0,got.join());", "give up: and nothing was heard");
+    /* A getter that ships the port posted through drops its own post (a
+     * departure from HTML, message.c § A PORT MOVES). */
+    pt_script(w,
+        "const s=new MessageChannel(),o=new MessageChannel();s.port2.onmessage=()=>got.push('s2');"
+        "s.port1.postMessage({get x(){o.port1.postMessage(0,[s.port1]);return 1}});",
+        "give up: a getter ships the port posted through");
+    pt_check(w, !pt_fire(w), "give up: its own post is dropped");
+    pt_script(w, "assert(got.length===0,got.join());", "give up: and not heard");
 }
 
 /* Pairs the engine's cycle collection frees, the ports held only by
@@ -209,7 +238,9 @@ static void pt_give_up(PtWindow *w)
  * the carrying one and after, so that the collection finalizes a port
  * before and after the one whose finalizer gives it up, and a give-up
  * meets a partner already finalized (port_disentangle). Nothing outlives
- * the collection, and the object count says so. */
+ * the collection, and the object count says so. And the other arrangement:
+ * the given-up port kept by the page, its partner held by it alone, which
+ * the give-up releases inside the collection and the next one frees. */
 static void pt_collected(PtWindow *w)
 {
     static const char *const kBuild[4] = {
@@ -231,6 +262,21 @@ static void pt_collected(PtWindow *w)
         pt_check(w, after == before, "collected: the collection frees every port");
         pt_check(w, os64_dom_message_next(w->binding) == UINT64_MAX, "collected: and nothing was queued");
     }
+    pt_script(w,
+        "globalThis.build=function(){const ch=new MessageChannel(),a=new MessageChannel();"
+        "globalThis.kept=ch.port1;a.port1.postMessage(0,[kept]);};",
+        "collected: the builder of a kept port");
+    int64_t before = pt_objects(w->rt);
+    pt_script(w, "build();", "collected: a kept port, shipped in a message waiting on an unstarted port");
+    int64_t first = pt_objects(w->rt), second = pt_objects(w->rt);
+    pt_script(w, "kept=undefined;", "collected: the kept port let go");
+    int64_t last = pt_objects(w->rt);
+    if (first != before + 2 || second != before + 1 || last != before)
+        fprintf(stderr, "port transfer (%s) kept: objects %lld, then %lld, %lld, %lld\n", w->where,
+                (long long)before, (long long)first, (long long)second, (long long)last);
+    pt_check(w, first == before + 2, "collected: the partner the give-up released is left to the next collection");
+    pt_check(w, second == before + 1, "collected: which frees it");
+    pt_check(w, last == before, "collected: and the kept port goes with the page's hold");
 }
 
 /* A chain of ports, each shipped in a message waiting on the last, given up
@@ -281,6 +327,7 @@ static void pt_window_cases(PtWindow *w)
 {
     pt_self_post(w);
     pt_port_carries_port(w);
+    pt_ship_mid_queue(w);
     pt_structured_clone(w);
     pt_give_up(w);
     pt_collected(w);
