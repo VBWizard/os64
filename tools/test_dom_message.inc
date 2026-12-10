@@ -728,17 +728,22 @@ static size_t p2b_sweep_run(const char *operation, int drive, bool engine, size_
 /* NOTHING IS DETACHED UNLESS THE WHOLE CLONE SUCCEEDS: every engine
  * allocation of a structuredClone with a transfer list refused in turn, so
  * the refusal lands in the writer and in the reader. After each, a page
- * that finds its buffer detached by a clone that failed makes an 8 MiB
- * buffer the test port counts (large_asks); none may. */
+ * that finds its buffer detached, or its port shipped (a second transfer
+ * of it refused as one of a port closed or transferred: a refusal that
+ * fails the runtime fails every later clone too, for another reason), by a
+ * clone that failed makes an 8 MiB buffer the test
+ * port counts (large_asks); none may. */
 static size_t p2b_detach_run(size_t cut)
 {
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return 0;
-    dom_script(&f, "globalThis.go=function(){const b=new ArrayBuffer(8);"
-                   "const v={m:new Map([[1,{a:[1,2,3]}]]),s:new Set(['x']),d:new Date(1),r:/q/g,u:new Uint8Array(b,2,4)};"
-                   "let ok=false;try{structuredClone(v,{transfer:[b]});ok=true}catch(e){}"
-                   "if(b.byteLength===0&&!ok)globalThis.wrong=new ArrayBuffer(8<<20)}",
+    dom_script(&f, "globalThis.shipped=p=>{try{structuredClone(0,{transfer:[p]});return false}"
+                   "catch(e){return e.message==='A MessagePort that is closed or transferred cannot be transferred'}};"
+                   "globalThis.go=function(){const b=new ArrayBuffer(8),k=new MessageChannel();"
+                   "const v={m:new Map([[1,{a:[1,2,3]}]]),s:new Set(['x']),d:new Date(1),r:/q/g,u:new Uint8Array(b,2,4),p:k.port1};"
+                   "let ok=false;try{structuredClone(v,{transfer:[b,k.port1]});ok=true}catch(e){}"
+                   "if(!ok&&(b.byteLength===0||shipped(k.port1)))globalThis.wrong=new ArrayBuffer(8<<20)}",
                "detach sweep: setup");
     size_t start = attempts, asks = large_asks;
     if (cut != 0) cut_arm(&engine_cut, attempts + cut);
@@ -752,17 +757,21 @@ static size_t p2b_detach_run(size_t cut)
 }
 
 /* A port's postMessage refused anywhere, the binding's allocations or the
- * engine's, leaves its transfer list attached: the message node is
- * allocated before the clone is written and the list detached. */
+ * engine's, leaves its transfer list attached and its ports unshipped: the
+ * message node is allocated before the clone is written and the list
+ * detached. */
 static size_t p2b_port_detach_run(size_t cut, bool engine)
 {
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return 0;
     dom_script(&f, "globalThis.c=new MessageChannel();c.port1.onmessage=()=>{};"
-                   "globalThis.go=function(){const b=new ArrayBuffer(8);const v={a:[1,2],u:new Uint8Array(b,2,4)};"
-                   "let ok=false;try{c.port2.postMessage(v,[b]);ok=true}catch(e){}"
-                   "if(b.byteLength===0&&!ok)globalThis.wrong=new ArrayBuffer(8<<20)}",
+                   "globalThis.shipped=p=>{try{structuredClone(0,{transfer:[p]});return false}"
+                   "catch(e){return e.message==='A MessagePort that is closed or transferred cannot be transferred'}};"
+                   "globalThis.go=function(){const b=new ArrayBuffer(8),k=new MessageChannel();"
+                   "const v={a:[1,2],u:new Uint8Array(b,2,4),p:k.port1};"
+                   "let ok=false;try{c.port2.postMessage(v,[b,k.port1]);ok=true}catch(e){}"
+                   "if(!ok&&(b.byteLength===0||shipped(k.port1)))globalThis.wrong=new ArrayBuffer(8<<20)}",
                "port detach sweep: setup");
     size_t start = engine ? attempts : dom_attempts, asks = large_asks;
     if (cut != 0) {
@@ -803,6 +812,16 @@ static void dom_p2b_sweep_cases(void)
          * sent to before it starts, then started, then closed. */
         {"const c=new MessageChannel();c.port1.onmessage=()=>{};c.port2.postMessage(v);"
          "const d=new MessageChannel();d.port2.postMessage([v]);d.port1.start();d.port2.close()", 1},
+        /* Ports moving: through the window door with a message queued for
+         * one, by structuredClone, carried by a port, and given up by a
+         * message no window hears. */
+        {"const c=new MessageChannel();c.port1.postMessage(v);postMessage({p:c.port2},'*',[c.port2]);"
+         "addEventListener('message',e=>{if(e.ports.length)e.ports[0].onmessage=()=>{}})", 1},
+        {"const c=new MessageChannel();c.port1.postMessage(v);structuredClone({p:c.port2},{transfer:[c.port2]}).p.start()", 0},
+        {"const a=new MessageChannel(),k=new MessageChannel();k.port2.postMessage(v);"
+         "a.port2.onmessage=e=>e.ports[0].start();a.port1.postMessage(v,[k.port1])", 1},
+        {"const g=new MessageChannel();g.port2.postMessage(v);"
+         "postMessage(v,{targetOrigin:'https://other.test',transfer:[g.port1]})", 1},
     };
     for (size_t op = 0; op < sizeof(kOperations) / sizeof(kOperations[0]); op++)
         for (int engine = 0; engine < 2; engine++) {

@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame hands its page a MessagePort (the frame)</title>
+<!-- frames-port.html's frame: it sends its page one end of a channel, then
+     a second port over it. -->
+<style>
+body{margin:6px;background:#fff;color:#1f231b;font:15px sans-serif}
+#state{font-family:monospace;font-size:18px}
+</style>
+<p>The frame's side of the channel:</p>
+<p id="state">waiting</p>
+<script>
+var state = document.getElementById('state');
+var channel = new MessageChannel(), steps = [];
+function show(step) { steps.push(step); state.textContent = steps.join(', '); }
+channel.port1.onmessage = function (m) {
+    if (m.data !== 'ping') return;
+    channel.port1.postMessage('pong');
+    show('pong sent');
+    var second = new MessageChannel();
+    second.port1.onmessage = function (x) {
+        if (x.data !== 'over the second port') return;
+        second.port1.postMessage('extra answered');
+        show('extra answered');
+    };
+    channel.port1.postMessage('a second port', [second.port2]);
+};
+channel.port1.postMessage('queued before it moved');
+parent.postMessage('here is a port', '*', [channel.port2]);
+// The end just sent is inert here: what it posts goes nowhere.
+channel.port2.postMessage('ghost');
+</script>

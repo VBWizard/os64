@@ -1,0 +1,132 @@
+# WPT's webmessaging in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webmessaging --update
+# rewrites [passing].
+[required]
+# A MessagePort moves through postMessage (libdom/message.c § A PORT MOVES,
+# IFRAME.md § As built (F.18)): every pass here is the port's, its
+# MessageEvent's, or the window's own postMessage. What still fails on a
+# page run here: MessageEvent-trusted.any.html's BroadcastChannel test,
+# which this browser does not have.
+Channel_postMessage_DataCloneErr.any.html	Throw a DataCloneError when a host object (e.g. a DOM node) is used with postMessage.
+Channel_postMessage_clone_port.any.html	Data sent through remote port is received by the new cloned port
+Channel_postMessage_clone_port.any.html	Test Description: Test Description: When the user agent is to clone a port original port, with the clone being owned by owner, it must return a new MessagePort object
+Channel_postMessage_clone_port_error.any.html	Test Description: Throw a DataCloneError if transfer array in postMessage contains source port.
+Channel_postMessage_event_properties.any.html	Test Description: The postMessage() method - Create an event that uses the MessageEvent interface, with the name message, which does not bubble and is not cancelable.
+Channel_postMessage_ports_readonly_array.any.html	Test Description: The postMessage() method - Make new ports into a read only array.
+Channel_postMessage_target_source.any.html	Test Description: The postMessage() method - Let target port be the port with which source port is entangled, if any.
+Channel_postMessage_with_transfer_entangled.any.html	An entangled port transferred to the same origin receives messages in order
+Channel_postMessage_with_transfer_incoming_messages.any.html	When transferring a non-enabled port mutiple times,\n    incoming messages sent at various transfer steps are received in order upon enablement.
+Channel_postMessage_with_transfer_outgoing_messages.any.html	When transferring a port,\n    outgoing messages sent at each transfer step are received in order by the entangled port.
+MessageEvent-trusted.any.html	With a MessageChannel and its MessagePorts
+MessageEvent-trusted.window.html	With window
+MessageEvent.any.html	initMessageEvent with no arguments
+MessageEvent.any.html	mozInitMessageEvent on the instance
+MessageEvent.any.html	mozInitMessageEvent on the prototype
+MessageEvent.any.html	msInitMessageEvent on the instance
+MessageEvent.any.html	msInitMessageEvent on the prototype
+MessageEvent.any.html	oInitMessageEvent on the instance
+MessageEvent.any.html	oInitMessageEvent on the prototype
+MessageEvent.any.html	webkitInitMessageEvent on the instance
+MessageEvent.any.html	webkitInitMessageEvent on the prototype
+MessagePort_initial_disabled.any.html	MessageChannel: port message queue is initially disabled
+MessagePort_onmessage_start.any.html	MessageChannel: port.onmessage enables message queue
+global-postMessage.html	Using the global postMessage() to post a message to oneself
+[excluded]
+Channel_postMessage_transfer_xsite_incoming_messages.window.html	needs a frame in the WPT runner (IFRAME.md § The oracle)
+MessageEvent_properties.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+Transferred_objects_unusable.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+event.data.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+event.origin.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+event.ports.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+event.source.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+event.source.xorigin.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage-to-target-not-fully-active-on-reload.html	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_ArrayBuffer.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_CryptoKey_insecure.sub.html	opens a window, which this browser does not
+postMessage_Date.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_Document.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_Function.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_MessagePorts_sorigin.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_MessagePorts_xorigin.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_MessagePorts_xsite.sub.window.html	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_arrays.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_asterisk_xorigin.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_cross_domain_image_transfer_2d.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_crosssite.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_dup_transfer_objects.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_invalid_targetOrigin.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_objects.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_origin_mismatch.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_origin_mismatch_xorigin.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_solidus_sorigin.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+postMessage_solidus_xorigin.sub.htm	needs a frame in the WPT runner (IFRAME.md § The oracle)
+worker_postMessage_user_activation.tentative.html	needs Worker, which this browser does not have
+message-channels/basics.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/close.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/cross-document.html	run by its own file, webmessaging/message-channels.txt
+message-channels/detached-iframe.window.html	run by its own file, webmessaging/message-channels.txt
+message-channels/dictionary-transferrable.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/historical.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/implied-start.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/no-start.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/user-activation.tentative.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/worker-post-after-close.any.html	run by its own file, webmessaging/message-channels.txt
+message-channels/worker.any.html	run by its own file, webmessaging/message-channels.txt
+without-ports/001.html	run by its own file, webmessaging/without-ports.txt
+without-ports/002.html	run by its own file, webmessaging/without-ports.txt
+without-ports/003.html	run by its own file, webmessaging/without-ports.txt
+without-ports/004.html	run by its own file, webmessaging/without-ports.txt
+without-ports/005.html	run by its own file, webmessaging/without-ports.txt
+without-ports/006.html	run by its own file, webmessaging/without-ports.txt
+without-ports/007.html	run by its own file, webmessaging/without-ports.txt
+without-ports/009.html	run by its own file, webmessaging/without-ports.txt
+without-ports/010.html	run by its own file, webmessaging/without-ports.txt
+without-ports/011.html	run by its own file, webmessaging/without-ports.txt
+without-ports/012.html	run by its own file, webmessaging/without-ports.txt
+without-ports/013.html	run by its own file, webmessaging/without-ports.txt
+without-ports/014.html	run by its own file, webmessaging/without-ports.txt
+without-ports/015.html	run by its own file, webmessaging/without-ports.txt
+without-ports/016.html	run by its own file, webmessaging/without-ports.txt
+without-ports/017.html	run by its own file, webmessaging/without-ports.txt
+without-ports/018.html	run by its own file, webmessaging/without-ports.txt
+without-ports/019.html	run by its own file, webmessaging/without-ports.txt
+without-ports/020.html	run by its own file, webmessaging/without-ports.txt
+without-ports/021.html	run by its own file, webmessaging/without-ports.txt
+without-ports/023.html	run by its own file, webmessaging/without-ports.txt
+without-ports/024.html	run by its own file, webmessaging/without-ports.txt
+without-ports/025.html	run by its own file, webmessaging/without-ports.txt
+without-ports/026.html	run by its own file, webmessaging/without-ports.txt
+without-ports/027.html	run by its own file, webmessaging/without-ports.txt
+without-ports/028.html	run by its own file, webmessaging/without-ports.txt
+without-ports/029.html	run by its own file, webmessaging/without-ports.txt
+[passing]
+Channel_postMessage_Blob.any.html	Test Description: Messages can contain Blobs.
+Channel_postMessage_DataCloneErr.any.html	Throw a DataCloneError when a host object (e.g. a DOM node) is used with postMessage.
+Channel_postMessage_clone_port.any.html	Data sent through remote port is received by the new cloned port
+Channel_postMessage_clone_port.any.html	Test Description: Test Description: When the user agent is to clone a port original port, with the clone being owned by owner, it must return a new MessagePort object
+Channel_postMessage_clone_port_error.any.html	Test Description: Throw a DataCloneError if transfer array in postMessage contains source port.
+Channel_postMessage_event_properties.any.html	Test Description: The postMessage() method - Create an event that uses the MessageEvent interface, with the name message, which does not bubble and is not cancelable.
+Channel_postMessage_ports_readonly_array.any.html	Test Description: The postMessage() method - Make new ports into a read only array.
+Channel_postMessage_target_source.any.html	Test Description: The postMessage() method - Let target port be the port with which source port is entangled, if any.
+Channel_postMessage_with_transfer_entangled.any.html	An entangled port transferred to the same origin receives messages in order
+Channel_postMessage_with_transfer_incoming_messages.any.html	When transferring a non-enabled port mutiple times,\n    incoming messages sent at various transfer steps are received in order upon enablement.
+Channel_postMessage_with_transfer_outgoing_messages.any.html	When transferring a port,\n    outgoing messages sent at each transfer step are received in order by the entangled port.
+MessageEvent-trusted.any.html	With a MessageChannel and its MessagePorts
+MessageEvent-trusted.window.html	With window
+MessageEvent.any.html	initMessageEvent with no arguments
+MessageEvent.any.html	mozInitMessageEvent on the instance
+MessageEvent.any.html	mozInitMessageEvent on the prototype
+MessageEvent.any.html	msInitMessageEvent on the instance
+MessageEvent.any.html	msInitMessageEvent on the prototype
+MessageEvent.any.html	oInitMessageEvent on the instance
+MessageEvent.any.html	oInitMessageEvent on the prototype
+MessageEvent.any.html	webkitInitMessageEvent on the instance
+MessageEvent.any.html	webkitInitMessageEvent on the prototype
+MessageEvent_onmessage_postMessage_infinite_loop.html	onmessage calling source postMessage
+MessagePort_initial_disabled.any.html	MessageChannel: port message queue is initially disabled
+MessagePort_onmessage_start.any.html	MessageChannel: port.onmessage enables message queue
+global-postMessage.html	Using the global postMessage() to post a message to oneself
+messageerror.html	The default value of onmessageerror is null
+messageerror.html	The onmessageerror content attribute must be compiled into the onmessageerror property
+messageerror.html	The onmessageerror content attribute must execute when an event is dispatched on the window
