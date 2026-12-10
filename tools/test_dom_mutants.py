@@ -476,7 +476,7 @@ mutants = [
     # it fails the creation the same way.)
     ('birth-no-console', 'birth', 'core', 'if (setup->birth->output_names != 0 &&', 'if (false && setup->birth->output_names != 0 &&'),
     ('birth-no-intl', 'birth', 'core', 'if (setup->birth->locale != NULL && os64_js_realm_install_intl', 'if (false && setup->birth->locale != NULL && os64_js_realm_install_intl'),
-    ('birth-unchecked', 'birth', 'core', '!birth_valid(&installation->birth) ||', ''),
+    ('birth-unchecked', 'birth', 'core', '!birth_valid(&installation->birth) ||', '(birth_valid(&installation->birth), false) ||'),
     ('birth-after-binding', 'birth', 'core', '    os64_js_outcome_t out;\n    if (setup->birth->output_names != 0 &&', '    os64_js_outcome_t out;\n    if (install_binding(setup->dom, ctx) != 0) return OS64_JS_ADMISSION_REFUSED;\n    if (setup->birth->output_names != 0 &&'),
     ('port-list-reversed', 'messages', 'clone', '            ports[count++] = clone->transfers[i].arrived;', '            ports[clone->ports - 1 - count++] = clone->transfers[i].arrived;'),
     ('port-list-unfrozen', 'messages', 'clone', '    JSValue array = d_frozen_array(ctx, ports, count);', '    JSValue array = JS_NewArray(ctx);\n    for (size_t k = 0; !JS_IsException(array) && k < count; k++)\n        JS_SetPropertyUint32(ctx, array, (uint32_t)k, JS_DupValue(ctx, ports[k]));'),
