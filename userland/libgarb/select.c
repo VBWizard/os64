@@ -921,7 +921,9 @@ static void write_simple(garb_out_t *o, const Simple *s)
             a++;
         while (b > a && s->args[b - 1].kind == GARB_WHITESPACE)
             b--;
-        garb_out_values(o, s->args + a, b - a);
+        // Inside the parentheses written here, as they were in the source:
+        // an unmatched closer among them is written as it stood.
+        garb_out_values(o, s->args + a, b - a, true);
         break;
     }
     default:

@@ -145,8 +145,11 @@ void garb_out_ident(garb_out_t *o, const char *s, size_t n);
 void garb_out_string(garb_out_t *o, const char *s, size_t n);
 void garb_out_int(garb_out_t *o, int64_t v);
 // Component values, as garb_write_values writes them, starting fresh: no
-// comment is owed to what `o` held before.
-void garb_out_values(garb_out_t *o, const garb_value_t *v, int32_t n);
+// comment is owed to what `o` held before. `as_stood`: the caller's text
+// sets each value at the nesting the source had it at, so an unmatched
+// closer outside every block is written as it stood, not escaped as
+// garb_write_values escapes it for a text that may be put anywhere.
+void garb_out_values(garb_out_t *o, const garb_value_t *v, int32_t n, bool as_stood);
 size_t garb_out_finish(garb_out_t *o);
 
 // ── What the cascade reads, shared with the writer (cascade.c) ──────────

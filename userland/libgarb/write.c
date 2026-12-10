@@ -6,12 +6,13 @@
 // from its rules' texts in place of its own, so anything the cascade
 // honours that a text dropped or changed would change the page when a
 // script touched some other rule. So a number is written as the source
-// wrote it, never rounded; a declaration is left out only where the
-// cascade passes it over or another in the same rule overrides it on every
-// longhand; and what a cascade does not read is not written. The one
-// departure: a custom property whose value is not a <declaration-value>
-// is left out, as Syntax 3 says, where the cascade's reading still keeps
-// it (DEBTS.md).
+// wrote it, never rounded; a closing bracket that closed nothing in the
+// source is written to close nothing; a declaration is left out only
+// where the cascade passes it over or a later one in the same rule, read
+// and not waiting on var(), overrides it on every longhand; and what a
+// cascade does not read is not written. The one departure: a custom
+// property whose value is not a <declaration-value> is left out, as
+// Syntax 3 says, where the cascade's reading still keeps it (DEBTS.md).
 
 #include "internal.h"
 #include "values_internal.h"
@@ -253,8 +254,9 @@ static Kind delim_kind(const garb_value_t *v)
     }
 }
 
-// The kind a value's text begins with, and the kind it ends with.
-static Kind first_kind(const garb_value_t *v, int depth)
+// The kind a value's text begins with, and the kind it ends with. `word`:
+// an unmatched closer is written as an identifier (value's).
+static Kind first_kind(const garb_value_t *v, bool word)
 {
     switch (v->kind) {
     case GARB_IDENT: return K_IDENT;
@@ -269,12 +271,12 @@ static Kind first_kind(const garb_value_t *v, int depth)
     case GARB_CDC: return K_CDC;
     case GARB_BLOCK: return v->open == '(' ? K_PAREN : K_OTHER;
     case GARB_DELIM: return delim_kind(v);
-    case GARB_UNMATCHED: return depth == 0 ? K_IDENT : K_OTHER;
+    case GARB_UNMATCHED: return word ? K_IDENT : K_OTHER;
     default: return K_OTHER;
     }
 }
 
-static Kind last_kind(const garb_value_t *v, int depth)
+static Kind last_kind(const garb_value_t *v, bool word)
 {
     switch (v->kind) {
     case GARB_IDENT: return K_IDENT;
@@ -283,7 +285,7 @@ static Kind last_kind(const garb_value_t *v, int depth)
     case GARB_NUMBER: return K_NUMBER;
     case GARB_DIMENSION: return K_DIMENSION;
     case GARB_DELIM: return v->len == 1 && v->text[0] == '\\' ? K_OTHER : delim_kind(v);
-    case GARB_UNMATCHED: return depth == 0 ? K_IDENT : K_OTHER;
+    case GARB_UNMATCHED: return word ? K_IDENT : K_OTHER;
     default: return K_OTHER;
     }
 }
@@ -292,32 +294,56 @@ typedef struct {
     garb_out_t *o;
     Kind prev;      // what the text written so far ends with
     bool space;     // it ends with a space this writer wrote
+    bool as_stood;  // garb_out_values's: unmatched closers written as they stood
 } W;
 
 static void values(W *w, const garb_value_t *v, int32_t n, int depth);
 
-// The number as written; a value made by something other than the
-// tokenizer has no text, and is written as CSSOM writes a number.
-static void number(garb_out_t *o, const garb_value_t *v)
+#define NUMBER_ROOM (DBL_MAX_10_EXP + 24)   // garb_css_number's longest, and its NUL
+
+// The text a number is written as: as written; a value made by something
+// other than the tokenizer has no text, and is written as CSSOM writes a
+// number, into `b`.
+static const char *number_text(const garb_value_t *v, char b[NUMBER_ROOM], size_t *len)
 {
     if (v->text != NULL && v->len > 0) {
-        garb_out_bytes(o, v->text, v->len);
-        return;
+        *len = v->len;
+        return v->text;
     }
-    char b[DBL_MAX_10_EXP + 24];
-    size_t n = garb_css_number(v->number, b, sizeof(b));
-    garb_out_bytes(o, b, n < sizeof(b) ? n : sizeof(b) - 1);
+    size_t n = garb_css_number(v->number, b, NUMBER_ROOM);
+    *len = n < NUMBER_ROOM ? n : NUMBER_ROOM - 1;
+    return b;
 }
 
-// A dimension's unit: an identifier, whose first `e` is escaped when a
-// digit, or `-` and a digit, follows it — written plainly, `1e3` would be
-// a number with an exponent (§ 9). `escaped` as ident's: a dimension's
-// escape can only have been in its unit.
-static void unit(garb_out_t *o, const char *s, size_t n, bool escaped)
+static void number(garb_out_t *o, const garb_value_t *v)
 {
-    bool exponent = n >= 2 && (s[0] == 'e' || s[0] == 'E') &&
-                    (digit((unsigned char)s[1]) || (n >= 3 && s[1] == '-' && digit((unsigned char)s[2])));
-    ident(o, s, n, true, escaped || exponent);
+    char b[NUMBER_ROOM];
+    size_t len;
+    const char *t = number_text(v, b, &len);
+    garb_out_bytes(o, t, len);
+}
+
+// A dimension's unit, an identifier, written after `num`, the text its
+// number was written as. The tokenizer reads a number's digits, then its
+// fraction, then its exponent, and stops, so the unit runs on into the
+// number only when `num` has no exponent of its own and the unit starts
+// as one does: `e` and a digit, or `e`, `-` and a digit (a `+` in an
+// identifier is escaped whatever it follows). Written plainly then, `1`
+// and `e3` read back as the number `1e3` (§ 9). That is the whole
+// condition, and the `e` is escaped then whatever else in the unit is.
+// `escaped` as ident's: a dimension's escape can only have been in its
+// unit.
+static void unit(garb_out_t *o, const char *num, size_t nlen, const char *s, size_t n, bool escaped)
+{
+    bool exponent = false;
+    for (size_t i = 0; i < nlen; i++)
+        exponent = exponent || num[i] == 'e' || num[i] == 'E';
+    bool runs_on = !exponent && n >= 2 && (s[0] == 'e' || s[0] == 'E') &&
+                   (digit((unsigned char)s[1]) || (n >= 3 && s[1] == '-' && digit((unsigned char)s[2])));
+    if (runs_on)
+        (void)ident_chars(o, s, n, true, true);
+    else
+        ident(o, s, n, true, escaped);
 }
 
 static char closing(char open)
@@ -336,7 +362,8 @@ static void value(W *w, const garb_value_t *v, int depth)
         w->prev = K_OTHER;
         return;
     }
-    if (apart(w->prev) & B(first_kind(v, depth)))
+    bool word = v->kind == GARB_UNMATCHED && depth == 0 && !w->as_stood;
+    if (apart(w->prev) & B(first_kind(v, word)))
         garb_out_bytes(o, "/**/", 4);
     w->space = false;
     switch (v->kind) {
@@ -379,10 +406,14 @@ static void value(W *w, const garb_value_t *v, int depth)
         number(o, v);
         put1(o, '%');
         break;
-    case GARB_DIMENSION:
-        number(o, v);
-        unit(o, v->unit, v->unit_len, v->escaped);
+    case GARB_DIMENSION: {
+        char b[NUMBER_ROOM];
+        size_t len;
+        const char *t = number_text(v, b, &len);
+        garb_out_bytes(o, t, len);
+        unit(o, t, len, v->unit, v->unit_len, v->escaped);
         break;
+    }
     case GARB_CDO: garb_out_bytes(o, "<!--", 4); break;
     case GARB_CDC: garb_out_bytes(o, "-->", 3); break;
     case GARB_COLON: put1(o, ':'); break;
@@ -395,10 +426,13 @@ static void value(W *w, const garb_value_t *v, int depth)
         put1(o, closing(v->open));
         break;
     case GARB_UNMATCHED:
-        // Inside a block or function written here it reads back as the
-        // same unmatched bracket; outside every one it could close what the
-        // caller puts the text in, so it is written as an identifier.
-        if (depth == 0)
+        // Written as it stood, it reads back as the same unmatched bracket
+        // wherever the text sets it at the nesting the source had it at:
+        // inside a block or function written here, and everywhere a caller
+        // asks for that (`as_stood`). Outside every block of a text a
+        // caller may put anywhere, it could close what the text is put in,
+        // so there it is written as an identifier.
+        if (word)
             put1(o, '\\');
         put1(o, v->open);
         break;
@@ -408,7 +442,7 @@ static void value(W *w, const garb_value_t *v, int depth)
     // which reads back as the white space after them: white space there
     // is not written again.
     w->space = v->kind == GARB_BAD_STRING || (v->kind == GARB_DELIM && v->len == 1 && v->text[0] == '\\');
-    w->prev = last_kind(v, depth);
+    w->prev = last_kind(v, word);
 }
 
 static void values(W *w, const garb_value_t *v, int32_t n, int depth)
@@ -417,16 +451,16 @@ static void values(W *w, const garb_value_t *v, int32_t n, int depth)
         value(w, &v[i], depth);
 }
 
-void garb_out_values(garb_out_t *o, const garb_value_t *v, int32_t n)
+void garb_out_values(garb_out_t *o, const garb_value_t *v, int32_t n, bool as_stood)
 {
-    W w = {o, K_OTHER, false};
+    W w = {o, K_OTHER, false, as_stood};
     values(&w, v, n, 0);
 }
 
 size_t garb_write_values(const garb_value_t *v, int32_t n, char *out, size_t cap)
 {
     garb_out_t o = {out, cap, 0};
-    garb_out_values(&o, v, n);
+    garb_out_values(&o, v, n, false);
     return garb_out_finish(&o);
 }
 
@@ -450,7 +484,11 @@ static void *take(Writer *w, size_t size)
     return p;
 }
 
-// Component values with white space trimmed from both ends.
+// Component values with white space trimmed from both ends. A rule's text
+// writes every value at the nesting the source had it at, so an unmatched
+// closer is written as it stood: a `)` or `]` that closed nothing in the
+// source closes nothing in the text, and a `}` can be in a prelude only
+// where the source's parse kept one (a rule outside every block).
 static void trimmed(garb_out_t *o, const garb_value_t *v, int32_t n)
 {
     int32_t a = 0, b = n;
@@ -458,7 +496,7 @@ static void trimmed(garb_out_t *o, const garb_value_t *v, int32_t n)
         a++;
     while (b > a && v[b - 1].kind == GARB_WHITESPACE)
         b--;
-    garb_out_values(o, v + a, b - a);
+    garb_out_values(o, v + a, b - a, true);
 }
 
 static bool has_text(const garb_value_t *v, int32_t n)
@@ -530,25 +568,32 @@ static bool covers(Writer *w, const garb_decl_t *later, const garb_decl_t *earli
 
 typedef enum { FOR_STYLE, FOR_FACE, FOR_KEYFRAME } DeclsFor;
 
+// What the writer makes of a declaration: left out; kept and HELD, its
+// value waiting on var(), so what it sets is known only where it is
+// replaced, and a reader may fall back from it to an earlier one; or kept
+// and READ, setting what it reads as wherever it stands.
+typedef enum { LEFT_OUT, KEPT_HELD, KEPT_READ } Kept;
+
 // Whether the cascade keeps a declaration where `what` holds it: a style
 // rule's when it reads (add_style_rule's read_decl), a custom property's
 // when its value is a <declaration-value> (Syntax 3's rule, stricter than
 // the cascade's reading: DEBTS.md); a keyframe's when it is also
 // neither important, custom nor an animation longhand (add_keyframes); a
-// face's when add_face reads its descriptor.
-static bool kept(Writer *w, const garb_decl_t *d, DeclsFor what)
+// face's when add_face reads its descriptor. A custom property is HELD
+// when it holds var(), as a property is.
+static Kept kept(Writer *w, const garb_decl_t *d, DeclsFor what)
 {
     if (what == FOR_FACE)
-        return garb_face_descriptor(d->name, d->len);
+        return garb_face_descriptor(d->name, d->len) ? KEPT_READ : LEFT_OUT;
     bool easing;
     if (what == FOR_KEYFRAME &&
         (d->important || garb_decl_is_custom(d) || garb_key_dropped(d, w->how.modern_off, &easing)))
-        return false;
+        return LEFT_OUT;
     if (garb_decl_is_custom(d))
-        return garb_declaration_value(d);
+        return !garb_declaration_value(d) ? LEFT_OUT : garb_decl_has_var(d) ? KEPT_HELD : KEPT_READ;
     garb_set_t sets[GARB_SETS_MAX];
     int32_t n = garb_read_declaration(w->owner, d, w->how, sets);
-    return n > 0 || n == GARB_DECL_HELD;
+    return n > 0 ? KEPT_READ : n == GARB_DECL_HELD ? KEPT_HELD : LEFT_OUT;
 }
 
 static void declaration(Writer *w, const garb_decl_t *d)
@@ -559,19 +604,24 @@ static void declaration(Writer *w, const garb_decl_t *d)
     else
         lower(o, d->name, d->len);
     garb_out_bytes(o, ": ", 2);
-    garb_out_values(o, d->value, d->nvalue);
+    garb_out_values(o, d->value, d->nvalue, true);  // as trimmed's
     if (d->important)
         garb_out_text(o, " !important");
     put1(o, ';');
 }
 
 // A block's declarations, each after a space, those the cascade keeps
-// and does not override. Declaration i is left out when a later kept one
-// of the same name (case folded but for a custom property's) is
-// important or i is not, and sets every longhand i sets: the cascade
-// would never apply i, and the one that stays keeps its place among the
-// rest. @font-face's are all written: its reader keeps the last one it
-// can READ, so an earlier one stands in for a later one written wrong.
+// and does not override. Keeping both of two is always lossless, and
+// leaving one out only ever tidies, so declaration i is left out only
+// when a later one of the same name (case folded but for a custom
+// property's) is READ, is important or i is not, and sets every longhand
+// i sets: the cascade would never apply i, and the one that stays keeps
+// its place among the rest. A later one HELD never leaves i out, whatever
+// i is, since a reader that cannot replace its var() may fall back to i
+// (a keyframe's does); a HELD i under a later READ one is left out. The
+// rule is the same for every block, whichever reader falls back.
+// @font-face's are all written: its reader keeps the last one it can
+// READ, so an earlier one stands in for a later one written wrong.
 static void declarations(Writer *w, const garb_rule_t *r, DeclsFor what)
 {
     garb_item_t *items;
@@ -579,21 +629,21 @@ static void declarations(Writer *w, const garb_rule_t *r, DeclsFor what)
     (void)garb_items_of(w->owner, r->block, r->nblock, &items, &n);
     if (n <= 0)
         return;
-    bool *keep = take(w, (size_t)n * sizeof(bool));
+    Kept *keep = take(w, (size_t)n * sizeof(Kept));
     if (keep == NULL)
         return;
     for (int32_t i = 0; i < n; i++)
-        keep[i] = items[i].kind == GARB_ITEM_DECL && kept(w, &items[i].decl, what);
+        keep[i] = items[i].kind == GARB_ITEM_DECL ? kept(w, &items[i].decl, what) : LEFT_OUT;
     for (int32_t i = 0; i < n && what != FOR_FACE; i++) {
         const garb_decl_t *d = &items[i].decl;
-        for (int32_t j = i + 1; keep[i] && j < n; j++) {
+        for (int32_t j = i + 1; keep[i] != LEFT_OUT && j < n; j++) {
             const garb_decl_t *e = &items[j].decl;
-            if (keep[j] && same_name(d, e) && (e->important || !d->important) && covers(w, e, d))
-                keep[i] = false;
+            if (keep[j] == KEPT_READ && same_name(d, e) && (e->important || !d->important) && covers(w, e, d))
+                keep[i] = LEFT_OUT;
         }
     }
     for (int32_t i = 0; i < n; i++)
-        if (keep[i]) {
+        if (keep[i] != LEFT_OUT) {
             put1(w->o, ' ');
             declaration(w, &items[i].decl);
         }
@@ -661,7 +711,7 @@ static void keyframes(Writer *w, const garb_rule_t *r)
                 garb_out_bytes(w->o, ", ", 2);
             first = false;
             if (t->kind == GARB_PERCENTAGE)
-                garb_out_values(w->o, t, 1);
+                garb_out_values(w->o, t, 1, true);
             else
                 garb_out_text(w->o, (t->text[0] | 0x20) == 'f' ? "0%" : "100%");
         }

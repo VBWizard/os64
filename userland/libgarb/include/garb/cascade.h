@@ -104,15 +104,20 @@ garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, g
 // drops (one it cannot read), a custom property whose value is not a
 // <declaration-value> (Syntax 3 makes it invalid; the cascade's own
 // reading of one is more lenient, DEBTS.md), one a later declaration of
-// the same name in the same rule overrides on every longhand (it keeps
-// its place: the one that
+// the same name in the same rule overrides on every longhand, when that
+// later one is read and not held waiting on var() (a reader that cannot
+// replace it may fall back to the earlier, so both are kept; the one that
 // stays is where it stood), a rule a style rule holds (the cascade reads
 // a style rule's declarations alone), and a rule a grouping rule holds
 // whose kind is NONE, @import or @charset. In @font-face, every
 // declaration of a descriptor the cascade reads is written, since the
 // cascade keeps the last one it can read; in @keyframes the keyframes the
 // cascade keeps, `from` and `to` as `0%` and `100%`. Values, numbers
-// included, are written as the source wrote them (garb_write_values).
+// included, are written as the source wrote them (garb_write_values),
+// but for a closing bracket with nothing open, which is written as it
+// stood, not as garb_write_values's identifier: the rule's text sets
+// every value at the nesting the source had it at, so it closes nothing
+// there either.
 // `how` is the reading a cascade of the sheet's document makes (its
 // quirks, its modern_off): what the rule's text holds is what that
 // reading keeps, so a text written for one reading is not lossless to

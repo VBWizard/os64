@@ -103,8 +103,17 @@ declaration `name: value;` with ` !important` before the semicolon, the
 name lowercased unless it is a custom property. A declaration libgarb
 would not read (`garb_read_declaration`, the test `style.c` applies) is
 left out; a later declaration of the same name replaces an earlier one
-when it sets every longhand the earlier one sets and is not less
-important (the cascade could never apply the earlier one). A custom
+when it is READ, sets every longhand the earlier one sets and is not
+less important (the cascade could never apply the earlier one). One HELD
+waiting on var() never replaces an earlier one: a reader that cannot
+replace its var() may fall back to the earlier (a keyframe's does), and
+keeping both is always lossless where leaving one out only ever tidies;
+a held earlier one under a read later one is left out. Values are
+written by `garb_write_values`'s rules but for a closing bracket that
+closed nothing in the source, which a rule's text writes as it stood
+(`garb_write_values` writes it `\)`, since its text may be put anywhere):
+the rule's text sets every value at the nesting the source had it at, so
+the bracket closes nothing there either. A custom
 property whose value is not a `<declaration-value>` is left out too, as
 Syntax 3 says, where the cascade still reads one (DEBTS.md). A
 grouping rule's rules are written inside it in the capture's layout. Rules

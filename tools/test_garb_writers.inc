@@ -452,6 +452,37 @@ static const WriterCase kWriterCases[] = {
     {"dup custom exact", "a{--x:1;--X:2;--x:3}", "a { --X: 2; --x: 3; }", "a", GARB_RULE_STYLE},
     {"var held", "a{color:var(--c);margin:var(--m) 1px}", "a { color: var(--c); margin: var(--m) 1px; }", "a",
      GARB_RULE_STYLE},
+    // A later declaration held on var() leaves no earlier one out, a
+    // custom property's included; a later one read leaves out an earlier
+    // one held.
+    {"dup later held", "a{color:red;color:var(--c)}", "a { color: red; color: var(--c); }", "a", GARB_RULE_STYLE},
+    {"dup later held important", "a{color:red;color:var(--c)!important}",
+     "a { color: red; color: var(--c) !important; }", "a", GARB_RULE_STYLE},
+    {"dup earlier held", "a{color:var(--c);color:red}", "a { color: red; }", "a", GARB_RULE_STYLE},
+    {"dup both held", "a{color:var(--b);color:var(--c)}", "a { color: var(--b); color: var(--c); }", "a",
+     GARB_RULE_STYLE},
+    {"dup custom later held", "a{--x:1;--x:var(--y)}", "a { --x: 1; --x: var(--y); }", "a", GARB_RULE_STYLE},
+    {"dup custom earlier held", "a{--x:var(--y);--x:1}", "a { --x: 1; }", "a", GARB_RULE_STYLE},
+    {"keyframes later held", "@keyframes k{to{opacity:.5;opacity:var(--missing)}}",
+     "@keyframes k {\n100% { opacity: .5; opacity: var(--missing); }\n}", NULL, GARB_RULE_KEYFRAMES},
+    // A closing bracket that closed nothing closes nothing in the text:
+    // written as it stood, in a value and in a prelude.
+    {"unmatched in a value", "p{--x:Arial;font-family:var(--x) )}", "p { --x: Arial; font-family: var(--x) ); }",
+     "p", GARB_RULE_STYLE},
+    {"unmatched square", "a{color:red ]}", "a { }", "a", GARB_RULE_STYLE},
+    {"unmatched held", "a{margin:var(--m) ] 1px}", "a { margin: var(--m) ] 1px; }", "a", GARB_RULE_STYLE},
+    {"unmatched after a word", "a{margin:var(--m) x)y}", "a { margin: var(--m) x)y; }", "a", GARB_RULE_STYLE},
+    {"unmatched in a prelude", "@media print ){a{}}", "@media print ) {\n  a { }\n}", NULL, GARB_RULE_MEDIA},
+    {"unmatched in a nested prelude", "@media print{@supports (x:y) ]{a{}}}",
+     "@media print {\n  @supports (x:y) ] {\n  a { }\n}\n}", NULL, GARB_RULE_MEDIA},
+    {"unmatched in a layer", "@layer a ];", "@layer a ];", NULL, GARB_RULE_LAYER_STATEMENT},
+    {"unmatched in an import", "@import url(x) screen );", "@import url(\"x\") screen );", NULL, GARB_RULE_IMPORT},
+    {"unmatched in a lang", "a:lang(en ]){color:red}", "a:lang(en ]) { color: red; }", "a:lang(en ])",
+     GARB_RULE_STYLE},
+    // A unit that starts as an exponent does is escaped only after a
+    // number with none of its own.
+    {"unit after an exponent", "@font-face{font-family:x;src:url(x);unicode-range:U+1e0e3}",
+     "@font-face { font-family: x; src: url(\"x\"); unicode-range: U/**/+1e0e3; }", NULL, GARB_RULE_FONT_FACE},
     {"var unknown property", "a{colour:var(--c)}", "a { }", "a", GARB_RULE_STYLE},
     {"custom not a declaration-value", "a{--x:a ) b;--y:\"x\n;--z:ok}", "a { --z: ok; }", "a", GARB_RULE_STYLE},
     {"custom empty", "a{--x:;}", "a { --x: ; }", "a", GARB_RULE_STYLE},
@@ -571,6 +602,15 @@ static const struct {
     {"1e-x", "1e-x"},
     {"1\\70 x", "1\\70 x"},
     {"1\\31 x", "1\\31 x"},
+    // After a number with an exponent of its own it cannot run on into the
+    // number, so it needs no escape; and its escape, when it does, is
+    // written whatever else in it is escaped.
+    {"1e0e3", "1e0e3"},
+    {"1E+0e-3", "1E+0e-3"},
+    {"1e0\\65 3", "1e0\\65 3"},
+    {".5\\65 3", ".5\\65 3"},
+    {"1\\65 3\\:", "1\\65 3\\:"},
+    {"1\\65 -3\\:", "1\\65 -3\\:"},
     {"\"a\\\"b\\\\c\\a d\"", "\"a\\\"b\\\\c\\a d\""},
     {"'it\\'s'", "\"it's\""},
     {"\"abc", "\"abc\""},
@@ -647,12 +687,14 @@ static void writer_values(void)
         {.kind = GARB_WHITESPACE},
         {.kind = GARB_NUMBER, .number = 2.5},
         {.kind = GARB_WHITESPACE},
+        {.kind = GARB_DIMENSION, .number = 2.5, .unit = "e3", .unit_len = 2},
+        {.kind = GARB_WHITESPACE},
         {.kind = GARB_IDENT, .text = "a\0b", .len = 3},
     };
     char out[128];
     garb_write_values(made, (int32_t)(sizeof(made) / sizeof(made[0])), out, sizeof(out));
-    writer_expect("values made by hand", strcmp(out, "\\\na 1\\65 3 2.5 a\xEF\xBF\xBD" "b") == 0, out,
-                  "\\\\\\na 1\\65 3 2.5 a\\xEF\\xBF\\xBDb");
+    writer_expect("values made by hand", strcmp(out, "\\\na 1\\65 3 2.5 2.5\\65 3 a\xEF\xBF\xBD" "b") == 0, out,
+                  "\\\\\\na 1\\65 3 2.5 2.5\\65 3 a\\xEF\\xBF\\xBDb");
 }
 
 // The selector writer's table (SHEET_RULES.md § 4): each prelude, the
@@ -709,6 +751,7 @@ static const struct {
     {":nth-last-child(1 of .a,.b)", ":nth-last-child(1 of .a, .b)"},
     {":nth-child(2n+1 of p)", ":nth-child(2n+1 of p)"},
     {":lang( en )", ":lang(en)"},
+    {":lang(en ])", ":lang(en ])"},
     {":dir(rtl)", ":dir(rtl)"},
     {"a+b~c d", "a + b ~ c d"},
     {"a>b", "a > b"},
@@ -888,18 +931,80 @@ static void writer_sweep(void)
            "the rest the whole text%s\n", worst, short_, failures == 0 ? "" : " -- FAILED");
 }
 
+// The keyframes named `k` the sweep's page's #main has from a sheet, as
+// garb_keyframes answers them: what no dump of winners holds.
+static char *keyframes_answer(const char *text, size_t len)
+{
+    garb_parsed_t r;
+    (void)garb_parse_sheet((const uint8_t *)text, len, NULL, NULL, &r);
+    garb_sheet_in_t in = {.sheet = &r};
+    garb_env_t env = {.width = 800, .height = 600};
+    garb_cascade_t *c = garb_cascade(&in, 1, s_sweep_doc, env);
+    char *out = NULL;
+    size_t size = 0;
+    FILE *to = open_memstream(&out, &size);
+    const garb_keyframe_t *f;
+    int32_t nf = garb_keyframes(c, by_id(s_sweep_doc->document, "main"), "k", 1, &f);
+    fprintf(to, "%d keyframes\n", (int)nf);
+    for (int32_t j = 0; j < nf; j++) {
+        fprintf(to, "  %g%%:", f[j].offset * 100);
+        for (int32_t s = 0; s < f[j].nsets; s++) {
+            char val[512];
+            garb_val_dump(&f[j].sets[s].value, val, sizeof(val));
+            fprintf(to, "%s %s: %s", s ? ";" : "", garb_prop_name(f[j].sets[s].prop), val);
+        }
+        fputc('\n', to);
+    }
+    fclose(to);
+    garb_cascade_free(c);
+    garb_free(&r);
+    return out;
+}
+
 // THE WRITER IS LOSSLESS TO THE CASCADE, over whole sheets: each corpus
 // sheet's rules written (sheet_text) and parsed again give the cascade the
 // sweep's dump of what it read (cascade_answer: every element's winners,
-// and the faces) the sheet itself gave it.
+// and the faces) the sheet itself gave it; and hand sheets, each a form a
+// writer once lost, give it that and #main's keyframes `k` too.
 static void writer_whole_sheets(void)
 {
     static const char *const kSheets[] = {"tools/garb_corpus/sweep.css", "tools/garb_corpus/garb-imported.css",
                                           "tools/garb_corpus/garb-linked.css"};
+    static const char *const kHandSheets[] = {
+        // A later declaration held on var() that a keyframe's reader
+        // cannot replace: it falls back to the earlier one.
+        "#main{animation-name:k}@keyframes k{to{opacity:.5;opacity:var(--missing)}}",
+        // A closing bracket that closed nothing makes the held value
+        // invalid when it is replaced.
+        "p{--x:Arial;font-family:var(--x) )}",
+        "p{--x:1px;margin:var(--x) ]}",
+        // A unicode-range whose number has an exponent of its own: the
+        // unit after it needs no escape, and an escape refuses the range.
+        "@font-face{font-family:x;src:url(x);unicode-range:U+1e0e3}",
+    };
     os64_html_options_t opt = os64_html_options_default();
     os64_html_parser_t *hp = os64_html_parser_new(&opt);
     os64_html_parser_feed(hp, kSweepPage, sizeof(kSweepPage) - 1);
     s_sweep_doc = os64_html_parser_finish(hp);
+    for (size_t k = 0; k < sizeof(kHandSheets) / sizeof(kHandSheets[0]); k++) {
+        const char *text = kHandSheets[k];
+        char *written = sheet_text(text, strlen(text), kWriteReading);
+        bool inc_a = false, inc_b = false;
+        char *a = cascade_answer(text, strlen(text), &inc_a);
+        char *b = written != NULL ? cascade_answer(written, strlen(written), &inc_b) : NULL;
+        char *ka = keyframes_answer(text, strlen(text));
+        char *kb = written != NULL ? keyframes_answer(written, strlen(written)) : NULL;
+        char what[160];
+        snprintf(what, sizeof(what), "whole sheet %s", text);
+        writer_expect(what, b != NULL && !inc_a && !inc_b && strcmp(a, b) == 0, written, text);
+        snprintf(what, sizeof(what), "whole sheet %s: keyframes", text);
+        writer_expect(what, kb != NULL && strcmp(ka, kb) == 0, kb, ka);
+        free(a);
+        free(b);
+        free(ka);
+        free(kb);
+        free(written);
+    }
     for (size_t k = 0; k < sizeof(kSheets) / sizeof(kSheets[0]); k++) {
         FILE *f = fopen(kSheets[k], "rb");
         if (f == NULL) {
