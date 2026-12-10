@@ -1195,6 +1195,52 @@ static int path_entry(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *a
     return 0;
 }
 
+/* The erase's first step: each element's handler content attributes get
+ * their slots, brought up to date, so that the second can empty a slot
+ * that would otherwise be made, and compiled, from the attribute later. A
+ * body's window-reflecting attribute is nobody's in a document with no
+ * window (reflected), so it has none. */
+int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document)
+{
+    dom = d_owner(dom, document);
+    for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at)) {
+        if (at->kind != OS64_HTML_ELEMENT) continue;
+        DValue *entry = NULL;
+        for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
+            int kind = attr->ns == NULL ? handler_kind(attr->name) : -1;
+            if (kind < 0 || !element_has_handler(dom, at, kind)) continue;
+            if (entry == NULL && path_entry(dom, ctx, at, kind, &entry) < 0) return -1;
+            DListener *slot = slot_for(dom, ctx, entry, kind, true);
+            if (slot == NULL || slot_refresh(dom, ctx, entry, slot) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
+/* The second: no allocation and no script. A slot keeps the attribute
+ * text it has seen, so it reads null until the attribute changes. A
+ * removal may unlink the records it marked, so each starts again from the
+ * head of the list. */
+void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    dom = d_owner(dom, document);
+    for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at)) {
+        DValue *entry = d_find(dom, at);
+        if (entry == NULL || entry->listeners == NULL) continue;
+        for (;;) {
+            DListener *listener = entry->listeners;
+            while (listener != NULL && (listener->removed || listener->handler != D_LISTENER))
+                listener = listener->next;
+            if (listener == NULL) break;
+            remove_listener(dom, entry, listener);
+        }
+        for (DListener *slot = entry->listeners; slot != NULL; slot = slot->next)
+            if (!slot->removed && slot->handler != D_LISTENER && slot->handler != D_SLOT_EMPTY)
+                slot_state(dom, slot, D_SLOT_EMPTY);
+        listeners_changed(dom, entry);
+    }
+}
+
 /* invoke_target at path[i], DOM's "invoke": first the event's target
  * becomes the one the step shows and its relatedTarget the step's,
  * whether or not propagation has stopped. A node that had no wrapper when the path was built is looked at

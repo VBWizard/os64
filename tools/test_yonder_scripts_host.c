@@ -5727,8 +5727,48 @@ static void loop_write_teardown(void) {
         loop_drop();
     }
 }
+/* Two parsers open at once (LIBDOM.md § Documents of their own): while the
+ * page's parse waits for a script, a timer streams into a document a script
+ * made and moves the element it writes into the part of the page already
+ * parsed; the script it waited for writes a sheet, a measured box and a
+ * frame there and closes the stream; then the page's own parse goes
+ * on and ends. Both trees are right, and the page's model and layout see
+ * what was streamed into it. */
+static const char *box_width(void);
+static void loop_write_made(void) {
+    loop_page("<p id=out>-</p><div id=host></div><script>var d=document.implementation.createHTMLDocument('');"
+        "setTimeout(function(){d.write('<section id=m><p id=w1>one');"
+        "document.getElementById('host').appendChild(d.getElementById('m'))},10);</script>"
+        "<script src=\"slow.js\"></script><p id=after>after</p>");
+    check(loop_settle() && g.stream.stopped && nscript_jobs==1,"made write: the page waits for its script");
+    now_ms+=50;
+    const os64_html_node_t *w1=NULL;
+    check(loop_settle() && g.stream.stopped && (w1=stream_id("w1"))!=NULL && w1->parent!=NULL &&
+          w1->parent->parent==stream_id("host") && stream_id("after")==NULL,
+        "made write: a timer streams into the part of the page already parsed while the page waits");
+    check(script_land("/slow.js","d.write('<p id=w2>two</p><style>#box{width:300px}</style>"
+        "<div id=box style=\"height:10px\"></div><iframe id=f src=\"/poll\"></iframe>');"
+        "var b=document.getElementById('box');b.setAttribute('data-w',String(b.offsetWidth));d.close();"
+        "document.getElementById('out').textContent=d.readyState+' '+d.body.childNodes.length+' '+"
+        "(document.getElementById('after')===null)"),"made write: the page's script was out");
+    check(loop_settle() && g.page.tree!=NULL,"made write: the page's parse goes on and ends");
+    const os64_html_node_t *m=probe_id("m"),*w2=probe_id("w2"),*after=probe_id("after"),*host=probe_id("host");
+    check(m!=NULL && m->parent==host && w2!=NULL && w2->parent==m && probe_id("w1")!=NULL &&
+          probe_id("w1")->parent==m && after!=NULL && after->parent==host->parent,
+        "made write: the streamed nodes are where the stream left them, the page's own after its script");
+    check(probe_text_is("out","complete 0 true"),
+        "made write: the made document closed, its body empty, before the page's parse went on");
+    check(os64_streq(box_width(),"300"),"made write: a streamed sheet styles a streamed box the script measured");
+    const os64_page_t *model=page_model(&g.page);
+    int32_t link=model!=NULL && probe_id("f")!=NULL ? os64_page_link_for(model,probe_id("f")) : -1;
+    const os64_page_link_t *l=link>=0 ? os64_page_link(model,link) : NULL;
+    check(l!=NULL && l->href.url!=NULL && os64_streq(l->href.url,"http://fixture.test/poll"),
+        "made write: the streamed frame names its document as a parsed one does");
+    loop_drop();
+}
 static void loop_write_cases(void) {
     loop_write_order();
+    loop_write_made();
     loop_names_parsed();
     loop_write_src();
     loop_write_refused();

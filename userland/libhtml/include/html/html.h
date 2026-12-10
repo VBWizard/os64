@@ -96,6 +96,11 @@ typedef struct os64_html_node {
      * selectors read: zero at birth and on a clone. Only
      * os64_html_set_state changes them. */
     uint8_t state;
+    /* A document of its own's mode, an os64_html_quirks_t, as the parser
+     * os64_html_parser_for_document made for it left it when it was
+     * finished or abandoned; zero (no-quirks) at birth and on every other
+     * node. Only that parser's release changes it. */
+    uint8_t quirks;
     const char *public_id, *system_id;
     const char *text;
     size_t text_len;
@@ -343,8 +348,9 @@ os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
  * the parser is freed with its status, so a caller that wants the status
  * reads it before finish, and a refusal the end itself meets is seen by
  * nobody; `abandon` frees it without parsing the end (and so does
- * `destroy`). Both answer the arena's document, whose ownership does not
- * change. Until one of them, the arena may not be freed
+ * `destroy`). Both leave the parse's mode, the end's included, on
+ * `document`'s `quirks`, and answer the arena's document, whose ownership
+ * does not change. Until one of them, the arena may not be freed
  * (os64_html_document_free and os64_html_group_free end the program).
  * `feed`, `write`, `resume` and `end` are not its verbs: each answers
  * OS64_HTML_BAD_ARGUMENT (its refusal, once it is refused) and changes
