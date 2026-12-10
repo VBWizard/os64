@@ -114,8 +114,9 @@ is frames, then Workers. Delivery is one PR a slice into the
    window and `opener` (P3a answers `null`, the blocked popup, and the
    status line says a popup was blocked; a second GUI window is the
    window model's design, not the frame's); `frameset` and `frame` (a
-   layout mode of their own); transfer of `MessagePort` (channels and
-   ports already exist, but port transfer is Workers W3);
+   layout mode of their own); a `MessagePort` sent to a worker (a port
+   between windows moves since F.18, § postMessage's As built (F.18); the
+   worker half, across threads, is Workers W3);
    Content Security Policy beyond `frame-ancestors`; a third-party
    cookie policy (cookies keep today's by-destination rule until the
    SameSite row is paid, and this design records what that row needs
@@ -199,8 +200,9 @@ otherwise stated; function names are search anchors.
   in the current realm and reads it in the target's, judges the origin at
   delivery, and runs one task per message, oldest first. clone.c's header
   says the record is no realm's. `MessageChannel` and `MessagePort` landed
-  11/07: a port's messages ride the same queue, a port in a transfer list
-  is refused (its DEBTS row). `contentWindow`, `contentDocument`,
+  11/07: a port's messages ride the same queue, and since F.18 a port in a
+  transfer list moves to the receiving realm, entangled still (§
+  postMessage's As built (F.18)). `contentWindow`, `contentDocument`,
   `frameElement` (null), `opener` (null) and `window.open` (absent:
   DEBTS.md's frames row) are where 10/23 left them.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
@@ -2079,9 +2081,9 @@ at three points, stated here so neither doc bends the other:
   worker thread; it does not join the frame tree's runtime/cluster. The clone's
   packed form (W1) is what crosses, so a message to a worker is bytes and
   a message to a frame is the record — the same writer, two readers.
-- **A port's transfer** to a frame or to a worker is W3 and the same
-  slice: message.c's refusal of a port in a transfer list is lifted once,
-  for both.
+- **A port's transfer** to a frame is F.18's (§ postMessage, As built
+  (F.18)): the record carries the port object, which serves windows of
+  one runtime. To a worker it is W3's, which needs the packed form.
 
 ## The oracle
 
@@ -2106,8 +2108,12 @@ has Fable read that selection:
   `parent`, the initial about:blank.
 - `html/semantics/embedded-content/the-iframe-element/` — `src`,
   `srcdoc`, `sandbox`, `load`, `contentDocument`, the load-event delay.
-- `webmessaging/` without ports — `postMessage` origin rules, `source`,
-  `data`, `origin`; the with-ports pages excluded by name.
+- `webmessaging/` — `postMessage` origin rules, `source`, `data`,
+  `origin`, and since F.18 its pages that move a port through a frame
+  (`event.ports`, `postMessage_MessagePorts_sorigin`,
+  `Transferred_objects_unusable`, `postMessage_dup_transfer_objects`),
+  which `tools/wpt/expected/webmessaging.txt` excludes by name until the
+  runner has a frame.
 - `html/browsers/browsing-the-web/navigating-across-documents/` — the
   frame navigations; the pages that need `window.open` excluded by name.
 

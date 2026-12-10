@@ -3130,8 +3130,9 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   (kept for frames: in one realm every refusal the reader can meet ends
   the task, so no page reaches it today).
   `MessageEvent`'s constructor, `initMessageEvent` and
-  `createEvent('MessageEvent')`; its `ports` is an empty frozen array,
-  there being no MessagePort.
+  `createEvent('MessageEvent')`; its `ports` was an empty frozen array,
+  there being no MessagePort then (IFRAME.md's F.18 gives it the ports a
+  transfer list carries).
 - **`requestIdleCallback`, `cancelIdleCallback`** and **`IdleDeadline`**
   (`idle.c`): idle periods that start when the host says its loop is idle
   and the page has no task due (`os64_dom_idle_run`), every callback asked
