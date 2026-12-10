@@ -81,7 +81,9 @@ data and the Gregorian calendar, complete to ECMA-402 for that data.**
   ECMA-262), not the DOM. The `js` command and any future libjs host get it
   too, and it touches nothing of the binding. libjs's runtime gains one
   door, `os64_js_install_intl`, which a host calls on a realm; yonder's
-  scripts host calls it when the Modern Web switch is on (§ 9.4).
+  scripts host calls it when the Modern Web switch is on (§ 9.4), for the
+  page's realm and, through libdom's child installation, for each frame's
+  (`os64_js_realm_install_intl`; IFRAME.md F.19).
 - **Why en-US only is not half an object.** ECMA-402 makes the set of
   supported locales the implementation's: a request for `de-DE` resolves
   to the best supported locale (`resolvedOptions().locale === "en-US"`),

@@ -42,10 +42,16 @@ its consumed installation failure poisons and drains the cluster and requires
 root teardown. Public individual drain/free calls do nothing for cluster members.
 
 `os64_dom_create_child` creates a fresh staged realm and installs its DOM
-privately. Admission checks cumulative slots, aggregate native ledgers and
+privately. The installation's `birth` is what the host gives every window's
+realm (yonder: the console on the page's output and, with the Modern Web
+surface, Intl); the setup installs it through libjs's realm installers before
+the binding, since the engine takes those only in a realm that has evaluated
+nothing. A birth the engine would refuse is `BAD_ARGUMENT`, unconsumed.
+Admission checks cumulative slots, aggregate native ledgers and
 caller-supplied engine headroom before taking document/state ownership.
 `OS64_DOM_CHILD_ENGINE_HEADROOM` supplies an 8 MiB admission allowance for the
-full interface bootstrap and sibling work under the 64 MiB engine limit;
+full interface bootstrap, a birth of console and Intl, and sibling work under
+the 64 MiB engine limit;
 [the validation record](../../docs/design/pending/IFRAME_F3_DOM_VALIDATION.md)
 records measurements for both allocator profiles. Preflight does not reserve
 bytes or make arbitrary later engine OOM recoverable.
