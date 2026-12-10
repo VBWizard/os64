@@ -148,7 +148,9 @@ On a sheet's record (`DValueMore`), beside `constructed`:
 A rule's wrapper is made the first time a script reaches it and kept while
 the rule is in the list, so `cssRules[0] === cssRules[0]`; the sheet marks
 its rules' wrappers and a wrapper marks its sheet. `cssRules[i]` and
-`length` cost no allocation and no parse after that.
+`length` cost no parse after that, and `length` and `item(i)` no
+allocation; an index read turns its key into engine strings, as every
+live list's does (DEBTS.md).
 
 `rule.style` is `style.c`'s declaration object over another store: today
 its store is the element's `style` attribute; it gains a second, a rule's
@@ -178,7 +180,13 @@ handed out says `parentStyleSheet` null) and return it to Unread.
 | `rule.style` written | the rule's text is made again from its selector and the new declarations. Generation + 1, Changed, touch. A rule taken out is edited the same way and changes no sheet |
 | `rule.selectorText = s` | `s` parsed as a selector list; bad: nothing happens; good: as above |
 | the element's children or text change; its `media`, `title` or `type` is set; it is moved, removed or adopted | the element's sheet object is Detached (`ownerNode` null, records kept) and the element has no sheet object until one is asked for, which is then a new Unread one over the element's text. This replaces "made once and kept on the node's record" in `sheets.c` |
+| a `link`'s `href` or `rel` changes | nothing: a link's sheet object is Detached only when the link leaves its tree (DEBTS.md). A linked sheet's `cssRules`, `insertRule` and `deleteRule` throw SecurityError, as a cross-origin sheet's do: libdom has none of its text |
 | the realm dies | the records go with the binding's values |
+
+A sheet object is made in the binding and realm of the node's record, as
+the node's `style` is, so a frame's `style` read from its parent gives the
+frame's CSSStyleSheet; the binding whose document holds the node hears its
+changes.
 
 One departure from the capture, stated in the code where it is made: a
 sheet Detached before its rules were ever read reads as empty (Firefox
@@ -200,6 +208,14 @@ allocator, QuotaExceededError when that refuses. `insertRule` parses and
 writes one rule. Nothing is joined, and the host parses nothing, until the
 host next styles: a page that inserts a thousand rules in one task costs a
 thousand small parses, one join and one sheet parse.
+
+The document's listener is registered at a binding's first sheet object,
+so a page that never reads `sheet` pays nothing for any of this: a
+`style`'s text change costs what a `div`'s does. Once registered, a record
+costs one load unless it names an element whose sheet object the binding
+holds, and a removal walks the removed nodes and each held sheet's
+element's ancestors (`rules.c`, `sheet_watch`). The listener allocates
+nothing and calls nothing in the engine.
 
 ## 6. The host (slice SR.3)
 
