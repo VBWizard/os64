@@ -1146,7 +1146,7 @@ static bool frames_root(yonder_scripts_t *s, os64_js_outcome_t *out)
 
 // WHAT EVERY WINDOW'S REALM IS BORN WITH, the page's and each frame's
 // alike: the console, writing where the page's lines go, and with the
-// Modern Web surface ECMA-402's Intl (INTL.md § 9.4: a classic page keeps
+// Modern Web surface ECMA-402's Intl (INTL.md section 9.4: a classic page keeps
 // the engine it was written against, with no Intl at all). The page's realm
 // takes it through the runtime's installers, a frame's through its
 // installation, so a frame's script finds what the page's does.

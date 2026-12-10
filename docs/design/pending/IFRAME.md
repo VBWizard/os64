@@ -1996,7 +1996,7 @@ webmessaging/ joins the runner, its frame pages excluded by name.
 window's realm is born with what the host gives every window, decided in
 one place (`apps/yonder/scripts.c` `realm_birth`): the console, writing
 where the page's lines go, and with the Modern Web surface ECMA-402's Intl
-(INTL.md § 9.4; a classic page's frames have the console and no Intl, as
+(INTL.md section 9.4; a classic page's frames have the console and no Intl, as
 the page has). The page's realm takes it through the runtime's installers;
 a frame's through its installation's `birth` (`dom/dom.h`), which
 libdom's child setup installs with `os64_js_realm_install_output` and
