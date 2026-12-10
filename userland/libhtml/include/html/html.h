@@ -156,7 +156,8 @@ void os64_html_document_free(os64_html_document_t *doc);
  * still be parsing (os64_html_parser_document's document), between two
  * parser calls or inside one; its parser is then finished or abandoned,
  * never destroyed, since the document is the group's, and group_free ends
- * the program on a member still borrowed or parsing.
+ * the program on a member still borrowed or parsing (by its own parser or
+ * a parser of a document of its own, os64_html_parser_for_document).
  * A realm is a host-assigned byte; this API has no JavaScript dependency.
  * Free models/state/readers/holds before group_free; do not individually free
  * admitted documents. Failed admission changes neither ownership nor budget. */
@@ -297,6 +298,61 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
 int64_t os64_html_parser_end(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p);
 os64_html_document_t *os64_html_parser_abandon(os64_html_parser_t *p);
+/* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4: document.open, write and
+ * close on a document a script made). `document` is a DOCUMENT node of
+ * `doc`'s arena other than its own (os64_html_create_document), HTML, not
+ * XML; anything else is OS64_HTML_BAD_ARGUMENT. The parser builds in
+ * place, in that arena: the nodes it makes are the arena's nodes, so an
+ * element a verb moves out of the document (into the page) goes on
+ * receiving what later appends add, wherever it now is, and a verb's rules
+ * bind those links (see "A verb between two calls" above). Each link is
+ * told to the arena's listener and logged, as the arena's own parser's
+ * are. It may be open while the arena's own parser is, and beside such
+ * parsers of other documents: at most one such parser per document at a
+ * time, which the caller keeps (a second would link a second doctype and
+ * html element).
+ *
+ * It starts with `document` as it stands (os64_html_parser_for_document
+ * removes nothing: emptying it is the caller's verb) and an `html` element
+ * made for it, in the initial insertion mode. Its input is UTF-8 text
+ * appended at the end (`append`), parsed at once as far as it goes; the
+ * tokenizer's state carries a tag or a character reference split between
+ * two appends. There is no encoding to sniff and a `<meta charset>` changes
+ * nothing. Scripting is off: it never stops at a script, a `noscript` is
+ * markup, and every HTML `script` element it makes is born with
+ * `created_binding` ORed into its binding bits, which libhtml never reads.
+ *
+ * Its status is its own, not the document's: `os64_html_parser_status`
+ * answers its refusal, work, errors, input bytes and `quirks` (no-quirks
+ * until its first token, then what the initial insertion mode makes of it:
+ * a doctype's mode, or quirks for anything else), and nothing it meets is
+ * written to `doc`'s own status. Its limits are the arena's own parser's
+ * (the `max_bytes`, `max_work` and `max_depth` that os64_html_parser_new
+ * was given), counted from zero for each parser; its nodes are charged to
+ * the arena's budget. Its parse errors' byte offsets are positions in the
+ * text appended to it, counted from its first append. A refusal ends its
+ * parsing: later appends answer it and change nothing, and the tree keeps
+ * what was parsed. An append made while an element it may link under next
+ * is owned by ANOTHER arena of the group (a verb adopted it into another
+ * binding's document) is refused whole with OS64_HTML_NOT_SUPPORTED,
+ * before anything of it is parsed, and so is its end; such an element is
+ * an open element or an open template's contents, its head or form
+ * element, an element in its formatting list, or its html element.
+ *
+ * `finish` is close(): the end of the input is parsed (unless refused) and
+ * the parser is freed with its status, so a caller that wants the status
+ * reads it before finish, and a refusal the end itself meets is seen by
+ * nobody; `abandon` frees it without parsing the end (and so does
+ * `destroy`). Both answer the arena's document, whose ownership does not
+ * change. Until one of them, the arena may not be freed
+ * (os64_html_document_free and os64_html_group_free end the program).
+ * `feed`, `write`, `resume` and `end` are not its verbs: each answers
+ * OS64_HTML_BAD_ARGUMENT (its refusal, once it is refused) and changes
+ * nothing. */
+os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
+                                                  uint8_t created_binding, int64_t *status);
+int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len);
+const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p);
 const os64_html_attr_t *os64_html_attr(const os64_html_node_t *element, const char *name);
 /* The attribute of namespace `ns` (NULL for none) and local name `local`
  * (DOM's "get an attribute by namespace and local name"), NULL for none: a

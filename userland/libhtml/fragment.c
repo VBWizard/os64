@@ -163,7 +163,7 @@ static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maxim
     size_t count = 1;
     /* Breadth first copying keeps the C stack independent of tree depth.
      * Template fragments are separate nodes with a host rather than parent. */
-    for (size_t i = 0; i < count && !p->d->pub.refusal; i++) {
+    for (size_t i = 0; i < count && !p->status->refusal; i++) {
         const HNode *from = pairs[i].from;
         HNode *to = pairs[i].to;
         const HNode *child = from->template_contents ? from->template_contents : from->first_child;
@@ -192,7 +192,7 @@ static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maxim
                 h_attach(p->d, to, NULL, copy);
         }
     }
-    for (size_t i = 1; i < count && !p->d->pub.refusal; i++) {
+    for (size_t i = 1; i < count && !p->status->refusal; i++) {
         if (!h_work(p, 1))
             break;
         const HNode *form = pairs[i].from->form_owner;
@@ -213,7 +213,7 @@ static HNode *copy_result(os64_html_parser_t *p, const HNode *root, size_t maxim
             }
         }
     }
-    HNode *out = p->d->pub.refusal ? NULL : pairs[0].to;
+    HNode *out = p->status->refusal ? NULL : pairs[0].to;
     h_free(p->d, pairs);
     h_free(p->d, map);
     h_free(p->d, depth);
@@ -245,12 +245,16 @@ HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
         temp->pub.quirks = OS64_HTML_NO_QUIRKS;
     os64_html_parser_t bootstrap = {0};
     bootstrap.d = temp;
+    bootstrap.status = &temp->pub;
     os64_html_parser_t *p = h_alloc(&bootstrap, sizeof(*p));
     if (!p) {
         why = temp->pub.refusal;
         goto done;
     }
     p->d = temp;
+    p->status = &temp->pub;
+    p->root = &temp->root;
+    p->html = &temp->html;
     p->opt = os64_html_options_default();
     p->opt.max_bytes = len;
     p->opt.max_arena_bytes = remaining;
@@ -322,6 +326,9 @@ parsed:
     stage->node_document = temp->node_document;
     os64_html_parser_t copier = {0};
     copier.d = stage;
+    copier.status = &stage->pub;
+    copier.root = &stage->root;
+    copier.html = &stage->html;
     copier.opt.max_work = max_work;
     stage->pub.work = temp->pub.work;
     out = copy_result(&copier, &temp->html, temp->pub.node_count, keep_root);

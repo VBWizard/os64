@@ -12,3 +12,9 @@ cc -DHTML_RECLAIM_TEST -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,
   userland/libhtml/tree.c userland/libhtml/dom.c userland/libhtml/fragment.c userland/libhtml/serialize.c userland/libhtml/shadow.c userland/libhtml/range.c \
   tools/test_html_dom_host.c -o "$work/dom"
 "$work/dom" "$@"
+# A document of its own, written (test_html_made.inc), runs beside the
+# default cases in a run of its own, so the default count says the page's
+# parser is unchanged.
+if [ $# -eq 0 ]; then
+  "$work/dom" --made
+fi
