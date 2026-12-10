@@ -207,6 +207,9 @@ typedef enum {
     K_D_PERCENT,
     K_D_LESS,       // `<` before `!`: not in the table, but `<` `!` `-->`
     K_D_BANG,       //   would read as `<!--`
+    K_DASHES,       // the identifier `--` (an identifier's ending kind): with
+    K_D_GREATER,    //   `>` after it, not in the table, the two would read as
+                    //   `-->`, which the tokenizer tests for before an identifier
 } Kind;
 
 #define B(k) (1u << (k))
@@ -218,6 +221,7 @@ static uint32_t apart(Kind prev)
                             B(K_PERCENT) | B(K_DIMENSION) | B(K_CDC);
     switch (prev) {
     case K_IDENT: return common | B(K_PAREN);
+    case K_DASHES: return common | B(K_PAREN) | B(K_D_GREATER);
     case K_AT:
     case K_HASH:
     case K_DIMENSION:
@@ -250,6 +254,7 @@ static Kind delim_kind(const garb_value_t *v)
     case '%': return K_D_PERCENT;
     case '<': return K_D_LESS;
     case '!': return K_D_BANG;
+    case '>': return K_D_GREATER;
     default: return K_OTHER;
     }
 }
@@ -279,7 +284,7 @@ static Kind first_kind(const garb_value_t *v, bool word)
 static Kind last_kind(const garb_value_t *v, bool word)
 {
     switch (v->kind) {
-    case GARB_IDENT: return K_IDENT;
+    case GARB_IDENT: return v->len == 2 && v->text[0] == '-' && v->text[1] == '-' ? K_DASHES : K_IDENT;
     case GARB_AT_KEYWORD: return K_AT;
     case GARB_HASH: return K_HASH;
     case GARB_NUMBER: return K_NUMBER;
@@ -619,9 +624,14 @@ static void declaration(Writer *w, const garb_decl_t *d)
 // its place among the rest. A later one HELD never leaves i out, whatever
 // i is, since a reader that cannot replace its var() may fall back to i
 // (a keyframe's does); a HELD i under a later READ one is left out. The
-// rule is the same for every block, whichever reader falls back.
+// rule is the same for every block, whichever reader falls back. Tidying
+// looks from each declaration at every later one, so a block of more than
+// TIDY_MAX declarations is not tidied: every one kept is written, and its
+// text may hold one a later one overrides, which is lossless.
 // @font-face's are all written: its reader keeps the last one it can
 // READ, so an earlier one stands in for a later one written wrong.
+#define TIDY_MAX 1024
+
 static void declarations(Writer *w, const garb_rule_t *r, DeclsFor what)
 {
     garb_item_t *items;
@@ -632,9 +642,13 @@ static void declarations(Writer *w, const garb_rule_t *r, DeclsFor what)
     Kept *keep = take(w, (size_t)n * sizeof(Kept));
     if (keep == NULL)
         return;
-    for (int32_t i = 0; i < n; i++)
+    int32_t ndecls = 0;
+    for (int32_t i = 0; i < n; i++) {
         keep[i] = items[i].kind == GARB_ITEM_DECL ? kept(w, &items[i].decl, what) : LEFT_OUT;
-    for (int32_t i = 0; i < n && what != FOR_FACE; i++) {
+        ndecls += items[i].kind == GARB_ITEM_DECL;
+    }
+    bool tidy = what != FOR_FACE && ndecls <= TIDY_MAX;
+    for (int32_t i = 0; i < n && tidy; i++) {
         const garb_decl_t *d = &items[i].decl;
         for (int32_t j = i + 1; keep[i] != LEFT_OUT && j < n; j++) {
             const garb_decl_t *e = &items[j].decl;

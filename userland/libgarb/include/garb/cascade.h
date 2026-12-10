@@ -107,7 +107,10 @@ garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, g
 // the same name in the same rule overrides on every longhand, when that
 // later one is read and not held waiting on var() (a reader that cannot
 // replace it may fall back to the earlier, so both are kept; the one that
-// stays is where it stood), a rule a style rule holds (the cascade reads
+// stays is where it stood; in a block of more than 1,024 declarations
+// none is left out for this, since finding them costs each declaration a
+// look at every later one, and a text holding one a later one overrides
+// is lossless), a rule a style rule holds (the cascade reads
 // a style rule's declarations alone), and a rule a grouping rule holds
 // whose kind is NONE, @import or @charset. In @font-face, every
 // declaration of a descriptor the cascade reads is written, since the

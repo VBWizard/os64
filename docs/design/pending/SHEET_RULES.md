@@ -108,7 +108,12 @@ less important (the cascade could never apply the earlier one). One HELD
 waiting on var() never replaces an earlier one: a reader that cannot
 replace its var() may fall back to the earlier (a keyframe's does), and
 keeping both is always lossless where leaving one out only ever tidies;
-a held earlier one under a read later one is left out. Values are
+a held earlier one under a read later one is left out. Finding the
+earlier ones costs each declaration a look at every later one, so a
+block of more than 1,024 declarations (`TIDY_MAX`, write.c) is written
+with every declaration it keeps and none left out: past the limit a
+rule's text may hold one a later one overrides, which is lossless, and
+no index by name is built to avoid it. Values are
 written by `garb_write_values`'s rules but for a closing bracket that
 closed nothing in the source, which a rule's text writes as it stood
 (`garb_write_values` writes it `\)`, since its text may be put anywhere):
