@@ -17,7 +17,10 @@ the start of a panel into it, moves the panel into the box below and keeps
 writing, a few bytes every 40 ms, some tags split between two writes, a
 style sheet and a frame among them, then closes the stream. The box should
 fill with twelve striped rows, the last two styled by the sheet the stream
-wrote (green, 300 pixels wide). Every line should read <code>pass</code>;
+wrote (green, 300 pixels wide). The stream's one script never runs as
+written; the page then runs it as pages that stream scripts do, through a
+script it makes from the written one's <code>text</code>. Every line should
+read <code>pass</code>;
 with <code>frames = off</code> in <code>yonder.conf</code> the frame line
 reads <code>FAIL</code>, since no frame has a window then. Each line goes to
 the console too, so <code>yonder --exit-when-loaded</code> prints them.</p>
@@ -72,6 +75,19 @@ function judge() {
     line('a tag split between two writes made one element', document.getElementById('s12') !== null);
     line('the streamed frame has a window', document.getElementById('frame').contentWindow !== null);
     line('the made document is left empty, in quirks mode (no doctype was written)', d.body.childNodes.length === 0 && d.compatMode === 'BackCompat');
+    // How a page that streams a script runs it: the code is read from the
+    // written script's `text` and given to a script the page makes, put in
+    // the written one's place.
+    var written = panel.querySelector('script'), code = written.text;
+    var made = document.createElement('script');
+    made.text = code;
+    written.replaceWith(made);
+    setTimeout(function () {
+        line('its text is its code, and a script the page made from it ran once', code === 'window.ran++' && window.ran === 1);
+        show();
+    }, 0);
+}
+function show() {
     var out = document.getElementById('out');
     for (var i = 0; i < results.length; i++) {
         var item = document.createElement('li');
