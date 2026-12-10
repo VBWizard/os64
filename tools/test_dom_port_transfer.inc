@@ -124,6 +124,16 @@ static void pt_port_carries_port(PtWindow *w)
         "port door: in order");
     pt_check(w, pt_drain(w) == 1, "port door: the carried port answers");
     pt_script(w, "assert(got.join()==='k2:up',got.join());", "port door: entangled where it landed");
+    pt_script(w,
+        "const x=new MessageChannel(),y=new MessageChannel();x.port2.onmessage=e=>{globalThis.two=e};"
+        "x.port1.postMessage({a:y.port1,b:y.port2},[y.port2,y.port1]);",
+        "port door: a message carrying both ports of a channel");
+    pt_check(w, pt_drain(w) == 1, "port door: the message carrying two ports");
+    pt_script(w,
+        "assert(two.ports.length===2&&two.ports[0]===two.data.b&&two.ports[1]===two.data.a,'in list order');"
+        "const q=[];two.data.a.onmessage=m=>q.push(m.data);two.data.b.postMessage('to a');",
+        "port door: the event's ports in the transfer list's order");
+    pt_check(w, pt_drain(w) == 1, "port door: the two arrived ports are each other's partners");
 }
 
 /* structuredClone of a port: the copy is a new port with the original's
@@ -168,20 +178,26 @@ static void pt_structured_clone(PtWindow *w)
 }
 
 /* A message carrying a port and freed unread gives the port up: the
- * partner is disentangled and what waited for the port is dropped. */
+ * partner is disentangled and what waited for the port is dropped. A doomed
+ * message is never made. Neither post after is a message of the binding's:
+ * its bytes say so, since a partner left entangled with a port in flight,
+ * or a doomed message delivered to the port it carries, would put a node
+ * on that port's own list where no window sees it. */
 static void pt_give_up(PtWindow *w)
 {
     pt_script(w,
         "globalThis.g=new MessageChannel();globalThis.got=[];onmessage=()=>got.push('window');"
         "g.port1.onmessage=e=>got.push('g1:'+e.data);g.port2.postMessage('waiting');"
-        "postMessage(0,{targetOrigin:'https://other.test',transfer:[g.port1]});",
+        "postMessage(0,{targetOrigin:'https://other.test',transfer:[g.port1]});"
+        "globalThis.d=new MessageChannel();d.port2.onmessage=()=>got.push('doomed');d.port1.onmessage=()=>got.push('d1');",
         "give up: a message no window of that origin can hear");
     pt_check(w, !pt_fire(w), "give up: dropped unheard");
-    pt_script(w,
-        "g.port2.postMessage('after');assert(got.length===0);"
-        "const d=new MessageChannel();d.port2.onmessage=()=>got.push('doomed');d.port1.onmessage=()=>got.push('d1');"
-        "d.port1.postMessage('x',[d.port2]);d.port1.postMessage('y');d.port2.postMessage('z');",
-        "give up: the partner posts into nothing, and a doomed message");
+    size_t bytes = os64_dom_bytes(w->binding);
+    pt_script(w, "g.port2.postMessage('after');assert(got.length===0);", "give up: the partner posts into nothing");
+    pt_check(w, os64_dom_bytes(w->binding) == bytes, "give up: the partner was disentangled");
+    pt_script(w, "d.port1.postMessage('x',[d.port2]);d.port1.postMessage('y');d.port2.postMessage('z');",
+              "give up: a doomed message");
+    pt_check(w, os64_dom_bytes(w->binding) == bytes, "give up: the doomed message was never made");
     pt_check(w, !pt_fire(w) && os64_dom_message_next(w->binding) == UINT64_MAX, "give up: nothing is queued");
     pt_script(w, "assert(got.length===0,got.join());", "give up: and nothing was heard");
 }

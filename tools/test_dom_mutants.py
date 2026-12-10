@@ -446,7 +446,28 @@ mutants = [
     ('message-writer-retired-writes', 'messages', 'message', '    if (!d_delivery_active(current)) {', '    if (current == NULL) {'),
     ('message-slash-by-current', 'messages', 'message', '        message_origin(poster, &origin);\n        message->target_kind', '        (void)poster;\n        message_origin(dom, &origin);\n        message->target_kind'),
     ('message-departed-target-fires', 'messages', 'message', '    if (outcome == NULL || !d_delivery_active(dom)) return false;\n    for (bool dropped = false; d_delivery_active(dom) && dom->messages != NULL; dropped = true) {', '    if (outcome == NULL) return false;\n    for (bool dropped = false; dom->messages != NULL; dropped = true) {'),
-    ('message-departure-keeps-queue', 'messages', 'message', '    while (dom->messages != NULL) {\n        DMessage *message = dom->messages;\n        dom->messages = message->next;\n        message_free(dom, message);\n    }\n    dom->messages_last = NULL;\n    for (DPort', '    for (DPort'),
+    ('message-departure-keeps-queue', 'messages', 'message', '    while (dom->messages != NULL) {\n        DMessage *message = dom->messages;\n        dom->messages = message->next;\n        message_free(dom, message);\n    }\n    dom->messages_last = NULL;\n    DMessage *work = NULL;', '    DMessage *work = NULL;'),
+    # A port moving (IFRAME.md's F.18). (Not written: the ports landed before
+    # their event exists. Only a refused event tells the two orders apart, and
+    # the frame-message probe runs no allocation sweep.)
+    ('port-transfers-itself', 'messages', 'message', '        if (same_object(transfer[i], self)) {', '        if (false) {'),
+    ('port-doomed-delivered', 'messages', 'message', '        } else if (same_object(transfer[i], p->partner)) doomed = true;', '        } else if (false) doomed = true;'),
+    ('port-detached-transferred', 'messages', 'clone', '            } else if (port < 0) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");', '            } else if (false) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");'),
+    ('port-ship-leaves-queue', 'messages', 'message', '            if (message->run == NULL && same_object(message->port, port)) {', '            if (false) {'),
+    ('port-ship-stays-started', 'messages', 'message', '        p->started = false;\n        DMessage **link', '        DMessage **link'),
+    ('port-land-keeps-partner', 'messages', 'message', '    if (other != NULL) {\n        JSValue old = other->partner;\n        other->partner = JS_DupValue(ctx, arrived);\n        JS_FreeValue(ctx, old);\n    }', '    (void)other;'),
+    ('port-arrives-started', 'messages', 'message', '    a->pending_ports = s->pending_ports;\n', '    a->pending_ports = s->pending_ports;\n    a->started = true;\n'),
+    ('port-give-up-entangled', 'messages', 'message', '    DMessage *work = pending_take(p, NULL);\n    port_disentangle(rt, p);\n    messages_free(dom, work);', '    DMessage *work = pending_take(p, NULL);\n    messages_free(dom, work);'),
+    # The give-up left to the finalizers, one nested in the next: the nest case
+    # overflows its 1 MiB stack.
+    ('port-give-up-recursive', 'messages', 'message', '            if (carried == NULL) continue;\n            work = pending_take(carried, work);', '            if (carried == NULL) continue;\n            continue;\n            work = pending_take(carried, work);'),
+    ('port-shipped-delivers', 'messages', 'message', '!p->closed && !p->shipped ? &p->target : NULL;', '!p->closed ? &p->target : NULL;'),
+    ('port-never-sent', 'messages', 'clone', '            if (clone != NULL && i < clone->transfer_count) clone->transfers[i].sent = true;', '            (void)clone;'),
+    ('port-list-reversed', 'messages', 'clone', '            ports[count++] = clone->transfers[i].arrived;', '            ports[clone->ports - 1 - count++] = clone->transfers[i].arrived;'),
+    ('port-list-unfrozen', 'messages', 'clone', '    JSValue array = d_frozen_array(ctx, ports, count);', '    JSValue array = JS_NewArray(ctx);\n    for (size_t k = 0; !JS_IsException(array) && k < count; k++)\n        JS_SetPropertyUint32(ctx, array, (uint32_t)k, JS_DupValue(ctx, ports[k]));'),
+    ('port-pending-gate-inverted', 'messages', 'message', '    if (p->pending_ports != 0)\n', '    if (p->pending_ports == 0)\n'),
+    ('port-mark-unheld', 'messages', 'message', '    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports', '    JS_MarkValue(rt, p->partner, mark);\n    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports'),
+    ('port-hold-unmarked', 'messages', 'clone', '        JS_MarkValue(rt, clone->transfers[i].port, mark);\n', ''),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
