@@ -1616,6 +1616,9 @@ static os64_html_document_t *release(os64_html_parser_t *p)
     if (p->made && !p->html->parent && !(h_meta(p->html)->flags & H_NODE_PENDING))
         d_detached(d, p->html);
     if (p->made) {
+        /* The mode outlives the status, which goes with the parser: the
+         * end it parsed may have set it. */
+        ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;
         d->writers--;
         h_free(d, p->status);
     } else
