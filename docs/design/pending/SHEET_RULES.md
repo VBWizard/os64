@@ -118,7 +118,15 @@ written by `garb_write_values`'s rules but for a closing bracket that
 closed nothing in the source, which a rule's text writes as it stood
 (`garb_write_values` writes it `\)`, since its text may be put anywhere):
 the rule's text sets every value at the nesting the source had it at, so
-the bracket closes nothing there either. A custom
+the bracket closes nothing there either. A `}` is the exception inside a
+block the writer writes (a style rule's, a keyframe's, `@font-face`'s): a
+declaration whose value holds one outside every block of that value is
+left out. No sheet's parse makes one there, since the `}` closes the
+block, so no rule a sheet's parse gives loses anything; a rule made by
+hand from parsed values (libdom's `rule.style`, SR.2) can hold one, and
+written it would close the block and open another rule. A `)` or `]`
+stays as it stood (it closes nothing a `{` opened), and so does a `}` in
+a top-level prelude, where only a sheet's own parse puts one. A custom
 property whose value is not a `<declaration-value>` is left out too, as
 Syntax 3 says, where the cascade still reads one (DEBTS.md). A
 grouping rule's rules are written inside it in the capture's layout. Rules
@@ -228,7 +236,11 @@ nothing and calls nothing in the engine.
                              os64_dom_adopted_sheet_t *out);
 
 True when `node`'s current sheet is Changed: `out` is its joined text and
-generation, valid until the sheet's next change. yonder's sheet table asks
+generation, valid until the sheet's next change. For a `style` whose
+`sheet` no script has read since its sheet was made it is false from one
+load of the node (`D_BINDING_SHEET`, the bit the listener reads), so
+asking for every `style` at every rebuild costs a page nothing more.
+yonder's sheet table asks
 it where it gathers a `style`'s text (`yonder.c`, the source's
 `inline_text`), and a source whose text is the sheet's is known by the
 generation as well as the text. `@import`s in a changed sheet are the

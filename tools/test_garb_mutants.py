@@ -719,6 +719,8 @@ mutants = [
      WRITERS),
     ('write-a-keyframe-keeps-important', WRITE,
      '        (d->important || garb_decl_is_custom(d) ||', '        (garb_decl_is_custom(d) ||', WRITERS),
+    ('write-a-hand-made-close-kept', WRITE,
+     '    if (closes_block(d))\n        return LEFT_OUT;', '    if (false && closes_block(d))\n        return LEFT_OUT;', WRITERS),
     ('write-a-custom-property-kept-whatever', WRITE,
      '        return !garb_declaration_value(d) ? LEFT_OUT :', '        return false ? LEFT_OUT :', WRITERS),
     ('write-a-grouping-rule-holds-an-import', WRITE,

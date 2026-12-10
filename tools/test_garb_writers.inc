@@ -944,6 +944,52 @@ static void writer_statuses(void)
     }
 }
 
+// A style rule made by hand from parsed values, as libdom's rule.style
+// makes one (rules.c style_text): a selector list and declarations, each
+// parsed as component values. A `}` outside every block of a declaration's
+// value never comes from a sheet's parse; written, it would close the
+// block, so the declaration is left out (cascade.h's contract), and the
+// text reads back as one rule. A `)` or `]`, or a `}` inside a function,
+// is written as it stood.
+static void writer_hand_made(void)
+{
+    static const struct {
+        const char *what, *declarations, *want;
+    } kCases[] = {
+        {"a held value's }", "color: var(--a) } b { color: red }", "a { }"},
+        {"a held value's } after a kept one", "margin: 1px; color: var(--a) } b { color: red }", "a { margin: 1px; }"},
+        {"a custom property's }", "--x: 1 } b { color: red }", "a { }"},
+        {"a custom property holding var() and a }", "--x: var(--y) } b { color: red }", "a { }"},
+        {"a plain value's }", "color: red } b { color: blue }", "a { }"},
+        {"a held value's } before a kept one", "color: var(--a) }; margin: 2px", "a { margin: 2px; }"},
+        {"a held value's )", "color: var(--a) )", "a { color: var(--a) ); }"},
+        {"a held value's ]", "color: var(--a) ]", "a { color: var(--a) ]; }"},
+        {"a } inside a function", "color: var(--a, })", "a { color: var(--a, }); }"},
+        {"a } inside a block", "color: var(--a) [}]", "a { color: var(--a) [}]; }"},
+    };
+    for (size_t k = 0; k < sizeof(kCases) / sizeof(kCases[0]); k++) {
+        garb_parsed_t prelude, block, back;
+        (void)garb_parse_values("a", 1, &prelude);
+        (void)garb_parse_values(kCases[k].declarations, strlen(kCases[k].declarations), &block);
+        garb_rule_t rule = {.prelude = prelude.values, .nprelude = prelude.nvalues, .has_block = true,
+                            .block = block.values, .nblock = block.nvalues};
+        garb_status_t st;
+        char *text = garb_rule_kind(&block, &rule, kWriteReading) == GARB_RULE_STYLE
+            ? rule_text(&block, &rule, kWriteReading, &st) : NULL;
+        int32_t rules = 0;
+        if (text != NULL && garb_parse_sheet_text(text, strlen(text), &back) == GARB_OK) {
+            for (int32_t i = 0; i < back.nitems; i++)
+                rules += back.items[i].kind == GARB_ITEM_RULE;
+            garb_free(&back);
+        }
+        writer_expect(kCases[k].what, text != NULL && strcmp(text, kCases[k].want) == 0 && rules == 1, text,
+                      kCases[k].want);
+        free(text);
+        garb_free(&prelude);
+        garb_free(&block);
+    }
+}
+
 // A block of 1,024 declarations is tidied (cascade.h's contract); one of
 // 1,025 is written with every declaration it keeps, an overridden one
 // among them.
@@ -1141,6 +1187,7 @@ static int writers(void)
     writer_selectors();
     writer_truncation();
     writer_statuses();
+    writer_hand_made();
     writer_tidy_limit();
     writer_sweep();
     writer_whole_sheets();

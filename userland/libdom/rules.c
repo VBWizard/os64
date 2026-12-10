@@ -416,9 +416,12 @@ quota:
 /* A style rule's text made from a selector list and declarations, each
  * parsed as component values and put together as a rule by hand (a
  * prelude and a block), never spliced as text: a `}` in either is a value
- * inside the part it was given for, as CSSOM parses each, and cannot close
- * the block or open another rule. 1 made (in *out), 0 the selector list
- * is no selector list, -1 with a QuotaExceededError pending. */
+ * inside the part it was given for, as CSSOM parses each. The TEXT is the
+ * writer's, which keeps it from closing anything: a selector list holding
+ * one is no selector list (0), and a declaration whose value holds one
+ * outside its own blocks is left out (garb_rule_write, garb/cascade.h).
+ * 1 made (in *out), 0 the selector list is no selector list, -1 with a
+ * QuotaExceededError pending. */
 static int style_text(os64_dom_t *dom, JSContext *ctx, garb_reading_t how, const char *selectors,
                       size_t selectors_len, const char *declarations, size_t declarations_len, DRuleText *out)
 {
@@ -1003,9 +1006,17 @@ static bool joined_text(DValue *sheet, struct DSheetRules *r)
     return true;
 }
 
+/* One load for an element whose sheet object no binding owns: the host
+ * asks for every `style` at every rebuild, and D_BINDING_SHEET is on the
+ * node exactly while a binding owns its sheet object (d_sheet_own sets it,
+ * sheet_detach and d_rules_drain clear it), whichever binding of a cluster
+ * asks. An element's sheet object is an owned one for as long as it is the
+ * element's, so the bit clear answers as the find would; the early out is
+ * a cost rule, and no answer tells whether it was taken. */
 bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node, os64_dom_adopted_sheet_t *out)
 {
-    DValue *record = dom != NULL && node != NULL ? d_find((os64_dom_t *)dom, node) : NULL;
+    if (node == NULL || !(node->binding & D_BINDING_SHEET)) return false;
+    DValue *record = dom != NULL ? d_find((os64_dom_t *)dom, node) : NULL;
     DValue *sheet = record != NULL ? d_more_peek(record)->sheet : NULL;
     struct DSheetRules *r = sheet != NULL ? sheet->more->rules : NULL;
     if (r == NULL || !r->changed || !joined_text(sheet, r)) return false;

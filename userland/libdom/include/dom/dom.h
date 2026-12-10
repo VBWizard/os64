@@ -1303,7 +1303,10 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
  * and its rules' texts joined, which the host reads in place of the
  * element's text. False while no script has changed them, or when the
  * text cannot be made: the element's own text is the sheet then. A change
- * moves the document's version, which is when to ask again. */
+ * moves the document's version, which is when to ask again. For an
+ * element whose `sheet` no script has read since its sheet was last made,
+ * the answer costs one load of the node, so the host may ask for every
+ * `style` at every rebuild. */
 bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node, os64_dom_adopted_sheet_t *out);
 /* How many nodes define's searches for elements to upgrade have visited,
  * so the page's record says what defining cost. */

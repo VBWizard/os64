@@ -5,8 +5,68 @@
  * where libgarb's writer agrees, and the writer's where it keeps a value
  * as written (DEBTS.md), the capture's beside it in a comment. */
 
+#include <garb/garb.h>
+
+/* THE STANDING INVARIANT: what the host is handed for a changed sheet
+ * parses to exactly as many rules as the sheet's cssRules lists, so no
+ * rule's text closes its block or opens another. hostRules(id) answers the
+ * rule count of the joined text os64_dom_sheet_text gives for the element
+ * with that id, or -1 when the host would read the element's own text;
+ * hostAdopted(i) answers it for the document's i-th adopted sheet. The
+ * script's agree(el, S) asks after every mutation in the family. */
+static DomFixture *s_rules_fixture;
+
+static int32_t rules_in(const char *text, size_t len)
+{
+    garb_parsed_t parsed;
+    if (garb_parse_sheet_text(text, len, &parsed) != GARB_OK) return -2;
+    int32_t rules = 0;
+    for (int32_t i = 0; i < parsed.nitems; i++) rules += parsed.items[i].kind == GARB_ITEM_RULE;
+    garb_free(&parsed);
+    return rules;
+}
+
+static JSValue rules_host_count(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic)
+{
+    (void)self;
+    DomFixture *f = s_rules_fixture;
+    if (f == NULL || argc < 1) return JS_NewInt32(ctx, -1);
+    os64_dom_adopted_sheet_t out;
+    if (magic == 1) {
+        uint32_t index;
+        if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
+        os64_dom_adopted_sheet_t sheets[8];
+        size_t n = os64_dom_adopted(f->binding, f->document->document, sheets, 8);
+        return JS_NewInt32(ctx, index < n ? rules_in(sheets[index].text, sheets[index].length) : -1);
+    }
+    const char *id = JS_ToCString(ctx, argv[0]);
+    if (id == NULL) return JS_EXCEPTION;
+    const os64_html_node_t *node = native_id(f->document->document, id);
+    JS_FreeCString(ctx, id);
+    if (node == NULL || !os64_dom_sheet_text(f->binding, node, &out)) return JS_NewInt32(ctx, -1);
+    return JS_NewInt32(ctx, rules_in(out.text, out.length));
+}
+
+static void rules_host_install(DomFixture *f)
+{
+    os64_js_outcome_t out;
+    JSContext *ctx = os64_js_context(f->runtime, OS64_JS_ABI_ID, &out);
+    JSValue global = ctx != NULL ? JS_GetGlobalObject(ctx) : JS_UNDEFINED;
+    check(ctx != NULL &&
+          JS_SetPropertyStr(ctx, global, "hostRules",
+                            JS_NewCFunctionMagic(ctx, rules_host_count, "hostRules", 1, JS_CFUNC_generic_magic, 0)) >= 0 &&
+          JS_SetPropertyStr(ctx, global, "hostAdopted",
+                            JS_NewCFunctionMagic(ctx, rules_host_count, "hostAdopted", 1, JS_CFUNC_generic_magic, 1)) >= 0,
+          "sheet rules: the host's rule count installed");
+    if (ctx != NULL) JS_FreeValue(ctx, global);
+    s_rules_fixture = f;
+}
+
 #define RULES_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throwsName(f,n){try{f()}catch(e){return e.name===n||(n==='TypeError'&&e instanceof TypeError)}return false;}" \
+    "function agree(el,S,w){if(typeof hostRules!=='function'||!S||S.ownerNode!==el)return;" \
+    "if(!el.id)el.id='sr-'+(globalThis.srIds=(globalThis.srIds||0)+1);var n=hostRules(el.id);" \
+    "assert(n<0||n===S.cssRules.length,(w||'')+': the host reads '+n+' rules of '+S.cssRules.length);}" \
     "function sheet(text,doc){doc=doc||document;var s=doc.createElement('style');if(text)s.textContent=text;" \
     "doc.head.appendChild(s);return s;}"
 
@@ -16,7 +76,7 @@ static void dom_sheet_rules_form_cases(DomFixture *f)
     dom_script(f, RULES_ASSERT
         "function one(t){var s=sheet();var S=s.sheet;var i=S.insertRule(t,0);var r=S.cssRules[0];"
         "assert(i===0&&S.cssRules.length===1&&r instanceof CSSStyleRule&&r instanceof CSSRule&&r.type===1&&"
-        "Object.getPrototypeOf(r)===CSSStyleRule.prototype,'a style rule: '+t);s.remove();return r;}"
+        "Object.getPrototypeOf(r)===CSSStyleRule.prototype,'a style rule: '+t);agree(s,S,t);s.remove();return r;}"
         "function form(t,css,sel){var r=one(t);assert(r.cssText===css,t+' reads '+r.cssText);"
         "if(sel!==undefined)assert(r.selectorText===sel,t+' selects '+r.selectorText);}"
         "form('a{color:red}','a { color: red; }','a');"
@@ -60,7 +120,11 @@ static void dom_sheet_rules_form_cases(DomFixture *f)
         "assert(S.insertRule('c{}',undefined)===0&&S.cssRules[0].selectorText==='c','undefined is 0');"
         "assert(S.insertRule('d{}',S.cssRules.length)===3&&S.cssRules[3].selectorText==='d','the length appends');"
         "assert(S.insertRule('e{}','1')===1&&S.cssRules[1].selectorText==='e','an index converts');"
-        "s.remove();",
+        "agree(s,S,'the index');s.remove();"
+        /* A `}` a sheet's own parse keeps in a top-level prelude stays as it
+         * stood, where it closes nothing. */
+        "var p=sheet(),P=p.sheet;assert(P.insertRule('@media x } {a{}}',0)===0&&P.cssRules.length===1,'a } in a prelude');"
+        "agree(p,P,'a } in a prelude');p.remove();",
         "sheet-rules-forms");
 }
 
@@ -71,7 +135,7 @@ static void dom_sheet_rules_refusal_cases(DomFixture *f)
         "var s=sheet('x{}'),S=s.sheet;S.cssRules;globalThis.refusedSheet=s;"
         "function refused(t,n,i){var before=S.cssRules.length;"
         "assert(throwsName(function(){S.insertRule(t,i===undefined?0:i)},n),JSON.stringify(t)+' is not '+n);"
-        "assert(S.cssRules.length===before,JSON.stringify(t)+' changed the sheet');}"
+        "assert(S.cssRules.length===before,JSON.stringify(t)+' changed the sheet');agree(s,S,t);}"
         "['a{} b{}','','   ','a>>>{color:red}','a','{color:red}','a{} x','a/*c*/b{color:red}',"
         "'a{color:red} } b{color:blue','}','@nothing here{a{}}','@namespace x url(y)','@page{margin:0}',"
         "'@container (min-width:1px){a{}}','@property --x{syntax:\"*\";inherits:false}']"
@@ -91,7 +155,7 @@ static void dom_sheet_rules_refusal_cases(DomFixture *f)
         "'an import among the leading imports and layer statements');"
         "assert(throwsName(function(){T.insertRule('@layer m{a{}}',0)},'HierarchyRequestError'),'a layer block before an import');"
         "assert(T.insertRule('a{}',4)===4&&throwsName(function(){T.insertRule('@import url(d.css);',5)},"
-        "'HierarchyRequestError'),'an import after a style rule');"
+        "'HierarchyRequestError'),'an import after a style rule');agree(t,T,'the imports');"
         /* An import the cascade does not count is not listed. */
         "var u=sheet('a{} @import url(x.css); b{}');assert(u.sheet.cssRules.length===2,'a late import is not a rule');"
         "var v=sheet('@charset \"utf-8\"; a{}');assert(v.sheet.cssRules.length===1,'@charset is not a rule');"
@@ -119,7 +183,7 @@ static void dom_sheet_rules_at_rule_cases(DomFixture *f)
         "assert(r instanceof C&&r instanceof CSSRule&&Object.getPrototypeOf(r)===C.prototype&&"
         "Object.getPrototypeOf(C.prototype)===CSSRule.prototype&&r.type===type,t+' is '+C.name);"
         "assert(r.cssText===css,t+' reads '+JSON.stringify(r.cssText));"
-        "assert(!('selectorText' in r)&&!('style' in r),t+' has no style rule members');}"
+        "assert(!('selectorText' in r)&&!('style' in r),t+' has no style rule members');agree(s,S,t);}"
         "at('@import url(x.css);',CSSImportRule,3,'@import url(\"x.css\");');"
         "at('@layer a, b;',CSSLayerStatementRule,0,'@layer a, b;');"
         "at('@media print{a{color:red}}',CSSMediaRule,4,'@media print {\\n  a { color: red; }\\n}');"
@@ -179,7 +243,7 @@ static void dom_sheet_rules_identity_cases(DomFixture *f)
         "assert(Object.keys(L).join()==='0,1','its keys');var seen=[];for(var r of L)seen.push(r);"
         "assert(seen.length===2&&seen[1]===L[1],'iterable');"
         "L[0]=5;L[5]=5;assert(L[0] instanceof CSSStyleRule&&L[5]===undefined&&L.length===2,'indices cannot be written');"
-        "S.insertRule('c{}',2);assert(L.length===3&&L[2].selectorText==='c','live');"
+        "S.insertRule('c{}',2);assert(L.length===3&&L[2].selectorText==='c','live');agree(s,S,'live');"
         "var r=L[0];r.type=9;r.parentStyleSheet=null;r.cssText='z{}';"
         "assert(r.type===1&&r.parentStyleSheet===S&&r.cssText==='a { }','type, parentStyleSheet and cssText do not change');"
         "s.remove();",
@@ -197,14 +261,48 @@ static void dom_sheet_rules_writing_cases(DomFixture *f)
         "assert(r.style.color==='red'&&r.style.getPropertyPriority('margin-top')==='important'&&r.style.length===2,"
         "'the style reads its rule');"
         /* Firefox: margin: 0px. */
-        "r.style.cssText='margin:0;bogus:1';assert(r.cssText==='a { margin: 0; }',r.cssText);"
-        "r.style.removeProperty('margin');assert(r.cssText==='a { }',r.cssText);"
+        "agree(s,S,'set');"
+        "r.style.cssText='margin:0;bogus:1';assert(r.cssText==='a { margin: 0; }',r.cssText);agree(s,S,'cssText');"
+        "r.style.removeProperty('margin');assert(r.cssText==='a { }',r.cssText);agree(s,S,'removeProperty');"
         "r.style='color:blue';assert(r.cssText==='a { color: blue; }','style is PutForwards: '+r.cssText);"
         "r.selectorText='b  >  c';assert(r.cssText==='b > c { color: blue; }'&&r.selectorText==='b > c',r.cssText);"
+        "agree(s,S,'selectorText');"
         "r.selectorText='>>>';r.selectorText='';assert(r.selectorText==='b > c','a bad selector changes nothing');"
-        "r.selectorText='x{y}';assert(r.selectorText==='b > c','a block is no selector');"
+        /* What no sheet's parse puts in a prelude is no selector list: a
+         * block, a `}`, an at-keyword first, a `;`. */
+        "['x{y}','x{}','x}','x } y','}','@media x','@font-face','x;y',';'].forEach(function(t){r.selectorText=t;"
+        "assert(r.selectorText==='b > c'&&S.cssRules.length===1,JSON.stringify(t)+' is no selector');agree(s,S,t);});"
         "r.style.cssText='color:red}z{color:blue';"
         "assert(S.cssRules.length===1&&r.selectorText==='b > c','a brace in the declarations closes nothing');"
+        "agree(s,S,'a brace');"
+        /* A `}` outside every block of a declaration's value is no sheet's
+         * parse: the writer leaves the declaration out, held or not, so the
+         * rule's text closes once (cascade.h, garb_rule_write). */
+        "function closes(set,css){var n=S.cssRules.length;r.style.cssText='margin:1px';set();"
+        "assert(S.cssRules.length===n,'a } made a rule');"
+        "assert(r.cssText.indexOf('}')===r.cssText.length-1,'a } before the last: '+r.cssText);"
+        "assert(css===undefined||r.cssText===css,r.cssText);agree(s,S,r.cssText);"
+        "assert(hostRules(s.id)===1,'the host reads the changed sheet');}"
+        "closes(function(){r.style.cssText='color: var(--a) } b { color: red }'},'b > c { }');"
+        "closes(function(){r.style.setProperty('color','var(--a) } b { color: red }')},'b > c { margin: 1px; }');"
+        "closes(function(){r.style.setProperty('--x','1 } b { color: red }')});"
+        "closes(function(){r.style.cssText='--x: var(--y) } b { color: red }; margin: 2px'});"
+        "closes(function(){r.style.cssText='color: red } b { color: blue }'});"
+        /* A `)` or `]` closes nothing a `{` opened, and stands; a `}` inside
+         * a function or a block of the value is inside it. */
+        "closes(function(){r.style.cssText='color: var(--a) )'},'b > c { color: var(--a) ); }');"
+        "closes(function(){r.style.cssText='color: var(--a) ]'},'b > c { color: var(--a) ]; }');"
+        "r.style.cssText='color: var(--a, })';assert(r.cssText==='b > c { color: var(--a, }); }',r.cssText);"
+        "agree(s,S,'a } inside a function');"
+        /* A bad string and a bad URL at the end of a hand-made list: written
+         * as tokens that end where a sheet's would, inside the declaration. */
+        "r.style.cssText='color: var(--a) \"x\\n';assert(S.cssRules.length===1,'a bad string');agree(s,S,'a bad string');"
+        "r.style.cssText='color: var(--a) url(a b';assert(S.cssRules.length===1,'a bad URL');agree(s,S,'a bad URL');"
+        "r.style.cssText='color: var(--a) \"x';assert(S.cssRules.length===1,'an open string');agree(s,S,'an open string');"
+        "r.style.cssText='color: var(--a) \\\\';assert(S.cssRules.length===1,'a lone backslash');"
+        "agree(s,S,'a lone backslash');"
+        "r.style.cssText='color: var(--a) /* c';assert(S.cssRules.length===1,'an open comment');"
+        "agree(s,S,'an open comment');"
         "s.remove();",
         "sheet-rules-writing");
 }
@@ -214,12 +312,12 @@ static void dom_sheet_rules_delete_cases(DomFixture *f)
 {
     dom_script(f, RULES_ASSERT
         "var s=sheet('a{} b{}'),S=s.sheet,L=S.cssRules,b=L[1];"
-        "assert(S.deleteRule(1)===undefined&&L.length===1,'deleteRule');"
+        "assert(S.deleteRule(1)===undefined&&L.length===1,'deleteRule');agree(s,S,'deleteRule');"
         "assert(b.cssText==='b { }'&&b.parentStyleSheet===null,'the rule out keeps its text and has no sheet');"
         "assert(throwsName(function(){S.deleteRule(1)},'IndexSizeError'),'past the end');"
         "b.style.color='red';assert(b.cssText==='b { color: red; }'&&L.length===1&&L[0].cssText==='a { }',"
-        "'a rule out is edited and changes no sheet');"
-        "S.deleteRule(0);assert(L.length===0,'empty');s.remove();",
+        "'a rule out is edited and changes no sheet');agree(s,S,'a rule out');"
+        "S.deleteRule(0);assert(L.length===0,'empty');agree(s,S,'empty');s.remove();",
         "sheet-rules-delete");
 }
 
@@ -227,7 +325,8 @@ static void dom_sheet_rules_delete_cases(DomFixture *f)
 static void dom_sheet_rules_life_cases(DomFixture *f)
 {
     dom_script(f, RULES_ASSERT
-        "function life(name,change,gone){var s=sheet('p{}'),S=s.sheet;S.insertRule('i{}',1);change(s);var T=s.sheet;"
+        "function life(name,change,gone){var s=sheet('p{}'),S=s.sheet;S.insertRule('i{}',1);agree(s,S,name);"
+        "change(s);var T=s.sheet;agree(s,T,name+', made again');"
         "assert(T!==S&&S.ownerNode===null,name+': a new object, and the old has no owner');"
         "if(gone)assert(T===null,name+': no sheet');"
         "else assert(T.ownerNode===s&&T.cssRules.length===1&&T.cssRules[0].selectorText==='p',name+': the element\\'s text');"
@@ -286,6 +385,7 @@ static void dom_sheet_rules_shadow_cases(void)
     options.shadow_trees = true;
     DomFixture f = fixture_new(&options);
     if (!fixture_ready(&f)) return;
+    rules_host_install(&f);
     dom_script(&f, RULES_ASSERT
         "var h=document.createElement('div');document.body.appendChild(h);var root=h.attachShadow({mode:'open'});"
         "var s=document.createElement('style');s.textContent='p{}';root.appendChild(s);var S=s.sheet;S.cssRules;"
@@ -319,7 +419,11 @@ static void dom_sheet_rules_shadow_cases(void)
     static const char kGiven[] = "@import url(x.css); a{}";
     check(n == 1 && got[0].length == sizeof(kGiven) - 1 && memcmp(got[0].text, kGiven, sizeof(kGiven) - 1) == 0,
           "sheet rules: an adopted sheet gives the text replace gave it before a change");
-    dom_script(&f, "adopted.insertRule('q{color:red}',0);", "sheet-rules-adopted-insert");
+    dom_script(&f, RULES_ASSERT "adopted.insertRule('q{color:red}',0);"
+               "adopted.cssRules[1].style.cssText='color: var(--a) } b { color: red }';"
+               "assert(hostAdopted(0)===adopted.cssRules.length,'the host reads '+hostAdopted(0)+' rules');"
+               "adopted.cssRules[1].style.cssText='';",
+               "sheet-rules-adopted-insert");
     n = os64_dom_adopted(f.binding, doc, got, 2);
     static const char kJoined[] = "q { color: red; }\na { }";
     check(n == 1 && got[0].generation > generation && got[0].length == sizeof(kJoined) - 1 &&
@@ -354,10 +458,11 @@ static void dom_sheet_rules_quirks_cases(void)
 {
     DomFixture f = document_fixture("<html><head></head><body><p>quirks</p></body></html>", "utf-8", NULL);
     if (!fixture_ready(&f)) return;
+    rules_host_install(&f);
     dom_script(&f, RULES_ASSERT
         "assert(document.compatMode==='BackCompat','a quirks page');"
         "var s=sheet('a{width:10}'),r=s.sheet.cssRules[0];assert(r.cssText==='a { width: 10; }','the page keeps it: '+r.cssText);"
-        "r.style.height='20';assert(r.style.height==='20','its rule\\'s style takes it');"
+        "r.style.height='20';assert(r.style.height==='20','its rule\\'s style takes it');agree(s,s.sheet,'quirks');"
         "var d=document.implementation.createHTMLDocument(''),m=sheet('a{width:10}',d).sheet.cssRules[0];"
         "assert(m.cssText==='a { }','a made document drops it: '+m.cssText);"
         "m.style.height='20';assert(m.style.height==='','nor does its rule\\'s style');",
@@ -368,6 +473,15 @@ static void dom_sheet_rules_quirks_cases(void)
 /* What the host reads of a style element, and the touch. */
 static void dom_sheet_rules_host_cases(DomFixture *f)
 {
+    /* A style whose sheet no script read answers false from the node alone
+     * (rules.c, os64_dom_sheet_text): a cost rule, which no answer can tell
+     * from the find it skips, so no mutant breaks it. */
+    dom_script(f, RULES_ASSERT "var n=sheet('a{}');n.id='never-read';", "sheet-rules-host-never");
+    const os64_html_node_t *never = native_id(f->document->document, "never-read");
+    os64_dom_adopted_sheet_t unread;
+    check(never != NULL && !os64_dom_sheet_text(f->binding, never, &unread),
+          "sheet rules: a sheet no script read is no text");
+    dom_script(f, "document.getElementById('never-read').remove();", "sheet-rules-host-never-done");
     dom_script(f, RULES_ASSERT "var s=sheet('a{}');s.id='host-sheet';globalThis.hs=s;hs.sheet.cssRules;",
                "sheet-rules-host-setup");
     const os64_html_node_t *node = native_id(f->document->document, "host-sheet");
@@ -396,6 +510,7 @@ static void dom_sheet_rules_host_cases(DomFixture *f)
               memcmp(out.text, kTexts[i], out.length) == 0 && os64_html_version(f->document) > version,
               kTexts[i]);
         before = out;
+        dom_script(f, RULES_ASSERT "agree(hs,hs.sheet,'a host step');", "sheet-rules-host-agree");
     }
     /* Asking again makes nothing new. */
     size_t made = dom_attempts;
@@ -437,8 +552,9 @@ static void dom_sheet_rules_host_cases(DomFixture *f)
     dom_script(f, "hs.remove();delete globalThis.hs;delete globalThis.old;", "sheet-rules-host-done");
 }
 
-/* A frame's sheet read from its parent is the frame's, and the frame's
- * listener makes it again (SR.2 Q3). */
+/* A frame's sheet read from its parent is the frame's, a write through its
+ * rule's style touches the frame's document, and the frame's listener
+ * makes it again (SR.2 Q3). */
 static void dom_sheet_rules_cluster_cases(void)
 {
     ChildInstallFixture f;
@@ -448,12 +564,27 @@ static void dom_sheet_rules_cluster_cases(void)
     }
     os64_js_outcome_t out;
     f.pending = child_install_document();
+    os64_html_document_t *frame_doc = f.pending.document;
     os64_dom_child_t child = child_install_attempt(&f, &out);
     check(child.state == OS64_DOM_CHILD_ACTIVE, "sheet rules: a frame installed");
     child_install_unconsumed(&f.pending, child);
     if (child.state == OS64_DOM_CHILD_ACTIVE) {
         child_install_publish(&f, child, "C");
-        realm_script(child.realm, RULES_ASSERT "globalThis.s=sheet('p{}');", "sheet-rules-cluster-frame");
+        realm_script(child.realm, RULES_ASSERT "globalThis.s=sheet('p{}');s.id='frame-sheet';s.sheet.cssRules;",
+                     "sheet-rules-cluster-frame");
+        /* The parent writes the frame's rule through its style: the write is
+         * the frame's binding's, and touches the frame's document. */
+        const os64_html_node_t *node = native_id(frame_doc->document, "frame-sheet");
+        uint64_t version = os64_html_version(frame_doc);
+        realm_script(f.parent, RULES_ASSERT "C.s.sheet.cssRules[0].style.color='red';", "sheet-rules-cluster-write");
+        os64_dom_adopted_sheet_t text;
+        static const char kWritten[] = "p { color: red; }";
+        check(node != NULL && os64_html_version(frame_doc) > version &&
+              os64_dom_sheet_text(child.binding, node, &text) && text.length == sizeof(kWritten) - 1 &&
+              memcmp(text.text, kWritten, text.length) == 0,
+              "sheet rules: a parent's write to a frame's rule touches the frame's document");
+        realm_script(child.realm, RULES_ASSERT "assert(s.sheet.cssRules[0].style.color==='red','the frame reads it');",
+                     "sheet-rules-cluster-read");
         realm_script(f.parent, RULES_ASSERT
             "var s=C.s,S=s.sheet;assert(Object.getPrototypeOf(S)===C.CSSStyleSheet.prototype&&"
             "Object.getPrototypeOf(S)!==CSSStyleSheet.prototype,'the frame\\'s CSSStyleSheet');"
@@ -543,6 +674,7 @@ static void dom_sheet_rules_cases(void)
 {
     DomFixture f = fixture_new(NULL);
     if (!fixture_ready(&f)) return;
+    rules_host_install(&f);
     dom_sheet_rules_form_cases(&f);
     dom_sheet_rules_refusal_cases(&f);
     dom_sheet_rules_at_rule_cases(&f);
