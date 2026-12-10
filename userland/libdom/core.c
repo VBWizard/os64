@@ -1468,6 +1468,9 @@ static bool departure_busy(const os64_dom_t *dom)
 
 static void departure_detach(os64_dom_t *dom)
 {
+    /* No script of this binding runs again to close what it opened, and
+     * the arena may go before the binding does. */
+    d_writers_abandon(dom);
     d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host
      * callbacks or opaque pointers may outlive a successful finish. */
@@ -1481,6 +1484,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.timing = NULL;
     dom->options.zoom = NULL;
     dom->options.broken = NULL;
+    dom->options.refused = NULL;
     dom->options.failed = NULL;
     dom->options.entropy = NULL;
     dom->options.focus = NULL;
@@ -1768,6 +1772,7 @@ static void binding_drain(os64_dom_t *dom)
 {
     if (dom == NULL || dom->closed) return;
     dom->closed = true;
+    d_writers_abandon(dom);
     d_observing_release(dom);
     d_observers_member_gone(dom);
     d_location_exotic_drain(dom);
@@ -1815,8 +1820,13 @@ static void binding_drain(os64_dom_t *dom)
 static void binding_free(os64_dom_t *dom)
 {
     if (dom == NULL) return;
-    /* The public teardown order drains before engine destruction. No engine
-     * call belongs here because its runtime has already been destroyed. */
+    /* Free follows engine destruction, so no engine call belongs here. The
+     * header's order drains first, but a cluster may be freed without a
+     * drain (os64_dom_cluster_free), and a writer's parser left open would
+     * end the program when the group or document is freed: the writers go
+     * here too (abandoning a parser calls libhtml, never the engine). A
+     * drained binding has none left. */
+    d_writers_abandon(dom);
     for (DQuery *query = dom->queries; query != NULL;) {
         DQuery *next = query->next;
         d_query_free(dom, query);

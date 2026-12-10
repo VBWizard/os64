@@ -24,8 +24,11 @@ test_dom_fullscreen.inc); and Media Source Extensions' rules (`mse`, against
 the --mse probe, test_dom_mse.inc, MSE_DOM.md); and posting between windows
 and a port moving (`messages`, against the --frame-message probe,
 test_dom_frame_message.inc and test_dom_port_transfer.inc, IFRAME.md
-§ postMessage); and what a frame's window is born with (`birth`, against the
---frame-birth-cases probe, test_dom_frame_birth.inc, IFRAME.md F.19).
+§ postMessage); and a document a script made taking open(), write() and
+close() (`made`, against the --made-write probe, test_dom_made_write.inc,
+implementation.c § THE WRITER); and what a frame's window is born with
+(`birth`, against the --frame-birth-cases probe, test_dom_frame_birth.inc,
+IFRAME.md F.19).
 """
 import argparse
 import os
@@ -45,6 +48,7 @@ parser.add_argument('--turn',action='store_true',help="run the every-turn checks
 parser.add_argument('--fullscreen',action='store_true',help="run the Fullscreen API's mutants")
 parser.add_argument('--mse',action='store_true',help="run Media Source Extensions' mutants")
 parser.add_argument('--messages',action='store_true',help="run the mutants of posting between windows")
+parser.add_argument('--made',action='store_true',help="run the mutants of a made document's open, write and close")
 parser.add_argument('--birth',action='store_true',help="run the mutants of what a frame's window is born with")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
@@ -57,7 +61,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','birth':'--frame-birth-cases'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -122,7 +126,6 @@ mutants = [
     ('impl-windowless-link', 'base', 'window', 'if (d_window_document(dom, node)) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW', 'if (true) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW'),
     ('impl-windowless-submit', 'base', 'window', 'if (!d_window_document(dom, form) || !d_connected(form)) return 1;', 'if (!d_connected(form)) return 1;'),
     ('impl-windowless-notify', 'base', 'window', 'if (dom->options.activate != NULL && d_window_document(dom, node))', 'if (dom->options.activate != NULL)'),
-    ('impl-windowless-write', 'base', 'window', '        if (windowless(dom, self)) return d_error(ctx, "InvalidStateError", WRITE_UNOPENED);\n        return document_write', '        return document_write'),
     ('impl-windowless-location', 'base', 'window', '    if (windowless(dom, self))\n        return magic & D_SET', '    if (((void)self, false))\n        return magic & D_SET'),
     ('impl-windowless-cookie', 'base', 'classic', 'if (!d_window_document(dom, node)) return set ? JS_UNDEFINED : JS_NewString(ctx, "");', '(void)0;'),
     ('impl-connected-any-document', 'base', 'window', 'return tree_root(node)->kind == OS64_HTML_DOCUMENT;', 'return ((void)node, false);'),
@@ -481,13 +484,52 @@ mutants = [
     ('port-mark-unheld', 'messages', 'message', '    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports', '    JS_MarkValue(rt, p->partner, mark);\n    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports'),
     ('port-hold-unmarked', 'messages', 'clone', '        JS_MarkValue(rt, clone->transfers[i].port, mark);\n', ''),
     ('port-ship-tail-stale', 'messages', 'message', '        dom->messages_last = kept;', '        (void)kept;'),
+    ('made-guard', 'made', 'implementation', '    if (writer != NULL && writer->writing) {', '    if (false) {'),
+    ('made-xml-throws', 'made', 'implementation', '    if (d_document_type(owner, document) != D_DOCUMENT_HTML) {', '    if (false) {'),
+    ('made-departed-refused', 'made', 'implementation', '    if (!d_require_active(owner, ctx)) return false;\n    if (d_document_type', '    if (d_document_type'),
+    ('made-write-during-close-opens', 'made', 'implementation', '    if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);', '    if (writer == NULL) writer = writer_open(owner, ctx, document, writer);'),
+    ('made-close-refinds-by-generation', 'made', 'implementation', '        writer = writer_again(owner, document, generation);\n    }\n    /* Done,', '        writer = writer_find(owner, document);\n    }\n    /* Done,'),
+    ('made-refused-ignores-later', 'made', 'implementation', '    if (writer != NULL && !writer->refused) {', '    if (writer != NULL) {'),
+    ('made-refusal-told', 'made', 'implementation', '                owner->options.refused(owner->options.host_opaque, kWriteRefused);', '                (void)kWriteRefused;'),
+    ('made-refusal-throws', 'made', 'implementation', '    return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;\n}', '    return JS_UNDEFINED;\n}'),
+    ('made-bad-text-copied', 'made', 'implementation', '    if (status != OS64_HTML_BAD_TEXT) return status;', '    return status;'),
+    ('made-many-pieces-allocated', 'made', 'implementation', '    if (argc > WRITE_PIECES) {', '    if (false) {'),
+    ('made-writeln-newline', 'made', 'implementation', '        if (line && status == OS64_HTML_OK && !thrown) status = os64_html_parser_append(writer->parser, "\\n", 1);', '        (void)line;'),
+    ('made-open-erases', 'made', 'implementation', '    d_handlers_erase(owner, document);\n', ''),
+    ('made-open-removes', 'made', 'implementation', '    while (document->first_child != NULL)\n        if (d_tree_change(', '    while (false)\n        if (d_tree_change('),
+    ('made-reopen-abandons-old', 'made', 'implementation', '    if (writer->parser != NULL) os64_html_parser_abandon(writer->parser);\n    writer->parser = parser;', '    writer->parser = parser;'),
+    ('made-close-without-parser', 'made', 'implementation', '    if (writer == NULL || writer->parser == NULL) return JS_UNDEFINED;', '    if (writer == NULL) return JS_UNDEFINED;'),
+    ('made-dcl-bubbles', 'made', 'implementation', '        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", true},', '        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", false},'),
+    ('made-close-completes', 'made', 'implementation', '        {OS64_DOM_COMPLETE, "readystatechange", false},', '        {OS64_DOM_INTERACTIVE, "readystatechange", false},'),
+    ('made-closed-mode-kept', 'made', 'implementation', '                                                    : (os64_html_quirks_t)document->quirks;', '                                                    : OS64_HTML_NO_QUIRKS;'),
+    ('made-erase-descendants', 'made', 'event', 'at = os64_html_shadow_including_next(document, at)) {\n        DValue *entry = d_find(dom, at);', 'at = NULL) {\n        DValue *entry = d_find(dom, at);'),
+    ('made-erase-handlers', 'made', 'event', '                slot_state(dom, slot, D_SLOT_EMPTY);', '                (void)slot;'),
+    ('made-erase-ready-attributes', 'made', 'event', '        if (at->kind != OS64_HTML_ELEMENT) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
+    ('made-foreign-refused', 'made', 'window', '    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);', '    (void)foreign;'),
+    ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
+    ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),
+    ('made-compat-mode', 'made', 'document', '(window ? dom->document->quirks : d_made_quirks(dom, document))', '(dom->document->quirks)'),
+    ('made-departure-abandons', 'made', 'core', 'the arena may go before the binding does. */\n    d_writers_abandon(dom);', 'the arena may go before the binding does. */'),
+    ('made-drain-abandons', 'made', 'core', '    dom->closed = true;\n    d_writers_abandon(dom);', '    dom->closed = true;'),
+    ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    for (DQuery *query', '    for (DQuery *query'),
+    ('made-refused-open-mode-kept', 'made', 'implementation',
+     '    if (d_handlers_erase_ready(owner, ctx, document) < 0) {\n        d_free(owner, made);\n        return NULL;\n    }\n'
+     '    int64_t status = OS64_HTML_OK;\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
+     '                                                               D_BINDING_STARTED, &status);\n',
+     '    int64_t status = OS64_HTML_OK;\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
+     '                                                               D_BINDING_STARTED, &status);\n'
+     '    if (parser != NULL && d_handlers_erase_ready(owner, ctx, document) < 0) {\n'
+     '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
 # a mutant's unbounded log into memory; a timeout/signal alone is not a catch.
 # A catch is a failed exit whose log carries a failed check, a sanitizer's
-# report, or the engine's own invariant line (libjs's assert: a collection
-# that met a reference count a broken mark function left wrong).
+# report, the engine's own invariant line (libjs's assert: a collection
+# that met a reference count a broken mark function left wrong), or libhtml's
+# lifetime fatal (a group or document freed with a parser still open).
 def child_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (8*1024*1024, 8*1024*1024))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -495,7 +537,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'birth' if args.birth else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -518,7 +560,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','birth') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
@@ -565,7 +607,8 @@ with tempfile.TemporaryDirectory(prefix='os64-dom-mutants.') as directory:
             with (args.logs/f'{name}.log').open('rb') as evidence:
                 excerpt=evidence.read(128*1024).decode('utf-8', errors='replace')
             recognized=result.returncode and any(mark in excerpt for mark in
-                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:'])
+                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:',
+                 'libhtml: group freed with live borrowers', 'libhtml: a document was freed while'])
             if recognized:
                 caught+=1;print(f'CAUGHT {name}\n{name}: caught',flush=True)
             else: print(f'NOT CAUGHT {name} (exit {result.returncode})\n{name}: MISSED',flush=True)

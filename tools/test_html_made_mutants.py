@@ -76,6 +76,9 @@ mutants = [
     # and destroy as abandon.
     ('release-drops-the-writer', CORE,
      "        d->writers--;", ""),
+    # The mode outlives the parser, on its document.
+    ('release-leaves-the-mode', CORE,
+     "        ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;", ""),
     ('release-drops-its-own-refs', CORE,
      "    d_ref(d, p->root, true, false);\n    d_ref(d, p->html, true, false);",
      "    d_ref(d, &d->root, true, false);\n    d_ref(d, &d->html, true, false);"),

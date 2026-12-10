@@ -854,6 +854,15 @@ static void broken(void *opaque, const char *sentence)
     yonder_diag_failed(s->options.diag, "page", sentence);
 }
 
+// A stream a script wrote into a document of its own, cut by the page's
+// limits (libdom's options.refused): a page failure line beside the page
+// parser's own refusal, so a cut stream shows in a reading.
+static void refused(void *opaque, const char *sentence)
+{
+    yonder_scripts_t *s = opaque;
+    yonder_diag_failed(s->options.diag, "page", sentence);
+}
+
 // A failure the task left beyond the one its outcome carries (libdom's
 // options.failed: a rejection, or an error the binding reported): a FAILED
 // line under the key the outcome's gets (yonder.c's task_said), the
@@ -1192,6 +1201,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
         options->screen = s->options.screen;
     options->zoom = zoom;
     options->broken = broken;
+    options->refused = refused;
     options->failed = failed;
     options->entropy = entropy;
     options->readiness = s->readiness;

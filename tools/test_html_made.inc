@@ -117,6 +117,20 @@ static void t_made_status(void)
           "4.01 Transitional without a system id: quirks, for the made parse alone");
     expect_tree(other, "#document[<!html><html>[<head><body>[<p>]]]", "the doctype goes to the made document");
     os64_html_parser_abandon(p);
+    check(other->quirks == OS64_HTML_QUIRKS && doc->document->quirks == OS64_HTML_NO_QUIRKS,
+          "abandon leaves the parse's mode on the made document, and none on the page's");
+
+    // The mode outlives the parser, the end's included: nothing written
+    // ends in quirks, a written doctype in its own mode.
+    HNode *empty = made_document(doc);
+    check(empty->quirks == OS64_HTML_NO_QUIRKS, "a made document is born no-quirks");
+    os64_html_parser_finish(made_parser(doc, empty, 0));
+    check(empty->quirks == OS64_HTML_QUIRKS, "finish with nothing written: the end made it quirks");
+    HNode *typed = made_document(doc);
+    p = made_parser(doc, typed, 0);
+    check(made_append(p, "<!DOCTYPE html>") == OS64_HTML_OK, "a doctype");
+    os64_html_parser_finish(p);
+    check(typed->quirks == OS64_HTML_NO_QUIRKS, "finish after a doctype: no-quirks");
     os64_html_document_free(doc);
 }
 

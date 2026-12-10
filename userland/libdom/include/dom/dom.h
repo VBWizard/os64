@@ -188,6 +188,14 @@ typedef struct {
      * script's task; the host records it and must not enter JS. NULL: no
      * one is told, and the binding carries on as the sentence says. */
     void (*broken)(void *opaque, const char *sentence);
+    /* A limit of the page's cut short what a script wrote into a document
+     * of its own, `sentence` (static text) saying so: its parse was
+     * refused, the write that met the refusal threw, and what the parse
+     * had built stays (implementation.c, THE WRITER). The binding of the
+     * document's arena tells it, on the owner thread, inside a script's
+     * task; the host records it and must not enter JS. NULL: the throw is
+     * all anyone is told. */
+    void (*refused)(void *opaque, const char *sentence);
     /* A failure of the task being run past the one its outcome carries: an
      * unhandled rejection (`message` begins "unhandled rejection: "), or
      * an error the binding caught and reported itself (a listener's), of a
