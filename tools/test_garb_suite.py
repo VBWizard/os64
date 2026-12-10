@@ -15,9 +15,14 @@ case with a unicode-range is skipped by name. It also predates the draft's
 trimming of a declaration's value, so the white space at either end of an
 expected value is taken off. A case in an encoding the
 library does not read is skipped the same way (decode.c says which it reads).
+
+Then libgarb's own corpus (tools/garb_corpus), and the CSS writers over
+both (writers(), and the corpus's cascade pages with their sheets written
+rule by rule).
 """
 import json
 import math
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -287,15 +292,107 @@ def main():
     skips_failed = cascade_pages(driver, 'skips')
     keyframes_failed = cascade_pages(driver, 'keyframes')
     faces_failed = cascade_pages(driver, 'faces')
+    writers_failed = writers(driver)
+    for kind in ['cascade', 'keyframes', 'faces']:
+        writers_failed += cascade_pages(driver, kind, written=True)
     sys.exit(1 if failed or anb_failed or color_failed or decl_failed or media_failed
-             or cascade_failed or skips_failed or keyframes_failed or faces_failed else 0)
+             or cascade_failed or skips_failed or keyframes_failed or faces_failed
+             or writers_failed else 0)
 
 
-def cascade_pages(driver, kind):
-    """The cascade, worked by hand: its winners (tools/garb_corpus/cascade.txt),
-    what it passed over (skips.txt), its elements' keyframes
-    (keyframes.txt) or its @font-face rules (faces.txt), through the driver
-    mode of that name."""
+def driver_lines(driver, mode, texts, beside=None):
+    """The driver's answers in `mode`, one line a text (`beside`, when
+    given, in each record's second field); None if it did not answer each."""
+    second = b'-1\n' if beside is None else record(beside.encode('utf-8'))
+    feed = b''.join(record(t.encode('utf-8')) + second + b'-1\n' for t in texts)
+    run = subprocess.run([driver, mode], input=feed, capture_output=True)
+    lines = run.stdout.decode('utf-8').splitlines()
+    if run.returncode != 0 or len(lines) != len(texts):
+        print(f'FAIL {mode}: the driver answered {len(lines)} of {len(texts)}')
+        print(run.stderr.decode(errors='replace')[:2000])
+        return None
+    return lines
+
+
+def writers(driver):
+    """The writers (SHEET_RULES.md § 4) over the suite's inputs and the
+    corpus's sheets (its .css files, and the sheets of its cascade pages):
+    every input's component values written and read back the same
+    (`roundtrip`); every rule a cascade reads in a sheet written as one rule
+    of its kind that writes the same text again (`rule-roundtrip`); and
+    An+B written through a selector, read back as the suite's answer."""
+    failed = 0
+    inputs = []
+    for name in FILES[:-1]:
+        cases = json.loads((SUITE / f'{name}.json').read_text(encoding='utf-8'))
+        inputs += cases[0::2]
+    corpus = SUITE.parent / 'garb_corpus'
+    sheets = [p.read_text(encoding='utf-8') for p in sorted(corpus.glob('*.css'))]
+    for kind in ['cascade', 'skips', 'keyframes', 'faces']:
+        for _, html, _ in corpus_pages(kind):
+            sheets += page_sheets(html)[2]
+    for mode, texts in [('roundtrip', inputs + sheets),
+                        ('rule-roundtrip', inputs + sheets)]:
+        lines = driver_lines(driver, mode, texts)
+        if lines is None:
+            failed += 1
+            continue
+        bad = [(t, l) for t, l in zip(texts, lines) if not l.startswith('ok')]
+        for t, l in bad[:20]:
+            print(f'FAIL {mode}: {t!r}\n  {l[:400]}')
+        rules = sum(int(l.split()[1]) for l in lines if l.startswith('ok '))
+        extra = f', {rules} rules' if mode == 'rule-roundtrip' else ''
+        print(f'writers {mode}: {len(texts)} inputs{extra}, {len(bad)} failed')
+        failed += len(bad)
+
+    cases = json.loads((SUITE / 'An+B.json').read_text(encoding='utf-8'))
+    pairs = list(zip(cases[0::2], cases[1::2]))
+    lines = driver_lines(driver, 'anb-write', [g for g, _ in pairs])
+    if lines is None:
+        return failed + 1
+    inner, anb_failed = [], 0
+    for (given, want), line in zip(pairs, lines):
+        if line.startswith('FAIL') or (line == 'null') != (want is None):
+            anb_failed += 1
+            print(f'FAIL An+B written: {given!r} want {want} got {line}')
+            inner.append('')
+            continue
+        text = json.loads(line)
+        inner.append(text[len('x:nth-child('):-1] if text else '')
+    back = driver_lines(driver, 'anplusb', inner)
+    if back is None:
+        return failed + anb_failed + 1
+    for (given, want), text, line in zip(pairs, inner, back):
+        if want is not None and json.loads(line) != want:
+            anb_failed += 1
+            print(f'FAIL An+B written: {given!r} as {text!r} reads back {line}, want {want}')
+    print(f'writers An+B: {len(pairs)} cases, {anb_failed} failed')
+    return failed + anb_failed
+
+
+STYLE = re.compile(r'(<style\b[^>]*>)(.*?)(</style>)', re.S | re.I)
+SHEET = re.compile(r'(\n@@SHEET [^\n]*\n)(.*?)(?=\n@@SHEET |\Z)', re.S)
+
+
+def written_page(driver, html):
+    """The page with each sheet's text (its <style> elements' and the
+    @@SHEET sheets supplied after it) replaced by its rules written as the
+    page reads them (`sheet-write`); None when a sheet's rules do not
+    write."""
+    page, supplied, texts = page_sheets(html)
+    if not texts:
+        return html
+    lines = driver_lines(driver, 'sheet-write', texts, beside=page)
+    if lines is None or 'null' in lines:
+        return None
+    written = iter(json.loads(l) for l in lines)
+    page = STYLE.sub(lambda m: m.group(1) + next(written) + m.group(3), page)
+    supplied = SHEET.sub(lambda m: m.group(1) + next(written), supplied)
+    return page + supplied
+
+
+def corpus_pages(kind):
+    """tools/garb_corpus/<kind>.txt's pages: (viewport, html, want lines)."""
     pages, mode, viewport, page, want = [], None, None, [], []
     for line in (SUITE.parent / 'garb_corpus' / (kind + '.txt')).read_text().splitlines():
         if mode is None and line.startswith('VIEWPORT '):
@@ -311,17 +408,50 @@ def cascade_pages(driver, kind):
             page.append(line)
         elif mode == 'want':
             want.append(line)
+    return pages
+
+
+def page_sheets(html):
+    """A corpus page's sheets: (the page before its supplied sheets, the
+    supplied part, every sheet's text: its <style> elements', then the
+    @@SHEET sheets')."""
+    at = html.find('\n@@SHEET ')
+    page, supplied = (html, '') if at < 0 else (html[:at], html[at:])
+    texts = [m.group(2) for m in STYLE.finditer(page)] + [m.group(2) for m in SHEET.finditer(supplied)]
+    return page, supplied, texts
+
+
+def cascade_pages(driver, kind, written=False):
+    """The cascade, worked by hand: its winners (tools/garb_corpus/cascade.txt),
+    what it passed over (skips.txt), its elements' keyframes
+    (keyframes.txt) or its @font-face rules (faces.txt), through the driver
+    mode of that name. `written`: each page's sheets replaced by their rules
+    written (written_page), which must give the cascade the same answer:
+    the writers are lossless to the cascade (SHEET_RULES.md § 4). What a
+    cascade passed over is not written, so skips.txt is not run that way."""
+    pages = corpus_pages(kind)
     failed = 0
     for viewport, html, want in pages:
+        if written:
+            html = written_page(driver, html)
+            if html is None:
+                failed += 1
+                print(f'FAIL {kind} written: a sheet\'s rules do not write')
+                continue
         feed = record(html.encode('utf-8')) + record(viewport.encode()) + b'-1\n'
         run = subprocess.run([driver, kind], input=feed, capture_output=True)
         got = run.stdout.decode().splitlines()
+        if written and got[-1:] == ['(end)'] and want[-1:] == ['(incomplete)']:
+            # What a sheet's parse could not read is not in its rules, so
+            # their text reads whole: the same answer, from text that was
+            # not cut short.
+            got = got[:-1] + ['(incomplete)']
         if run.returncode != 0 or got != want:
             failed += 1
-            print(f'FAIL {kind} at {viewport}:\n' + html[:300] + '\n  want:\n    '
-                  + '\n    '.join(want) + '\n  got:\n    ' + '\n    '.join(got)
+            print(f'FAIL {kind}{" written" if written else ""} at {viewport}:\n' + html[:300]
+                  + '\n  want:\n    ' + '\n    '.join(want) + '\n  got:\n    ' + '\n    '.join(got)
                   + run.stderr.decode(errors='replace')[:1500])
-    print(f'{kind}: {len(pages)} pages, {failed} failed')
+    print(f'{kind}{", sheets written rule by rule" if written else ""}: {len(pages)} pages, {failed} failed')
     return failed
 
 
