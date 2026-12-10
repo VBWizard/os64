@@ -396,6 +396,7 @@ static void dom_cut(size_t after)
 }
 #include "test_dom_frames_refusals.inc"
 #include "test_dom_frame_message.inc"
+#include "test_dom_port_transfer.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -831,7 +832,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--window-identity")){dom_window_identity_cases();printf("DOM Window identity: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-names")){dom_window_names_cases();printf("DOM Window names: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-name")){dom_window_name_cases();printf("DOM Window.name: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--frame-message")){dom_frame_message_cases();printf("DOM frame messages: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frame-message")){dom_frame_message_cases();dom_port_transfer_cases();printf("DOM frame messages: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();printf("DOM WindowProxy: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-exotic")){dom_location_exotic_cases();printf("DOM Location exotic: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-context")){dom_location_context_cases();printf("DOM Location context: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -885,7 +886,7 @@ int main(int argc, char **argv)
     if(dom_part("window-identity")){dom_window_identity_cases();}
     if(dom_part("window-names")){dom_window_names_cases();}
     if(dom_part("window-name")){dom_window_name_cases();}
-    if(dom_part("frame-message")){dom_frame_message_cases();}
+    if(dom_part("frame-message")){dom_frame_message_cases();dom_port_transfer_cases();}
     if(dom_part("location-exotic")){dom_location_exotic_cases();}
     if(dom_part("location-context")){dom_location_context_cases();}
     if(dom_part("cluster-failures")){dom_cluster_failure_cases();}

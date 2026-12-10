@@ -220,7 +220,8 @@ size_t d_clone_port_slots(const DClone *clone)
 
 JSValueConst d_clone_port(const DClone *clone, size_t slot)
 {
-    return slot < d_clone_port_slots(clone) ? clone->transfers[slot].port : JS_UNDEFINED;
+    return slot < d_clone_port_slots(clone) && clone->transfers[slot].sent ? clone->transfers[slot].port
+                                                                            : JS_UNDEFINED;
 }
 
 void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark)

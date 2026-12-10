@@ -2636,8 +2636,9 @@ void d_clone_land(JSContext *ctx, DClone *clone);
  * record is an object's: its ports, marked by the port whose pending list
  * holds the record. */
 void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark);
-/* A record's transfer slots and the port held at one (JS_UNDEFINED for a
- * buffer's slot); 0 slots when it holds no port. */
+/* A record's transfer slots, 0 when it holds no port, and the port a slot
+ * owes: one this record shipped and has not landed (JS_UNDEFINED for a
+ * buffer's slot, and for a port another record moved). */
 size_t d_clone_port_slots(const DClone *clone);
 JSValueConst d_clone_port(const DClone *clone, size_t slot);
 /* The record freed. A port this record shipped and never landed is given
