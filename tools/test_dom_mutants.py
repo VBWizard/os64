@@ -29,7 +29,9 @@ close() (`made`, against the --made-write probe, test_dom_made_write.inc,
 implementation.c § THE WRITER); and what a frame's window is born with
 (`birth`, against the --frame-birth-cases probe, test_dom_frame_birth.inc,
 IFRAME.md F.19); and the members the classic-methods cases read (`methods`,
-against the --classic-methods probe, test_dom_cases.inc).
+against the --classic-methods probe, test_dom_cases.inc); and a style
+sheet's rules (`sheets`, against the --sheet-rules probe,
+test_dom_sheet_rules.inc, SHEET_RULES.md § 5).
 """
 import argparse
 import os
@@ -52,6 +54,7 @@ parser.add_argument('--messages',action='store_true',help="run the mutants of po
 parser.add_argument('--made',action='store_true',help="run the mutants of a made document's open, write and close")
 parser.add_argument('--birth',action='store_true',help="run the mutants of what a frame's window is born with")
 parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
+parser.add_argument('--sheets',action='store_true',help="run the mutants of a style sheet's rules")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -63,7 +66,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods','sheets':'--sheet-rules'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -531,6 +534,73 @@ mutants = [
     ('script-text-is-child-text', 'methods', 'elements',
      'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
      'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
+    # A style sheet's rules (rules.c; SHEET_RULES.md § 5, SR.2's design § 11).
+    ('sheets-import-count', 'sheets', 'rules', 'taken++ >= imports) continue;', 'taken++ < 0) continue;'),
+    ('sheets-charset-listed', 'sheets', 'rules', 'if (kind == GARB_RULE_NONE || kind == GARB_RULE_CHARSET) continue;',
+     'if (kind == GARB_RULE_NONE) continue;'),
+    ('sheets-index-past', 'sheets', 'rules', '    if (index > r->n) {\n        failed', '    if (index >= r->n) {\n        failed'),
+    ('sheets-one-rule', 'sheets', 'rules', '    if (status != GARB_OK) {\n        failed = d_error(ctx, "SyntaxError"',
+     '    if (status != GARB_OK && status != GARB_EXTRA_INPUT) {\n        failed = d_error(ctx, "SyntaxError"'),
+    ('sheets-kind-none-taken', 'sheets', 'rules', 'else if (kind == GARB_RULE_NONE) failed', 'else if (false) failed'),
+    ('sheets-import-after-style', 'sheets', 'rules', 'kind == GARB_RULE_IMPORT && index > lead)',
+     'kind == GARB_RULE_IMPORT && index > lead + 1)'),
+    ('sheets-style-before-import', 'sheets', 'rules', '&& index < import_end)', '&& index + 1 < import_end)'),
+    ('sheets-layer-before-import-refused', 'sheets', 'rules',
+     'kind != GARB_RULE_IMPORT && kind != GARB_RULE_LAYER_STATEMENT && index < import_end',
+     'kind != GARB_RULE_IMPORT && index < import_end'),
+    ('sheets-constructed-import', 'sheets', 'rules', 'else if (kind == GARB_RULE_IMPORT && d_sheet_constructed(sheet))',
+     'else if (false && d_sheet_constructed(sheet))'),
+    ('sheets-throw-changes', 'sheets', 'rules', '    if (JS_IsException(failed)) goto done;\n    DScratch',
+     '    sheet_changed(sheet, r);\n    if (JS_IsException(failed)) goto done;\n    DScratch'),
+    ('sheets-no-generation', 'sheets', 'rules', '    else r->generation++;', '    else (void)0;'),
+    ('sheets-no-touch', 'sheets', 'rules', '    if (owner != NULL) (void)os64_html_touch(', '    if (owner == NULL) (void)os64_html_touch('),
+    ('sheets-touch-detached', 'sheets', 'rules', '    if (r->detached) return;\n    if (d_sheet_constructed(sheet)) {',
+     '    if (d_sheet_constructed(sheet)) {'),
+    ('sheets-delete-keeps-parent', 'sheets', 'rules', '    rule->sheet = NULL;\n    if (rule->wrapper', '    if (rule->wrapper'),
+    ('sheets-delete-keeps-holder', 'sheets', 'rules',
+     '    if (rule->wrapper != NULL) d_view_release(dom->engine, rule->wrapper);\n    else rule_free(dom, rule);',
+     '    if (rule->wrapper == NULL) rule_free(dom, rule);'),
+    ('sheets-wrapper-each-time', 'sheets', 'rules',
+     '    if (rule->wrapper != NULL) return JS_DupValue(ctx, rule->wrapper->value);\n', ''),
+    ('sheets-list-each-time', 'sheets', 'rules', '    if (r->list != NULL) return JS_DupValue(ctx, r->list->value);\n', ''),
+    ('sheets-list-unread', 'sheets', 'rules', 'return sheet_read(ctx, *sheet, r) < 0 ? NULL : r;', 'return r;'),
+    ('sheets-css-text-stale', 'sheets', 'rules', '    rule_strings_drop(dom, rule);\n    if (rule->sheet != NULL) sheet_changed',
+     '    if (rule->sheet != NULL) sheet_changed'),
+    ('sheets-selector-bad-throws', 'sheets', 'rules', '    if (kind != GARB_RULE_STYLE) {\n        result = 0;',
+     '    if (kind != GARB_RULE_STYLE) {\n        result = -1;'),
+    ('sheets-style-store-window-reading', 'sheets', 'style', 'return (Store){entry->dom, NULL, rule, d_rule_quirks(rule)};',
+     'return (Store){entry->dom, NULL, rule, entry->dom->document->quirks == OS64_HTML_QUIRKS};'),
+    ('sheets-detach-children', 'sheets', 'rules',
+     '    if ((target->binding & D_BINDING_SHEET) && !link_element(target)) sheet_detach(dom, target);\n}', '}'),
+    ('sheets-detach-text', 'sheets', 'rules', '            sheet_detach(dom, parent);\n        return;', '            (void)parent;\n        return;'),
+    ('sheets-detach-attr', 'sheets', 'rules', ' || os64_streq(name, "type"))', ')'),
+    ('sheets-detach-move', 'sheets', 'rules',
+     '    for (; node != NULL; node = os64_html_shadow_including_parent(node))\n        if (node->binding & D_BINDING_SHEET_RUN) return true;\n    return false;',
+     '    return node != NULL && (node->binding & D_BINDING_SHEET_RUN);'),
+    ('sheets-detach-shadow', 'sheets', 'rules', 'node = os64_html_shadow_including_parent(node))', 'node = node->parent)'),
+    ('sheets-detached-owner', 'sheets', 'sheets', 'return !d_sheet_detached(entry) && associated(node)', 'return associated(node)'),
+    ('sheets-home-binding', 'sheets', 'sheets', 'os64_dom_t *home = owner->dom->sheet_prototype != NULL ? owner->dom : dom;',
+     'os64_dom_t *home = dom;'),
+    ('sheets-replace-keeps-rules', 'sheets', 'adopted', '    d_sheet_rules_reset(dom, entry);\n', ''),
+    ('sheets-joined-stale', 'sheets', 'rules', 'if (r->joined_made && r->joined_generation == generation) return true;',
+     'if (r->joined_made) return true;'),
+    ('sheets-host-unchanged', 'sheets', 'rules', 'if (r == NULL || !r->changed || !joined_text(sheet, r)) return false;\n    *out',
+     'if (r == NULL || !joined_text(sheet, r)) return false;\n    *out'),
+    ('sheets-adopted-old-text', 'sheets', 'adopted', '        (void)d_sheet_rules_joined(list->sheets[i], &out[i].text, &out[i].length);\n', ''),
+    ('sheets-linked-rules', 'sheets', 'rules', '    if (linked(sheet)) return d_error(ctx, "SecurityError"',
+     '    if (linked(sheet) && false) return d_error(ctx, "SecurityError"'),
+    ('sheets-convert-after', 'sheets', 'rules',
+     '    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;\n'
+     '    if (argc > 1 && JS_ToUint32(ctx, &index, argv[1]) < 0) {\n'
+     '        d_string_free(dom, &text);\n        return JS_EXCEPTION;\n    }\n'
+     '    struct DSheetRules *r = rules_of(ctx, sheet);\n'
+     '    if (r == NULL || sheet_read(ctx, sheet, r) < 0) {\n'
+     '        d_string_free(dom, &text);\n        return JS_EXCEPTION;\n    }\n',
+     '    struct DSheetRules *r = rules_of(ctx, sheet);\n'
+     '    if (r == NULL || sheet_read(ctx, sheet, r) < 0) return JS_EXCEPTION;\n'
+     '    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;\n'
+     '    if (argc > 1 && JS_ToUint32(ctx, &index, argv[1]) < 0) {\n'
+     '        d_string_free(dom, &text);\n        return JS_EXCEPTION;\n    }\n'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
@@ -546,7 +616,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'sheets' if args.sheets else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -569,7 +639,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods','sheets') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')

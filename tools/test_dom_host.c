@@ -399,6 +399,7 @@ static void dom_cut(size_t after)
 #include "test_dom_frame_message.inc"
 #include "test_dom_port_transfer.inc"
 #include "test_dom_made_write.inc"
+#include "test_dom_sheet_rules.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -791,6 +792,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--report")){dom_report_cases();dom_report_sweep_cases();printf("DOM report probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--document")){dom_document_cases();printf("DOM document probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--ranges")){dom_range_cases();printf("DOM ranges probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--sheet-rules")){dom_sheet_rules_cases();dom_sheet_rules_sweeps();printf("DOM sheet rules probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--shadow")){dom_shadow_cases();printf("DOM shadow probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--classic-methods")){dom_classic_method_cases();printf("DOM classic methods probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--animation")){dom_animation_cases();printf("DOM animation probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -999,7 +1001,9 @@ int main(int argc, char **argv)
     if(dom_part("attributes")){dom_attributes_cases();}
     if(dom_part("shadow")){dom_shadow_cases();}
     if(dom_part("ranges")){dom_range_cases();}
+    if(dom_part("sheet-rules")){dom_sheet_rules_cases();}
     if(!mutation_mode){
+        if(dom_part("sheet-rules-sweeps")){dom_sheet_rules_sweeps();}
         if(dom_part("report-sweeps")){dom_report_sweep_cases();}
         if(dom_part("p2b-sweeps")){dom_p2b_sweep_cases();}
         if(dom_part("importmap-sweeps")){dom_import_map_sweep_cases();}

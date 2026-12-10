@@ -1399,7 +1399,8 @@ static void dom_modern_cases(void)
             "DB.setAttribute('href','rel/');assert(D.baseURI==='about:blank','one that will not resolve: its fallback');",
             "modern-on-base-uri");
     /* The page's style sheets (sheets.c): document.styleSheets, live, by
-     * libpage's rule; a sheet made once a node, and a node's `sheet`. */
+     * libpage's rule; a node's sheet kept until its element's sheet is made
+     * again (rules.c), and a node's `sheet`. */
     if (fixture_ready(&f))
         dom_script(&f, MODERN_ASSERT
             "assert(typeof StyleSheetList==='function'&&typeof StyleSheet==='function'&&"
@@ -1413,7 +1414,8 @@ static void dom_modern_cases(void)
             "var S=s.sheet;assert(S instanceof CSSStyleSheet&&S===s.sheet&&S.type==='text/css'&&S.href===null&&"
             "S.ownerNode===s&&S.title==='T'&&S.disabled===false&&S.parentStyleSheet===null&&S.ownerRule===null,"
             "'a style element\\'s sheet');"
-            "s.title='';assert(S.title===null,'an empty title is none');"
+            "s.title='';assert(s.sheet.title===null&&S.ownerNode===null&&s.sheet!==S,"
+            "'an empty title is none, and a title set makes the sheet again');S=s.sheet;"
             "var k=document.createElement('link');k.rel='stylesheet';k.href='/x.css';document.head.appendChild(k);"
             "assert(L.length===n+2&&L[n+1]===k.sheet&&k.sheet.href==='https://example.test/x.css'&&"
             "k.sheet.title===null,'a linked sheet, its address resolved');"

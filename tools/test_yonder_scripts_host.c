@@ -7493,6 +7493,13 @@ static void adopted_style_cases(void)
         "shared.replaceSync(':host{display:block;width:150px}');"
         "eq(document.getElementById('a').offsetWidth,150,'replaceSync restyles every adopter');"
         "eq(roots[0].querySelector('#in').offsetWidth,99,'the root\\'s own <style> once the sheet stops');"
+        /* A rule a script inserts styles as the replaced text did: the
+         * host reads the sheet's rules joined (SHEET_RULES.md § 5). */
+        "page.insertRule('#out{width:55px}',1);"
+        "eq(document.getElementById('out').offsetWidth,55,'a rule inserted into an adopted sheet');"
+        "page.cssRules[1].style.width='66px';"
+        "eq(document.getElementById('out').offsetWidth,66,'a rule edited through its style');"
+        "page.deleteRule(1);eq(document.getElementById('out').offsetWidth,44,'the rule deleted');"
         /* More adoptions than the sheet table holds, of few texts: every
          * entry is read, and the table's cap is on distinct texts (Codex #488). */
         "var many=[];for(var i=0;i<70;i++){var c=new CSSStyleSheet();c.replaceSync('p{width:30px}');many.push(c)}"
@@ -7505,7 +7512,7 @@ static void adopted_style_cases(void)
     check(script_turn(), "adopted style script task completes");
     const os64_html_attr_t *passed=os64_html_attr(g.page.way.doc->body,"data-adopted");
     check(passed!=NULL && os64_streq(passed->value,"yes"),
-          "adopted style: constructed sheets style the trees that adopt them, and replaceSync restyles");
+          "adopted style: constructed sheets style the trees that adopt them, and replaceSync and a script's rules restyle");
     probe_drop();
     s_shadow_dom = had;
 }
