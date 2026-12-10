@@ -13,8 +13,9 @@
  * (DOM § 4.2.3, "adopt"). It is freed with the page, as a fragment is,
  * and charged to the same caps.
  *
- * IT HAS NO WINDOW. Its location is null, it is cookie-averse, it cannot be
- * written to, a script connected to it is marked started and never runs, a
+ * IT HAS NO WINDOW. Its location is null, it is cookie-averse, its own
+ * parser takes open(), write() and close() (THE WRITER, below), a script
+ * written or connected into it is marked started and never runs, a
  * handler attribute in it is not compiled, a link, a form's submission, a
  * focus or a blur in it asks nothing of the host, and a form's reset there
  * fires its event and resets no control (DEBTS.md). Its body reflects no
@@ -67,6 +68,299 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
 {
     DValue *entry = node->kind == OS64_HTML_DOCUMENT ? d_find(dom, node) : NULL;
     return entry != NULL ? entry->document_type : D_DOCUMENT_HTML;
+}
+
+/* THE WRITER (HTML § 8.4: the document open steps, the document write
+ * steps, close()). open(), write(), writeln() and close() on a document of
+ * its own drive a parser libhtml makes for that document
+ * (os64_html_parser_for_document) in the arena that holds it, which builds
+ * the tree in place: an element a script moves into the page while the
+ * stream is open receives what later writes add, wherever it now is. The
+ * record (DMadeWriter) is the arena's binding's; a call from another binding
+ * of the cluster finds it there, and is refused once that binding has gone
+ * (d_require_active), with nothing touched.
+ *
+ * A written script never runs: the parser marks each one started as it
+ * makes it (D_BINDING_STARTED), so it runs neither now nor when it is
+ * moved into the page, as in other browsers. Where Firefox and the
+ * standard differ, Firefox's order is followed: close() fires
+ * readystatechange ("interactive"), DOMContentLoaded and readystatechange
+ * ("complete") at the document before it returns, and no load; and an
+ * open, write or close of a document while a write or close of it is under
+ * way, from a reaction that one caused, throws InvalidStateError (the
+ * guard, `writing`, held across the parse and the reactions it pops after).
+ * A MutationObserver's callback comes after the write, and may write.
+ *
+ * A write's arguments become strings before anything is parsed, since a
+ * conversion is the page's code. Each is appended as QuickJS holds it: an
+ * ASCII string's own bytes, with no copy, into a buffer the parser keeps,
+ * so a stream of small writes allocates nothing in the binding or the
+ * parser once that has grown. Text libhtml refuses (a NUL, a lone
+ * surrogate) is copied with each such character replaced (d_string).
+ *
+ * A refusal of the parse (its limits are the page parser's: input, work,
+ * depth, the arena) throws from the write that met it what a verb throws
+ * for that status, keeps what was parsed and tells the host
+ * (options.refused); later writes are ignored until open() or close(). An
+ * XML document throws InvalidStateError for all four, as the standard
+ * says. */
+
+/* A write's arguments held as strings without an allocation. */
+#define WRITE_PIECES 4
+
+static const char kWriteRefused[] =
+    "a document a script made could not take all that was written into it; what it took is kept";
+
+static DMadeWriter *writer_find(os64_dom_t *owner, const os64_html_node_t *document)
+{
+    for (DMadeWriter *writer = owner->writers; writer != NULL; writer = writer->next)
+        if (writer->document == document) return writer;
+    return NULL;
+}
+
+/* The record again after the page's code ran: NULL when it is gone, or
+ * another open() has replaced the parser it had. */
+static DMadeWriter *writer_again(os64_dom_t *owner, const os64_html_node_t *document, uint32_t generation)
+{
+    DMadeWriter *writer = writer_find(owner, document);
+    return writer != NULL && writer->generation == generation ? writer : NULL;
+}
+
+static void writer_free(os64_dom_t *owner, DMadeWriter *writer)
+{
+    for (DMadeWriter **at = &owner->writers; *at != NULL; at = &(*at)->next)
+        if (*at == writer) {
+            *at = writer->next;
+            break;
+        }
+    if (writer->parser != NULL) os64_html_parser_abandon(writer->parser);
+    d_free(owner, writer);
+}
+
+/* The parsers are freed and the trees stay as they stand. No script of the
+ * binding runs after its departure or drain, so none could write again. */
+void d_writers_abandon(os64_dom_t *dom)
+{
+    while (dom->writers != NULL) writer_free(dom, dom->writers);
+}
+
+os64_dom_readiness_t d_made_readiness(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    DMadeWriter *writer = writer_find(d_owner(dom, document), document);
+    return writer != NULL ? (os64_dom_readiness_t)writer->readiness : OS64_DOM_COMPLETE;
+}
+
+/* An open parser's mode, else the one its last parser left on the node,
+ * which a document never written was born with: no-quirks. */
+os64_html_quirks_t d_made_quirks(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    DMadeWriter *writer = writer_find(d_owner(dom, document), document);
+    return writer != NULL && writer->parser != NULL ? os64_html_parser_status(writer->parser)->quirks
+                                                    : (os64_html_quirks_t)document->quirks;
+}
+
+/* What open, write and close ask first: the arena's binding still serves
+ * the document, the document is HTML, and no write or close of it is under
+ * way. *out is its record, or NULL; false with the exception thrown. */
+static bool writer_admit(os64_dom_t *owner, JSContext *ctx, const os64_html_node_t *document, DMadeWriter **out)
+{
+    if (!d_require_active(owner, ctx)) return false;
+    if (d_document_type(owner, document) != D_DOCUMENT_HTML) {
+        d_error(ctx, "InvalidStateError", "An XML document is not opened, written or closed");
+        return false;
+    }
+    DMadeWriter *writer = writer_find(owner, document);
+    if (writer != NULL && writer->writing) {
+        d_error(ctx, "InvalidStateError", "The document is being written");
+        return false;
+    }
+    *out = writer;
+    return true;
+}
+
+/* The document open steps from "erase all event listeners and handlers"
+ * on, for an admitted document: its writer, the record new or `writer`
+ * reused, with a new parser; NULL with the exception thrown. The record
+ * and the parser are made, and the listeners' records readied, before
+ * anything changes, so a refusal of any of them leaves the document and an
+ * old parser as they were; a removal refused part way leaves the children
+ * it did not reach, with the new parser open. Each child is removed by a
+ * verb of its own, so an observer gets a record a child where the
+ * standard's "replace all" makes one. The standard's readystatechange for
+ * "loading" is not fired: the erase has just removed every listener that
+ * could hear it, and there is no window for it to reach. */
+static DMadeWriter *writer_open(os64_dom_t *owner, JSContext *ctx, const os64_html_node_t *document,
+                            DMadeWriter *writer)
+{
+    DMadeWriter *made = NULL;
+    if (writer == NULL) {
+        made = d_alloc(owner, sizeof(*made));
+        if (made == NULL) {
+            d_error(ctx, "QuotaExceededError", "document.open quota exceeded");
+            return NULL;
+        }
+        *made = (DMadeWriter){.document = document};
+    }
+    int64_t status = OS64_HTML_OK;
+    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,
+                                                               D_BINDING_STARTED, &status);
+    if (parser == NULL || d_handlers_erase_ready(owner, ctx, document) < 0) {
+        if (parser == NULL) d_html_error(ctx, status);
+        else os64_html_parser_abandon(parser);
+        d_free(owner, made);
+        return NULL;
+    }
+    if (made != NULL) {
+        made->next = owner->writers;
+        owner->writers = writer = made;
+    }
+    if (writer->parser != NULL) os64_html_parser_abandon(writer->parser);
+    writer->parser = parser;
+    /* Zero is no generation: write_pieces' "nothing was written". */
+    if (++owner->writer_generation == 0) ++owner->writer_generation;
+    writer->generation = owner->writer_generation;
+    writer->readiness = OS64_DOM_LOADING;
+    writer->refused = false;
+    d_handlers_erase(owner, document);
+    while (document->first_child != NULL)
+        if (d_tree_change(owner, ctx, D_REMOVE, document, document->first_child, NULL) < 0) return NULL;
+    return writer;
+}
+
+JSValue d_made_open(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document)
+{
+    os64_dom_t *owner = d_owner(dom, document);
+    DMadeWriter *writer;
+    if (!writer_admit(owner, ctx, document, &writer)) return JS_EXCEPTION;
+    if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
+    bool opened = writer_open(owner, ctx, document, writer) != NULL;
+    if (d_reactions_pop(dom, ctx) < 0 || !opened) return JS_EXCEPTION;
+    return d_wrap(owner, ctx, document);
+}
+
+/* One piece of a write appended: libhtml's status, with *thrown set when
+ * the binding threw instead (a string it could not have or copy). */
+static int64_t piece_append(os64_dom_t *dom, JSContext *ctx, os64_html_parser_t *parser, JSValueConst piece,
+                            bool *thrown)
+{
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, piece);
+    if (text == NULL) {
+        *thrown = true;
+        return OS64_HTML_OK;
+    }
+    int64_t status = os64_html_parser_append(parser, text, length);
+    JS_FreeCString(ctx, text);
+    if (status != OS64_HTML_BAD_TEXT) return status;
+    /* Refused before anything was parsed: the text again, made UTF-8. */
+    DString copy;
+    if (!d_string(dom, ctx, piece, &copy)) {
+        *thrown = true;
+        return OS64_HTML_OK;
+    }
+    status = os64_html_parser_append(parser, copy.data, copy.length);
+    d_string_free(dom, &copy);
+    return status;
+}
+
+/* The document write steps from "if the document is an XML document" on,
+ * for `count` pieces already strings. */
+static JSValue write_pieces(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, int count,
+                            const JSValue *pieces, bool line)
+{
+    os64_dom_t *owner = d_owner(dom, document);
+    DMadeWriter *writer;
+    if (!writer_admit(owner, ctx, document, &writer)) return JS_EXCEPTION;
+    if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
+    /* No insertion point: the open steps run first. */
+    if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);
+    bool thrown = writer == NULL;
+    int64_t status = OS64_HTML_OK;
+    uint32_t generation = 0;
+    if (writer != NULL && !writer->refused) {
+        writer->writing = true;
+        generation = writer->generation;
+        for (int i = 0; i < count && status == OS64_HTML_OK && !thrown; i++)
+            status = piece_append(dom, ctx, writer->parser, pieces[i], &thrown);
+        if (line && status == OS64_HTML_OK && !thrown) status = os64_html_parser_append(writer->parser, "\n", 1);
+        if (status < 0) {
+            writer->refused = true;
+            if (owner->options.refused != NULL && d_provider_enter(owner)) {
+                owner->options.refused(owner->options.host_opaque, kWriteRefused);
+                d_provider_leave(owner);
+            }
+        }
+    }
+    int popped = d_reactions_pop(dom, ctx);
+    writer = generation != 0 ? writer_again(owner, document, generation) : NULL;
+    if (writer != NULL) writer->writing = false;
+    if (popped < 0 || thrown) return JS_EXCEPTION;
+    return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
+}
+
+JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, int argc,
+                     JSValueConst *argv, bool line)
+{
+    JSValue few[WRITE_PIECES], *pieces = few;
+    if (argc > WRITE_PIECES) {
+        pieces = d_alloc(dom, sizeof(*pieces) * (size_t)argc);
+        if (pieces == NULL) return d_error(ctx, "QuotaExceededError", "document.write quota exceeded");
+    }
+    int made = 0;
+    JSValue result = JS_UNDEFINED;
+    for (; made < argc; made++) {
+        pieces[made] = JS_ToString(ctx, argv[made]);
+        if (JS_IsException(pieces[made])) {
+            result = JS_EXCEPTION;
+            break;
+        }
+    }
+    if (!JS_IsException(result)) result = write_pieces(dom, ctx, document, argc, pieces, line);
+    for (int i = 0; i < made; i++) JS_FreeValue(ctx, pieces[i]);
+    if (pieces != few) d_free(dom, pieces);
+    return result;
+}
+
+/* close(): the end of the input parsed, then the end's events in Firefox's
+ * order, each at the document, before it returns. A listener may open,
+ * write or close the document again: the record is found again after each
+ * event, and when another open() has replaced its parser the rest are
+ * that parser's to fire. */
+JSValue d_made_close(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document)
+{
+    static const struct {
+        os64_dom_readiness_t readiness;
+        const char *type;
+        bool bubbles;
+    } kEnd[] = {
+        {OS64_DOM_INTERACTIVE, "readystatechange", false},
+        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", true},
+        {OS64_DOM_COMPLETE, "readystatechange", false},
+    };
+    os64_dom_t *owner = d_owner(dom, document);
+    DMadeWriter *writer;
+    if (!writer_admit(owner, ctx, document, &writer)) return JS_EXCEPTION;
+    /* No parser that open() made: close() does nothing. */
+    if (writer == NULL || writer->parser == NULL) return JS_UNDEFINED;
+    if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
+    uint32_t generation = writer->generation;
+    writer->writing = true;
+    os64_html_parser_finish(writer->parser);
+    writer->parser = NULL;
+    int popped = d_reactions_pop(dom, ctx);
+    writer = writer_again(owner, document, generation);
+    if (writer != NULL) writer->writing = false;
+    JSValue result = popped < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    for (size_t i = 0; i < sizeof(kEnd) / sizeof(kEnd[0]) && writer != NULL && !JS_IsException(result); i++) {
+        writer->readiness = (uint8_t)kEnd[i].readiness;
+        JSValue event = d_event_new(owner, ctx, kEnd[i].type, kEnd[i].bubbles, false, true);
+        if (JS_IsException(event) || d_dispatch(owner, ctx, event, document) < 0) result = JS_EXCEPTION;
+        JS_FreeValue(ctx, event);
+        writer = writer_again(owner, document, generation);
+    }
+    /* Done, or stopped by a throw: either way the document is complete. */
+    if (writer != NULL) writer_free(owner, writer);
+    return result;
 }
 
 /* The DOMImplementation whose `this` this is: the registry entry of its

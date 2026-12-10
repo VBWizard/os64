@@ -1468,6 +1468,9 @@ static bool departure_busy(const os64_dom_t *dom)
 
 static void departure_detach(os64_dom_t *dom)
 {
+    /* No script of this binding runs again to close what it opened, and
+     * the arena may go before the binding does. */
+    d_writers_abandon(dom);
     d_observing_release(dom);
     /* Keep copied configuration and cached values; none of these host
      * callbacks or opaque pointers may outlive a successful finish. */
@@ -1481,6 +1484,7 @@ static void departure_detach(os64_dom_t *dom)
     dom->options.timing = NULL;
     dom->options.zoom = NULL;
     dom->options.broken = NULL;
+    dom->options.refused = NULL;
     dom->options.failed = NULL;
     dom->options.entropy = NULL;
     dom->options.focus = NULL;
@@ -1745,6 +1749,7 @@ static void binding_drain(os64_dom_t *dom)
 {
     if (dom == NULL || dom->closed) return;
     dom->closed = true;
+    d_writers_abandon(dom);
     d_observing_release(dom);
     d_observers_member_gone(dom);
     d_location_exotic_drain(dom);

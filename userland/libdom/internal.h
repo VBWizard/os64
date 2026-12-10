@@ -418,6 +418,29 @@ struct DTimer {
  * frame_watch). FRAME_RUN: a node of the removed run the removal watch is
  * reading, set and cleared within that one call. */
 enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4 };
+/* A document of its own's WRITER (implementation.c, THE WRITER): the
+ * parser its open() made, on the `writers` list of the binding whose arena
+ * holds the document, from that open until close() has fired its events,
+ * or the binding goes. Another open() reuses the record with a new parser.
+ * During close()'s events the record outlives its parser (NULL then), for
+ * `readiness`. `generation` is new at every open, drawn from the binding's
+ * count so that a record freed and another made never share one: a caller
+ * whose events or reactions let a script reopen or close the document, or
+ * the binding go, finds the record again by document and generation.
+ * `writing` is a write or close under way, its parse and the reactions
+ * pop after it, which refuses another open, write or close of this
+ * document; `refused` is a parse its limits ended, whose later writes are
+ * ignored until open() or close(). */
+typedef struct DMadeWriter DMadeWriter;
+struct DMadeWriter {
+    DMadeWriter *next;
+    const os64_html_node_t *document;
+    os64_html_parser_t *parser;
+    uint32_t generation;
+    uint8_t readiness;
+    bool writing;
+    bool refused;
+};
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node, *submitter;
@@ -869,9 +892,13 @@ struct os64_dom {
      * page hands over (url.c). */
     DValue *iterator_symbol;
     /* DOMImplementation (implementation.c): its prototype, and how many
-     * documents of their own it has made, none of which has a window. */
+     * documents of their own it has made, none of which has a window; the
+     * writers of those in its arena that open() opened (THE WRITER), and
+     * the generation the next open gives one. */
     DValue *implementation_prototype;
     size_t documents;
+    DMadeWriter *writers;
+    uint32_t writer_generation;
     /* A script's requests (slice 2): DOMException's prototype, the host's
      * network, the requests out with the next token, and how many engine
      * values they hold (the registry's fourth list). */
@@ -1455,6 +1482,16 @@ int d_event_kind(const char *type);
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
                             const char *name);
+/* HTML's "erase all event listeners and handlers" over `document` and its
+ * shadow-including descendants, in two steps so that a refusal changes
+ * nothing: d_handlers_erase_ready makes every record the erase needs (a
+ * handler content attribute nobody has looked at yet gets its slot), 0 or
+ * -1 with QuotaExceededError thrown; d_handlers_erase then removes every
+ * listener, with immediate effect, and empties every handler, leaving a
+ * content attribute deactivated until it is set again. Nothing else, the
+ * window included, is touched. */
+int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
+void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document);
 /* Script-mode dispatch from inside a script: listeners run as nested calls,
  * their exceptions are reported and the next one runs. Answers 1 when the
  * default was not prevented, 0 when it was, -1 with an exception pending
@@ -2117,6 +2154,20 @@ int d_document_templates(os64_dom_t *, JSContext *, const os64_html_node_t *);
 /* The kind of document `node` is (D_DOCUMENT_*); a node that is no
  * document is the window's kind. */
 int d_document_type(os64_dom_t *dom, const os64_html_node_t *node);
+/* THE WRITER (implementation.c): open(), write() and writeln(), and close()
+ * on a document of its own, whose writer the binding of its arena keeps,
+ * whichever binding's method was called; each answers what the member
+ * answers, or JS_EXCEPTION with the exception thrown. A document of its
+ * own's readiness and mode, as they read while it is written and after.
+ * d_writers_abandon frees a binding's writers, their trees left as they
+ * stand; a second call finds none. */
+JSValue d_made_open(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
+JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, int argc,
+                     JSValueConst *argv, bool line);
+JSValue d_made_close(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
+os64_dom_readiness_t d_made_readiness(os64_dom_t *dom, const os64_html_node_t *document);
+os64_html_quirks_t d_made_quirks(os64_dom_t *dom, const os64_html_node_t *document);
+void d_writers_abandon(os64_dom_t *dom);
 /* An interface object for a prototype a row made (WebIDL § 3.7): its
  * `prototype` and the prototype's `constructor` and Symbol.toStringTag
  * (`name`). `constructor` makes an instance, given new.target, and refuses
