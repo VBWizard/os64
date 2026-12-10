@@ -1962,6 +1962,36 @@ writer refusing only its own binding's Location, History, Navigator,
 PluginArray and MimeTypeArray is a DEBTS row, and so is the queue's
 charge to the receiver, which nothing bounds.
 
+**As built (F.18, #878): a port moves.** A `MessagePort` in a transfer
+list, through the window's `postMessage`, a port's or `structuredClone`,
+moves to where the record is read, entangled still. The writer (clone.c)
+numbers the list before the value is walked, refusing an object met twice
+or one that is neither an ArrayBuffer nor a port, and takes each entry as
+it stands after the walk, whose getters may close or send a port: one
+closed or shipped refuses the clone whole, and a refused clone ships
+nothing. A port's own door refuses the port itself, and a message carrying
+its partner is HTML's doomed message, never made. Once the write has
+succeeded `d_clone_detach` ships each port (`d_port_ship`, message.c):
+what it was sent and has not run leaves its binding's queue for its own
+list, in order, and the shipped original is inert, delivering nothing and
+closing to no effect. The reader makes a new port in the receiving realm
+(`d_port_arrive`), and once the event exists `d_clone_land` gives it the
+partner and the waiting list, not started; the event's `ports` is those
+ports, frozen, in list order, and `MessageEventSource` takes a port. A
+record freed unread (a target origin no window has, a departed target, a
+refused event) gives its ports up at once (`d_port_give_up`), each
+disentangled and what waited for it freed in one loop (`messages_free`)
+at a constant depth of C stack however long a chain of ports a page
+builds. A port's mark traces the ports the messages on its own list carry,
+so a cycle of ports held only by such messages is the engine's to collect.
+A port's message is its poster binding's memory wherever it waits, and
+goes back to that binding when freed. The record carries the port object,
+which serves windows of one runtime; a port to a worker is W3's (DEBTS).
+`tools/test_dom_port_transfer.inc` is the proof, its one-window cases run
+in a cluster member and in a standalone binding, with the scripted host's
+port between frames and `/tests/pages/frames-port.html`; WPT's
+webmessaging/ joins the runner, its frame pages excluded by name.
+
 **The `storage` event** is queued for other eligible documents sharing
 the storage area; it is not a synchronous callback in the writing task.
 Same-origin frames share the top-level context's sessionStorage, while
