@@ -316,6 +316,11 @@ of the lifecycle table, run with frames off and on
 (`YONDER_SHEET_RULES_ONLY=1` runs them alone);
 `tools/test_yonder_sheet_rules_mutants.py` breaks each rule.
 
+The acceptance page's steps 38, 39 and 42 count a `style`'s `load` from
+the window's `load`, and yonder fires the window's first, an order older
+than SR.3 (DEBTS.md, "A sheet's `load` fires after the window's `load`"):
+those three steps follow that row, and the rest of the page is SR.3's.
+
 ## 7. Slices
 
 | Slice | What | Proof |
