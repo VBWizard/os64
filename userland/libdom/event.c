@@ -3059,23 +3059,35 @@ int d_error_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 /* MESSAGE EVENTS (HTML § 9.3.2): MessageEvent, which a posted message's
  * message and messageerror are (message.c fires them). Its attributes are
  * the Event's own record. A MessageEvent's ports are a frozen array of
- * MessagePorts, which this browser does not have, so every one is empty and
- * a non-empty list is a TypeError; its source is a window or null. */
+ * MessagePorts, those a message carried or those its constructor or
+ * initMessageEvent was given; its source is a window, a MessagePort or
+ * null. */
 
 enum { G_DATA, G_ORIGIN, G_LAST_EVENT_ID, G_SOURCE, G_PORTS, G_INIT };
 
-/* An empty array, frozen: what Object.freeze leaves of one (its length not
- * writable, and the array not extensible). */
-static JSValue frozen_empty(JSContext *ctx)
+JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count)
 {
     JSValue array = JS_NewArray(ctx);
     if (JS_IsException(array)) return array;
-    if (JS_DefinePropertyValueStr(ctx, array, "length", JS_NewInt32(ctx, 0), 0) < 0 ||
+    /* What Object.freeze leaves: each element neither writable nor
+     * configurable, the length not writable, the array not extensible. */
+    for (size_t i = 0; i < count; i++)
+        if (JS_DefinePropertyValueUint32(ctx, array, (uint32_t)i, JS_DupValue(ctx, values[i]),
+                                         JS_PROP_ENUMERABLE) < 0) {
+            JS_FreeValue(ctx, array);
+            return JS_EXCEPTION;
+        }
+    if (JS_DefinePropertyValueStr(ctx, array, "length", JS_NewInt64(ctx, (int64_t)count), 0) < 0 ||
         JS_PreventExtensions(ctx, array) < 0) {
         JS_FreeValue(ctx, array);
         return JS_EXCEPTION;
     }
     return array;
+}
+
+static JSValue frozen_empty(JSContext *ctx)
+{
+    return d_frozen_array(ctx, NULL, 0);
 }
 
 /* A MessageEvent's record set: the values taken. */
@@ -3121,28 +3133,32 @@ static os64_dom_t *ui_window(os64_dom_t *dom, JSValueConst value)
     return NULL;
 }
 
-/* MessageEventSource accepts a native Window identity. MessagePort and
- * ServiceWorker sources require their own adapters. */
+/* MessageEventSource accepts a native Window identity or a MessagePort,
+ * either kept as it is. This browser has no ServiceWorker. */
 static JSValue message_source(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
     if (JS_IsUndefined(value) || JS_IsNull(value)) return JS_NULL;
+    if (d_port_state(value) != 0) return JS_DupValue(ctx, value);
     os64_dom_t *window = ui_window(dom, value);
-    if (!window) return JS_ThrowTypeError(ctx, "A MessageEvent's source is a Window or null");
+    if (!window) return JS_ThrowTypeError(ctx, "A MessageEvent's source is a Window, a MessagePort or null");
     return d_window_identity(window, ctx);
 }
 
-/* ports: a sequence of MessagePorts, which must therefore be empty, as a
- * new frozen array. */
+/* ports: a sequence of MessagePorts, as a new frozen array. */
 static JSValue message_ports(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
-    if (!JS_IsUndefined(value)) {
-        JSValue *items;
-        size_t count;
-        if (d_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return JS_EXCEPTION;
-        d_sequence_free(ctx, items, count);
-        if (count != 0) return JS_ThrowTypeError(ctx, "A MessageEvent's ports are MessagePorts");
-    }
-    return frozen_empty(ctx);
+    if (JS_IsUndefined(value)) return frozen_empty(ctx);
+    JSValue *items;
+    size_t count;
+    if (d_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return JS_EXCEPTION;
+    for (size_t i = 0; i < count; i++)
+        if (d_port_state(items[i]) == 0) {
+            d_sequence_free(ctx, items, count);
+            return JS_ThrowTypeError(ctx, "A MessageEvent's ports are MessagePorts");
+        }
+    JSValue array = d_frozen_array(ctx, items, count);
+    d_sequence_free(ctx, items, count);
+    return array;
 }
 
 /* initMessageEvent's members past data, converted in its arguments' order:
@@ -3193,12 +3209,15 @@ static JSValue message_event_member(JSContext *ctx, JSValueConst self, int argc,
 }
 
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source)
+                            JSValueConst source, JSValue ports)
 {
     JSValue object = d_event_new_proto(dom, ctx, dom->message_prototype->value, type, false, false, true);
     JSValue text = JS_IsException(object) ? JS_EXCEPTION : JS_NewString(ctx, origin);
     JSValue empty = JS_IsException(text) ? JS_EXCEPTION : JS_NewString(ctx, "");
-    JSValue ports = JS_IsException(empty) ? JS_EXCEPTION : frozen_empty(ctx);
+    if (JS_IsException(empty)) {
+        JS_FreeValue(ctx, ports);
+        ports = JS_EXCEPTION;
+    } else if (JS_IsUndefined(ports)) ports = frozen_empty(ctx);
     if (JS_IsException(ports)) {
         JS_FreeValue(ctx, data);
         JS_FreeValue(ctx, text);

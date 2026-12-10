@@ -16254,6 +16254,23 @@ static void frames_turns_cases(void) {
     check(task.reads<=11.0 && task.script_reads<=9.0,name);
     probe_drop();
     followup_cases();
+    /* A port a page posts itself through the window door arrives in the
+     * message's ports, what was queued for it follows it there, and a
+     * message over it carries a further port that works. */
+    probe_page("<p id=out>-</p><script>var log=[];function note(n){log.push(n);"
+               "document.getElementById('out').textContent=log.join('|')}"
+               "var c=new MessageChannel(),k=new MessageChannel();c.port1.postMessage('followed');"
+               "k.port1.onmessage=function(m){note(m.data)};"
+               "onmessage=function(e){e.ports[0].onmessage=function(m){"
+               "if(m.ports.length){m.ports[0].postMessage('over the carried port');return}"
+               "note(e.data+' '+m.data);c.port1.postMessage('carry',[k.port2])}};"
+               "postMessage('carried','*',[c.port2])</script>",true);
+    for (int i=0;i<6;i++) turns_pass();
+    snprintf(name,sizeof(name),"turns (%s): a port posted through the window door brings its message with it, "
+             "and carries a further port",mode);
+    check(probe_text_is("out","carried followed|over the carried port"),name);
+    if (!probe_text_is("out","carried followed|over the carried port")) printf("  saw %s\n",probe_text_of("out"));
+    probe_drop();
     if (!s_frames_switch)
         return;
     handon_cases();
@@ -16311,6 +16328,33 @@ static void frames_turns_cases(void) {
     script_turn();
     check(probe_text_is("out","a message|a port|root timer|a timer|a interval|a interval|a frame"),
           "turns: and runs in it");
+    probe_drop();
+
+    /* A PORT BETWEEN WINDOWS: the page hands frame a a port; a's timer then
+     * posts the page a window message, and later a message over the port.
+     * Each lands on the idle page's queue from a's task, and the port's is
+     * heard within the passes the window's took. */
+    check(turns_open(),"turns: a port's page");
+    check(frames_js("var ch=new MessageChannel();ch.port1.onmessage=function(e){note('port '+e.data)};"
+                    "onmessage=function(e){note('window '+e.data)};"
+                    "A.onmessage=function(e){A.held=e.ports[0];A.held.start();note('a has it')};"
+                    "A.postMessage('take','*',[ch.port2]);"
+                    "A.setTimeout(function(){A.parent.postMessage('w','*')},10);"
+                    "A.setTimeout(function(){A.held.postMessage('p')},20)"),
+          "turns: the page sends frame a a port and arms a's two posts");
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","a has it"),"turns: frame a holds the port");
+    int window_passes=0, port_passes=0;
+    now_ms+=10;
+    for (int i=1;i<=6 && window_passes==0;i++) { turns_pass(); if (probe_text_is("out","a has it|window w")) window_passes=i; }
+    now_ms+=10;
+    for (int i=1;i<=6 && port_passes==0;i++) {
+        turns_pass();
+        if (probe_text_is("out","a has it|window w|port p")) port_passes=i;
+    }
+    printf("turns: frame a's window message heard in %d passes, its port message in %d\n",window_passes,port_passes);
+    check(window_passes>0 && port_passes>0 && port_passes<=window_passes,
+          "turns: a frame's message over a port wakes the idle page as its window message does");
     probe_drop();
 
     /* ROUND ROBIN: the root and both frames busy run root, a, b, root ...

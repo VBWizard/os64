@@ -2,15 +2,15 @@
 
 [IFRAME_TRACKER.csv](IFRAME_TRACKER.csv) records the implementation of
 [IFRAME.md](IFRAME.md), initially as **14 proposed mergeable slices**.
-F1/F2/F3 remain dependency stages; `F.1` through `F.14` and `F.17`
-identify individual implementation slices, and `F.15` and `F.16` two
-follow-ups. Child tasks use `F.n.m` (for example `F.4.1`) and
+F1/F2/F3 remain dependency stages; `F.1` through `F.14`, `F.17` and
+`F.18` identify individual implementation slices, and `F.15` and `F.16`
+two follow-ups. Child tasks use `F.n.m` (for example `F.4.1`) and
 appear beneath their parent. The design refresh merged as PR #528; design
 approval does not complete implementation.
 
 | Stage | Slices | Scope |
 |---|---|---|
-| F1 | F.1–F.5, F.17 | Realms and service routing; ownership/adoption; retirement; proxy security; publication; messaging |
+| F1 | F.1–F.5, F.17, F.18 | Realms and service routing; ownership/adoption; retirement; proxy security; publication; messaging; a port through postMessage |
 | F2 | F.6–F.11 | The Page tree; a frame's birth and load; fairness and budgets; rendering; input; the record, acceptance and enabling |
 | F3 | F.12–F.14 | Memory-fed documents; sandbox enforcement; coherent storage/events |
 

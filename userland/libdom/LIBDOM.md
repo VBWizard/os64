@@ -1962,7 +1962,9 @@ posted after a timer fell due waits for that timer, which may add its
 listener; else the clone is read in the target's
 realm and a MessageEvent `message` fired at window, with its data, the
 poster's origin, the poster's WindowProxy as `source`, `lastEventId` ""
-and an empty frozen `ports`; a copy the reader refuses with a catchable
+and a frozen `ports`: the MessagePorts its transfer list carried, in list
+order, empty when it carried none (A port moves, below, and IFRAME.md
+§ As built (F.18)); a copy the reader refuses with a catchable
 exception fires `messageerror` instead, which no page reaches today (every
 interface a record names exists where it is read, and the reader's other
 refusals, memory and the deadline, end the task; `message.c` says so). A
@@ -1970,9 +1972,23 @@ message a message's task posts is a later task. The queue's
 nodes are the binding's memory; the poster's window each message holds is
 the registry's sixth list. **MessageEvent**'s constructor reads its init's
 members in name order (`data`, `lastEventId`, `origin`, `ports`, `source`);
-`ports` must be empty, there being no MessagePort, and `source` must be the
-window or null; `initMessageEvent` too, and `createEvent('MessageEvent')`
-makes one.
+`ports` is a sequence of MessagePorts, frozen as the event's, and `source`
+a window, a MessagePort or null; `initMessageEvent` too, and
+`createEvent('MessageEvent')` makes one.
+
+**A port moves.** A MessagePort in a transfer list, of either door or of
+`structuredClone`, moves (`message.c` § A PORT MOVES): the clone is
+written whole first, a port closed or already sent a DataCloneError, a
+port in its own `postMessage` list a DataCloneError and its partner in
+the list a message delivered nowhere; then the sent port is shipped (its
+queued messages leave the window's queue for its own list, and the sent
+object is inert from then on), and the reader makes the receiver's realm a new
+port that takes the partner, the list and the place in it. A message
+freed unread gives its ports up: the partners are disentangled and what
+waited for the ports dropped, at once and at a constant depth, so a
+chain of ports inside ports frees without recursion. A port in flight is
+held by its record and by nothing else, so a cycle of ports nothing else
+reaches is the engine's to collect.
 
 **Idle callbacks.** `requestIdleCallback(callback, {timeout})` answers a
 handle and puts the callback on the window's list; `cancelIdleCallback`

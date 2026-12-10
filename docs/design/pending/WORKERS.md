@@ -133,7 +133,8 @@ hosts, read 11/07).*
     honest: `navigator.serviceWorker` stays undefined so registration is
     feature-tested away), module workers (`type: "module"`: 0 hosts;
     DEBTS "no module workers"), nested workers (`Worker` inside a
-    worker), `MessagePort` transfer (W3, with frames: IFRAME.md § Workers),
+    worker), `MessagePort` transfer to a worker (W3; between windows,
+    IFRAME.md's F.18),
     `OffscreenCanvas` (33 hosts mention it, every one feature-tested; a
     canvas on another thread is the canvas design's), `WebAssembly` (12
     hosts), `BroadcastChannel`, `IndexedDB` and the Cache API in a
@@ -179,7 +180,8 @@ hosts, read 11/07).*
   cloneable (blob.c's `DBlob`, bytes the binding owns).
 - **Messages.** message.c: `window.postMessage` to itself and
   `MessageChannel`/`MessagePort` (11/07), one queue of tasks run by the
-  host (`os64_dom_message_fire`), a port in a transfer list refused.
+  host (`os64_dom_message_fire`); a port in a transfer list moves to the
+  receiving window of the same runtime (IFRAME.md's F.18).
 - **Fetch.** libdom's fetch.c and xhr.c ask yonder through providers;
   yonder's `request_job` submits to the pool with the page's origin and
   serial; the answer arrives through `yonder_fetch_pipe_t` (head, body
@@ -530,7 +532,7 @@ lands.
 | W0 | blob URLs: the store, `URL.createObjectURL`/`revokeObjectURL` on window (and workers when they exist), yonder's door for every request kind, `<img src=blob:>`, `<a download href=blob:>` through the download path, `fetch`/XHR of one; the kernel's sized thread as a separate PR if Chris rules for it | `FileAPI/url/`; the scripted-page host's blob cases; a blob picture shown in QEMU | Opus; Chris for the kernel PR |
 | W1 | the pool and the worker's loop (yonder worker.c); the binding's kinds and the exposure table; `Worker`, `DedicatedWorkerGlobalScope`, `WorkerLocation`, `WorkerNavigator`; the packed clone; messages both ways; `terminate`, `close`, departure, errors, the budget; the record and the kept script | `workers/` less `importscripts_*` and the module and shared pages; the DOM host's two-thread fixture; the scripted-page host's worker cases | Opus; **Fable reads** the pool's lifetimes, the packed clone and the class-id rule before Codex; the libjs owner audits libjs for two runtimes on two threads |
 | W2 | the fetch relay: `fetch`, `XMLHttpRequest` (async and sync), `importScripts`, the pipe's reader on the worker's thread, blob and data answers, a worker ending mid-request | `importscripts_*`, `fetch/api/basic/*.any.worker.html` and the XHR pages' worker variants; the scripted-page host's relay cases | Opus; **Fable reads** the pipe's two-thread release before Codex |
-| W3 | `MessagePort` transfer to a worker and (with IFRAME.md's F1) to a frame: a port's queue crossing runtimes as packed messages, entanglement across threads; lifts message.c's refusal once for both | `webmessaging/` with ports, `workers/` port pages | Opus, after F1; Fable reads |
+| W3 | `MessagePort` transfer to a worker: a port's queue crossing runtimes as packed messages, entanglement across threads. A port between windows of one runtime moves since IFRAME.md's F.18 (its § postMessage, As built (F.18)); what W3 adds is the packed form and the second thread | `workers/` port pages, `webmessaging/`'s worker pages | Opus, after F1; Fable reads |
 
 W0 first and alone: it is small, 112 hosts call it with no worker in
 sight, and both challenge pages need it before they need anything else

@@ -35,6 +35,9 @@
 026.html	Cloning objects with getter properties
 027.html	Cloning objects, preserving sharing
 029.html	Check that getters don't linger after deletion wrt cloning
+# A MessageChannel's port carrying the clone (IFRAME.md § As built (F.18)).
+023.html	Object cloning: own properties only, don't follow prototype
+024.html	Object cloning: throw an exception if function values encountered
 [excluded]
 011.html	needs a canvas's ImageData, which this browser does not have
 028.html	needs a canvas's ImageData, which this browser does not have
@@ -44,9 +47,7 @@
 019.html	needs a frame (IFRAME.md, Tier 1)
 020.html	needs a frame (IFRAME.md, Tier 1)
 021.html	needs a frame (IFRAME.md, Tier 1)
-023.html	needs MessageChannel (ports, beyond P2b's without-ports postMessage)
-024.html	needs MessageChannel (ports, beyond P2b's without-ports postMessage)
-025.html	needs MessageChannel and Worker (ports and workers, which this browser does not have)
+025.html	needs Worker, which this browser does not have (its window half passes)
 [passing]
 001.html	resolving broken url
 002.html	resolving url with stuff in host-specific
@@ -72,6 +73,8 @@
 013.html	loop in object in structured clone
 014.html	structured clone vs reference
 015.html	different origin
+023.html	Object cloning: own properties only, don't follow prototype
+024.html	Object cloning: throw an exception if function values encountered
 026.html	Cloning objects with getter properties
 027.html	Cloning objects, preserving sharing
 029.html	Check that getters don't linger after deletion wrt cloning

@@ -168,7 +168,7 @@ static void fm_target_origin_cases(CeFixture *f, unsigned mode)
         "frame messages: an opaque '/' matches its own window");
 }
 
-/* The clone across realms: a transferred buffer, a refused port, and an
+/* The clone across realms: a transferred buffer, a closed port refused, and an
  * unserializable message, whose DataCloneError is of the realm of the
  * function that was called (WebIDL runs an operation in its function's
  * realm; Firefox 161 throws the frame's for a parent's same-origin
@@ -179,14 +179,14 @@ static void fm_clone_cases(CeFixture *f)
     os64_dom_t **b = f->bindings;
     fm_script(ce_realms[0],
         "const buf=new ArrayBuffer(8);new Uint8Array(buf)[3]=7;PB.postMessage({buf},'*',[buf]);assert(buf.byteLength===0);"
-        "const ch=new MessageChannel(),kept=new ArrayBuffer(4);let e;"
+        "const ch=new MessageChannel(),kept=new ArrayBuffer(4);let e;ch.port1.close();"
         "try{PB.postMessage(kept,'*',[kept,ch.port1])}catch(x){e=x}assert(e&&e.name==='DataCloneError'&&kept.byteLength===4);"
         "e=null;try{PC.postMessage(()=>1,'*')}catch(x){e=x}"
         "assert(e&&e.name==='DataCloneError'&&e instanceof PC.DOMException&&!(e instanceof DOMException),"
         "'same origin: thrown in the method\\'s realm');"
         "e=null;try{PB.postMessage(()=>1,'*')}catch(x){e=x}"
         "assert(e&&e.name==='DataCloneError'&&e instanceof DOMException,'across origins: thrown in the caller');",
-        "frame messages: transfer, a refused port, and an unserializable message");
+        "frame messages: transfer, a closed port refused, and an unserializable message");
     check(b[1]->messages_held == 1 && b[2]->messages == NULL, "frame messages: only the transfer was queued");
     check(fm_fire(b[1]) && fm_empty(b[1]), "frame messages: the transfer's task runs");
     fm_script(ce_realms[1],

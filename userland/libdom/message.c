@@ -26,13 +26,14 @@
  *     poster's own origin (the default), and anything else must parse as
  *     an absolute URL, whose origin it is, or the call is a SyntaxError
  *     before the message is serialized. Then the message is written (the
- *     clone, clone.c), its transfer list's buffers detached, and queued at
+ *     clone, clone.c), its transfer list's buffers detached and ports
+ *     shipped (§ A PORT MOVES below), and queued at
  *     the target window: one task per message, oldest first, run by the
  *     host (os64_dom_message_fire). The message keeps the poster's origin,
  *     serialized, and its WindowProxy as the source.
  *   - A target whose document is no longer active is posted nothing: the
  *     call returns undefined, before the message is written or after, and
- *     detaches nothing. Unlike HTML a message to one is not serialized, so
+ *     detaches and ships nothing. Unlike HTML a message to one is not serialized, so
  *     it throws no DataCloneError. A poster or a current realm whose own
  *     document is no longer active, at the call or during it, refuses with
  *     InvalidStateError, as a retired activity's calls do; the target is
@@ -49,7 +50,7 @@
  *     no page can tell. Otherwise the clone is read in the target's realm
  *     and a MessageEvent `message` is fired at the window, its data the
  *     copy, its origin and source the poster's, its lastEventId "" and its
- *     ports empty; a copy the reader refuses with an exception a script
+ *     ports those the message carried; a copy the reader refuses with an exception a script
  *     could catch fires `messageerror` instead, with the same origin and
  *     source and no data. No page can reach that today: yonder gives every
  *     binding one Modern Web switch, so every interface a record names
@@ -64,26 +65,49 @@
  *
  * MESSAGE CHANNELS (HTML § 9.4): `new MessageChannel()` makes two
  * entangled MessagePorts; what one posts goes to the other, a MessageEvent
- * with no origin, no source and no ports, fired at the port receiving it.
- * A port's messages ride the window's queue above as tasks of their own,
- * so the host runs them as it runs the window's (os64_dom_message_fire),
- * each port's in the order sent; a port that has not started (start(), or
- * its onmessage set) keeps what it is sent on a list of its own until it
- * does, and those join the queue then, behind whatever was posted
- * meanwhile, as the standard's separate task sources allow. Each port
- * holds its partner, traced, so an entangled pair lives while either is
- * reachable, as a scheduler's channel must (React posts to one port and
- * hears on the other); a queued message holds the port it goes to until
- * its task runs. close() disentangles the pair: what is posted after goes
- * nowhere, and what reached the closed port is dropped. A MessagePort in a
- * transfer list is refused (DEBTS.md).
+ * with no origin and no source, fired at the port receiving it. A port's
+ * messages ride its window's queue above as tasks of their own, so the
+ * host runs them as it runs the window's (os64_dom_message_fire), each
+ * port's in the order sent; a port that has not started (start(), or its
+ * onmessage set) keeps what it is sent on a list of its own until it does,
+ * and those join the queue then, behind whatever was posted meanwhile, as
+ * the standard's separate task sources allow. Each port holds its partner,
+ * traced, so an entangled pair lives while either is reachable, as a
+ * scheduler's channel must (React posts to one port and hears on the
+ * other); a queued message holds the port it goes to until its task runs.
+ * close() disentangles the pair: what is posted after goes nowhere, and
+ * what reached the closed port is dropped.
  *
- * The queue's nodes are the receiving binding's memory, whichever window
- * posted them, and nothing bounds them (DEBTS.md); a message's clone is the
- * engine's, charged as the page's own values are; the poster's window each
- * holds is one of the registry's values (messages_held). A port's message
- * holds its port instead, an engine value no registry counts, freed with
- * the message (d_message_drain at teardown).
+ * A PORT MOVES (HTML § 9.4.4's transfer steps): either door's transfer
+ * list may hold ports, which the message carries (clone.c § TRANSFER) and
+ * which arrive as new ports in the receiving window, its event's ports.
+ *   - Shipped once the post commits (d_port_ship): the sent port leaves its
+ *     binding's list of ports, what was queued for it leaves the queue for
+ *     its own list, in order, and it is inert from then on, as other
+ *     browsers have it: start, close and postMessage on it do nothing and
+ *     it hears nothing. Its partner still holds it, so what the partner
+ *     posts meanwhile waits on that list.
+ *   - Landed when the receiving task's event is made (d_port_land): the
+ *     arrived port takes the partner, which now holds it instead, and the
+ *     waiting messages, not started. A message posted to a partner that a
+ *     getter sent on during the post follows it.
+ *   - Given up when the message carrying it is freed unread (dropped,
+ *     refused at its task, or its window departed): disentangled, its
+ *     messages dropped, as if it had arrived and been closed. A message
+ *     whose list holds the port it is posted to is serialized, its ports
+ *     shipped, and given up whole (HTML's doomed message). So is one
+ *     whose port a getter ships during its own post, where HTML fixes the
+ *     target before serializing and would deliver it.
+ *
+ * The window's queue nodes are the receiving binding's memory, whichever
+ * window posted them, and nothing bounds them (DEBTS.md); a port's are the
+ * memory of the binding whose port posted them, and stay so wherever the
+ * port they go to lands, since d_free charges a block back to the binding
+ * that made it. A message's clone is the engine's, charged as the page's
+ * own values are; the poster's window each window message holds is one of
+ * the registry's values (messages_held). A port's message holds its port
+ * instead, an engine value no registry counts, freed with the message
+ * (d_message_drain at teardown).
  *
  * THE BINDING'S OWN TASKS ride the same queue (d_message_task): a node
  * with a `run` holds the object its task is for (a FileReader), as a
@@ -324,15 +348,15 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
         } else target->messages_held++;
     }
     /* Written after every argument and the targetOrigin, so a refusal of
-     * either detaches nothing. */
+     * either detaches and ships nothing. */
     if (converted > 0) {
         message->clone = d_clone_write(current, ctx, argv[0], transfer, count);
         if (message->clone == NULL) converted = -1;
     }
     /* Serialization can run getters that retire any of the three. */
     if (converted > 0) converted = post_live(poster, current, target, ctx);
-    /* Posted: the transfer list is the message's now. */
-    if (converted > 0) d_clone_detach(ctx, transfer, count);
+    /* Posted: the transfer list is the message's now, its ports shipped. */
+    if (converted > 0) d_clone_detach(ctx, message->clone, transfer, count);
     d_sequence_free(ctx, transfer, count);
     if (converted <= 0) {
         if (message != NULL) message_free(target, message);
@@ -372,12 +396,23 @@ static JSValue message_make(os64_dom_t *dom, JSContext *ctx, void *arg)
     bool port = !JS_IsUndefined(message->port);
     const char *origin = port ? "" : message->origin;
     JSValueConst source = port ? JS_NULL : message->source;
+    /* The ports the message carries arrive with the copy and are its
+     * event's ports, entangled only once the event exists: a refusal
+     * before then frees the record, which gives them up. */
     JSValue data = d_clone_read(dom, ctx, message->clone);
-    if (!JS_IsException(data))
-        return d_message_event_new(dom, ctx, "message", data, origin, source);
+    if (!JS_IsException(data)) {
+        JSValue ports = d_clone_ports(ctx, message->clone);
+        if (JS_IsException(ports)) {
+            JS_FreeValue(ctx, data);
+            return JS_EXCEPTION;
+        }
+        JSValue event = d_message_event_new(dom, ctx, "message", data, origin, source, ports);
+        if (!JS_IsException(event)) d_clone_land(ctx, message->clone);
+        return event;
+    }
     if (!d_exception_catchable(ctx)) return JS_EXCEPTION;
     JS_FreeValue(ctx, JS_GetException(ctx));
-    return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source);
+    return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);
 }
 
 static DValue *port_target(JSValueConst port);
@@ -450,10 +485,20 @@ static JSClassID port_slot, channel_slot;
 
 typedef struct DPort {
     DValue target;              /* first: the plain target's entry, in the object */
+    /* The binding whose realm made the port. A shipped port keeps it, since
+     * its engine is that binding's and it was listed in that binding's
+     * ports, but its messages are no longer that binding's to deliver. */
     os64_dom_t *dom;
     JSValue partner;            /* the entangled port, traced; JS_UNDEFINED once disentangled */
-    bool started, closed;
-    DMessage *pending, *pending_last;   /* sent before it started; each holding no port */
+    /* Shipped: sent in a transfer list, the port a record carries, which
+     * leaves its binding's list of ports and is inert from then on, as
+     * other browsers have it; detached is closed or shipped. */
+    bool started, closed, shipped;
+    /* What it was sent and has not started on, or was sent while it was
+     * shipped, in order, each holding no port; and how many of those
+     * carry ports of their own, which port_mark traces. */
+    DMessage *pending, *pending_last;
+    size_t pending_ports;
     struct DPort *previous, *next;      /* weak membership in dom->ports */
 } DPort;
 
@@ -466,18 +511,111 @@ static DPort *port_of(JSValueConst value)
     return JS_GetOpaque(value, os64_js_class_id(&port_slot));
 }
 
-/* The entry a port's message is dispatched at, or NULL once it closed. */
+static JSValue port_new(os64_dom_t *dom, JSContext *ctx);
+
+int d_port_state(JSValueConst value)
+{
+    DPort *p = port_of(value);
+    return p == NULL ? 0 : p->closed || p->shipped ? -1 : 1;
+}
+
+/* The entry a port's message is dispatched at, or NULL once it is
+ * detached. */
 static DValue *port_target(JSValueConst port)
 {
     DPort *p = port_of(port);
-    return p != NULL && !p->closed ? &p->target : NULL;
+    return p != NULL && !p->closed && !p->shipped ? &p->target : NULL;
+}
+
+static bool same_object(JSValueConst a, JSValueConst b)
+{
+    return JS_IsObject(a) && JS_IsObject(b) && JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(b);
+}
+
+/* A message, holding no port, put at the end of the port's own list. */
+static void pending_append(DPort *p, DMessage *message)
+{
+    message->next = NULL;
+    if (p->pending_last != NULL) p->pending_last->next = message;
+    else p->pending = message;
+    p->pending_last = message;
+    if (d_clone_port_slots(message->clone) != 0) p->pending_ports++;
+}
+
+/* The port's own list taken whole, put before `work`: what port_mark
+ * traced leaves its care in one step, with nothing allocated and no
+ * script run. */
+static DMessage *pending_take(DPort *p, DMessage *work)
+{
+    if (p->pending == NULL) return work;
+    p->pending_last->next = work;
+    work = p->pending;
+    p->pending = p->pending_last = NULL;
+    p->pending_ports = 0;
+    return work;
+}
+
+static void port_unlist(DPort *p)
+{
+    if (p->previous != NULL) p->previous->next = p->next;
+    else if (p->dom->ports == p) p->dom->ports = p->next;
+    if (p->next != NULL) p->next->previous = p->previous;
+    p->previous = p->next = NULL;
+}
+
+/* Neither port holds the other. The partner may be one the same
+ * collection has already finalized: the engine clears a finalized
+ * object's class and opaque (quickjs.c free_object, "p->class_id = 0"
+ * after the finalizer runs) and keeps its shell while references remain,
+ * so port_of answers NULL for it, and the hold on it is still released
+ * here. Or the partner may be live to that collection, held by nothing
+ * but this port, which the page keeps: then the last hold on it goes
+ * here, and the engine, which frees nothing at a count of zero while it
+ * removes cycles (quickjs.c __JS_FreeValueRT, the
+ * JS_GC_PHASE_REMOVE_CYCLES test), leaves it and what waits on it to the
+ * next collection. */
+static void port_disentangle(JSRuntime *rt, DPort *p)
+{
+    DPort *other = port_of(p->partner);
+    JSValue partner = p->partner;
+    p->partner = JS_UNDEFINED;
+    if (other != NULL) {
+        JSValue back = other->partner;
+        other->partner = JS_UNDEFINED;
+        JS_FreeValueRT(rt, back);
+    }
+    JS_FreeValueRT(rt, partner);
+}
+
+/* Messages taken off ports' lists, freed, and with each the ports it
+ * shipped and never landed given up in the same loop: each disentangled
+ * and its own list joining the work. A chain of ports, each carried by a
+ * message waiting on the last, is so freed at a constant depth of C stack
+ * however long a page makes it. These messages are a port's, which have
+ * no source, so freeing one touches no binding's count of windows held;
+ * which binding is passed matters only for its engine, and each node goes
+ * back to the binding it was taken from (d_free reads the owner from the
+ * block). */
+static void messages_free(os64_dom_t *dom, DMessage *work)
+{
+    while (work != NULL) {
+        DMessage *message = work;
+        work = message->next;
+        for (size_t i = 0; i < d_clone_port_slots(message->clone); i++) {
+            DPort *carried = port_of(d_clone_port(message->clone, i));
+            if (carried == NULL) continue;
+            work = pending_take(carried, work);
+            port_disentangle(dom->engine, carried);
+        }
+        message_free(dom, message);
+    }
 }
 
 /* What waited for the port goes on the window's queue, each now holding
  * the port, in the order it was sent. */
 static void port_start(JSContext *ctx, JSValueConst self, DPort *p)
 {
-    if (p->started || p->closed || !d_delivery_active(p->dom)) return;
+    if (p->started || p->closed || p->shipped || !d_delivery_active(p->dom)) return;
     p->started = true;
     while (p->pending != NULL) {
         DMessage *message = p->pending;
@@ -486,22 +624,89 @@ static void port_start(JSContext *ctx, JSValueConst self, DPort *p)
         message_enqueue(p->dom, message);
     }
     p->pending_last = NULL;
+    p->pending_ports = 0;
 }
 
-static void port_pending_free(JSRuntime *rt, DPort *p)
+/* HTML's transfer steps for a port: from now on the record carries it.
+ * What it was sent and has not run leaves its binding's queue for its own
+ * list, in order, to go with it, each node's hold on the port released
+ * (the record and the transfer list hold it still); nothing between the
+ * unlink and the link allocates or runs script. */
+void d_port_ship(JSContext *ctx, JSValueConst port)
 {
-    (void)rt;
-    while (p->pending != NULL) {
-        DMessage *message = p->pending;
-        p->pending = message->next;
-        message_free(p->dom, message);
+    DPort *p = port_of(port);
+    if (p == NULL || p->closed || p->shipped) return;
+    os64_dom_t *dom = p->dom;
+    p->shipped = true;
+    if (p->started) {
+        p->started = false;
+        DMessage **link = &dom->messages, *kept = NULL;
+        while (*link != NULL) {
+            DMessage *message = *link;
+            if (message->run == NULL && same_object(message->port, port)) {
+                *link = message->next;
+                JS_FreeValue(ctx, message->port);
+                message->port = JS_UNDEFINED;
+                pending_append(p, message);
+            } else {
+                kept = message;
+                link = &message->next;
+            }
+        }
+        dom->messages_last = kept;
     }
-    p->pending_last = NULL;
+    port_unlist(p);
+}
+
+JSValue d_port_arrive(os64_dom_t *dom, JSContext *ctx)
+{
+    JSValue prototype = JS_GetClassProto(ctx, os64_js_class_id(&port_slot));
+    bool known = JS_IsObject(prototype);
+    JS_FreeValue(ctx, prototype);
+    if (!known) {
+        d_error(ctx, "DataCloneError", "This window has no MessagePort to receive one");
+        return JS_EXCEPTION;
+    }
+    return port_new(dom, ctx);
+}
+
+/* HTML's transfer-receiving steps: the arrived port entangled with the
+ * sent one's partner, which now holds it instead, and given what waited
+ * for the sent one, not started. Nothing allocated, no script run. */
+void d_port_land(JSContext *ctx, JSValueConst sent, JSValueConst arrived)
+{
+    DPort *s = port_of(sent), *a = port_of(arrived);
+    if (s == NULL || a == NULL || !s->shipped) return;
+    a->partner = s->partner;
+    s->partner = JS_UNDEFINED;
+    DPort *other = port_of(a->partner);
+    if (other != NULL) {
+        JSValue old = other->partner;
+        other->partner = JS_DupValue(ctx, arrived);
+        JS_FreeValue(ctx, old);
+    }
+    a->pending = s->pending;
+    a->pending_last = s->pending_last;
+    a->pending_ports = s->pending_ports;
+    s->pending = s->pending_last = NULL;
+    s->pending_ports = 0;
+}
+
+void d_port_give_up(JSRuntime *rt, JSValueConst port)
+{
+    DPort *p = port_of(port);
+    if (p == NULL || !p->shipped) return;
+    os64_dom_t *dom = p->dom;
+    DMessage *work = pending_take(p, NULL);
+    port_disentangle(rt, p);
+    messages_free(dom, work);
 }
 
 /* Release task payloads without closing exported ports or destroying their
  * event-target records. Queued tasks can release the last hold on a port,
- * so finish that queue before walking the surviving weak port list. */
+ * so finish that queue first; then every listed port's own list is taken
+ * before any is freed, since freeing one can finalize ports the walk has
+ * yet to reach. */
 void d_message_cancel(os64_dom_t *dom)
 {
     while (dom->messages != NULL) {
@@ -510,8 +715,9 @@ void d_message_cancel(os64_dom_t *dom)
         message_free(dom, message);
     }
     dom->messages_last = NULL;
-    for (DPort *p = dom->ports; p != NULL; p = p->next)
-        port_pending_free(dom->engine, p);
+    DMessage *work = NULL;
+    for (DPort *p = dom->ports; p != NULL; p = p->next) work = pending_take(p, work);
+    messages_free(dom, work);
 }
 
 void d_message_drain(os64_dom_t *dom)
@@ -524,42 +730,48 @@ void d_message_drain(os64_dom_t *dom)
     }
 }
 
-/* Disentangled: neither port holds the other, and what this one was sent
- * and had not started on goes. */
+/* Disentangled, and what this one was sent and had not started on goes. A
+ * shipped port is inert: closing it does nothing. */
 static void port_close(JSContext *ctx, DPort *p)
 {
+    if (p->shipped) return;
     p->closed = true;
-    DPort *other = port_of(p->partner);
-    JSValue partner = p->partner;
-    p->partner = JS_UNDEFINED;
-    if (other != NULL) {
-        JSValue back = other->partner;
-        other->partner = JS_UNDEFINED;
-        JS_FreeValue(ctx, back);
-    }
-    JS_FreeValue(ctx, partner);
-    port_pending_free(JS_GetRuntime(ctx), p);
+    os64_dom_t *dom = p->dom;
+    DMessage *work = pending_take(p, NULL);
+    port_disentangle(JS_GetRuntime(ctx), p);
+    messages_free(dom, work);
 }
 
+/* The port's own list is taken before anything is released and freed
+ * after the port is gone, its object no longer naming it (the engine
+ * clears the opaque only once the finalizer returns), so nothing the frees
+ * reach can find it half-finalized. */
 static void port_finalizer(JSRuntime *rt, JSValue value)
 {
     DPort *p = port_of(value);
     if (p == NULL) return;
-    if (p->previous != NULL) p->previous->next = p->next;
-    else if (p->dom->ports == p) p->dom->ports = p->next;
-    if (p->next != NULL) p->next->previous = p->previous;
-    port_pending_free(rt, p);
+    os64_dom_t *dom = p->dom;
+    port_unlist(p);
+    DMessage *work = pending_take(p, NULL);
     JS_FreeValueRT(rt, p->partner);
     d_event_target_finalize(rt, &p->target);
+    JS_SetOpaque(value, NULL);
     js_free_rt(rt, p);
+    messages_free(dom, work);
 }
 
+/* One mark for each reference the port holds: its partner, and the ports
+ * the messages on its own list carry (a queued message holds its port
+ * from the binding's queue, which is no object's, so nothing marks it). */
 static void port_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
 {
     DPort *p = port_of(value);
     if (p == NULL) return;
     d_event_target_mark(rt, &p->target, mark);
     JS_MarkValue(rt, p->partner, mark);
+    if (p->pending_ports != 0)
+        for (DMessage *message = p->pending; message != NULL; message = message->next)
+            d_clone_mark(rt, message->clone, mark);
 }
 
 static JSValue port_new(os64_dom_t *dom, JSContext *ctx)
@@ -583,11 +795,6 @@ static JSValue port_new(os64_dom_t *dom, JSContext *ctx)
 
 enum { P_POST, P_START, P_CLOSE };
 
-static bool same_object(JSValueConst a, JSValueConst b)
-{
-    return JS_IsObject(a) && JS_IsObject(b) && JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(b);
-}
-
 /* WebIDL's overload resolution between a sequence and a dictionary: an
  * object with an @@iterator is the sequence (an array, a Set, any
  * iterable). 1, 0, or -1 with the exception pending. */
@@ -607,8 +814,13 @@ static int is_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 /* postMessage(message, transfer) and postMessage(message, {transfer})
  * (HTML's message port post message steps): the overloads told apart as
  * WebIDL tells them (is_sequence), the message serialized whatever becomes
- * of it, then sent to the port still entangled once it is written, or
- * nowhere when there is none. */
+ * of it, then sent to the port entangled with this one once it is
+ * written, which the page's getters may have sent elsewhere meanwhile (the
+ * message follows it), or nowhere when there is none, or when the list
+ * transfers that port (HTML's doomed message, whose ports are shipped and
+ * given up). A shipped port is inert: posting on it does nothing, and a
+ * getter that ships this port during the post drops the message, its
+ * ports shipped and given up, where HTML would still deliver it. */
 static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                            JSValue *data)
 {
@@ -626,6 +838,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         return JS_UNDEFINED;
     }
     if (argc < 1) return JS_ThrowTypeError(ctx, "postMessage needs a message");
+    if (p->shipped) return JS_UNDEFINED;
     JSValue *transfer = NULL;
     size_t count = 0;
     int sequence = argc > 1 ? is_sequence(dom, ctx, argv[1]) : 0;
@@ -636,22 +849,21 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     } else if (converted == 0) {
         converted = d_clone_transfer(dom, ctx, argc, argv, 1, &transfer, &count);
     }
-    for (size_t i = 0; converted == 0 && i < count; i++)
-        if (port_of(transfer[i]) != NULL) {
-            d_error(ctx, "DataCloneError", port_of(transfer[i]) == p ? "A port cannot transfer itself"
-                                                                     : "A MessagePort is not transferred here");
+    bool doomed = false;
+    for (size_t i = 0; converted == 0 && i < count; i++) {
+        if (same_object(transfer[i], self)) {
+            d_error(ctx, "DataCloneError", "A port cannot transfer itself");
             converted = -1;
-        }
+        } else if (same_object(transfer[i], p->partner)) doomed = true;
+    }
     if (converted == 0 && !d_require_active(dom, ctx)) converted = -1;
-    /* The receiver held while the message is written: serializing runs the
-     * page's getters, which may close either port, and closing drops the
-     * last other hold on it. The node first, so a quota refusal detaches
-     * nothing; then the message written and the transfer list detached,
-     * which happens even with no port to receive it, as the standard
-     * serializes it all the same; then the pair asked again. */
-    JSValue receiver = JS_DupValue(ctx, p->partner);
-    DPort *target = port_of(receiver);
-    bool live = target != NULL && !target->closed;
+    /* The node first, so a quota refusal detaches nothing; then the message
+     * written and the transfer list detached and shipped, which happens
+     * even with no port to receive it, as the standard serializes it all
+     * the same; then the partner asked for again, since serializing runs
+     * the page's getters, which may close either port or send the partner
+     * on. */
+    bool live = !doomed && port_of(p->partner) != NULL;
     DMessage *message = converted == 0 && live ? d_alloc(dom, sizeof(*message)) : NULL;
     if (converted == 0 && live && message == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM message quota exceeded");
@@ -663,27 +875,26 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         d_clone_free(dom->engine, clone);
         clone = NULL;
     }
-    if (clone != NULL) d_clone_detach(ctx, transfer, count);
+    if (clone != NULL) d_clone_detach(ctx, clone, transfer, count);
     d_sequence_free(ctx, transfer, count);
-    live = live && !p->closed && !target->closed && d_delivery_active(target->dom) &&
-           same_object(p->partner, receiver);
+    /* A partner in flight (shipped) takes the message on its own list
+     * whatever its old binding's state, to go where it lands; one that has
+     * landed is the port it landed as. */
+    JSValue receiver = p->partner;
+    DPort *target = port_of(receiver);
+    live = live && message != NULL && !p->closed && !p->shipped && target != NULL && !target->closed &&
+           (target->shipped || d_delivery_active(target->dom));
     if (clone == NULL || !live) {
         d_free(dom, message);
         if (clone != NULL) d_clone_free(dom->engine, clone);
-        JS_FreeValue(ctx, receiver);
         return clone == NULL ? JS_EXCEPTION : JS_UNDEFINED;
     }
     *message = (DMessage){.clone = clone, .source = JS_UNDEFINED, .port = JS_UNDEFINED, .target_kind = T_ANY,
                           .posted = posted};
     if (target->started) {
-        message->port = receiver;
+        message->port = JS_DupValue(ctx, receiver);
         message_enqueue(target->dom, message);
-    } else {
-        JS_FreeValue(ctx, receiver);
-        if (target->pending_last != NULL) target->pending_last->next = message;
-        else target->pending = message;
-        target->pending_last = message;
-    }
+    } else pending_append(target, message);
     return JS_UNDEFINED;
 }
 

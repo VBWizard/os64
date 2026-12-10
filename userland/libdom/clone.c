@@ -49,18 +49,26 @@
  * objects in HTML. What a getter or a message's
  * toString throws is thrown as it is.
  *
- * TRANSFER: the transfer list's ArrayBuffers (anything else, a duplicate, a
- * SharedArrayBuffer or a detached one is a DataCloneError) have their
- * bytes copied into the record once the value is written (the engine can
- * detach a buffer but not hand its bytes over; DEBTS.md), and are new
- * buffers in the copy wherever the value named them. They are detached
- * only once the clone has succeeded whole (d_clone_detach, the caller's:
- * structuredClone's copy made, window postMessage's message queued, a
- * port's message written, whether or not a port is there to receive it, as
- * the standard serializes it regardless), so a refusal anywhere, the
- * writer's or the reader's, detaches none, where HTML
- * detaches them one by one as it serializes and a refusal after can leave
- * some detached.
+ * TRANSFER: the transfer list holds ArrayBuffers and MessagePorts
+ * (anything else, an object listed twice, a SharedArrayBuffer, and, once
+ * the value is written, a detached buffer or a port closed or already
+ * sent are DataCloneErrors). A buffer's bytes are copied into the record
+ * once the value is written (the engine can detach a buffer but not hand
+ * its bytes over; DEBTS.md), and are a new buffer in the copy wherever
+ * the value named it. A port is held by the record, and the read makes a
+ * new port for it in the reader's realm, wherever the value named it,
+ * which a MessageEvent's ports list too (d_clone_ports); the new one takes
+ * over the sent one's partner and the messages waiting for it
+ * (d_clone_land) only once the caller will not refuse, and a record freed
+ * with a port it sent and never landed gives that port up: disentangled,
+ * its messages dropped (message.c § MESSAGE CHANNELS has the port's half).
+ * The buffers are detached and the ports shipped only once the clone has
+ * succeeded whole (d_clone_detach, the caller's: structuredClone's copy
+ * made, window postMessage's message committed, a port's message written,
+ * whether or not a port is there to receive it, as the standard serializes
+ * it regardless), so a refusal anywhere, the writer's or the reader's,
+ * detaches and ships none, where HTML detaches them one by one as it
+ * serializes and a refusal after can leave some detached.
  *
  * A RESIZED BUFFER: a getter may resize a resizable buffer after one of its
  * views was written; each view is cloned as it was, over the buffer as it
@@ -122,7 +130,7 @@ enum {
 };
 
 /* What a buffer, a blob, an exception or an error carries besides its
- * item. Engine memory, the record's. */
+ * item, and what a transfer slot holds. Engine memory, the record's. */
 typedef struct {
     uint8_t *bytes;
     size_t length;
@@ -132,6 +140,15 @@ typedef struct {
     int64_t modified;          /* a File's lastModified */
     bool file;
     JSValue stack;             /* an error's own stack, a string, or undefined */
+    /* A transfer slot's MessagePort: the port sent, held from the write
+     * until the record is freed, and the port the read made for it, held
+     * from the read until then; JS_UNDEFINED in a buffer's slot. `sent`
+     * from this record's d_clone_detach until its d_clone_land: while it
+     * is set the port's partner and waiting messages are this record's to
+     * hand over or give up; before it is set (the post refused before it
+     * shipped) and once it is cleared (landed) they are not. */
+    JSValue port, arrived;
+    bool sent;
 } DData;
 
 /* One value of the record, in the order the walk wrote them: a container's
@@ -153,11 +170,12 @@ typedef struct {
 struct DClone {
     DItem *items;
     size_t count, cap;
-    /* Objects numbered: the transferred buffers first, then each object as
-     * the walk first meets it. */
+    /* Objects numbered: the transfer list first, then each object as the
+     * walk first meets it. */
     uint32_t objects;
     DData *transfers;
     size_t transfer_count;
+    size_t ports;              /* how many transfer slots hold a port */
 };
 
 static void data_free(JSRuntime *rt, DData *data)
@@ -181,9 +199,37 @@ void d_clone_free(JSRuntime *rt, DClone *clone)
         data_free(rt, item->data);
     }
     js_free_rt(rt, clone->items);
-    for (size_t i = 0; i < clone->transfer_count; i++) js_free_rt(rt, clone->transfers[i].bytes);
+    for (size_t i = 0; i < clone->transfer_count; i++) {
+        DData *slot = &clone->transfers[i];
+        js_free_rt(rt, slot->bytes);
+        /* A port this record shipped and no reader received is given up
+         * before its hold here goes; one it never shipped, or landed, is
+         * left as it is. */
+        if (slot->sent) d_port_give_up(rt, slot->port);
+        JS_FreeValueRT(rt, slot->port);
+        JS_FreeValueRT(rt, slot->arrived);
+    }
     js_free_rt(rt, clone->transfers);
     js_free_rt(rt, clone);
+}
+
+size_t d_clone_port_slots(const DClone *clone)
+{
+    return clone != NULL && clone->ports != 0 ? clone->transfer_count : 0;
+}
+
+JSValueConst d_clone_port(const DClone *clone, size_t slot)
+{
+    return slot < d_clone_port_slots(clone) && clone->transfers[slot].sent ? clone->transfers[slot].port
+                                                                            : JS_UNDEFINED;
+}
+
+void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark)
+{
+    for (size_t i = 0; i < d_clone_port_slots(clone); i++) {
+        JS_MarkValue(rt, clone->transfers[i].port, mark);
+        JS_MarkValue(rt, clone->transfers[i].arrived, mark);
+    }
 }
 
 /* ── Setup ────────────────────────────────────────────────────────────── */
@@ -863,7 +909,11 @@ static int write_value(DWriter *w, JSAtom key, JSValueConst value)
         if (item_new(w, key, K_OBJECT) == NULL || number(w, value, index) < 0) return -1;
         return frame_push(w, D_FRAME_OBJECT, value, index, NULL, 0);
     }
-    data_clone_error(w, JS_IsFunction(ctx, value) ? "A function cannot be cloned" : "That object cannot be cloned");
+    /* A MessagePort the transfer list names is a reference above; any
+     * other is not serializable (HTML § 9.4.4: only transferable). */
+    data_clone_error(w, JS_IsFunction(ctx, value) ? "A function cannot be cloned"
+                      : d_port_state(value) != 0 ? "A MessagePort is cloned only by transfer"
+                                                 : "That object cannot be cloned");
     return -1;
 }
 
@@ -922,33 +972,46 @@ DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const
     if (out == NULL) return NULL;
     DWriter w = {.dom = dom, .ctx = ctx, .rt = dom->engine, .out = out};
     int result = 0;
-    /* The transfer list first: each an ArrayBuffer met once, numbered
-     * before the value is walked, so the value names it by number. */
+    /* The transfer list first: each an ArrayBuffer or a MessagePort met
+     * once, numbered before the value is walked, so the value names it by
+     * number. */
     for (size_t i = 0; result == 0 && i < transfer_count; i++) {
-        JSValueConst buffer = transfer[i];
-        if (!JS_IsObject(buffer) || JS_GetClassID(buffer) != s_buffer) {
-            data_clone_error(&w, JS_IsObject(buffer) && JS_GetClassID(buffer) == s_shared && s_shared != 0
+        JSValueConst item = transfer[i];
+        if (!JS_IsObject(item) || (JS_GetClassID(item) != s_buffer && d_port_state(item) == 0)) {
+            data_clone_error(&w, JS_IsObject(item) && JS_GetClassID(item) == s_shared && s_shared != 0
                                      ? "A SharedArrayBuffer cannot be transferred"
-                                     : "Only an ArrayBuffer can be transferred");
+                                     : "Only an ArrayBuffer or a MessagePort can be transferred");
             result = -1;
-        } else if (memory_find(&w, JS_VALUE_GET_PTR(buffer)) != NULL) {
-            data_clone_error(&w, "An ArrayBuffer is in the transfer list twice");
+        } else if (memory_find(&w, JS_VALUE_GET_PTR(item)) != NULL) {
+            data_clone_error(&w, "An object is in the transfer list twice");
             result = -1;
-        } else result = memory_add(&w, buffer, out->objects++);
+        } else result = memory_add(&w, item, out->objects++);
     }
     if (result == 0) result = write_value(&w, JS_ATOM_NULL, value);
     if (result == 0) result = walk(&w);
-    /* Then each one's bytes are copied into the record, as they stand now;
-     * the caller detaches them once the clone has succeeded whole
-     * (d_clone_detach). */
+    /* Then, after the walk, whose getters may have closed or sent a port or
+     * detached a buffer, each one is taken as it stands now, in list order:
+     * a buffer's bytes copied into the record, a port held by it. The
+     * caller detaches the buffers and ships the ports once the clone has
+     * succeeded whole (d_clone_detach). */
     if (result == 0 && transfer_count != 0) {
         out->transfers = js_mallocz(ctx, transfer_count * sizeof(*out->transfers));
         result = out->transfers != NULL ? 0 : -1;
         for (size_t i = 0; result == 0 && i < transfer_count; i++) {
-            out->transfers[i].max = -1;
-            out->transfers[i].stack = JS_UNDEFINED;
+            DData *slot = &out->transfers[i];
+            slot->max = -1;
+            slot->stack = slot->port = slot->arrived = JS_UNDEFINED;
             out->transfer_count = i + 1;
-            result = buffer_copy(&w, transfer[i], &out->transfers[i]);
+            int port = d_port_state(transfer[i]);
+            if (port == 0) {
+                result = buffer_copy(&w, transfer[i], slot);
+            } else if (port < 0) {
+                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");
+                result = -1;
+            } else {
+                slot->port = JS_DupValue(ctx, transfer[i]);
+                out->ports++;
+            }
         }
     }
     writer_end(&w);
@@ -1236,7 +1299,18 @@ static int read_items(DReader *r)
 {
     DClone *in = r->in;
     for (size_t i = 0; i < in->transfer_count; i++) {
-        r->objects[i] = buffer_make(r, &in->transfers[i]);
+        DData *slot = &in->transfers[i];
+        if (JS_IsUndefined(slot->port)) {
+            r->objects[i] = buffer_make(r, slot);
+        } else {
+            /* A new port, not yet entangled: d_clone_land does that once
+             * the caller will not refuse. */
+            r->objects[i] = d_port_arrive(r->dom, r->ctx);
+            if (!JS_IsException(r->objects[i])) {
+                JS_FreeValue(r->ctx, slot->arrived);
+                slot->arrived = JS_DupValue(r->ctx, r->objects[i]);
+            }
+        }
         if (JS_IsException(r->objects[i])) return -1;
     }
     for (size_t i = 0; i < in->count; i++) {
@@ -1282,6 +1356,35 @@ JSValue d_clone_read(os64_dom_t *dom, JSContext *ctx, DClone *clone)
     return r.root;
 }
 
+JSValue d_clone_ports(JSContext *ctx, DClone *clone)
+{
+    if (clone == NULL || clone->ports == 0) return JS_UNDEFINED;
+    JSValue *ports = js_malloc(ctx, clone->ports * sizeof(*ports));
+    if (ports == NULL) return JS_EXCEPTION;
+    size_t count = 0;
+    for (size_t i = 0; i < clone->transfer_count; i++)
+        if (!JS_IsUndefined(clone->transfers[i].port)) {
+            if (JS_IsUndefined(clone->transfers[i].arrived)) {
+                js_free(ctx, ports);
+                return JS_ThrowTypeError(ctx, "A clone's record is not one");
+            }
+            ports[count++] = clone->transfers[i].arrived;
+        }
+    JSValue array = d_frozen_array(ctx, ports, count);
+    js_free(ctx, ports);
+    return array;
+}
+
+void d_clone_land(JSContext *ctx, DClone *clone)
+{
+    for (size_t i = 0; i < d_clone_port_slots(clone); i++) {
+        DData *slot = &clone->transfers[i];
+        if (!slot->sent || JS_IsUndefined(slot->arrived)) continue;
+        d_port_land(ctx, slot->port, slot->arrived);
+        slot->sent = false;
+    }
+}
+
 /* ── structuredClone ──────────────────────────────────────────────────── */
 
 int d_clone_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, int at, JSValue **list,
@@ -1324,16 +1427,28 @@ static JSValue clone_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     }
     DClone *clone = d_clone_write(dom, ctx, argv[0], transfer, count);
     JSValue copy = clone != NULL ? d_clone_read(dom, ctx, clone) : JS_EXCEPTION;
-    /* The transfer list is detached only when the copy was made whole. */
-    if (!JS_IsException(copy)) d_clone_detach(ctx, transfer, count);
+    /* The transfer list is detached, and its ports shipped, only when the
+     * copy was made whole; then each port's state moves to its copy. */
+    if (!JS_IsException(copy)) {
+        d_clone_detach(ctx, clone, transfer, count);
+        d_clone_land(ctx, clone);
+    }
     d_sequence_free(ctx, transfer, count);
     d_clone_free(dom->engine, clone);
     return copy;
 }
 
-void d_clone_detach(JSContext *ctx, const JSValue *transfer, size_t transfer_count)
+void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size_t transfer_count)
 {
-    for (size_t i = 0; i < transfer_count; i++) JS_DetachArrayBuffer(ctx, transfer[i]);
+    for (size_t i = 0; i < transfer_count; i++) {
+        int port = d_port_state(transfer[i]);
+        if (port == 0) {
+            JS_DetachArrayBuffer(ctx, transfer[i]);
+        } else if (port > 0) {
+            d_port_ship(ctx, transfer[i]);
+            if (clone != NULL && i < clone->transfer_count) clone->transfers[i].sent = true;
+        }
+    }
 }
 
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)

@@ -1048,7 +1048,8 @@ struct os64_dom {
     size_t body_bytes;
     uint64_t bodies_refused;
     /* Ports remain reachable after their activity stops; this weak list lets
-     * cleanup release messages waiting on ports that have not started. */
+     * cleanup release messages waiting on ports that have not started. A
+     * port shipped in a transfer list leaves it (message.c). */
     struct DPort *ports;
     void (*global_miss)(void *opaque, const char *name);
     void *global_miss_opaque;
@@ -2605,19 +2606,64 @@ bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char
  * identity are `dom`'s own (DEBTS.md). The record, or NULL with the
  * exception pending (a DataCloneError, or what a getter or a conversion
  * threw). `transfer` is
- * the transfer list, each an object (d_clone_objects), whose bytes the
- * record copies; the caller detaches them with d_clone_detach once the
- * clone has succeeded whole (structuredClone: once the copy is made;
- * postMessage: once the message is queued), so a refusal detaches none. */
+ * the transfer list, each an object (d_clone_objects): its ArrayBuffers,
+ * whose bytes the record copies, and its MessagePorts, which the record
+ * holds. The caller detaches the buffers and ships the ports with
+ * d_clone_detach, passing the same list, once the clone has succeeded whole
+ * (structuredClone: once the copy is made; postMessage: once the message is
+ * committed), so a refusal detaches and ships none; d_clone_detach cannot
+ * fail, and the record remembers which ports it shipped. */
 DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const JSValue *transfer,
                       size_t transfer_count);
-void d_clone_detach(JSContext *ctx, const JSValue *transfer, size_t transfer_count);
+void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size_t transfer_count);
 /* StructuredDeserializeWithTransfer into the realm of `ctx`, whose binding
  * is `dom`: the copy, or JS_EXCEPTION with the exception pending. The
  * record's bytes move into the buffers and blobs it makes, so a record is
- * read once. */
+ * read once. Each port the record holds has a new MessagePort made for it
+ * in that realm, which the copy names, but entangled only by d_clone_land:
+ * a caller that refuses after the read frees the record instead, and the
+ * ports are given up (d_clone_free). */
 JSValue d_clone_read(os64_dom_t *dom, JSContext *ctx, DClone *clone);
+/* After a read: the ports made, in transfer-list order, as a new frozen
+ * array (MessageEvent.ports), or JS_UNDEFINED for a record that holds no
+ * port (the event then makes its empty one, as it always has);
+ * JS_EXCEPTION with the exception pending. */
+JSValue d_clone_ports(JSContext *ctx, DClone *clone);
+/* After a read the caller will not refuse: each port's state (its partner
+ * and its waiting messages) moves to the port made for it. Cannot fail. */
+void d_clone_land(JSContext *ctx, DClone *clone);
+/* The engine values a record holds that a collection must see when the
+ * record is an object's: its ports, marked by the port whose pending list
+ * holds the record. */
+void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark);
+/* A record's transfer slots, 0 when it holds no port, and the port a slot
+ * owes: one this record shipped and has not landed (JS_UNDEFINED for a
+ * buffer's slot, for a port the post refused before shipping it, and for
+ * one this record has landed). */
+size_t d_clone_port_slots(const DClone *clone);
+JSValueConst d_clone_port(const DClone *clone, size_t slot);
+/* The record freed. A port this record shipped and never landed is given
+ * up (d_port_give_up); one it did not ship (the post refused before it
+ * committed) is released untouched. */
 void d_clone_free(JSRuntime *rt, DClone *clone);
+/* The port side of the clone (message.c), HTML § 9.4.4: whether a value is
+ * a MessagePort (0 not one, 1 one, -1 one that is detached: closed or
+ * shipped); its transfer steps, given a port that is not detached, which
+ * take its queued messages off its binding's queue onto its own list, in
+ * order, and it off its binding's list of ports, and cannot fail; a new port in
+ * `dom`'s realm for one arriving (JS_EXCEPTION, a DataCloneError where the
+ * realm has no MessagePort); its transfer-receiving steps, which move the
+ * sent port's partner and waiting messages to the arrived one and cannot
+ * fail; and the giving up of a shipped port no reader will receive:
+ * disentangled, its waiting messages freed. */
+int d_port_state(JSValueConst value);
+void d_port_ship(JSContext *ctx, JSValueConst port);
+JSValue d_port_arrive(os64_dom_t *dom, JSContext *ctx);
+void d_port_land(JSContext *ctx, JSValueConst sent, JSValueConst arrived);
+void d_port_give_up(JSRuntime *rt, JSValueConst port);
+/* A new frozen array of `count` values, each duplicated (event.c): what
+ * WebIDL's FrozenArray is. */
+JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count);
 /* The intrinsics the pair calls, taken from `global` before any page ran:
  * once per binding, by each row that clones. */
 int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2673,10 +2719,11 @@ void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:
  * trusted, not bubbling or cancelable, `data` taken, `origin` copied,
- * `source` held, lastEventId "" and its ports an empty frozen array. */
+ * `source` held, lastEventId "", and `ports` taken: a frozen array
+ * (d_clone_ports), or JS_UNDEFINED for an empty one. */
 int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source);
+                            JSValueConst source, JSValue ports);
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
