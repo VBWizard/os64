@@ -141,7 +141,10 @@ function until(test, ms, then) {
   var end = Date.now() + ms;
   (function look() { if (test() || Date.now() > end) then(); else setTimeout(look, 20); })();
 }
-function later() {
+// The watched style's first `load` is waited for, since when it fires
+// against the window's `load` is not what this page tests.
+function later() { until(function () { return window.loads >= 1; }, 3000, sample); }
+function sample() {
   var loadsAtFirst = window.loads;
   step('the watched style fired load once', loadsAtFirst, 1);
   watched.sheet.cssRules[1].style.setProperty('width', '320px');
