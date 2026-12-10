@@ -808,8 +808,8 @@ do, since an attached Attr's document here is its element's. A Document is
 a NotSupportedError for either.
 
 **It has no window.** Its `location` is null and assigning to it throws;
-it is cookie-averse; `write`, `writeln` and `open` throw
-InvalidStateError, since writing would open it; a link in it navigates
+it is cookie-averse; it has a parser of its own for `open`, `write` and
+`close` (below), never the page's; a link in it navigates
 nowhere, a form in it submits nothing (not even the event), focus and
 blur there reach no host, and a form's reset there fires its event and
 resets no control, since the host carries resets out on the page's model
@@ -833,8 +833,58 @@ namespace and not its document (DEBTS.md). libhtml's tree holds elements of the 
 namespaces only, so an element in no namespace, or another, is a
 NotSupportedError, from `createDocument`, from such a document's
 `createElement` and from `createElementNS`. A new document is in
-no-quirks mode in a browser; here a query or a style attribute in it reads
-with the window's mode, which a quirks page's class selectors show.
+no-quirks mode, and its `compatMode` says so (and then what its writing
+made it, below); a query or a style attribute in it reads with the
+window's mode, which a quirks page's class selectors show. An XML document
+throws InvalidStateError from `open`, `write`, `writeln` and `close`, as
+the standard says.
+
+**An HTML document of its own takes `open()`, `write()`, `writeln()` and
+`close()`** (`implementation.c` § THE WRITER; HTML § 8.4): each drives a
+parser libhtml makes for that document in the page's arena
+(`os64_html_parser_for_document`), building the tree in place, so a
+streamed panel can be written into an element a script has already moved
+into the page, and later writes land there. A write with no open opens
+it, a write after `close()` opens it again, and `open()` erases the
+listeners and handlers of the document and everything in it (the Window's
+are kept: it has none), removes its children and gives it a new parser;
+`readyState` reads `loading` from the open to the close. `close()` parses
+the end and fires `readystatechange` (interactive), `DOMContentLoaded` and
+`readystatechange` (complete) at the document before it returns, and no
+`load`: Firefox's order, and the binding follows Firefox where it and the
+standard differ. The writer is the record of the binding whose arena holds
+the document, whichever window's method was called; a binding that has
+departed or drained refuses with nothing touched, and a write to ANOTHER
+window's own document throws InvalidStateError (that window's methods
+write it). A write's text is handed over as QuickJS holds it, so a stream
+of small ASCII writes allocates nothing in the binding or the parser's
+buffers once they have grown; what it allocates is the tree's own storage.
+A refusal of the parse (the page parser's limits) throws from the write
+that met it, keeps what was parsed, tells the host once
+(`options.refused`) and ignores later writes until `open()` or `close()`.
+
+How it differs, beyond the standard's own words:
+
+| Behaviour | Here | The standard / other browsers |
+|---|---|---|
+| A write, open or close from a reaction the write caused (a custom element's constructor, `connectedCallback`, `attributeChangedCallback`) | InvalidStateError: the guard covers the parse and the reactions after it | Firefox throws; a MutationObserver's callback, after the write, may write, here and there |
+| A custom element the write makes | upgraded when the write's reactions run, not constructed as the parser makes it (DEBTS.md) | constructed synchronously |
+| `open()`'s removal of the children | one MutationObserver record a child | one record for the whole "replace all" |
+| `readystatechange` for `loading` at `open()` | not fired: the erase has just removed every listener that could hear it | fired |
+| A written `<script>` | never runs, then or after it moves into the page | the same in other browsers |
+| `<noscript>` written | markup | the same (scripting is off for a document with no window) |
+| Text told to listeners | a character at a time, as the page's own parse tells it (DEBTS.md has the cost) | |
+| Two parsers open at once (the page's and a made document's, or two made documents') | allowed: the guard is per document | allowed |
+
+What a parser's link reaches, against what a script's insertion does:
+
+| What | Reached by the made parser's link? |
+|---|---|
+| Scripts connected | no, by design: born started, so they never run |
+| Pictures, sheets, `<base>`, `<title>`, collections, ids, the page model | yes: the tree's version and the change log, as for the page's parse |
+| Frames | yes: an iframe placed is stamped as the page parser's are |
+| Mutation observers, custom elements, live ranges, named access, iterators | yes: the listener every change reaches |
+| A newly connected checked radio unchecking its group, a select's reset | partly: right when the written control lands after its peers, which a stream's append does; wrong when it lands before one (DEBTS.md) |
 
 ## Attributes as nodes
 
