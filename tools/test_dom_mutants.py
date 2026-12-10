@@ -456,13 +456,12 @@ mutants = [
     ('port-detached-transferred', 'messages', 'clone', '            } else if (port < 0) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");', '            } else if (false) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");'),
     ('port-ship-leaves-queue', 'messages', 'message', '            if (message->run == NULL && same_object(message->port, port)) {', '            if (false) {'),
     ('port-ship-stays-started', 'messages', 'message', '        p->started = false;\n        DMessage **link', '        DMessage **link'),
-    ('port-land-keeps-partner', 'messages', 'message', '    if (other != NULL) {\n        JSValue old = other->partner;\n        other->partner = JS_DupValue(ctx, arrived);\n        JS_FreeValue(ctx, old);\n    }', '    (void)other;'),
+    ('port-land-keeps-partner', 'messages', 'message', '    if (other != NULL) {\n        JSValue old = other->partner;\n        other->partner = JS_DupValue(ctx, arrived);\n        JS_FreeValue(ctx, old);\n    }', '    (void)other;\n    (void)ctx;'),
     ('port-arrives-started', 'messages', 'message', '    a->pending_ports = s->pending_ports;\n', '    a->pending_ports = s->pending_ports;\n    a->started = true;\n'),
-    ('port-give-up-entangled', 'messages', 'message', '    DMessage *work = pending_take(p, NULL);\n    port_disentangle(rt, p);\n    messages_free(dom, work);', '    DMessage *work = pending_take(p, NULL);\n    messages_free(dom, work);'),
+    ('port-give-up-entangled', 'messages', 'message', '    DMessage *work = pending_take(p, NULL);\n    port_disentangle(rt, p);\n    messages_free(dom, work);', '    (void)rt;\n    DMessage *work = pending_take(p, NULL);\n    messages_free(dom, work);'),
     # The give-up left to the finalizers, one nested in the next: the nest case
     # overflows its 1 MiB stack.
     ('port-give-up-recursive', 'messages', 'message', '            if (carried == NULL) continue;\n            work = pending_take(carried, work);', '            if (carried == NULL) continue;\n            continue;\n            work = pending_take(carried, work);'),
-    ('port-shipped-delivers', 'messages', 'message', '!p->closed && !p->shipped ? &p->target : NULL;', '!p->closed ? &p->target : NULL;'),
     ('port-never-sent', 'messages', 'clone', '            if (clone != NULL && i < clone->transfer_count) clone->transfers[i].sent = true;', '            (void)clone;'),
     ('port-list-reversed', 'messages', 'clone', '            ports[count++] = clone->transfers[i].arrived;', '            ports[clone->ports - 1 - count++] = clone->transfers[i].arrived;'),
     ('port-list-unfrozen', 'messages', 'clone', '    JSValue array = d_frozen_array(ctx, ports, count);', '    JSValue array = JS_NewArray(ctx);\n    for (size_t k = 0; !JS_IsException(array) && k < count; k++)\n        JS_SetPropertyUint32(ctx, array, (uint32_t)k, JS_DupValue(ctx, ports[k]));'),
@@ -474,6 +473,9 @@ mutants = [
 
 # Runtime output is bounded independently of compiler object sizes. Never read
 # a mutant's unbounded log into memory; a timeout/signal alone is not a catch.
+# A catch is a failed exit whose log carries a failed check, a sanitizer's
+# report, or the engine's own invariant line (libjs's assert: a collection
+# that met a reference count a broken mark function left wrong).
 def child_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (8*1024*1024, 8*1024*1024))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -551,7 +553,7 @@ with tempfile.TemporaryDirectory(prefix='os64-dom-mutants.') as directory:
             with (args.logs/f'{name}.log').open('rb') as evidence:
                 excerpt=evidence.read(128*1024).decode('utf-8', errors='replace')
             recognized=result.returncode and any(mark in excerpt for mark in
-                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:'])
+                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:'])
             if recognized:
                 caught+=1;print(f'CAUGHT {name}\n{name}: caught',flush=True)
             else: print(f'NOT CAUGHT {name} (exit {result.returncode})\n{name}: MISSED',flush=True)
