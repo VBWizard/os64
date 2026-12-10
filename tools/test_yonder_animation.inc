@@ -34,7 +34,7 @@ static void animation_window_cases(void)
     check((px[10*800+10]&0xffffff)==0x00ff00 && (px[10*800+30]&0xffffff)==0x0000ff,
           "frame window: one paint contains both ordered callbacks");
     os64_free(px);
-    clock_us+=70000;now_ms+=70;motion_painted();frame_close();
+    host_paint(70000);now_ms+=70;motion_painted();frame_close();
     check(animation_next()<=now_ms,"frame window: after an expensive paint the next batch is due, for the next frame");
     script_turn();
     check(!g.raf_painting,"frame window: and waits for that frame, whatever the clock says");
@@ -152,7 +152,7 @@ static void animation_window_cases(void)
         "</script>",true);
     script_turn();
     now_ms=1016;host_frame();script_turn();
-    now_ms=1090;clock_us+=70000;motion_painted();frame_close();
+    now_ms=1090;host_paint(70000);motion_painted();frame_close();
     check(probe_text_is("count","1") && animation_next()<=now_ms,
           "frame pacing: a slow frame's successor waits for a frame, not for its cost");
     now_ms=1095;input_click_at("hit");script_turn();

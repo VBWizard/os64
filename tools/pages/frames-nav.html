@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's navigations</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:200px;height:50px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FRAME'S NAVIGATIONS</p>
+<h1>Who may send a frame where</h1>
+<ol id="out"></ol>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> on
+port 8768 and again on 8769 (a second origin), open this page from 8768,
+with <code>frames = on</code> in <code>yonder.conf</code>. Three frames:
+<code>a</code> and <code>c</code> of this page's origin, <code>b</code> of
+the other. Once the page has loaded it sends <code>a</code> somewhere,
+asks <code>b</code> to send its sibling <code>a</code> somewhere (refused:
+neither <code>a</code> nor this page is of <code>b</code>'s origin), asks
+<code>c</code> to send <code>a</code> and then <code>b</code> somewhere
+(allowed: this page, above both, is of <code>c</code>'s origin), asks
+<code>b</code> to send this page away (refused: no click in it), moves
+<code>a</code>'s fragment and sends <code>a</code> to a
+<code>javascript:</code> address (it runs nothing). The lines come after
+14 seconds, every one reading <code>pass</code>, and go to the console
+too; with frames off they read <code>FAIL</code>. Opened from a file it
+runs nothing and says it must be served.</p>
+<iframe id="a" src="frames-nav-child.html?who=a"></iframe>
+<iframe id="b" src="http://10.0.2.2:8769/frames-nav-child.html?who=b"></iframe>
+<iframe id="c" src="frames-nav-child.html?who=c"></iframe>
+<script>
+var log = [];
+var here = location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+var other = 'http://10.0.2.2:8769/';
+addEventListener('message', function (e) { log.push(String(e.data)); });
+function count(line) { return log.filter(function (s) { return s === line; }).length; }
+function has(prefix) { return log.some(function (s) { return s.indexOf(prefix) === 0; }); }
+function act(f) { try { f(); } catch (x) { log.push('page ' + x.name); } }
+var steps = [
+    function () { document.getElementById('a').contentWindow.location.href = here + 'frames-nav-child.html?who=a2'; },
+    function () { frames[1].postMessage('go 0 ' + here + 'frames-nav-child.html?who=a3', '*'); },
+    function () { frames[2].postMessage('go 0 ' + here + 'frames-nav-child.html?who=a4', '*'); },
+    function () { frames[2].postMessage('go 1 ' + other + 'frames-nav-child.html?who=b2', '*'); },
+    function () { frames[1].postMessage('top ' + here + 'frames-load.html', '*'); },
+    function () { frames[0].location.hash = 'here'; },
+    function () { frames[0].location.href = 'javascript:top.postMessage("ran","*")'; }
+];
+function say() {
+    var results = [
+        ['this page sends its frame on, and the frame is told this page asked',
+         count('a2 loaded from ' + location.href) === 1],
+        ['a frame of another origin may not send its sibling on: a SecurityError, nothing loads',
+         count('b SecurityError') === 1 && !has('a3 ')],
+        ['a frame sends its sibling of its origin on, and the sibling is told that frame asked',
+         count('a4 loaded from ' + here + 'frames-nav-child.html?who=c') === 1],
+        ['a frame sends a frame of another origin on, this page above both being of its own',
+         count('c ok') === 2 && has('b2 loaded from ')],
+        ['a frame of another origin may not send this page away without a click in it',
+         count('b2 SecurityError') === 1],
+        ['a fragment in a frame: its hashchange, and no load',
+         count('a4 hashchange #here') === 1 && count('a4 loaded from ' + here + 'frames-nav-child.html?who=c') === 1],
+        ['a javascript: address in a frame runs nothing, and the frame stays where it was',
+         count('ran') === 0 && !has('page ') && /who=a4#here$/.test(frames[0].location.href)]
+    ];
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    var line = document.createElement('li');
+    line.textContent = 'heard: ' + log.join(', ');
+    out.appendChild(line);
+    console.log(line.textContent);
+    document.title = 'frames nav ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+// The page needs two origins, which a file: address cannot give it: it runs
+// no step there and says so, instead of seven FAIL lines.
+function serve_me() {
+    var line = document.createElement('li');
+    line.textContent = 'This page needs two origins, so it must be served: see below.';
+    document.getElementById('out').appendChild(line);
+    document.title = 'frames nav: serve me';
+    console.log('RESULT ' + document.title);
+}
+addEventListener('load', function () {
+    if (location.protocol === 'file:') {
+        serve_me();
+        return;
+    }
+    steps.forEach(function (f, i) { setTimeout(function () { act(f); }, 1500 * (i + 1)); });
+    setTimeout(function () { act(say); }, 14000);
+});
+</script>
+</main>

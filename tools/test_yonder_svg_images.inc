@@ -13,7 +13,7 @@ static yonder_picture_job_t *picture_svg_job(const char *url)
     yonder_picture_job_t *job = os64_calloc(1,sizeof(*job));
     check(job != NULL,"SVG image job allocated");
     job->kind=YONDER_JOB_PICTURE; job->svg_enabled=true;
-    job->generation=g.page_serial; job->index=0;
+    job->generation=g.page.identity; job->index=0;
     os64_strcopy(job->url,sizeof(job->url),url);
     return job;
 }
@@ -34,8 +34,8 @@ static void picture_svg_worker_cases(void)
     yonder_picture_release(job,product);
     check(live==baseline,"SVG worker release owns the unclaimed document");
     for(size_t i=1;i<=allocations;i++) {
-        job=picture_svg_job("file:///svg-image.svg");out=NULL;fail_at=attempts+i;
-        (void)yonder_picture_run(job,picture_cancel,NULL,&out);fail_at=0;
+        job=picture_svg_job("file:///svg-image.svg");out=NULL;cut_arm(&engine_cut, attempts+i);
+        (void)yonder_picture_run(job,picture_cancel,NULL,&out);cut_disarm(&engine_cut);
         yonder_picture_release(job,out);
         check(live==baseline,"SVG worker allocation cut releases partial ownership");
     }
@@ -122,7 +122,7 @@ static void picture_svg_window_cases(void)
     yonder_svg_cache_trim(g.page.svg_cache);
     size_t retained=g.page.svg_bytes;
     g.page.svg_bytes=YONDER_SVG_MEMORY_MAX;
-    check(!svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,256,128},&refused) &&
+    check(!svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,256,128},&refused) &&
           !refused.pixels && g.page.svg_bytes==YONDER_SVG_MEMORY_MAX,
           "SVG image exhausted render ledger refuses without stealing another owner's bytes");
     g.page.svg_bytes=retained;

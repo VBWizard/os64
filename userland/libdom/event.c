@@ -586,8 +586,8 @@ static bool handler_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
 {
     os64_js_outcome_t out;
     JSContext *associated = JS_GetObjectRealm(ctx, value);
-    *entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-    if (!*entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID, value, captured, &out) != OS64_JS_OK) {
+    *entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+    if (!*entry || os64_js_query_callback_capture(&dom->query, value, captured) != OS64_JS_OK) {
         d_error(ctx, "InvalidStateError", "Handler callback settings are unavailable");
         return false;
     }
@@ -802,8 +802,7 @@ static JSValue slot_value(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
      * The target's binding selects both the attribute and its compilation
      * context; an existing compiled function keeps its own realm. */
     dom = entry->node ? d_owner(dom, entry->node) : entry->dom;
-    os64_js_outcome_t outcome;
-    ctx = os64_js_realm_context(dom->realm, OS64_JS_ABI_ID, &outcome);
+    ctx = os64_js_query_realm_context(&dom->query, dom->realm);
     if (!ctx) return JS_EXCEPTION;
     if (slot_refresh(dom, ctx, entry, slot) < 0) return JS_EXCEPTION;
     if (slot->handler == D_SLOT_UNCOMPILED && entry != dom->window && entry->node != NULL &&
@@ -964,17 +963,17 @@ static JSValue run_record(os64_dom_t *dom, JSContext *ctx, DValue *entry, DListe
             : call_error_handler(ctx, callback, event_target_value(entry), state);
     } else if (captured && captured->runtime) {
         ListenerCall call = {dom, counter, entry, event, captured, callback_entry};
-        os64_js_outcome_t out;
+        const char *why = NULL;
         result = JS_UNDEFINED;
-        os64_js_status_t status = os64_js_callback_with_settings(callback_entry, OS64_JS_ABI_ID,
-            captured, listener->handler == D_LISTENER ? prepared_listener : prepared_handler, &call, &result, &out);
+        os64_js_status_t status = os64_js_query_callback_with_settings(&dom->query, callback_entry,
+            captured, listener->handler == D_LISTENER ? prepared_listener : prepared_handler, &call, &result, &why);
         if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
             /* Budget failure can accompany the body's pending exception.
              * Preserve it; terminal failure must not enter a script catch. */
             if (!JS_IsException(result)) {
                 JS_FreeValue(ctx, result);
                 result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED ? JS_UNDEFINED
-                    : JS_ThrowInternalError(ctx, "Listener settings refused: %s", out.message);
+                    : JS_ThrowInternalError(ctx, "Listener settings refused: %s", why ? why : "");
             }
             if (sticky(status)) JS_SetUncatchableException(ctx, true);
         }
@@ -1194,6 +1193,52 @@ static int path_entry(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *a
     }
     *out = entry;
     return 0;
+}
+
+/* The erase's first step: each element's handler content attributes get
+ * their slots, brought up to date, so that the second can empty a slot
+ * that would otherwise be made, and compiled, from the attribute later. A
+ * body's window-reflecting attribute is nobody's in a document with no
+ * window (reflected), so it has none. */
+int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document)
+{
+    dom = d_owner(dom, document);
+    for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at)) {
+        if (at->kind != OS64_HTML_ELEMENT) continue;
+        DValue *entry = NULL;
+        for (const os64_html_attr_t *attr = at->attrs; attr != NULL; attr = attr->next) {
+            int kind = attr->ns == NULL ? handler_kind(attr->name) : -1;
+            if (kind < 0 || !element_has_handler(dom, at, kind)) continue;
+            if (entry == NULL && path_entry(dom, ctx, at, kind, &entry) < 0) return -1;
+            DListener *slot = slot_for(dom, ctx, entry, kind, true);
+            if (slot == NULL || slot_refresh(dom, ctx, entry, slot) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
+/* The second: no allocation and no script. A slot keeps the attribute
+ * text it has seen, so it reads null until the attribute changes. A
+ * removal may unlink the records it marked, so each starts again from the
+ * head of the list. */
+void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    dom = d_owner(dom, document);
+    for (const os64_html_node_t *at = document; at != NULL; at = os64_html_shadow_including_next(document, at)) {
+        DValue *entry = d_find(dom, at);
+        if (entry == NULL || entry->listeners == NULL) continue;
+        for (;;) {
+            DListener *listener = entry->listeners;
+            while (listener != NULL && (listener->removed || listener->handler != D_LISTENER))
+                listener = listener->next;
+            if (listener == NULL) break;
+            remove_listener(dom, entry, listener);
+        }
+        for (DListener *slot = entry->listeners; slot != NULL; slot = slot->next)
+            if (!slot->removed && slot->handler != D_LISTENER && slot->handler != D_SLOT_EMPTY)
+                slot_state(dom, slot, D_SLOT_EMPTY);
+        listeners_changed(dom, entry);
+    }
 }
 
 /* invoke_target at path[i], DOM's "invoke": first the event's target
@@ -1925,8 +1970,7 @@ os64_dom_t *d_callback_owner(os64_dom_t *dom, JSContext *ctx, JSValueConst callb
     if (!dom->cluster || !JS_IsFunction(ctx, callback)) return dom;
     JSContext *realm_ctx = JS_GetFunctionRealm(ctx, callback);
     if (realm_ctx == NULL) return NULL;
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_realm_from_context(dom->runtime, realm_ctx, OS64_JS_ABI_ID, &out);
+    os64_js_realm_t *realm = os64_js_query_realm_from_context(&dom->query, realm_ctx);
     for (size_t i = 0; i < dom->cluster->count; ++i)
         if (dom->cluster->members[i]->realm == realm) return dom->cluster->members[i];
     return dom;
@@ -1971,10 +2015,9 @@ static JSValue target_method_on(os64_dom_t *dom, JSContext *ctx, JSValueConst se
             goto done;
         }
         if (present && magic == M_ADD) {
-            os64_js_outcome_t out;
             JSContext *associated = JS_GetObjectRealm(ctx, argv[1]);
-            callback_entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-            if (!callback_entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID, argv[1], &captured, &out) != OS64_JS_OK) {
+            callback_entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+            if (!callback_entry || os64_js_query_callback_capture(&dom->query, argv[1], &captured) != OS64_JS_OK) {
                 result = d_error(ctx, "InvalidStateError", "Listener callback settings are unavailable");
                 goto done;
             }
@@ -2371,7 +2414,7 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         result = d_accessor(dom, ctx, prototype, members[i].name, event_member, members[i].magic, members[i].writable);
     for (size_t i = 0; result >= 0 && i < sizeof(methods) / sizeof(methods[0]); i++)
         result = d_method(dom, ctx, prototype, methods[i].name, event_member, methods[i].argc, methods[i].magic);
-    JSValue constructor = result >= 0 ? JS_NewCFunctionData(ctx, event_construct, 1, 0, 1, &dom->anchor->value)
+    JSValue constructor = result >= 0 ? JS_NewCFunctionDataOwnRealm(ctx, event_construct, 1, 0, 1, &dom->anchor->value)
                                       : JS_EXCEPTION;
     if (JS_IsException(constructor)) {
         JS_FreeValue(ctx, prototype);
@@ -2398,6 +2441,7 @@ int d_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (dom->function_ctor == NULL) return -1;
     dom->window = d_retain(dom, ctx, JS_DupValue(ctx, global));
     if (dom->window == NULL) return -1;
+    dom->own_context = ctx;
     JSValue invoker = JS_NewCFunctionData(ctx, invoke, 2, 0, 1, &dom->anchor->value);
     dom->invoke = d_retain(dom, ctx, invoker);
     if (dom->invoke == NULL) return -1;
@@ -2715,9 +2759,10 @@ int d_event_handler_named(os64_dom_t *dom, JSContext *ctx, JSValueConst prototyp
     os64_strcopy(name + 2, sizeof(name) - 2, type);
     JSValue data[2] = {JS_DupValue(ctx, dom->anchor->value), JS_NewString(ctx, type)};
     JSAtom atom = JS_IsException(data[1]) ? JS_ATOM_NULL : JS_NewAtom(ctx, name);
-    JSValue get = atom == JS_ATOM_NULL ? JS_EXCEPTION : JS_NewCFunctionData(ctx, named_handler_property, 0, 0, 2, data);
+    JSValue get = atom == JS_ATOM_NULL ? JS_EXCEPTION
+                                       : JS_NewCFunctionDataOwnRealm(ctx, named_handler_property, 0, 0, 2, data);
     JSValue set = JS_IsException(get) ? JS_EXCEPTION
-                                      : JS_NewCFunctionData(ctx, named_handler_property, 1, D_SET, 2, data);
+                                      : JS_NewCFunctionDataOwnRealm(ctx, named_handler_property, 1, D_SET, 2, data);
     JS_FreeValue(ctx, data[0]);
     JS_FreeValue(ctx, data[1]);
     if (JS_IsException(set)) {
@@ -3060,23 +3105,35 @@ int d_error_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 /* MESSAGE EVENTS (HTML § 9.3.2): MessageEvent, which a posted message's
  * message and messageerror are (message.c fires them). Its attributes are
  * the Event's own record. A MessageEvent's ports are a frozen array of
- * MessagePorts, which this browser does not have, so every one is empty and
- * a non-empty list is a TypeError; its source is a window or null. */
+ * MessagePorts, those a message carried or those its constructor or
+ * initMessageEvent was given; its source is a window, a MessagePort or
+ * null. */
 
 enum { G_DATA, G_ORIGIN, G_LAST_EVENT_ID, G_SOURCE, G_PORTS, G_INIT };
 
-/* An empty array, frozen: what Object.freeze leaves of one (its length not
- * writable, and the array not extensible). */
-static JSValue frozen_empty(JSContext *ctx)
+JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count)
 {
     JSValue array = JS_NewArray(ctx);
     if (JS_IsException(array)) return array;
-    if (JS_DefinePropertyValueStr(ctx, array, "length", JS_NewInt32(ctx, 0), 0) < 0 ||
+    /* What Object.freeze leaves: each element neither writable nor
+     * configurable, the length not writable, the array not extensible. */
+    for (size_t i = 0; i < count; i++)
+        if (JS_DefinePropertyValueUint32(ctx, array, (uint32_t)i, JS_DupValue(ctx, values[i]),
+                                         JS_PROP_ENUMERABLE) < 0) {
+            JS_FreeValue(ctx, array);
+            return JS_EXCEPTION;
+        }
+    if (JS_DefinePropertyValueStr(ctx, array, "length", JS_NewInt64(ctx, (int64_t)count), 0) < 0 ||
         JS_PreventExtensions(ctx, array) < 0) {
         JS_FreeValue(ctx, array);
         return JS_EXCEPTION;
     }
     return array;
+}
+
+static JSValue frozen_empty(JSContext *ctx)
+{
+    return d_frozen_array(ctx, NULL, 0);
 }
 
 /* A MessageEvent's record set: the values taken. */
@@ -3122,28 +3179,32 @@ static os64_dom_t *ui_window(os64_dom_t *dom, JSValueConst value)
     return NULL;
 }
 
-/* MessageEventSource accepts a native Window identity. MessagePort and
- * ServiceWorker sources require their own adapters. */
+/* MessageEventSource accepts a native Window identity or a MessagePort,
+ * either kept as it is. This browser has no ServiceWorker. */
 static JSValue message_source(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
     if (JS_IsUndefined(value) || JS_IsNull(value)) return JS_NULL;
+    if (d_port_state(value) != 0) return JS_DupValue(ctx, value);
     os64_dom_t *window = ui_window(dom, value);
-    if (!window) return JS_ThrowTypeError(ctx, "A MessageEvent's source is a Window or null");
+    if (!window) return JS_ThrowTypeError(ctx, "A MessageEvent's source is a Window, a MessagePort or null");
     return d_window_identity(window, ctx);
 }
 
-/* ports: a sequence of MessagePorts, which must therefore be empty, as a
- * new frozen array. */
+/* ports: a sequence of MessagePorts, as a new frozen array. */
 static JSValue message_ports(os64_dom_t *dom, JSContext *ctx, JSValueConst value)
 {
-    if (!JS_IsUndefined(value)) {
-        JSValue *items;
-        size_t count;
-        if (d_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return JS_EXCEPTION;
-        d_sequence_free(ctx, items, count);
-        if (count != 0) return JS_ThrowTypeError(ctx, "A MessageEvent's ports are MessagePorts");
-    }
-    return frozen_empty(ctx);
+    if (JS_IsUndefined(value)) return frozen_empty(ctx);
+    JSValue *items;
+    size_t count;
+    if (d_sequence(dom, ctx, value, D_SEQUENCE_MAX, &items, &count) < 0) return JS_EXCEPTION;
+    for (size_t i = 0; i < count; i++)
+        if (d_port_state(items[i]) == 0) {
+            d_sequence_free(ctx, items, count);
+            return JS_ThrowTypeError(ctx, "A MessageEvent's ports are MessagePorts");
+        }
+    JSValue array = d_frozen_array(ctx, items, count);
+    d_sequence_free(ctx, items, count);
+    return array;
 }
 
 /* initMessageEvent's members past data, converted in its arguments' order:
@@ -3194,12 +3255,15 @@ static JSValue message_event_member(JSContext *ctx, JSValueConst self, int argc,
 }
 
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source)
+                            JSValueConst source, JSValue ports)
 {
     JSValue object = d_event_new_proto(dom, ctx, dom->message_prototype->value, type, false, false, true);
     JSValue text = JS_IsException(object) ? JS_EXCEPTION : JS_NewString(ctx, origin);
     JSValue empty = JS_IsException(text) ? JS_EXCEPTION : JS_NewString(ctx, "");
-    JSValue ports = JS_IsException(empty) ? JS_EXCEPTION : frozen_empty(ctx);
+    if (JS_IsException(empty)) {
+        JS_FreeValue(ctx, ports);
+        ports = JS_EXCEPTION;
+    } else if (JS_IsUndefined(ports)) ports = frozen_empty(ctx);
     if (JS_IsException(ports)) {
         JS_FreeValue(ctx, data);
         JS_FreeValue(ctx, text);

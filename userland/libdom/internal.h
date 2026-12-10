@@ -207,7 +207,7 @@ enum {
  * of its members (d_more) and read through d_more_peek, which answers an
  * empty record for an entry that has none. */
 typedef struct DValueMore {
-    DValue *style, *class_list, *rel_list, *for_list, *dataset, *attributes;
+    DValue *style, *class_list, *rel_list, *for_list, *sandbox_list, *dataset, *attributes;
     /* Canvas bitmap and stable context identity belong to the element entry. */
     canvas_context_t *canvas;
     DValue *canvas_object;
@@ -411,8 +411,36 @@ struct DTimer {
 };
 /* The binding's bits on a node (os64_html_node_t.binding). STARTED: a
  * script's ALREADY STARTED, which belongs to the node's identity, so it
- * lives on the node and goes with it. */
-enum { D_BINDING_STARTED = 1 };
+ * lives on the node and goes with it. FRAME_REFUSED: an iframe the host's
+ * hook was asked for and made no context for (d_frame_ask), so no reader
+ * asks again; its holder counts these (frame_refusals), and a removal that
+ * takes the iframe out of the document clears the bit (browsing_context.inc,
+ * frame_watch). FRAME_RUN: a node of the removed run the removal watch is
+ * reading, set and cleared within that one call. */
+enum { D_BINDING_STARTED = 1, D_BINDING_FRAME_REFUSED = 2, D_BINDING_FRAME_RUN = 4 };
+/* A document of its own's WRITER (implementation.c, THE WRITER): the
+ * parser its open() made, on the `writers` list of the binding whose arena
+ * holds the document, from that open until close() has fired its events,
+ * or the binding goes. Another open() reuses the record with a new parser.
+ * During close()'s events the record outlives its parser (NULL then), for
+ * `readiness`. `generation` is new at every open, drawn from the binding's
+ * count so that a record freed and another made never share one: a caller
+ * whose events or reactions let a script reopen or close the document, or
+ * the binding go, finds the record again by document and generation.
+ * `writing` is a write or close under way, its parse and the reactions
+ * pop after it, which refuses another open, write or close of this
+ * document; `refused` is a parse its limits ended, whose later writes are
+ * ignored until open() or close(). */
+typedef struct DMadeWriter DMadeWriter;
+struct DMadeWriter {
+    DMadeWriter *next;
+    const os64_html_node_t *document;
+    os64_html_parser_t *parser;
+    uint32_t generation;
+    uint8_t readiness;
+    bool writing;
+    bool refused;
+};
 typedef struct {
     os64_dom_navigation_kind_t kind;
     const os64_html_node_t *node, *submitter;
@@ -440,9 +468,18 @@ os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
 
 #define D_REALMS 65
+/* How many of a member's refusals in a row an intersection or resize step
+ * waits for, whole, before it passes that member's targets over and
+ * commits the rest (intersection.c, resize.c). The count is each member's
+ * own, kept by the observing binding, and the binding's own document's
+ * refusals are in none: they always hold the step. So a frame that owes a
+ * layout, answering by the next step, is always waited for, and N frames
+ * that begin to refuse for good hold the step at most this many steps
+ * each. */
+#define D_OBSERVER_PATIENCE 2
 /* Stable native identity; descendant links describe the published tree.
  * Discard keeps ancestry and the copied name, but removes the live child link. */
-struct DBrowsingContext {
+struct os64_dom_context {
     os64_dom_cluster_t *cluster;
     DBrowsingContext *registry_next, *parent, *first_child, *last_child;
     DBrowsingContext *previous_sibling, *next_sibling;
@@ -451,6 +488,21 @@ struct DBrowsingContext {
     uint64_t generation;
     size_t charged_bytes;
     bool discarded;
+    /* A child made through the door: its iframe and the binding whose
+     * document held it at creation, with a counted node hold on the element
+     * so a removed iframe stays readable until the link is let go. Both NULL
+     * at a root and once released (context_release_frame), which discard,
+     * the holder's departure finish and cluster teardown do. */
+    const os64_html_node_t *frame_element;
+    os64_dom_t *frame_holder;
+    /* The frame element, or the element of a frame above this one, was
+     * removed or moved while the cluster had a hook, or was out of its
+     * holder's document when a hook was set (browsing_context.inc,
+     * frame_watch and os64_dom_frames_wanted):
+     * the link reads dead from then on, put back or not, and the element
+     * holds no live context, so its next touch makes a new one. The hold
+     * and both fields stay until the discard. */
+    bool frame_removed;
     DNavigationRequest *navigation;
     size_t name_length;
     /* Reserved at admission: conversion may allocate, native rename does not.
@@ -463,6 +515,9 @@ struct os64_dom_cluster {
     os64_html_group_t *html;
     os64_page_state_group_t *page;
     os64_dom_cluster_limits_t limits;
+    /* Every member's canvases' touches (d_canvas_touch,
+     * os64_dom_canvas_touches). */
+    uint64_t canvas_touches;
     size_t bytes, kept_bytes, canvas_bytes, count;
     os64_dom_t *members[D_REALMS];
     DBrowsingContext *contexts;
@@ -485,14 +540,32 @@ struct os64_dom_cluster {
     bool poisoned, drained;
     bool timer_settings, listener_settings, scheduled_settings, handler_settings, observer_settings, custom_settings, synchronous_settings;
     bool stream_callback_settings;
+    /* The host's hook (os64_dom_frames_wanted): asked by contentWindow and
+     * contentDocument for an iframe that holds no context. */
+    os64_dom_frame_wanted_fn frame_wanted;
+    void *frame_wanted_opaque;
     bool recovery_enabled, recovering, recovery_running, recovery_completed;
     bool streams_used; /* Self-hosted stream records require a separate unwind proof. */
     uint64_t recovery_generation;
+    /* Targets observed by the intersection and resize observers of the
+     * members that are frames (os64_dom_frames_observing): a host steps
+     * the frames' observers only while it is not 0. */
+    size_t frames_observing;
+    /* Contexts marked frame_removed, ever (os64_dom_cluster_frames_removed):
+     * rises by one for each, so a host that saw the same number last time
+     * knows no context of the cluster has been removed since. */
+    uint64_t frames_removed;
 };
 
 struct os64_dom {
     os64_js_runtime_t *runtime;
     os64_js_realm_t *realm;
+    /* The binding's pass for libjs's fast queries (js_engine.h § THE FAST
+     * QUERIES): opened on `runtime` when the binding is allocated, closed
+     * when it is freed. Every per-access and per-callback question about
+     * realms, settings and the budget goes through it; a refused pass
+     * answers as the runtime refusing. */
+    os64_js_query_t query;
     os64_dom_cluster_t *cluster;
     JSRuntime *engine;
     os64_html_document_t *document;
@@ -629,6 +702,14 @@ struct os64_dom {
     struct DWindowProxy *window_proxy_state;
     /* Borrowed cluster root; also identifies a prepared replacement candidate. */
     DValue *window_identity;
+    /* The engine context of the binding's own realm, taken with `window`
+     * from the realm it installs into. Only compared (d_own_realm), never
+     * called through. The comparison is sound for the binding's life: the
+     * native functions the binding retains each hold this context, so its
+     * address names no other context while the binding lives, whatever its
+     * realm's state (a binding can stay active with its realm retired or
+     * failed). NULL until installed. */
+    JSContext *own_context;
     DValue *invoke, *navigator, *style_prototype, *static_list;
     /* navigator.languages, plugins and mimeTypes, each [SameObject]; made by
      * the Modern Web's window objects row (window.c), NULL without it. */
@@ -684,6 +765,9 @@ struct os64_dom {
     DValue **images, **canvases, **sweeps;
     size_t nimages, images_cap, ncanvases, canvases_cap, contexts, nsweeps, sweeps_cap;
     bool sweeps_all;
+    /* This binding's canvases' touches, outside a cluster (inside one the
+     * cluster counts them: os64_dom_canvas_touches). */
+    uint64_t canvas_touches;
     /* Listeners a host's dispatch has called, ever (os64_dom_listener_calls). */
     uint64_t listener_calls;
     /* The import map os64_dom_import_map is parsing, while it does
@@ -713,9 +797,14 @@ struct os64_dom {
     DNavigation navigation;
     os64_js_outcome_t report;
     /* THE VIEW (view.c): the host's provider, and the view as the last
-     * os64_dom_view_step saw it, what its events are owed against. */
+     * os64_dom_view_step saw it, what its events are owed against: with
+     * the provider's told_by_reads, its size as a script last read it
+     * before the first step ran (`view_stepped`), an axis -1 until it is
+     * read or a step takes it. Once a step has run, a read records
+     * nothing: HTML's resize steps compare with their own last run. */
     os64_dom_view_provider_t view;
     os64_dom_view_t view_seen;
+    bool view_stepped;
     /* The view the MediaQueryLists were last judged against. */
     os64_dom_view_t media_judged;
     /* getComputedStyle's provider, and the snapshot it writes into, made
@@ -750,8 +839,10 @@ struct os64_dom {
     JSClassID plain_class, array_class;
     /* DataView's constructor and its buffer, byteOffset and byteLength
      * getters as the engine made them, for reading a buffer source
-     * (encoding.c). */
+     * (encoding.c), and whether this binding has learned DataView's class
+     * through that constructor (data_view_learn). */
     DValue *data_view[4];
+    bool data_view_known;
     /* Web storage (storage.c): an area per os64_dom_storage_area_t, made
      * at its first touch, and the provider each is kept by. */
     struct DStorageArea *storage[OS64_DOM_STORAGE_AREAS];
@@ -801,9 +892,13 @@ struct os64_dom {
      * page hands over (url.c). */
     DValue *iterator_symbol;
     /* DOMImplementation (implementation.c): its prototype, and how many
-     * documents of their own it has made, none of which has a window. */
+     * documents of their own it has made, none of which has a window; the
+     * writers of those in its arena that open() opened (THE WRITER), and
+     * the generation the next open gives one. */
     DValue *implementation_prototype;
     size_t documents;
+    DMadeWriter *writers;
+    uint32_t writer_generation;
     /* A script's requests (slice 2): DOMException's prototype, the host's
      * network, the requests out with the next token, and how many engine
      * values they hold (the registry's fourth list). */
@@ -967,6 +1062,12 @@ struct os64_dom {
     size_t resizes_held;
     os64_dom_resizes_provider_t resizes_provider;
     void *resizes_opaque;
+    /* The targets this binding's intersection and resize observers observe
+     * that its cluster's frames_observing counts (d_observing_add), and
+     * whether its count is let go (d_observing_release), after which it
+     * counts nothing more. */
+    size_t frame_observing;
+    bool frame_observing_released;
     /* Bytes the page keeps outside the engine (kept.c): every response
      * body and Blob's, what they hold against options.max_body_bytes, and
      * how many responses failed because their bytes could not be kept. */
@@ -974,10 +1075,35 @@ struct os64_dom {
     size_t body_bytes;
     uint64_t bodies_refused;
     /* Ports remain reachable after their activity stops; this weak list lets
-     * cleanup release messages waiting on ports that have not started. */
+     * cleanup release messages waiting on ports that have not started. A
+     * port shipped in a transfer list leaves it (message.c). */
     struct DPort *ports;
     void (*global_miss)(void *opaque, const char *name);
     void *global_miss_opaque;
+    /* The Window's name index (window_index.inc), NULL until a named lookup
+     * made once the binding is installed (window_index_open, set by
+     * install_binding as it finishes). */
+    struct DWindowIndex *window_index;
+    bool window_index_open;
+    /* THE FRAME LIST (browsing_context.inc, d_frame_list): the document
+     * tree's iframes in tree order, as the document stood at its placement
+     * stamp `placed`, which the window's readers count while the cluster
+     * has a hook. Made at the first read after the stamp moved (`made`
+     * false: never made); the elements are borrowed, read only while the
+     * stamp holds. */
+    struct {
+        const os64_html_node_t **at;
+        size_t count, capacity;
+        uint64_t placed;
+        bool made;
+    } frames;
+    /* THE REMOVAL WATCH (browsing_context.inc, frame_watch): registered on
+     * a holder at its first child context made while the cluster has a
+     * hook, when a hook is set while it has children, or at its first
+     * refused frame; kept. */
+    DMutationConsumer frame_watch;
+    bool frame_watching;
+    size_t frame_refusals;
 };
 #define D_NO_SCRIPT UINT32_MAX
 /* Native walks not wholly described by the engine's task state. */
@@ -985,6 +1111,16 @@ bool d_custom_busy(const os64_dom_t *);
 bool d_observers_busy(const os64_dom_t *);
 bool d_intersections_busy(const os64_dom_t *);
 bool d_resizes_busy(const os64_dom_t *);
+/* A binding whose departure finished, or that was drained: a target in its
+ * document has no box any more, which an observer elsewhere reports once.
+ * One only out of service (its realm retired) is not gone. */
+bool d_binding_gone(const os64_dom_t *);
+/* `gone` just became gone: every other live member's intersection
+ * observers owe an update for the final reports of targets in its document
+ * (d_intersections_final_owed). A resize observer needs no telling: its
+ * `_owed` reads a gone target's last report. */
+void d_observers_member_gone(os64_dom_t *gone);
+void d_intersections_final_owed(os64_dom_t *);
 void d_custom_cancel(os64_dom_t *);
 void d_observers_cancel(os64_dom_t *);
 void d_intersections_cancel(os64_dom_t *);
@@ -1006,16 +1142,31 @@ os64_dom_t *d_callback(JSContext *ctx, JSValueConst *data, const char *abi);
 os64_dom_t *d_member_callback(JSContext *, JSValueConst, int *, JSValueConst *, const char *);
 bool d_member_access(os64_dom_t *, JSContext *, bool);
 bool d_location_access(os64_dom_t *, JSContext *, bool);
+/* The origin-bearing, delivery-active member of `any`'s cluster whose realm
+ * holds the settings role asked (the engine's entry, incumbent or current
+ * realm), or NULL: outside a checked settings scope, for a realm no such
+ * member owns, and for a binding in no cluster. */
+os64_dom_t *d_settings_binding(os64_dom_t *any, os64_js_settings_role_t role);
+/* window.postMessage's steps with the target already chosen (message.c), for
+ * the cross-origin proxy's postMessage as for the Window's own member. */
+JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSValueConst *argv);
 int d_location_exotic_install(os64_dom_t *, JSContext *, JSValueConst);
 void d_location_exotic_drain(os64_dom_t *);
 void d_exposure_counts(const os64_dom_t *, DExposureCounts *);
 /* Private host seams. Prepare identity before author execution/publication. */
 JSValue d_window_proxy(JSContext *, DBrowsingContext *);
+/* A name the page reached for on its global and did not find, told to the
+ * host's global-miss hook as the engine tells a lookup on the global
+ * object itself (os64_dom_set_global_miss). The atom becomes text only
+ * when a hook is listening and the name is a string; -1 with an exception
+ * pending when the text cannot be made. */
+int d_global_miss_heard(os64_dom_t *, JSContext *, JSAtom name);
 void d_window_proxy_drain(os64_dom_t *);
 os64_dom_t *d_window_proxy_target(JSValueConst);
 JSValue d_window_identity(os64_dom_t *, JSContext *);
 JSValueConst d_window_this(os64_dom_t *);
 int d_window_identity_prepare(JSContext *, os64_dom_t *, DBrowsingContext *);
+bool d_window_identity_fit(os64_dom_t *);
 bool d_browsing_context_rename(DBrowsingContext *, uint64_t, os64_dom_t *, const char *, size_t);
 /* Bootstrap prototypes for private origin-bearing Windows; undefined selects
  * Object.prototype for the EventTarget prototype's parent. */
@@ -1026,11 +1177,79 @@ JSValue d_custom_registry(os64_dom_t *, JSContext *);
 int d_window_member_magic(os64_dom_t *, JSContext *, JSValueConst, const char *, int, int);
 
 os64_js_status_t d_browsing_quiescent(os64_dom_cluster_t *, os64_js_outcome_t *);
+/* What a CHILD context's creation needs, which script on the stack does not
+ * fail (browsing_context.inc says why each part is kept or dropped). */
+os64_js_status_t d_context_creatable(os64_dom_cluster_t *, os64_js_outcome_t *);
+/* Lets go of the frame-element links whose holder is `holder`, or of every
+ * link with NULL. Allocation-free; releasing a hold may reclaim a detached
+ * subtree, so call it where no walk is under way. */
+void d_context_release_frames(os64_dom_cluster_t *, const os64_dom_t *holder);
+/* THE READ GATE script's answers about a frame element pass (contentWindow,
+ * contentDocument, frameElement): the context is undiscarded and still
+ * linked, its holder can take work (false from the holder's departure mark
+ * on, before the link is released at its finish), the context is not marked
+ * removed (frame_removed: its element or a frame above it was removed or
+ * moved while the cluster had a hook, or was out of its document when a
+ * hook was set; with no hook nothing marks it), and the element is
+ * connected (shadow-including)
+ * in the holder's document now. Allocation-free. */
+bool d_frame_link_live(const DBrowsingContext *);
+/* THE WINDOW'S FRAMES WITH A HOOK (browsing_context.inc § The frames the
+ * window counts). While the cluster has a hook, a context's window counts
+ * the iframes of its active document's tree, not its child contexts:
+ * d_frames_counted says whether that holds for `context`, d_frame_list
+ * gives them (-1 with an exception pending when the list cannot be made),
+ * d_frame_count how many frames a window has either way (none for a context
+ * discarded or marked removed, which only a cluster with a hook does),
+ * d_frame_child the live
+ * child holding one, and d_frame_ask offers one to the hook (-1 when the
+ * task failed meanwhile; a refusal is remembered on the element,
+ * D_BINDING_FRAME_REFUSED). */
+bool d_frames_counted(const DBrowsingContext *context);
+int d_frame_list(os64_dom_t *holder, JSContext *ctx, const os64_html_node_t *const **at, size_t *count);
+int d_frame_count(const DBrowsingContext *context, JSContext *ctx, size_t *count);
+DBrowsingContext *d_frame_child(const DBrowsingContext *parent, const os64_html_node_t *element);
+int d_frame_ask(os64_dom_t *holder, const os64_html_node_t *element);
+void d_frame_list_free(os64_dom_t *dom);
 void d_navigation_authority_free(os64_dom_cluster_t *);
 bool d_context(os64_dom_t *dom, JSContext *ctx, const char *abi);
 /* Scheduling eligibility is separate from retained-object usability. */
 bool d_activity_eligible(const os64_dom_t *dom);
 bool d_delivery_active(const os64_dom_t *dom);
+/* A target added to one of `dom`'s intersection or resize observers:
+ * true when the cluster's frames_observing counts it (`dom` is a frame,
+ * its context has a parent, and its count is not let go), which the
+ * target keeps and hands back to d_observing_remove. */
+bool d_observing_add(os64_dom_t *dom);
+void d_observing_remove(os64_dom_t *dom, bool counted);
+/* `dom`'s counted targets taken off its cluster's count at once: a binding
+ * whose departure finished, or that was drained, steps no observer again. */
+void d_observing_release(os64_dom_t *dom);
+/* THE OWN-REALM RULE, on which every fast path that skips a search rests:
+ * the realm the full path would resolve IS the target's own realm, and
+ * that realm's document is its browsing context's ACTIVE one. Same realm
+ * is same origin by identity; the active test is what keeps a departed
+ * document's script, whose realm is still its own, from reaching the new
+ * document through the old proxy. Two compares (a binding with no browsing
+ * context never passes); `asking` is the context the full path would
+ * resolve for the same operation, so a caller passes exactly what its full
+ * path reads: the proxy's CURRENT realm and member_access's NATIVE_CALLER
+ * are the caller's, while d_context's is the ctx the native was handed,
+ * which for a libdom function is its own realm (patch 0051), not the
+ * caller's. Anything else takes the full path unchanged.
+ *
+ * What the rule answers is the full path's search for the source binding
+ * and its comparison of origins, and nothing else: a fast path still asks
+ * libjs the admission checks its full path's query makes before resolving
+ * (os64_js_query_lendable, os64_js_query_settings_open), so whatever
+ * refuses that query (a failed or cancelled runtime; for the settings query
+ * also callback cleanup, a private setup, or no settings scope open) sends
+ * it down the full path to raise its own error. */
+static inline bool d_own_realm(const os64_dom_t *target, const JSContext *asking)
+{
+    return asking == target->own_context && target->browsing_context &&
+        target->browsing_context->active == target;
+}
 /* Service-creating methods refuse inactive owners after argument conversion. */
 bool d_require_active(os64_dom_t *dom, JSContext *ctx);
 /* Owner-thread provider loans include consuming and releasing borrowed output.
@@ -1099,6 +1318,12 @@ DValue *d_intrinsic(os64_dom_t *dom, JSContext *ctx, JSValueConst from, const ch
 /* Whether `value` is the very object `held` holds (false for NULL): the
  * brand check of a member of an object the binding makes one of. */
 bool d_same_object(JSValueConst value, const DValue *held);
+/* A member's function is made with JS_NewCFunctionDataOwnRealm (patch
+ * 0051): its body is handed the context it was made in, whoever calls it,
+ * so what a frame's member makes, throws and measures for its parent is
+ * the frame's, as WebIDL's operations and attributes run in their own
+ * realm. NATIVE_CALLER is still the realm current before the call, for
+ * the checks that ask (member_access). */
 int d_method(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
              const char *name, JSCFunctionData *fn, int argc, int magic);
 int d_accessor(os64_dom_t *dom, JSContext *ctx, JSValueConst target,
@@ -1257,6 +1482,16 @@ int d_event_kind(const char *type);
  * the listeners a script added before the attribute was set. */
 int d_handler_attribute_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
                             const char *name);
+/* HTML's "erase all event listeners and handlers" over `document` and its
+ * shadow-including descendants, in two steps so that a refusal changes
+ * nothing: d_handlers_erase_ready makes every record the erase needs (a
+ * handler content attribute nobody has looked at yet gets its slot), 0 or
+ * -1 with QuotaExceededError thrown; d_handlers_erase then removes every
+ * listener, with immediate effect, and empties every handler, leaving a
+ * content attribute deactivated until it is set again. Nothing else, the
+ * window included, is touched. */
+int d_handlers_erase_ready(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
+void d_handlers_erase(os64_dom_t *dom, const os64_html_node_t *document);
 /* Script-mode dispatch from inside a script: listeners run as nested calls,
  * their exceptions are reported and the next one runs. Answers 1 when the
  * default was not prevented, 0 when it was, -1 with an exception pending
@@ -1499,7 +1734,42 @@ DQuery *d_table_query(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *o
  * next refresh. False with an exception pending. */
 bool d_query_items(DQuery *query, JSContext *ctx, const os64_html_node_t *const **nodes, size_t *count);
 bool d_named_match(const os64_html_node_t *node, const char *name);
+/* THE WINDOW'S NAME INDEX (window_index.inc). Whether `node` supplies
+ * `name` to the Window's named properties: the one predicate the index and
+ * every walk ask. The index is a binding's (os64_dom.window_index), made at
+ * the first named lookup after installation; its table goes when the
+ * listener stops (d_mutation_stop), its storage at the free. A test build
+ * with OS64_DOM_NAME_INDEX_CHECK checks every answer it gives, and the whole
+ * table once the document has changed, against a walk. */
+typedef struct {
+    JSAtom atom;                    /* JS_ATOM_NULL: a slot never used */
+    bool known;                     /* count, frames and first are the tree's; false: walk for the name */
+    uint8_t count;                  /* connected elements supplying the name: 0, 1, or 2 for more */
+    uint8_t frames;                 /* the document tree's iframes whose name attribute it is: 0, 1, 2+
+                                     * (always 0 in a table that does not count the frame kind) */
+    const os64_html_node_t *first;  /* the first of them in tree order, NULL with none */
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    uint32_t tally, tally_frames;   /* the whole-table check's own counts and first */
+    const os64_html_node_t *tally_first;
+#endif
+} DWindowNameSlot;
+struct DWindowIndex {
+    DMutationConsumer consumer;     /* registered at the first build, kept */
+    DWindowNameSlot *slots;         /* NULL: no table */
+    uint32_t capacity, held;        /* held: slots holding an atom */
+    uint32_t unknown;               /* slots holding an atom whose count is not known */
+    uint32_t shift;                 /* 32 - log2(capacity) */
+    bool listening;
+    bool frames;                    /* the table counts the frame kind: built while the cluster had a hook */
+    uint32_t builds, drops, walks;  /* tables built; tables dropped for want of an atom or memory,
+                                     * or mostly unknown; unknown slots a lookup walked for */
+#ifdef OS64_DOM_NAME_INDEX_CHECK
+    uint64_t checked_version;       /* the document version the whole table was last checked at */
+#endif
+};
 bool d_window_named_match(const os64_html_node_t *node, const char *name);
+void d_window_index_drain(os64_dom_t *dom);
+void d_window_index_free(os64_dom_t *dom);
 bool d_classic_match(const os64_html_node_t *root, const os64_html_node_t *node, unsigned kind);
 /* One of HTML § 4.10.2's listed elements, which a fieldset's `elements`
  * lists, and a form's all but an image button: button, fieldset, input,
@@ -1740,7 +2010,8 @@ typedef struct {
 bool d_synchronous_capture(os64_dom_t *, JSContext *, JSValueConst, DSynchronousCallback *);
 void d_synchronous_clear(JSRuntime *, DSynchronousCallback *);
 bool d_synchronous_live(JSContext *, const DSynchronousCallback *);
-JSValue d_synchronous_invoke(JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
+/* The binding is any of the runtime's: its pass is what the call needs. */
+JSValue d_synchronous_invoke(os64_dom_t *, JSContext *, const DSynchronousCallback *, os64_js_callback_body_t *, void *);
 JSValue d_synchronous_call(os64_dom_t *, JSContext *, const DSynchronousCallback *, JSValueConst,
                            int, JSValueConst *);
 /* Owning holders keep one callback value; captured.value aliases it in
@@ -1883,6 +2154,20 @@ int d_document_templates(os64_dom_t *, JSContext *, const os64_html_node_t *);
 /* The kind of document `node` is (D_DOCUMENT_*); a node that is no
  * document is the window's kind. */
 int d_document_type(os64_dom_t *dom, const os64_html_node_t *node);
+/* THE WRITER (implementation.c): open(), write() and writeln(), and close()
+ * on a document of its own, whose writer the binding of its arena keeps,
+ * whichever binding's method was called; each answers what the member
+ * answers, or JS_EXCEPTION with the exception thrown. A document of its
+ * own's readiness and mode, as they read while it is written and after.
+ * d_writers_abandon frees a binding's writers, their trees left as they
+ * stand; a second call finds none. */
+JSValue d_made_open(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
+JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, int argc,
+                     JSValueConst *argv, bool line);
+JSValue d_made_close(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document);
+os64_dom_readiness_t d_made_readiness(os64_dom_t *dom, const os64_html_node_t *document);
+os64_html_quirks_t d_made_quirks(os64_dom_t *dom, const os64_html_node_t *document);
+void d_writers_abandon(os64_dom_t *dom);
 /* An interface object for a prototype a row made (WebIDL § 3.7): its
  * `prototype` and the prototype's `constructor` and Symbol.toStringTag
  * (`name`). `constructor` makes an instance, given new.target, and refuses
@@ -2321,10 +2606,16 @@ int d_validity_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
  * (forms.c, 0f's P3b). */
 int d_forms_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* What a DOMTokenList is over: `class` (a classList), `rel` (a relList),
- * `for` (an output's htmlFor). */
-enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR };
+ * `for` (an output's htmlFor), `sandbox` (an iframe's sandbox). */
+enum { D_TOKENS_CLASS, D_TOKENS_REL, D_TOKENS_FOR, D_TOKENS_SANDBOX };
 /* An output's htmlFor (mixin.c): a DOMTokenList over `for`, made once. */
 JSValue d_for_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* An iframe's sandbox (mixin.c): a DOMTokenList over `sandbox`, made once,
+ * whose supports() answers HTML's sandboxing keywords. */
+JSValue d_sandbox_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node);
+/* The referrer policy keywords a referrerPolicy reflection is limited to,
+ * "" first, NULL-terminated (elements.c). */
+extern const char *const d_referrer_policies[];
 /* A form's relList and rel (mixin.c): installed on its prototype as a
  * link's are. */
 int d_form_rel_install(os64_dom_t *dom, JSContext *ctx);
@@ -2356,22 +2647,74 @@ bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char
                        os64_js_outcome_t *outcome);
 /* ── P2b: clone, message, idle (clone.c, message.c, idle.c, and
  * MessageEvent in event.c). LIBDOM.md § P2b's rows is the record. ── */
-/* HTML's StructuredSerializeWithTransfer, in the realm of `ctx` whose
- * binding is `dom`: the record, or NULL with the exception pending (a
- * DataCloneError, or what a getter or a conversion threw). `transfer` is
- * the transfer list, each an object (d_clone_objects), whose bytes the
- * record copies; the caller detaches them with d_clone_detach once the
- * clone has succeeded whole (structuredClone: once the copy is made;
- * postMessage: once the message is queued), so a refusal detaches none. */
+/* HTML's StructuredSerializeWithTransfer, written by `dom`, the binding of
+ * the realm serializing (a window's postMessage passes its method's, the
+ * current realm's), through the intrinsics it took at setup, while `ctx` is
+ * the context the call runs in, which may be another realm's: what throws
+ * is thrown there and the writer's scratch is ctx's. An object is known by
+ * its engine class, which every realm of a runtime shares, so a value of
+ * another realm is written as what it is; the platform objects refused by
+ * identity are `dom`'s own (DEBTS.md). The record, or NULL with the
+ * exception pending (a DataCloneError, or what a getter or a conversion
+ * threw). `transfer` is
+ * the transfer list, each an object (d_clone_objects): its ArrayBuffers,
+ * whose bytes the record copies, and its MessagePorts, which the record
+ * holds. The caller detaches the buffers and ships the ports with
+ * d_clone_detach, passing the same list, once the clone has succeeded whole
+ * (structuredClone: once the copy is made; postMessage: once the message is
+ * committed), so a refusal detaches and ships none; d_clone_detach cannot
+ * fail, and the record remembers which ports it shipped. */
 DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const JSValue *transfer,
                       size_t transfer_count);
-void d_clone_detach(JSContext *ctx, const JSValue *transfer, size_t transfer_count);
+void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size_t transfer_count);
 /* StructuredDeserializeWithTransfer into the realm of `ctx`, whose binding
  * is `dom`: the copy, or JS_EXCEPTION with the exception pending. The
  * record's bytes move into the buffers and blobs it makes, so a record is
- * read once. */
+ * read once. Each port the record holds has a new MessagePort made for it
+ * in that realm, which the copy names, but entangled only by d_clone_land:
+ * a caller that refuses after the read frees the record instead, and the
+ * ports are given up (d_clone_free). */
 JSValue d_clone_read(os64_dom_t *dom, JSContext *ctx, DClone *clone);
+/* After a read: the ports made, in transfer-list order, as a new frozen
+ * array (MessageEvent.ports), or JS_UNDEFINED for a record that holds no
+ * port (the event then makes its empty one, as it always has);
+ * JS_EXCEPTION with the exception pending. */
+JSValue d_clone_ports(JSContext *ctx, DClone *clone);
+/* After a read the caller will not refuse: each port's state (its partner
+ * and its waiting messages) moves to the port made for it. Cannot fail. */
+void d_clone_land(JSContext *ctx, DClone *clone);
+/* The engine values a record holds that a collection must see when the
+ * record is an object's: its ports, marked by the port whose pending list
+ * holds the record. */
+void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark);
+/* A record's transfer slots, 0 when it holds no port, and the port a slot
+ * owes: one this record shipped and has not landed (JS_UNDEFINED for a
+ * buffer's slot, for a port the post refused before shipping it, and for
+ * one this record has landed). */
+size_t d_clone_port_slots(const DClone *clone);
+JSValueConst d_clone_port(const DClone *clone, size_t slot);
+/* The record freed. A port this record shipped and never landed is given
+ * up (d_port_give_up); one it did not ship (the post refused before it
+ * committed) is released untouched. */
 void d_clone_free(JSRuntime *rt, DClone *clone);
+/* The port side of the clone (message.c), HTML § 9.4.4: whether a value is
+ * a MessagePort (0 not one, 1 one, -1 one that is detached: closed or
+ * shipped); its transfer steps, given a port that is not detached, which
+ * take its queued messages off its binding's queue onto its own list, in
+ * order, and it off its binding's list of ports, and cannot fail; a new port in
+ * `dom`'s realm for one arriving (JS_EXCEPTION, a DataCloneError where the
+ * realm has no MessagePort); its transfer-receiving steps, which move the
+ * sent port's partner and waiting messages to the arrived one and cannot
+ * fail; and the giving up of a shipped port no reader will receive:
+ * disentangled, its waiting messages freed. */
+int d_port_state(JSValueConst value);
+void d_port_ship(JSContext *ctx, JSValueConst port);
+JSValue d_port_arrive(os64_dom_t *dom, JSContext *ctx);
+void d_port_land(JSContext *ctx, JSValueConst sent, JSValueConst arrived);
+void d_port_give_up(JSRuntime *rt, JSValueConst port);
+/* A new frozen array of `count` values, each duplicated (event.c): what
+ * WebIDL's FrozenArray is. */
+JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count);
 /* The intrinsics the pair calls, taken from `global` before any page ran:
  * once per binding, by each row that clones. */
 int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -2427,10 +2770,11 @@ void d_idle_drain(os64_dom_t *dom);
 void d_idle_free(os64_dom_t *dom);
 /* MessageEvent (event.c): the interface, and one made for a dispatch:
  * trusted, not bubbling or cancelable, `data` taken, `origin` copied,
- * `source` held, lastEventId "" and its ports an empty frozen array. */
+ * `source` held, lastEventId "", and `ports` taken: a frozen array
+ * (d_clone_ports), or JS_UNDEFINED for an empty one. */
 int d_message_event_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 JSValue d_message_event_new(os64_dom_t *dom, JSContext *ctx, const char *type, JSValue data, const char *origin,
-                            JSValueConst source);
+                            JSValueConst source, JSValue ports);
 /* ── 0f's P8: the UI event interfaces (event.c; INTERFACES_FORMS.md § P8,
  * LIBDOM.md § Events). ── */
 int d_ui_events_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);

@@ -475,4 +475,5 @@ Each is a row in DEBTS.md § The replay corpus.
 | pictures and fonts are not fetched on replay | a slice whose work is pictures or fonts wanting the corpus to judge it |
 | modules are kept but not served on replay | a slice whose proof is a module page's replay (a GitHub page drawing, Intl's A2) |
 | a form's reply replays as a GET | a kept page from a form whose scripts read what was posted |
+| a record made with `frames = on` replays with the switch off | before a frames-on record is replayed to judge a change |
 | a style preload fetched as something other than CSS replays as a failed fetch, its `load` an `error` | a kept page whose preload of a non-CSS response its scripts react to (no fixture preloads one) |

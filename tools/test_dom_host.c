@@ -16,6 +16,8 @@
 void *dom_host_private_alloc(os64_dom_t *, size_t);
 void d_free(os64_dom_t *, void *);
 
+void dom_frames_door_cases(void (*check)(int, const char *), bool (*settled)(void), void (*cut)(size_t));
+
 /* Internal installation seam, exercised without exposing child bindings in Yonder. */
 os64_dom_t *d_create_in_realm(os64_js_runtime_t *, os64_js_realm_t *,
     os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *, os64_js_outcome_t *);
@@ -30,10 +32,12 @@ int64_t os64_close(int32_t handle)
  * contends. */
 void os64_yield(void) {}
 /* A clock that stands still unless a case makes it step, so a deadline is
- * met only where a case means it to be. */
+ * met only where a case means it to be; it counts its reads, so a case can
+ * say how many a callback made. */
 static int64_t dom_clock = 10000000, dom_clock_step;
+static uint64_t dom_clock_reads;
 int64_t os64_micros(void)
-{ return dom_clock += dom_clock_step; }
+{ dom_clock_reads++; return dom_clock += dom_clock_step; }
 static os64_js_config_t fixture_config(void)
 {
     return (os64_js_config_t){.limits={16*1024*1024,256*1024,64*1024,1000,100}};
@@ -46,17 +50,17 @@ static os64_js_runtime_t *create_fixture(const os64_js_config_t *config)
           "runtime creation");
     return runtime;
 }
-static size_t dom_attempts, dom_fail_at, dom_live, dom_sweeps;
+static size_t dom_attempts, dom_live, dom_sweeps;
 typedef struct DomAllocation {
     void *pointer;
     size_t size;
     struct DomAllocation *next;
 } DomAllocation;
 static DomAllocation *dom_allocations;
+/* The binding's refusals are binding_cut's (test_js_port_host.c's CUTS). */
 void *dom_host_malloc(size_t size)
 {
-    dom_attempts++;
-    if (dom_fail_at && dom_attempts == dom_fail_at)
+    if (cut_refuses(&binding_cut, ++dom_attempts))
         return NULL;
     void *pointer = os64_malloc(size);
     if (!pointer)
@@ -257,6 +261,47 @@ static char *native_serialized(const os64_html_node_t *node)
           "native serialization sized independently");
     return text;
 }
+
+/* SETUP IS NOT A CASE. Work a family does to put the process in the state
+ * it measures from runs between dom_setup_begin and dom_setup_end: the
+ * assertions the fixtures make there are not counted as checks, so the
+ * count does not depend on how many processes the family's parts run in,
+ * and one that fails stops the probe, naming the family. */
+typedef struct { unsigned checks, failures; } DomSetup;
+static DomSetup dom_setup_begin(void)
+{
+    return (DomSetup){checks, failures};
+}
+static void dom_setup_end(DomSetup setup, const char *family)
+{
+    if (failures != setup.failures) {
+        fprintf(stderr, "%s: its setup failed (above)\n", family);
+        abort();
+    }
+    checks = setup.checks;
+}
+
+/* A FAMILY THAT COUNTS A BINDING'S ALLOCATIONS COUNTS THEM WARM. libdom
+ * learns its shorthand table once per process, at the first binding
+ * (view.c shorts_learn), through allocations no later binding makes. A
+ * family that measures a binding's allocations and then refuses each in
+ * turn measures that first binding differently when it runs first in its
+ * process: the binding's own count has the scratch allocation in it, and a
+ * script run in that binding's runtime finds the engine's arenas filled
+ * differently, so it makes another number of engine allocations. Such a
+ * family makes and frees one binding first, so it measures the same alone
+ * as after any other family. That is setup, not a case. */
+static void dom_warm_process(const char *family)
+{
+    DomSetup setup = dom_setup_begin();
+    DomFixture warm = fixture_new(NULL);
+    if (warm.binding == NULL) {
+        fprintf(stderr, "%s: the binding made to warm the process failed\n", family);
+        abort();
+    }
+    fixture_free(&warm);
+    dom_setup_end(setup, family);
+}
 #include "test_dom_cases.inc"
 #include "test_libpage_clone.inc"
 #include "test_dom_reclaim.inc"
@@ -320,6 +365,8 @@ static char *native_serialized(const os64_html_node_t *node)
 #include "test_dom_departure.inc"
 #include "test_dom_stream_realms.inc"
 #include "test_dom_child_install.inc"
+#include "test_dom_frame_birth.inc"
+#include "test_dom_own_realm.inc"
 #include "test_dom_fullscreen_frame.inc"
 #include "test_dom_mse_frame.inc"
 #include "test_dom_recovery.inc"
@@ -337,6 +384,21 @@ static char *native_serialized(const os64_html_node_t *node)
 #include "test_dom_window_identity.inc"
 #include "test_dom_window_names.inc"
 #include "test_dom_window_name.inc"
+/* The front door's case, its own translation unit (test_dom_frames_door.c):
+ * it gets this probe's check and asks whether every allocation came back. */
+static bool dom_settled(void) { return live == 0 && dom_live == 0 && !dom_allocations; }
+/* The door's allocation cut: the binding's `after`th allocation from now
+ * fails, a refusal the door's case needs met; 0 disarms it, and an arm no
+ * allocation met by then fails the probe at exit. */
+static void dom_cut(size_t after)
+{
+    if (after) cut_arm(&binding_cut, dom_attempts + after);
+    else cut_disarm(&binding_cut);
+}
+#include "test_dom_frames_refusals.inc"
+#include "test_dom_frame_message.inc"
+#include "test_dom_port_transfer.inc"
+#include "test_dom_made_write.inc"
 #define GEOMETRY_ASSERT "function assert(x,m){if(!x)throw Error(m||'assertion');}" \
     "function throws(n,f){let ok=false;try{f()}catch(e){ok=e.name===n}assert(ok,n)}"
 
@@ -545,7 +607,7 @@ static void dom_element_scroll_cases(void)
     scroll_fake = &s;
     os64_dom_set_geometry(f.binding, fake_scroll_geometry, &s);
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box};
+    os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &v, fake_scroll_box, false};
     os64_dom_set_view(f.binding, &view);
     dom_script(&f, GEOMETRY_ASSERT
         "var box=document.getElementById('box');"
@@ -689,6 +751,31 @@ static void dom_global_miss_cases(void)
     fixture_free(&f);
 }
 
+/* THE WHOLE RUN IN PARTS. Every case family of the whole run sits in one
+ * `if(dom_part("name")){...}` block, so the whole run can also be run a part
+ * at a time, each in a process of its own (tools/test_dom_host_parallel.py),
+ * and come to the same checks: --part NAME runs one part, --part A,B,... the
+ * parts named, in the whole run's order, in one process, and --parts names
+ * them all, running nothing. tools/test_dom_host_families.py fails a family
+ * of the whole run that is in no part or in two. */
+static const char *dom_part_only;
+static bool dom_part_listing;
+static unsigned dom_part_hits;
+static bool dom_part_named(const char *name)
+{
+    size_t length=strlen(name);
+    for(const char *at=dom_part_only;at;at=strchr(at,',')?strchr(at,',')+1:NULL)
+        if(!strncmp(at,name,length)&&(at[length]==','||!at[length]))return true;
+    return false;
+}
+static bool dom_part(const char *name)
+{
+    if(dom_part_listing){puts(name);return false;}
+    if(dom_part_only&&!dom_part_named(name))return false;
+    dom_part_hits++;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if(argc==2&&!strcmp(argv[1],"--core")){dom_identity_cases();dom_control_cases();dom_clone_control_cases();dom_clone_character_data_cases();dom_refusal_cases();dom_budget_cases();printf("DOM core probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -719,7 +806,7 @@ int main(int argc, char **argv)
         printf("DOM Web Audio probe: %u checks, %u failed\n", checks, failures);
         return failures ? 1 : 0;
     }
-    if(argc==2&&!strcmp(argv[1],"--media")){dom_media_cases();printf("DOM media probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--mse")){dom_mse_cases();dom_mse_frame_cases();printf("DOM MSE probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--fullscreen")){dom_fullscreen_cases();dom_fullscreen_host_cases();dom_fullscreen_frame_cases();printf("DOM fullscreen probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--walker")){dom_walker_cases();printf("DOM walker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--media")){dom_media_cases();printf("DOM media probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--mse")){dom_mse_cases();dom_mse_frame_cases();printf("DOM MSE probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--fullscreen")){dom_fullscreen_cases();dom_fullscreen_host_cases();dom_fullscreen_frame_cases();printf("DOM fullscreen probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--own-realm")){dom_own_realm_cases();printf("DOM own-realm probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--walker")){dom_walker_cases();printf("DOM walker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--performance")){dom_performance_cases();dom_performance_observer_cases();printf("DOM performance probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--p2b")){dom_p2b_cases();dom_p2b_sweep_cases();printf("DOM P2b probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -740,22 +827,25 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--retention")){dom_recovery_host_cases();dom_retention_cases();printf("DOM retention: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--recovery")){dom_recovery_cases();printf("DOM recovery: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--stream-continuations")){dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();printf("DOM stream continuations: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--stream-callback-settings")){dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();printf("DOM stream callback settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--stream-callback-settings")){dom_stream_callback_settings_cases();dom_stream_callback_failure_cases(-1,-1);printf("DOM stream callback settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--synchronous-settings")){dom_synchronous_settings_cases();dom_synchronous_failure_cases();printf("DOM synchronous settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--neutral-promise-settings")){dom_neutral_promise_cases();printf("DOM neutral Promise: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--import-settings")){dom_import_settings_cases();printf("DOM import settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-identity")){dom_window_identity_cases();printf("DOM Window identity: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-names")){dom_window_names_cases();printf("DOM Window names: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-name")){dom_window_name_cases();printf("DOM Window.name: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--made-write")){dom_made_write_cases();printf("DOM made write: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frame-message")){dom_frame_message_cases();dom_port_transfer_cases();printf("DOM frame messages: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();printf("DOM WindowProxy: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-exotic")){dom_location_exotic_cases();printf("DOM Location exotic: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--location-context")){dom_location_context_cases();printf("DOM Location context: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--navigation-authority")){dom_navigation_authority_cases();printf("DOM navigation authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--browsing-context")){dom_browsing_context_cases();printf("DOM browsing contexts: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frames-door")){dom_frames_door_cases(check,dom_settled,dom_cut);dom_frames_refusal_cases();printf("DOM frames door: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&(!strcmp(argv[1],"--c3-lifetimes")||!strcmp(argv[1],"--c3-lifetimes-controls"))){lifetime_controls=!strcmp(argv[1],"--c3-lifetimes-controls");dom_lifetime_cases();printf("DOM C3 lifetimes: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--window-authority")){dom_window_authority_cases();printf("DOM Window authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--binding-authority")){dom_binding_authority_cases();printf("DOM binding authority: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--browser-jobs")){dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_finalization_settings_cases();printf("DOM browser jobs: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--browser-jobs")){dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();dom_finalization_settings_cases();printf("DOM browser jobs: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--finalization-settings")){dom_finalization_settings_cases();printf("DOM finalization settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--promise-settings")){dom_promise_settings_cases();printf("DOM Promise settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom-settings")){dom_custom_settings_cases();printf("DOM custom settings: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -770,105 +860,168 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--departure")){dom_departure_cases();printf("DOM departure: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--stream-realms")){dom_stream_realm_cases();printf("DOM stream realms: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install")){dom_child_install_cases();printf("DOM child installation: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--child-install-sweeps")){dom_child_install_sweeps(false);printf("DOM child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--child-install-sweeps")){dom_child_install_sweeps(false,-1,-1);printf("DOM child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();printf("DOM child installation engine: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--frame-birth")){dom_frame_birth_cases();dom_frame_birth_cost();dom_frame_birth_engine_sweep();printf("DOM frame birth: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    /* The cases and the sweep without the cost: the birth mutants' probe. */
+    if(argc==2&&!strcmp(argv[1],"--frame-birth-cases")){dom_frame_birth_cases();dom_frame_birth_engine_sweep();printf("DOM frame birth: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--child-install-nested-sweeps")){dom_child_install_sweeps(true,-1,-1);printf("DOM nested child installation sweeps: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==3&&!strcmp(argv[1],"--part")){dom_part_only=argv[2];}
+    if(argc==2&&!strcmp(argv[1],"--parts")){dom_part_listing=true;}
     bool mutation_mode=argc==2&&!strcmp(argv[1],"--mutants");
-    dom_realm_cases();dom_cluster_cases();dom_cluster_cap_cases();
-    dom_retirement_cases();dom_provider_retirement_cases();
-    dom_transport_retirement_cases();
-    dom_visitor_retirement_cases();
-    dom_report_retirement_cases();
-    dom_callback_report_cases();
-    dom_timer_settings_cases();
-    dom_listener_settings_cases();
-    dom_scheduled_settings_cases();
-    dom_handler_settings_cases();
-    dom_observer_settings_cases();
-    dom_custom_settings_cases();
-    dom_promise_settings_cases();
-    dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_binding_authority_cases();dom_window_authority_cases();dom_browsing_context_cases();dom_navigation_authority_cases();
-    dom_import_settings_cases();
-    dom_neutral_promise_cases();
-    dom_stream_callback_settings_cases();dom_stream_callback_failure_cases();
-    dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();
-    dom_synchronous_settings_cases();
-    dom_synchronous_failure_cases();
-    dom_animation_retirement_cases();
-    dom_animation_routing_cases();
-    dom_departure_cases();
-    dom_recovery_cases();
-    dom_recovery_host_cases();
-    dom_retention_cases();
-    dom_stream_realm_cases();
-    dom_child_install_cases();
-    dom_child_install_sweeps(false);
-    dom_child_install_sweeps(true);
-    dom_child_install_engine_cases();
-    dom_child_install_budget_cases();
-    dom_classic_cases();
-    dom_modern_cases();
-    dom_pointer_cases();
-    dom_custom_cases();
-    dom_observer_cases();
-    dom_view_cases();
-    dom_inner_text_cases();
-    dom_storage_cases();
-    dom_base64_cases();
-    dom_encoding_cases();dom_image_data_cases();dom_canvas_cases();dom_canvas_image_cases();dom_turn_check_cases();dom_canvas_paint_cases();dom_canvas_refusals();
-    dom_screen_cases();
-    dom_performance_cases();
-    dom_performance_observer_cases();
-    dom_url_cases();
-    dom_storage_engine_cases();
-    dom_fetch_cases();
-    dom_window_cases();
-    dom_report_cases();
-    dom_document_cases();
-    dom_p2b_cases();
-    dom_animation_cases();
-    dom_webanimation_cases();
-    dom_intersection_cases();
-    dom_resize_cases();
-    dom_audio_buffer_cases();
-    dom_media_cases();
-    dom_mse_cases();
-    dom_mse_frame_cases();
-    dom_fullscreen_cases();
-    dom_fullscreen_host_cases();
-    dom_fullscreen_frame_cases();
-    dom_blob_cases();
-    dom_file_reader_cases();
-    dom_walker_cases();
-    dom_import_map_cases();
-    dom_geometry_cases();
-    dom_element_scroll_cases();
-    dom_global_miss_cases();
-    dom_surface_cases();
-    dom_identity_cases();
-    dom_collection_cases();
-    dom_selector_cases();
-    dom_classic_method_cases();
-    dom_cookie_cases();
-    dom_reclaim_cases();
-    dom_unicode_cases();
-    dom_control_cases();
-    dom_clone_control_cases();
-    dom_clone_native_cases();
-    dom_clone_state_cap_cases();
-    dom_clone_character_data_cases();
-    dom_refusal_cases();
-    dom_extra_surface_cases();
-    dom_review_property_cases();
-    dom_exception_ownership_cases();
-    dom_fragment_mode_cases();
-    dom_budget_cases();
-    dom_event_cases();
-    dom_implementation_cases();
-    dom_attributes_cases();
-    dom_shadow_cases();
-    dom_range_cases();
-    if(!mutation_mode){dom_report_sweep_cases();dom_p2b_sweep_cases();dom_import_map_sweep_cases();dom_allocation_cases();dom_clone_allocation_cases();dom_view_allocation_cases();dom_view_host_allocation_cases();implementation_allocation_cases();attributes_allocation_cases();}
+    if(dom_part("realms")){dom_realm_cases();dom_cluster_cases();dom_cluster_cap_cases();}
+    if(dom_part("retirement")){dom_retirement_cases();dom_provider_retirement_cases();}
+    if(dom_part("transport-retirement")){dom_transport_retirement_cases();}
+    if(dom_part("visitor-retirement")){dom_visitor_retirement_cases();}
+    if(dom_part("report-retirement")){dom_report_retirement_cases();}
+    if(dom_part("callback-reports")){dom_callback_report_cases();}
+    if(dom_part("timer-settings")){dom_timer_settings_cases();}
+    if(dom_part("listener-settings")){dom_listener_settings_cases();}
+    if(dom_part("scheduled-settings")){dom_scheduled_settings_cases();}
+    if(dom_part("handler-settings")){dom_handler_settings_cases();}
+    if(dom_part("observer-settings")){dom_observer_settings_cases();}
+    if(dom_part("custom-settings")){dom_custom_settings_cases();}
+    if(dom_part("promise-settings")){dom_promise_settings_cases();}
+    if(dom_part("browser-jobs")){dom_finalization_settings_cases(); dom_browser_jobs_cases();dom_browser_jobs_budget_case();dom_browser_jobs_clock_case();}
+    if(dom_part("binding-authority")){dom_binding_authority_cases();}
+    if(dom_part("window-authority")){dom_window_authority_cases();}
+    if(dom_part("browsing-context")){dom_browsing_context_cases();}
+    if(dom_part("navigation-authority")){dom_navigation_authority_cases();}
+    if(dom_part("frames-door")){dom_frames_door_cases(check,dom_settled,dom_cut);dom_frames_refusal_cases();}
+    if(dom_part("window-proxy")){dom_window_proxy_cases();window_proxy_allocation_cases();}
+    if(dom_part("window-identity")){dom_window_identity_cases();}
+    if(dom_part("window-names")){dom_window_names_cases();}
+    if(dom_part("window-name")){dom_window_name_cases();}
+    if(dom_part("frame-message")){dom_frame_message_cases();dom_port_transfer_cases();}
+    if(dom_part("made-document-write")){dom_made_write_cases();}
+    if(dom_part("location-exotic")){dom_location_exotic_cases();}
+    if(dom_part("location-context")){dom_location_context_cases();}
+    if(dom_part("cluster-failures")){dom_cluster_failure_cases();}
+    if(dom_part("storage-quota")){dom_storage_quota_cases();}
+    if(dom_part("implementation-jquery")){implementation_jquery_cases();}
+    if(dom_part("c3-lifetimes")){dom_lifetime_cases();}
+    if(dom_part("import-settings")){dom_import_settings_cases();}
+    if(dom_part("neutral-promise")){dom_neutral_promise_cases();}
+    if(dom_part("stream-callback-settings")){dom_stream_callback_settings_cases();}
+    if(dom_part("stream-callback-failures-fatal-construct")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_FATAL,0);}
+    if(dom_part("stream-callback-failures-fatal-write")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_FATAL,1);}
+    if(dom_part("stream-callback-failures-fatal-abort")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_FATAL,2);}
+    if(dom_part("stream-callback-failures-reclaim-construct")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_RECLAIM,0);}
+    if(dom_part("stream-callback-failures-reclaim-write")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_RECLAIM,1);}
+    if(dom_part("stream-callback-failures-reclaim-abort")){dom_stream_callback_failure_cases(OS64_JS_TEARDOWN_RECLAIM,2);}
+    if(dom_part("stream-continuations")){dom_stream_continuation_cases();dom_stream_conversion_observation_cases();dom_stream_retained_error_cases();}
+    if(dom_part("synchronous-settings")){dom_synchronous_settings_cases();dom_synchronous_failure_cases();}
+    if(dom_part("animation-retirement")){dom_animation_retirement_cases();}
+    if(dom_part("animation-routing")){dom_animation_routing_cases();}
+    if(dom_part("departure")){dom_departure_cases();}
+    if(dom_part("recovery")){dom_recovery_cases();}
+    if(dom_part("recovery-host")){dom_recovery_host_cases();}
+    if(dom_part("retention")){dom_retention_cases();}
+    if(dom_part("stream-realms")){dom_stream_realm_cases();}
+    if(dom_part("child-install")){dom_child_install_cases();}
+    if(dom_part("child-install-sweeps-fatal-classic")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_FATAL,0);}
+    if(dom_part("child-install-sweeps-fatal-modern")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_FATAL,1);}
+    if(dom_part("child-install-sweeps-reclaim-classic")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_RECLAIM,0);}
+    if(dom_part("child-install-sweeps-reclaim-modern")){dom_child_install_sweeps(false,OS64_JS_TEARDOWN_RECLAIM,1);}
+    if(dom_part("child-install-nested-sweeps-fatal-classic")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_FATAL,0);}
+    if(dom_part("child-install-nested-sweeps-fatal-modern")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_FATAL,1);}
+    if(dom_part("child-install-nested-sweeps-reclaim-classic")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_RECLAIM,0);}
+    if(dom_part("child-install-nested-sweeps-reclaim-modern")){dom_child_install_sweeps(true,OS64_JS_TEARDOWN_RECLAIM,1);}
+    if(dom_part("child-install-engine")){dom_child_install_engine_cases();dom_child_install_budget_cases();}
+    if(dom_part("frame-birth")){dom_frame_birth_cases();dom_frame_birth_cost();}
+    if(dom_part("frame-birth-engine-sweep")){dom_frame_birth_engine_sweep();}
+    if(dom_part("classic")){dom_classic_cases();}
+    if(dom_part("modern")){dom_modern_cases();}
+    if(dom_part("pointer")){dom_pointer_cases();}
+    if(dom_part("custom")){dom_custom_cases();}
+    if(dom_part("observer")){dom_observer_cases();}
+    if(dom_part("view")){dom_view_cases();}
+    if(dom_part("inner-text")){dom_inner_text_cases();}
+    if(dom_part("storage")){dom_storage_cases();}
+    if(dom_part("base64")){dom_base64_cases();}
+    if(dom_part("encoding")){dom_encoding_cases();}
+    if(dom_part("image-data")){dom_image_data_cases();}
+    if(dom_part("canvas")){dom_canvas_cases();}
+    if(dom_part("canvas-image")){dom_canvas_image_cases();}
+    if(dom_part("turn-check")){dom_turn_check_cases();}
+    if(dom_part("canvas-paint")){dom_canvas_paint_cases();}
+    if(dom_part("canvas-refusals")){dom_canvas_refusals();}
+    if(dom_part("screen")){dom_screen_cases();}
+    if(dom_part("performance")){dom_performance_cases();}
+    if(dom_part("performance-observer")){dom_performance_observer_cases();}
+    if(dom_part("url")){dom_url_cases();}
+    if(dom_part("storage-engine")){dom_storage_engine_cases();}
+    if(dom_part("fetch")){dom_fetch_cases();}
+    if(dom_part("window")){dom_window_cases();}
+    if(dom_part("report")){dom_report_cases();}
+    if(dom_part("document")){dom_document_cases();}
+    if(dom_part("p2b")){dom_p2b_cases();}
+    if(dom_part("animation")){dom_animation_cases();}
+    if(dom_part("web-animations")){dom_webanimation_cases();}
+    if(dom_part("intersection")){dom_intersection_cases();}
+    if(dom_part("resize")){dom_resize_cases();}
+    if(dom_part("web-audio")){dom_audio_buffer_cases();}
+    if(dom_part("media")){dom_media_cases();}
+    if(dom_part("mse")){dom_mse_cases();}
+    if(dom_part("mse-frame")){dom_mse_frame_cases();}
+    if(dom_part("fullscreen")){dom_fullscreen_cases();}
+    if(dom_part("fullscreen-host")){dom_fullscreen_host_cases();}
+    if(dom_part("fullscreen-frame")){dom_fullscreen_frame_cases();}
+    if(dom_part("own-realm")){dom_own_realm_cases();}
+    if(dom_part("blob")){dom_blob_cases();}
+    if(dom_part("file-reader")){dom_file_reader_cases();}
+    if(dom_part("walker")){dom_walker_cases();}
+    if(dom_part("importmap")){dom_import_map_cases();}
+    if(dom_part("geometry")){dom_geometry_cases();}
+    if(dom_part("element-scroll")){dom_element_scroll_cases();}
+    if(dom_part("global-miss")){dom_global_miss_cases();}
+    if(dom_part("surface")){dom_surface_cases();}
+    if(dom_part("identity")){dom_identity_cases();}
+    if(dom_part("collection")){dom_collection_cases();}
+    if(dom_part("selector")){dom_selector_cases();}
+    if(dom_part("classic-methods")){dom_classic_method_cases();}
+    if(dom_part("cookie")){dom_cookie_cases();}
+    if(dom_part("reclaim")){dom_reclaim_cases();}
+    if(dom_part("unicode")){dom_unicode_cases();}
+    if(dom_part("control")){dom_control_cases();}
+    if(dom_part("clone-control")){dom_clone_control_cases();}
+    if(dom_part("clone-native")){dom_clone_native_cases();}
+    if(dom_part("clone-state-cap")){dom_clone_state_cap_cases();}
+    if(dom_part("clone-character-data")){dom_clone_character_data_cases();}
+    if(dom_part("refusal")){dom_refusal_cases();}
+    if(dom_part("extra-surface")){dom_extra_surface_cases();}
+    if(dom_part("review-property")){dom_review_property_cases();}
+    if(dom_part("exception-ownership")){dom_exception_ownership_cases();}
+    if(dom_part("fragment-mode")){dom_fragment_mode_cases();}
+    if(dom_part("budget")){dom_budget_cases();}
+    if(dom_part("events")){dom_event_cases();}
+    if(dom_part("implementation")){dom_implementation_cases();}
+    if(dom_part("attributes")){dom_attributes_cases();}
+    if(dom_part("shadow")){dom_shadow_cases();}
+    if(dom_part("ranges")){dom_range_cases();}
+    if(!mutation_mode){
+        if(dom_part("report-sweeps")){dom_report_sweep_cases();}
+        if(dom_part("p2b-sweeps")){dom_p2b_sweep_cases();}
+        if(dom_part("importmap-sweeps")){dom_import_map_sweep_cases();}
+        if(dom_part("allocation-sweeps")){dom_allocation_cases();}
+        if(dom_part("allocation-full-sweeps-0")){dom_allocation_full_cases(0,4);}
+        if(dom_part("allocation-full-sweeps-1")){dom_allocation_full_cases(1,4);}
+        if(dom_part("allocation-full-sweeps-2")){dom_allocation_full_cases(2,4);}
+        if(dom_part("allocation-full-sweeps-3")){dom_allocation_full_cases(3,4);}
+        if(dom_part("allocation-operation-sweeps")){dom_allocation_operation_cases();}
+        if(dom_part("clone-allocation-sweeps")){dom_clone_allocation_cases();}
+        if(dom_part("view-allocation-sweeps")){dom_view_allocation_cases();}
+        if(dom_part("view-host-allocation-sweeps")){dom_view_host_allocation_cases();}
+        if(dom_part("implementation-allocation-sweeps")){implementation_allocation_cases();}
+        if(dom_part("made-document-write-allocation-sweeps")){made_write_allocation_sweep_cases();}
+        if(dom_part("attributes-allocation-sweeps")){attributes_allocation_cases();}
+    }
+    if(dom_part_listing)return 0;
+    if(dom_part_only){
+        unsigned named=1;
+        for(const char *at=dom_part_only;(at=strchr(at,','));at++)named++;
+        if(dom_part_hits!=named){fprintf(stderr,"DOM host: %s names %u parts and %u ran (--parts lists them)\n",dom_part_only,named,dom_part_hits);return 2;}
+    }
     printf("DOM host: %u checks, %u failed; binding allocation sweeps=%zu\n", checks, failures, dom_sweeps);
     return failures ? 1 : 0;
 }

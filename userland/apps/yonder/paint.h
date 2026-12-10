@@ -73,10 +73,11 @@ typedef struct {
     // alpha, `rect.w` a row, each laid over what is there.
     void (*pixels)(void *ctx, os64_gui_rect_t rect, const uint32_t *argb);
     // A STAND-IN for what the face cannot draw in a box, in `ink`, across
-    // `content`. A FRAME (an `iframe` or a `frame`), on `paper`: no
-    // document is loaded inside a document, so the box says where its
-    // document is, and a click there follows it (libpage makes the frame a
-    // link). A CANVAS's replaced box (flow_box_t.replaced; a canvas laid
+    // `content`. A FRAME (an `iframe` or a `frame`) whose document the face
+    // does not draw (`frame` NULL, or false for it), on `paper`: the box
+    // says where its document is, and a click there follows it (libpage
+    // makes the frame a link). A CANVAS's replaced box
+    // (flow_box_t.replaced; a canvas laid
     // out otherwise is its fallback, drawn as content): nothing draws what
     // its script draws, so the box says so, with no paper, since a canvas
     // is transparent until drawn and what is under it must show. NULL: the
@@ -170,6 +171,14 @@ typedef struct {
     // § 7.2) — and discarded. NULL: no mask is drawn, and the painter
     // never opens a layer for one.
     void (*layer_take)(void *ctx, uint8_t *out, bool luminance);
+    // A FRAME's document (an `iframe` or a `frame`), drawn in `content`,
+    // cut to `clip`, after the box's own background and border, in the
+    // painter's order, so the groups and layers open round the box compose
+    // over it as over a picture. True when the face draws the frame's
+    // document there, or nothing (one not yet laid out); false, and nothing
+    // drawn, for a frame it has no document for, which the painter then
+    // gives the stand-in. NULL: every frame is a stand-in.
+    bool (*frame)(void *ctx, const flow_box_t *box, os64_gui_rect_t content, os64_gui_rect_t clip);
 } yonder_verbs_t;
 
 // Set in a `layer` handed to `backdrop`: the index is of a mask layer.
@@ -250,7 +259,10 @@ void yonder_paint_cache_counts_restart(yonder_paint_cache_t *c);
 // measured by its pixels, so a repaint of a part gives a group its layer
 // whenever a repaint of the whole would (yonder_paint_layers_refused). `paper` is the canvas when neither the root
 // nor the body has a background, colour or picture; `dark`, when not NULL,
-// paints the page dark (above) and its paper is the canvas instead.
+// paints the page dark (above) and its paper is the canvas instead. A
+// TRANSPARENT paper (flow_alpha 0, a frame's) stays transparent, dark or
+// not: its fills draw nothing, so where the page paints nothing what is
+// under the paint shows.
 // `cache`, when not NULL, keeps what the painter works out between paints
 // (above); NULL paints the same pixels, working everything out. `scratch`
 // (scratch.h) lends the painter its working buffers; NULL takes each from
@@ -321,6 +333,12 @@ extern int32_t yonder_paint_groups_open;
 // the padding or content box inside it. A percentage padding counts as
 // none, as content_of's does; TEXT is the border box.
 os64_gui_rect_t yonder_box_edge(const flow_box_t *box, os64_gui_rect_t rect, flow_edge_t edge);
+
+// Whether `box`'s visibility lets the painter draw it at all: visible, or
+// an SVG root, whose children may be visible inside a hidden one. The
+// painter asks it of every box; what is drawn inside a box (a frame's
+// document) is drawn only where the box is.
+bool yonder_box_visible(const flow_box_t *box);
 
 // A sheet's background layer, one copy of it: where it is and how big, and
 // on which axes it repeats (CSS Backgrounds 3 § 3.4–§ 3.9), from layer `l`

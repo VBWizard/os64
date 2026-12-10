@@ -3130,8 +3130,9 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   (kept for frames: in one realm every refusal the reader can meet ends
   the task, so no page reaches it today).
   `MessageEvent`'s constructor, `initMessageEvent` and
-  `createEvent('MessageEvent')`; its `ports` is an empty frozen array,
-  there being no MessagePort.
+  `createEvent('MessageEvent')`; its `ports` was an empty frozen array,
+  there being no MessagePort then (IFRAME.md's F.18 gives it the ports a
+  transfer list carries).
 - **`requestIdleCallback`, `cancelIdleCallback`** and **`IdleDeadline`**
   (`idle.c`): idle periods that start when the host says its loop is idle
   and the page has no task due (`os64_dom_idle_run`), every callback asked
@@ -3221,7 +3222,7 @@ same-window `postMessage` is that design with the target the caller:
 |---|---|
 | `os64_dom_message_next` / `_fire` (libdom `dom.h`) | when the oldest posted message was posted (`options.now_ms`), and the oldest run as one task, a `message` or `messageerror` at window; one its targetOrigin or nobody hears is dropped without a task |
 | `os64_dom_idle_next` / `_run` | when an idle callback may run (0 now, later only for ones an idle callback asked for, UINT64_MAX none), and the host's "my loop is idle": at most one idle callback as one task, refused while a timer is due or a message queued |
-| `d_clone_write` / `d_clone_read` / `d_clone_free` (internal.h) | the structured clone's pair, each given its realm's binding and context; the record no realm's, read once |
+| `d_clone_write` / `d_clone_read` / `d_clone_free` (internal.h) | the structured clone's pair: the writer given the serializing realm's binding and the call's context, the reader its realm's binding and context; the record no realm's, read once |
 | `d_clone_setup` | the intrinsics the pair calls, taken from a binding's global before any page ran, by each row that clones |
 | `D_EVENT_MESSAGE`, `_MESSAGEERROR` | event kinds window has handlers for, which the body reflects and a message's task fires |
 | `yonder_scripts_message_next` / `_fire`, `_idle_next` / `_run` (yonder `scripts.h`) | the binding's four, judged as a task's outcome |
@@ -4273,7 +4274,7 @@ with no `validity` it threw on every press.
   `oninvalid` (the handler mask is 64 bits now: the 33rd event kind).
 - **Submission validates before `submit`**: `requestSubmit()` and a
   submit button's `click()` (window.c's `submit`), and a person's button
-  and Enter (yonder's `page_validates`, through `os64_dom_form_validate`
+  and Enter (yonder's `page_validates_in`, through `os64_dom_form_validate`
   as a task whose validation is one call through the wrapper, so the
   pattern and the invalid listeners run under the task's budget, as a
   script's `checkValidity()` runs them; by the submitter libpage would

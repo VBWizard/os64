@@ -38,6 +38,8 @@ static const struct {
     [YONDER_TR_RESIZES] = {YONDER_LT_OBSERVERS, "resize observers"},
     [YONDER_TR_BEFORE_PAINT] = {YONDER_LT_OBSERVERS, "the work before a paint"},
     [YONDER_TR_INTERSECTIONS] = {YONDER_LT_OBSERVERS, "intersection observers"},
+    [YONDER_TR_IFRAMES] = {YONDER_LT_OBSERVERS, "iframes born, departed and gathering"},
+    [YONDER_TR_FRAME_LAYOUTS] = {YONDER_LT_OBSERVERS, "frames laid out"},
     [YONDER_TR_PAINT] = {YONDER_LT_PAINT, "the paint"},
     [YONDER_TR_MOTION_PAINTED] = {YONDER_LT_PAINT, "the animations told of it"},
     [YONDER_TR_BELLS] = {YONDER_LT_CLOSE, "the bells"},

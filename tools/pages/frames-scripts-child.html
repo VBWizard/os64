@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's own script (the frame)</title>
+<p id="line">-</p>
+<script>
+// frames-scripts.html's frame. During its parse it writes a paragraph
+// with document.write, and at its DOMContentLoaded it notes its
+// readiness. ?who=same writes a line its parent reads and keeps a value
+// in localStorage, which its parent, of the same origin, reads back;
+// ?who=cross&from=<the parent's origin> asks the parent's origin for this
+// file with fetch(), which the parent's server does not allow across
+// origins, and posts its parent a message saying what it could do. The
+// same-origin frame notes its window's load, and its readiness then, too.
+document.write('<p id="written">written</p>');
+var same = location.search === '?who=same';
+var from = decodeURIComponent((location.search.match(/[?&]from=([^&]*)/) || ['', ''])[1]);
+function written() {
+    return document.getElementById('written') !== null ? 'yes' : 'no';
+}
+if (same) {
+    addEventListener('load', function () {
+        document.getElementById('line').setAttribute('data-load', 'load ' + document.readyState);
+    });
+    localStorage.setItem('frames-scripts', 'kept');
+    document.getElementById('line').textContent = 'same: the frame ran its own script; stored ' +
+        localStorage.getItem('frames-scripts');
+}
+document.addEventListener('DOMContentLoaded', function () {
+    var loaded = 'DOMContentLoaded ' + document.readyState + '; written ' + written();
+    if (same) {
+        document.getElementById('line').setAttribute('data-loaded', loaded);
+        return;
+    }
+    var read;
+    try { read = typeof parent.document; } catch (e) { read = e.name; }
+    fetch(from + '/frames-scripts-child.html').then(function () { return 'read'; },
+                                                    function (e) { return e.name; }).then(function (asked) {
+        document.getElementById('line').textContent = 'cross: posted';
+        parent.postMessage('cross: ' + loaded + '; the parent\'s origin\'s fetch ' + asked +
+                           '; the parent\'s document reads ' + read, '*');
+    });
+});
+</script>

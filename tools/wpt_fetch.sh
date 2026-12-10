@@ -108,6 +108,11 @@ WPT_DIRS=(
     css/geometry
     resize-observer
     css/selectors
+    html/browsers/browsing-the-web/navigating-across-documents/source
+    html/webappapis/dynamic-markup-insertion/opening-the-input-stream
+    html/webappapis/dynamic-markup-insertion/document-write
+    html/webappapis/dynamic-markup-insertion/document-writeln
+    html/webappapis/dynamic-markup-insertion/closing-the-input-stream
 )
 
 top=$(git rev-parse --show-toplevel)

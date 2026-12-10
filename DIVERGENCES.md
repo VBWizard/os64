@@ -294,6 +294,96 @@ page's script can see them.
   accept fallback; it cannot infer checked-settings recovery from F.16's
   completion. `IFRAME_F16_HOST_ACCEPTANCE.md` records the proof and exclusions.
   These foundations do not enable frame browsing or reclaim realm slots.
+- **A frame can be refused a window.** In HTML every connected iframe has
+  a navigable; here a frame's window is made when script first reads it,
+  and a page has room for 64 frame windows (the 65-context cap above,
+  which departed frames keep using) and a host may make none. A frame
+  refused one is still counted by `window.length`, but its
+  `contentWindow` and `contentDocument` read null, its index reads as no
+  property (`frames[i]` is undefined, `i in frames` false), and its name
+  names nothing; it is not asked for again until its iframe is moved, or
+  leaves the document and comes back (libdom `frames.h` § THE HOST'S HOOK,
+  IFRAME.md F.7.16 as built). yonder refuses one when the page has made its
+  64 frame windows, departed ones counted, and when the page's script
+  memory has too little room left for another (departed ones keep theirs),
+  and says which in one FAILED line on the page's record (`frame: not
+  admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
+  browsers keep making frames past any such count.
+- **A frame runs its timers, messages, animation frames and animations'
+  update step, and nothing else of its loop.** With `frames = on` a
+  frame's window takes turns with the page's in yonder's loop, one task a
+  pass across the page and its frames in tree order (IFRAME.md F.7.5 as
+  built), so a frame's due timer can wait a pass for each realm with work
+  ahead of it. What a frame's script does not get: its
+  `requestIdleCallback` is never called; its `ResizeObserver` and
+  `IntersectionObserver` callbacks are never called; its window hears no `resize`,
+  `scroll`, media list change, `popstate` or `hashchange`; and of the
+  input that reaches it (F.10.1), its form controls take none and Tab
+  never enters it (F.10.2), and a link or a form's sender clicked in it does nothing
+  (F.10.3). Each is a DEBTS.md row; other browsers deliver all of them.
+- **A frame never offers to save what it was sent.** A frame's address
+  that answers with something no page is made of (a download, an archive)
+  fails the frame: an empty document, and a FAILED line on the page's
+  record with libway's sentence for what came instead. A picture is shown
+  in the document a page shows one in; a sound, whatever the scripts
+  setting, is not played in a frame: an empty document of its final
+  address's origin and a MISSING line, where other browsers play it.
+  Other browsers start a download from a frame, which is how a page can
+  push a file at someone who never asked for it (yonder.c § A frame's
+  load).
+- **A frame that navigates stops fetching its document's scripts at
+  once.** When a frame's navigation is queued, every script its document
+  is still fetching is cancelled and never runs, an `async` one included,
+  a `src` script it prepares from then on fails as one whose address
+  cannot be fetched, and that document is owed no `DOMContentLoaded`.
+  Its ready async and script-inserted scripts, its timers and its
+  messages still run until the new document commits; a parse not yet
+  ended is cut there and never ends, so its `defer` scripts never run
+  (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
+  IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
+  its scripts fetched and run, until the new one commits.
+- **An iframe with no `src`, or `about:blank`, hears its `load` one task
+  later.** HTML fires that `load` inside the insertion that connects the
+  iframe, and other browsers do not agree with each other (some fire it
+  there, some after). yonder fires it once, as a task of the parent's,
+  after the insertion's task has ended; an iframe with a `src` hears none
+  for the blank document it starts with, only for what it loads (yonder.c
+  `frame_navigate`, IFRAME.md F.7.8 as built). A script that adds its
+  listener after `appendChild` hears it either way; one that counts on it
+  having fired inside `appendChild` sees it a task later.
+- **A page's `load` waits for its frames 10 seconds at most.** A
+  document's `load` waits for every frame it holds that is loading, as
+  HTML has it, but only `FRAMES_WAIT_MS` (10 s) from the moment the
+  document's own conditions are met (a page shown, a frame's parse over);
+  then it fires, the page's record says which frames held it, and a frame
+  that finishes later still fires its own `load` and its iframe's (yonder.c
+  `frames_wait_begin`, IFRAME.md F.7.8 as built). Other browsers wait
+  without bound, so one stuck frame holds the page's `load`, and every
+  script that waits on it, for as long as it is stuck; a frame can be
+  stuck in yonder for yonder's own reasons, a feature it lacks or the
+  loads' queue.
+- **A frame's navigations add no history, so `replace()` and `assign()`
+  are the same in a frame.** In other browsers a frame's navigation adds an
+  entry to the page's joint session history, Back undoes it, and
+  `location.replace()` is the way to spare one. yonder's frames have no
+  entries: a frame navigated by any member of `location` loads its address
+  and adds nothing, Back leaves the page, and `replace()` has nothing to
+  spare (yonder.c `page_navigate`, IFRAME.md F.7.22 as built; DEBTS.md,
+  "Back does not step a frame's navigation"). At the top page the two
+  stay apart.
+- **A frame sent to a `javascript:` address runs nothing.** A script that
+  sets a frame's `location` to `javascript:...` is refused at the frame's
+  turn with a FAILED line on the page's record, and the frame's load and
+  parse go on as if nothing had been asked (yonder.c `frame_navigate_to`,
+  IFRAME.md F.7.22 as built). Other browsers run the address's script in
+  the frame's document when the asker is of its origin, as they do for a
+  frame's `src` set to one, which in yonder does nothing either.
+- **A frame's own fragment navigation moves after its task.** A frame's
+  script that writes `location.hash` reads the old fragment back until the
+  frames' turn performs the ask, after the task; HTML moves it inside the
+  setter, as yonder does at the top page (DEBTS.md, "A frame's own
+  `location.hash = x` is seen by its script only after its task"; tracker
+  row F.7.23).
 
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The

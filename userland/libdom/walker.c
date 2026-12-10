@@ -191,7 +191,7 @@ static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_htm
     if (w->callback.captured.runtime) {
         FilterCall call = {dom, w, node};
         w->active = true;
-        JSValue result = d_synchronous_invoke(ctx, &w->callback, prepared_filter, &call);
+        JSValue result = d_synchronous_invoke(dom, ctx, &w->callback, prepared_filter, &call);
         w->active = false;
         if (JS_IsException(result)) return -1;
         int value = JS_VALUE_GET_INT(result);

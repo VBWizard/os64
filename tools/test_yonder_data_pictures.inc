@@ -53,7 +53,7 @@ static yonder_picture_job_t *data_job(const char *url, bool svg)
     yonder_picture_job_t *job=os64_calloc(1,sizeof(*job));
     check(job!=NULL,"data: job allocated");
     job->kind=YONDER_JOB_PICTURE; job->svg_enabled=svg;
-    job->generation=g.page_serial; job->index=0;
+    job->generation=g.page.identity; job->index=0;
     job->data_url=os64_malloc(strlen(url)+1);
     check(job->data_url!=NULL,"data: job address allocated");
     memcpy(job->data_url,url,strlen(url)+1);
@@ -165,9 +165,9 @@ static void data_worker_cases(void)
     yonder_picture_release(job,p);
     for(size_t i=1;i<=allocations;i++) {
         job=data_job(longer,true); void *out=NULL;
-        fail_at=attempts+i;
+        cut_arm(&engine_cut, attempts+i);
         int64_t r=yonder_picture_run(job,picture_cancel,NULL,&out);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(r!=1 || (out && ((yonder_picture_t *)out)->svg),"data: a cut allocation is no half picture");
         yonder_picture_release(job,out);
         check(live==baseline+1,"data: a cut allocation releases everything through the worker's release");
@@ -350,9 +350,9 @@ static void data_page_cases(void)
     data_pool_open();
     check(picture_for(&g.page,DATA_RASTER)==0 && picture_for(&g.page,DATA_SVG)==1,"data: two entries");
     size_t at=live;
-    fail_at=attempts+2;             /* the job, then its address */
+    cut_arm(&engine_cut, attempts+2);             /* the job, then its address */
     pictures_feed(&g.page);
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(g.page.pics[0].state==PIC_FAILED && g.page.waiting==1 && g.page.in_flight==1 &&
           pool_work.job!=NULL && ((yonder_picture_job_t *)pool_work.job)->index==1,
           "data: no memory for its address fails the one picture and feeds the next");
@@ -385,7 +385,7 @@ static void data_page_cases(void)
     data_pool_open();
     check(picture_for(&g.page,DATA_RASTER)==0,"data: one entry, to be left");
     pictures_feed(&g.page);
-    g.page_serial++;                /* another page is on screen when it lands */
+    g.page.identity=++g.pages_made; /* another page is on screen when it lands */
     check(data_run_held() && g.page.pics[0].state==PIC_WAITING && g.page.pics[0].image.pixels==NULL,
           "data: a picture for a page gone is let go, not shown");
     data_pool_close(); probe_drop();

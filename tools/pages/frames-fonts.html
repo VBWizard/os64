@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a frame's own web fonts</title>
+<!-- A frame's document draws in the faces its own @font-face rules
+     declare, and this page's do not reach it (IFRAME.md F.9.6). Run
+     tools/pages/fonts.sh first: it puts the fonts these pages name in
+     tools/pages/fonts/. -->
+<style>
+@font-face{font-family:Alpha;src:url(fonts/DejaVuSerif.ttf)}
+body{margin:0;background:#eceae4;color:#2b2a25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#6f6a5c;font-size:13px;letter-spacing:3px}
+.row{margin:8px 0}.lab{display:inline-block;width:300px;font:12px sans-serif;color:#555}
+.w{font-size:24px;white-space:nowrap}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{display:block;width:760px;height:190px;border:2px solid #8a8370;margin:12px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FRAME'S WEB FONTS</p>
+<h1>A frame keeps its own web fonts</h1>
+<p>This page declares the face Alpha (DejaVu Serif). The frame below, of
+this page's origin, declares the face Beta (Source Code Pro) and names
+Alpha without declaring it. Each row says which face it should draw in.
+With <code>frames = on</code> every line reads <code>pass</code>; with it
+off the frame loads nothing, so the frame's two lines read
+<code>FAIL</code> and the title is <code>frames fonts 2/4</code>.</p>
+<div class="row"><span class="lab">this page, Alpha (serif)</span><span class="w" id="alpha" style="font-family:Alpha,sans-serif">Hamburgefonstiv 0O1lI</span></div>
+<div class="row"><span class="lab">this page, Beta: not declared here (sans)</span><span class="w" id="beta" style="font-family:Beta,sans-serif">Hamburgefonstiv 0O1lI</span></div>
+<div class="row"><span class="lab">this page, the fallback (sans)</span><span class="w" id="plain" style="font-family:sans-serif">Hamburgefonstiv 0O1lI</span></div>
+<iframe id="frame" src="frames-fonts-child.html"></iframe>
+<ol id="out"></ol>
+<script>
+var heard = null, said = false;
+onmessage = function (e) {
+    if (typeof e.data === 'string' && e.data.indexOf('fonts ') === 0) heard = e.data;
+};
+function width(id) { return document.getElementById(id).getBoundingClientRect().width; }
+function say() {
+    if (said) return;
+    said = true;
+    var parts = heard !== null ? heard.split(' ') : [];
+    var results = [
+        ["this page's text in Alpha is not the fallback's width", width('alpha') !== width('plain')],
+        ["this page's text in Beta, which only the frame declares, is the fallback's width", width('beta') === width('plain')],
+        ["the frame's text in Beta is not its fallback's width", parts[1] === 'beta-own'],
+        ["the frame's text in Alpha, which only this page declares, is its fallback's width", parts[2] === 'alpha-fallback']
+    ];
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+        console.log(item.textContent);
+    }
+    var line = document.createElement('li');
+    line.textContent = 'widths here: alpha ' + width('alpha') + ', beta ' + width('beta') + ', plain ' +
+        width('plain') + '; the frame said: ' + (heard || 'nothing');
+    out.appendChild(line);
+    console.log(line.textContent);
+    document.title = 'frames fonts ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    console.log('RESULT ' + document.title);
+}
+// The faces arrive after the first layout: wait for this page's Alpha
+// and the frame's word, at most twenty seconds.
+var polls = 0, poll = setInterval(function () {
+    if ((heard !== null && width('alpha') !== width('plain')) || ++polls === 80) {
+        clearInterval(poll);
+        say();
+    }
+}, 250);
+</script>
+</main>

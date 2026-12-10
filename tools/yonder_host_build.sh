@@ -34,6 +34,10 @@ yonder_host_build() {
         -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iuserland/libos64
         -Iuserland/libmedia/include -Iabi/include -Itools -Itools/fonts
         -isystem userland/obj/js/upstream -fsanitize=address,undefined -fno-sanitize-recover=all)
+    # Every answer the Window's name index gives, and the whole table once
+    # the document has changed, is checked against a walk of the document,
+    # and a disagreement stops the run (window_index.inc).
+    host_flags+=(-DOS64_DOM_NAME_INDEX_CHECK)
     # JS_ROUND_TRIP=1 builds libjs's round trip (BYTECODE_CACHE.md § 8):
     # every classic script compiled under a name of its own, written, read
     # back under its own and run from what was read, so the suite proves
@@ -65,6 +69,7 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         userland/libflow/{store,attrs,style,motion,dump,boxes,layout,flow,computed}.c \
         userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing}.c \
         userland/libway/session.c userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c \
+        userland/libway/load.c userland/libway/frame_policy.c userland/apps/yonder/trip.c \
         userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
         userland/apps/yonder/media_bytes.c \
         tools/yonder_host_menus.c tools/yonder_host_console.c \
@@ -73,8 +78,21 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         object="$work/${source//\//_}.o"
         private=()
         if [[ "$source" == userland/libdom/* ]]; then private=(-Dd_alloc=dom_fixture_private_alloc); fi
+        # A frame's trip runs libway's way_open against the fake libfetch;
+        # the unit fakes a picture's whole fetch and a script's cookies
+        # itself, so load.c's own of those are linked under other names.
+        if [ "$source" = userland/libway/load.c ]; then
+            private=(-Dway_fetch_whole=way_fetch_whole_load -Dway_fetch_hooks=way_fetch_hooks_load
+                     -Dway_script_cookies=way_script_cookies_load -Dway_script_cookie=way_script_cookie_load)
+        fi
         # The kernel's blend, which includes its own header (userland/GNUmakefile's rule for it).
         if [ "$source" = userland/apps/yonder/plane_blend.c ]; then private=(-Ikernel/include); fi
+        # A door of the runtime's asked of a frame's member host ends the run
+        # here, where yonder refuses it (scripts.c member_refused).
+        if [ "$source" = userland/apps/yonder/scripts.c ]; then private=(-DYONDER_SCRIPTS_TRIPWIRES); fi
+        # A module map's PENDING count is compared with a walk of the map
+        # wherever `owed` is asked, and a disagreement ends the run.
+        if [ "$source" = userland/apps/yonder/modules.c ]; then private=(-DYONDER_MODULES_CHECK); fi
         if [ "$source" = "$unit" ]; then private=("$@"); fi
         host_compile "$source" "$object" "${private[@]}"
         objects+=("$object")
@@ -125,6 +143,6 @@ import shlex,sys
 for line in sys.stdin:
     if line.startswith("MATH_OBJS="): print("\n".join(shlex.split(line.split("=",1)[1])[0].split()))
 ')
-    cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack,--gc-sections,--wrap=flow_layout,--wrap=flow_layout_incremental,--wrap=flow_motion_tick,--wrap=os64_js_create_with_teardown,--wrap=yonder_scripts_new,--wrap=os64_text_font_open,--wrap=os64_text_font_open_like \
+    cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack,--gc-sections,--wrap=flow_layout,--wrap=flow_layout_incremental,--wrap=flow_motion_tick,--wrap=flow_motion_pending_in,--wrap=yonder_frame_rendering_next,--wrap=os64_js_create_with_teardown,--wrap=yonder_scripts_new,--wrap=os64_dom_create_in_realm_with_origin_and_audio,--wrap=os64_dom_context_create,--wrap=os64_dom_depart_finish,--wrap=os64_dom_context_replace,--wrap=os64_dom_storage_due,--wrap=os64_text_font_open,--wrap=os64_text_font_open_like \
         userland/obj/js/core.o "${maths[@]}" "${objects[@]}" -o "$binary" || return 2
 }

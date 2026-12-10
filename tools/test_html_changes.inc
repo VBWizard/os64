@@ -97,7 +97,7 @@ static void t_change_log_merge(void)
      * own comparison of the name (log_same) keeps two attributes apart. */
     for(int round=0;round<2;round++)
         for(int i=0;i<100;i++){
-            char name[16];
+            char name[24];
             snprintf(name,sizeof(name),"data-n%d",i);
             os64_html_set_attr(d,a,name,round?"y":"x",1);
         }
@@ -145,7 +145,7 @@ static void t_change_log_merge(void)
     d=parse(many);
     r=os64_html_reader_new(d,os64_html_version(d));
     HNode *els[300];
-    for(int i=0;i<300;i++){ char id[8]; snprintf(id,sizeof(id),"m%d",i); els[i]=id_in(d,id); }
+    for(int i=0;i<300;i++){ char id[16]; snprintf(id,sizeof(id),"m%d",i); els[i]=id_in(d,id); }
     for(int round=0;round<2;round++)
         for(int i=0;i<300;i++){ int n=snprintf(value,sizeof(value),"r%d",round); os64_html_set_attr(d,els[i],"style",value,(size_t)n); }
     check(os64_html_changes(r,&entries)==300,"merge: three hundred elements written twice hold three hundred entries");

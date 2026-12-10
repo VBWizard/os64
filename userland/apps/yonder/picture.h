@@ -41,7 +41,7 @@ void yonder_picture_backing_free(yonder_picture_backing_t *);
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_PICTURE
     int32_t index;                  // which of the page's pictures
-    uint64_t generation;            // the page it belongs to
+    uint64_t generation;            // the page it belongs to (Page.identity)
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     // A data: picture's address, the job's own copy (os64_malloc'd), or
@@ -57,8 +57,9 @@ typedef struct {
     unsigned display_cors;          // 0 ordinary display; 2 anonymous; 3 use-credentials
     // The browser's cookies and the page's address for the Referer: a
     // picture is fetched as the page is (YONDER.md § Y3b); the agent's
-    // preset lines and the picture's Fetch Metadata; and the browser's
-    // cache, which may answer instead (CACHE.md).
+    // preset lines and the picture's Fetch Metadata, whose origin, the
+    // document's, is the request's; and the browser's cache, which may
+    // answer instead (CACHE.md).
     way_hooks_t hooks;
     bool svg_enabled, dark, reduced_motion;
     // The rectangle, in device pixels, the picture must cover where it is

@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>JavaScript in a page, timed in parts: plain</title>
+<!--
+  IFRAME.md F.7.2's pages: what yonder.conf's `frames = on` costs a page
+  with no frames, in parts kept apart so the cost of the window's proxy,
+  of the browser-job policy and of the page's making can be told from each
+  other. This page is the first part and the entry to the set; each part
+  is a page of its own (js-bench-<part>.html, all sharing js-bench.js), and
+  each goes to the next when it has reported, so one run of
+
+      yonder --exit-when-loaded /tests/pages/js-bench.html > /tmp/js-bench.txt
+
+  prints every part, ending with `RESULT done`, and leaves once the last
+  page is quiet. A part's address carries no query because a file: address
+  keeps its query in the file's path. js-bench-all.html runs every part in
+  one page, for a person.
+
+  plain:      bare identifiers, calls, methods, closures and property
+              loops, which never pass through the window object (the
+              proxy's control).
+  window:     the same work reached through window., globalThis., self.
+              and the top-level this: every read and write is a get or a
+              set on the window object, which with the switch on is the
+              root context's proxy.
+  dom:        getElementById, createElement and appendChild, textContent,
+              the DOM's accessors, which take the window's receiver.
+  callbacks:  addEventListener dispatch, Promise.then chains and
+              queueMicrotask, ended by one setTimeout(0): the paths the
+              browser-job policy and its composed callback settings run.
+  timers:     a chain of 50 setTimeout(0)s, run once, which rides the
+              clock: its time is mostly the timers' own clamping.
+  misses-dot, misses-typeof, misses-in: names the window does not have,
+              read as feature detection reads them, on a document of
+              named elements with ids. With the switch on the window has
+              named properties (an element's id read as `window.id`), so
+              a name it lacks is looked for among the document's elements
+              and each lookup walks them all; with it off the window has
+              none, and a miss walks nothing. `window.name` goes through
+              the proxy, and with a record (the miss census) walks twice;
+              `typeof name` reads the realm's global itself; `'name' in
+              window` is a has-check the census does not hear.
+  protoread:  `addEventListener` read bare and `window.hasOwnProperty` on
+              the same document: names the window has, on its prototype
+              chain, past its named properties.
+  gdoc:       `document` read bare: a Window member, through the global.
+  startup:    from the navigation's start to the first script of a page
+              of four hundred paragraphs, one sample a run.
+
+  js-bench.js says how many rounds a part runs and why.
+-->
+<style>
+  body { font: 16px sans-serif; margin: 16px; }
+  pre { font: 14px monospace; background: #eee; padding: 8px; }
+  #work { display: none; }
+</style>
+<h1>JavaScript in a page, timed in parts</h1>
+<p>Each part runs rounds of fixed work; the times are the rounds' sums and the median round, in milliseconds.</p>
+<pre id="out"></pre>
+<div id="work"></div>
+<div id="named" style="display: none"></div>
+<script>var JS_BENCH_STARTUP = performance.now(), JS_BENCH_PART = 'plain';</script>
+<script src="js-bench.js"></script>

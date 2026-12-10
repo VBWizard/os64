@@ -72,22 +72,69 @@ static void leg_cookie(void *ctx, const os64_url_t *from, bool encrypted, const 
     way_jar_hear(s->session->jar, from, encrypted, value, len, now_utc());
 }
 
-// Each head's Content-Disposition, for way_leg_t.offer: a redirect's is
-// heard too, and the hop that follows it empties it (hop_ask), so what is
-// left when the last head is in is the final head's.
-static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
+// Whether the `len` bytes at `name` spell `want` (lowercase), in any case.
+static bool name_is(const char *name, size_t len, const char *want)
 {
-    way_leg_t *s = ctx;
-    static const char kWant[] = "content-disposition";
-    if (name_len != sizeof(kWant) - 1 || value == NULL)
-        return;
-    for (size_t i = 0; i < name_len; i++) {
+    size_t n = os64_strlen(want);
+    if (len != n)
+        return false;
+    for (size_t i = 0; i < n; i++) {
         char c = name[i];
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
-        if (c != kWant[i])
-            return;
+        if (c != want[i])
+            return false;
     }
+    return true;
+}
+
+// `name` among a frame's lines not read, once.
+static void frame_omit(way_frame_load_t *f, const char *name)
+{
+    size_t n = os64_strlen(name);
+    for (size_t at = 0; at + n + 2 <= f->omitted_len; at++)
+        if (os64_memcmp(f->omitted + at, name, n) == 0 && f->omitted[at + n] == '\r')
+            return;
+    if (f->omitted_len + n + 2 > sizeof(f->omitted))
+        return;     // never: the buffer holds both names
+    os64_memcpy(f->omitted + f->omitted_len, name, n);
+    os64_memcpy(f->omitted + f->omitted_len + n, "\r\n", 2);
+    f->omitted_len += n + 2;
+}
+
+// A frame's framing line, kept for way_frame_framing (way_frame_load_t):
+// whole, or by name when it was too long to read or does not fit.
+static void frame_line(way_frame_load_t *f, const char *canonical, const char *name, size_t name_len,
+                       const char *value, size_t value_len)
+{
+    size_t need = name_len + 2 + value_len + 2;
+    if (value == NULL || f->lines_len + need > sizeof(f->lines)) {
+        frame_omit(f, canonical);
+        return;
+    }
+    char *at = f->lines + f->lines_len;
+    os64_memcpy(at, name, name_len);
+    os64_memcpy(at + name_len, ": ", 2);
+    os64_memcpy(at + name_len + 2, value, value_len);
+    os64_memcpy(at + name_len + 2 + value_len, "\r\n", 2);
+    f->lines_len += need;
+}
+
+// Each head's Content-Disposition, for way_leg_t.offer, and a frame's
+// framing lines: a redirect's are heard too, and the hop that follows it
+// empties them (hop_ask), so what is left when the last head is in is the
+// final head's.
+static void leg_header(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len)
+{
+    way_leg_t *s = ctx;
+    if (s->frame != NULL) {
+        if (name_is(name, name_len, "content-security-policy"))
+            frame_line(s->frame, "Content-Security-Policy", name, name_len, value, value_len);
+        else if (name_is(name, name_len, "x-frame-options"))
+            frame_line(s->frame, "X-Frame-Options", name, name_len, value, value_len);
+    }
+    if (value == NULL || !name_is(name, name_len, "content-disposition"))
+        return;
     if (value_len >= sizeof(s->offer.disposition)) {
         s->offer.disposition[0] = '\0';
         return;
@@ -348,12 +395,23 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
 
 // A DOWNGRADE IS A PERSON'S DECISION, which is the whole reason libfetch
 // takes a callback: a script may not follow https into http, and somebody at
-// a keyboard may. Every other hop takes the library's own verdict. Every
-// hop is also where the load learns whether it left the asked origin.
+// a keyboard may. A frame's load asks nobody, so it declines one. A frame's
+// hop to an address its chain may not load is mixed content, stopped before
+// it is asked for (Mixed Content § 4.4). Every other hop takes the library's
+// own verdict. Every hop is also where the load learns whether it left the
+// asked origin.
 static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
 {
     way_leg_t *s = ctx;
+    // A hop that names nowhere is never followed. Without a Location field
+    // at all it is no redirect to Fetch but the final response, which a
+    // frame is judged by and shows (way_open), so what was heard of its
+    // head stays: its framing lines and its disposition.
+    if (s->frame != NULL && hop->kind == OS64_FETCH_HOP_NONE)
+        return OS64_FETCH_HOP_STOP;
     s->offer.disposition[0] = '\0';     // the redirect's own, heard before this
+    if (s->frame != NULL)
+        s->frame->lines_len = s->frame->omitted_len = 0;
     // The first hop whose target is off the asked origin, or has no parsed
     // target to compare, is noted by its number: the load's redirectCount
     // is 0 when that hop was one of those followed (way_head_t.redirects).
@@ -368,8 +426,19 @@ static os64_fetch_verdict_t hop_ask(void *ctx, const os64_fetch_hop_t *hop)
         if (!parsed || !way_origin_same(&s->asked_origin, &target))
             s->left_at = hop->number;
     }
+    if (s->frame != NULL && parsed &&
+        way_frame_mixed(hop->whole, s->frame->chain, s->frame->n) != WAY_FRAME_ALLOWED) {
+        s->frame->verdict = WAY_FRAME_MIXED;
+        os64_strcopy(s->frame->at, sizeof(s->frame->at), hop->whole);
+        leg_say(s, " a frame on an encrypted page may not follow a hop to unencrypted %s", hop->target.host);
+        return OS64_FETCH_HOP_STOP;
+    }
     if (hop->kind != OS64_FETCH_HOP_DOWNGRADE)
         return OS64_FETCH_HOP_DEFAULT;
+    if (s->frame != NULL) {
+        leg_say(s, " a frame does not follow a hop to unencrypted %s", hop->target.host);
+        return OS64_FETCH_HOP_STOP;
+    }
     char question[WAY_SENTENCE_MAX];
     // A POST that the hop would REPLAY says so: what goes out in clear is
     // what somebody typed, not just an address.
@@ -441,6 +510,31 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     way_origin_of(url, 0, &s->asked_origin);
     s->left_at = 0;
     s->offer.url[0] = s->offer.type[0] = s->offer.disposition[0] = '\0';
+    way_frame_load_t *frame = s->frame;
+    if (frame != NULL) {
+        frame->verdict = WAY_FRAME_ALLOWED;
+        frame->at[0] = '\0';
+        frame->lines_len = frame->omitted_len = 0;
+        // A chain the judgements cannot index, or none, which they would
+        // answer ALLOWED, and a request that is not a frame's (a page's
+        // metadata would send Sec-Fetch-Dest: document and a person's
+        // Sec-Fetch-User) are a caller's mistake, and load nothing.
+        if (frame->n < 1 || frame->n > WAY_FRAME_DEPTH_MAX || s->metadata.dest != WAY_DEST_IFRAME) {
+            if (why)
+                *why = OS64_FETCH_REQUEST_FAILED;
+            leg_say(s, " nothing fetched: a frame's load needs 1 to %d documents above it and a frame's metadata"
+                       " (it had %zu, and %s metadata)", WAY_FRAME_DEPTH_MAX, frame->n,
+                    s->metadata.dest == WAY_DEST_IFRAME ? "a frame's" : "another request's");
+            return false;
+        }
+        // The first request is a hop as each redirect is (hop_ask).
+        if (way_frame_mixed(url, frame->chain, frame->n) != WAY_FRAME_ALLOWED) {
+            frame->verdict = WAY_FRAME_MIXED;
+            os64_strcopy(frame->at, sizeof(frame->at), url);
+            leg_say(s, " a frame on an encrypted page may not load %s unencrypted", url);
+            return false;
+        }
+    }
 
     os64_html_options_t limits = os64_html_options_default();
     os64_fetch_options_t opt = {0};
@@ -460,8 +554,9 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     opt.accept = posting ? pages : with_pictures;
     opt.accept_get = with_pictures;
     // A preset that names a navigation list of its own asks with it, on a
-    // form's POST as on any navigation, as a browser does.
-    const char *preset = way_identity_accept(s->identity, WAY_DEST_DOCUMENT);
+    // form's POST as on any navigation, a frame's by the frame's row, as a
+    // browser does.
+    const char *preset = way_identity_accept(s->identity, s->metadata.dest);
     if (preset != NULL) {
         opt.accept = preset;
         opt.accept_get = NULL;
@@ -489,6 +584,44 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         return false;
     }
     const os64_fetch_head_t *head = os64_fetch_head(f);
+    // A FRAME SHOWS ONLY A FINAL RESPONSE, where a page shows a redirect's
+    // own body: a redirect that was not followed, or one past the limit, is
+    // a failure. hop_ask has said why for mixed content and a declined
+    // downgrade; every other stop says libfetch's reason. A redirect status
+    // with no Location at all is the final response (Fetch's), and is
+    // judged and shown as one.
+    os64_fetch_status_t ended = os64_fetch_status(f);
+    const os64_fetch_hop_t *stop = &os64_fetch_detail(f)->hop;
+    bool final_redirect = ended == OS64_FETCH_REDIRECT_STOPPED && stop->kind == OS64_FETCH_HOP_NONE &&
+                          head != NULL && !head->has_location;
+    if (frame != NULL && (frame->verdict != WAY_FRAME_ALLOWED ||
+                          (ended == OS64_FETCH_REDIRECT_STOPPED && !final_redirect) ||
+                          ended == OS64_FETCH_TOO_MANY_HOPS)) {
+        if (why)
+            *why = ended;
+        bool said = frame->verdict != WAY_FRAME_ALLOWED ||
+                    (ended == OS64_FETCH_REDIRECT_STOPPED && stop->kind == OS64_FETCH_HOP_DOWNGRADE);
+        if (!said)
+            leg_say(s, " %s", os64_fetch_reason(f));
+        os64_fetch_close(f);
+        return false;
+    }
+    // THE FRAMING IS JUDGED BEFORE A BYTE OF BODY IS READ: a server that
+    // refuses to be framed has said so in its head (way_frame_framing).
+    if (frame != NULL && head != NULL) {
+        way_origin_t from;
+        way_origin_of(head->url_text, 0, &from);
+        way_response_t resp = {head->status, frame->lines, frame->lines_len,
+                               frame->omitted_len != 0 ? frame->omitted : NULL, frame->omitted_len};
+        frame->verdict = way_frame_framing(&resp, &from, frame->chain, frame->n);
+        if (frame->verdict != WAY_FRAME_ALLOWED) {
+            os64_strcopy(frame->at, sizeof(frame->at), head->url_text);
+            leg_say(s, " %s may not be shown in a frame here (%s)", from.opaque ? head->url_text : from.host,
+                    way_frame_verdict_name(frame->verdict));
+            os64_fetch_close(f);
+            return false;
+        }
+    }
     if (!head) {
         if (why)
             *why = os64_fetch_status(f);
@@ -523,6 +656,10 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
         if (head->method == OS64_FETCH_METHOD_POST) {
             leg_say(s, " that is %s - %s cannot display or save this POST response",
                     type, s->session->name);
+        } else if (frame != NULL) {
+            // A frame never offers a save: nobody asked for this reply but
+            // the page around it.
+            leg_say(s, " that is %s, not a page", type);
         } else {
             os64_strcopy(s->offer.url, sizeof(s->offer.url), head->url_text);
             os64_strcopy(s->offer.type, sizeof(s->offer.type), type);

@@ -62,6 +62,13 @@ bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b);
 // "null" for an opaque origin; "scheme://host" with ":port" only when it is
 // not the scheme's default. False when it does not fit in `cap`.
 bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap);
+// The default port of a special scheme with a host (ftp, http, https, ws,
+// wss); 0 for any other scheme. A tuple origin's port equal to it is the
+// port a URL leaves out.
+uint16_t way_scheme_default_port(const char *scheme);
+// Whether a host as os64's URL parser writes one is an IP address rather
+// than a domain: dotted digits, or a colon (an IPv6 literal, brackets off).
+bool way_host_is_ip(const char *host);
 
 // Whether a page of this origin may not fetch plain http (Mixed Content
 // § 4.3 "prohibits mixed security contexts"): its origin is https.
@@ -277,15 +284,23 @@ bool way_referrer_for(const way_request_t *r, const char *referrer, const char *
 // Sec-Fetch-Dest: what the response will be used as.
 typedef enum {
     WAY_DEST_EMPTY = 0,     // fetch(), XMLHttpRequest, and every preflight
-    WAY_DEST_DOCUMENT,      // a navigation: its mode is navigate
+    WAY_DEST_DOCUMENT,      // a page's navigation: its mode is navigate
     WAY_DEST_SCRIPT,
     WAY_DEST_STYLE,
     WAY_DEST_IMAGE,
     WAY_DEST_FONT,
     WAY_DEST_AUDIO,         // a media element's resource
+    WAY_DEST_IFRAME,        // a frame's navigation: its mode is navigate, as a page's
 } way_dest_t;
 // How many destinations there are: what a table indexed by one holds.
-#define WAY_DESTS (WAY_DEST_AUDIO + 1)
+#define WAY_DESTS (WAY_DEST_IFRAME + 1)
+// Whether `dest` is a navigation's: a page's or a frame's. Each is mode
+// navigate, written in the navigation's order, and asks for an upgrade
+// (Upgrade-Insecure-Requests).
+static inline bool way_dest_navigates(way_dest_t dest)
+{
+    return dest == WAY_DEST_DOCUMENT || dest == WAY_DEST_IFRAME;
+}
 
 // Sec-Fetch-Site: the request's origin against every URL of its URL list
 // so far, the furthest of them; NONE for a navigation the browser's own
@@ -341,7 +356,7 @@ typedef struct {
     way_origin_t origin;    // the request's: the page it is made from
     way_site_t site;
     way_dest_t dest;
-    way_mode_t mode;        // unread for a document, whose mode is navigate
+    way_mode_t mode;        // unread for a navigation (way_dest_navigates), whose mode is navigate
     bool activation;        // a person started it: Sec-Fetch-User, on a navigation
     bool preflight;         // a CORS preflight: no client hints go with it
     bool reload;            // the browser's Reload: the preset's reload line goes
@@ -350,6 +365,13 @@ typedef struct {
 // A navigation, started by `by` from the page whose origin is `from`
 // (unread for WAY_BY_BROWSER).
 void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_origin_t *from);
+// A frame's navigation, started by the document whose origin is
+// `initiator`: the frame's parent for its `src`, the frame's own document
+// for its `location`. Its site is against the initiator and moves
+// rightward through the redirects as a page navigation's does
+// (way_metadata_hop); it carries no person's activation, so no
+// Sec-Fetch-User.
+void way_metadata_frame(way_metadata_t *m, const way_origin_t *initiator);
 // A page's own request: a picture, a sheet, a script, a font, or a script's
 // fetch, made from a page of origin `page`.
 void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_t dest,
@@ -367,7 +389,7 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to);
 // request a page makes another, its preflight a third; Firefox orders a
 // navigation, a no-cors request, a cors one and a preflight each its own.
 typedef enum {
-    WAY_ORDER_NAVIGATE = 0,     // a document
+    WAY_ORDER_NAVIGATE = 0,     // a navigation: a page's or a frame's
     WAY_ORDER_NO_CORS,          // a picture, a sheet, a script, a font, a no-cors fetch
     WAY_ORDER_CORS,             // a cors or same-origin fetch
     WAY_ORDER_PREFLIGHT,        // a CORS preflight
@@ -447,7 +469,7 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
 
 // A hop to `to`'s lines, in this order: on a Reload (`m->reload`) the
 // preset's Cache-Control, on every hop; the client hints,
-// Upgrade-Insecure-Requests (a document's, on every hop), Sec-Fetch-Site,
+// Upgrade-Insecure-Requests (a navigation's, on every hop), Sec-Fetch-Site,
 // -Mode, -User and -Dest (a trustworthy `to` only, and none while the
 // site is WAY_SITE_UNKNOWN), Accept-Language, and
 // the preset's Priority for the request's destination, on every hop. A

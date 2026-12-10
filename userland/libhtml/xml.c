@@ -179,6 +179,9 @@ static bool event(void *context, const xml_event_t *e)
             return false;
         if (n->ns == OS64_HTML_NS_HTML)
             n->tag = os64_html_tag_from_name(n->name);
+        /* Counted with the tag, before anything below can fail, since a
+         * reclaim uncounts whatever the tag says. */
+        b->doc->iframes += d_iframe(n);
         HAttr **tail = &n->attrs;
         for (size_t i = 0; i < e->namespace_count; ++i) {
             xml_namespace_t decl = e->namespaces[i];

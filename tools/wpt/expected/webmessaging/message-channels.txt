@@ -9,6 +9,8 @@ close.any.html	Close in onmessage should not cancel inflight messages.
 close.any.html	Inflight messages should be delivered even when sending port is closed afterwards.
 close.any.html	Message sent from closed port should not arrive.
 close.any.html	Message sent to closed port should not arrive.
+close.any.html	Message sent to closed port from transferred port should not arrive.
+close.any.html	close() detaches a MessagePort (but not the one its entangled with)
 dictionary-transferrable.any.html	basic messagechannel with transfer
 historical.any.html	MessagePort should not have an onclose event handler IDL attribute
 historical.any.html	No close event should be fired on a port when it is closed
@@ -21,7 +23,9 @@ basics.any.html	basic messagechannel test
 close.any.html	Close in onmessage should not cancel inflight messages.
 close.any.html	Inflight messages should be delivered even when sending port is closed afterwards.
 close.any.html	Message sent from closed port should not arrive.
+close.any.html	Message sent to closed port from transferred port should not arrive.
 close.any.html	Message sent to closed port should not arrive.
+close.any.html	close() detaches a MessagePort (but not the one its entangled with)
 dictionary-transferrable.any.html	basic messagechannel with transfer
 historical.any.html	MessagePort should not have an onclose event handler IDL attribute
 historical.any.html	No close event should be fired on a port when it is closed

@@ -11,11 +11,36 @@ static const char *page_url(const os64_dom_t *dom)
     return dom->url != NULL ? dom->url : "about:blank";
 }
 
+/* WHO ASKS decides where a navigation goes. A document asking to navigate
+ * itself, in a browsing context with no parent, uses its binding's own
+ * queue (os64_dom_take_navigation), which carries what a request through
+ * the cluster's door has no place for: the link, the form and its
+ * submitter, the history delta. A link followed or a form submitted asks as
+ * its node's document, which is the binding d_navigate is given. A location
+ * or history call asks as the script that made it, so it is the document's
+ * own only when the entry and the incumbent settings are both this binding.
+ * Any other ask on a binding with a context goes through the door
+ * (context_navigate) or, where the door has no action for it, is not made.
+ * A binding with no context has its own queue alone. */
+static bool asks_for_itself(os64_dom_t *dom, os64_dom_navigation_kind_t kind)
+{
+    const DBrowsingContext *context = dom->browsing_context;
+    if (!context) return true;
+    if (context->parent) return false;
+    if (kind == OS64_DOM_NAVIGATE_FOLLOW || kind == OS64_DOM_NAVIGATE_SUBMIT) return true;
+    return d_settings_binding(dom, OS64_JS_SETTINGS_ENTRY) == dom &&
+        d_settings_binding(dom, OS64_JS_SETTINGS_INCUMBENT) == dom;
+}
+
 void d_navigate(os64_dom_t *dom, os64_dom_navigation_kind_t kind, const os64_html_node_t *node,
                 const os64_html_node_t *submitter, const char *url, int32_t delta)
 {
     /* Clearing an owed ask releases its node holds even after departure. */
-    if (kind != OS64_DOM_NAVIGATE_NONE && !d_delivery_active(dom)) return;
+    if (kind != OS64_DOM_NAVIGATE_NONE && (!d_delivery_active(dom) || !asks_for_itself(dom, kind))) return;
+    /* An ask of a root's own replaces the request waiting on its context
+     * (context_navigate's), as it replaces an earlier ask of its own
+     * (d_navigation_cancel; dom/frames.h § NAVIGATION). */
+    if (kind != OS64_DOM_NAVIGATE_NONE) d_navigation_cancel(dom->browsing_context);
     /* The last ask of a task wins, as the last location= does in a browser;
      * but with the Modern Web switch on, history.go()s add up, as HTML
      * queues each traversal after the one before it: go(-2) then go(-1) is
@@ -61,7 +86,9 @@ bool os64_dom_take_navigation(os64_dom_t *dom, os64_dom_navigation_t *ask)
 {
     if (ask != NULL) os64_memset(ask, 0, sizeof(*ask));
     if (dom == NULL || ask == NULL || dom->navigation.kind == OS64_DOM_NAVIGATE_NONE) return false;
-    if (dom->browsing_context || !d_delivery_active(dom)) {
+    /* An ask recorded before the binding's context was made is the binding's
+     * own only if that context has no parent (asks_for_itself). */
+    if ((dom->browsing_context && dom->browsing_context->parent) || !d_delivery_active(dom)) {
         d_navigate(dom, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
         return false;
     }
@@ -106,13 +133,16 @@ enum {
     H_BACK, H_FORWARD, H_GO, H_LENGTH, W_STATUS, W_DEFAULT_STATUS, W_WRITE, W_WRITELN, W_OPEN, W_CLOSE
 };
 
-/* document.write is the host's parser taking the text (LIBDOM.md
- * § document.write): the binding joins the arguments, the host's `write`
- * answers libhtml's status, and that answer is all the binding knows of
- * parsing. A refusal of the parse is the page's and not the script's; only
- * "there is no insertion point" throws. */
+/* The window's document.write is the host's parser taking the text
+ * (LIBDOM.md § document.write): the binding joins the arguments, the
+ * host's `write` answers libhtml's status, and that answer is all the
+ * binding knows of parsing. A refusal of the parse is the page's and not
+ * the script's; only "there is no insertion point" throws. A document of
+ * its own has a parser of its own (implementation.c, THE WRITER), and
+ * another window's document is that window's to write: this binding's host
+ * parser is not its parser. */
 #define WRITE_ENDED "document.write after the parse has ended would replace the document, which this browser does not do"
-#define WRITE_UNOPENED "document.write into a document with no window would open it, which this browser does not do"
+#define WRITE_FOREIGN "another window's document is opened, written and closed by that window's own methods"
 
 /* A document of its own (implementation.c) as `this`: it has no window,
  * so no parser of the page's and no location. */
@@ -121,6 +151,21 @@ static bool windowless(os64_dom_t *dom, JSValueConst self)
     DValue *entry = JS_GetOpaque(self, dom->node_class);
     return entry != NULL && entry->node != NULL && entry->node->kind == OS64_HTML_DOCUMENT &&
            !d_window_document(dom, entry->node);
+}
+
+/* open, write and close's `this`: a document of its own, or NULL for the
+ * window's document and any other receiver; *foreign when it is another
+ * binding's window document. */
+static const os64_html_node_t *write_target(os64_dom_t *dom, JSValueConst self, bool *foreign)
+{
+    *foreign = false;
+    DValue *entry = JS_GetOpaque(self, dom->node_class);
+    const os64_html_node_t *node = entry != NULL ? entry->node : NULL;
+    if (node == NULL || node->kind != OS64_HTML_DOCUMENT) return NULL;
+    os64_dom_t *owner = d_owner(dom, node);
+    if (node != owner->document->document) return node;
+    *foreign = owner != dom;
+    return NULL;
 }
 
 static int64_t host_write(os64_dom_t *dom, const char *utf8, size_t length)
@@ -249,7 +294,7 @@ static bool fragment_encoded(const char *name, char *out, size_t cap)
 static JSValue ask_url(os64_dom_t *dom, JSContext *ctx, os64_dom_navigation_kind_t kind, JSValueConst value,
                        bool fragment, bool assign)
 {
-    if (dom->browsing_context)
+    if (!asks_for_itself(dom, kind))
         return context_navigate(dom, ctx, value, fragment ? D_NAV_HASH :
             kind == OS64_DOM_NAVIGATE_REPLACE ? D_NAV_REPLACE : assign ? D_NAV_ASSIGN : D_NAV_HREF);
     DString text = {0};
@@ -369,7 +414,8 @@ static JSValue location_member(os64_dom_t *owner, JSContext *ctx, JSValueConst s
     case L_ASSIGN: return ask_url(document, ctx, OS64_DOM_NAVIGATE_URL, value, false, true);
     case L_REPLACE: return ask_url(document, ctx, OS64_DOM_NAVIGATE_REPLACE, value, false, false);
     case L_RELOAD:
-        if (context) return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
+        if (!asks_for_itself(document, OS64_DOM_NAVIGATE_RELOAD))
+            return context_navigate(document, ctx, JS_UNDEFINED, D_NAV_RELOAD);
         if (!d_require_active(document, ctx)) return JS_EXCEPTION;
         d_navigate(document, OS64_DOM_NAVIGATE_RELOAD, NULL, NULL, page_url(document), 0);
         return JS_UNDEFINED;
@@ -388,6 +434,9 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (magic <= L_TO_STRING) return location_member(dom, ctx, self, value, magic, set);
     if (magic >= H_BACK && magic <= H_LENGTH && !d_same_object(self, dom->history))
         return JS_ThrowTypeError(ctx, "Illegal invocation");
+    bool foreign = false;
+    const os64_html_node_t *made = magic >= W_WRITE ? write_target(dom, self, &foreign) : NULL;
+    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);
     switch (magic) {
     case H_BACK: case H_FORWARD: case H_GO: {
         int32_t delta = magic == H_BACK ? -1 : 1;
@@ -429,19 +478,21 @@ static JSValue window_member(JSContext *ctx, JSValueConst self, int argc, JSValu
          * no complaint, and it reads empty. */
         return set ? JS_UNDEFINED : JS_NewString(ctx, "");
     case W_WRITE: case W_WRITELN:
-        if (windowless(dom, self)) return d_error(ctx, "InvalidStateError", WRITE_UNOPENED);
+        if (made != NULL) return d_made_write(dom, ctx, made, argc, argv, magic == W_WRITELN);
         return document_write(dom, ctx, argc, argv, magic == W_WRITELN);
     case W_OPEN:
-        /* open() over the parser that is running answers the document and
-         * changes nothing; any other open() would make a new document. An
-         * empty write asks the host whether there is an insertion point. */
-        if (windowless(dom, self)) return d_error(ctx, "InvalidStateError", WRITE_UNOPENED);
+        /* The window's open() over the parser that is running answers the
+         * document and changes nothing; once its parse has ended, open()
+         * would replace the page, which is refused (DEBTS.md). An empty
+         * write asks the host whether there is an insertion point. */
+        if (made != NULL) return d_made_open(dom, ctx, made);
         if (host_write(dom, "", 0) == OS64_HTML_BAD_ARGUMENT)
             return d_error(ctx, "InvalidStateError", WRITE_ENDED);
         return JS_DupValue(ctx, self);
     case W_CLOSE:
-        /* close() acts only on a parser open() created, and none is. */
-        return JS_UNDEFINED;
+        /* close() acts only on a parser open() created, and the window's
+         * document's open() creates none. */
+        return made != NULL ? d_made_close(dom, ctx, made) : JS_UNDEFINED;
     default: return JS_ThrowTypeError(ctx, "Unknown window member");
     }
 }
@@ -1925,6 +1976,7 @@ void d_exposure_counts(const os64_dom_t *dom, DExposureCounts *out)
     }
     *out = counts;
 }
+#include "window_index.inc"
 #include "window_names.inc"
 
 void d_window_free(os64_dom_t *dom)

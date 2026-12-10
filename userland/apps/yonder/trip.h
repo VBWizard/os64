@@ -15,7 +15,7 @@
 
 // The job's input. Owned by the pool from submit until release.
 typedef struct {
-    uint32_t kind;                  // YONDER_JOB_TRIP
+    uint32_t kind;                  // YONDER_JOB_TRIP, or YONDER_JOB_FRAME for a frame's
     yonder_mail_t *mail;            // one reference, the job's
     const way_session_t *session;   // the browser's identity, read-only
     // The agent to send and its preset's lines, read on the window's thread
@@ -40,6 +40,12 @@ typedef struct {
     // its stream captures them), so a sound asked for by itself is a page
     // (way_leg_t.sounds); otherwise it is a file to save, as before.
     bool sounds;
+    // A FRAME'S LOAD (YONDER_JOB_FRAME), NULL for a page's: the chain the
+    // window filled and what way_open found against it (way_leg_t.frame),
+    // the job's own, freed by its release. The verdict carries the finding
+    // to the window. A frame's load asks nobody: its face confirms nothing
+    // (a downgrade is declined without a question) and says no progress.
+    way_frame_load_t *frame;
 } yonder_trip_t;
 
 // 1 when a page's bytes all went down the mailbox, 0 when there was no page
@@ -48,5 +54,9 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
 // Frees the job: the pool calls it for a job it cancelled, the window for
 // one it reaped. There is no product.
 void yonder_trip_release(void *job, void *product);
+// How many times a frame's load was asked to confirm something, since the
+// program started: libway asks a frame's load nothing, so it stays 0, and
+// a question that did come is answered no.
+uint64_t yonder_trip_frame_questions(void);
 
 #endif

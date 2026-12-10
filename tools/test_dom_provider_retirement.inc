@@ -465,6 +465,11 @@ static void provider_native_retirement_cases(void)
                 "globalThis.io=new IntersectionObserver(()=>{},{root:B.document});io.observe(B.box);",
                 "provider retirement: active observer owns child target");
             if (kind == RP_DAMAGE || kind == RP_DAMAGE_RESET) {
+                /* A visit through the child's binding takes every member's
+                 * canvases (canvas.h), so the parent's are painted too and
+                 * the child's two are all it finds. */
+                os64_dom_canvas_painted(p[0].binding, native_id(p[0].base.document->document, "provider-canvas"));
+                os64_dom_canvas_painted(p[0].binding, native_id(p[0].base.document->document, "provider-canvas2"));
                 os64_dom_canvas_painted(p[1].binding, native_id(p[1].base.document->document, "provider-canvas"));
                 os64_dom_canvas_painted(p[1].binding, native_id(p[1].base.document->document, "provider-canvas2"));
                 realm_script(realms[1], kind == RP_DAMAGE ?
@@ -811,10 +816,10 @@ static void storage_cleanup_retirement_cases(void)
             else {
                 check(os64_js_realm_retire(realm, OS64_JS_ABI_ID, &out) == OS64_JS_OK,
                       "storage cleanup: mark before native cleanup");
-                if (mode == 3) dom_fail_at = dom_attempts + 1;
+                if (mode == 3) cut_arm(&binding_cut, dom_attempts + 1);
                 d_storage_drain(f.binding);
-                if (mode == 3) check(dom_attempts >= dom_fail_at, "storage cleanup: serialization allocation cut reached");
-                dom_fail_at = 0;
+                if (mode == 3) check(dom_attempts >= cut_armed_at(&binding_cut), "storage cleanup: serialization allocation cut reached");
+                cut_disarm(&binding_cut);
             }
             unsigned expected = mode == 3 ? 0 : 1;
             check(store.commits == expected && !d_provider_busy(f.binding),

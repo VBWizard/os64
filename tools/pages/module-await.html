@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A module that awaits at its top level</title>
+<!--
+  IFRAME_TRACKER F.7.9's page: a module whose body awaits at its top
+  level, a microtask, a timer and a rejection it catches, then posts the
+  window a message, and says each step it reached. Under yonder.conf's
+  `frames = on` (the browser-job policy) and off alike, the body runs to
+  its end: the page shows every step and `RESULT done`, and each line goes
+  to yonder's standard output too (console.log).
+-->
+<style>
+  body { font: 16px sans-serif; margin: 2em; }
+  pre { font: 15px monospace; }
+</style>
+<h1>A module that awaits at its top level</h1>
+<pre id=out></pre>
+<script>
+var out = document.getElementById('out');
+function say(line) {
+  out.textContent += line + '\n';
+  console.log(line);
+}
+addEventListener('message', function (e) {
+  say('RESULT message from this window: ' + (e.source === window));
+  say('RESULT done');
+});
+</script>
+<script type=module>
+say('RESULT before the first await');
+await 0;
+say('RESULT after a microtask');
+await new Promise(function (r) { setTimeout(r, 50); });
+say('RESULT after a timer');
+try {
+  await Promise.reject(new Error('awaited rejection'));
+  say('RESULT the rejection was not thrown');
+} catch (e) {
+  say('RESULT caught: ' + e.message);
+}
+postMessage('after the awaits', '*');
+</script>

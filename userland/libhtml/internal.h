@@ -92,6 +92,15 @@ struct HDoc {
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
+    /* The input and work limits the arena's own parser was given, which a
+     * parser of a document of its own in this arena takes per open: what
+     * a script streams into one is the page's content by another door. */
+    size_t max_bytes;
+    uint64_t max_work;
+    /* Parsers of documents of their own in this arena that are not yet
+     * finished or abandoned (os64_html_parser_for_document). Each holds
+     * parser references, so the arena may not be freed under it. */
+    size_t writers;
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
     os64_html_parser_t *parser; /* active parser references protect identity */
@@ -130,6 +139,21 @@ struct HDoc {
     /* The document's live ranges (range.c), or NULL: a mutation with none
      * tests this one pointer and runs no range step. */
     struct os64_html_range *ranges;
+    /* Owned HTML iframe elements, connected or not, template contents
+     * included (os64_html_iframe_count). A tag never changes, so the count
+     * moves where a node is made, adopted, merged or reclaimed, and only
+     * there. A placement reads it to decide whether to walk for the stamp
+     * below. */
+    size_t iframes;
+    /* THE PLACEMENT STAMP (os64_html_iframe_placed): rises when a subtree
+     * holding an HTML iframe is linked into or unlinked from a tree of this
+     * document (h_link, h_detach). The subtree is walked only while a count
+     * says an iframe exists, and nothing allocates. */
+    uint64_t iframe_placed;
+    /* THE SRC STAMP (os64_html_iframe_src_stamp): rises with each src mark
+     * an attribute verb sets on an iframe of this document (dom.c,
+     * iframe_src_mark). */
+    uint64_t iframe_src;
 };
 /* A group coordinates retention, not document mutation notifications. The
  * first member owns the detached-unit queues; physical ledgers stay separate. */
@@ -171,6 +195,7 @@ static inline size_t *h_word(const HNode *n)
 }
 #define H_ATTRS_INLINE ((size_t)2) /* ELEMENT: attributes lie in its reclaimable node block */
 #define H_ATTRS_PRIVATE ((size_t)1)   /* ELEMENT: its attribute records are its own blocks */
+#define H_IFRAME_SRC ((size_t)4)      /* ELEMENT, an HTML iframe: its src mark (os64_html_iframe_src_marked) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.
@@ -308,6 +333,20 @@ typedef struct {
 } HNodes;
 struct os64_html_parser {
     HDoc *d;
+    /* How the parse stands: its refusal, work, errors, input, mode and
+     * landmarks. The arena's own parser keeps them on the document
+     * (`&d->pub`); a parser of a document of its own keeps a block of its
+     * own, so that nothing it meets is said of the page. The arena's facts
+     * (its bytes and node count) stay on `d->pub` for every parser. */
+    os64_html_document_t *status;
+    /* The document the parse builds and its `html` element: the arena's
+     * embedded pair, or a document of its own and an element made for it. */
+    HNode *root, *html;
+    /* `made`: os64_html_parser_for_document's. Its input is script-written
+     * text appended at the end, it never stops, and `created_binding` is
+     * ORed onto each HTML `script` element it makes (the host's bits). */
+    bool made;
+    uint8_t created_binding;
     os64_html_options_t opt;
     size_t offset;
     HState state, return_state;
@@ -389,6 +428,9 @@ void d_detached(HDoc *d, HNode *node);
 void d_collect(HDoc *d);
 #ifdef HTML_RECLAIM_TEST
 extern size_t h_reclaim_visits; /* host-only cost probe, absent from target builds */
+/* The highest pin or block stamp of an arena (host-only, for the cases that
+ * hold a group's stamps to its epoch). */
+uint64_t h_stamp_max(const HDoc *d);
 #endif
 void d_unpin_collect(HDoc *d);
 void d_ref(HDoc *d, const HNode *node, bool parser, bool add);
@@ -412,6 +454,11 @@ void d_fatal(const char *sentence);
 size_t d_owned_bytes(const HDoc *owner, const HNode *node);
 size_t d_pending_bytes(const HDoc *d);
 bool d_form_input(const HNode *node);
+/* Whether the node is an HTML iframe element (HDoc.iframes). */
+static inline bool d_iframe(const HNode *node)
+{
+    return node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IFRAME;
+}
 HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
                        const char *utf8, size_t len, bool scripting, bool keep_root,
                        uint64_t max_work, uint64_t *work, int64_t *status);

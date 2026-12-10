@@ -134,6 +134,11 @@ bool yonder_settings_saved_planes(void);
 // with `mse = on` (as `--mse=on` asks); anything else, or no key, leaves
 // them off, and a page sees no MediaSource. Read at start.
 bool yonder_settings_saved_mse(void);
+// A developer's key with no row in the dialog: each page's document runs in
+// a cluster of its own, its window the root context's proxy, only with
+// `frames = on` (IFRAME.md § The Page tree); anything else, or no key,
+// leaves the page's binding standalone. Read at start.
+bool yonder_settings_saved_frames(void);
 bool yonder_settings_saved_web_audio(void);
 // yonder.conf's `ledger` developer key: where each page's script time goes,
 // written to its record beside the paint counts (`on`), and with a sampling

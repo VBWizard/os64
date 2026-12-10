@@ -94,9 +94,23 @@ os64_page_state_group_t *os64_page_state_group_create(size_t max_bytes)
     if (g) { g->bytes = g->peak = sizeof(*g); g->limit = max_bytes; }
     return g;
 }
+/* A member, the first or a later one, may arrive with models borrowing it.
+ * Ungrouped, no value block is marked shared, though the state's document
+ * may already share an HTML group whose verbs move nodes between documents.
+ * p_publish marks a value only for a control whose node another document
+ * owns, and finds its record through p_state_for_node, which for an
+ * ungrouped state searches that state alone: another document's node finds
+ * no record there. Migration, the other place a value is marked, needs a
+ * second state in this state's group to hold the node: tree_change refuses
+ * a node no state of the group holds. So every value a model borrows is one
+ * p_state_publish repoints before p_state_dealloc frees it; the join changes
+ * no block and no model (their HTML pins are libhtml's to renumber), and
+ * from then on the group's rule covers what is marked. A private owner is
+ * refused whichever member it would be: its last model frees it, which a
+ * grouped state may not be. */
 bool os64_page_state_group_check(os64_page_state_group_t *g, os64_page_state_t *state)
 {
-    if (!g || !state || state->group || state->private_owner || state->models ||
+    if (!g || !state || state->group || state->private_owner ||
         state->bytes > g->limit - g->bytes) return false;
     for (os64_page_state_t *s = g->first; s; s = s->group_next)
         if (s->doc == state->doc) return false;
@@ -117,6 +131,17 @@ bool os64_page_state_group_add(os64_page_state_group_t *g, os64_page_state_t *st
 size_t os64_page_state_group_bytes(const os64_page_state_group_t *g) { return g ? g->bytes : 0; }
 size_t os64_page_state_group_peak(const os64_page_state_group_t *g) { return g ? g->peak : 0; }
 
+// Every state's births and moves, counted together (os64_page_state_epoch):
+// a state born reads version 1 though nothing moved it, which a reader
+// comparing versions sees as a move. Atomic, since nothing says one program
+// makes and moves its states from one thread.
+static uint64_t s_state_epoch;
+
+static void p_state_epoch_moved(void)
+{
+    __atomic_add_fetch(&s_state_epoch, 1, __ATOMIC_RELAXED);
+}
+
 os64_page_state_t *os64_page_state_create(os64_html_document_t *doc, size_t max_bytes)
 {
     if (doc == NULL)
@@ -132,6 +157,7 @@ os64_page_state_t *os64_page_state_create(os64_html_document_t *doc, size_t max_
     state->max_bytes = max_bytes;
     state->bytes = sizeof(*state);
     state->version = 1;
+    p_state_epoch_moved();
     return state;
 }
 
@@ -181,10 +207,16 @@ uint64_t os64_page_state_version(const os64_page_state_t *state)
     return state != NULL ? state->version : 0;
 }
 
+uint64_t os64_page_state_epoch(void)
+{
+    return __atomic_load_n(&s_state_epoch, __ATOMIC_RELAXED);
+}
+
 void p_state_changed(os64_page_state_t *state)
 {
     if (++state->version == 0)
         os64_exit((int32_t)OS64_PAGE_FATAL_EXIT);
+    p_state_epoch_moved();
 }
 
 static size_t node_hash(const os64_html_node_t *node)

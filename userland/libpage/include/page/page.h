@@ -37,7 +37,8 @@ typedef struct os64_page_state os64_page_state_t;
 
 /* A state group owns its admitted states until group teardown, before the
  * corresponding HTML group is freed. States must share an HTML lifetime
- * group; admit them before borrowing models. The cap includes states,
+ * group; any of them may be admitted with models borrowing it, but not a
+ * state a model owns privately. The cap includes states,
  * records, scratch transactions and retained cross-document value bytes. */
 typedef struct os64_page_state_group os64_page_state_group_t;
 os64_page_state_group_t *os64_page_state_group_create(size_t max_bytes);
@@ -69,6 +70,10 @@ size_t os64_page_state_bytes(const os64_page_state_t *state);
 // Failed operations and getter-only cache fills leave it alone.
 // HTML mutations have their own document version.
 uint64_t os64_page_state_version(const os64_page_state_t *state);
+// How many times any state of this program has been made or has moved its
+// version: one compare tells a reader holding many states that none of
+// them has a version it has not seen.
+uint64_t os64_page_state_epoch(void);
 
 // ── What a rule can say no with ─────────────────────────────────────────
 //

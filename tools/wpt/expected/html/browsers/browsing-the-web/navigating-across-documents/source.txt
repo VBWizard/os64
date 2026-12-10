@@ -1,0 +1,11 @@
+# WPT's html/browsers/browsing-the-web/navigating-across-documents/source in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/browsers/browsing-the-web/navigating-across-documents/source --update
+# rewrites [passing].
+[required]
+# F.7 PR C3b's directory (IFRAME.md § F.7 PR C3b, as built). Every page here
+# navigates an iframe, and the runner loads no frame (frames off, no frame
+# load served from the checkout), so none passes yet: DEBTS.md, "The WPT
+# runner loads no frame", which names each page.
+[excluded]
+[passing]

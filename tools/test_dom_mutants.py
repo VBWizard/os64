@@ -21,7 +21,15 @@ every-turn checks, their lists and the image check's quiet key (`turn`,
 against the --canvas probe, test_dom_turn_checks.inc); and the Fullscreen
 API's rules (`fullscreen`, against the --fullscreen probe,
 test_dom_fullscreen.inc); and Media Source Extensions' rules (`mse`, against
-the --mse probe, test_dom_mse.inc, MSE_DOM.md).
+the --mse probe, test_dom_mse.inc, MSE_DOM.md); and posting between windows
+and a port moving (`messages`, against the --frame-message probe,
+test_dom_frame_message.inc and test_dom_port_transfer.inc, IFRAME.md
+§ postMessage); and a document a script made taking open(), write() and
+close() (`made`, against the --made-write probe, test_dom_made_write.inc,
+implementation.c § THE WRITER); and what a frame's window is born with
+(`birth`, against the --frame-birth-cases probe, test_dom_frame_birth.inc,
+IFRAME.md F.19); and the members the classic-methods cases read (`methods`,
+against the --classic-methods probe, test_dom_cases.inc).
 """
 import argparse
 import os
@@ -40,6 +48,10 @@ parser.add_argument('--realms',action='store_true',help='run F2 cluster ownershi
 parser.add_argument('--turn',action='store_true',help="run the every-turn checks' list and quiet-key mutants")
 parser.add_argument('--fullscreen',action='store_true',help="run the Fullscreen API's mutants")
 parser.add_argument('--mse',action='store_true',help="run Media Source Extensions' mutants")
+parser.add_argument('--messages',action='store_true',help="run the mutants of posting between windows")
+parser.add_argument('--made',action='store_true',help="run the mutants of a made document's open, write and close")
+parser.add_argument('--birth',action='store_true',help="run the mutants of what a frame's window is born with")
+parser.add_argument('--methods',action='store_true',help="run the mutants the classic-methods cases catch")
 parser.add_argument('--only',default='',help='run only the mutants whose names hold this text, from every set')
 parser.add_argument('--probe',default='',help='select an existing host probe, e.g. --probe=--clone')
 args=parser.parse_args()
@@ -51,7 +63,7 @@ args.logs.mkdir(parents=True,exist_ok=True)
 SUITE='bash tools/test_dom_host.sh --core'
 SUITE_TIMEOUT=2400
 PROBE_SECONDS='45'
-PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse'}
+PROBES={'base':'--mutants','reclaim':'--reclaim','events':'--events','realms':'--realms','turn':'--canvas','fullscreen':'--fullscreen','mse':'--mse','messages':'--frame-message','made':'--made-write','birth':'--frame-birth-cases','methods':'--classic-methods'}
 
 # Each mutation breaks a separately specified visible rule; it does not supply
 # replacement expectations derived from the library's implementation.
@@ -116,7 +128,6 @@ mutants = [
     ('impl-windowless-link', 'base', 'window', 'if (d_window_document(dom, node)) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW', 'if (true) d_navigate(dom, OS64_DOM_NAVIGATE_FOLLOW'),
     ('impl-windowless-submit', 'base', 'window', 'if (!d_window_document(dom, form) || !d_connected(form)) return 1;', 'if (!d_connected(form)) return 1;'),
     ('impl-windowless-notify', 'base', 'window', 'if (dom->options.activate != NULL && d_window_document(dom, node))', 'if (dom->options.activate != NULL)'),
-    ('impl-windowless-write', 'base', 'window', '        if (windowless(dom, self)) return d_error(ctx, "InvalidStateError", WRITE_UNOPENED);\n        return document_write', '        return document_write'),
     ('impl-windowless-location', 'base', 'window', '    if (windowless(dom, self))\n        return magic & D_SET', '    if (((void)self, false))\n        return magic & D_SET'),
     ('impl-windowless-cookie', 'base', 'classic', 'if (!d_window_document(dom, node)) return set ? JS_UNDEFINED : JS_NewString(ctx, "");', '(void)0;'),
     ('impl-connected-any-document', 'base', 'window', 'return tree_root(node)->kind == OS64_HTML_DOCUMENT;', 'return ((void)node, false);'),
@@ -429,10 +440,105 @@ mutants = [
     ('mse-change-type-no-reopen', 'mse', 'mse', '            reopen(dom, s);\n            os64_dom_fed_result_t r', '            os64_dom_fed_result_t r'),
     ('mse-change-type-result-lost', 'mse', 'mse', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);\n            take_result(b, &r);', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);'),
     ('mse-change-type-no-retype', 'mse', 'mse', '            host(dom)->retype(host(dom)->opaque, s->session, b->handle, type, &r);\n', ''),
+    ('message-origin-unjudged', 'messages', 'message', '    return way_origin_same(&origin, message->target);', '    return true;'),
+    ('message-opaque-by-text', 'messages', 'message', '    return way_origin_same(&origin, message->target);', '    return (origin.opaque && message->target->opaque) || way_origin_same(&origin, message->target);'),
+    ('message-opaque-slash-any', 'messages', 'message', 'message->target_kind = origin.opaque && origin.id == 0 ? T_POSTER : T_ORIGIN;', 'message->target_kind = origin.opaque ? T_POSTER : T_ORIGIN;'),
+    ('message-poster-current', 'messages', 'message', 'd_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;', 'd_settings_binding(target, OS64_JS_SETTINGS_CURRENT) : target;'),
+    ('message-poster-target', 'messages', 'message', ': target->binding_origin != NULL ? d_settings_binding(target, OS64_JS_SETTINGS_INCUMBENT) : target;', ': target;'),
+    ('message-source-target', 'messages', 'message', '                                                           : d_window_identity(poster, ctx);', '                                                           : d_window_identity(poster, ctx);\n        if (poster->browsing_context != NULL && target->browsing_context != NULL) { JS_FreeValue(ctx, message->source); message->source = d_window_proxy(ctx, target->browsing_context); }'),
+    ('message-inactive-target-written', 'messages', 'message', '    if (!d_delivery_active(target)) return JS_UNDEFINED;\n    os64_dom_t *current', '    os64_dom_t *current'),
+    ('message-target-retired-queued', 'messages', 'message', '    return d_delivery_active(target) ? 1 : 0;', '    return target != NULL ? 1 : 0;'),
+    ('message-poster-retired-posts', 'messages', 'message', '    if (poster == NULL || !d_delivery_active(poster)) {', '    if (poster == NULL) {'),
+    ('message-contextless-poster-posts', 'messages', 'message', '    if (poster->binding_origin != NULL && poster->browsing_context == NULL) {', '    if (false) {'),
+    ('message-retired-method-borrows-caller', 'messages', 'message', '    if (current == NULL && target->binding_origin != NULL) {\n        d_error(ctx, "InvalidStateError", "The postMessage method\'s document is inactive");\n        return JS_EXCEPTION;\n    }', '    if (current == NULL) current = d_binding(ctx);'),
+    ('message-writer-retired-writes', 'messages', 'message', '    if (!d_delivery_active(current)) {', '    if (current == NULL) {'),
+    ('message-slash-by-current', 'messages', 'message', '        message_origin(poster, &origin);\n        message->target_kind', '        (void)poster;\n        message_origin(dom, &origin);\n        message->target_kind'),
+    ('message-departed-target-fires', 'messages', 'message', '    if (outcome == NULL || !d_delivery_active(dom)) return false;\n    for (bool dropped = false; d_delivery_active(dom) && dom->messages != NULL; dropped = true) {', '    if (outcome == NULL) return false;\n    for (bool dropped = false; dom->messages != NULL; dropped = true) {'),
+    ('message-departure-keeps-queue', 'messages', 'message', '    while (dom->messages != NULL) {\n        DMessage *message = dom->messages;\n        dom->messages = message->next;\n        message_free(dom, message);\n    }\n    dom->messages_last = NULL;\n    DMessage *work = NULL;', '    DMessage *work = NULL;'),
+    # A port moving (IFRAME.md's F.18). (Not written: the ports landed before
+    # their event exists. Only a refused event tells the two orders apart, and
+    # the frame-message probe runs no allocation sweep.)
+    ('port-transfers-itself', 'messages', 'message', '        if (same_object(transfer[i], self)) {', '        if (false) {'),
+    ('port-doomed-delivered', 'messages', 'message', '        } else if (same_object(transfer[i], p->partner)) doomed = true;', '        } else if (false) doomed = true;'),
+    ('port-detached-transferred', 'messages', 'clone', '            } else if (port < 0) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");', '            } else if (false) {\n                data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");'),
+    ('port-ship-leaves-queue', 'messages', 'message', '            if (message->run == NULL && same_object(message->port, port)) {', '            if (false) {'),
+    ('port-ship-stays-started', 'messages', 'message', '        p->started = false;\n        DMessage **link', '        DMessage **link'),
+    ('port-land-keeps-partner', 'messages', 'message', '    if (other != NULL) {\n        JSValue old = other->partner;\n        other->partner = JS_DupValue(ctx, arrived);\n        JS_FreeValue(ctx, old);\n    }', '    (void)other;\n    (void)ctx;'),
+    ('port-arrives-started', 'messages', 'message', '    a->pending_ports = s->pending_ports;\n', '    a->pending_ports = s->pending_ports;\n    a->started = true;\n'),
+    ('port-give-up-entangled', 'messages', 'message', '    DMessage *work = pending_take(p, NULL);\n    port_disentangle(rt, p);\n    messages_free(dom, work);', '    (void)rt;\n    DMessage *work = pending_take(p, NULL);\n    messages_free(dom, work);'),
+    # The give-up left to the finalizers, one nested in the next: the nest case
+    # overflows its 1 MiB stack.
+    ('port-give-up-recursive', 'messages', 'message', '            if (carried == NULL) continue;\n            work = pending_take(carried, work);', '            if (carried == NULL) continue;\n            continue;\n            work = pending_take(carried, work);'),
+    ('port-never-sent', 'messages', 'clone', '            if (clone != NULL && i < clone->transfer_count) clone->transfers[i].sent = true;', '            (void)clone;'),
+    # What a frame's window is born with (IFRAME.md F.19): the console and
+    # Intl given to a child's realm, a birth the engine would refuse refused
+    # before anything is consumed, and the birth before the binding.
+    # (Not written: an install's refusal ignored. Its refusals are an engine
+    # allocation failing, which is sticky, so the binding's installation after
+    # it fails the creation the same way.)
+    ('birth-no-console', 'birth', 'core', 'if (setup->birth->output_names != 0 &&', 'if (false && setup->birth->output_names != 0 &&'),
+    ('birth-no-intl', 'birth', 'core', 'if (setup->birth->locale != NULL && os64_js_realm_install_intl', 'if (false && setup->birth->locale != NULL && os64_js_realm_install_intl'),
+    ('birth-unchecked', 'birth', 'core', '!birth_valid(&installation->birth) ||', '(birth_valid(&installation->birth), false) ||'),
+    ('birth-after-binding', 'birth', 'core', '    os64_js_outcome_t out;\n    if (setup->birth->output_names != 0 &&', '    os64_js_outcome_t out;\n    if (install_binding(setup->dom, ctx) != 0) return OS64_JS_ADMISSION_REFUSED;\n    if (setup->birth->output_names != 0 &&'),
+    ('port-list-reversed', 'messages', 'clone', '            ports[count++] = clone->transfers[i].arrived;', '            ports[clone->ports - 1 - count++] = clone->transfers[i].arrived;'),
+    ('port-list-unfrozen', 'messages', 'clone', '    JSValue array = d_frozen_array(ctx, ports, count);', '    JSValue array = JS_NewArray(ctx);\n    for (size_t k = 0; !JS_IsException(array) && k < count; k++)\n        JS_SetPropertyUint32(ctx, array, (uint32_t)k, JS_DupValue(ctx, ports[k]));'),
+    ('port-pending-gate-inverted', 'messages', 'message', '    if (p->pending_ports != 0)\n', '    if (p->pending_ports == 0)\n'),
+    ('port-mark-unheld', 'messages', 'message', '    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports', '    JS_MarkValue(rt, p->partner, mark);\n    JS_MarkValue(rt, p->partner, mark);\n    if (p->pending_ports'),
+    ('port-hold-unmarked', 'messages', 'clone', '        JS_MarkValue(rt, clone->transfers[i].port, mark);\n', ''),
+    ('port-ship-tail-stale', 'messages', 'message', '        dom->messages_last = kept;', '        (void)kept;'),
+    ('made-guard', 'made', 'implementation', '    if (writer != NULL && writer->writing) {', '    if (false) {'),
+    ('made-xml-throws', 'made', 'implementation', '    if (d_document_type(owner, document) != D_DOCUMENT_HTML) {', '    if (false) {'),
+    ('made-departed-refused', 'made', 'implementation', '    if (!d_require_active(owner, ctx)) return false;\n    if (d_document_type', '    if (d_document_type'),
+    ('made-write-during-close-opens', 'made', 'implementation', '    if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);', '    if (writer == NULL) writer = writer_open(owner, ctx, document, writer);'),
+    ('made-close-refinds-by-generation', 'made', 'implementation', '        writer = writer_again(owner, document, generation);\n    }\n    /* Done,', '        writer = writer_find(owner, document);\n    }\n    /* Done,'),
+    ('made-refused-ignores-later', 'made', 'implementation', '    if (writer != NULL && !writer->refused) {', '    if (writer != NULL) {'),
+    ('made-refusal-told', 'made', 'implementation', '                owner->options.refused(owner->options.host_opaque, kWriteRefused);', '                (void)kWriteRefused;'),
+    ('made-refusal-throws', 'made', 'implementation', '    return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;\n}', '    return JS_UNDEFINED;\n}'),
+    ('made-bad-text-copied', 'made', 'implementation', '    if (status != OS64_HTML_BAD_TEXT) return status;', '    return status;'),
+    ('made-many-pieces-allocated', 'made', 'implementation', '    if (argc > WRITE_PIECES) {', '    if (false) {'),
+    ('made-writeln-newline', 'made', 'implementation', '        if (line && status == OS64_HTML_OK && !thrown) status = os64_html_parser_append(writer->parser, "\\n", 1);', '        (void)line;'),
+    ('made-open-erases', 'made', 'implementation', '    d_handlers_erase(owner, document);\n', ''),
+    ('made-open-removes', 'made', 'implementation', '    while (document->first_child != NULL)\n        if (d_tree_change(', '    while (false)\n        if (d_tree_change('),
+    ('made-reopen-abandons-old', 'made', 'implementation', '    if (writer->parser != NULL) os64_html_parser_abandon(writer->parser);\n    writer->parser = parser;', '    writer->parser = parser;'),
+    ('made-close-without-parser', 'made', 'implementation', '    if (writer == NULL || writer->parser == NULL) return JS_UNDEFINED;', '    if (writer == NULL) return JS_UNDEFINED;'),
+    ('made-dcl-bubbles', 'made', 'implementation', '        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", true},', '        {OS64_DOM_INTERACTIVE, "DOMContentLoaded", false},'),
+    ('made-close-completes', 'made', 'implementation', '        {OS64_DOM_COMPLETE, "readystatechange", false},', '        {OS64_DOM_INTERACTIVE, "readystatechange", false},'),
+    ('made-closed-mode-kept', 'made', 'implementation', '                                                    : (os64_html_quirks_t)document->quirks;', '                                                    : OS64_HTML_NO_QUIRKS;'),
+    ('made-erase-descendants', 'made', 'event', 'at = os64_html_shadow_including_next(document, at)) {\n        DValue *entry = d_find(dom, at);', 'at = NULL) {\n        DValue *entry = d_find(dom, at);'),
+    ('made-erase-handlers', 'made', 'event', '                slot_state(dom, slot, D_SLOT_EMPTY);', '                (void)slot;'),
+    ('made-erase-ready-attributes', 'made', 'event', '        if (at->kind != OS64_HTML_ELEMENT) continue;\n        DValue *entry = NULL;', '        if (true) continue;\n        DValue *entry = NULL;'),
+    ('made-foreign-refused', 'made', 'window', '    if (foreign) return d_error(ctx, "InvalidStateError", WRITE_FOREIGN);', '    (void)foreign;'),
+    ('made-window-document-not-made', 'made', 'window', '    if (node != owner->document->document) return node;', '    return node;'),
+    ('made-ready-state', 'made', 'document', 'kStates[window ? dom->readiness : d_made_readiness(dom, document)]', 'kStates[dom->readiness]'),
+    ('made-compat-mode', 'made', 'document', '(window ? dom->document->quirks : d_made_quirks(dom, document))', '(dom->document->quirks)'),
+    ('made-departure-abandons', 'made', 'core', 'the arena may go before the binding does. */\n    d_writers_abandon(dom);', 'the arena may go before the binding does. */'),
+    ('made-drain-abandons', 'made', 'core', '    dom->closed = true;\n    d_writers_abandon(dom);', '    dom->closed = true;'),
+    ('made-free-abandons', 'made', 'core', '    d_writers_abandon(dom);\n    for (DQuery *query', '    for (DQuery *query'),
+    ('made-refused-open-mode-kept', 'made', 'implementation',
+     '    if (d_handlers_erase_ready(owner, ctx, document) < 0) {\n        d_free(owner, made);\n        return NULL;\n    }\n'
+     '    int64_t status = OS64_HTML_OK;\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
+     '                                                               D_BINDING_STARTED, &status);\n',
+     '    int64_t status = OS64_HTML_OK;\n'
+     '    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,\n'
+     '                                                               D_BINDING_STARTED, &status);\n'
+     '    if (parser != NULL && d_handlers_erase_ready(owner, ctx, document) < 0) {\n'
+     '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
+    # A script's text (elements.c): its own accessor, and its child text.
+    ('script-text-installed', 'methods', 'elements',
+     'if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,',
+     'if (false && d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,'),
+    ('script-text-is-child-text', 'methods', 'elements',
+     'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
+     'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read
 # a mutant's unbounded log into memory; a timeout/signal alone is not a catch.
+# A catch is a failed exit whose log carries a failed check, a sanitizer's
+# report, the engine's own invariant line (libjs's assert: a collection
+# that met a reference count a broken mark function left wrong), or libhtml's
+# lifetime fatal (a group or document freed with a parser still open).
 def child_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (8*1024*1024, 8*1024*1024))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -440,7 +546,7 @@ def child_limits():
 if args.only:
     mutants=[m for m in mutants if args.only in m[0]]
 else:
-    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'base'
+    chosen='realms' if args.realms else 'reclaim' if args.reclaim else 'events' if args.events else 'turn' if args.turn else 'fullscreen' if args.fullscreen else 'mse' if args.mse else 'messages' if args.messages else 'made' if args.made else 'birth' if args.birth else 'methods' if args.methods else 'base'
     mutants=[m for m in mutants if m[1]==chosen]
 
 def mode_of(m): return args.probe or PROBES[m[1]]
@@ -463,7 +569,7 @@ if args.objects is None:
 
 # The probes the chosen mutants run, each run once unmutated first (the sets
 # whose probe the host suite's own run does not cover).
-for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse') or args.probe}):
+for mode in sorted({mode_of(m) for m in mutants if m[1] in ('realms','turn','fullscreen','mse','messages','made','birth','methods') or args.probe}):
     with (args.logs/f'baseline{mode}.log').open('w') as log:
         result=subprocess.run(['timeout',PROBE_SECONDS,str(args.objects/'sanitized-core-probe'),mode],stdout=log,stderr=log,preexec_fn=child_limits)
     if result.returncode: raise SystemExit(f'host baseline {mode} failed; no mutants run')
@@ -510,7 +616,8 @@ with tempfile.TemporaryDirectory(prefix='os64-dom-mutants.') as directory:
             with (args.logs/f'{name}.log').open('rb') as evidence:
                 excerpt=evidence.read(128*1024).decode('utf-8', errors='replace')
             recognized=result.returncode and any(mark in excerpt for mark in
-                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:'])
+                ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:',
+                 'libhtml: group freed with live borrowers', 'libhtml: a document was freed while'])
             if recognized:
                 caught+=1;print(f'CAUGHT {name}\n{name}: caught',flush=True)
             else: print(f'NOT CAUGHT {name} (exit {result.returncode})\n{name}: MISSED',flush=True)

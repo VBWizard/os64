@@ -1,29 +1,10 @@
 /* Window's named properties live between Window.prototype and EventTarget's
  * prototype (WebIDL § named properties object), not on the raw global. The
  * opaque DValue holds the ordinary class-string backing and its document
- * owner through grouped teardown; the exotic itself has no own engine slots. */
+ * owner through grouped teardown; the exotic itself has no own engine slots.
+ * Which elements supply a name is the name index's to answer
+ * (window_index.inc); what is visible and what a hit returns is here. */
 static JSClassID window_names_slot, global_prototype_slot;
-
-bool d_window_named_match(const os64_html_node_t *node, const char *name)
-{
-    if (node->kind != OS64_HTML_ELEMENT || !*name) return false;
-    const os64_html_attr_t *attr = os64_html_attr(node, "id");
-    if (attr && os64_streq(attr->value, name)) return true;
-    if (node->ns != OS64_HTML_NS_HTML ||
-        (node->tag != OS64_HTML_TAG_EMBED && node->tag != OS64_HTML_TAG_FORM &&
-         node->tag != OS64_HTML_TAG_IMG && node->tag != OS64_HTML_TAG_OBJECT)) return false;
-    attr = os64_html_attr(node, "name");
-    return attr && os64_streq(attr->value, name);
-}
-
-static int window_names_poll(os64_dom_t *dom, JSContext *ctx, size_t *steps)
-{
-    if (++*steps % 64) return 0;
-    os64_js_outcome_t out;
-    if (os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &out) == OS64_JS_OK) return 0;
-    d_error(ctx, "InvalidStateError", "Window name lookup requires a live script budget");
-    return -1;
-}
 
 /* The first child with a name decides whether that name is supported. A
  * later same-origin duplicate cannot make an earlier foreign child visible. */
@@ -35,22 +16,37 @@ static DBrowsingContext *window_named_child(os64_dom_t *dom, const char *name, s
     return NULL;
 }
 
-static int window_named_elements(os64_dom_t *dom, JSContext *ctx, const char *name, size_t length,
-    const os64_html_node_t **first, bool *multiple)
+/* Whether the key names something: an element of the document tree (how
+ * many, in `count`), or a frame, which comes first (HTML § 7.2.2.3). Without
+ * a hook a frame is a child context (in `child`), visible when same-origin.
+ * With one it is the document tree's frame of that name
+ * (window_frame_by_name): its live context in `child`, under the same rule,
+ * or the iframe no context holds yet in `frame`, which is visible, since the
+ * context the hook makes for it is the page's to know. The key's text is
+ * made only for a document that has a child or a frame name to ask. -1 with
+ * an exception pending. */
+static int window_names_supplied(os64_dom_t *dom, JSContext *ctx, DWindowKey *key, uint32_t *count,
+    DBrowsingContext **child, const os64_html_node_t **frame)
 {
-    const os64_html_node_t *root = dom->document->document;
-    size_t steps = 0;
-    *first = NULL; *multiple = false;
-    /* Native DOM attribute storage is NUL-terminated. A key with an embedded
-     * NUL may match a context name, but must not alias an attribute prefix. */
-    if (os64_strlen(name) != length) return 0;
-    for (const os64_html_node_t *at = root->first_child; at; at = d_walk_next(root, at)) {
-        if (window_names_poll(dom, ctx, &steps) < 0) return -1;
-        if (!d_window_named_match(at, name)) continue;
-        if (*first) { *multiple = true; break; }
-        *first = at;
+    *child = NULL;
+    *frame = NULL;
+    uint8_t frames;
+    if (window_names_count(dom, ctx, key, count, &frames) < 0) return -1;
+    DBrowsingContext *context = window_document_context(dom);
+    /* Whether frames are counted is asked only of a name with a child
+     * context or a frame to find, so a miss on a page with neither (the
+     * common lookup) pays nothing for it. */
+    if (context == NULL || (context->first_child == NULL && !frames)) return *count != 0;
+    bool counted = d_frames_counted(context);
+    if (context->first_child == NULL && !counted) return *count != 0;
+    if (window_key_text(ctx, key) < 0) return -1;
+    if (key->text == NULL || !key->length) return *count != 0;
+    if (!counted) *child = window_named_child(dom, key->text, key->length);
+    else if (frames || window_named_child(dom, key->text, key->length)) {
+        if (window_frame_by_name(ctx, context, key->text, key->length, child, frame) < 0) return -1;
+        if (*frame) return 1;
     }
-    return 0;
+    return *count || (*child && way_origin_same(dom->binding_origin, (*child)->window->binding_origin));
 }
 
 /* Visibility inspects own descriptors, never getters. Named-properties objects
@@ -83,40 +79,46 @@ static int window_names_get_own(JSContext *ctx, JSPropertyDescriptor *desc,
     if (!backing || !d_context(backing->dom, ctx, OS64_JS_ABI_ID)) return -1;
     int own = JS_GetOwnProperty(ctx, desc, backing->value, key);
     if (own != 0) return own;
-    JSValue text = JS_AtomToValue(ctx, key);
-    if (JS_IsException(text)) return -1;
-    if (JS_IsSymbol(text)) { JS_FreeValue(ctx, text); return 0; }
-    size_t length;
-    const char *name = JS_ToCStringLen(ctx, &length, text);
-    JS_FreeValue(ctx, text);
-    if (!name) return -1;
-    if (!length) { JS_FreeCString(ctx, name); return 0; }
     os64_dom_t *dom = backing->dom;
-    const os64_html_node_t *first;
-    bool multiple;
-    int result = window_named_elements(dom, ctx, name, length, &first, &multiple);
-    if (result < 0) goto done;
-    DBrowsingContext *child = window_named_child(dom, name, length);
-    if (!first && (!child || !way_origin_same(dom->binding_origin, child->window->binding_origin))) goto done;
+    DWindowKey name = {.atom = key, .value = JS_UNDEFINED};
+    uint32_t count;
+    DBrowsingContext *child;
+    const os64_html_node_t *frame;
+    int result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
+    if (result <= 0) goto done;
     result = window_name_visible(dom, ctx, key);
     if (result <= 0) goto done;
     /* Descriptor/prototype traps can change membership. Re-resolve before
      * wrapping a node or returning a context's stable proxy. */
-    result = window_named_elements(dom, ctx, name, length, &first, &multiple);
-    if (result < 0) goto done;
-    child = window_named_child(dom, name, length);
-    if (!first && (!child || !way_origin_same(dom->binding_origin, child->window->binding_origin))) goto done;
-    result = 1;
-    if (desc) {
-        JSValue value = child ? d_window_proxy(ctx, child) : multiple
-            ? d_special_collection(dom, ctx, dom->document->document, D_QUERY_WINDOW_NAMES, name, NULL)
-            : d_wrap(dom, ctx, first);
-        if (JS_IsException(value)) { result = -1; goto done; }
-        *desc = (JSPropertyDescriptor){.flags = JS_PROP_C_W_E,
-            .value = value, .getter = JS_UNDEFINED, .setter = JS_UNDEFINED};
+    result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
+    if (result <= 0 || !desc) goto done;
+    /* A frame no context holds is offered to the hook, and the name resolved
+     * again: the offer leaves the iframe holding a context or refused, which
+     * names nothing, so the next answer is another frame or an element. An
+     * offer that does neither (under a provider loan) leaves the elements. */
+    for (const os64_html_node_t *offered = NULL; frame && frame != offered;) {
+        offered = frame;
+        if (d_frame_ask(dom, frame) < 0) { result = -1; goto done; }
+        result = window_names_supplied(dom, ctx, &name, &count, &child, &frame);
+        if (result <= 0) goto done;
     }
+    if (frame && !count) { result = 0; goto done; }
+    JSValue value;
+    if (child) value = d_window_proxy(ctx, child);
+    else if (count > 1)
+        value = window_key_text(ctx, &name) < 0 ? JS_EXCEPTION
+            : d_special_collection(dom, ctx, dom->document->document, D_QUERY_WINDOW_NAMES, name.text, NULL);
+    else {
+        const os64_html_node_t *first;
+        result = window_names_first(dom, ctx, &name, &first);
+        if (result <= 0) goto done;
+        value = d_wrap(dom, ctx, first);
+    }
+    if (JS_IsException(value)) { result = -1; goto done; }
+    *desc = (JSPropertyDescriptor){.flags = JS_PROP_C_W_E,
+        .value = value, .getter = JS_UNDEFINED, .setter = JS_UNDEFINED};
 done:
-    JS_FreeCString(ctx, name);
+    window_key_free(ctx, &name);
     return result;
 }
 

@@ -38,36 +38,41 @@ void d_navigation_authority_free(os64_dom_cluster_t *cluster)
 
 static os64_dom_t *origin_settings(os64_dom_t *target, os64_js_settings_role_t role)
 {
-    os64_js_outcome_t out;
-    os64_js_realm_t *realm = os64_js_settings_realm(target->runtime, OS64_JS_ABI_ID, role, &out);
-    for (size_t i = 0; realm && i < target->cluster->count; ++i) {
-        os64_dom_t *binding = target->cluster->members[i];
-        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;
-    }
-    return NULL;
+    return d_settings_binding(target, role);
 }
 
-static bool navigation_current(const DNavigationRequest *request)
+/* Whether the policy that judged the request is still in force and its target
+ * is still the document it named: all a waiting request answers to
+ * (dom/frames.h § NAVIGATION, A REQUEST OUTLIVES ITS SOURCE). */
+static bool navigation_target_current(const DNavigationRequest *request)
 {
     os64_dom_cluster_t *cluster = request->target->cluster;
     struct DNavigationAuthority *authority = cluster->navigation_authority;
     return authority && authority->policy.snapshot && authority->policy.allow &&
         authority->generation == request->policy_generation &&
-        d_browsing_context_target(request->source_context, request->source_generation) == request->source &&
-        d_browsing_context_target(request->entry_context, request->entry_generation) == request->entry &&
         d_browsing_context_target(request->target_context, request->target_generation) == request->target;
+}
+
+/* Through the ask, the source and the entry must still be the documents it
+ * named as well: the ask converts a value, which may run script, and the
+ * policy judges the source as it is. */
+static bool navigation_current(const DNavigationRequest *request)
+{
+    return navigation_target_current(request) &&
+        d_browsing_context_target(request->source_context, request->source_generation) == request->source &&
+        d_browsing_context_target(request->entry_context, request->entry_generation) == request->entry;
 }
 
 static void navigation_hold(const DNavigationRequest *request)
 {
-    d_provider_hold(request->source);
+    if (request->source) d_provider_hold(request->source);
     d_provider_hold(request->target);
 }
 
 static void navigation_leave(const DNavigationRequest *request)
 {
     d_provider_leave(request->target);
-    d_provider_leave(request->source);
+    if (request->source) d_provider_leave(request->source);
 }
 
 static JSValue navigation_denied(JSContext *ctx)
@@ -143,7 +148,22 @@ static JSValue context_navigate(os64_dom_t *target, JSContext *ctx, JSValueConst
         cluster->bytes += sizeof(request);
     }
     *context->navigation = request;
+    /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
+     * it came through (dom/frames.h § NAVIGATION). HTML starts a navigation
+     * at its ask and the start aborts the one under way, so an ask replaces
+     * the one before it at once: a root's own ask, waiting in its binding's
+     * queue, goes, and a frame's `src` set and not yet followed is
+     * unmarked. What replaced them is not given back if this request is
+     * later refused or goes stale, as HTML does not restart an aborted
+     * navigation. */
+    if (!context->parent) d_navigate(target, OS64_DOM_NAVIGATE_NONE, NULL, NULL, NULL, 0);
+    else if (context->frame_element) os64_html_iframe_src_clear(context->frame_element);
     return JS_UNDEFINED;
+}
+
+void d_navigation_cancel(DBrowsingContext *context)
+{
+    if (context && context->navigation) context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
 }
 
 bool d_navigation_dispatch(DBrowsingContext *context,
@@ -155,7 +175,15 @@ bool d_navigation_dispatch(DBrowsingContext *context,
     if (!context->navigation || context->navigation->kind==OS64_DOM_NAVIGATE_NONE) return false;
     DNavigationRequest request = *context->navigation;
     context->navigation->kind = OS64_DOM_NAVIGATE_NONE;
-    if (!navigation_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
+    /* A REQUEST OUTLIVES ITS SOURCE (dom/frames.h § NAVIGATION): the source
+     * and the entry were judged at the ask and may since have been removed,
+     * replaced or navigated, which voids nothing. The host is handed the
+     * target alone, so nothing past this point can look up whatever document
+     * holds the source's context now and lend it the ask's authority. */
+    request.source = request.entry = NULL;
+    request.source_context = request.entry_context = NULL;
+    request.source_generation = request.entry_generation = 0;
+    if (!navigation_target_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
     struct DNavigationAuthority *authority = cluster->navigation_authority;
     authority->busy = true;
     navigation_hold(&request);
@@ -163,11 +191,30 @@ bool d_navigation_dispatch(DBrowsingContext *context,
     navigation_leave(&request);
     authority->busy = false;
     if (d_browsing_quiescent(cluster, outcome) != OS64_JS_OK) return false;
-    if (!permitted || !navigation_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
+    if (!permitted || !navigation_target_current(&request)) { outcome->status=OS64_JS_BAD_ARGUMENT;return false; }
     authority->busy = true;
     navigation_hold(&request);
     consume(opaque, &request);
     navigation_leave(&request);
     authority->busy = false;
     return true;
+}
+
+/* The door's names for the two calls above (dom/frames.h § NAVIGATION). */
+os64_js_status_t os64_dom_frames_navigation_policy(os64_dom_cluster_t *cluster,
+    const os64_dom_frame_nav_policy_t *policy, os64_js_outcome_t *outcome)
+{
+    return d_navigation_policy(cluster, policy, outcome);
+}
+
+bool os64_dom_context_navigation_dispatch(os64_dom_context_t *context,
+    void (*consume)(void *, const os64_dom_frame_nav_request_t *), void *opaque,
+    os64_js_outcome_t *outcome)
+{
+    return d_navigation_dispatch(context, consume, opaque, outcome);
+}
+
+void os64_dom_context_navigation_cancel(os64_dom_context_t *context)
+{
+    d_navigation_cancel(context);
 }

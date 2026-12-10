@@ -333,11 +333,9 @@ bool d_synchronous_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
         record->captured.value = JS_DupValue(ctx, value);
         return true;
     }
-    os64_js_outcome_t out;
     JSContext *associated = JS_GetObjectRealm(ctx, value);
-    record->entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-    if (!record->entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID,
-            value, &record->captured, &out) != OS64_JS_OK) {
+    record->entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+    if (!record->entry || os64_js_query_callback_capture(&dom->query, value, &record->captured) != OS64_JS_OK) {
         d_error(ctx, "InvalidStateError", "Synchronous callback settings are unavailable");
         return false;
     }
@@ -366,20 +364,20 @@ bool d_synchronous_live(JSContext *ctx, const DSynchronousCallback *record)
 
 /* The caller owns the guard. Keep callback-interface lookup and return
  * conversion in body so abrupt completion unwinds the same checked scope. */
-JSValue d_synchronous_invoke(JSContext *ctx, const DSynchronousCallback *record,
+JSValue d_synchronous_invoke(os64_dom_t *dom, JSContext *ctx, const DSynchronousCallback *record,
                              os64_js_callback_body_t *body, void *opaque)
 {
     if (!record->captured.runtime) return body(ctx, record->captured.value, opaque);
     JSValue result = JS_UNDEFINED;
-    os64_js_outcome_t out;
-    os64_js_status_t status = os64_js_callback_with_settings(record->entry, OS64_JS_ABI_ID,
-        &record->captured, body, opaque, &result, &out);
+    const char *why = NULL;
+    os64_js_status_t status = os64_js_query_callback_with_settings(&dom->query, record->entry,
+        &record->captured, body, opaque, &result, &why);
     if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED
                 ? d_error(ctx, "InvalidStateError", "Synchronous callback settings have retired")
-                : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", out.message);
+                : JS_ThrowInternalError(ctx, "Synchronous callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||
             status == OS64_JS_HOST_FAILURE || status == OS64_JS_FAILED_RUNTIME)
@@ -406,7 +404,7 @@ JSValue d_synchronous_call(os64_dom_t *dom, JSContext *ctx, const DSynchronousCa
                            JSValueConst self, int argc, JSValueConst *argv)
 {
     SynchronousCall call = {dom, self, argc, argv};
-    return d_synchronous_invoke(ctx, record, synchronous_call, &call);
+    return d_synchronous_invoke(dom, ctx, record, synchronous_call, &call);
 }
 
 static bool scheduled_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst value,
@@ -414,11 +412,9 @@ static bool scheduled_capture(os64_dom_t *dom, JSContext *ctx, JSValueConst valu
 {
     *record = (DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
     if (enabled) {
-        os64_js_outcome_t out;
         JSContext *associated = JS_GetCallbackRealm(ctx, value);
-        record->entry = associated ? os64_js_realm_from_context(dom->runtime, associated, OS64_JS_ABI_ID, &out) : NULL;
-        if (!record->entry || os64_js_callback_capture(dom->runtime, OS64_JS_ABI_ID,
-                value, &record->captured, &out) != OS64_JS_OK) {
+        record->entry = associated ? os64_js_query_realm_from_context(&dom->query, associated) : NULL;
+        if (!record->entry || os64_js_query_callback_capture(&dom->query, value, &record->captured) != OS64_JS_OK) {
             d_error(ctx, "InvalidStateError", "Scheduled callback settings are unavailable");
             return false;
         }
@@ -453,8 +449,7 @@ int d_captured_eligible(os64_dom_t *dom, JSContext *ctx, const DScheduledCallbac
             os64_js_realm_is_retired(record->entry)) return 0;
         /* The executable-realm lookup runs no author code. Its revoked-proxy
          * exception belongs to the associated realm, just as invocation does. */
-        os64_js_outcome_t out;
-        ctx = os64_js_realm_context(record->entry, OS64_JS_ABI_ID, &out);
+        ctx = os64_js_query_realm_context(&dom->query, record->entry);
         if (!ctx) return 0;
     }
     return d_callback_eligible(dom, ctx, record->value);
@@ -516,14 +511,14 @@ static JSValue scheduled_invoke(os64_dom_t *activity, JSContext *ctx, const DSch
     ScheduledInvocation call = {activity, self, argc, argv, construct};
     if (!record->captured.runtime) return scheduled_body(ctx, record->value, &call);
     JSValue result = JS_UNDEFINED;
-    os64_js_outcome_t out;
-    os64_js_status_t status = os64_js_callback_with_settings(record->entry, OS64_JS_ABI_ID,
-        &record->captured, scheduled_body, &call, &result, &out);
+    const char *why = NULL;
+    os64_js_status_t status = os64_js_query_callback_with_settings(&activity->query, record->entry,
+        &record->captured, scheduled_body, &call, &result, &why);
     if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
         if (!JS_IsException(result)) {
             JS_FreeValue(ctx, result);
             result = status == OS64_JS_REALM_RETIRED || status == OS64_JS_REALM_FAILED ? JS_UNDEFINED
-                : JS_ThrowInternalError(ctx, "Scheduled callback settings refused: %s", out.message);
+                : JS_ThrowInternalError(ctx, "Scheduled callback settings refused: %s", why ? why : "");
         }
         if (status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED ||
             status == OS64_JS_HOST_FAILURE || status == OS64_JS_FAILED_RUNTIME)

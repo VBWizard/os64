@@ -447,6 +447,19 @@ this constructor only behind its private Streams factory; page JavaScript has
 no API for assigning neutral ownership. The generated engine identity changes
 with the patch; the wrapper's public configuration and value layouts do not.
 
+Patch 0051 adds `JS_NewCFunctionDataOwnRealm` for a host binding's members:
+its body is handed the function's defining context, as a generic C function's
+is, instead of the incoming one, so what the body makes, throws or queues with
+its `ctx` is its own realm's whoever calls it. Only the body's argument
+follows the flag: the native call pair still records the incoming context,
+NATIVE_CALLER is still the realm that was current at entry, and CURRENT the
+defining realm. `JS_GetFunctionRealm`, job ownership, budget charging and
+installation tagging are those of `JS_NewCFunctionData`. The flag shares the
+four bytes 0021's flag used, so the per-function record stays 24 bytes, which
+the engine asserts at build. An exception the body throws is still the
+runtime's one pending exception, caught by whichever caller's frame is
+running.
+
 Patch 0040 adds `JS_EnqueueJobNeutralSettings` for a trusted native algorithm
 that needs checked execution settings without an author entry, backup or source
 record. Unlike raw neutral ownership, its explicit bit admits settings queries
@@ -578,7 +591,10 @@ CURRENT follows the executing realm: explicit host preparation, bytecode
 activation/resumption, native function entry and supported built-in call
 classes. It is independent of script-provenance presence and incumbent
 suppression. C-function-data and optimized-iterator bodies retain their
-incoming `ctx` argument while CURRENT reports their defining realm. Bound and
+incoming `ctx` argument while CURRENT reports their defining realm; a data
+function made with `JS_NewCFunctionDataOwnRealm` (patch 0051) is handed its
+defining context instead, while CURRENT still reports the defining realm and
+NATIVE_CALLER the realm that was current at entry. Bound and
 proxy dispatch preserve current until a target or trap enters its own context.
 Unknown custom call classes mask CURRENT; the wrapper refuses the query
 instead of assigning the surrounding caller's realm to unclassified code.
@@ -632,7 +648,8 @@ setter retains its FAILED_RUNTIME entry refusal. Script hosts, loaders, module l
 Promise `then` belong to each realm. A borrowed script function's dynamic
 import uses its code realm's loader. Output handles, console group depth,
 counts, timers and Intl belong to the installing realm. QuickJS data-bearing
-native callbacks receive the caller's context, so console methods and module
+native callbacks made with `JS_NewCFunctionData` receive the caller's context
+(an own-realm one, patch 0051, receives its own), so console methods and module
 watchers retain their owner's slot explicitly in their function data.
 
 Rejection lookup is keyed by promise identity across the engine. Each record
@@ -1234,6 +1251,65 @@ the lifecycle, limits, installers, error fallback, job tracking, cancellation,
 header mismatch, custom callbacks, and fatal teardown contracts. J2 records
 the standalone production profile's guest evidence. M1 supplies the maths library.
 
+## Fast queries
+
+A binding asks some questions on every member access and every callback:
+which realm a context belongs to, whether a realm's context may be lent,
+which realm answers for a settings role, whether the budget still holds, and
+the incumbent of a callback it captures. The checked forms answer each with
+a zeroed outcome, an ABI string comparison and a walk refusing an outcome in
+use; for a caller that asks a million times a second those are most of the
+cost, and none of them can change between two calls.
+
+`os64_js_query_open` makes a pass (`os64_js_query_t`, js_engine.h § THE FAST
+QUERIES): it compares the caller's ABI with libjs's once, as every checked
+form does, and records the runtime and its incarnation. It refuses a runtime
+being destroyed. The pass is the caller's storage; it holds no libjs
+resource, so it may be freed without a close, and `os64_js_query_close`
+clears it. A fast query refuses a pass never opened, closed, absent, or one
+whose incarnation is not its runtime's.
+
+| Fast form | Its checked form | What the fast form keeps | What it leaves out |
+|---|---|---|---|
+| `os64_js_query_realm_context(q, realm)` | `os64_js_realm_context` | the realm belongs to the pass's runtime; runtime destroying, failed or cancelled; realm failed; the legacy escape | the ABI comparison, the outcome's zeroing and in-use walk |
+| `os64_js_query_realm_from_context(q, ctx)` | `os64_js_realm_from_context` | the primary realm's checks above, then the membership scan | the same |
+| `os64_js_query_lendable(q)` | the checks `os64_js_query_realm_from_context` makes before its scan | the primary realm's checks above: runtime destroying, failed or cancelled; primary realm failed | the same, the legacy escape (no context is lent), and the scan |
+| `os64_js_query_settings_realm(q, role)` | `os64_js_settings_realm` | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; the role; an active checked scope and turn; the realm a member, not retired, not staged; the legacy escape | the same |
+| `os64_js_query_settings_open(q)` | the checks `os64_js_query_settings_realm` makes before it resolves a role | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; an active checked scope and turn | the same, the role, the realm's admission and the legacy escape (no realm is answered) |
+| `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
+| `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
+| `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | the pass open; callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; cancellation and the allocator's failures latched before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, the failure's limit and host error, and, inside an active call, the clock read before and after the body |
+
+Each fast form shares its checks with the checked form's code, so the two
+cannot drift apart. Each answers NULL, false, or a status, where its checked
+form refuses; a callback form names the refusal through `why`, and a caller
+of any other that needs to know why asks the checked form. No form allocates
+anything of its own, and no owner-thread check is made by either form.
+
+A callback form inside an active call borrows that call, as its checked form
+does. From an open task with no call active it is its checked form, given
+an outcome the runtime keeps for it: entering a call needs an outcome to
+own, and every callback made inside a call entered that way borrows it.
+
+A borrowed callback reads no clock. It is watched as any code in the call
+it borrows is: the call observed the budget as it began; the engine calls
+libjs's interrupt handler, which observes it, once every 10000 polls of a
+context (a poll at every function call and every backward branch); and the
+call observes it as it leaves, as does the drain before each job it runs.
+At its entry and its return the callback latches only the verdicts no clock
+decides, cancellation and the allocator's failures, so a callback that finds
+the runtime cancelled or out of memory is refused, and one that leaves it so
+answers that failure. A deadline spent inside a borrowed callback is noticed
+by the next of those observations, never later than 10000 polls of the
+context that polls, and not as the callback returns: a later listener of
+the same dispatch and its caller's code run first, up to that bound. The
+counter is the context's, so code that takes turns across several realms
+can run 10000 polls in each between two observations (DEBTS.md). This is
+the bound a callback had with no settings policy, which reads no clock
+either. The clock is read where a call or a task begins and ends, and by
+the drain, not by the callbacks they contain, because on os64 a read is a
+system call.
+
 ## Native callback budget checking
 
 `os64_js_check_budget` accepts the runtime, caller ABI and a separate outcome.
@@ -1387,7 +1463,8 @@ borrowed pair beyond the native invocation.
 
 Generic C functions receive their defining context as their callback argument;
 data functions receive the incoming context while retaining their defining
-context. Optimized `iterator_next` callbacks also receive the incoming context;
+context, except that an own-realm data function (patch 0051) receives its
+defining context and the pair still records the incoming one. Optimized `iterator_next` callbacks also receive the incoming context;
 their direct dispatcher checks executable containment and records an opt-in
 native execution scope before invoking the callback, without boxing its result.
 The query preserves those conventions. Nested calls restore the
@@ -1409,7 +1486,13 @@ before a task or realm evaluation. It refuses active/queued work, private setup,
 late configuration and failed health. The opt-in is irreversible. Classic roots
 (including file and cached bytecode), module roots and `os64_js_realm_call`
 prepare checked ordinary entries under their existing guard and task budget.
-No implicit incumbent is supplied. Jobs do not inherit a completed root scope;
+No implicit incumbent is supplied, except that a module root's scope names
+its own realm as the backup incumbent. The engine does a module root's
+continuation work, such as an `await`'s reaction, after the root's script
+frame has left, and libjs watches a pending evaluation inside that scope, so
+the promise opt-in below finds an incumbent there: the realm whose settings
+HTML's script-having context, the module's own, names, since a realm runs
+only the modules it owns. Jobs do not inherit a completed root scope;
 Promise callback capture/preparation requires the additional opt-in below.
 Existing constructors and callers do not opt in implicitly.
 

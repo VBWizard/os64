@@ -76,27 +76,27 @@ uint32_t h_lower(uint32_t c)
 
 void h_refuse(os64_html_parser_t *p, int64_t status)
 {
-    if (!p->d->pub.refusal)
-        p->d->pub.refusal = status;
+    if (!p->status->refusal)
+        p->status->refusal = status;
 }
 bool h_work(os64_html_parser_t *p, uint64_t n)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return false;
-    if (n > p->opt.max_work - p->d->pub.work) {
+    if (n > p->opt.max_work - p->status->work) {
         h_refuse(p, OS64_HTML_WORK_EXHAUSTED);
         return false;
     }
-    p->d->pub.work += n;
+    p->status->work += n;
     return true;
 }
 void h_error(os64_html_parser_t *p, const char *name)
 {
-    size_t n = p->d->pub.parse_errors;
-    if (n < H_ARRAY(p->d->pub.first_errors))
-        p->d->pub.first_errors[n] = (os64_html_parse_error_t){p->offset, name};
+    size_t n = p->status->parse_errors;
+    if (n < H_ARRAY(p->status->first_errors))
+        p->status->first_errors[n] = (os64_html_parse_error_t){p->offset, name};
     if (n != SIZE_MAX)
-        p->d->pub.parse_errors++;
+        p->status->parse_errors++;
 }
 // A region the heap takes for the block is booked to d_alloc's caller
 // (os64/mem.h, the `_from` doors).
@@ -177,11 +177,13 @@ void d_transfer_blocks(HDoc *to, HDoc *from)
     to->records += from->records;
     to->form_inputs += from->form_inputs;
     from->form_inputs = 0;
+    to->iframes += from->iframes;
+    from->iframes = 0;
     from->pub.arena_bytes = sizeof(*from);
 }
 void *h_alloc(os64_html_parser_t *p, size_t size)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
     void *out = d_alloc(p->d, size, &why);
@@ -263,6 +265,19 @@ static void reclaim(HDoc *d)
             retired_free(d, b);
     }
 }
+#ifdef HTML_RECLAIM_TEST
+uint64_t h_stamp_max(const HDoc *d)
+{
+    uint64_t most = 0;
+    for (size_t i = 0; i < H_PINS; i++)
+        if (d->pins[i] > most) most = d->pins[i];
+    for (const HBlock *b = d->blocks; b; b = b->next)
+        if (b->stamp > most) most = b->stamp;
+    for (const HBlock *b = d->retired; b; b = b->next)
+        if (b->stamp > most) most = b->stamp;
+    return most;
+}
+#endif
 /* Whether a snapshot may be pointing at a live block made at epoch `born`:
  * a pin taken before the block existed cannot be. */
 static bool pinned_since(const HDoc *d, uint64_t born)
@@ -280,12 +295,25 @@ static void fatal(const char *sentence)
     os64_write(2, sentence, h_len(sentence));
     os64_exit((int32_t)OS64_HTML_FATAL_EXIT);
 }
+/* Every document's births and version moves, counted together
+ * (os64_html_versions_moved). Atomic, since nothing says one program makes
+ * and changes its documents from one thread. */
+static uint64_t s_versions_moved;
+static void d_versions_moved(void)
+{
+    __atomic_add_fetch(&s_versions_moved, 1, __ATOMIC_RELAXED);
+}
+uint64_t os64_html_versions_moved(void)
+{
+    return __atomic_load_n(&s_versions_moved, __ATOMIC_RELAXED);
+}
 void d_version_advance(HDoc *d)
 {
     if (d->version == UINT64_MAX || (d->group && d->group->epoch == UINT64_MAX))
         fatal("libhtml: mutation epoch exhausted\n");
     d->version++;
     if (d->group) d->group->epoch++;
+    d_versions_moved();
 }
 
 os64_html_group_t *os64_html_group_create(size_t max_bytes)
@@ -310,18 +338,57 @@ static void queue_join(HNode **head, HNode *other)
     *head = other;
 }
 
+/* A document joins with whatever borrows it, as the first member or a later
+ * one: no borrower keeps anything a join moves but a pin's number, which the
+ * add translates.
+ * - A PARSER keeps node pointers held by parser references, scratch blocks,
+ *   the heap's input and plain offsets: a join rewrites stamps and splices
+ *   queues and moves no node, so each stays what it was, and what the parser
+ *   allocates afterwards is charged to the group. That holds inside a call
+ *   too: the parser keeps no epoch of its own, and a join made from the
+ *   document's listener at any record of a call leaves it the same document
+ *   (the ownership cases, "inside a parser call").
+ * - A HOLD is a count on the node and its allocation owner; a held detached
+ *   unit is on no queue, and `pending_units` moves with the queues, so a
+ *   release finds it through the first member.
+ * - A READER counts the document's own `version`, which a join leaves alone.
+ * - A RANGE holds its boundary nodes and offsets through its own document.
+ * - A PIN holds an epoch number from the document's own counter while it is
+ *   alone; the add makes it one of the group's: a first member's counter
+ *   becomes the group's epoch, a later member's pins are renumbered
+ *   (os64_html_group_add). */
 int64_t os64_html_group_check(os64_html_group_t *group, os64_html_document_t *doc)
 {
     HDoc *d = (HDoc *)doc;
-    if (!group || !d || d->group || d->charge_group || d->parser ||
-        (group->first && (d->held || d->pinned || d->readers || d->ranges)))
+    if (!group || !d || d->group || d->charge_group)
         return OS64_HTML_BAD_ARGUMENT;
     if (d->pub.arena_bytes > group->limit - group->bytes)
         return OS64_HTML_ARENA_EXHAUSTED;
-    if (group->epoch == UINT64_MAX) return OS64_HTML_BAD_ARGUMENT;
+    if (group->epoch > UINT64_MAX - 2) return OS64_HTML_BAD_ARGUMENT;
     return OS64_HTML_OK;
 }
 
+/* The first member keeps every number it has: the group takes its version as
+ * the epoch. A later member's numbers come from a counter of its own, so they
+ * are translated, with G the group's epoch before the join:
+ * - its pins and live blocks to G+1. Every stamp already in the group is at
+ *   most G but a waiting unit's delayed one (G+1), so the joiner's pins hold
+ *   no other member's retirement, and a joiner pin counts as seeing each of
+ *   the joiner's live blocks (pinned_since), as one taken at or after the
+ *   block was made would, even where the pin came first;
+ * - its retired blocks and every node stamp to G+2, above its pins, so what
+ *   it retired before the join stays until those pins go (a node's stamp
+ *   means something only on a detached unit, and a later detach rewrites
+ *   it);
+ * - the epoch to G+2, so whatever is retired from now on is above them too.
+ * The retention is conservative. Each joiner pin holds every block the
+ * joiner retired before the join, even one retired before that pin was
+ * taken, and every other member's pin holds them too, until the pins go.
+ * Toward the rest of the group, the joiner's pins behave like pins taken at
+ * the join: each counts as seeing every other member's live block, so while
+ * it stands an older member's parser moves each text node it grows once and
+ * retires the old block, which that pin then holds. Exact retention would
+ * rank the pin numbers, and no case needs it. */
 int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
                             uint8_t creation_realm)
 {
@@ -332,11 +399,14 @@ int64_t os64_html_group_add(os64_html_group_t *group, os64_html_document_t *doc,
         group->first = d;
         group->epoch = d->version;
     } else {
-        group->epoch++;
-        for (HBlock *b = d->blocks; b; b = b->next) b->stamp = group->epoch;
-        for (HBlock *b = d->retired; b; b = b->next) b->stamp = group->epoch;
+        uint64_t seen = group->epoch + 1, retired = group->epoch + 2;
+        for (size_t i = 0; i < H_PINS; i++)
+            if (d->pins[i]) d->pins[i] = seen;
+        for (HBlock *b = d->blocks; b; b = b->next) b->stamp = seen;
+        for (HBlock *b = d->retired; b; b = b->next) b->stamp = retired;
         for (HNode *n = d->live_nodes; n; n = h_meta(n)->live_next)
-            h_meta(n)->stamp = group->epoch;
+            h_meta(n)->stamp = retired;
+        group->epoch = retired;
         queue_join(&group->first->pending_nodes, d->pending_nodes);
         queue_join(&group->first->waiting_nodes, d->waiting_nodes);
         group->first->pending_units += d->pending_units;
@@ -373,7 +443,7 @@ void os64_html_group_free(os64_html_group_t *group)
 {
     if (!group) return;
     for (HDoc *d = group->first; d; d = d->group_next)
-        if (d->held || d->pinned || d->readers || d->ranges || d->parser)
+        if (d->held || d->pinned || d->readers || d->ranges || d->parser || d->writers)
             fatal("libhtml: group freed with live borrowers\n");
     for (HDoc *d = group->first, *next; d; d = next) {
         next = d->group_next;
@@ -468,6 +538,27 @@ size_t os64_html_form_input_count(const os64_html_document_t *doc)
 {
     return doc ? ((const HDoc *)doc)->form_inputs : 0;
 }
+size_t os64_html_iframe_count(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->iframes : 0;
+}
+uint64_t os64_html_iframe_placed(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->iframe_placed : 0;
+}
+uint64_t os64_html_iframe_src_stamp(const os64_html_document_t *doc)
+{
+    return doc ? ((const HDoc *)doc)->iframe_src : 0;
+}
+bool os64_html_iframe_src_marked(const os64_html_node_t *node)
+{
+    return node && d_iframe(node) && (*h_word(node) & H_IFRAME_SRC);
+}
+void os64_html_iframe_src_clear(const os64_html_node_t *node)
+{
+    if (node && d_iframe(node))
+        *h_word(node) &= ~H_IFRAME_SRC;
+}
 bool os64_html_owns_node(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
     return doc && node && (node->kind == OS64_HTML_DOCUMENT ? node : h_meta(node)->document)->document_id
@@ -551,7 +642,7 @@ void *d_permanent(HDoc *d, size_t size, int64_t *why)
 }
 void *h_permanent(os64_html_parser_t *p, size_t size)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
     void *out = d_permanent(p->d, size, &why);
@@ -573,7 +664,7 @@ char *h_copy(os64_html_parser_t *p, const char *s, size_t n)
 }
 bool h_buf_bytes(os64_html_parser_t *p, HBuf *b, const char *s, size_t n)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return false;
     if (n >= SIZE_MAX - b->len) {
         h_refuse(p, OS64_HTML_ARENA_EXHAUSTED);
@@ -711,25 +802,54 @@ void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *n)
 }
 HNode *h_current(os64_html_parser_t *p)
 {
-    return p->stack.n ? p->stack.v[p->stack.n - 1] : &p->d->root;
+    return p->stack.n ? p->stack.v[p->stack.n - 1] : p->root;
 }
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind)
 {
-    if (p->d->pub.refusal)
+    if (p->status->refusal)
         return NULL;
     int64_t why = OS64_HTML_OK;
     uint32_t ordinal = (uint32_t)p->d->pub.node_count;
     HNode *n = d_node_new(p->d, kind, &why);
-    if (n)
-        h_meta(n)->ordinal = ordinal;
-    else
+    if (!n) {
         h_refuse(p, why);
+        return NULL;
+    }
+    h_meta(n)->ordinal = ordinal;
+    /* A document of its own's node is born its document's rather than the
+     * arena's, which nothing can tell apart: h_link sets a node's document,
+     * and its template contents', as it links it, and a node never linked
+     * is nobody's to reach (both documents are this arena's, so the owner
+     * an iframe count asks for is the same). Born right, its link is spared
+     * that walk (d_document_walk). */
+    if (p->made)
+        h_meta(n)->document = p->root;
     return n;
+}
+/* Whether `n`'s subtree, shadow trees included, holds an HTML iframe. A
+ * template's contents are left out: they stay in their own tree when the
+ * template moves. Asked only while a count says the document owns an
+ * iframe, so a document that owns none never walks. */
+static bool holds_iframe(const HNode *n)
+{
+    for (const HNode *at = n; at; at = os64_html_shadow_including_next(n, at))
+        if (d_iframe(at))
+            return true;
+    return false;
+}
+/* The placement stamp moves for `n` going into or out of a tree of `stamp`'s
+ * document. `owner` is the document whose count covers `n`'s iframes; both
+ * are asked, since a node crossing documents may be counted by either. */
+static void iframe_placement(HDoc *stamp, const HDoc *owner, const HNode *n)
+{
+    if ((stamp->iframes || owner->iframes) && holds_iframe(n))
+        stamp->iframe_placed++;
 }
 void h_detach(HDoc *d, HNode *n)
 {
     if (!n->parent)
         return;
+    iframe_placement(d_node_document_owner(n), d_node_document_owner(n), n);
     /* The ranges first: a boundary leaving the subtree moves its hold while
      * the subtree is still counted in its unit, so h_unlink's accounting
      * moves the holds that remain, not one already gone. */
@@ -772,6 +892,7 @@ void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n)
 {
     HNode *document = parent == &d->root && d->node_document ? d->node_document
                         : (HNode *)os64_html_node_document(parent);
+    iframe_placement(d_node_document_owner(parent), d_node_document_owner(n), n);
     if (h_meta(n)->document != document) d_document_walk(n, document);
     d_linking(d, parent, n);
     n->parent = parent;
@@ -870,6 +991,8 @@ void os64_html_document_free(os64_html_document_t *doc)
         fatal("libhtml: a document was freed while change readers still owned it\n");
     if (d->held)
         fatal("libhtml: a document was freed while nodes were still held\n");
+    if (d->writers)
+        fatal("libhtml: a document was freed while a parser of a document of its own was open\n");
     for (size_t i = 0; i < H_PINS; i++)
         if (d->pins[i])
             fatal("libhtml: a document was freed while a snapshot still had it pinned\n");
@@ -884,6 +1007,12 @@ void os64_html_parser_destroy(os64_html_parser_t *p)
 {
     if (!p)
         return;
+    /* A document of its own's parser owns no arena: destroying it is
+     * abandoning it. */
+    if (p->made) {
+        os64_html_parser_abandon(p);
+        return;
+    }
     os64_free(p->hold);     /* the heap's, so the ledger below does not free it */
     os64_free(p->written);
     os64_html_document_free(&p->d->pub);
@@ -926,6 +1055,7 @@ HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why)
     }
     d->budget = budget;
     d->version = 1;
+    d_versions_moved();
     d->max_depth = depth;
     d->pub.is_xml = true;
     d->pub.arena_bytes = d->pub.peak_arena_bytes = sizeof(*d);
@@ -977,10 +1107,14 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
         return NULL;
     d->budget = opt.max_arena_bytes;
     d->version = 1;
+    d_versions_moved();
     d->max_depth = opt.max_depth;
+    d->max_bytes = opt.max_bytes;
+    d->max_work = opt.max_work;
     d->pub.arena_bytes = d->pub.peak_arena_bytes = sizeof(*d);
     os64_html_parser_t bootstrap = {0};
     bootstrap.d = d;
+    bootstrap.status = &d->pub;
     os64_html_parser_t *p = h_alloc(&bootstrap, sizeof(*p));
     d->id = p ? document_mark() : 0;
     if (!d->id) {
@@ -988,6 +1122,9 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
         return NULL;
     }
     p->d = d;
+    p->status = &d->pub;
+    p->root = &d->root;
+    p->html = &d->html;
     p->opt = opt;
     p->frameset_ok = true;
     p->utf16_byte = -1;
@@ -1012,6 +1149,68 @@ os64_html_parser_t *os64_html_parser_new(const os64_html_options_t *options)
         p->opt.charset = p->charset_label.s;
     }
     return p;
+}
+/* A DOCUMENT OF ITS OWN, WRITTEN (HTML § 8.4, a script-created parser):
+ * a parser that builds in place, in the arena that owns `document`, so that
+ * an element a verb moves out of it (into the page) goes on receiving what
+ * later appends add, as browsers do. Its status block is its own (see
+ * `status` in internal.h), its caps are the arena's own parser's, it
+ * starts as a fragment parser does (UTF-8, no sniff, a late meta inert),
+ * and its scripting is off, so it never stops. Its html element is a new
+ * one, made here for `document`; the embedded pair is the arena's
+ * parser's. */
+os64_html_parser_t *os64_html_parser_for_document(os64_html_document_t *doc, os64_html_node_t *document,
+                                                  uint8_t created_binding, int64_t *status)
+{
+    HDoc *d = (HDoc *)doc;
+    int64_t why = OS64_HTML_OK;
+    if (!d || !document || document->kind != OS64_HTML_DOCUMENT || document == &d->root ||
+        !os64_html_owns_node(doc, document) || d->pub.is_xml || document->xml_document) {
+        if (status)
+            *status = OS64_HTML_BAD_ARGUMENT;
+        return NULL;
+    }
+    os64_html_parser_t *p = d_alloc(d, sizeof(*p), &why);
+    os64_html_document_t *block = p ? d_alloc(d, sizeof(*block), &why) : NULL;
+    HNode *html = block ? d_node_new(d, OS64_HTML_ELEMENT, &why) : NULL;
+    if (!html) {
+        if (block)
+            h_free(d, block);
+        if (p)
+            h_free(d, p);
+        if (status)
+            *status = why;
+        return NULL;
+    }
+    html->name = "html";
+    html->ns = OS64_HTML_NS_HTML;
+    html->tag = OS64_HTML_TAG_HTML;
+    h_meta(html)->document = (HNode *)document;
+    p->d = d;
+    p->status = block;
+    p->root = (HNode *)document;
+    p->html = html;
+    p->made = true;
+    p->created_binding = created_binding;
+    p->opt = os64_html_options_default();
+    p->opt.max_bytes = d->max_bytes;
+    p->opt.max_work = d->max_work;
+    p->opt.max_depth = d->max_depth;
+    p->opt.max_arena_bytes = d->budget;
+    p->frameset_ok = true;
+    p->utf16_byte = -1;
+    /* Zero encoding is the decoder's UTF-8 state, without a sniff/BOM pass. */
+    p->started = p->straight = true;
+    d_ref(d, p->root, true, true);
+    d_ref(d, p->html, true, true);
+    d->writers++;
+    if (status)
+        *status = OS64_HTML_OK;
+    return p;
+}
+const os64_html_document_t *os64_html_parser_status(const os64_html_parser_t *p)
+{
+    return p ? p->status : NULL;
 }
 /* ── The parse, call by call ─────────────────────────────────────────────
  *
@@ -1066,7 +1265,6 @@ static bool stopped(const os64_html_parser_t *p)
 }
 void h_pump(os64_html_parser_t *p)
 {
-    HDoc *d = p->d;
     if (!p->started)
         return;
     /* While a script runs, what it wrote is read as far as where it writes
@@ -1075,13 +1273,16 @@ void h_pump(os64_html_parser_t *p)
     size_t written_end = p->running ? p->insertion : p->written_len;
     bool waiting = p->written_at < written_end ||
                    (!p->running && (p->parsed < p->prescan_len || p->hold_at < p->hold_len));
-    if (!d->pub.refusal && !stopped(p) && waiting)
+    if (!p->status->refusal && !stopped(p) && waiting)
         h_moving(p);
-    while (!d->pub.refusal && !stopped(p)) {
+    while (!p->status->refusal && !stopped(p)) {
         if (p->written_at < written_end) {
-            /* Written text has no byte offset of its own: a diagnostic gets
-             * the input's position at the point it went in. */
-            p->offset = p->parsed;
+            /* A script's written text has no byte offset of its own: a
+             * diagnostic gets the input's position at the point it went in.
+             * A document of its own's input is all appended text, so its
+             * position is the character's own in that text: the bytes
+             * appended so far less those not yet read. */
+            p->offset = p->made ? p->status->input_bytes - (p->written_len - p->written_at) : p->parsed;
             h_codepoint(p, written_next(p));
         } else if (p->running)
             break;
@@ -1093,8 +1294,15 @@ void h_pump(os64_html_parser_t *p)
         else
             break;
     }
-    if (p->written_at == p->written_len)
-        written_free(p);
+    /* A document of its own is written to many times a second by a page
+     * that streams: its buffer keeps its capacity, so a write allocates
+     * nothing once the buffer has grown to the largest one. */
+    if (p->written_at == p->written_len) {
+        if (p->made)
+            p->written_len = p->written_at = p->insertion = 0;
+        else
+            written_free(p);
+    }
     if (p->hold_at == p->hold_len)
         hold_free(p);
 }
@@ -1140,13 +1348,43 @@ static void end_at_cut(os64_html_parser_t *p)
         p->prescan_len = p->parsed;
     hold_free(p);
 }
+/* Whether an element a document of its own's parser may link under next is
+ * owned by another arena of the group: a verb adopted it into another
+ * binding's document. The parser's links would be made in that arena's
+ * tree and told to its listener, with counts the parser keeps in its own;
+ * that is not built (DEBTS.md), so the parse refuses instead. What the tree
+ * builder may link under, clone or tie a control to next is an open
+ * element or an open template's contents (which a verb can adopt without
+ * its template), the head or form element, an element in the formatting
+ * list, or the html element; the document itself is never adopted. */
+static bool foreign(const os64_html_parser_t *p)
+{
+    const os64_html_document_t *doc = &p->d->pub;
+    if (!os64_html_owns_node(doc, p->html) || (p->head && !os64_html_owns_node(doc, p->head)) ||
+        (p->form && !os64_html_owns_node(doc, p->form)))
+        return true;
+    for (size_t i = 0; i < p->stack.n; i++) {
+        const HNode *open = p->stack.v[i];
+        if (!os64_html_owns_node(doc, open) ||
+            (open->template_contents && !os64_html_owns_node(doc, open->template_contents)))
+            return true;
+    }
+    for (size_t i = 0; i < p->formatting.n; i++)
+        if (p->formatting.v[i] && !os64_html_owns_node(doc, p->formatting.v[i]))
+            return true;
+    return false;
+}
 /* What a call answers. The end of the input, said by the host or met at
  * `max_bytes`, is acted on here, once nothing is waiting to be parsed: a
- * parse that is not stopped and not refused has parsed all it was given. */
+ * parse that is not stopped and not refused has parsed all it was given.
+ * The end may still link (table text held back, open elements popped), so
+ * for a document of its own it passes the check an append passes, here,
+ * where every way of ending its input arrives. */
 static int64_t settle(os64_html_parser_t *p)
 {
-    HDoc *d = p->d;
-    if ((p->cut || p->ended) && !d->pub.refusal) {
+    if ((p->cut || p->ended) && !p->status->refusal && p->made && foreign(p))
+        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
+    if ((p->cut || p->ended) && !p->status->refusal) {
         /* A document shorter than the sniff window is parsed here, and may
          * stop like any other. */
         if (!p->started)
@@ -1157,37 +1395,37 @@ static int64_t settle(os64_html_parser_t *p)
                 /* The end is parsed before the byte refusal is recorded, so a
                  * tag or character reference cut by the limit has prefix-EOF
                  * semantics. */
-                d->pub.truncated = true;
+                p->status->truncated = true;
                 h_refuse(p, OS64_HTML_TOO_LARGE);
             }
         }
     }
-    return d->pub.refusal ? d->pub.refusal : p->script ? OS64_HTML_SCRIPT : OS64_HTML_OK;
+    return p->status->refusal ? p->status->refusal : p->script ? OS64_HTML_SCRIPT : OS64_HTML_OK;
 }
 int64_t os64_html_parser_feed(os64_html_parser_t *p, const void *bytes, size_t len)
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    HDoc *d = p->d;
-    if (d->pub.refusal)
-        return d->pub.refusal;
-    if (p->ended)
+    if (p->status->refusal)
+        return p->status->refusal;
+    /* A document of its own takes text by append, never bytes. */
+    if (p->ended || p->made)
         return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
     const unsigned char *s = bytes;
-    size_t left = p->cut ? 0 : p->opt.max_bytes - d->pub.input_bytes;
+    size_t left = p->cut ? 0 : p->opt.max_bytes - p->status->input_bytes;
     size_t take = len < left ? len : left;
     /* Past the sniff window and not stopped, the bytes are parsed as they
      * come. */
     if (take && p->started && !p->script)
         h_moving(p);
-    for (size_t i = 0; i < take && !d->pub.refusal;) {
+    for (size_t i = 0; i < take && !p->status->refusal;) {
         if (p->script) {
             if (hold_bytes(p, s + i, take - i))
-                d->pub.input_bytes += take - i;
+                p->status->input_bytes += take - i;
             break;
         }
-        d->pub.input_bytes++;
+        p->status->input_bytes++;
         if (!p->started) {
             p->prescan[p->prescan_len++] = s[i++];
             if (p->prescan_len == sizeof(p->prescan))
@@ -1238,9 +1476,8 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    HDoc *d = p->d;
-    if (d->pub.refusal)
-        return d->pub.refusal;
+    if (p->status->refusal)
+        return p->status->refusal;
     if (!p->script || (!utf8 && len))
         return OS64_HTML_BAD_ARGUMENT;
     if (!d_text_ok(utf8, len))
@@ -1260,7 +1497,7 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
     /* Written bytes are input, and `max_bytes` bounds them as it bounds fed
      * ones: what fits is parsed, cut on a character, and the end of the input
      * is met where the cut falls (end_at_cut). */
-    size_t left = p->opt.max_bytes - d->pub.input_bytes;
+    size_t left = p->opt.max_bytes - p->status->input_bytes;
     size_t take = len;
     if (take > left) {
         take = left;
@@ -1269,10 +1506,46 @@ int64_t os64_html_parser_write(os64_html_parser_t *p, const char *utf8, size_t l
     }
     if (take) {
         if (!written_insert(p, utf8, take))
-            return d->pub.refusal;
-        d->pub.input_bytes += take;
+            return p->status->refusal;
+        p->status->input_bytes += take;
     }
     if (take < len)
+        end_at_cut(p);
+    h_pump(p);
+    return settle(p);
+}
+int64_t os64_html_parser_append(os64_html_parser_t *p, const char *utf8, size_t len)
+{
+    if (!p)
+        return OS64_HTML_NO_MEMORY;
+    if (!p->made || p->ended || (!utf8 && len))
+        return OS64_HTML_BAD_ARGUMENT;
+    if (p->status->refusal)
+        return p->status->refusal;
+    if (len && !d_text_ok(utf8, len))
+        return OS64_HTML_BAD_TEXT;
+    /* Past a cut, as for write: ignored whole. */
+    if (p->cut || !len)
+        return settle(p);
+    if (foreign(p)) {
+        h_refuse(p, OS64_HTML_NOT_SUPPORTED);
+        return p->status->refusal;
+    }
+    p->moved = false;
+    /* `max_bytes` bounds the text as it bounds a page's written bytes: what
+     * fits is parsed, cut on a character, and the end is met at the cut. All
+     * the input is written, so it always goes in at the end. */
+    size_t room = p->opt.max_bytes - p->status->input_bytes;
+    size_t fit = len <= room ? len : room;
+    while (fit < len && fit && ((unsigned char)utf8[fit] & 0xc0) == 0x80)
+        fit--;
+    if (fit) {
+        p->insertion = p->written_len;
+        if (!written_insert(p, utf8, fit))
+            return p->status->refusal;
+        p->status->input_bytes += fit;
+    }
+    if (fit != len)
         end_at_cut(p);
     h_pump(p);
     return settle(p);
@@ -1281,8 +1554,8 @@ int64_t os64_html_parser_resume(os64_html_parser_t *p)
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    if (p->d->pub.refusal)
-        return p->d->pub.refusal;
+    if (p->status->refusal)
+        return p->status->refusal;
     if (!p->script)
         return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
@@ -1303,8 +1576,11 @@ int64_t os64_html_parser_end(os64_html_parser_t *p)
 {
     if (!p)
         return OS64_HTML_NO_MEMORY;
-    if (p->d->pub.refusal)
-        return p->d->pub.refusal;
+    if (p->status->refusal)
+        return p->status->refusal;
+    /* A document of its own ends at finish. */
+    if (p->made)
+        return OS64_HTML_BAD_ARGUMENT;
     p->moved = false;
     p->ended = true;
     return settle(p);
@@ -1319,7 +1595,10 @@ os64_html_document_t *os64_html_parser_document(os64_html_parser_t *p)
 static os64_html_document_t *release(os64_html_parser_t *p)
 {
     HDoc *d = p->d;
-    d_seat_html(d);
+    /* A document of its own leaves the arena's document and its embedded
+     * html where they are: they were never this parser's. */
+    if (!p->made)
+        d_seat_html(d);
     /* Internal tree algorithms do not collect their transient nodes. The
      * transfer drops protection for parser references at a stable boundary. */
     h_nodes_trim(p, &p->stack, 0);
@@ -1328,9 +1607,22 @@ static os64_html_document_t *release(os64_html_parser_t *p)
     h_ref_set(p, &p->form, NULL);
     h_ref_set(p, &p->script, NULL);
     h_ref_set(p, &p->running, NULL);
-    d_ref(d, &d->root, true, false);
-    d_ref(d, &d->html, true, false);
-    d->parser = NULL;
+    d_ref(d, p->root, true, false);
+    d_ref(d, p->html, true, false);
+    /* A document of its own's html element is linked when the parse first
+     * needs it. One abandoned before that was seen by nobody, and goes with
+     * the rest of what the parser held; one a verb has removed is already
+     * the collector's. */
+    if (p->made && !p->html->parent && !(h_meta(p->html)->flags & H_NODE_PENDING))
+        d_detached(d, p->html);
+    if (p->made) {
+        /* The mode outlives the status, which goes with the parser: the
+         * end it parsed may have set it. */
+        ((HNode *)p->root)->quirks = (uint8_t)p->status->quirks;
+        d->writers--;
+        h_free(d, p->status);
+    } else
+        d->parser = NULL;
     d_collect(d);
     HBuf *buffers[] = {&p->token.name, &p->token.data,   &p->token.public_id, &p->token.system_id,
                        &p->attr_name,  &p->attr_value,   &p->temporary,       &p->last_start,

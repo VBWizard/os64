@@ -123,6 +123,10 @@ static bool s_animations = true;
 static bool s_shadow_dom;
 // yonder.conf's `ranges` developer key (settings.h), read at start.
 static bool s_ranges;
+// yonder.conf's `frames` developer key (settings.h), read at start: each
+// page's scripts host makes its document's cluster and root context with
+// it (scripts.h's `frames`).
+static bool s_frames_switch;
 // yonder.conf's `ledger` developer key (settings.h), read at start, and the
 // counter and clock at start, which the ledger's sample period is worked
 // out from (ledger_sample_ticks).
@@ -186,6 +190,14 @@ static yonder_cookies_mode_t s_cookies_asked;
 // the as-built section records what one costs in the guest.
 #define STREAM_SLICE_BYTES (64u * 1024u)
 
+// A FRAME'S LOAD (§ A frame's load, frames_load_turn): how many frames'
+// loads hold a trip and a parser at once (each trip holds a worker for its
+// body, and the pool admits in the order it is given work), and how much
+// of one frame's body is parsed in a pass, one frame a pass. The rest wait
+// their turn, in the order the frames were born (frames_admit).
+#define FRAMES_AT_ONCE 4
+#define FRAME_SLICE YONDER_STREAM_CHUNK
+
 // What a page's pictures may cost to keep — a still one's pixels, a moving
 // one's whole sequence, or an SVG's document/styles; past it a picture draws as its frame.
 // Display rasters can be reduced; immutable encoded reconstruction and
@@ -209,7 +221,8 @@ static yonder_cookies_mode_t s_cookies_asked;
 
 // THE ANIMATIONS' FRAMES (PILE3.md § The animation model): a frame is a
 // layout for an animation and the paint after it, on a frame of the
-// display (frame_plan.h). A page whose last frame — before it has had one,
+// display (frame_plan.h), the paint charged unless something else forced
+// it whole (whole_forced). A page whose last frame — before it has had one,
 // its last layout — took more than MOTION_COST_MS lays out for no
 // animation. Otherwise the next frame waits until twice the last one's
 // cost has passed since it ended — at most a third of the window's time
@@ -228,6 +241,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_BODY (1u << 6)       // a script's request has more of its answer: bodies_turn hands it over
 #define BELL_MEDIA (1u << 7)      // a media element's sound has news: media_turn folds it in (media.h)
 #define BELL_AUDIO_DECODE (1u << 10)
+#define BELL_FRAMES (1u << 11)    // the frames have work the next pass must do: their loads (frames_load_turn) or their layouts (frames_lay_out)
 #define BELL_KEYS (1u << 8)       // a media key was pressed for this window: keys_turn does it (keys.h)
 #define BELL_FULLSCREEN (1u << 9) // a page asked to enter or leave full screen: fs_turn answers it
 
@@ -292,13 +306,15 @@ static struct {
 // Web setting — the page's default font size, and the controls' face.
 static os64_font_config_t s_fonts_conf;
 
-// The shown page's web fonts: their files and faces, and the cascade a
-// layout in progress resolves them with (§ The page's web fonts, below).
+// A document's web fonts: their files and faces, and the cascade a layout
+// in progress resolves them with (§ The page's web fonts, below). The files
+// one table keeps, and the files a root's frames' tables keep together.
 #define WEBFONT_FILES_MAX 512
 #define WEBFONT_HANDLES_MAX 64
 #define WEBFONTS_AT_ONCE 4
-// The most the HELD files may keep, together: past it, a file refused
-// room is failed rather than held.
+// The most the HELD files may keep, together: one table's, and a root's
+// frames' tables' together. Past it, a file refused room is failed rather
+// than held.
 #define WEBFONT_HELD_MAX ((size_t)64 << 20)
 // The page faces one list may gather; page_fonts keeps what the system's
 // family and the generic leave of the eight.
@@ -316,11 +332,11 @@ _Static_assert(sizeof(garb_unicode_range_t) == sizeof(os64_text_range_t) &&
                "a face's range is one shape in libgarb and libos64");
 
 // HELD: the file came and is sound, and opening it was refused for room
-// (the tree on screen holds its faces in the same budget): its bytes are
-// kept, and it is opened once more after the next layout of the shown
-// page, which has let the old tree's room go. Refused again, or past
-// WEBFONT_HELD_MAX of held bytes, or when that layout fails, the file
-// fails.
+// (the trees hold their faces in the same budget): its bytes are kept, and
+// it is opened once more after the next layout of its table's page (the
+// shown page, or the frame), which has let that page's old tree's room
+// go. Refused again, or past WEBFONT_HELD_MAX of held bytes, or when that
+// layout fails, the file fails.
 typedef enum { WF_QUEUED, WF_WAITING, WF_HELD, WF_READY, WF_FAILED } WebFontState;
 
 typedef struct {
@@ -392,7 +408,30 @@ typedef struct {
     uint64_t used;
 } WebFontHandle;
 
-static struct {
+// A document's characters, a bit per code point, and for each 64-bit word
+// of them, how many words up to it hold one, so a range meets them in a few
+// reads whatever its width (webfonts_any): what the document holds now
+// (`chars`), and every character it has held across its layouts (`met`),
+// what a face's ranges are met against (webfonts_meet), so text taken away
+// does not unmeet a face. 348 KB: the shown root's table keeps one always
+// (s_web_sets); a frame's table makes one only when its faces have a range
+// to meet (webfonts_sets_make), since one without always meets.
+typedef struct {
+    uint64_t chars[0x110000 / 64];
+    uint16_t chars_upto[0x110000 / 64];
+    uint64_t met[0x110000 / 64];
+    uint16_t met_upto[0x110000 / 64];
+} WebFontSets;
+
+// A document's web fonts: the shown root's (s_web), and each frame
+// document's (Page.web), so a face is matched in the document whose sheets
+// declare it and in no other (§ The page's web fonts).
+typedef struct WebFonts {
+    // A frame's table's number, from one window-wide count that never
+    // repeats, which its font jobs carry: a job whose number names no live
+    // table finds nothing (webfont_frame_reaped). 0 for s_web, whose jobs
+    // the page's identity alone keys.
+    uint64_t serial;
     WebFontFile *files;
     int32_t nfiles, cap;
     // QUEUED or WAITING, and of those, with the pool; the next to hand it.
@@ -400,7 +439,9 @@ static struct {
     WebFontHandle handles[WEBFONT_HANDLES_MAX];
     int32_t nhandles;
     uint64_t clock;
-    // A face arrived since the page was last laid out (pictures_settle).
+    // s_web's: a face arrived since the page was last laid out
+    // (pictures_settle). A frame's arrival marks the frame for its layout
+    // instead (frame_owes).
     bool moved;
     // The bytes of the HELD files, held to WEBFONT_HELD_MAX.
     size_t held_bytes;
@@ -412,29 +453,24 @@ static struct {
     int32_t nrefused, nretried;
     uint32_t retried_zoom;
     int32_t retried_width;
-    // A document's characters, a bit per code point — the document
-    // `chars_doc` at its version `chars_version`, as the layout
-    // `chars_layout` began — and for each 64-bit word of them, how many
-    // words up to it hold one, so a range meets them in a few reads
-    // whatever its width (webfonts_any). A record's write may ask for
-    // another page's (diag_fonts), so all three key them.
+    // The table's character sets (WebFontSets), NULL in a frame's table
+    // whose faces have no range. `chars` is the document `chars_doc` at its
+    // version `chars_version`, as the layout `chars_layout` began
+    // (webfonts_layout_now): a record's write may ask for another page's
+    // (diag_fonts), so all three key them. `met` is every character the
+    // document `met_doc` has held across its layouts since another
+    // document's last (webfonts_newly_met). A face newly met changes the
+    // lists of text it does not draw (the list's first font gives a line its
+    // metrics, and a face coming holds a place), so the layouts' font
+    // revision moves then and only then (layout_font_dependencies).
+    WebFontSets *sets;
     const os64_html_document_t *chars_doc;
     uint64_t chars_version, chars_layout;
-    uint64_t chars[0x110000 / 64];
-    uint16_t chars_upto[0x110000 / 64];
-    // Every character the document `met_doc` has held across its layouts
-    // since another document's last (webfonts_newly_met), the same way:
-    // what a face's ranges are met against (webfonts_meet), so text taken
-    // away does not unmeet a face. A face
-    // newly met changes the lists of text it does not draw (the list's first
-    // font gives a line its metrics, and a face coming holds a place), so
-    // the layouts' font revision moves then and only then
-    // (layout_font_dependencies).
     const os64_html_document_t *met_doc;
-    uint64_t met[0x110000 / 64];
-    uint16_t met_upto[0x110000 / 64];
-    // The answer page_fonts lends until its next call.
-    os64_text_font_t *list[OS64_TEXT_FALLBACK_MAX];
+    // A frame's table: the digest of the `@font-face` rules its document's
+    // last layout read (font_faces_digest), against which its next layout
+    // judges a change of rules; the root's is s_layout_resources'.
+    uint64_t font_faces;
     // What served each family the tree on screen asked for, for the
     // record; and the answers of the layout `laying_layout` of the shown
     // document, made the record's when its tree is shown (page_show) — a
@@ -451,7 +487,19 @@ static struct {
     // A source not kept in the layout just done, for the badge and the
     // record after it (webfonts_feed).
     bool unkept;
-} s_web;
+    // A frame's table: making its character sets found no memory, said
+    // once (webfonts_sets_make).
+    bool sets_refused;
+} WebFonts;
+
+// The shown root's web fonts, and its character sets; the record's parts
+// above are this table's alone (a frame's fonts on a record are F.11's).
+static WebFontSets s_web_sets;
+static WebFonts s_web = {.sets = &s_web_sets};
+// The answer page_fonts lends until its next call, whichever table made it.
+static os64_text_font_t *s_web_list[OS64_TEXT_FALLBACK_MAX];
+// The frames' tables made, since the program started: each one's serial.
+static uint64_t s_web_tables;
 
 // The families a page arriving asked for while it was laid out beside the
 // one on screen, for its record (`seq`, its record's), made the shown
@@ -471,11 +519,14 @@ static struct {
 static struct {
     const garb_cascade_t *cascade;
     const int32_t *entry;
+    int32_t entries;                // how many inputs `entry` names
 } s_laying;
 
-static void webfonts_feed(bool laid);
-static void webfonts_unhold(void);
+typedef struct Page Page;
+static void webfonts_feed(Page *p, WebFonts *t, bool laid);
+static void webfonts_unhold(Page *p, WebFonts *t);
 static void webfonts_leave(void);
+static void webfonts_table_free(Page *c);
 static void webfonts_families_free(WebFontFamilies *t);
 static void webfonts_families_missing(const WebFontFamilies *t, yonder_diag_t *diag);
 static void webfonts_orphaned(void);
@@ -498,7 +549,8 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
                                      size_t *count, os64_font_face_info_t *primary);
 
 // A script's effects on `node` (Web Animations; flow_env_t.script_effects):
-// the page's binding answers, through the Page the layout is of.
+// the binding of the Page the layout is of answers, a frame's member's for
+// a frame (page_host).
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out);
 
 static flow_env_t s_env = {
@@ -510,6 +562,21 @@ static flow_env_t s_env = {
     .link_ink = PAGE_LINK,
     .paper = PAGE_PAPER,
 };
+
+// THE SETTINGS A LAYOUT IS MADE UNDER, as one word a tree keeps
+// (Page.laid_settings) and compares with now's (laid_view_moved): those
+// its media queries answer (dark pages, reduce motion), whether its
+// animations run (`s_animations`, which hands it a timeline or none), and
+// positioning off (`static_only`). Each is the window's, so a change of
+// one owes every page its layout, a frame's as much as the page on
+// screen's.
+typedef uint8_t LayoutSettings;
+enum { LS_DARK = 1, LS_REDUCE_MOTION = 2, LS_ANIMATIONS = 4, LS_STATIC = 8 };
+static LayoutSettings layout_settings_now(void)
+{
+    return (LayoutSettings)((s_dark ? LS_DARK : 0) | (s_reduce_motion ? LS_REDUCE_MOTION : 0) |
+                            (s_animations ? LS_ANIMATIONS : 0) | (s_env.static_only ? LS_STATIC : 0));
+}
 
 // The shipped DejaVu set, as fonts.conf's defaults name it: what yonder
 // falls back on when the configured families will not all open.
@@ -624,8 +691,9 @@ static os64_html_options_t page_html_options(void)
 // detector's answer, not a rule the standard makes. It is handed to
 // libhtml as the transport's label, which outranks the page: when it fires,
 // the page's <meta> is not read at all. A page that declares
-// windows-1252 and is UTF-8 is the case it exists for.
-static os64_html_document_t *parse_file(const uint8_t *bytes, size_t len, bool scripting)
+// windows-1252 and is UTF-8 is the case it exists for. A frame's file is
+// read by the same rule (frame_load_start).
+static bool file_is_utf8(const uint8_t *bytes, size_t len)
 {
     bool wide = false, valid = true;
     for (size_t i = 0; i < len && valid;) {
@@ -635,8 +703,13 @@ static os64_html_document_t *parse_file(const uint8_t *bytes, size_t len, bool s
         wide |= took > 1;
         i += took;
     }
+    return wide && valid;
+}
+
+static os64_html_document_t *parse_file(const uint8_t *bytes, size_t len, bool scripting)
+{
     os64_html_options_t opt = page_html_options();
-    opt.charset = wide && valid ? "utf-8" : NULL;
+    opt.charset = file_is_utf8(bytes, len) ? "utf-8" : NULL;
     opt.scripting = scripting;
     os64_html_parser_t *p = os64_html_parser_new(&opt);
     if (p == NULL)
@@ -742,16 +815,40 @@ typedef struct {
 } Picture;
 
 // One of a page's style sheets (GARB.md, G3 and G4): a `style` element's,
-// a linked one, or one an @import brought. Entries never move once made —
-// the cascade's input points at their parses — and an @import's entry is
-// made when its importer is ready. A table is filled as its page's tree
+// a linked one, or one an @import brought. A table holds as many as its
+// page has: its entries are made a block of SHEETS_BLOCK at a time and
+// reached through a list of pointers, one an entry, so an entry never
+// moves once made and one in hand stays good while another is made (a
+// ready sheet's @imports are, sheet_ready). An @import's entry is made
+// when its importer is ready. A table is filled as its page's tree
 // reveals sheets, so its order is the order they were found in; the
 // cascade takes them in the order the page's model lists their elements
 // (page_lay_out), which is the document's, and leaves out one whose element
 // the model no longer lists.
-#define SHEETS_MAX 64           // a page's sheets, @imports included
+#define SHEETS_BLOCK 64         // the entries a table grows by, and the most a layout lists on its stack
 #define SHEET_IMPORTS_MAX 16    // the @imports one sheet may make
 #define SHEETS_WAIT_MS 3000     // how long a page waits for its sheets before it is shown
+// How long a page's `load` waits for its frames' loads once its own
+// conditions are met (frames_wait_begin); then it fires, and the frames
+// still loading fire their own when they finish (DIVERGENCES.md).
+#define FRAMES_WAIT_MS 10000
+
+// What a frame's turn owes (Page.frame_events_owed). A bit is enough where
+// two cannot be owed before one is delivered: DOMContentLoaded and the
+// window's load are the document's own, owed once a document, and a commit
+// drops the old document's before the new one owes its own (an about:blank
+// commit's load among them); the wait is a state, not an event. The
+// iframe's load is owed once for each navigation that ends, and two can end
+// before the first is delivered (a load done, then a refusal): its bit
+// stands for a count beside it (Page.frame_element_loads). Its document's
+// hashchanges are queued on the Page (Page.events), its bit set while any
+// is; a commit lets them go with the document, and they hold no `load`.
+#define FRAME_OWES_DOM_LOADED   0x01u   // its document's DOMContentLoaded
+#define FRAME_OWES_LOAD         0x02u   // its window's load, once nothing holds it
+#define FRAME_OWES_ELEMENT_LOAD 0x04u   // its iframe's loads, a task each of the parent's realm
+#define FRAME_HOLDS_WAIT        0x08u   // its parent's bounded wait counts it
+#define FRAME_OWES_HASHCHANGE   0x10u   // its document's hashchanges, Page.events in order
+#define FRAME_OWES_DOCUMENT     (FRAME_OWES_DOM_LOADED | FRAME_OWES_LOAD)    // what a document owes
 
 // A parse is made by sheet_parse_new and let go by sheet_parse_release,
 // and lives on the window's list of live parses in between, so the census
@@ -859,6 +956,13 @@ typedef struct Sheet {
     // own. It has no node, and no @imports are fetched for it (CSSOM drops
     // them).
     bool constructed;
+    int32_t at;                     // its own place in the table
+    // Not this sheet's: the entry the cascade's input of this number is,
+    // as the page's last layout gave its sheets in (page_lay_out_over).
+    // What a url() in a winner is resolved against is found through it
+    // (flow_layer_t.sheet, page_input_sheet). It is kept in the table
+    // because the table is what it indexes, and goes where the table goes.
+    int32_t input_entry;
 } Sheet;
 
 // Where a person scrolled a box, by its element: a layout starts every box
@@ -871,10 +975,13 @@ typedef struct {
 // One of the history's events a page owes its scripts (MODERN_WEB.md
 // § Slice 1b), with what it carries captured when it was owed (os64_dom_
 // history_event_t): a hashchange's two addresses, or a popstate's entry,
-// named by the binding, and that entry's state. All owned.
+// named by the binding, and that entry's state. All owned. Or, with
+// `load`, its window's `load`, owed once the frames it waited for have
+// loaded (page_load_owe), which carries nothing and has a slot of its own
+// past the history's PAGE_EVENTS_MAX.
 #define PAGE_EVENTS_MAX 16
 typedef struct {
-    bool hashchange;
+    bool hashchange, load;
     char *old_url, *new_url, *state;
     uint64_t entry;
 } PageEvent;
@@ -902,11 +1009,306 @@ typedef enum {
     TS_SCRIPT, TS_IMAGE, TS_MEDIA, TS_SHEET, TS_INTERSECTION, TS_QUEUED, TS_VIEW, TS_CLEANUP, TS_COUNT
 } TaskSource;
 
+// A page's last frame for an animation of one half (PILE3.md § Animations
+// in place, What a tick may cost): a layout for its animations, or a tick
+// of those that tick between layouts. When it began and ended (its paint
+// included, motion_frame_painted), in yonder_now_ms's milliseconds; what
+// the page's own work in it took on the counter (`own`, its tick, its
+// layout, or a tick not taken and the layout standing in for it,
+// motion_own); and what it cost in microseconds, that work and the
+// paint that shows it unless something else forced that paint whole
+// (whole_forced). `had` is false until the page has had one of that
+// half; `painting` while its paint is to come, when `us` is its own work
+// alone. `us` is UINT64_MAX after one that failed: a layout out of memory,
+// or a tick that found no room with no layout to stand in.
+typedef struct {
+    bool had, painting;
+    uint64_t began, ended, us, own;
+} MotionFrame;
+
+// What the cost rule holds a page's animations to (MOTION_COST_MS): its
+// last layout's frame and its last tick's, judged apart
+// (motion_paused_why).
+typedef struct {
+    MotionFrame layout, tick;
+} Motion;
+
+// The deepest a frame is painted inside the page on screen: twice the
+// chain a load may reach (WAY_FRAME_DEPTH_MAX), so every frame a load can
+// fill is drawn, and so are frames a script builds below them, down to
+// this depth. Each level costs the window thread's stack a paint (IFRAME.md
+// § The Page tree, F.9.3's paragraph, has the measure). The pointer and
+// the wheel reach as deep as the paint and no deeper (page_hit_deep,
+// wheel_in): a frame not drawn takes no input. So do the layouts: a frame
+// past it is boxless (frame_layout_owes).
+#define FRAME_PAINT_DEPTH (2 * WAY_FRAME_DEPTH_MAX)
+
+// What a moving frame's place in the page on screen was judged against,
+// the PLACE STAMP (frame_place): the trees given, the boxes' moves, the
+// scrolls of frames and boxes and the places struck (s_trees_given,
+// s_ticks_moved, s_scrolls_moved, s_places_struck), the window's view and
+// scroll, and whether the full screen element's layer is up. Whatever
+// moves a frame's place, or changes what frame_on_screen reads, moves one
+// of them: a box moved by a tick, a tree given (any layout or restyle,
+// which is where a `visibility` changes: no tick changes it, since it
+// inherits and is outside libflow's tick set, so an animation of it is
+// the page's layout), a scroll, a frame above going or losing its tree,
+// the window's view.
+typedef struct {
+    uint64_t trees, ticks, scrolls, struck;
+    int32_t sx, sy, w, h;
+    bool fs;
+} PlaceStamp;
+
+// A MOVING FRAME'S PLACE (frame_place), judged at the stamp `at` while
+// `judged`: whether any of it is `shown` (frame_on_screen), and how a part
+// of its document reaches the page on screen, frames_mark's arithmetic
+// with every lookup made: the whole view (`whole`, a box up the chain
+// damage_unbounded holds), or, for each of the `depth` levels from the
+// frame up, the Page at that level, its content box's size and where that
+// box lies in its parent's document. `came_in`: it was found shown where
+// it was not, and its animations are brought to now before the next paint
+// (ticks_before_paint), with no tick of theirs before it (frames_motion).
+typedef struct {
+    PlaceStamp at;
+    bool judged, shown, whole, came_in;
+    int32_t depth;
+    struct {
+        struct Page *page;
+        int32_t w, h;
+        int64_t dx, dy;
+    } level[FRAME_PAINT_DEPTH];
+} FramePlace;
+
 // A page as the window holds it: libway's page (the tree, what it means,
 // the reader's flips) and its layout at the size it was laid out at. A
 // text/plain page has no tree of its own, so it is given one.
 typedef struct Page {
     way_page_t way;
+    // THE PAGE TREE (IFRAME.md § The Page tree): a frame's content is a
+    // Page held by the Page whose document has the frame's element.
+    // `parent` is that Page, NULL at a root; `frame` is the element, a node
+    // of `frame_doc`, the document holding it, which the child holds while
+    // it lives (a child is freed before that document on every path, and a
+    // detached element must not be reclaimed under a Page that names it);
+    // `first_child` and `next_sibling` are its frames, in the order they
+    // were made. A root
+    // is held by value: in a role's slot of `g`, or in a local of the code
+    // moving it between slots while that code holds it. A child is on the
+    // heap, its parent's. A move of
+    // a Page moves its frames with it (page_move, page_children_move); any
+    // other struct copy borrows them, and only page_clear frees them.
+    struct Page *parent;
+    const os64_html_node_t *frame;
+    const os64_html_document_t *frame_doc;
+    struct Page *first_child, *next_sibling;
+    // A frame's state with `frames` on (IFRAME.md § The Page tree; § Frames
+    // below): born (P) with an about:blank document and state; LIVE (L)
+    // once script touched it and it was admitted, `frame_host` its host;
+    // REFUSED (R) when admission said no. `frame_doc_cluster`: its document
+    // and state are the cluster's (admission consumed them), so this Page
+    // never frees them. `frame_going`: its element left `frame_doc`, or its
+    // context reads removed, so it goes once its host has departed.
+    // `frame_seen` is frames_match's mark for one walk.
+    yonder_frame_t *frame_host;
+    bool frame_refused, frame_doc_cluster, frame_going, frame_seen;
+    // The types its document's handler attributes name, at the document
+    // version `frame_handlers_version` (frame_handler_types), which a
+    // person's press or key reads to admit a frame no script has.
+    bool frame_handlers_scanned;
+    uint64_t frame_handlers_version;
+    os64_dom_handler_mask_t frame_handlers;
+    // Its binding (the Modern Web's pointer state) was told a place for the
+    // pointer and has not been told the pointer left: it lost its tree
+    // under the pointer (input_treeless), or the pointer
+    // left it at a place that could not be taken down to it. Its next
+    // sample is preceded by one saying it is over nothing (pointer_out_owed).
+    bool frame_pointer_stale;
+    // A FRAME'S CONTROLS (forms_build): `form_controls` is how many its
+    // model listed when its last layout was counted (frame_forms_count), 0
+    // once its document leaves; `form_state` its form state's version when
+    // its widgets were last synced (script_rebuild). At a root,
+    // `frames_with_controls` is how many Pages of its tree count above 0:
+    // while it is 0 the forms build, place and sync are the root's alone.
+    int32_t form_controls, frames_with_controls;
+    uint64_t form_state;
+    // ITS RUN OF THE WIDGET LIST (forms_spans): g.fw[fw_first] onward,
+    // `fw_count` long, holds its own widgets (`fw_own` of them) and its
+    // frames', every widget of its tree being in it. `forms_doc_at` is a
+    // frame's document's version when its controls were last counted
+    // (frame_forms_count): a layout that finds the same version and count
+    // owes its widgets a place, not a build. `fw_place_owed` marks a frame
+    // whose view or boxes moved since its widgets were placed
+    // (frame_forms_moved); `fw_places` counts its places
+    // (frame_controls_place). `fw_off` says its last place hid its widgets
+    // for want of any of its view on screen: `fw_off_always` for a reason
+    // the root's scroll cannot change (no climb), else for its view's cut
+    // `fw_cut` (x0, y0, x1, y1, in the root's document) lying outside the
+    // view at the root's scroll `fw_cut_sx`, `fw_cut_sy`, which a scroll of
+    // the root alone tests again without climbing (forms_place_scrolled).
+    int32_t fw_first, fw_count, fw_own;
+    uint64_t forms_doc_at, fw_places;
+    bool fw_place_owed, fw_off, fw_off_always;
+    int64_t fw_cut[4];
+    int32_t fw_cut_sx, fw_cut_sy;
+    // frames_turn's: this Page's document's placement stamp when its frames
+    // were last matched to it, its src stamp when its frames' marks were
+    // last looked at (frames_follow), and at a root its cluster's removal
+    // count. At a root, `turn_last` is the realm that ran the last task of
+    // its rotation (realms_task): a frame's Page `identity`, 0 for the root.
+    uint64_t frames_placed, frames_src, frames_removed, turn_last;
+    // A FRAME'S DOCUMENT (§ A frame's load): its navigation in hand, NULL
+    // for none (FrameLoad); the origin of the document it shows, its
+    // parent's when `frame_inherits` (an about:blank document, and the
+    // empty one of a frame past the bounds, whose relative references
+    // resolve against the parent's base: page_base_address), its final address's for a
+    // load, opaque for the empty document of a refused or failed one;
+    // whether it has ever navigated (an about:blank `src` at birth asks
+    // nothing of a frame that never has); and `frame_windowless`: a
+    // commit's window was refused it, so the hook refuses it at once. At a
+    // root, `frames_count` is the frame Pages in its tree (page_child_new,
+    // page_child_free), which way_frame_bounds is given, and
+    // `frames_departed` says its page has departed (page_departs): its
+    // frames' loads ended then, and none of them navigates again.
+    struct FrameLoad *load;
+    way_origin_t frame_origin;
+    bool frame_inherits, frame_navigated, frame_windowless, frames_departed;
+    int32_t frames_count;
+    // `frame_asker`: the address of the document whose script's navigation
+    // loaded the document a frame shows (page_navigate), as it was at the
+    // ask, which its document.referrer is judged from; NULL when its
+    // parent's `src` loaded it, and for an about:blank document. The
+    // Page's, freed with it and replaced at each commit.
+    char *frame_asker;
+    // WHAT A FRAME'S TURN OWES (§ A frame's load, the events): FRAME_OWES_*
+    // bits, so a frame owed nothing costs the rotation one compare. A
+    // document's own (FRAME_OWES_DOCUMENT: its DOMContentLoaded and its
+    // window's load) go with it when a navigation or a commit replaces it;
+    // its iframe's loads, owed for navigations that have ended (how many in
+    // `frame_element_loads`, which saturates and is not zero while the bit
+    // is set: frame_owe), and its parent's bounded wait for it
+    // (FRAME_HOLDS_WAIT) do not.
+    // `frame_ended_ms`, when the parse of the document it shows ended, so
+    // a timer due by then runs before its DOMContentLoaded, as the root's
+    // do.
+    uint8_t frame_events_owed, frame_element_loads;
+    uint64_t frame_ended_ms;
+    // THE LOAD'S COUNT (§ A frame's load, the count), the tree's whether or
+    // not a host exists: at any Page, the frames it holds whose load it
+    // waits for (`frames_loading`), the deadline its own conditions set
+    // for that wait (`frames_wait_set`, FRAMES_WAIT_MS on; 0 before they
+    // are met, once its load has begun, and once a departed root's waits
+    // end), and `frames_wait_due`, that deadline while the wait is on (its
+    // count above zero), 0 otherwise; at a root, `frames_owed`, the mark
+    // that asks the frames' turn to do its tree's steps when nobody hears
+    // them (frames_unheard_turn): put up when one is owed or a wait begins
+    // in such a tree, or its host goes, and taken down by that turn once
+    // nothing is owed and no wait is on; at a frame, whether it is one of
+    // them (`frame_counted`), whether its parent's wait ran out on it
+    // (`frame_held`), and whether its last navigation ended in a refusal or
+    // a failure (`frame_failed`). `load_begun`: the Page's `load` is owed,
+    // being or has been dispatched, so a frame born now does not join its
+    // count; `loaded` (below) says it has been dispatched, or that nobody
+    // was there to hear it (a frame's is set as its dispatch begins).
+    int32_t frames_loading;
+    uint64_t frames_wait_set, frames_wait_due;
+    bool frames_owed, frame_counted, frame_held, frame_failed, load_begun;
+    // The page's document arrived encrypted, as the head of its load said
+    // (a root's stream, a frame's FrameLoad); an inheriting frame
+    // document's is its parent's (page_encrypted).
+    bool encrypted;
+    // A frame's document's Last-Modified, epoch seconds, as its load's
+    // head said it (frame_commit); 0 for none, and for an empty document.
+    int64_t frame_modified;
+    // A FRAME'S SUBRESOURCES (§ A frame's subresources): the document
+    // version its sheets were last looked for at, and the version its model
+    // and pictures were last gathered at, 0 for never; `frame_owed`, a sheet
+    // or a picture of its own arrived since it was last laid out.
+    // `frame_model_said`, its record has said its model was refused for
+    // memory.
+    uint64_t frame_sheets_at, frame_gathered_at;
+    bool frame_owed, frame_model_said;
+    // A FRAME'S LAYOUT (§ A frame's layout): the version its tree was laid
+    // out from, 0 for none; its parent's `tree_given` when it last looked
+    // at its box, 0 while its document has not looked, which says whether
+    // the parent has a tree it has not looked in and nothing about who
+    // made that tree; and when its first layout stops waiting for its
+    // sheets, 0 while no wait has begun.
+    uint64_t frame_laid_at, frame_parent_tree, frame_sheets_due;
+    // The parent's `motion_tree_given` this frame has answered, taken
+    // wherever it looks at its box in a parent's tree, laid out or not:
+    // a parent's tree an animation gave after it makes the frame's next
+    // layout that animation's work (frame_lay_out). Read only while the
+    // frame has a tree, which only a layout gives it, so a value from
+    // before its document's first layout is never read. Its own field and
+    // not `frame_parent_tree`, which is reset to make a frame look again.
+    uint64_t frame_motion_seen;
+    // Its sheet table is restaged from a model gathered since its cascade
+    // was built, at its next layout (frame_lay_out): until a new cascade
+    // replaces it, that cascade names the old table's sheets. Found with
+    // no layout sure to come (frame_stalled), it is restaged at once
+    // instead, its tree and cascade given up (frame_restage_now).
+    bool frame_restage_owed;
+    // Its box was last found absent or empty, in the parent's tree named
+    // by frame_parent_tree: looked up again only in another.
+    bool frame_boxless;
+    // Owed a layout and off screen: put off to the walk's second sweep
+    // (frames_lay_out), set and cleared within one walk.
+    bool frame_later;
+    // The viewport its sheets' media were last judged in (sheet_holds),
+    // which is its view (frame_view): its box's content box in its
+    // parent's layout and the zoom that layout is at (frame_view_found),
+    // 0 before it was found, and the settings the media queries read then.
+    // A view read refreshes it when the parent's layout is not the one it
+    // was found in (frame_view_box): `frame_view_tree`, that layout's count
+    // among the trees given, and `frame_view_ticks`, the boxes' moves
+    // without a new tree then (s_trees_given, s_ticks_moved); both 0 until
+    // a view read finds it.
+    int32_t frame_view_w, frame_view_h;
+    uint32_t frame_view_zoom;
+    bool frame_view_dark, frame_view_reduced_motion;
+    uint64_t frame_view_tree, frame_view_ticks;
+    // What the layouts' walk last judged it at, whatever came of it (laid
+    // out, refused, or found with no box or an empty one), once `on`: its
+    // document's version, its form state's, its root's zoom and the
+    // settings (frame_moved asks whether any moved since). `refused` while
+    // the last layout tried was refused (no memory, the cascade's
+    // ceiling), with the box it was tried in (w, h): passed over until one
+    // of those moves, or a sheet or a picture of its own arrives
+    // (frame_layout_owes). `said` once the record has said a refusal,
+    // until a layout of it succeeds.
+    struct {
+        bool on, refused, said;
+        LayoutSettings settings;
+        uint64_t doc, state;
+        uint32_t zoom;
+        int32_t w, h;
+    } frame_judged;
+    // Where its view is scrolled to in its document (page_scroll), in
+    // device pixels: 0,0 at every commit, held inside its document by
+    // frame_scroll_set, moved by its fragment and by the wheel.
+    flow_point_t frame_scroll;
+    // The axes a person may scroll its view on (FRAME_PERSON_X, _Y), as
+    // frame_person_decide last found them: at each layout of it, when its
+    // tree goes, and when its parent's document version moves
+    // (frames_follow), which an attribute's change moves. The wheel and
+    // its bars read this, so neither looks up an attribute. At its
+    // parent, `frames_version`, the document version its frames were last
+    // decided at.
+    uint8_t frame_person;
+    uint64_t frames_version;
+    // A FRAME'S VIEW STEP (frame_view_owe): set when something its scripts
+    // hear through its view may have moved (its laid size, zoom or
+    // settings, its scroll), cleared once its binding's view step has no
+    // event left; at its root, `frames_view_owed` counts the frames set.
+    bool frame_view_owed;
+    int32_t frames_view_owed;
+    // The fragment of the address it committed or its fragment navigation
+    // went to, to be scrolled to at its next layout (frame_lay_out) while
+    // `frame_fragment_owed`: an empty one is the document's top (HTML's
+    // "scroll to the fragment"), so the flag, not the text, says one is owed.
+    char frame_fragment[256];
+    bool frame_fragment_owed;
     struct Page *reuse_sheets;   // source of immutable parses during a rebuild
     const flow_tree_t *restyle_from; // borrowed only for a staged layout
     bool measuring;             // measurement does not enqueue stylesheet fetches
@@ -928,19 +1330,66 @@ typedef struct Page {
     uint64_t model_version, rendered_version, state_version;
     os64_html_document_t *plain;
     os64_page_t *plain_model;
+    // The tree it holds, and the count of trees given (s_trees_given) when
+    // it was given it, which a frame compares to learn its parent was laid
+    // out since it last looked at its box (frames_lay_out). The last tree
+    // given while an animation's work was on the stack (s_motion_work) is
+    // `motion_tree_given`'s, 0 for none: a frame with a tree that has not
+    // answered it (frame_motion_seen) carries that work's provenance into
+    // its next layout (frame_lay_out).
     flow_tree_t *tree;
+    uint64_t tree_given, motion_tree_given;
     // The page's animations as its tree shows them (flow/flow.h): made
     // empty when it is first laid out to be shown (page_timeline), and
     // replaced each time a tree its layout built is (page_show). The tree
     // points into it, so it goes after the tree and before the document
-    // whose elements it holds. A struct copy of a Page borrows it; only
-    // page_show and page_clear free it.
+    // whose elements it holds. The Page owns it: a struct copy borrows it,
+    // and it is freed when replaced (page_show), when a frame leaves its
+    // document (frame_document_leave) and with the Page (page_clear).
     flow_timeline_t *timeline;
+    // What its animations' frames last cost (Motion). A page that arrives
+    // starts with none (arrive_now), and so does a frame's next document
+    // (frame_document_leave). And what its last layout took on the
+    // counter (page_lay_out), which holds a frame's animations before
+    // their first layout's frame (motion_cost_us).
+    Motion motion;
+    uint64_t laid_ticks;
+    // A root's frames whose trees have motion to show, the first of them
+    // (`frames_moving`), linked through each frame's `moving_next`, and
+    // whether a frame is on the list (`moving`): a frame joins at a layout
+    // that leaves motion to show and leaves at one that leaves none, and
+    // whenever its tree is dropped, which is how it leaves its document,
+    // is freed, and loses a restaged layout (frame_tree_drop,
+    // frame_moving_set). A layout refused after the old tree was freed to
+    // make room for it (page_lay_out_run's retry) leaves the frame listed
+    // with no tree, which no display frame serves (frame_place) until its
+    // next layout decides. The links are on the frames, on the heap, so
+    // nothing points into a root, and a root's list moves with its frames
+    // (page_children_move).
+    struct Page *frames_moving, *moving_next;
+    bool moving;
+    // A moving frame's place, judged again only when the stamp moved
+    // (FramePlace, frame_place); not judged while it is off the list.
+    FramePlace place;
+    // A moving frame's animations owe a layout (frames_motion asks it of
+    // the frames' walk, frames_lay_out): `motion_owed`, for the layouts'
+    // half or, `motion_owed_tick`, standing in for a tick that found no
+    // room; `motion_owed_at`, the display frame's time it was asked at,
+    // which begins its frame. `motion_carried`, any page's: the counter's
+    // ticks of a tick not taken, carried into the layout standing in for it,
+    // whose frame costs both (motion_own). And what the root's record last
+    // said of its pause (motion_pause_said), empty for nothing.
+    bool motion_owed, motion_owed_tick;
+    uint64_t motion_owed_at, motion_carried;
+    char motion_pause[64];
     int32_t laid_width, laid_height;    // device pixels
     uint32_t laid_zoom;                 // thousandths (flow_env_t.zoom)
     // The form state's version the tree was laid out with (layout_inputs):
-    // a control's state moves without the document's version.
+    // a control's state moves without the document's version. And the
+    // settings it was laid out under (layout_settings_now). laid_view_moved
+    // reads both.
     uint64_t laid_state;
+    LayoutSettings laid_settings;
     // The page's sheets, and their cascade at the size the tree was laid
     // out at; it is judged again when the size or the sheets change. The
     // tree points into both. `serial` names the page to a sheet's job.
@@ -963,14 +1412,17 @@ typedef struct Page {
     // only once its source completes (image_sources_flush, which the
     // image check's update runs before the answers are read).
     uint64_t image_answers;
-    Sheet *sheets;
+    Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
     bool sheets_changed;
     garb_cascade_t *cascade;
-    // For each of the cascade's inputs, the sheet entry it is: what a url()
-    // in a winner is resolved against (flow_layer_t.sheet).
-    int32_t cascade_entry[SHEETS_MAX];
     uint64_t serial;
+    // What names the page to its pictures' and web fonts' jobs, for its
+    // whole life (page_of_identity): its first serial, a root's being its
+    // navigation's, which its scripts' host carries too. `serial` cannot
+    // be it: it names the sheet table, and moves at every rebuild, while a
+    // picture asked for before the rebuild is still the page's.
+    uint64_t identity;
     // The pictures, one per address, and for each of libpage's pictures
     // (os64_page_image) and backgrounds (os64_page_background) which of
     // these it is, -1 for one that will not be fetched.
@@ -1003,6 +1455,14 @@ typedef struct Page {
     // the page is laid out again with nothing out (diag_pictures_in,
     // pictures_settle).
     bool record_owed;
+    // The departure's look at the elements is taken in page_clear, while
+    // the page's frames still are, so the departure write (diag_observe)
+    // does not look again once they have gone, which would count every
+    // iframe as a stand-in.
+    bool elements_seen_leaving;
+    // At a root: its cluster's canvas touches when its canvases' damage was
+    // last visited (script_rebuild, yonder_scripts_canvas_touches).
+    uint64_t canvas_visited_at;
     size_t kept_bytes, picture_url_bytes;
     size_t picture_kept_peak;       // retained products only; excludes worker scratch
     uint64_t image_metadata_reads, image_pixel_reads;
@@ -1015,6 +1475,27 @@ typedef struct Page {
     // this subdivision. Document/cascade memory is accounted separately.
     size_t svg_bytes, svg_peak;
     yonder_svg_cache_t *svg_cache; // Created by window painting after page installation.
+    // A frame's paint cache (paint.h), made at its first paint and freed
+    // with its Page (page_child_free); the page on screen's is the window's
+    // (g.paint_cache), so a root's is NULL. `frame_paint_cache_refused`:
+    // making it found no memory, so the paints go without it, asking again
+    // only after the frame's next layout (pane_frame).
+    yonder_paint_cache_t *frame_paint_cache;
+    bool frame_paint_cache_refused;
+    // A frame's web fonts (§ The page's web fonts): its document's table,
+    // made at the first layout of that document whose cascade declares a
+    // face (frame_font_dependencies) and freed when the document goes
+    // (frame_document_leave); a struct copy borrows it. NULL at a root,
+    // whose faces are s_web's while it is on screen. `web_refused`: making
+    // it found no memory, so the document draws in the system's faces and
+    // its layouts do not ask again. At a root, what its frames' tables hold
+    // together: their files and HELD bytes, which the tree's ceiling bounds
+    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables and
+    // their character sets, the number F.8's admission takes.
+    struct WebFonts *web;
+    bool web_refused;
+    int32_t frame_font_files;
+    size_t frame_font_held, frame_font_bytes;
     // The form whose reply this is, when the reply was to a POST: what
     // Reload sends again. Its url is NULL otherwise.
     os64_page_request_t sent;
@@ -1038,19 +1519,27 @@ typedef struct Page {
     // in two stacks of its own, `back` and `ahead`, each nearest last,
     // which arriving moves in.
     // `events` are the history's events the page owes its scripts, in
-    // order (page_event_run). A scroll its script asked for before it was
+    // order (page_event_run), and its `load` when that waited for its
+    // frames (page_load_owe); a frame's are its hashchanges, run as its
+    // tasks (frame_hashchange_task) and let go at its commit. A scroll its script asked for before it was
     // shown is made when it is (`scroll_asked`, in CSS pixels). `loaded`
     // is HTML's "completely loaded": false until the page is shown and its
     // `load` task, the navigation that task asked for included, is over
-    // (arrive_now), and a navigation by address or a form its script asks
-    // for before then replaces its entry (page_navigation_replaces). A
+    // (page_load_fire), and a navigation by address or a form its script
+    // asks for before then replaces its entry (page_navigation_replaces).
+    // A frame's is its own document's (frame_load_task). A
     // struct copy of a Page borrows what these point at; page_clear frees
     // it. `asked` is how the navigation that made the document was asked
     // (trip_send's metadata, before any hop), which every entry of the
     // document keeps (way_crumb_t.asked) for Reload and Back to replay;
     // zeroed for a file read from disk.
     // `touched` is whether a person has pressed, clicked or typed on the
-    // page (page_touch_note), which only the page on screen can be; until then
+    // page (page_touch_note), which only the page on screen and its frames
+    // can be (a frame's when the input reached it or a frame inside it:
+    // frames_touch, which also sets a frame's `touched_us`, when that input
+    // last reached it: the activation a frame's host made after it is born
+    // with, frame_join; both are the frame's document's, so a commit ends
+    // them, frame_commit); until then
     // an entry it makes, by a push or by navigating away on its own, marks
     // the entry it leaves for the browser's Back and Forward to pass over
     // (way_crumb_t.skip). `entry_skip` is the current entry's own mark: set
@@ -1059,12 +1548,13 @@ typedef struct Page {
     // not yet shown is replaced in (Place), and out again in
     // page_entry_left.
     uint64_t document, entry, arrives_at;
+    int64_t touched_us;
     bool touched, entry_skip;
     way_metadata_t asked;
     char *entry_state;
     way_crumb_t *back, *ahead;
     int32_t nback, nahead;
-    PageEvent events[PAGE_EVENTS_MAX];
+    PageEvent events[PAGE_EVENTS_MAX + 1];
     int32_t nevents;
     bool scroll_asked, loaded;
     double ask_x, ask_y;
@@ -1085,11 +1575,12 @@ typedef struct Page {
 } Page;
 
 static yonder_scripts_t *page_scripts(const Page *p);
+static yonder_scripts_t *page_host(const Page *p);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
 {
     const Page *p = ctx;
-    return yonder_scripts_effects(p != NULL ? page_scripts(p) : NULL, node, out);
+    return yonder_scripts_effects(p != NULL ? page_host(p) : NULL, node, out);
 }
 
 // A tree's going, told to the page whose script effects it may read
@@ -1154,6 +1645,23 @@ static const os64_html_document_t *page_doc(const Page *p)
     return p->way.doc != NULL ? p->way.doc : p->plain;
 }
 
+// `p` shows `doc` from now on, NULL for none. Every assignment of a frame
+// Page's document is made here, so a frame's document names that Page in
+// its embedder slot exactly while the Page shows it, and a document the
+// Page leaves, which may outlive it (a cluster's), names none: what lets
+// page_of_doc answer a frame without a walk. A root is found by a compare
+// (page_of_doc), and its document's slot is not set. Called with the old
+// document still alive, since its slot is read.
+static void page_doc_set(Page *p, os64_html_document_t *doc)
+{
+    os64_html_document_t *old = p->way.doc;
+    if (old != NULL && old->embedder == p)
+        old->embedder = NULL;
+    p->way.doc = doc;
+    if (doc != NULL && p->parent != NULL)
+        doc->embedder = p;
+}
+
 static os64_page_t *page_model(const Page *p)
 {
     return p->way.model != NULL ? p->way.model : p->plain_model;
@@ -1164,19 +1672,21 @@ static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media
                         int32_t importer, int32_t import_index);
 
 // A sheet table's parses, records and element holds (on `doc`), and the
-// table.
-static void sheet_table_free(const os64_html_document_t *doc, Sheet *sheets, int32_t n)
+// table: each block by its first entry, then the list.
+static void sheet_table_free(const os64_html_document_t *doc, Sheet **sheets, int32_t n)
 {
     for (int32_t i = 0; i < n; i++) {
-        if (sheets[i].node != NULL)
-            os64_html_release(doc, sheets[i].node);
-        sheet_parse_release(sheets[i].source);
-        os64_free(sheets[i].url);
-        os64_free(sheets[i].asked);
-        os64_free(sheets[i].request.integrity);
-        os64_free(sheets[i].imports);
-        os64_free(sheets[i].child);
+        if (sheets[i]->node != NULL)
+            os64_html_release(doc, sheets[i]->node);
+        sheet_parse_release(sheets[i]->source);
+        os64_free(sheets[i]->url);
+        os64_free(sheets[i]->asked);
+        os64_free(sheets[i]->request.integrity);
+        os64_free(sheets[i]->imports);
+        os64_free(sheets[i]->child);
     }
+    for (int32_t i = 0; i < n; i += SHEETS_BLOCK)
+        os64_free(sheets[i]);
     os64_free(sheets);
 }
 
@@ -1298,22 +1808,50 @@ static uint64_t font_faces_digest(const garb_font_face_t *faces, int32_t n)
 #undef MIX
     return h;
 }
-static bool webfonts_newly_met(const Page *p, const garb_font_face_t *faces, int32_t nfaces);
+static bool webfonts_newly_met(WebFonts *t, Page *p, const garb_font_face_t *faces, int32_t nfaces);
+static WebFonts *webfonts_table_make(Page *p);
+static void frame_font_dependencies(Page *p, const garb_font_face_t *faces, int32_t n);
 // THE FONTS REVISION (a graft's input: layout_inputs) moves when what a
 // layout's font lists are made of moves: a face's file arriving, failing
 // or let go (where those happen), the `@font-face` rules changing, or a face
 // newly met by the document's characters that yonder could load
 // (webfonts_newly_met says why that changes text it does not draw). A
 // DOM change by itself moves nothing: the text it brings is in the dirty
-// part, laid out afresh with the lists as they stand.
-static void layout_font_dependencies(const Page *p)
+// part, laid out afresh with the lists as they stand. A frame's layout
+// judges the rules and characters of its own table
+// (frame_font_dependencies), so one laid out between two of its root's
+// layouts moves neither the root's digest nor its met set.
+static void layout_font_dependencies(Page *p)
 {
     const garb_font_face_t *faces = NULL;
     int32_t n = s_laying.cascade ? garb_cascade_font_faces(s_laying.cascade, &faces, NULL) : 0;
+    if (p->parent != NULL) {
+        frame_font_dependencies(p, faces, n);
+        return;
+    }
     uint64_t digest = font_faces_digest(faces, n);
     bool moved = digest != s_layout_resources.font_faces;
     s_layout_resources.font_faces = digest;
-    if (n > 0 && webfonts_newly_met(p, faces, n))
+    if (n > 0 && webfonts_newly_met(&s_web, p, faces, n))
+        moved = true;
+    if (moved)
+        layout_revision(&s_layout_resources.fonts);
+}
+
+// A frame's half of the above, against its document's table: made by the
+// first layout of that document whose cascade declares a face
+// (webfonts_table_make), its rules judged by its own digest and its
+// characters by its own met set. A frame with no table and no face judges
+// nothing: it has no lists of its own to change.
+static void frame_font_dependencies(Page *p, const garb_font_face_t *faces, int32_t n)
+{
+    WebFonts *t = p->web;
+    if (t == NULL && (n == 0 || (t = webfonts_table_make(p)) == NULL))
+        return;
+    uint64_t digest = font_faces_digest(faces, n);
+    bool moved = digest != t->font_faces;
+    t->font_faces = digest;
+    if (n > 0 && webfonts_newly_met(t, p, faces, n))
         moved = true;
     if (moved)
         layout_revision(&s_layout_resources.fonts);
@@ -1359,9 +1897,62 @@ static bool page_covered(const flow_box_t *b, flow_point_t scroll);
 // Whether an element other than the root is full screen: what is shown,
 // hit and scrolled is that element alone.
 static bool fs_layer(void);
+static void page_children_free(Page *p);
 
+// The page's picture table and what indexes it, freed and left empty: what
+// a page's going and a frame's new document (frame_document_leave) both let
+// go. What it has in the pool is cancelled first (pictures_leave).
+static void pictures_free(Page *p)
+{
+    for (int32_t i = 0; i < p->npics; i++) {
+        yonder_svg_document_free(p->pics[i].svg);
+        if(!p->pics[i].full || p->pics[i].image.pixels!=p->pics[i].full->image.pixels)
+            os64_image_free(&p->pics[i].image);
+        yonder_picture_backing_free(p->pics[i].full);
+        yonder_picture_backing_free(p->pics[i].encoded);
+        os64_image_sequence_free(p->pics[i].moving);
+        if(p->pics[i].address)yonder_picture_backing_free(p->pics[i].address);
+        else os64_free((char *)p->pics[i].url);
+    }
+    os64_free(p->pics);
+    os64_free(p->pic_slot);
+    os64_free(p->unasked_seen);
+    os64_free(p->pic_of);
+    os64_free(p->bg_of);
+    p->pics = NULL;
+    p->npics = p->cap_pics = 0;
+    p->pic_slot = NULL;
+    p->pic_slot_cap = 0;
+    p->unasked_seen = NULL;
+    p->unasked = p->unasked_cap = 0;
+    p->pic_of = p->bg_of = NULL;
+    p->nimage_map = p->nbackground_map = 0;
+    p->waiting = p->in_flight = p->next_pic = p->not_kept = p->resample_owed = 0;
+    p->kept_bytes = p->picture_url_bytes = 0;
+    p->sizes_said = false;
+}
+
+static void diag_frames(Page *p);
+static void diag_elements(yonder_diag_t *d, Page *p);
 static void page_clear(Page *p)
 {
+    // Its frames first, each with its own, while its document still is;
+    // a page with frames departs before they go, since its retire is what
+    // ends their hosts (scripts.c, children_end). Its frames' leaving owes
+    // it no `load`: its wait ends here. The departure write's frames line,
+    // and its look at the elements, which asks which iframes have a frame
+    // (diag_elements), are taken now, while they still are.
+    if (p->first_child != NULL) {
+        yonder_scripts_depart(p->scripts);
+        diag_frames(p);
+        if (p->diag != NULL) {
+            diag_elements(p->diag, p);
+            p->elements_seen_leaving = true;
+        }
+    }
+    p->frames_wait_set = p->frames_wait_due = 0;
+    p->frames_owed = false;
+    page_children_free(p);
     // A navigation leaves full screen (the page hears nothing: it is going),
     // before its tree goes, which the painter's top layer names a node of.
     fs_page_going(p);
@@ -1378,21 +1969,7 @@ static void page_clear(Page *p)
     diag_leave(p);
     yonder_svg_cache_free(p->svg_cache);
     p->svg_cache = NULL;
-    for (int32_t i = 0; i < p->npics; i++) {
-        yonder_svg_document_free(p->pics[i].svg);
-        if(!p->pics[i].full || p->pics[i].image.pixels!=p->pics[i].full->image.pixels)
-            os64_image_free(&p->pics[i].image);
-        yonder_picture_backing_free(p->pics[i].full);
-        yonder_picture_backing_free(p->pics[i].encoded);
-        os64_image_sequence_free(p->pics[i].moving);
-        if(p->pics[i].address)yonder_picture_backing_free(p->pics[i].address);
-        else os64_free((char *)p->pics[i].url);
-    }
-    os64_free(p->pics);
-    os64_free(p->pic_slot);
-    os64_free(p->unasked_seen);
-    os64_free(p->pic_of);
-    os64_free(p->bg_of);
+    pictures_free(p);
     for (int32_t i = 0; i < p->nbox_scrolls; i++)
         os64_html_release(page_doc(p), p->box_scrolls[i].node);
     for (int32_t i = 0; i < POSTERS_MAX; i++)
@@ -1408,10 +1985,17 @@ static void page_clear(Page *p)
     os64_page_free(p->plain_model);
     os64_html_document_free(p->plain);
     // The models borrow the scripts' control state, so they go first, then
-    // the state, then (in way_page_clear) the document under all of them.
+    // the holds on the document (the reader's opened details), then the
+    // state and the document under all of them, which may be a cluster's
+    // (yonder_scripts_document_free); way_page_clear is left the rest.
     os64_page_free(p->way.model);
     p->way.model = NULL;
-    os64_page_state_free(p->state);
+    for (int32_t i = 0; i < p->way.nflipped; i++)
+        os64_html_release(p->way.doc, p->way.flipped[i]);
+    p->way.nflipped = 0;
+    os64_html_document_t *doc = p->way.doc;
+    page_doc_set(p, NULL);
+    yonder_scripts_document_free(doc, p->state);
     way_page_clear(&p->way);
     os64_page_request_free(&p->sent);
     os64_free(p->box_scrolls);
@@ -1429,7 +2013,7 @@ static void page_clear(Page *p)
 static int32_t sheet_of(const Page *p, const os64_html_node_t *node)
 {
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].node == node && p->sheets[e].importer < 0 && !p->sheets[e].constructed)
+        if (p->sheets[e]->node == node && p->sheets[e]->importer < 0 && !p->sheets[e]->constructed)
             return e;
     return -1;
 }
@@ -1439,8 +2023,8 @@ static int32_t sheet_of(const Page *p, const os64_html_node_t *node)
 static int32_t sheet_constructed(const Page *p, const char *text, size_t length)
 {
     for (int32_t e = 0; e < p->nsheets; e++) {
-        const SheetParse *source = p->sheets[e].source;
-        if (p->sheets[e].constructed && source != NULL && source->inline_text != NULL &&
+        const SheetParse *source = p->sheets[e]->source;
+        if (p->sheets[e]->constructed && source != NULL && source->inline_text != NULL &&
             source->inline_len == length && os64_memcmp(source->inline_text, text, length) == 0)
             return e;
     }
@@ -1453,7 +2037,7 @@ static int32_t sheet_constructed(const Page *p, const char *text, size_t length)
 // only reads the sheets, so the page is const here.
 static int32_t sheet_emit(const Page *p, int32_t e, garb_sheet_in_t *in, int32_t *entry, int32_t *n)
 {
-    const Sheet *sh = &p->sheets[e];
+    const Sheet *sh = p->sheets[e];
     if (!sh->ready)
         return -1;
     int32_t kids[SHEET_IMPORTS_MAX], nkids = 0;
@@ -1467,7 +2051,7 @@ static int32_t sheet_emit(const Page *p, int32_t e, garb_sheet_in_t *in, int32_t
     in[at] = (garb_sheet_in_t){
         .sheet = &sh->source->parsed,
         .media = sh->media,
-        .via = sh->importer >= 0 ? &p->sheets[sh->importer].imports[sh->import_index] : NULL,
+        .via = sh->importer >= 0 ? &p->sheets[sh->importer]->imports[sh->import_index] : NULL,
     };
     for (int32_t k = 0; k < nkids; k++)
         in[kids[k]].parent = at;
@@ -1546,7 +2130,15 @@ static int32_t scale_zoom(int32_t v, uint32_t to, uint32_t from)
 }
 
 static bool page_model_refresh(Page *p);
-static void sheets_restage(Page *p);
+// A Page's sheet table, and what is counted and named with it.
+typedef struct {
+    Sheet **sheets;
+    int32_t nsheets, sheets_waiting, sheets_ready;
+    bool sheets_changed;
+    uint64_t serial;
+} SheetTable;
+static void sheets_restage(Page *p, SheetTable *kept);
+static void sheets_rejudge(Page *p);
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out);
 static bool script_intersections(void *opaque, os64_dom_intersection_t *items, size_t count,
@@ -1561,6 +2153,10 @@ static bool script_rebuild(void);
 
 // Window-owner count: a provider takes its delta to include layout retries.
 static uint64_t geometry_layout_total;
+// The layouts of root Pages among them: what keys s_web's characters
+// (webfonts_layout_now), so a frame laid out between two of the root's
+// lookups does not make the root count its characters again.
+static uint64_t s_root_layouts;
 
 // A script changed the page since it was last laid out to be shown: its
 // next layout is script_rebuild's staged one, and no other may be made of
@@ -1572,10 +2168,32 @@ static bool page_rebuild_owed(const Page *p)
 
 // Counts the trees any Page has been given, so a reader can tell a new
 // layout from the old one even where the new tree has the old one's
-// address; and the times boxes moved in the shown one with no new tree:
-// an animation's tick (tick_page), or a box that only moved, kept in it
-// (restyle_kept_shown). What intersections_turn reads for "something moved".
-static uint64_t s_trees_given, s_ticks_moved;
+// address; and the times boxes moved with no new tree, in the shown page
+// or in a frame that holds frames: an animation's tick, or a box that only
+// moved, kept in the tree it was in. What intersections_turn reads for
+// "something moved". And what moves what lies under it without a new tree
+// (the place stamp, PlaceStamp): the scrolls that moved a frame's view or
+// a box of any Page, and the times a Page lost what places the frames
+// inside it with no tree given in its place, its own tree freed or its
+// frame marked going.
+static uint64_t s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck;
+
+// An animation's work is on the stack: a tick, or a layout an animation
+// asked for, and everything either calls, whatever page it marks. Set
+// where that work begins and put back as it was where it ends
+// (motion_work_begin, motion_work_end), so work begun inside it stays
+// inside it; read where a whole mark is recorded (mark_whole) and where a
+// tree is given (page_tree_given).
+static bool s_motion_work;
+
+// Page `p` given a tree (tree_given), by an animation's work or not
+// (motion_tree_given).
+static void page_tree_given(Page *p)
+{
+    p->tree_given = ++s_trees_given;
+    if (s_motion_work)
+        p->motion_tree_given = p->tree_given;
+}
 
 // The tree a Page holds from now on, and with it the animations its layout
 // built (flow_timeline_commit): the old tree goes first, since it points
@@ -1588,7 +2206,7 @@ static void page_show(Page *p, flow_tree_t *tree)
     if (p->tree != tree)
         tree_free(p->tree);
     p->tree = tree;
-    s_trees_given++;
+    page_tree_given(p);
     flow_timeline_commit(&p->timeline, tree);
     webfonts_families_shown(p);
 }
@@ -1994,7 +2612,7 @@ static flow_tree_t *profile_flow_layout(Page *p, int32_t width)
     flow_tree_t *tree = flow_layout_incremental(page_doc(p), page_model(p), width, &s_env,
         p->restyle_from ? p->restyle_from : p->tree, track_geometry ? &inputs : NULL, &profile,
         enabled ? layout_clock : NULL, NULL);
-    yonder_scripts_tree_made(page_scripts(p), tree);
+    yonder_scripts_tree_made(page_host(p), tree);
     flow_reuse_stats_t reuse = flow_reuse_stats(tree);
     if (profile.reused || reuse.intrinsic_hits) {
         int64_t began = enabled ? os64_micros() : -1;
@@ -2078,15 +2696,14 @@ static flow_tree_t *profile_flow_layout(Page *p, int32_t width)
 }
 
 static yonder_scripts_t *page_scripts(const Page *p);
-static yonder_scripts_t *scripts_for(uint64_t serial);
+static yonder_scripts_t *page_host(const Page *p);
 // The blob URL store of the scripts `p` runs, wherever the page is in its
-// life (a page still on the stream has its scripts there): NULL without.
+// life (a page still on the stream has its scripts there, a frame's its
+// member: page_host): NULL without.
 static os64_dom_blob_store_t *page_blobs(const Page *p)
 {
-    yonder_scripts_t *host = page_scripts(p);
-    return yonder_scripts_blobs(host != NULL ? host : scripts_for(p->serial));
+    return yonder_scripts_blobs(page_host(p));
 }
-static const yonder_scripts_t *adoptions_host(const Page *p);
 static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, const os64_html_node_t *x);
 
 // The cascade's scopes (SHADOW_DOM.md § 6): every (cascade input, tree)
@@ -2179,8 +2796,8 @@ static bool page_scopes_group(PageScopes *s)
 
 // Every sheet `root` adopted, into `*buffer`, grown as the list needs
 // (`*cap` its room; the caller frees it): however many entries a root's
-// array holds, since entries of one text share one table entry and the
-// table's cap is on distinct texts. How many were written: with no memory
+// array holds, since entries of one text share one table entry, so the
+// array may be far longer than the table. How many were written: with no memory
 // to grow, those that fit.
 static size_t adopted_read(const yonder_scripts_t *scripts, const os64_html_node_t *root,
                            os64_dom_adopted_sheet_t **buffer, size_t *cap)
@@ -2599,17 +3216,20 @@ static void kept_read_check(const Page *p, const garb_cascade_t *built, const ga
 }
 
 static void measured_fallback(Page *p);
-static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
+static void frame_tree_goes(Page *c);
+// One layout of `p` over lists its caller lends it, each with room for
+// every entry of the table: the cascade's inputs (`in`), the entry each is
+// (`entry`), and for each entry the input a constructed sheet went in as
+// (`input_of`). A table entry goes in at most once, so no list outgrows
+// the table.
+static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim,
+                              garb_sheet_in_t *in, int32_t *entry, int32_t *input_of)
 {
-    if (page_rebuild_owed(p))
-        return false;
     garb_cascade_t *cascade = p->cascade;
-    int32_t entry[SHEETS_MAX] = {0};
     garb_env_t view = css_view(width, height, zoom);
     view.modern_off = !p->modern;
     view.scripting = p->scripting;
     int64_t began = s_layout_profile && layout_profile_diag(p) ? os64_micros() : -1;
-    garb_sheet_in_t in[SHEETS_MAX];
     int32_t n = 0;
     PageScopes ps = {0};
     bool paired = true;
@@ -2625,9 +3245,8 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // input once however many trees adopt it (CSSOM's final style sheets:
     // a tree's own, then its adopted ones).
     const os64_html_document_t *doc = page_doc(p);
-    const yonder_scripts_t *scripts = adoptions_host(p);
-    int32_t input_of[SHEETS_MAX];
-    for (int32_t e = 0; e < SHEETS_MAX; e++)
+    const yonder_scripts_t *scripts = page_host(p);
+    for (int32_t e = 0; e < p->nsheets; e++)
         input_of[e] = -1;
     os64_dom_adopted_sheet_t *adopted = NULL;
     size_t adopted_cap = 0;
@@ -2794,6 +3413,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     s_env.cascade = cascade;
     s_laying.cascade = cascade;
     s_laying.entry = entry;
+    s_laying.entries = n;
     s_env.scripting = p->scripting;
     // A page's sound lives in script's Modern Web runtime (libdom), so only
     // such a page has players to draw.
@@ -2807,6 +3427,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // An open frame's time, which the frame's other samples share.
     s_env.now_ms = animation_time_ms();
     geometry_layout_total++;
+    s_root_layouts += p->parent == NULL;
     // A script's change to the page on screen, staged beside it at its own
     // sizes: first the restyle kept in the shown tree (BRIEF_LAYOUT_NEEDS.md
     // N1), which writes paint-only changes into that tree and builds no
@@ -2825,10 +3446,18 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     // holds. Then both go, and the page is laid out once more in the whole
     // budget — the discarded tree's animations with it, since it was never
     // shown: the retry reads the timeline the page shows, as the first
-    // attempt did.
+    // attempt did. The old tree placed the moving frames inside it, whose
+    // places it strikes (s_places_struck); a frame's says all its going
+    // owes (frame_tree_goes), since a retry refused leaves the frame with
+    // no tree, and one laid out shows a tree its old one's widgets and
+    // pointer states do not stand at.
     if (fresh != NULL && flow_incomplete(fresh) && reclaim != NULL && reclaim->tree != NULL) {
         tree_free(fresh);
         if (p->restyle_from == reclaim->tree) p->restyle_from = NULL;
+        if (reclaim->parent != NULL)
+            frame_tree_goes(reclaim);
+        else
+            s_places_struck++;
         tree_free(reclaim->tree);
         reclaim->tree = NULL;
         if (reclaim != p) {
@@ -2836,12 +3465,14 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
             reclaim->cascade = NULL;
         }
         geometry_layout_total++;
+        s_root_layouts += p->parent == NULL;
         webfonts_layout_begins(p);
         fresh = profile_flow_layout(p, width);
     }
     s_env.cascade = NULL;
     s_laying.cascade = NULL;
     s_laying.entry = NULL;
+    s_laying.entries = 0;
     s_env.timeline = NULL;
     s_env.ticks = false;
     if (fresh == NULL) {
@@ -2891,7 +3522,7 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
     if (reclaim != NULL && reclaim != p) {
         tree_free(p->tree);
         p->tree = fresh;
-        s_trees_given++;
+        page_tree_given(p);
     } else {
         page_show(p, fresh);
     }
@@ -2899,13 +3530,52 @@ static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zo
         garb_cascade_free(p->cascade);
         p->cascade = cascade;
     }
-    os64_memcpy(p->cascade_entry, entry, sizeof(entry));
+    for (int32_t at = 0; at < n; at++)
+        p->sheets[at]->input_entry = entry[at];
     p->laid_width = width;
     p->laid_height = height;
     p->laid_zoom = zoom;
     p->laid_state = os64_page_state_version(os64_page_shared_state(page_model(p)));
+    p->laid_settings = layout_settings_now();
     p->sheets_changed = false;
     return true;
+}
+
+// The layout's lists are on this stack while the table has no more than
+// SHEETS_BLOCK entries, so a page of few sheets allocates nothing for
+// them; a longer table's come from the heap, in one piece, for the one
+// layout. Without that memory the layout is refused.
+static bool page_lay_out_run(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
+{
+    if (page_rebuild_owed(p))
+        return false;
+    garb_sheet_in_t in_few[SHEETS_BLOCK];
+    int32_t entry_few[SHEETS_BLOCK], input_few[SHEETS_BLOCK];
+    if (p->nsheets <= SHEETS_BLOCK)
+        return page_lay_out_over(p, width, height, zoom, reclaim, in_few, entry_few, input_few);
+    size_t room = (size_t)p->nsheets;
+    garb_sheet_in_t *in = os64_malloc(room * (sizeof(*in) + 2 * sizeof(int32_t)));
+    if (in == NULL)
+        return false;
+    int32_t *entry = (int32_t *)(in + room);
+    bool laid = page_lay_out_over(p, width, height, zoom, reclaim, in, entry, entry + room);
+    os64_free(in);
+    return laid;
+}
+
+// What `p`'s tree was laid out from that moves with no change to its
+// document, sheets, size or zoom: the form state, and the settings it was
+// laid out under (layout_settings_now). Why, for the record; NULL when
+// neither moved. The page on screen's restyle and a frame's layout ask it
+// alike.
+static const char *laid_view_moved(const Page *p)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(p));
+    if (state == NULL || os64_page_state_version(state) != p->laid_state)
+        return "restyle: the form state";
+    if (p->laid_settings != layout_settings_now())
+        return "restyle: the settings";
+    return NULL;
 }
 
 // Connected to `doc`: a node in a shadow tree is when its host is.
@@ -2983,6 +3653,11 @@ typedef struct {
     FormKind kind;
     const os64_html_node_t *node;   // stable across model indices
     const os64_html_document_t *document; // owns the widget's node hold
+    // The Page of the page on screen's tree whose document the control is
+    // in: the root, or a frame (forms_build). Its model, tree and document
+    // are the widget's; the widget goes before that document does
+    // (forms_scrub).
+    Page *page;
     char synced[512], model_text[512];
     size_t synced_len, model_text_len;
     bool presented;
@@ -3060,17 +3735,24 @@ typedef struct {
 // A person's input waiting to be dispatched as a DOM event (inputs_run).
 typedef enum {
     IN_MOUSEDOWN, IN_MOUSEUP, IN_CLICK, IN_OVER, IN_OUT, IN_MOVE, IN_BUTTON, IN_IMPLICIT,
-    IN_CHECK, IN_LIST, IN_INPUT, IN_FOCUS, IN_BLUR, IN_CHANGE
+    IN_CHECK, IN_LIST, IN_INPUT, IN_FOCUS, IN_BLUR, IN_CHANGE,
+    IN_WFOCUS, IN_WBLUR                 // at the document's window (focus_page_move)
 } InputKind;
 
 typedef struct {
     InputKind kind;
-    const os64_html_node_t *node;       // held, in `doc`
+    // The document of the page on screen's tree it is for: the root's, or a
+    // frame's (frames_input.inc), NULL once input_scrub let it go.
+    struct Page *page;
+    const os64_html_node_t *node;       // held, in `doc`; NULL at the window
     // held: over/out's other node, a click's link, a focus change's other
     // node, a button's click target (button_clicked)
     const os64_html_node_t *related;
     const os64_html_document_t *doc;
     int32_t x, y;                       // window coordinates, for a mouse event
+    // A frame's mouse event: the point in its viewport and its document,
+    // in its tree's pixels (page_hit_deep's).
+    int32_t view_x, view_y, doc_x, doc_y;
     uint8_t was;                        // IN_CHECK: the box before the click (WAS_*)
     bool held;                          // the primary button was down as it was queued
     uint64_t tick;                      // the window event's enqueue tick, 0 if none (s_event_tick)
@@ -3150,6 +3832,9 @@ static struct {
     bool pending_replays;
     const char *pending_refused;
     char pending_referrer[OS64_FETCH_URL_MAX];
+    // The origin of the document that asked, its request's initiator
+    // (trip_send), kept with its address for the same reason.
+    way_origin_t pending_initiator;
 
     char field_buf[1024];
     char status_text[512];
@@ -3219,8 +3904,9 @@ static struct {
     // mailbox. Its mailbox is held here while it is current; a bell from
     // any other is not read. `kind`, `crumb` and `fragment` are what
     // arriving needs; `sent` is the window's own copy of a form being sent,
-    // kept for the page that comes back (Reload sends it again).
-    struct {
+    // kept for the page that comes back (Reload sends it again). The type
+    // is Stream (named below `g`), and this the window's one.
+    struct Stream {
         bool active;
         yonder_mail_t *mail;
         NavKind kind;
@@ -3290,7 +3976,8 @@ static struct {
         size_t local_len, local_at;
     } stream;
     uint64_t generation;
-    // Which page is on screen, so a picture finished for another is let go.
+    // Which page is on screen, counted as each arrives, so what was kept for
+    // the one before (its title, its pointer menu) is known to be stale.
     uint64_t page_serial;
     uint64_t pages_made;            // the last Page.serial handed out
     uint64_t documents_made;        // the last Page.document handed out
@@ -3374,25 +4061,10 @@ static struct {
     // pictures_settle, and when it finished.
     uint64_t laid_ms;
     os64_ticks_t laid_at;
-    // The shown page's last frame for an animation (motion_tick, then
-    // motion_painted): when its layout began and when it ended, in
-    // yonder_now_ms's milliseconds, and what it cost in microseconds,
-    // `motion_began_us` on os64_micros' clock. `motion_laid` is false until
-    // the page has had one; `motion_painting` while its paint is to come.
-    // `motion_pause`: what the status row says the cost rule stopped, before
-    // whatever it says (status_set) — empty while it stops nothing
-    // (motion_paused_why, motion_pause_said).
-    bool motion_laid, motion_painting;
+    // What the status row says the cost rule stopped of the shown page's
+    // animations (Page.motion), before whatever it says (status_set) —
+    // empty while it stops nothing (motion_paused_why, motion_pause_said).
     char motion_pause[96];
-    uint64_t motion_began, motion_ended, motion_us;
-    int64_t motion_began_us;
-    // The same of its last tick (tick_page, then motion_painted): what the
-    // animations that tick between layouts cost, held to the cost rule apart
-    // from the layouts (PILE3.md § Animations in place). `tick_us` is
-    // UINT64_MAX after a tick that found no room and no layout to stand in.
-    bool ticked, tick_painting;
-    uint64_t tick_began, tick_ended, tick_us;
-    int64_t tick_began_us;
     // A script frame includes callbacks, their rebuild and the final paint;
     // its successor waits for another frame of the display. Missed frames
     // do not accumulate.
@@ -3436,6 +4108,3036 @@ static struct {
     uint8_t cancelled_arrow_bursts;
 } g;   // zeroed: the session's histories are large, and .data would carry them in the file
 
+// A page arriving: its parse, its scripts until it has arrived, its record.
+typedef struct Stream Stream;
+
+// ── The page tree (IFRAME.md § The Page tree) ──────────────────────────
+//
+// Every Page the window holds, visited once each: the roots in their roles
+// — the page on screen, the one stream_finish holds for its
+// DOMContentLoaded (its own local, so a root of its own), the one waiting
+// for its sheets, the one arriving — and under each its frames, depth
+// first by the links. A root is skipped should it be another's slot. The
+// walk allocates nothing, and with no frames costs a test or two a role.
+typedef struct {
+    Page *roots[4];
+    int32_t nroots, next;
+    Page *at;
+} PageWalk;
+
+// The walks begun (page_walk_first; the host's cases read it).
+static uint64_t s_page_walks;
+
+static Page *page_walk_next(PageWalk *w)
+{
+    Page *p = w->at;
+    if (p != NULL && p->first_child != NULL)
+        return w->at = p->first_child;
+    // Up to the nearest next sibling, never past the root.
+    for (; p != NULL && p->parent != NULL; p = p->parent)
+        if (p->next_sibling != NULL)
+            return w->at = p->next_sibling;
+    return w->at = w->next < w->nroots ? w->roots[w->next++] : NULL;
+}
+
+// The roots in their roles, in the walk's order, into `roots`: on screen,
+// held by stream_finish, waiting for its sheets, arriving. Their count. A
+// root parked anywhere else (a page_move's local) is none of them.
+static int32_t page_roots(Page *roots[4])
+{
+    int32_t n = 0;
+    roots[n++] = &g.page;
+    Page *held = g.finishing.page;
+    if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page)
+        roots[n++] = held;
+    if (g.coming.active)
+        roots[n++] = &g.coming.page;
+    if (g.stream.active)
+        roots[n++] = &g.stream.page;
+    return n;
+}
+
+static Page *page_walk_first(PageWalk *w)
+{
+    s_page_walks++;
+    w->nroots = page_roots(w->roots);
+    w->next = 0;
+    w->at = NULL;
+    return page_walk_next(w);
+}
+
+// The Page whose sheet table `serial` names (Page.serial; the stream's own
+// while its page arrives), NULL for none: a sheet's job's owner.
+static Page *page_of_serial(uint64_t serial)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if ((p == &g.stream.page ? g.stream.serial : p->serial) == serial)
+            return p;
+    return NULL;
+}
+
+// The Page `identity` names (Page.identity), NULL for none: a picture's or
+// a web font's job's owner.
+static Page *page_of_identity(uint64_t identity)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (p->identity == identity)
+            return p;
+    return NULL;
+}
+
+// `to` takes `from`'s frames, which name it as their parent from now on,
+// with the counts that go with them: the frames in its tree, those its
+// `load` waits for (frame_count_join; frames born while the page streamed
+// joined the stream's Page), those with controls (frames_with_controls),
+// those owing a view step (frame_view_owe), the mark of its steps nobody
+// heard (Page.frames_owed), the list of those with motion to show
+// (Page.frames_moving), and what its frames' web fonts hold (Page.web);
+// `from` holds none.
+static void page_children_move(Page *to, Page *from)
+{
+    to->first_child = from->first_child;
+    to->frames_count = from->frames_count;
+    to->frames_loading = from->frames_loading;
+    to->frames_with_controls = from->frames_with_controls;
+    to->frames_view_owed = from->frames_view_owed;
+    to->frames_owed = from->frames_owed;
+    to->frames_moving = from->frames_moving;
+    to->frame_font_files = from->frame_font_files;
+    to->frame_font_held = from->frame_font_held;
+    to->frame_font_bytes = from->frame_font_bytes;
+    from->first_child = NULL;
+    from->frames_count = 0;
+    from->frames_loading = 0;
+    from->frames_with_controls = 0;
+    from->frames_view_owed = 0;
+    from->frames_owed = false;
+    from->frames_moving = NULL;
+    from->frame_font_files = 0;
+    from->frame_font_held = 0;
+    from->frame_font_bytes = 0;
+    for (Page *c = to->first_child; c != NULL; c = c->next_sibling)
+        c->parent = to;
+}
+
+// A Page moved whole into another slot, its frames with it; `from` is left
+// empty.
+static void page_move(Page *to, Page *from)
+{
+    *to = *from;
+    page_children_move(to, from);
+    os64_memset(from, 0, sizeof(*from));
+}
+
+// The root of the tree `p` is in.
+static Page *page_root(Page *p)
+{
+    while (p->parent != NULL)
+        p = p->parent;
+    return p;
+}
+
+// Frame `c` put on its root's list of frames with motion to show (`on`),
+// first, or taken off it (Page.frames_moving). Taking it off walks the
+// list, which holds the frames that move and no others. Either way its
+// place is judged afresh when next asked (frame_place). Off it, a frame
+// owes its animations nothing: a layout they asked for is not made for
+// them, and a frame whose paint was to come ends now, its cost the last
+// it had.
+static void frame_moving_set(Page *c, bool on)
+{
+    if (c->parent == NULL || c->moving == on)
+        return;
+    Page *root = page_root(c);
+    if (on) {
+        c->moving_next = root->frames_moving;
+        root->frames_moving = c;
+    } else {
+        Page **at = &root->frames_moving;
+        while (*at != NULL && *at != c)
+            at = &(*at)->moving_next;
+        if (*at == c)
+            *at = c->moving_next;
+        c->moving_next = NULL;
+        c->motion_owed = c->motion_owed_tick = false;
+        c->motion_carried = 0;
+        c->motion.layout.painting = c->motion.tick.painting = false;
+    }
+    c->place.judged = c->place.came_in = false;
+    c->moving = on;
+}
+
+// A new frame of `parent`'s, last among its frames, filling `frame`, a
+// node of `doc` (the parent's document), which it holds: an empty Page with
+// numbers of its own, its document and anything else the caller's to give
+// it. NULL with no memory.
+static Page *page_child_new(Page *parent, const os64_html_document_t *doc, const os64_html_node_t *frame)
+{
+    Page *child = os64_calloc(1, sizeof(*child));
+    if (child == NULL)
+        return NULL;
+    child->serial = child->identity = ++g.pages_made;
+    child->parent = parent;
+    child->frame = frame;
+    child->frame_doc = doc;
+    if (frame != NULL)
+        os64_html_hold(doc, frame);
+    Page **last = &parent->first_child;
+    while (*last != NULL)
+        last = &(*last)->next_sibling;
+    *last = child;
+    page_root(parent)->frames_count++;
+    return child;
+}
+
+static void sheets_leave(Page *p);
+static void pictures_leave(Page *p);
+static void pictures_start(Page *p);
+static void css_pictures(Page *p);
+static void preloads_start(Page *p);
+static bool sheet_add(void *page, const os64_page_sheet_t *one);
+static void sheets_start(Page *p);
+static void image_page(os64_html_parser_t *parser, const char *url);
+static void frame_document_leave(Page *c);
+static void input_scrub(Page *c, bool freed);
+static void input_treeless(Page *c);
+static void input_going(Page *c);
+static void frame_forms_moved(Page *c);
+static void frame_load_end(Page *c, bool keep);
+static void frames_mark(Page *c, const os64_gui_rect_t *r);
+static void frame_view_paid(Page *c);
+static flow_point_t page_scroll(const Page *p);
+static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to);
+static void frame_parse_over(Page *c);
+typedef enum { FRAME_LEAVES_LOADED, FRAME_LEAVES_DEPARTED, FRAME_LEAVES_WAIT_RAN_OUT } frame_leaves_t;
+static void frame_count_leave(Page *c, frame_leaves_t why);
+static void frame_count_join(Page *c);
+static void page_mark(yonder_scripts_t *host, os64_dom_milestone_t which);
+static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap);
+static uint64_t counter_per_ms(void);
+static uint64_t cost_layout_ticks(void);
+static uint64_t counter_us(uint64_t ticks);
+static void motion_begin(void);
+static void motion_own(MotionFrame *f, uint64_t ticks);
+
+// Pages marked going and not yet freed (frames_going, page_child_free):
+// frames_settle runs while any is.
+static int32_t s_frames_going;
+// Frame Pages freed, since the program started: the frames' rendering
+// phases' sign that a step freed Pages their snapshot names
+// (frames_rendering_part).
+static uint64_t s_frames_freed;
+
+// The Page after `p` among `root`'s frames, depth first (`root` itself
+// gives its first frame); NULL past the last.
+static const Page *frames_next_in(const Page *root, const Page *p)
+{
+    if (p->first_child != NULL)
+        return p->first_child;
+    for (; p != root; p = p->parent)
+        if (p->next_sibling != NULL)
+            return p->next_sibling;
+    return NULL;
+}
+
+// A frame taken out of its parent's list and freed, out of its parent's
+// load count first if it is still in it, then its own frames
+// (they hold nodes of its document), then what it gathered of that
+// document (frame_document_leave: its sheets and preloads hold nodes of it
+// too, and what it has out is cancelled), then its load ended, which takes
+// a document still being parsed with it (frame_load_end): its host freed
+// (its departure has answered true:
+// frames_depart, or its root's retire), its hold on its element released,
+// and its document freed unless it is the cluster's, which frees it with
+// the page. A going frame leaves the going count here, whichever path
+// frees it, a frame owing its view step its root's count of those
+// (frame_view_paid), and the input states naming it let it go
+// (input_scrub).
+static void page_child_free(Page *child)
+{
+    frame_count_leave(child, FRAME_LEAVES_DEPARTED);
+    page_root(child)->frames_count--;
+    frame_view_paid(child);
+    Page **at = &child->parent->first_child;
+    while (*at != child)
+        at = &(*at)->next_sibling;
+    *at = child->next_sibling;
+    if (child->frame_going)
+        s_frames_going--;
+    s_frames_freed++;
+    page_children_free(child);
+    input_scrub(child, true);
+    frame_document_leave(child);
+    frame_load_end(child, false);
+    yonder_frame_free(child->frame_host);
+    child->frame_host = NULL;
+    if (child->frame != NULL)
+        os64_html_release(child->frame_doc, child->frame);
+    if (child->frame_doc_cluster) {
+        page_doc_set(child, NULL);
+        child->state = NULL;
+    }
+    yonder_paint_cache_free(child->frame_paint_cache);
+    child->frame_paint_cache = NULL;
+    os64_free(child->frame_asker);
+    child->frame_asker = NULL;
+    page_clear(child);
+    os64_free(child);
+}
+
+static void page_children_free(Page *p)
+{
+    while (p->first_child != NULL)
+        page_child_free(p->first_child);
+}
+
+// ── Frames (IFRAME.md § The Page tree; F.7.4 and F.7.6) ─────────────────
+//
+// With `frames` on, every connected iframe of a Page's document has a child
+// Page by the end of the pass that connected it, whether or not anything is
+// laid out (all but a sandboxed or srcdoc one: frames_iframe): born (P)
+// with an about:blank document and state and no host, and navigating at
+// once to its `src` (§ A frame's load, below).
+// frames_turn, once a pass after the last step that can run script,
+// compares each Page's document's placement stamp (os64_html_iframe_placed)
+// with the one its frames were last matched at, and only when it moved
+// walks that document once (frames_match): a Page with no iframe pays one
+// load a pass. Script touching a frame first births it inside the host's
+// hook (frame_wanted), which admits it (L: a binding and a context in the
+// root's cluster, yonder_frame_admit) or says once on the root's record
+// why not (R; libdom remembers the refusal on the element, so the hook is
+// not asked again until the element is put back). With scripts off a
+// Page never has a host.
+//
+// A frame goes when its element leaves the document (the walk does not
+// find it) or its context reads removed (libdom marks a removed or moved
+// frame at the removal, so script sees it at once): marked `frame_going`
+// and settled at the end of the pass (frames_settle), its host and its
+// frames' hosts departed first (discard, then finish; a BUSY waits for a
+// later pass), then the Page freed. One whose element is still connected
+// (it moved) is born again, unless it has since gained a `sandbox` or a
+// `srcdoc`. A LIVE frame's timers, messages, animations' update step and
+// animation frames run in the window's turns (realms_task,
+// frames_rendering_part). With the switch off none of this runs.
+
+// frames_match's walks, since the program started (the host's cases count
+// them: a page with no iframe makes none).
+static uint64_t s_frames_walks;
+
+// WHAT A FRAME MAY OWE (§ A frame's subresources), the loads' owed mark's
+// shape (s_frame_loads_owed): set by whatever can change what a frame's
+// Page must gather: a commit (frame_document_leave), a step of a frame's
+// load, a script task (any task may write into a same-origin frame's
+// document), and a sheet or a picture of a frame's arriving (frame_owes).
+// Each comes earlier in a pass than frames_resources (an arrival is heard
+// with the bells, a commit at the latest in the frames' turn), which
+// spends the mark and walks the frames only when it was set, so an idle
+// pass costs one compare however many frames there are, and needs no bell
+// of its own; `s_frames_gather_walks` counts its walks (the host's cases
+// do).
+static bool s_frames_owed;
+static uint64_t s_frames_gather_walks;
+
+// WHAT MAY OWE A FRAME A LAYOUT (§ A frame's layout), the same shape: set
+// by any event that can change what a frame's layout reads (its parent's
+// boxes, its document, sheets, pictures, form state, or the end of its
+// sheets' wait) and spent by frames_lay_out. Set before that step in a
+// pass, it is answered in the same pass; set after it, only in the next,
+// so a setter running after that step makes sure a next pass comes (by
+// BELL_FRAMES, or by being an arrival, which wakes the loop). A script
+// task does not set it:
+// what a task changes in a frame's document reaches it through the
+// gathering. `s_frames_sheets_due` is the soonest a frame's first layout
+// stops waiting for its sheets, 0 for none, which pictures_schedule turns
+// into the mark when it passes; `s_frames_layout_walks` counts the walks,
+// `s_frames_laid` the frames laid out and `s_frames_box_lookups` the
+// frames' boxes looked up in their parents' trees (the host's cases read
+// them).
+static bool s_frames_layout_owed;
+static uint64_t s_frames_sheets_due, s_frames_layout_walks, s_frames_laid, s_frames_box_lookups;
+// A frame's paint and scroll: the frames' documents painted into their
+// boxes (pane_frame), the frames' views a person's wheel or keys moved, and the
+// times the axes a person may scroll a frame on were decided
+// (frame_person_decide) (the host's cases read them).
+static uint64_t s_frames_painted, s_frames_scrolled, s_frames_person_decided;
+// The frames' views read (frame_view) and their view steps run
+// (frame_view_turn) (the host's cases read them).
+static uint64_t s_frames_view_reads, s_frames_view_steps;
+
+// Something frame `c`'s scripts hear through its view may have moved: its
+// laid size, zoom or settings (frame_lay_out), or its scroll
+// (frame_scroll_set). Marked here and counted at its root, so its view
+// step runs in a turn of its once due (frame_view_due, frame_view_turn),
+// and a tree with nothing marked asks no frame's view. A frame whose host
+// cannot take a turn (none, or ended with its root's retire) is never
+// marked, so no mark waits for a turn that will not come.
+static void frame_view_owe(Page *c)
+{
+    if (c->frame_view_owed || !yonder_scripts_alive(yonder_frame_member(c->frame_host)))
+        return;
+    c->frame_view_owed = true;
+    page_root(c)->frames_view_owed++;
+}
+
+// `c`'s view step done: its mark cleared, and its root's count with it.
+static void frame_view_paid(Page *c)
+{
+    if (!c->frame_view_owed)
+        return;
+    c->frame_view_owed = false;
+    page_root(c)->frames_view_owed--;
+}
+
+// Whether `c`'s owed view step may run now: at most once a rendering
+// opportunity, by the root's own pacing asked of the frame's member
+// (yonder_scripts_view_due), so a view that is owed again at every step (a
+// scroll listener that scrolls) never passes over the frame's queued task
+// twice running. One that is owed and not yet due is a deadline the loop
+// wakes for (yonder_scripts_view_due_at). A mark whose frame has no live
+// host to ask is due at once, so its turn pays it (frame_view_turn).
+// `now` is the pass's reading (pass_ms): judging a frame reads no clock.
+static bool frame_view_due(const Page *c, uint64_t now)
+{
+    const yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    return c->frame_view_owed && (!yonder_scripts_alive(m) || yonder_scripts_view_due_at(m) == UINT64_MAX ||
+                                  yonder_scripts_view_due(m, now));
+}
+
+// The document holding `p`'s frames: the parse's while the page arrives
+// (what stream_page gives its Page, read without its copies).
+static os64_html_document_t *frames_doc(Page *p)
+{
+    if (p != &g.stream.page)
+        return p->way.doc;
+    return g.stream.parser != NULL ? os64_html_parser_document(g.stream.parser) : NULL;
+}
+
+// The record of the root `p` belongs to.
+static yonder_diag_t *frames_diag(Page *p)
+{
+    while (p->parent != NULL)
+        p = p->parent;
+    return p == &g.stream.page ? g.stream.diag : p->diag;
+}
+
+// An HTML iframe that gets a Page: not one with a `sandbox` or a `srcdoc`
+// attribute, which F.7 leaves without a frame (srcdoc is F.12's, sandbox
+// F.13's), as the attributes read when the walk or the hook meets it: the
+// hook refuses one, which libdom remembers as it remembers any refusal.
+static bool frames_iframe(const os64_html_node_t *n)
+{
+    return n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&
+           os64_html_attr(n, "sandbox") == NULL && os64_html_attr(n, "srcdoc") == NULL;
+}
+
+// Whether `n` is connected (shadow-including) in `doc`.
+static bool frames_connected(const os64_html_document_t *doc, const os64_html_node_t *n)
+{
+    return os64_html_node_document(n) == doc->document && os64_html_shadow_including_root(n) == doc->document;
+}
+
+// `p`'s frame for `element` that is not going, NULL for none.
+static Page *frames_child_of(Page *p, const os64_html_node_t *element)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (c->frame == element && !c->frame_going)
+            return c;
+    return NULL;
+}
+
+// WHO ASKS A NAVIGATION (page_navigate): `from` and `origin`, the address
+// and origin of the document that asked as they were at its ask
+// (yonder_navigation_t), its Referer and the request's initiator, which
+// outlive that document (NULL `from`: the target's parent for a frame, the
+// target itself for a root, as they are now);
+// `by_person`, a person's input on it asked rather than the page itself,
+// which a root's request carries (WAY_BY_PERSON) and a frame's load does
+// not, its request having no such bit until F.10.3 adds one;
+// `replace`, the navigation replaces the target's entry, as libdom decided
+// it (replace(), or the target not yet loaded and no activation);
+// `replace_asked`, replace() itself, the one of the two a fragment
+// navigation obeys (page_go_url). A frame's navigations step no history
+// either way (DEBTS.md).
+typedef struct {
+    const char *from;
+    const way_origin_t *origin;
+    bool by_person, replace, replace_asked;
+} PageAsk;
+
+static void frame_navigate(Page *c);
+static void page_origin(Page *p, way_origin_t *out);
+
+// A P frame of `p`'s for `element`, a node of `doc`, its about:blank
+// document of `p`'s origin, which then navigates to the element's `src` as
+// it reads now (frame_navigate): the birth is what reads it, so the
+// element's src mark is cleared. NULL with no memory: the next walk, or the
+// next touch, tries again.
+static Page *frames_birth(Page *p, const os64_html_document_t *doc, const os64_html_node_t *element)
+{
+    os64_html_document_t *blank = parse_file((const uint8_t *)"", 0, p->scripting);
+    os64_page_state_t *state = blank != NULL ? os64_page_state_create(blank, 0) : NULL;
+    Page *child = state != NULL ? page_child_new(p, doc, element) : NULL;
+    if (child == NULL) {
+        os64_page_state_free(state);
+        os64_html_document_free(blank);
+        return NULL;
+    }
+    page_doc_set(child, blank);
+    child->state = state;
+    child->scripting = p->scripting;
+    child->modern = p->modern;
+    os64_strcopy(child->way.url, sizeof(child->way.url), "about:blank");
+    child->frame_seen = true;
+    page_origin(p, &child->frame_origin);
+    child->frame_inherits = true;
+    os64_html_iframe_src_clear(element);
+    frame_navigate(child);
+    return child;
+}
+
+// Whether `p` is gone for input: it, or a frame round it, is going. A
+// frame inside a going frame is not marked itself, and is gone with it.
+static bool page_gone_for_input(const Page *p)
+{
+    for (; p != NULL && p->parent != NULL; p = p->parent)
+        if (p->frame_going)
+            return true;
+    return false;
+}
+
+// `c` is going (frames_settle frees it once its host has departed): it
+// leaves its parent's count now, so no `load` waits on a frame that is
+// leaving, for input it is gone now (input_going), and what it placed of
+// the moving frames inside it is struck (s_places_struck).
+static void frames_going(Page *c)
+{
+    frame_count_leave(c, FRAME_LEAVES_DEPARTED);
+    if (!c->frame_going) {
+        c->frame_going = true;
+        s_frames_going++;
+        s_places_struck++;
+        input_going(c);
+    }
+}
+
+// `doc`'s connected iframes matched to `p`'s frames: births for the new
+// ones, and the ones no longer found marked going.
+static void frames_match(Page *p, const os64_html_document_t *doc)
+{
+    s_frames_walks++;
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        c->frame_seen = false;
+    const os64_html_node_t *root = doc->document;
+    for (const os64_html_node_t *n = root; n != NULL; n = os64_html_shadow_including_next(root, n)) {
+        if (!frames_iframe(n))
+            continue;
+        Page *c = frames_child_of(p, n);
+        if (c != NULL)
+            c->frame_seen = true;
+        else
+            (void)frames_birth(p, doc, n);
+    }
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (!c->frame_seen)
+            frames_going(c);
+}
+
+// `p`'s frames, and theirs, whose contexts read removed, marked going.
+static void frames_mark_removed(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        if (yonder_frame_removed(c->frame_host))
+            frames_going(c);
+        frames_mark_removed(c);
+    }
+}
+
+// The axes a person may scroll FRAME `c`'s view on, kept in its Page
+// (frame_person): none when its element says `scrolling` is no, off or
+// noscroll (HTML's rendering of frames, ASCII case folded), nor while it
+// has no tree; else each axis whose view overflow is not hidden or clip —
+// its root element's, or its body's when its root's is visible on both
+// axes (CSS Overflow 3 § 3.3). A fragment, and a script, scroll it either
+// way, as they do a hidden box. True when the answer changed.
+#define FRAME_PERSON_X 1
+#define FRAME_PERSON_Y 2
+static bool frame_person_decide(Page *c)
+{
+    uint8_t was = c->frame_person;
+    c->frame_person = 0;
+    const os64_html_attr_t *no = c->frame != NULL ? os64_html_attr(c->frame, "scrolling") : NULL;
+    const flow_box_t *root = c->tree != NULL ? flow_root(c->tree) : NULL;
+    if (root != NULL && (no == NULL || (!os64_streq_nocase(no->value, "no") && !os64_streq_nocase(no->value, "off") &&
+                                        !os64_streq_nocase(no->value, "noscroll")))) {
+        const flow_style_t *s = root->style;
+        if (s->overflow_x == FLOW_OVERFLOW_VISIBLE && s->overflow_y == FLOW_OVERFLOW_VISIBLE)
+            for (const flow_box_t *b = root->first; b != NULL; b = b->next)
+                if (b->node != NULL && b->node->kind == OS64_HTML_ELEMENT && b->node->tag == OS64_HTML_TAG_BODY &&
+                    b->pseudo == 0) {
+                    s = b->style;
+                    break;
+                }
+        if (s->overflow_x != FLOW_OVERFLOW_HIDDEN && s->overflow_x != FLOW_OVERFLOW_CLIP)
+            c->frame_person |= FRAME_PERSON_X;
+        if (s->overflow_y != FLOW_OVERFLOW_HIDDEN && s->overflow_y != FLOW_OVERFLOW_CLIP)
+            c->frame_person |= FRAME_PERSON_Y;
+    }
+    s_frames_person_decided++;
+    return c->frame_person != was;
+}
+
+// Each Page's frames matched to its document when its placement stamp
+// moved; then, when its src stamp moved, each frame whose element is
+// marked navigates (a `src` set, to any value, or removed), its mark
+// cleared; then, when its document's version moved, the axes a person may
+// scroll each frame on are decided again, a frame whose answer changed
+// marked so its bars follow.
+static void frames_follow(Page *p)
+{
+    os64_html_document_t *doc = p->frame_going ? NULL : frames_doc(p);
+    if (doc != NULL) {
+        uint64_t placed = os64_html_iframe_placed(doc);
+        if (placed != p->frames_placed) {
+            p->frames_placed = placed;
+            frames_match(p, doc);
+        }
+        // A `src` set is the frame's last ask, so its request still waiting
+        // goes (os64_dom_context_navigation_cancel): a request asked after
+        // the set would have cleared the mark.
+        uint64_t src = os64_html_iframe_src_stamp(doc);
+        if (src != p->frames_src) {
+            p->frames_src = src;
+            for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+                if (!c->frame_going && os64_html_iframe_src_marked(c->frame)) {
+                    os64_html_iframe_src_clear(c->frame);
+                    os64_dom_context_navigation_cancel(yonder_frame_context(c->frame_host));
+                    frame_navigate(c);
+                }
+        }
+        uint64_t version = os64_html_version(doc);
+        if (version != p->frames_version) {
+            p->frames_version = version;
+            for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+                if (!c->frame_going && frame_person_decide(c) && c->tree != NULL)
+                    frames_mark(c, NULL);
+        }
+    }
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        frames_follow(c);
+}
+
+// One step of the departure of `c`'s host and of every host below it;
+// true once all may be freed.
+static bool frames_depart(Page *c)
+{
+    bool done = yonder_frame_depart(c->frame_host);
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling)
+        done = frames_depart(k) && done;
+    return done;
+}
+
+// The going frames of `p`, and of its frames, freed once their hosts have
+// departed; one whose element is still connected, and still an iframe
+// that gets a Page (frames_iframe), is born again.
+static void frames_settle(Page *p)
+{
+    for (Page *c = p->first_child, *next; c != NULL; c = next) {
+        next = c->next_sibling;
+        if (!c->frame_going) {
+            frames_settle(c);
+            continue;
+        }
+        if (!frames_depart(c))
+            continue;
+        const os64_html_node_t *element = c->frame;
+        const os64_html_document_t *doc = c->frame_doc;
+        bool again = element != NULL && frames_iframe(element) && frames_connected(doc, element);
+        if (again)
+            os64_html_hold(doc, element);       // past the Page's release, for the birth
+        page_child_free(c);
+        if (again) {
+            if (frames_child_of(p, element) == NULL)
+                (void)frames_birth(p, doc, element);
+            os64_html_release(doc, element);
+        }
+    }
+}
+
+static void frames_unheard_turn(Page *root);
+static bool frames_heard(Page *root);
+static void frames_navigations(Page *root);
+// A root's host retired or was freed while its tree stayed (a runaway
+// script: task_said; the page departing; the scripts setting turned off):
+// the frames' turn marks every root nobody hears (frames_turn), so what
+// its frames still owe is done there.
+static bool s_frames_hosts_moved;
+
+// THE FRAMES' TURN: at the end of the pass, after the last step that can
+// run script. For each root: a root whose frame's finish said its runtime
+// failed retires now; frames whose contexts read removed (the cluster's
+// count moved) are marked going; each Page's frames follow its document;
+// the navigations its policy accepted are performed (frames_navigations,
+// one compare when none was); while any Page is going, the going are
+// settled. A navigation is performed from the address and origin its
+// asker had at the ask, which the request carries, so an asker that this
+// turn's following empties or replaces, or its settling frees, changes
+// nothing about it (Firefox performs a removed asker's too). And a tree
+// nobody hears has its steps done while its mark is up (frames_unheard_turn), one
+// compare a root when it is not. A host that retired or went this pass
+// (s_frames_hosts_moved) puts up the mark of every root nobody hears now,
+// and pays its frames' view steps (frame_view_paid).
+static void frames_turn(void)
+{
+    if (!s_frames_switch)
+        return;
+    PageWalk w;
+    (void)page_walk_first(&w);
+    for (int32_t i = 0; i < w.nroots; i++) {
+        Page *root = w.roots[i];
+        yonder_scripts_t *host = page_scripts(root);
+        if (yonder_scripts_frames_failed(host)) {
+            yonder_scripts_depart(host);
+            s_frames_hosts_moved = true;
+        }
+        uint64_t removed = yonder_scripts_frames_removed(host);
+        if (removed != root->frames_removed) {
+            root->frames_removed = removed;
+            frames_mark_removed(root);
+        }
+        frames_follow(root);
+        if (yonder_scripts_navigations_owed(page_scripts(root)))
+            frames_navigations(root);
+        if (s_frames_going > 0)
+            frames_settle(root);
+    }
+    for (int32_t i = 0; i < w.nroots; i++) {
+        Page *root = w.roots[i];
+        if (s_frames_hosts_moved && root->first_child != NULL && !frames_heard(root)) {
+            root->frames_owed = true;
+            // Nor is a view step heard: each frame's mark goes, and the
+            // root's count with it, so none outlives the host that would
+            // have served it.
+            for (Page *c = (Page *)frames_next_in(root, root); root->frames_view_owed > 0 && c != NULL;
+                 c = (Page *)frames_next_in(root, c))
+                frame_view_paid(c);
+        }
+        if (root->frames_owed)
+            frames_unheard_turn(root);
+    }
+    s_frames_hosts_moved = false;
+}
+
+// Why a frame of `parent`'s was refused a window, on the root's record.
+static void frame_refusal_said(Page *parent, yonder_frame_why_t why)
+{
+    const char *said = why == YONDER_FRAME_LIMIT
+        ? "not admitted: the page has made 65 windows, its own among them, the limit (discarded ones count)"
+        : why == YONDER_FRAME_MEMORY
+        ? "not admitted: the page's script memory has no room for another window (yonder.conf's script_memory_mb)"
+        : "not admitted: its window could not be made";
+    yonder_diag_failed(frames_diag(parent), "frame", said);
+}
+
+// THE HOST'S HOOK (frames.h, os64_dom_frames_wanted): script read a frame
+// no context holds. `opaque` is the root's document (scripts_host's
+// options). The frame's Page is found, or born now, under the Page whose
+// binding holds `element`, and admitted; a refusal is said once on the
+// root's record. The hook is set with the root's context
+// (scripts.c, ensure_runtime), so the root's runtime exists here.
+static void frame_wanted(void *opaque, os64_dom_t *holder, const os64_html_node_t *element)
+{
+    Page *root = page_of_doc(opaque);
+    yonder_scripts_t *host = root != NULL ? page_scripts(root) : NULL;
+    if (host == NULL)
+        return;
+    Page *parent = NULL;
+    if (yonder_scripts_binding(host) == holder) {
+        parent = root;
+    } else {
+        PageWalk w;
+        for (Page *p = page_walk_first(&w); p != NULL && parent == NULL; p = page_walk_next(&w))
+            if (p->frame_host != NULL && yonder_frame_binding(p->frame_host) == holder)
+                parent = p;
+    }
+    if (parent == NULL || !frames_iframe(element))
+        return;
+    // libdom asks only for an element no context holds, so a Page found with
+    // a host, or with a document an earlier admission spent, belongs to the
+    // frame the element was before it was taken out and put back in this
+    // task (its context reads removed): that one goes at the end of the
+    // pass, and the element is a new frame now. One whose commit was
+    // refused a window is refused at once.
+    Page *c = frames_child_of(parent, element);
+    if (c != NULL && c->frame_windowless)
+        return;
+    if (c != NULL && (c->frame_host != NULL || c->frame_doc_cluster)) {
+        frames_going(c);
+        c = NULL;
+    }
+    if (c == NULL)
+        c = frames_birth(parent, frames_doc(parent), element);
+    if (c == NULL)
+        return;
+    // The document the frame shows now, of its own origin: the one being
+    // parsed joins mid-parse, and one still fetching is the document it had.
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
+    yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, element,
+                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
+                                                    &document);
+    c->frame_doc_cluster = a.consumed;
+    c->frame_host = a.frame;
+    c->frame_refused = a.frame == NULL;
+    if (a.frame == NULL)
+        frame_refusal_said(parent, a.why);
+}
+
+// ── A frame's load (IFRAME.md § The Page tree; F.7 PR C) ────────────────
+//
+// A FRAME NAVIGATES when it is born and whenever its `src` is set or
+// removed (frames_follow's marks), judged before anything is fetched: the
+// bounds (way_frame_bounds, against the frames its tree holds), then its
+// address against the documents it sits in, each by the final address of
+// its own load (way_frame_address: about:blank, javascript:, recursion,
+// the schemes, a file under a web page). An address that asks for nothing
+// commits now: about:blank of its parent's origin for one that has ever
+// navigated, nothing for javascript:, and for a refusal an empty document
+// of an opaque origin (of the parent's for the bounds, which loaded
+// nothing) and a FAILED line on the root's record. One that asks for a
+// fetch, or a local file under a local page, is a FrameLoad, QUEUED; the
+// QUEUED start in the order the frames were born (frames_admit).
+// FRAMES_AT_ONCE of them run: a trip each (a worker and a mailbox, rung on
+// BELL_FRAMES), whose libway judges every hop and the final head on the
+// worker, so a refused frame reads no byte of its body, and asks nobody
+// anything. At the head the frame COMMITS (frame_commit): a new parser's
+// document is the frame's from then on, of the final address's origin, a
+// frame with a window keeping its window object (yonder_frame_navigate).
+// The body is parsed a slice at a time, one frame's slice a pass
+// (frames_load_turn); at its end the load is done and its slot goes to the
+// next QUEUED. The parse stops at a classic script the frame runs
+// (frame_stop), the frame joining its root's cluster at its first
+// (frame_join), and goes on in the frame's turn once the script has run
+// (frame_resume); a stopped load is fed nothing meanwhile. No `load`
+// fires.
+//
+// A load ends at every state (frame_load_end): superseded by a new
+// navigation, or its page departing (page_departs) — its job cancelled,
+// its mail dropped, its parse finished on what came, so the frame keeps
+// that document until the next commit — or with its Page (page_child_free:
+// its parse destroyed, or abandoned when its document joined the cluster,
+// which frees it). A frame of a departed page starts no navigation.
+
+typedef enum { FRAME_LOAD_QUEUED, FRAME_LOAD_FETCHING, FRAME_LOAD_PARSING } FrameLoadState;
+
+// A frame's navigation in hand, its Page's (Page.load): made when it
+// starts, freed when it ends, so one allocation a navigation.
+typedef struct FrameLoad {
+    FrameLoadState state;
+    bool local;                         // a file read here (way_frame_address's LOCAL), no trip
+    int32_t slot;                       // its place in s_frame_running from FETCHING on
+    char url[OS64_FETCH_URL_MAX];       // asked
+    // Who asked (page_navigate): the asking document's address, the
+    // request's Referer, and its origin, the request's initiator; `asker`
+    // when a script's navigation asked it rather than its parent's `src`,
+    // which its commit keeps (Page.frame_asker).
+    char referrer[OS64_FETCH_URL_MAX];
+    way_origin_t initiator;
+    bool asker;
+    yonder_mail_t *mail;                // the window's reference; NULL for a local file
+    os64_work_id_t job;                 // 0 once reaped
+    os64_html_parser_t *parser;         // from the commit to the parse's end
+    uint8_t *bytes;                     // a local file's, with how far it has been parsed
+    size_t bytes_len, bytes_at;
+    way_head_t head;
+    bool has_head, has_verdict, text_utf8;
+    uint8_t sniff[3];                   // a text body's first bytes, when they decide its encoding
+    size_t sniff_len;
+    yonder_verdict_t verdict;
+    // THE PARSE AT A SCRIPT (frame_parsed): `stopped`, the parser waits at
+    // a script the frame runs, which its turn runs (realms_frame) before
+    // the parse goes on, nothing fed meanwhile; `ending`, the stop was the
+    // end's own, so the parse is over once it goes on; `scriptless`, the
+    // frame's first script found no member to run in (frame_join), so the
+    // rest of its document is parsed without running any (frame_stop).
+    bool stopped, ending, scriptless;
+} FrameLoad;
+
+// The Pages with a load, those of them QUEUED, and the running ones by
+// slot, with the slot whose turn is next (frames_load_turn). `owed`: a
+// QUEUED load could start and the loads' turn has not seen it (it became
+// QUEUED, or a slot freed, after that turn ran this pass), so the pass's
+// close rings BELL_FRAMES (frames_load_bell).
+static int32_t s_frame_loads, s_frame_queued, s_frame_running_n, s_frame_turn;
+static Page *s_frame_running[FRAMES_AT_ONCE];
+static bool s_frame_loads_owed;
+
+static const char *trim(const char *s);
+static size_t before_fragment(const char *url);
+static const char *file_path(const char *after);
+static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                       bool *text_utf8);
+
+// Where a page keeps its address: the head's while it streams, which
+// stream_page and the page's arrival read it from; the page's own after,
+// which is the final address of its load (a frame's "about:blank" while it
+// shows an about:blank or empty document).
+static char *page_address(Page *p, size_t *cap)
+{
+    if (p == &g.stream.page) {
+        *cap = sizeof(g.stream.head.url);
+        return g.stream.head.url;
+    }
+    *cap = sizeof(p->way.url);
+    return p->way.url;
+}
+
+// WHAT A RELATIVE REFERENCE IN `p`'s DOCUMENT RESOLVES AGAINST, before the
+// document's own `<base href>` (os64_page_resolve_in applies that): HTML's
+// fallback base URL, in `out`. A Page's own address, except a frame
+// showing an about:blank document of its parent's origin
+// (`frame_inherits`), whose fallback is its creator's document base URL:
+// the parent document's base (moved by a `<base href>` there, or itself
+// inherited when the parent shows such a document too), taken as the
+// parent's document stands now rather than when this one was made. An
+// empty document of an opaque origin (a refused or failed frame's)
+// inherits nothing: its "about:blank" resolves no relative reference. This
+// is a base and not the document's address: a frame's chain, its location
+// and the record name page_address's. False when the answer does not fit
+// `cap`, or there was no memory to read a base.
+static bool page_base_address(Page *p, char *out, size_t cap)
+{
+    // The inheriting levels above `p`, then down from the nearest Page
+    // that does not inherit, each level's base read in its parent's
+    // document against the fallback the level above left.
+    size_t up = 0, have;
+    Page *top = p;
+    for (; top->parent != NULL && top->frame_inherits; top = top->parent)
+        up++;
+    if (os64_strcopy(out, cap, page_address(top, &have)) >= cap)
+        return false;
+    char fallback[OS64_FETCH_URL_MAX];
+    for (; up > 0; up--) {
+        Page *level = p;
+        for (size_t k = 1; k < up; k++)
+            level = level->parent;
+        os64_html_document_t *doc = frames_doc(level->parent);
+        if (doc == NULL)
+            continue;
+        if (os64_strcopy(fallback, sizeof(fallback), out) >= sizeof(fallback) ||
+            !os64_page_base_in(doc, fallback, out, cap))
+            return false;
+    }
+    return true;
+}
+
+// The origin of `p`'s document: a root's from its address, a frame's as
+// its commit left it (Page.frame_origin).
+static void page_origin(Page *p, way_origin_t *out)
+{
+    size_t cap;
+    if (p->parent != NULL)
+        *out = p->frame_origin;
+    else
+        way_origin_of(page_address(p, &cap), 0, out);
+}
+
+// Whether `p`'s document arrived encrypted (Page.encrypted), an inheriting
+// document's as the document it inherits from.
+static bool page_encrypted(Page *p)
+{
+    while (p->parent != NULL && p->frame_inherits)
+        p = p->parent;
+    return p->encrypted;
+}
+
+// What frame `c`'s document is to its member host: the Page's serial, its
+// encryption, its Last-Modified, whether its parse is over (no load holds
+// a parser: a load's parser is made with the document it commits, so a
+// load still waiting for its head, or for a text body's first bytes, is
+// parsing nothing, and the document shown is the one before), whether its
+// load has begun (frame_load_task), and its
+// referrer in `referrer` (`cap` bytes), the Referer
+// the address of the document that asked for it gives a request for it by
+// the default policy (way_referrer): its parent's, or that of the document
+// whose script navigated it (Page.frame_asker); an inheriting document is its
+// parent's own address. So none when that is no http or https page.
+static void frame_document_of(Page *c, yonder_frame_document_t *document, char *referrer, size_t cap)
+{
+    size_t have;
+    const char *parent = page_address(c->parent, &have);
+    const char *from = c->frame_asker != NULL && !c->frame_inherits ? c->frame_asker : parent;
+    os64_url_t *to = os64_malloc(sizeof(*to));
+    referrer[0] = '\0';
+    if (to == NULL || os64_url_parse(c->frame_inherits ? from : c->way.url, to) != OS64_URL_OK ||
+        !way_referrer(from, to, referrer, cap))
+        referrer[0] = '\0';
+    os64_free(to);
+    document->serial = c->serial;
+    document->referrer = referrer[0] != '\0' ? referrer : NULL;
+    document->encrypted = page_encrypted(c);
+    document->parsed = c->load == NULL || c->load->parser == NULL;
+    document->loaded = c->load_begun;
+    document->last_modified = c->frame_modified;
+}
+
+// The documents `c` sits in, nearest first, the first WAY_FRAME_DEPTH_MAX
+// of them in `urls` and `origins`; the answer is how many there are.
+static size_t frame_chain(const Page *c, const char *urls[WAY_FRAME_DEPTH_MAX],
+                          way_origin_t origins[WAY_FRAME_DEPTH_MAX])
+{
+    size_t n = 0, cap;
+    for (Page *p = c->parent; p != NULL; p = p->parent, n++)
+        if (n < WAY_FRAME_DEPTH_MAX) {
+            urls[n] = page_address(p, &cap);
+            page_origin(p, &origins[n]);
+        }
+    return n;
+}
+
+// `c`'s frames go with the document they are in: each departed and freed
+// now. False, each kept and marked going, while a host cannot depart yet
+// (a runtime that failed: its root retires first, frames_turn).
+static bool frames_drop(Page *c)
+{
+    bool done = true;
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling) {
+        frames_going(k);
+        done = frames_depart(k) && done;
+    }
+    if (done)
+        page_children_free(c);
+    return done;
+}
+
+// THE LOAD'S COUNT (C3a; IFRAME.md § A frame's load) IS THE TREE'S: kept
+// for every frame of a page with `frames` on, whether or not any host
+// exists yet, so a host made later (the page's first script, a frame's)
+// finds it true. A Page's `load` waits for the frames it holds that are
+// loading. A frame JOINS its parent's count when it is born or navigates
+// before its parent's `load` has begun; one born after never does. It
+// LEAVES by frame_count_leave alone, the one place the count moves down.
+
+// Whether `root`'s tree's steps are heard: its host lives, and the realms'
+// rotation runs them as tasks (realms_task). Otherwise nobody can hear
+// them, and the frames' turn does them (frames_unheard_turn).
+static bool frames_heard(Page *root)
+{
+    return yonder_scripts_alive(page_scripts(root));
+}
+
+// Something is owed, or waited for, in `p`'s tree: when nobody hears its
+// steps, the root's mark (Page.frames_owed) asks the frames' turn to look.
+static void frames_unheard_look(Page *p)
+{
+    Page *root = page_root(p);
+    if (!frames_heard(root))
+        root->frames_owed = true;
+}
+
+// A joiner after its parent's own conditions were met (frames_wait_set)
+// puts that wait back on if the count was empty, under the deadline those
+// conditions set, and is held by it.
+static void frame_count_join(Page *c)
+{
+    Page *p = c->parent;
+    if (c->frame_counted || p->load_begun)
+        return;
+    c->frame_counted = true;
+    if (p->frames_loading++ == 0)
+        p->frames_wait_due = p->frames_wait_set;
+    if (p->frames_wait_due != 0) {
+        c->frame_events_owed |= FRAME_HOLDS_WAIT;
+        frames_unheard_look(p);
+    }
+}
+
+// `c` leaves its parent's count, `why` saying how: its iframe's `load` was
+// dispatched (whatever its navigation came to, a refusal or a failure
+// included), it departed, or its parent's wait ran out on it
+// (`frame_held`, for the record). When the count reaches zero the wait, if
+// one is on, ends (its deadline cleared), and somebody looks at the Page
+// again, whether or not a script ran: a root that has met its own
+// conditions (frames_wait_set) and has not departed is owed its `load`
+// (page_load_owe); a frame parent's own load step may be ready, which its
+// turn judges (frame_load_ready). With its tree heard the pass's close
+// rings for that turn (s_frames_look); unheard, the root's mark asks the
+// frames' turn. A count below zero is a broken rule: counted in
+// s_frames_count_broken, which the host's tripwire reads, and held at
+// zero.
+static uint32_t s_frames_count_broken;
+static bool s_frames_look;
+static void page_load_owe(Page *p);
+static void frame_count_leave(Page *c, frame_leaves_t why)
+{
+    c->frame_events_owed &= (uint8_t)~FRAME_HOLDS_WAIT;
+    if (!c->frame_counted)
+        return;
+    c->frame_counted = false;
+    c->frame_held = why == FRAME_LEAVES_WAIT_RAN_OUT;
+    Page *p = c->parent;
+    if (--p->frames_loading < 0) {
+        s_frames_count_broken++;
+        p->frames_loading = 0;
+    }
+    if (p->frames_loading != 0)
+        return;
+    p->frames_wait_due = 0;
+    if (p->parent == NULL && p->frames_wait_set != 0 && !p->frames_departed) {
+        p->frames_wait_set = 0;
+        page_load_owe(p);
+    }
+    if (frames_heard(page_root(p)))
+        s_frames_look = true;
+    else
+        page_root(p)->frames_owed = true;
+}
+
+// `p`'s own conditions for its `load` are met (a root shown, a frame's
+// parse over) while frames it holds may be loading: they set its wait's
+// deadline, `due` (frames_wait_set), and the wait is ON while its count is
+// above zero (frames_wait_due holds the deadline then, 0 otherwise). Every
+// frame its count holds while it is on is marked held by it
+// (FRAME_HOLDS_WAIT), so the deadline is compared in the turns of those
+// frames, heard or not (frames_unheard_turn), and in the walk the
+// schedule already makes, one compare a Page (pictures_schedule).
+static void frames_wait_begin(Page *p, uint64_t due)
+{
+    p->frames_wait_set = due;
+    if (p->frames_loading == 0)
+        return;
+    p->frames_wait_due = due;
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (c->frame_counted)
+            c->frame_events_owed |= FRAME_HOLDS_WAIT;
+    frames_unheard_look(p);
+}
+
+// `p`'s wait has run out: every frame it holds leaves its count at once
+// (the last one ends the wait: frame_count_leave), not one a turn.
+static void frames_wait_run_out(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL && p->frames_loading > 0; c = c->next_sibling)
+        if (c->frame_counted)
+            frame_count_leave(c, FRAME_LEAVES_WAIT_RAN_OUT);
+}
+
+// `p` and every Page under it waits for nothing more (its page departed:
+// page_departs): its frames leave their counts, and no wait is on or will
+// be.
+static void frames_wait_end(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        frames_wait_end(c);
+        frame_count_leave(c, FRAME_LEAVES_DEPARTED);
+    }
+    p->frames_wait_set = p->frames_wait_due = 0;
+}
+
+// `c`'s turn owes `bits` (FRAME_OWES_*): its iframe's load once more
+// (frame_element_loads, saturating), anything else once. Its tree's steps
+// are the tree's, heard or not: with nobody to hear them the frames' turn
+// does them (frames_unheard_look).
+static void frame_owe(Page *c, uint8_t bits)
+{
+    if ((bits & FRAME_OWES_ELEMENT_LOAD) && c->frame_element_loads < UINT8_MAX)
+        c->frame_element_loads++;
+    c->frame_events_owed |= bits;
+    frames_unheard_look(c);
+}
+
+// `c` shows `doc` and `state` from now on (a parse's document, which may
+// still be growing, or an empty one), the document of `url`, of `origin`
+// (NULL: its parent's, an about:blank document's), which arrived as `head`
+// says (its encryption and its Last-Modified; NULL for an empty document,
+// neither), asked for by the load's asker (Page.frame_asker). The old
+// document's frames go first, then what the Page gathered of it
+// (frame_document_leave), then the old document, unless it is the
+// cluster's, and the events it was owed go with it (FRAME_OWES_DOCUMENT,
+// and its hashchanges), as do its load, its wait and the person's touch on
+// it; the new document has loaded nothing yet. A frame with a window
+// gets the new document through yonder_frame_navigate, the same window
+// object; one refused that window goes on without one (frame_windowless).
+// False, nothing changed, while its frames cannot go.
+static bool frame_commit(Page *c, os64_html_document_t *doc, os64_page_state_t *state, const char *url,
+                         const way_origin_t *origin, const way_head_t *head)
+{
+    if (!frames_drop(c))
+        return false;
+    frame_document_leave(c);
+    os64_page_free(c->way.model);
+    c->way.model = NULL;
+    os64_html_document_t *old = c->way.doc;
+    page_doc_set(c, NULL);
+    if (!c->frame_doc_cluster)
+        yonder_scripts_document_free(old, c->state);
+    page_doc_set(c, doc);
+    c->state = state;
+    c->frame_doc_cluster = false;
+    os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    c->frame_inherits = origin == NULL;
+    if (origin != NULL)
+        c->frame_origin = *origin;
+    else
+        page_origin(c->parent, &c->frame_origin);
+    c->frame_navigated = true;
+    // Who asked for this document, when a script's navigation did
+    // (FrameLoad.asker):
+    // a load's commit keeps the address; with no memory for it the parent's
+    // address stands in.
+    os64_free(c->frame_asker);
+    c->frame_asker = NULL;
+    if (head != NULL && c->load != NULL && c->load->asker) {
+        size_t n = os64_strlen(c->load->referrer) + 1;
+        c->frame_asker = os64_malloc(n);
+        if (c->frame_asker != NULL)
+            os64_memcpy(c->frame_asker, c->load->referrer, n);
+    }
+    c->frame_events_owed &= (uint8_t)~(FRAME_OWES_DOCUMENT | FRAME_OWES_HASHCHANGE);
+    page_session_free(c);
+    // A person's touch was on the document that was there: the new one's
+    // window has had none (HTML's activation is a Window's), so a host
+    // made for it later inherits only a touch made after now (frame_join).
+    c->touched = false;
+    c->touched_us = -1;
+    c->loaded = c->load_begun = c->frame_failed = false;
+    c->frames_wait_set = c->frames_wait_due = 0;
+    c->encrypted = head != NULL && head->encrypted;
+    if (head == NULL ||
+        !way_cookie_date(head->last_modified, os64_strlen(head->last_modified), &c->frame_modified))
+        c->frame_modified = 0;
+    c->frames_placed = c->frames_src = 0;
+    if (yonder_frame_binding(c->frame_host) != NULL) {
+        yonder_frame_document_t document;
+        char referrer[OS64_FETCH_URL_MAX];
+        frame_document_of(c, &document, referrer, sizeof(referrer));
+        yonder_frame_admission_t a = yonder_frame_navigate(c->frame_host, c->parent->frame_host, doc, state, url, origin,
+                                                           &document);
+        c->frame_doc_cluster = a.consumed;
+        if (a.frame == NULL) {
+            if (yonder_frame_depart(c->frame_host)) {
+                yonder_frame_free(c->frame_host);
+                c->frame_host = NULL;
+                frame_view_paid(c);
+            }
+            c->frame_refused = c->frame_windowless = true;
+            frame_refusal_said(c->parent, a.why);
+        }
+    }
+    return true;
+}
+
+// An empty document committed (frame_commit) at about:blank, of `origin`
+// (NULL: the parent's); with no memory, or while its frames cannot go, the
+// frame keeps the one it has, and the answer is false.
+static bool frame_blank(Page *c, const way_origin_t *origin)
+{
+    os64_html_document_t *doc = parse_file((const uint8_t *)"", 0, c->scripting);
+    os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+    if (state == NULL || !frame_commit(c, doc, state, "about:blank", origin, NULL)) {
+        os64_page_state_free(state);
+        os64_html_document_free(doc);
+        return false;
+    }
+    return true;
+}
+
+// A navigation of `c`'s that ends with no document of its own: `why` as a
+// FAILED line on the root's record, and an empty document, of an opaque
+// origin as an error page's, or of the parent's (`inherit`: the bounds,
+// which loaded nothing). When the empty document cannot be committed
+// either (no memory, or the frame's own frames cannot leave), the frame
+// goes on showing the document it had. Either way its iframe hears `load`,
+// never `error`, as HTML has it: a parent cannot tell a frame's failure
+// from its success.
+static void frame_fails(Page *c, const char *why, bool inherit)
+{
+    static const way_origin_t opaque = {.opaque = true};
+    yonder_diag_failed(frames_diag(c), "frame", why);
+    (void)frame_blank(c, inherit ? NULL : &opaque);
+    c->frame_failed = true;
+    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
+}
+
+// The load in hand ends, at whatever state it is in: its job cancelled,
+// its mail dropped, its parse finished on what came (`keep`: the frame
+// keeps that document until its next commit) or, the Page going, destroyed
+// with its document, or abandoned to the cluster when that document joined
+// it. Its slot, or its place in the queue, is given up, and a slot freed
+// while a load waits owes the loads' turn a pass (s_frame_loads_owed).
+static void frame_load_end(Page *c, bool keep)
+{
+    FrameLoad *l = c->load;
+    if (l == NULL)
+        return;
+    if (l->job != 0 && g.pool != NULL)
+        os64_work_cancel(g.pool, l->job);
+    yonder_mail_drop(l->mail);
+    os64_free(l->bytes);
+    if (l->parser != NULL && keep) {
+        page_doc_set(c, os64_html_parser_finish(l->parser));
+    } else if (l->parser != NULL && c->frame_doc_cluster) {
+        page_doc_set(c, NULL);
+        (void)os64_html_parser_abandon(l->parser);
+        c->state = NULL;
+    } else if (l->parser != NULL) {
+        os64_page_free(c->way.model);
+        c->way.model = NULL;
+        os64_page_state_free(c->state);
+        c->state = NULL;
+        page_doc_set(c, NULL);
+        os64_html_parser_destroy(l->parser);
+    }
+    if (l->state == FRAME_LOAD_QUEUED) {
+        s_frame_queued--;
+    } else {
+        s_frame_running[l->slot] = NULL;
+        s_frame_running_n--;
+        s_frame_loads_owed |= s_frame_queued > 0;
+    }
+    s_frame_loads--;
+    os64_free(l);
+    c->load = NULL;
+}
+
+// Every load in `p`'s tree ends, keeping what came (frame_load_end).
+static void frames_loads_end(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        frame_load_end(c, true);
+        frames_loads_end(c);
+    }
+}
+
+// `c` NAVIGATES to `address`, or with NULL to its element's `src` resolved
+// in its parent's document as it stands (that document's `<base href>`,
+// else its fallback base, page_base_address), asked as `ask` says (NULL:
+// by its parent's document, its page's own ask): judged, then committed now
+// or QUEUED (this section's head), a QUEUED load superseding the document
+// shown meanwhile, and keeping the asking document's address and origin
+// for its request. The load in hand ends (frame_load_end) after the
+// judgement, for a navigation that takes its place, so a `javascript:`
+// address, which loads nothing, ends nothing: the load and its parse go on
+// (at the frame's birth it is the no-src case instead, below). A navigation
+// that does take its place, made before its parent's `load` has begun,
+// holds that `load` until the frame's own (frame_count_join). Under a page
+// that has departed (page_departs) it ends the load and does nothing more:
+// its scripts are retired, so nothing asks, but the pass's frames' turn can
+// still birth a frame of it before it goes, and that birth asks for
+// nothing.
+static void frame_navigate_to(Page *c, const char *address, const PageAsk *ask)
+{
+    if (page_root(c)->frames_departed) {
+        frame_load_end(c, true);
+        return;
+    }
+    const os64_html_attr_t *src = address == NULL ? os64_html_attr(c->frame, "src") : NULL;
+    char url[OS64_FETCH_URL_MAX], base[OS64_FETCH_URL_MAX];
+    bool resolved = address != NULL
+        ? address[0] != '\0' && os64_strcopy(url, sizeof(url), address) < sizeof(url)
+        : src != NULL && src->value[0] != '\0' && page_base_address(c->parent, base, sizeof(base)) &&
+          os64_page_resolve_in(c->frame_doc, base, src->value, url, sizeof(url));
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    way_origin_t origins[WAY_FRAME_DEPTH_MAX];
+    size_t depth = frame_chain(c, urls, origins);
+    way_frame_verdict_t verdict = way_frame_bounds(depth, (size_t)(page_root(c)->frames_count - 1));
+    if (verdict == WAY_FRAME_ALLOWED)
+        verdict = way_frame_address(resolved ? url : NULL, urls, origins, depth);
+    const char *asked = resolved ? url : address != NULL ? address : src != NULL ? src->value : "about:blank";
+    char line[64 + OS64_FETCH_URL_MAX];
+    // A `javascript:` address runs nothing here. Asked at the frame's
+    // birth, before anything else, it leaves the frame on the blank
+    // document it was born with, which is the no-src case; asked later it
+    // does nothing at all, and no `load` follows. One a script asks for
+    // (location, rather than `src`) says so on the record (DIVERGENCES.md:
+    // other browsers run it in the frame's document).
+    if (verdict == WAY_FRAME_JAVASCRIPT) {
+        if (address != NULL)
+            yonder_diag_failed(frames_diag(c), "navigation",
+                               "not run: a script asked a frame to go to a javascript: address, which a frame "
+                               "does not run");
+        if (address != NULL || c->frame_navigated || c->load != NULL || c->load_begun)
+            return;
+        verdict = WAY_FRAME_BLANK;
+    }
+    frame_load_end(c, true);
+    frame_count_join(c);
+    switch (verdict) {
+    case WAY_FRAME_BLANK:
+        // A blank document committed loads at once (its window's load,
+        // then its element's); the one a frame is born with, when no
+        // other is asked for, is loaded already and its element alone
+        // hears a `load`. A commit that fails leaves the document it has,
+        // owed nothing more, and its iframe hears its `load` as for a
+        // failure.
+        if (!c->frame_navigated) {
+            c->loaded = c->load_begun = true;
+            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
+        } else if (frame_blank(c, NULL)) {
+            frame_owe(c, FRAME_OWES_LOAD);
+        } else {
+            frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
+        }
+        return;
+    case WAY_FRAME_ALLOWED:
+    case WAY_FRAME_LOCAL:
+        break;
+    default:
+        os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(verdict), asked);
+        frame_fails(c, line, verdict == WAY_FRAME_TOO_DEEP || verdict == WAY_FRAME_TOO_MANY);
+        return;
+    }
+    // THE SUPERSEDE: the document shown until the load commits asks for no
+    // script more, its fetches cancelled, and is owed no DOMContentLoaded;
+    // its ready async and script-inserted scripts, its timers and its
+    // messages run until then (yonder_scripts_supersede says the whole of
+    // it; DIVERGENCES.md: HTML lets that document go on loading until the
+    // commit).
+    yonder_scripts_supersede(yonder_frame_member(c->frame_host));
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOCUMENT;
+    FrameLoad *l = os64_calloc(1, sizeof(*l));
+    if (l == NULL) {
+        os64_snprintf(line, sizeof(line), "failed (no memory to load it): %s", url);
+        frame_fails(c, line, false);
+        return;
+    }
+    l->state = FRAME_LOAD_QUEUED;
+    l->local = verdict == WAY_FRAME_LOCAL;
+    l->slot = -1;
+    os64_strcopy(l->url, sizeof(l->url), url);
+    size_t cap;
+    if (ask != NULL && ask->from != NULL) {
+        os64_strcopy(l->referrer, sizeof(l->referrer), ask->from);
+        l->initiator = *ask->origin;
+    } else {
+        os64_strcopy(l->referrer, sizeof(l->referrer), page_address(c->parent, &cap));
+        page_origin(c->parent, &l->initiator);
+    }
+    l->asker = ask != NULL && ask->from != NULL;
+    c->load = l;
+    s_frame_loads++;
+    s_frame_queued++;
+    s_frame_loads_owed |= s_frame_running_n < FRAMES_AT_ONCE;
+}
+
+// `c` navigates to its element's `src`, its parent's ask.
+static void frame_navigate(Page *c)
+{
+    frame_navigate_to(c, NULL, NULL);
+}
+
+// The load in hand failed with `why`, an address after it: it ends, and
+// the frame fails (frame_fails).
+static void frame_load_fails(Page *c, const char *why)
+{
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->url);
+    frame_load_end(c, true);
+    frame_fails(c, line, false);
+}
+
+// The load in hand stops part way with `why`: once its document is the
+// frame's, what was read stays shown, as a parsed document
+// (frame_parse_over), and the record says why the rest is not; before, the
+// frame fails (frame_load_fails).
+static void frame_load_stops(Page *c, const char *why)
+{
+    if (c->load->parser == NULL) {
+        frame_load_fails(c, why);
+        return;
+    }
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    os64_snprintf(line, sizeof(line), "failed (%s): %s", why, c->load->head.url);
+    yonder_diag_failed(frames_diag(c), "frame", line);
+    frame_parse_over(c);
+    frame_load_end(c, true);
+}
+
+// A QUEUED load takes a free slot and starts: a local file is read now,
+// whole, on this thread, as a local page is (DEBTS: up to FRAMES_AT_ONCE
+// of them in a pass); any other address is a trip for the pool,
+// with the documents the frame sits in for libway to judge it against, and
+// the document that asked as its initiator and its referrer (one showing
+// about:blank gives none, where other browsers give its creator's
+// address: DEBTS).
+static void frame_load_start(Page *c)
+{
+    FrameLoad *l = c->load;
+    int32_t slot = 0;
+    while (s_frame_running[slot] != NULL)
+        slot++;
+    s_frame_running[slot] = c;
+    s_frame_running_n++;
+    s_frame_queued--;
+    l->slot = slot;
+    l->state = FRAME_LOAD_FETCHING;
+    if (l->local) {
+        char path[OS64_FETCH_URL_MAX];
+        os64_strcopy(path, sizeof(path), file_path(l->url + 7));
+        path[before_fragment(path)] = '\0';
+        os64_slurp_status_t read = os64_slurp(path, YONDER_FILE_MAX, &l->bytes, &l->bytes_len);
+        if (read != OS64_SLURP_OK) {
+            frame_load_fails(c, read == OS64_SLURP_NO_FILE ? "no such file" : read == OS64_SLURP_TOO_BIG
+                                ? "too big to open" : "the file could not be read");
+            return;
+        }
+        l->head.body = WAY_BODY_HTML;
+        if (file_is_utf8(l->bytes, l->bytes_len))
+            os64_strcopy(l->head.charset, sizeof(l->head.charset), "utf-8");
+        os64_snprintf(l->head.url, sizeof(l->head.url), "file://%s", path);
+        l->verdict.page = true;
+        l->verdict.fetch = OS64_FETCH_OK;
+        l->has_verdict = true;
+        return;
+    }
+    if (g.pool == NULL) {
+        frame_load_fails(c, "the background workers stopped");
+        return;
+    }
+    yonder_mail_t *mail = yonder_mail_new(0);
+    yonder_trip_t *trip = mail != NULL ? os64_calloc(1, sizeof(*trip)) : NULL;
+    way_frame_load_t *frame = trip != NULL ? os64_calloc(1, sizeof(*frame)) : NULL;
+    if (frame == NULL) {
+        os64_free(trip);
+        yonder_mail_drop(mail);
+        frame_load_fails(c, "no memory to load it");
+        return;
+    }
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    size_t depth = frame_chain(c, urls, frame->chain);
+    frame->n = depth < WAY_FRAME_DEPTH_MAX ? depth : WAY_FRAME_DEPTH_MAX;
+    yonder_mail_hold(mail);                 // the job's reference
+    trip->kind = YONDER_JOB_FRAME;
+    trip->mail = mail;
+    trip->session = &g.way;
+    trip->agent = g.way.agent;
+    trip->identity = g.way.identity;
+    way_metadata_frame(&trip->metadata, &l->initiator);
+    // A sound in a frame is a sound whatever the settings (a MISSING line:
+    // not shown in a frame), never a body that is no page. The list decides
+    // only what kind of body a head names, not what the request asks for.
+    trip->sounds = true;
+    trip->window = g.win;
+    trip->mail_bell = BELL_FRAMES;
+    os64_strcopy(trip->url, sizeof(trip->url), l->url);
+    os64_strcopy(trip->referrer, sizeof(trip->referrer), l->referrer);
+    trip->frame = frame;
+    os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
+    os64_work_id_t id = os64_work_submit(g.pool, &work);
+    if (id == 0) {
+        yonder_trip_release(trip, NULL);    // the job's reference, and its chain
+        yonder_mail_drop(mail);
+        frame_load_fails(c, "the background workers refused it");
+        return;
+    }
+    l->mail = mail;
+    l->job = id;
+}
+
+// While a slot is free and a load waits, the first QUEUED in the walk's
+// order starts: the page on screen's tree before a page arriving, each
+// Page's frames in the order they were born (document order for those its
+// parser made, as other browsers start a frame's navigation when it is
+// inserted), a frame's own frames after it. The walk runs only then.
+static void frames_admit(void)
+{
+    while (s_frame_queued > 0 && s_frame_running_n < FRAMES_AT_ONCE) {
+        Page *next = NULL;
+        PageWalk w;
+        for (Page *p = page_walk_first(&w); p != NULL && next == NULL; p = page_walk_next(&w))
+            if (p->load != NULL && p->load->state == FRAME_LOAD_QUEUED && !p->frame_going)
+                next = p;
+        if (next == NULL)
+            return;
+        frame_load_start(next);
+    }
+}
+
+static bool stream_host_make(void);
+
+static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap);
+static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_js_outcome_t *out);
+
+// The host of the page `c` is a frame of, made now if that page is
+// arriving and has none (stream_host_make), with its runtime and binding
+// (yonder_scripts_bind): what a frame's first script joins. NULL when there
+// is none to be had: a page with no host by now is read without scripts,
+// and one whose runtime could not be made is retired and says so as a
+// task's retire is said (frame_bind_failed).
+static yonder_scripts_t *frame_root_host(Page *c)
+{
+    Page *root = c;
+    while (root->parent != NULL)
+        root = root->parent;
+    if (root == &g.stream.page && !stream_host_make())
+        return NULL;
+    yonder_scripts_t *host = page_scripts(root);
+    os64_js_outcome_t out;
+    if (yonder_scripts_bind(host, &out))
+        return host;
+    if (out.status != OS64_JS_OK)
+        frame_bind_failed(host, c, &out);
+    return NULL;
+}
+
+// THE JOIN AT A FRAME'S FIRST SCRIPT (F7C2's note § 2): `c` is admitted as
+// script reading it would admit it (frame_wanted), its parent first when
+// that is a frame no script has touched. Its member, or NULL when it has
+// none and cannot be given one: it is going, its parent cannot join, its
+// root has no host, or it was or is now refused a window, which the record
+// says once (frame_refusal_said) and which is not asked again for this
+// frame. A member made for a Page a person has touched is born with that
+// activation (frames_touch).
+static yonder_scripts_t *frame_join(Page *c)
+{
+    if (c->frame_host != NULL)
+        return yonder_frame_member(c->frame_host);
+    if (c->frame_refused || c->frame_windowless || c->frame_going)
+        return NULL;
+    Page *parent = c->parent;
+    if (parent->parent != NULL && frame_join(parent) == NULL)
+        return NULL;
+    yonder_scripts_t *host = frame_root_host(c);
+    if (host == NULL)
+        return NULL;
+    yonder_frame_document_t document;
+    char referrer[OS64_FETCH_URL_MAX];
+    frame_document_of(c, &document, referrer, sizeof(referrer));
+    yonder_frame_admission_t a = yonder_frame_admit(host, parent->frame_host, c->way.doc, c->state, c->frame,
+                                                    c->way.url, c->frame_inherits ? NULL : &c->frame_origin,
+                                                    &document);
+    c->frame_doc_cluster = a.consumed;
+    c->frame_host = a.frame;
+    c->frame_refused = a.frame == NULL;
+    if (a.frame == NULL)
+        frame_refusal_said(parent, a.why);
+    else if (c->touched)
+        yonder_scripts_activate_since(yonder_frame_member(a.frame), c->touched_us);
+    return yonder_frame_member(a.frame);
+}
+
+// The frame's parser stopped at `script`, decided by the root's rule
+// (stream_stop) with the settings the frame took from its page: scripts
+// off, or a module or an import map on a page without the Modern Web
+// surface, resume at once (the latter two a MISSING line on the root's
+// record). Any other script joins the frame (frame_join), a module or an
+// import map as a classic script does, and a frame whose first script
+// finds no member parses the rest of its document without scripts
+// (FrameLoad.scriptless). Otherwise its member decides
+// (yonder_scripts_parser_stop), a module and an import map in the frame's
+// own map as the root's decides them in the page's.
+static yonder_stop_t frame_stop(Page *c, os64_html_node_t *script)
+{
+    FrameLoad *l = c->load;
+    os64_dom_script_kind_t kind = os64_dom_script_kind(script);
+    yonder_diag_t *diag = frames_diag(c);
+    if (c->scripting && kind == OS64_DOM_SCRIPT_MODULE && !c->modern)
+        yonder_diag_missing(diag, "script", "module", 1);
+    if (c->scripting && kind == OS64_DOM_SCRIPT_IMPORTMAP && !c->modern)
+        yonder_diag_missing(diag, "script", "importmap", 1);
+    if (!c->scripting || l->scriptless || kind == OS64_DOM_SCRIPT_NONE ||
+        (kind != OS64_DOM_SCRIPT_CLASSIC && !c->modern))
+        return YONDER_STOP_RESUME;
+    yonder_scripts_t *m = frame_join(c);
+    if (m == NULL) {
+        l->scriptless = true;
+        return YONDER_STOP_RESUME;
+    }
+    return yonder_scripts_parser_stop(m, script);
+}
+
+// A frame parser call's answer, acted on (stream_parsed's rule): a stop at
+// a script the frame does not run is resumed at once; one it runs leaves
+// the load stopped (FrameLoad.stopped) for the frame's turn. The answer is
+// the parser's last: OK, SCRIPT for a stop left standing, or a refusal.
+static int64_t frame_parsed(Page *c, int64_t r)
+{
+    FrameLoad *l = c->load;
+    while (r == OS64_HTML_SCRIPT) {
+        if (frame_stop(c, os64_html_parser_script(l->parser)) != YONDER_STOP_RESUME) {
+            l->stopped = true;
+            return r;
+        }
+        r = os64_html_parser_resume(l->parser);
+    }
+    return r;
+}
+
+// The frame's head is in: a parser for its body (body_parser, the page's
+// own rules; `first` the sniffed bytes of a text body, which it is then
+// fed), whose document the frame commits, of the final address's origin.
+// NULL when it did; otherwise nothing is committed and the answer says
+// why, for the record: no memory, or the frame's own frames cannot leave
+// (frames_drop: a runtime that failed).
+static const char *frame_open(Page *c, const void *first, size_t n)
+{
+    FrameLoad *l = c->load;
+    os64_html_parser_t *parser = body_parser(&l->head, c->scripting, first, n, &l->text_utf8);
+    os64_html_document_t *doc = parser != NULL ? os64_html_parser_document(parser) : NULL;
+    os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+    way_origin_t origin;
+    way_origin_of(l->head.url, 0, &origin);
+    const char *why = state == NULL ? "no memory to read it"
+                    : !frame_commit(c, doc, state, l->head.url, &origin, &l->head)
+                    ? "the frames in its document could not leave"
+                    : NULL;
+    if (why != NULL) {
+        os64_page_state_free(state);
+        if (parser != NULL)
+            os64_html_parser_destroy(parser);
+        return why;
+    }
+    l->parser = parser;
+    // Its fragment, for its first layout: the final address's, else the
+    // one asked for (a redirect with no fragment keeps the request's, as
+    // HTML's fetch does). One too long to keep is none.
+    size_t hash = before_fragment(l->head.url);
+    const char *fragment = l->head.url[hash] == '#' ? l->head.url + hash + 1 : NULL;
+    if (fragment == NULL && l->url[hash = before_fragment(l->url)] == '#')
+        fragment = l->url + hash + 1;
+    c->frame_fragment_owed = fragment != NULL &&
+                             os64_strcopy(c->frame_fragment, sizeof(c->frame_fragment), fragment) <
+                                 sizeof(c->frame_fragment);
+    // Three bytes after <plaintext> cannot stop at a script or refuse.
+    if (n != 0)
+        (void)frame_parsed(c, os64_html_parser_feed(parser, first, n));
+    return NULL;
+}
+
+// The next bytes of the frame's body: a chunk of its mail, or of its file.
+static size_t frame_take(FrameLoad *l, uint8_t *chunk, size_t cap)
+{
+    if (l->mail != NULL)
+        return yonder_mail_take(l->mail, chunk, cap);
+    size_t n = l->bytes_len - l->bytes_at;
+    if (n > cap)
+        n = cap;
+    if (n != 0)
+        os64_memcpy(chunk, l->bytes + l->bytes_at, n);
+    l->bytes_at += n;
+    return n;
+}
+
+// Whether the frame's load has anything left to take: its mail's head, a
+// chunk or its verdict; a file's bytes.
+static bool frame_left(const FrameLoad *l)
+{
+    return l->mail != NULL ? yonder_mail_streaming(l->mail) : l->bytes_at < l->bytes_len;
+}
+
+// The frame's document is parsed, to its end or as far as it could be.
+// What its load waits for is found first, so it is all known before
+// anything judges its load step (frame_load_ready), as the root's arrival
+// knows its own: the iframes it holds that no pass has met yet are born
+// (frames_follow, a stamp's compare when none is new), and the sheets it
+// names are gathered and sent for (frame_gather, a version's compare when
+// the frames' subresources step has already seen this document), since a
+// small document is parsed whole before that step runs. Then its wait for
+// its own frames begins (frames_wait_begin), its member's deferred scripts
+// may run, with DOMContentLoaded owed it before the load
+// (frame_loaded_task), and it owes its load (frame_load_task). A frame
+// with no member owes its load alone; one admitted later is made
+// "interactive" (frame_document_of).
+static void frame_gather(Page *c);
+static void frame_parse_over(Page *c)
+{
+    c->frame_ended_ms = yonder_now_ms();
+    frames_follow(c);
+    if (!c->frame_going && !page_root(c)->frames_departed)
+        frame_gather(c);
+    frames_wait_begin(c, c->frame_ended_ms + FRAMES_WAIT_MS);
+    yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    if (m != NULL) {
+        page_mark(m, OS64_DOM_TIMING_DOM_INTERACTIVE);
+        yonder_scripts_parse_ended(m);
+        c->frame_events_owed |= FRAME_OWES_DOM_LOADED;
+    }
+    frame_owe(c, FRAME_OWES_LOAD);
+}
+
+// The frame's parse is over: the record says what went wrong with its
+// load, if anything did, the document is parsed (frame_parse_over), and
+// the load ends.
+static void frame_load_finish(Page *c)
+{
+    FrameLoad *l = c->load;
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    if (l->verdict.fetch != OS64_FETCH_OK) {
+        os64_snprintf(line, sizeof(line), "failed (%s): %s", trim(l->verdict.reason), l->head.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    } else if (l->head.status >= 400) {
+        os64_snprintf(line, sizeof(line), "HTTP %d %s: %s", (int)l->head.status, l->head.reason, l->head.url);
+        yonder_diag_failed(frames_diag(c), "frame", line);
+    }
+    frame_parse_over(c);
+    frame_load_end(c, true);
+}
+
+// The body has been taken to its end, or there was none: the parse is
+// ended, and is over (frame_load_finish) unless the end stopped at a
+// script (FrameLoad.ending), which the frame's turn finishes.
+static void frame_load_done(Page *c)
+{
+    FrameLoad *l = c->load;
+    char line[WAY_SENTENCE_MAX + OS64_FETCH_URL_MAX];
+    if (!l->has_head) {
+        // No page: refused on the worker (the rule, and the address that
+        // drew it), or libway's sentence for what came instead.
+        if (l->verdict.frame != WAY_FRAME_ALLOWED) {
+            os64_snprintf(line, sizeof(line), "%s: %s", way_frame_verdict_name(l->verdict.frame), l->verdict.frame_at);
+            frame_load_end(c, true);
+            frame_fails(c, line, false);
+        } else {
+            frame_load_fails(c, trim(l->verdict.reason));
+        }
+        return;
+    }
+    // A text body too short to have filled the sniff is judged on what
+    // there is.
+    const char *why = l->parser == NULL ? frame_open(c, l->sniff, l->sniff_len) : NULL;
+    if (why != NULL) {
+        frame_load_fails(c, why);
+        return;
+    }
+    if (frame_parsed(c, os64_html_parser_end(l->parser)) == OS64_HTML_SCRIPT) {
+        l->ending = true;
+        return;
+    }
+    frame_load_finish(c);
+}
+
+// THE FRAME'S TURN AT A STOPPED PARSE (stream_turn's, for a frame): a
+// script its stop connected runs first, one a turn, then the script the
+// parse waits for, as a task each, and then the parse goes on, as the
+// parser carrying on and not as a task (frame_goes_on); a script the next
+// stop waits for waits for a later turn. A task can end or replace the
+// load, or free the frame's host; the parse goes on only for the same
+// load, still stopped. True when a task ran.
+static void frame_goes_on(Page *c);
+static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    FrameLoad *l = c->load;
+    yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    *what = "script";
+    if (yonder_scripts_alive(m) && yonder_scripts_connected_pending(m))
+        return yonder_frame_connected_fire(c->frame_host, out);
+    bool ran = false;
+    if (yonder_scripts_alive(m) && yonder_scripts_blocking_ready(m)) {
+        ran = yonder_frame_blocking_fire(c->frame_host, out);
+        if (c->load != l || !l->stopped)
+            return ran;
+        m = yonder_frame_member(c->frame_host);
+        if (yonder_scripts_alive(m) && yonder_scripts_connected_pending(m))
+            return ran;
+    }
+    frame_goes_on(c);
+    return ran;
+}
+
+// Whether `c`'s parse waits at a script for a member that serves no more
+// (its root's host retired, say): no task of its can run, so the loads'
+// turn, and not the loop's tasks, takes it on (frames_load_turn).
+static bool frame_stop_orphaned(const Page *c)
+{
+    return c->load->stopped && !yonder_scripts_alive(yonder_frame_member(c->frame_host));
+}
+
+// A stopped parse going on, as the parser carrying on: fed again by the
+// loads' turn, which the pass's close rings, or done here when the body was
+// all taken while it waited, or over when the stop was the end's.
+static void frame_goes_on(Page *c)
+{
+    FrameLoad *l = c->load;
+    l->stopped = false;
+    int64_t r = frame_parsed(c, os64_html_parser_resume(l->parser));
+    if (r != OS64_HTML_OK && r != OS64_HTML_SCRIPT)
+        frame_load_stops(c, "bigger or deeper than this browser reads; what was read is shown");
+    else if (r == OS64_HTML_OK && l->ending)
+        frame_load_finish(c);
+    else if (r == OS64_HTML_OK && l->has_verdict && !frame_left(l))
+        frame_load_done(c);
+    else if (r == OS64_HTML_OK)
+        s_frame_loads_owed = true;
+}
+
+// ONE STEP OF A RUNNING FRAME'S LOAD: its head, when it is in, commits the
+// frame (a picture's body is shown as the page on screen shows one, in the
+// document image_page writes, which asks for the picture as any document
+// does, and its load ends there; a sound's is not shown in a frame: an
+// empty document of the final address's origin, and a MISSING line); then
+// at most FRAME_SLICE bytes of its body are parsed; and when the verdict
+// is in and nothing is left to take, the load is done.
+static void frame_load_step(Page *c)
+{
+    FrameLoad *l = c->load;
+    if (!l->has_head && (l->mail == NULL || yonder_mail_take_head(l->mail, &l->head))) {
+        l->has_head = true;
+        l->state = FRAME_LOAD_PARSING;
+        if (l->head.body == WAY_BODY_IMAGE) {
+            const char *why = frame_open(c, NULL, 0);
+            if (why != NULL) {
+                frame_load_fails(c, why);
+                return;
+            }
+            image_page(l->parser, l->head.url);
+            frame_parse_over(c);
+            frame_load_end(c, true);
+            return;
+        }
+        if (l->head.body == WAY_BODY_MEDIA) {
+            char line[16 + OS64_FETCH_URL_MAX];
+            os64_snprintf(line, sizeof(line), "media: %s", l->head.url);
+            yonder_diag_missing(frames_diag(c), "frame", line, 1);
+            way_origin_t origin;
+            way_origin_of(l->head.url, 0, &origin);
+            frame_load_end(c, true);
+            frame_owe(c, frame_blank(c, &origin) ? FRAME_OWES_LOAD : FRAME_OWES_ELEMENT_LOAD);
+            return;
+        }
+        const char *why = l->head.body != WAY_BODY_TEXT ? frame_open(c, NULL, 0) : NULL;
+        if (why != NULL) {
+            frame_load_fails(c, why);
+            return;
+        }
+    }
+    if (!l->has_verdict && l->mail != NULL && yonder_mail_take_verdict(l->mail, &l->verdict))
+        l->has_verdict = true;
+    uint8_t chunk[YONDER_STREAM_CHUNK];
+    size_t fed = 0;
+    while (l->has_head && !l->stopped && fed < FRAME_SLICE) {
+        size_t n = frame_take(l, chunk, sizeof(chunk));
+        if (n == 0)
+            break;
+        fed += n;
+        size_t at = 0;
+        if (l->parser == NULL) {
+            // A text body's encoding is read off its first three bytes when
+            // the head left it to them, gathered whole however the wire cut
+            // them (the stream's rule, stream_turn).
+            if (way_text_sniffs(&l->head)) {
+                while (l->sniff_len < sizeof(l->sniff) && at < n)
+                    l->sniff[l->sniff_len++] = chunk[at++];
+                if (l->sniff_len < sizeof(l->sniff))
+                    continue;
+            }
+            const char *why = frame_open(c, l->sniff, l->sniff_len);
+            if (why != NULL) {
+                frame_load_fails(c, why);
+                return;
+            }
+        }
+        int64_t r = frame_parsed(c, os64_html_parser_feed(l->parser, chunk + at, n - at));
+        if (r != OS64_HTML_OK && r != OS64_HTML_SCRIPT) {
+            // Bigger or deeper than this browser parses: what was read is
+            // the frame's document, and the rest is not wanted.
+            frame_load_stops(c, "bigger or deeper than this browser reads; what was read is shown");
+            return;
+        }
+    }
+    if (l->has_verdict && !l->stopped && !frame_left(l))
+        frame_load_done(c);
+}
+
+// THE FRAMES' LOADS, a step of the loop's beside the stream's turn: the
+// QUEUED start while a slot is free, then one running frame, the next in
+// turn with something to take (a file's load always has, until it is
+// done), takes its step. With no frame loading it costs one compare; a
+// QUEUED frame costs a pass nothing, a stopped one (its parse waits at a
+// script: frame_resume goes on with it) a compare and its member's alive
+// check, and an idle running one a look at its mailbox (a lock and three
+// loads). A stopped one whose member serves no more (frame_stop_orphaned)
+// is this turn's step: it parses the rest of its document scriptless, as
+// a frame refused a window does. True when a step ran.
+//
+// THE WAKE: the loop comes back for the turn when a step ran (the answer),
+// when a trip's mail arrives (it rings BELL_FRAMES itself), and when a
+// load could start or go on that this turn did not see: one became
+// QUEUED, a slot freed with one waiting, or a host retired, later in the
+// pass (a birth, a `src` set by script, a removal at the settle, a
+// runaway script: task_said), which leaves s_frame_loads_owed set for the
+// pass's close (frames_load_bell). The turn admits all it can before it
+// returns, so it clears that.
+static bool frames_load_turn(void)
+{
+    if (s_frame_loads == 0) {
+        s_frame_loads_owed = false;
+        return false;
+    }
+    frames_admit();
+    bool stepped = false;
+    for (int32_t i = 0; i < FRAMES_AT_ONCE && !stepped; i++) {
+        int32_t at = (s_frame_turn + i) % FRAMES_AT_ONCE;
+        Page *c = s_frame_running[at];
+        if (c == NULL || c->frame_going)
+            continue;
+        if (frame_stop_orphaned(c)) {
+            s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
+            c->load->scriptless = true;
+            frame_goes_on(c);
+            s_frames_owed = true;
+            frames_admit();
+            stepped = true;
+            continue;
+        }
+        if (c->load->stopped || (c->load->mail != NULL && !frame_left(c->load)))
+            continue;
+        s_frame_turn = (at + 1) % FRAMES_AT_ONCE;
+        frame_load_step(c);
+        s_frames_owed = true;
+        frames_admit();
+        stepped = true;
+    }
+    s_frame_loads_owed = false;
+    return stepped;
+}
+
+// Whether the pass's close rings BELL_FRAMES: the loads' turn stepped
+// (`stepped`, its answer), a load could start that it has not seen
+// (frames_load_turn § THE WAKE), or a load count reached zero in a tree
+// that is heard, whose Page's own step its turn now judges
+// (frame_count_leave). The marks are spent here, so a pass that owes
+// nothing makes no system call.
+static bool frames_load_bell(bool stepped)
+{
+    bool ring = stepped || s_frame_loads_owed || s_frames_look;
+    s_frame_loads_owed = s_frames_look = false;
+    return ring;
+}
+
+// ── A frame's subresources (IFRAME.md § The Page tree, F.9.1) ───────────
+//
+// A frame's Page fetches and holds its own document's sheets and pictures
+// as the page on screen holds its own, under its own serial and identity,
+// so what arrives finds the frame (page_of_serial, page_of_identity) and
+// marks it (frame_owes), never its root. While the document is parsed, the
+// sheets the parse has revealed are sent for, as the stream's are
+// (stream_sheets); once it is parsed, its model is built (frame_model) and
+// its pictures gathered (pictures_start); a later change to the document
+// rebuilds the model and restages the sheet table from it (sheets_restage):
+// at once for a frame with no cascade, as for a page not yet laid out;
+// otherwise at its next layout, since its cascade names the old table's
+// sheets until a new one is built. A frame with no box, or an empty one,
+// gathers it all the same: a script may read it, and the box may grow. A
+// commit and a departure let it all go (frame_document_leave). Each
+// frame's pictures are kept under the one page's ceiling
+// (PICTURES_KEPT_MAX); what a whole tree of frames keeps is booked (DEBTS
+// § Frames).
+//
+// What a frame's subresource request carries:
+// - its origin (Sec-Fetch-Site, CORS, mixed content) is the frame
+//   document's (request_origin), which for an about:blank document is the
+//   origin it inherited, not about:blank's opaque one;
+// - its referrer is the frame document's address, and an about:blank
+//   document sends none (libway's strip_referrer);
+// - a relative address resolves against the document's base, which for an
+//   about:blank document of its parent's origin is its creator's
+//   (page_base_address, the model's and the sheet scan's fallback);
+// - its cookies are the jar's, sent as for the page on screen (DEBTS
+//   § Frames, a frame's SameSite cookies);
+// - it is on no record: a frame's Page has none of its own (DEBTS § Frames).
+
+// A sheet a frame's parse has revealed, unless it is the `style` whose text
+// is still arriving (stream_sheet_add's rule, for the same reason).
+static bool frame_sheet_add(void *page, const os64_page_sheet_t *one)
+{
+    const Page *c = page;
+    if (c->load != NULL && c->load->parser != NULL && one->node == os64_html_parser_open_text(c->load->parser))
+        return true;
+    return sheet_add(page, one);
+}
+
+// THE FRAME'S MODEL, made at need: built the first time something asks for
+// it, over its document's fallback base as it reads then
+// (page_base_address), and rebuilt when its document has changed since
+// (page_model_refresh), keeping that base (DEBTS: HTML takes an about:blank
+// document's at its creation). False on no memory, with no model or the
+// old one.
+static bool frame_model(Page *c)
+{
+    if (c->way.model != NULL)
+        return page_model_refresh(c);
+    char base[OS64_FETCH_URL_MAX];
+    if (c->way.doc == NULL || !page_base_address(c, base, sizeof(base)))
+        return false;
+    c->way.model = os64_page_build(c->way.doc, base, NULL, c->state);
+    if (c->way.model == NULL)
+        return false;
+    c->model_version = os64_html_version(c->way.doc);
+    return true;
+}
+
+// Whether what `c`'s layout reads, but for its box and what arrives for
+// it, moved since the layouts' walk last judged it (frame_judged): its
+// document, its form state, its root's zoom (`zoom`), the settings. One
+// not judged since its commit has. The gathering asks it of a document
+// unchanged, and the walk of every frame it meets.
+static bool frame_moved(Page *c, uint32_t zoom)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(c));
+    return !c->frame_judged.on || c->frame_judged.doc != c->frame_gathered_at || c->frame_judged.zoom != zoom ||
+           c->frame_judged.settings != layout_settings_now() ||
+           c->frame_judged.state != (state != NULL ? os64_page_state_version(state) : 0);
+}
+
+// Whether `c`'s last layout was refused and still stands at `zoom`: nothing
+// it was tried from has moved (frame_moved) and it owes no layout. A
+// standing refusal is not tried again until its box moves too, under any
+// root: frame_lay_out, which every attempt goes through, compares the box
+// with the one it was tried in, and the walk judges by it as well
+// (frame_layout_owes).
+static bool frame_refusal_holds(Page *c, uint32_t zoom)
+{
+    return c->frame_judged.refused && !c->frame_owed && !frame_moved(c, zoom);
+}
+
+// `c` judged by the layouts' walk now, at `zoom`: `refused` a layout tried
+// in `w` by `h` and refused, otherwise laid out or passed over.
+static void frame_judged_now(Page *c, uint32_t zoom, bool refused, int32_t w, int32_t h)
+{
+    os64_page_state_t *state = os64_page_shared_state(page_model(c));
+    c->frame_judged.on = true;
+    c->frame_judged.refused = refused;
+    c->frame_judged.doc = c->frame_gathered_at;
+    c->frame_judged.state = state != NULL ? os64_page_state_version(state) : 0;
+    c->frame_judged.zoom = zoom;
+    c->frame_judged.settings = layout_settings_now();
+    c->frame_judged.w = w;
+    c->frame_judged.h = h;
+}
+
+// `c` passed over by the walk: judged at what moved since it was last
+// judged (`moved`, frame_moved's answer), a refusal at other inputs
+// forgotten. Whether it is laid out is still judged against its tree.
+static void frame_passed(Page *c, uint32_t zoom, bool moved)
+{
+    if (moved)
+        frame_judged_now(c, zoom, false, 0, 0);
+}
+
+// Frame `c`'s tree is about to be freed with no tree given in its place,
+// which WHATEVER FREES A FRAME'S TREE SAYS HERE, while the tree still is:
+// what it painted goes with it, its box marked if it could show
+// (frames_mark), the pointer's states in it and in its frames let go
+// (input_treeless), the places of the moving frames inside it struck
+// (s_places_struck), and its controls' widgets, which stood at boxes of
+// that tree, owed a place, which hides them while it has no tree
+// (frame_forms_moved, control_box).
+static void frame_tree_goes(Page *c)
+{
+    frames_mark(c, NULL);
+    input_treeless(c);
+    s_places_struck++;
+    frame_forms_moved(c);
+}
+
+// `c`'s tree, then the cascade it borrows from, freed: a frame's cascade
+// names its sheet table's sheets, so a frame whose table goes while it
+// cannot build a new cascade gives them up first. It is then a frame with
+// a document and no tree, laid out when its box has area, as one never
+// laid out is; what the tree's going owes is said (frame_tree_goes), its
+// paint cache emptied, and with no tree it has no motion to show
+// (frame_moving_set).
+static void frame_tree_drop(Page *c)
+{
+    if (c->tree != NULL)
+        frame_tree_goes(c);
+    tree_free(c->tree);
+    c->tree = NULL;
+    frame_moving_set(c, false);
+    (void)frame_person_decide(c);
+    yonder_paint_cache_empty(c->frame_paint_cache);
+    garb_cascade_free(c->cascade);
+    c->cascade = NULL;
+    c->frame_laid_at = 0;
+}
+
+// `c`'s sheet table restaged from its model now, its tree and cascade
+// given up for it (frame_tree_drop): for a frame no layout will restage
+// it at, so no sheet it now links waits for one.
+static void frame_restage_now(Page *c)
+{
+    frame_tree_drop(c);
+    sheets_restage(c, NULL);
+    c->frame_restage_owed = false;
+}
+
+// Whether no layout of `c` comes until something outside the frames' walks
+// moves: its box was found absent or empty in its parent's tree, which is
+// still the parent's, or a frame round it has no tree, has such a box, or
+// had its layout refused at what it reads now. A restage is put off to the
+// frame's layout only so that no cascade outlives a sheet it names, which
+// is sound only while that layout is sure to come; a frame owing one
+// restages now when it is stalled (frame_restage_stalled).
+static bool frame_stalled(Page *c)
+{
+    if (c->frame_boxless && c->frame_parent_tree == c->parent->tree_given)
+        return true;
+    for (Page *up = c->parent; up->parent != NULL; up = up->parent) {
+        if (up->tree == NULL || (up->frame_boxless && up->frame_parent_tree == up->parent->tree_given))
+            return true;
+        if (up->frame_judged.refused && !up->frame_owed && !frame_moved(up, page_root(up)->laid_zoom))
+            return true;
+    }
+    return false;
+}
+
+// `c`'s owed restage made now if it is stalled (frame_stalled), its tree
+// and cascade given up for it.
+static void frame_restage_stalled(Page *c)
+{
+    if (c->frame_restage_owed && frame_stalled(c))
+        frame_restage_now(c);
+}
+
+// Every frame inside `p` owing a restage, restaged now: `p`'s layout was
+// refused, which stalls them all.
+static void frames_restage_inside(Page *p)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling) {
+        if (c->frame_going)
+            continue;
+        if (c->frame_restage_owed)
+            frame_restage_now(c);
+        frames_restage_inside(c);
+    }
+}
+
+// What `c`'s document names, gathered when it has changed since the last
+// look: during its parse and at its end (frame_parse_over), the sheets
+// revealed so far; once parsed, the
+// model, the sheets (the parse's table kept the first time and the
+// model's list added to it, as the page's are at its arrival, sheets_start;
+// restaged from the model after: at once while it has no cascade; with
+// one, at its next layout, unless no layout of it is sure to come
+// (frame_stalled), when it restages at once, giving up its tree and
+// cascade for it, frame_restage_now) and the pictures. A model refused for
+// memory is said once a document, and tried again at the next change.
+// With its document unchanged, a frame the walk has judged whose form
+// state, zoom or settings moved since (frame_moved) sets the walk's mark.
+static void frame_sheets_asked(Page *c);
+static void frame_gather(Page *c)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    if (doc == NULL)
+        return;
+    uint64_t version = os64_html_version(doc);
+    char base[OS64_FETCH_URL_MAX];
+    if (c->load != NULL && c->load->parser != NULL) {
+        if (version == c->frame_sheets_at || !page_base_address(c, base, sizeof(base)))
+            return;
+        c->frame_sheets_at = version;
+        preloads_start(c);
+        (void)os64_page_sheets_in(doc, base, frame_sheet_add, c);
+        frame_sheets_asked(c);
+        return;
+    }
+    if (version == c->frame_gathered_at) {
+        // What moves with the document unchanged (a script writing a
+        // control's value, the settings) has the walk judge it again, once:
+        // the walk records what it judged it at, whatever came of it.
+        if (c->frame_judged.on && frame_moved(c, page_root(c)->laid_zoom))
+            s_frames_layout_owed = true;
+        return;
+    }
+    if (!frame_model(c)) {
+        if (!c->frame_model_said)
+            yonder_diag_failed(frames_diag(c), "frame", "no memory for its document's model");
+        c->frame_model_said = true;
+        return;
+    }
+    if (c->frame_gathered_at == 0)
+        sheets_start(c);
+    else if (c->cascade == NULL)
+        sheets_restage(c, NULL);
+    else {
+        c->frame_restage_owed = true;
+        frame_restage_stalled(c);
+    }
+    frame_sheets_asked(c);
+    c->frame_gathered_at = version;
+    pictures_start(c);
+    s_frames_layout_owed = true;
+}
+
+// The first layout's wait for its sheets ends SHEETS_WAIT_MS after the
+// first of them was asked for, however late the frame's box gains area:
+// set once a document, at the first gathering that finds one out.
+static void frame_sheets_asked(Page *c)
+{
+    if (c->frame_sheets_due != 0)
+        return;
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e]->waiting) {
+            c->frame_sheets_due = yonder_now_ms() + SHEETS_WAIT_MS;
+            return;
+        }
+}
+
+// A sheet or a picture of the frame's own arrived: the frame is marked
+// (`frame_owed`, what it must take in at its next layout), and the frames'
+// steps look at the frames again.
+static void frame_owes(Page *c)
+{
+    c->frame_owed = true;
+    s_frames_owed = true;
+    s_frames_layout_owed = true;
+}
+
+// THE FRAMES' SUBRESOURCES, a step of the loop's after the frames' turn:
+// one compare while nothing has set the frames' mark (s_frames_owed);
+// otherwise the mark is spent and every frame of every page tree gathers
+// what its document names now (frame_gather), a compare of versions for a
+// frame whose document has not changed. A frame of a page that has
+// departed (page_departs) asks for nothing more: what it has out stays
+// until the page goes, as the page's own does.
+static void frames_resources(void)
+{
+    if (!s_frames_owed)
+        return;
+    s_frames_owed = false;
+    if (!s_frames_switch)
+        return;
+    s_frames_gather_walks++;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (p->parent != NULL && !p->frame_going && !page_root(p)->frames_departed)
+            frame_gather(p);
+}
+
+// THE FRAMES' CONTROLS OWED (forms_frames_turn, a step of the loop's after
+// the frames' layouts): a forms build, since a frame whose controls, or
+// whose frames' controls, may have come, gone or moved in tree order was
+// laid out; a place, since a frame's view or boxes moved under its widgets
+// (the frames owing it marked, Page.fw_place_owed). Neither is set while no
+// frame of the page on screen's tree has a control.
+static bool s_frame_forms_build, s_frame_forms_place;
+
+static bool frame_has_controls(const Page *c);
+
+// `c`'s count of controls (Page.form_controls) is `n` now, its root's count
+// of frames with controls moved with it.
+static void frame_forms_set(Page *c, int32_t n)
+{
+    Page *root = page_root(c);
+    root->frames_with_controls += (n > 0) - (c->form_controls > 0);
+    c->form_controls = n;
+}
+
+// Frame `c`'s view or boxes moved: its widgets, and those of the frames
+// inside it, are placed again (forms_frames_turn) while a frame of the
+// page on screen's tree has controls. WHATEVER MOVES A FRAME'S BOXES OR
+// VIEW WITHOUT A LAYOUT OF THE ROOT OWES ITS CONTROLS THIS PLACE, and this
+// is the door. What owes it:
+//   - its layout gave it a new tree;
+//   - its tree went with none in its place (frame_tree_goes): dropped, or
+//     discarded by its layout for a retry in the room it held, owed at
+//     the discard, so a retry refused leaves it owed, with the widgets
+//     hidden at that place (control_box);
+//   - its view scrolled;
+//   - a tick moved its boxes, in its display frame or as it came into view.
+// A tick or a layout of the root places every widget, the frames' with
+// the root's (forms_place).
+static void frame_forms_moved(Page *c)
+{
+    if (g.page.frames_with_controls > 0 && page_root(c) == &g.page) {
+        c->fw_place_owed = true;
+        s_frame_forms_place = true;
+    }
+}
+
+// Frame `c` was laid out: its controls counted from its model, and its
+// widgets, and those of the frames inside it, owed a place at the boxes of
+// its new tree. The list is built again only when its controls or its
+// frames' can have come, gone or moved in tree order: its document
+// changed (its version moved since the last count) or its count did, in a
+// frame that has controls, had some, or holds a frame that has. A layout
+// for what moved with the document unchanged (a control's state: a person
+// typing, a script writing a value) owes a place alone, as the root's
+// layout for its form state places its widgets and builds none.
+static void frame_forms_count(Page *c)
+{
+    const os64_page_t *model = page_model(c);
+    int32_t n = model != NULL ? os64_page_ncontrols(model) : 0;
+    uint64_t at = page_doc(c) != NULL ? os64_html_version(page_doc(c)) : 0;
+    if (page_root(c) == &g.page && (n != c->form_controls || at != c->forms_doc_at) &&
+        (n > 0 || c->form_controls > 0 || frame_has_controls(c)))
+        s_frame_forms_build = true;
+    c->forms_doc_at = at;
+    frame_forms_set(c, n);
+    frame_forms_moved(c);
+}
+
+// What `c` gathered and laid out of the document it is leaving, let go
+// while that document still is (its sheets, preloads, scrolled boxes,
+// cascade, tree and timeline hold nodes of it): what is out is cancelled,
+// its web fonts' table freed (webfonts_table_free), the tree, then the
+// cascade it borrows from, the timeline the tree points into, then the
+// tables whose sheets the cascade names, freed, and a new serial keeps a
+// finished sheet job of the old table out of the next (sheets_restage's
+// reason). The next document is gathered and laid out from nothing, at its
+// top, with no fragment until its commit keeps one (frame_open) and no
+// animation frame's cost (Motion), last layout's time (Page.laid_ticks) or
+// pause said (motion_pause), and the input states holding the old one's
+// nodes let them go (input_scrub: its controls' widgets among them), its
+// controls leaving its root's count.
+static void frame_document_leave(Page *c)
+{
+    input_scrub(c, false);
+    frame_forms_set(c, 0);
+    sheets_leave(c);
+    pictures_leave(c);
+    preloads_free(c);
+    image_sources_free(c);
+    pictures_free(c);
+    webfonts_table_free(c);
+    for (int32_t i = 0; i < c->nbox_scrolls; i++)
+        os64_html_release(page_doc(c), c->box_scrolls[i].node);
+    c->nbox_scrolls = 0;
+    frame_tree_drop(c);
+    flow_timeline_free(c->timeline);
+    c->timeline = NULL;
+    c->motion = (Motion){0};
+    c->motion_pause[0] = '\0';
+    c->frame_scroll = (flow_point_t){0, 0};
+    c->frame_fragment[0] = '\0';
+    c->frame_fragment_owed = false;
+    sheets_free(c);
+    c->serial = ++g.pages_made;
+    c->model_version = c->forms_doc_at = 0;
+    c->frame_sheets_at = c->frame_gathered_at = 0;
+    c->laid_width = c->laid_height = 0;
+    c->laid_zoom = 0;
+    c->laid_ticks = 0;
+    c->frame_laid_at = c->frame_parent_tree = c->frame_sheets_due = 0;
+    c->frame_model_said = c->frame_owed = c->frame_restage_owed = c->frame_boxless = false;
+    os64_memset(&c->frame_judged, 0, sizeof(c->frame_judged));
+    s_frames_owed = true;
+}
+
+// ── A frame's layout (IFRAME.md § The Page tree, F.9.2) ─────────────────
+//
+// A frame is laid out after its parent, with its box's CONTENT box in the
+// parent's tree as its viewport (yonder_content_rect), at the zoom its
+// root was laid out at, so `%`, `vh` and its media queries answer the
+// frame and the device's features stay the screen's. Its parent is never
+// laid out again for it: a frame's size is its parent's to say. Three
+// rules keep the cost where the work is:
+// - THE IDLE PASS IS ONE COMPARE: frames_lay_out walks the frames only
+//   when s_frames_layout_owed was set, and in that walk a frame whose
+//   document, sheets, pictures, zoom, settings, form state
+//   (laid_view_moved) and parent's tree are all as it last saw them costs
+//   field compares, and so does a frame whose box was found absent or
+//   empty in the parent's tree it is looking at, whatever else it owes;
+//   a frame looks its box up again only when its parent has a new tree,
+//   or when it owes a layout and has a box with area.
+// - A frame is laid out once its document is parsed and gathered
+//   (frame_gather): before that it has no model to lay out. A frame with
+//   no box, or an empty content box, is never laid out (most frames on a
+//   page are 0 by 0 or display: none); it is when its box first has area,
+//   and it keeps the tree it has while it has none, unless its sheets are
+//   restaged meanwhile, which gives the tree up (frame_restage_now). Its
+//   first layout waits
+//   for the sheets it found whose media hold in its viewport, as the
+//   page's does, until SHEETS_WAIT_MS after they were asked for; the wait
+//   reads the clock once a walk, at the first frame that waits.
+// - THE PASS'S BUDGET: at least one owed frame is laid out a pass, and
+//   more while their layouts have taken under FRAMES_LAYOUT_BUDGET_MS, the
+//   frames on screen first, then the rest, each in the tree's order, so a
+//   frame comes after the frame holding it. A layout's time is the one
+//   page_lay_out counts into its stage (PS_LAYOUTS, in the counter's
+//   ticks), and the clock is read after each layout, for the counter's
+//   rate (counter_per_ms). What is left rings BELL_FRAMES for the next
+//   pass.
+// A frame's layout is the page's record's: page_lay_out counts and times
+// it with every other layout, and the reading counts the frames' apart.
+#define FRAMES_LAYOUT_BUDGET_MS 8
+
+typedef enum { FRAME_LAYOUT_NONE, FRAME_LAYOUT_WAITS, FRAME_LAYOUT_OWED } FrameLayout;
+
+// Whether any of `c` can be seen, judged where it is PAINTED: its view at
+// its scroll (page_scroll), cut to its frame's content box, placed where
+// the painter puts that box in its parent's document (flow_box_doc_rect_of:
+// the scroll under a fixed box, sticky pushes, scroll containers' scrolls
+// and every matrix), and so up the frames to the page on screen, meeting
+// its view. A frame under any other root cannot be seen, nor one whose
+// box, or an ancestor frame's, is missing from its parent's tree, nor one
+// that is going or inside one (its box draws the stand-in), nor one whose
+// box, or an ancestor frame's, the painter does not draw for its
+// visibility (yonder_box_visible, the painter's own test: `visibility:
+// hidden` inherits within a document, and a frame's document is drawn only
+// inside its box). A frame under `opacity: 0` can be seen: other browsers
+// render it and run its animations, though the painter draws nothing of a
+// group laid at alpha 0. What clips a box from outside is not asked, so a
+// frame scrolled out of a box that clips it answers true. Where the boxes'
+// places do not say where it is painted, the top layer drawing the full
+// screen element's boxes alone (fs_layer), it answers true: a wrong "yes"
+// costs a repaint or an early layout, a wrong "no" leaves stale pixels.
+//
+// THE CLIMB (frame_climb_take, then frame_climb_rect or frame_climb_place)
+// is the walk up: at each frame its view's scroll taken off, its content
+// box's corner added, and its element's box placed in its parent's
+// document as the painter puts it (flow_box_doc_rect_of), cut to that
+// content box, or to what of it the frame's bars leave, or not. A frame's
+// controls' widgets are placed by the same climb (frame_controls_place). A
+// frame more than FRAME_PAINT_DEPTH frames below its root is not climbed
+// (CLIMB_TOO_DEEP): the paint stops at that depth, so such a frame is not
+// painted, and it answers true, as where it cannot say.
+typedef struct {
+    Page *page[FRAME_PAINT_DEPTH];
+    const flow_box_t *box[FRAME_PAINT_DEPTH];
+    int32_t n;
+} FrameClimb;
+
+typedef enum { CLIMB_NONE, CLIMB_TAKEN, CLIMB_TOO_DEEP } ClimbTaken;
+
+static int32_t clamp32(int64_t v);
+
+// The climb's boxes from frame `c` up, looked up once: CLIMB_NONE when a
+// frame on the way is going, its element has no box in its parent's tree,
+// or the painter does not draw that box for its visibility.
+static uint64_t s_frame_climbs;
+static ClimbTaken frame_climb_take(Page *c, FrameClimb *k)
+{
+    s_frame_climbs++;
+    k->n = 0;
+    for (; c->parent != NULL; c = c->parent) {
+        if (k->n >= FRAME_PAINT_DEPTH)
+            return CLIMB_TOO_DEEP;
+        Page *up = c->parent;
+        const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
+        if (b == NULL || !yonder_box_visible(b))
+            return CLIMB_NONE;
+        k->page[k->n] = c;
+        k->box[k->n] = b;
+        k->n++;
+    }
+    return CLIMB_TAKEN;
+}
+
+// Rect `r` of the climb's frame's document (NULL: all of its view) where it
+// lands in the root's document, cut to every content box on the way, in
+// `clip` as x0, y0, x1, y1; false when nothing of it is left. With `bars`
+// each frame's view is cut to what its own bars leave (frame_view_unbarred)
+// as well: what a widget may cover, where the paint shows the bars too.
+static void frame_view_unbarred(const Page *c, int32_t *w, int32_t *h);
+static bool frame_climb_rect(const FrameClimb *k, const os64_gui_rect_t *r, int64_t clip[4], bool bars)
+{
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    if (r != NULL)
+        x0 = r->x, y0 = r->y, x1 = (int64_t)r->x + r->w, y1 = (int64_t)r->y + r->h;
+    for (int32_t i = 0; i < k->n; i++) {
+        const Page *c = k->page[i];
+        const flow_box_t *b = k->box[i];
+        os64_gui_rect_t content = yonder_content_rect(b);
+        int32_t w = content.w, h = content.h;
+        if (bars)
+            frame_view_unbarred(c, &w, &h);
+        flow_point_t s = page_scroll(c);
+        x0 -= s.x, x1 -= s.x, y0 -= s.y, y1 -= s.y;
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+        x1 = x1 > w ? w : x1, y1 = y1 > h ? h : y1;
+        if (x1 <= x0 || y1 <= y0)
+            return false;
+        os64_gui_rect_t local = {(int32_t)(content.x + x0), (int32_t)(content.y + y0), (int32_t)(x1 - x0),
+                                 (int32_t)(y1 - y0)};
+        os64_gui_rect_t at = flow_box_doc_rect_of(b, local, page_scroll(c->parent));
+        x0 = at.x, y0 = at.y;
+        x1 = (int64_t)at.x + at.w, y1 = (int64_t)at.y + at.h;
+    }
+    clip[0] = x0, clip[1] = y0, clip[2] = x1, clip[3] = y1;
+    return true;
+}
+
+// Rect `r` of the climb's frame's document where the painter places it in
+// the root's document: the same steps as frame_climb_rect, uncut.
+static os64_gui_rect_t frame_climb_place(const FrameClimb *k, os64_gui_rect_t r)
+{
+    for (int32_t i = 0; i < k->n; i++) {
+        const Page *c = k->page[i];
+        const flow_box_t *b = k->box[i];
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t s = page_scroll(c);
+        os64_gui_rect_t local = {clamp32((int64_t)content.x + r.x - s.x), clamp32((int64_t)content.y + r.y - s.y), r.w,
+                                 r.h};
+        r = flow_box_doc_rect_of(b, local, page_scroll(c->parent));
+    }
+    return r;
+}
+
+static bool frame_on_screen(Page *c)
+{
+    if (page_root(c) != &g.page || g.page.tree == NULL)
+        return false;
+    if (fs_layer())
+        return true;
+    FrameClimb k;
+    ClimbTaken took = frame_climb_take(c, &k);
+    if (took != CLIMB_TAKEN)
+        return took == CLIMB_TOO_DEEP;
+    int64_t at[4];
+    if (!frame_climb_rect(&k, NULL, at, false))
+        return false;
+    os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
+    return at[0] < (int64_t)view.x + view.w && at[2] > view.x && at[1] < (int64_t)view.y + view.h && at[3] > view.y;
+}
+
+// The sheets `c`'s first layout still waits for have had their time
+// (stream_sheets_hold's rule): they join when they come, and hold nothing.
+static void frame_sheets_lapse(Page *c)
+{
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e]->waiting) {
+            c->sheets[e]->lapsed = true;
+            c->sheets[e]->holds = false;
+        }
+    c->sheets_waiting = 0;
+}
+
+// How many frames deep `c` is: 0 for a root, 1 for a root's frame.
+static int32_t frame_depth(const Page *c)
+{
+    int32_t depth = 0;
+    for (; c->parent != NULL; c = c->parent)
+        depth++;
+    return depth;
+}
+
+// `c` found in content box `box` at `zoom`, 0 by 0 for no box or an empty
+// one (by the layouts' walk whenever it looks the box up in its parent's
+// tree, by a read before its first layout, by a view read whenever its
+// parent's layout is newer: frame_view_box): the viewport its view reads
+// (frame_view) and its sheets' media are judged in (sheet_holds). When that
+// or a setting moved, its sheets are judged again and its view step is
+// owed (frame_view_owe): the one place a frame's view is decided changed,
+// so a frame that loses its box hears a resize to 0 by 0 and its media
+// lists' changes, and one that gains a box hears its size, whether or not
+// it is laid out. A frame born with no box hears nothing until it has one:
+// a step owed then finds its view as its binding was first told it. Below
+// a parent frame whose view is 0 by 0 its view is 0 by 0 whatever box the
+// parent's tree still holds for it, as a view read finds it
+// (frame_view_box). A change is carried to the frames inside it
+// (frames_view_inside), whose views read through this one's, so it costs
+// a walk of this frame's frames when its view changes and nothing when it
+// does not.
+static void frames_view_inside(Page *c, uint32_t zoom);
+
+// How often a frame's view change was carried to the frames inside it
+// (frames_view_inside; the host's cases read it).
+static uint64_t s_frames_views_inside;
+
+static void frame_view_found(Page *c, os64_gui_rect_t box, uint32_t zoom)
+{
+    if (c->parent->parent != NULL && (c->parent->frame_view_w <= 0 || c->parent->frame_view_h <= 0))
+        box = (os64_gui_rect_t){0, 0, 0, 0};
+    if (box.w == c->frame_view_w && box.h == c->frame_view_h && zoom == c->frame_view_zoom &&
+        s_dark == c->frame_view_dark && s_reduce_motion == c->frame_view_reduced_motion)
+        return;
+    c->frame_view_w = box.w;
+    c->frame_view_h = box.h;
+    c->frame_view_zoom = zoom;
+    c->frame_view_dark = s_dark;
+    c->frame_view_reduced_motion = s_reduce_motion;
+    sheets_rejudge(c);
+    frame_view_owe(c);
+    frames_view_inside(c, zoom);
+}
+
+// `c`'s view changed (frame_view_found): each frame inside it found again,
+// 0 by 0 when `c`'s view is, otherwise its box in `c`'s tree when that
+// tree was laid out at `c`'s view and `zoom` (0 by 0 for no box, an empty
+// one, or past the paint's depth). Under a tree laid out at anything else
+// they are left to the layout `c` owes, after which the walk finds them in
+// its new tree. Each one found is looked up again by its next view read
+// (frame_view_tree), whose parent's layout may now give another answer.
+static void frames_view_inside(Page *c, uint32_t zoom)
+{
+    if (c->first_child == NULL)
+        return;
+    bool boxed = c->frame_view_w > 0 && c->frame_view_h > 0;
+    if (boxed && (c->tree == NULL || c->laid_width != c->frame_view_w || c->laid_height != c->frame_view_h ||
+                  c->laid_zoom != zoom))
+        return;
+    s_frames_views_inside++;
+    for (Page *k = c->first_child; k != NULL; k = k->next_sibling) {
+        os64_gui_rect_t box = {0, 0, 0, 0};
+        const flow_box_t *b = boxed ? flow_box_for(c->tree, k->frame) : NULL;
+        if (b != NULL)
+            box = yonder_content_rect(b);
+        if (box.w <= 0 || box.h <= 0 || frame_depth(k) > FRAME_PAINT_DEPTH)
+            box = (os64_gui_rect_t){0, 0, 0, 0};
+        k->frame_view_tree = k->frame_view_ticks = 0;
+        frame_view_found(k, box, zoom);
+    }
+}
+
+// What `c` owes: nothing, a layout, or a wait for its first sheets; `box`
+// its content box when it owes a layout. Its box is looked up only in a
+// parent's tree it has not seen, or when it has changed and its box was
+// not found empty in this one. Found with no box or an empty one, or with
+// nothing changed and its box the size it was laid out (or tried) at, it
+// is marked as having seen that tree, so the next walk costs it compares.
+// The box it finds, or 0 by 0 for none, is its view (frame_view_found);
+// one that owes keeps its marks until it is laid out or refused. Whatever
+// the walk passes it over at is recorded (frame_passed), so the gathering
+// asks for the walk again only when that moves; one passed over while
+// stalled (frame_stalled) makes the restage it owes now. `now` is
+// the walk's clock for the sheets' wait, UINT64_MAX until a frame first
+// needs it, read then and kept for the rest of the walk.
+static FrameLayout frame_layout_owes(Page *c, os64_gui_rect_t *box, uint64_t *now)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    uint32_t zoom = page_root(c)->laid_zoom;
+    if (doc == NULL || c->frame_gathered_at == 0 || c->frame_gathered_at != os64_html_version(doc) || zoom == 0)
+        return FRAME_LAYOUT_NONE;
+    // Not while its parent frame owes a layout of its own (changed and not
+    // yet laid out, or refused): its box in the parent's tree is about to
+    // move. One whose parent's box is empty is then never laid out, which
+    // nobody can see.
+    bool moved = frame_moved(c, zoom);
+    Page *up = c->parent;
+    if (up->parent != NULL &&
+        (up->tree == NULL || up->frame_judged.refused || up->frame_owed || up->frame_restage_owed ||
+         up->frame_laid_at != up->frame_gathered_at || up->laid_zoom != zoom || laid_view_moved(up) != NULL)) {
+        frame_restage_stalled(c);
+        frame_passed(c, zoom, moved);
+        return FRAME_LAYOUT_NONE;
+    }
+    // A refused frame is judged against what it was tried at, a laid-out
+    // one against what it was laid out from.
+    bool refused = frame_refusal_holds(c, zoom);
+    bool changed = !refused && (c->frame_owed || c->motion_owed || c->frame_laid_at != c->frame_gathered_at ||
+                                c->laid_zoom != zoom || laid_view_moved(c) != NULL);
+    int32_t seen_w = refused ? c->frame_judged.w : c->laid_width;
+    int32_t seen_h = refused ? c->frame_judged.h : c->laid_height;
+    if (c->frame_parent_tree == c->parent->tree_given && (!changed || c->frame_boxless)) {
+        frame_restage_stalled(c);
+        frame_passed(c, zoom, moved);
+        return FRAME_LAYOUT_NONE;
+    }
+    const flow_box_t *b = NULL;
+    if (c->parent->tree != NULL) {
+        b = flow_box_for(c->parent->tree, c->frame);
+        s_frames_box_lookups++;
+    }
+    if (b != NULL)
+        *box = yonder_content_rect(b);
+    // No box or an empty one is marked seen whatever else the frame owes:
+    // only the parent's next tree can give it area. A frame past the
+    // paint's depth is never drawn, so it is boxless as well, and its
+    // reads answer as one with no box does (frame_current).
+    c->frame_boxless = b == NULL || box->w <= 0 || box->h <= 0 || frame_depth(c) > FRAME_PAINT_DEPTH;
+    // The view is the box in the parent's layout, laid out or not: found
+    // here whenever the parent has a tree to find it in.
+    if (c->parent->tree != NULL)
+        frame_view_found(c, c->frame_boxless ? (os64_gui_rect_t){0, 0, 0, 0} : *box, zoom);
+    if (c->frame_boxless || (!changed && box->w == seen_w && box->h == seen_h)) {
+        c->frame_parent_tree = c->parent->tree_given;
+        c->frame_motion_seen = c->parent->motion_tree_given;
+        frame_restage_stalled(c);
+        frame_passed(c, zoom, moved);
+        return FRAME_LAYOUT_NONE;
+    }
+    // Which sheets the first layout waits for is judged in the viewport it
+    // will be laid out in, with the settings it will be laid out at, and
+    // for as long as frame_gather's deadline, counted from when they were
+    // asked for, leaves.
+    if (c->tree == NULL && c->sheets_waiting > 0) {
+        if (*now == UINT64_MAX)
+            *now = yonder_now_ms();
+        if (*now < c->frame_sheets_due) {
+            if (s_frames_sheets_due == 0 || c->frame_sheets_due < s_frames_sheets_due)
+                s_frames_sheets_due = c->frame_sheets_due;
+            return FRAME_LAYOUT_WAITS;
+        }
+        frame_sheets_lapse(c);
+    }
+    return FRAME_LAYOUT_OWED;
+}
+
+// Frame `c`'s view scrolled to `to`, held inside its document (its extent
+// less its view, the content box it was laid out in; a frame not laid out
+// stays at 0,0). Whether it moved; one that moved is marked (frames_mark),
+// owes its view step (frame_view_owe), and its controls' widgets are owed a
+// place (frame_forms_moved).
+static bool frame_scroll_set(Page *c, flow_point_t to)
+{
+    int32_t most_x = c->tree != NULL ? flow_width(c->tree) - c->laid_width : 0;
+    int32_t most_y = c->tree != NULL ? flow_height(c->tree) - c->laid_height : 0;
+    to.x = to.x > most_x ? most_x : to.x;
+    to.y = to.y > most_y ? most_y : to.y;
+    to.x = to.x < 0 ? 0 : to.x;
+    to.y = to.y < 0 ? 0 : to.y;
+    if (to.x == c->frame_scroll.x && to.y == c->frame_scroll.y)
+        return false;
+    c->frame_scroll = to;
+    s_scrolls_moved++;
+    frames_mark(c, NULL);
+    frame_view_owe(c);
+    frame_forms_moved(c);
+    return true;
+}
+
+// Frame `c` scrolled to its fragment's target (page_reveal, the page on
+// screen's rule: the target revealed in the boxes it is scrolled inside,
+// then in the frame's view). A name that names nothing leaves it where it
+// is; its parent is not scrolled.
+static void frame_scroll_to_fragment(Page *c)
+{
+    const os64_html_node_t *node = NULL;
+    flow_point_t to;
+    if (os64_page_resolve_fragment(page_model(c), c->frame_fragment, &node) == OS64_PAGE_REASON_OK &&
+        page_reveal(c, node, c->laid_width, &to))
+        (void)frame_scroll_set(c, to);
+}
+
+// `c` laid out in `box` at `zoom` (its root's laid zoom, or the zoom a root
+// not on screen is measured at, frame_current) with its timeline
+// (page_timeline), its marks brought level
+// with what it was laid out from, its view step owed at its first layout
+// and when its box found a new view (frame_view_found), its scroll held inside
+// the new tree, its fragment, if one is owed (Page.frame_fragment_owed),
+// scrolled to, and the
+// pictures its boxes' layers name, a background's or a mask's, sent for
+// (css_pictures, as after the page on screen's layouts): libpage's lists,
+// which pictures_start gathers, hold no sheet's picture, and a mask whose
+// picture is never asked for hides its box (MASKS.md § 10). The web fonts
+// its layout wanted are sent for either way (webfonts_feed). A layout
+// refused (no memory, the cascade's
+// ceiling) keeps the tree it has, as the page on screen's does, unless the
+// layout restaged its sheets, and marks what it was tried at
+// (frame_judged), so the walks that follow pass it over until one of those
+// moves, or a sheet, a picture or a face of its own arrives, and the frames after
+// it are laid out; its record says so once until a layout of it succeeds.
+// The frames inside it are stalled by the refusal (frame_stalled), so
+// those owing a restage make it now. It is the door every attempt at a
+// frame's layout goes through, the walk's, a read's and a read's at 0 by
+// 0 for a frame with no box (frame_boxless_current): one refused that
+// still stands (frame_refusal_holds) in a box of the same size is not
+// tried again, so a refusal stands under any root by construction, and it
+// answers a layout its animations owe (motion_owed), which is not made.
+static void frame_lay_out_run(Page *c, os64_gui_rect_t box, uint32_t zoom)
+{
+    if (frame_refusal_holds(c, zoom) && box.w == c->frame_judged.w && box.h == c->frame_judged.h) {
+        c->motion_owed = c->motion_owed_tick = false;
+        c->motion_carried = 0;
+        return;
+    }
+    // The box it is laid out in is its view (frame_view_found, which owes
+    // the view step when that moved), found before its sheets are restaged.
+    frame_view_found(c, box, zoom);
+    // A restage owed is made here, the old table kept until the layout has
+    // replaced the cascade naming its sheets, then freed. Refused, the new
+    // table stays with the requests it made, and the old cascade and tree,
+    // which name the old table's sheets, go before it does
+    // (frame_tree_drop): the frame then draws nothing until a layout of it
+    // succeeds.
+    SheetTable kept = {0};
+    bool restaged = c->frame_restage_owed;
+    if (restaged)
+        sheets_restage(c, &kept);
+    page_timeline(c);
+    // Its first layout owes the view step too, whatever its view was found.
+    bool first = c->tree == NULL;
+    // A layout its animations asked for (motion_owed), whoever makes it, is
+    // their frame of the half that asked, begun at the display frame it was
+    // asked in (frames_motion keeps that time current), its own work the
+    // layout's and, standing in for a tick, that tick's (motion_carried,
+    // motion_own): its paint is added when it is done (motion_painted).
+    // Refused, it is no frame of the layouts' half, which the refusal holds
+    // still while it stands (motion_next_of, said by motion_paused_why);
+    // one standing in for a tick is the ticks' last, its cost past every
+    // limit.
+    bool for_motion = c->motion_owed;
+    if (for_motion)
+        motion_begin();
+    bool laid = page_lay_out(c, box.w, box.h, zoom, c);
+    if (for_motion) {
+        MotionFrame *f = c->motion_owed_tick ? &c->motion.tick : &c->motion.layout;
+        if (laid || c->motion_owed_tick) {
+            f->had = true;
+            f->painting = laid;
+            f->began = f->ended = c->motion_owed_at;
+            if (!laid)
+                f->us = UINT64_MAX;
+        }
+        if (laid)
+            motion_own(f, c->laid_ticks + c->motion_carried);
+        c->motion_owed = c->motion_owed_tick = false;
+        c->motion_carried = 0;
+    }
+    if (restaged) {
+        if (!laid)
+            frame_tree_drop(c);
+        sheet_table_free(page_doc(c), kept.sheets, kept.nsheets);
+        c->frame_restage_owed = false;
+    }
+    (void)frame_person_decide(c);
+    frame_judged_now(c, zoom, !laid, box.w, box.h);
+    // The attempt consumes what the frame owed, laid out or refused, BEFORE
+    // the feed and its pictures: what they mark it owing from here (a held
+    // file that opens now, a size refused for room, a file that could not
+    // be asked for) is owed the NEXT layout, which frames_lay_out keeps
+    // the walk's mark set for.
+    c->frame_owed = false;
+    // The files its layout wanted are asked for; refused, the files held
+    // for the room its old tree kept fail rather than wait.
+    if (c->web != NULL) {
+        if (!laid)
+            webfonts_unhold(c, c->web);
+        webfonts_feed(c, c->web, laid);
+    }
+    if (!laid) {
+        if (!c->frame_judged.said) {
+            size_t have;
+            char line[OS64_FETCH_URL_MAX + 96];
+            os64_snprintf(line, sizeof(line), "its layout was refused (no memory, or the cascade's ceiling): %s",
+                          page_address(c, &have));
+            yonder_diag_failed(frames_diag(c), "frame", line);
+        }
+        c->frame_judged.said = true;
+        c->frame_parent_tree = c->parent->tree_given;
+        c->frame_motion_seen = c->parent->motion_tree_given;
+        frames_restage_inside(c);
+        return;
+    }
+    c->frame_judged.said = false;
+    c->frame_laid_at = c->frame_gathered_at;
+    c->frame_parent_tree = c->parent->tree_given;
+    c->frame_motion_seen = c->parent->motion_tree_given;
+    c->frame_paint_cache_refused = false;
+    s_frames_laid++;
+    frame_moving_set(c, flow_motion_pending(c->tree));
+    frame_forms_count(c);
+    if (first)
+        frame_view_owe(c);
+    (void)frame_scroll_set(c, c->frame_scroll);
+    if (c->frame_fragment_owed) {
+        frame_scroll_to_fragment(c);
+        c->frame_fragment_owed = false;
+    }
+    frames_mark(c, NULL);
+    css_pictures(c);
+}
+
+// Frame `c`'s layout (frame_lay_out_run) as an animation's work
+// (s_motion_work) when its own animations asked for it (motion_owed), or
+// when it has a tree and its parent was given one by an animation's work
+// that the frame has not answered (motion_tree_given, frame_motion_seen):
+// a parent's animation that resized it. A layout owed for something else
+// besides is still counted the animation's, which errs toward charging it.
+// A frame with no tree is laid out whatever its parent's animations did,
+// so its layout is never theirs: its document's first layout, a retry of
+// one refused, or a tree given up and made again. A parent's animation
+// that did resize it is charged by what the parent's own layout marked
+// inside that work: the page's, its boxes laid out otherwise, refuses its
+// parts (WHOLE_REFUSED), and a frame's marks its change (frames_mark).
+static bool motion_work_begin(void);
+static void motion_work_end(bool was);
+static void frame_lay_out(Page *c, os64_gui_rect_t box, uint32_t zoom)
+{
+    if (!c->motion_owed && (c->tree == NULL || c->parent->motion_tree_given <= c->frame_motion_seen)) {
+        frame_lay_out_run(c, box, zoom);
+        return;
+    }
+    bool was = motion_work_begin();
+    frame_lay_out_run(c, box, zoom);
+    motion_work_end(was);
+}
+
+// THE FRAMES' LAYOUTS, a step of the loop's after their subresources: one
+// compare while nothing has set the mark (s_frames_layout_owed); otherwise
+// the mark is spent and the frames are walked twice: the first judges
+// every frame and lays out those owed on screen, putting off the rest
+// (frame_later); the second judges again only those put off and the frames
+// inside a frame it has laid out, so a frame waiting for its sheets is
+// judged once a walk. Each owed frame is laid out while the budget lasts.
+// True when a frame owed is left for the next pass, which keeps the mark
+// set: one the budget left, or one whose own layout left it owing again
+// (frame_lay_out).
+static bool frames_lay_out(void)
+{
+    if (!s_frames_layout_owed)
+        return false;
+    s_frames_layout_owed = false;
+    if (!s_frames_switch)
+        return false;
+    s_frames_layout_walks++;
+    s_frames_sheets_due = 0;
+    uint64_t laid_ticks = 0, now = UINT64_MAX, given = 0;
+    bool spent = false, left = false, again = false;
+    for (int32_t sweep = 0; sweep < 2 && !left; sweep++) {
+        PageWalk w;
+        given = s_trees_given;
+        for (Page *c = page_walk_first(&w); c != NULL && !left; c = page_walk_next(&w)) {
+            if (c->parent == NULL || c->frame_going || page_root(c)->frames_departed)
+                continue;
+            os64_gui_rect_t box;
+            if (sweep == 0) {
+                c->frame_later = false;
+                if (frame_layout_owes(c, &box, &now) != FRAME_LAYOUT_OWED)
+                    continue;
+                if (!frame_on_screen(c)) {
+                    c->frame_later = true;
+                    continue;
+                }
+            } else {
+                if (!c->frame_later && c->parent->tree_given <= given)
+                    continue;
+                c->frame_later = false;
+                if (frame_layout_owes(c, &box, &now) != FRAME_LAYOUT_OWED)
+                    continue;
+            }
+            if (spent) {
+                left = true;
+                break;
+            }
+            uint64_t before = cost_layout_ticks();
+            frame_lay_out(c, box, page_root(c)->laid_zoom);
+            // What its layout's feed or pictures marked it owing is for its
+            // next layout, which this walk will not make: it is behind us.
+            again |= c->frame_owed;
+            if (cost_layout_ticks() > before)
+                laid_ticks += cost_layout_ticks() - before;
+            uint64_t per_ms = counter_per_ms();
+            spent = per_ms == 0 || laid_ticks >= FRAMES_LAYOUT_BUDGET_MS * per_ms;
+        }
+    }
+    // A frame laid out here set the mark for the frames inside it, which
+    // come after it in the walk and were seen in it; a frame left owing by
+    // its own layout keeps the mark.
+    s_frames_layout_owed = left || again;
+    return s_frames_layout_owed;
+}
+
+// A frame's trip the pool finished (reaped): everything it had to say went
+// down its mail, which the load reads at its own pace.
+static void frames_load_reaped(os64_work_id_t id)
+{
+    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++)
+        if (s_frame_running[i] != NULL && s_frame_running[i]->load->job == id)
+            s_frame_running[i]->load->job = 0;
+}
+
+// The pool broke and was destroyed, which released every trip: each load
+// whose verdict never came stops (frame_load_stops), and those QUEUED fail
+// as they start.
+static void frames_orphaned(void)
+{
+    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++) {
+        Page *c = s_frame_running[i];
+        if (c == NULL || c->load->mail == NULL)
+            continue;
+        FrameLoad *l = c->load;
+        l->job = 0;
+        if (!l->has_verdict && yonder_mail_take_verdict(l->mail, &l->verdict))
+            l->has_verdict = true;
+        if (!l->has_verdict)
+            frame_load_stops(c, "the background workers stopped");
+    }
+}
+
 // What marked the whole view for a paint (mark_whole), counted by the
 // paint (s_cost.whole_by). A paint of the whole view that none of yonder's
 // own whole marks asked for was made whole by the parts it marked
@@ -3446,9 +7148,13 @@ static struct {
 // are whole marks of their own: the canvas's background (a frame of its
 // picture, a tick of its style), and one part as big as the view (mark_part
 // says so: a starfield on a body whose html has a background of its own).
+// A change in a frame that can show marks the whole view where its box, or
+// a box round it in any frame up the chain, draws as a group or through a
+// matrix or may start to, or where the part lands past what 32 bits can
+// say (frames_mark).
 typedef enum {
     WHOLE_PARTS, WHOLE_REFUSED, WHOLE_LAYOUT, WHOLE_SCRIPT, WHOLE_SCROLL, WHOLE_PICTURE, WHOLE_FACE, WHOLE_WINDOW,
-    WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_COUNT
+    WHOLE_BACKDROP, WHOLE_BIG_PART, WHOLE_TOOLKIT, WHOLE_FRAME, WHOLE_COUNT
 } WholeBy;
 
 // The first thing to mark the whole view since the last paint (glass_paint),
@@ -3456,6 +7162,86 @@ typedef enum {
 // in the window, together.
 static WholeBy s_whole_by;
 static os64_gui_rect_t s_parts_reach;
+
+// A FORCED WHOLE VIEW IS NO ANIMATION'S COST, AND A CHARGED ONE WINS. A
+// display frame's paint of the whole view is FORCED when something other
+// than an animation made it whole, a scroll's, a layout's: no animation's
+// frame is charged for it (motion_painted; PILE3.md § Before a whole view
+// is painted: "its paint is the scroll's"). It is CHARGED when anything an
+// animation did made it whole, and a paint is exempt only when some whole
+// mark of its display frame was forced and none was charged
+// (s_whole_forced, s_whole_charged; whole_take). Who made a mark is not
+// read from the door it came through: while an animation's work is on the
+// stack (s_motion_work: a tick, a layout its animations asked for, a
+// frame's layout after a tree an animation's work gave its parent), every
+// whole mark is charged, whatever function makes it and whichever page it
+// is for. Outside that work a mark is charged by its reason
+// (whole_forced): those that grew from parts, so an animation too costly
+// by its own parts is still paused, whoever marked them. Every way the
+// view becomes whole, and what says who made it:
+//   mark_whole, by its reason, the flag read as the mark is recorded:
+//     parts that reached across the view (WHOLE_PARTS,
+//       said by the paint, paint_counted)               charged
+//     an animations' layout that could not repaint only
+//       what it changed (WHOLE_REFUSED)                 charged
+//     one part as big as the view (WHOLE_BIG_PART)      charged
+//     the canvas's background (WHOLE_BACKDROP): a tick's
+//       mark, or a picture's frame                      forced outside the work
+//     a frame's change under a group or a matrix, or
+//       past 32 bits (WHOLE_FRAME; frames_mark and
+//       frame_place_mark)                               forced outside the work
+//     the page's layout (WHOLE_LAYOUT)                  forced outside the work
+//     a script's rebuild (WHOLE_SCRIPT)                 forced outside the work
+//     a scroll, the page's or a box's (WHOLE_SCROLL)    forced outside the work
+//     a picture arriving or judged (WHOLE_PICTURE)      forced outside the work
+//     a face arriving (WHOLE_FACE)                      forced outside the work
+//     the window: its size, a bar shown, the full
+//       screen's rows, the badge, a page arriving, its
+//       controls dropped, the dark and motion settings
+//       (WHOLE_WINDOW)                                  forced outside the work
+//   libui marked directly (os64_ui_mark_dirty and libui's own calls: a
+//     control hidden or shown marks its parent, the window; a control's own
+//     mark; a player's; the bars'; a focus or a hover; the window laid
+//     out): inside the work, the view found whole at the work's end and not
+//     at its start is charged (motion_work_end); outside it, a whole view
+//     the paint finds that no mark_whole made is libui's (WHOLE_TOOLKIT),
+//     charged too, since with no mark_whole nothing forced the paint, and
+//     an animation that shares it is charged as any paint of parts is.
+//   a backdrop widening the parts it reaches to the view (backdrop_damage,
+//     at the paint, outside any work): charged, as parts that grew are,
+//     whoever marked them; it is asked of the parts' reach, which a whole
+//     mark does not hide, so a scroll in the same display frame cannot.
+// What none of these sees: libui's own marks inside the work when the view
+// was whole already as the work began, which leave the list as it was;
+// mark_whole's and the parts' are seen whatever the order.
+// A page whose every display frame is forced whole (a scroll held down) is
+// charged no paint while that lasts, and is measured again at its first
+// frame that is not.
+static bool whole_forced(WholeBy by)
+{
+    switch (by) {
+    case WHOLE_PARTS:
+    case WHOLE_REFUSED:
+    case WHOLE_BIG_PART:
+    case WHOLE_TOOLKIT:
+        return false;
+    case WHOLE_BACKDROP:
+    case WHOLE_FRAME:
+    case WHOLE_LAYOUT:
+    case WHOLE_SCRIPT:
+    case WHOLE_SCROLL:
+    case WHOLE_PICTURE:
+    case WHOLE_FACE:
+    case WHOLE_WINDOW:
+    case WHOLE_COUNT:
+        break;
+    }
+    return true;
+}
+
+// Whether a whole mark since the last paint was forced, and whether one was
+// charged (whole_forced, s_motion_work), taken by the paint (whole_take).
+static bool s_whole_forced, s_whole_charged;
 
 // What changed the view from one `--damage-check` to the next (the
 // second's own rebuild or tick included), for a check that differs: a
@@ -3471,13 +7257,17 @@ static os64_gui_rect_t s_parts_reach;
 static struct {
     uint32_t rebuilt_parts, rebuilt_nothing, rebuilt_whole, advanced;
     uint32_t ticks, ticks_unmarked;
-    uint32_t parts_tick, parts_video, parts_canvas, parts_other;
+    uint32_t parts_tick, parts_video, parts_canvas, parts_frame, parts_other;
     uint32_t whole[WHOLE_COUNT];
 } s_damage_since;
 static bool s_damage_marking;
+// A frame's change is being marked (frames_mark), for the parts' count.
+static bool s_marking_frame;
 
-// The whole view marked for repainting, and by what (s_whole_by): `root`
-// marks the window's every widget, the view among them.
+// The whole view marked for repainting, by what (s_whole_by), charged or
+// forced (s_whole_charged, s_whole_forced): charged inside an animation's
+// work, else as its reason says (whole_forced). `root` marks the window's
+// every widget, the view among them.
 static void mark_whole(WholeBy by, bool root)
 {
     if (!s_tick_marking)
@@ -3485,7 +7275,244 @@ static void mark_whole(WholeBy by, bool root)
     s_damage_since.whole[by]++;
     if (s_whole_by == WHOLE_PARTS)
         s_whole_by = by;
+    if (s_motion_work || !whole_forced(by))
+        s_whole_charged = true;
+    else
+        s_whole_forced = true;
     os64_ui_mark_dirty(&g.ui, root ? &g.root : &g.view);
+}
+
+// Whether libui's list covered the view as the outermost animation's work
+// began (motion_work_begin).
+static bool s_motion_work_found_whole;
+
+// An animation's work begins (s_motion_work): the flag's old value is
+// returned for motion_work_end to put back, and the outermost work notes
+// whether the view is whole already.
+static bool motion_work_begin(void)
+{
+    bool was = s_motion_work;
+    if (!was)
+        s_motion_work_found_whole = os64_ui_dirty_covers(&g.ui, g.view.bounds);
+    s_motion_work = true;
+    return was;
+}
+
+// An animation's work ends, the flag put back as motion_work_begin found
+// it. The outermost work that leaves the view whole where it found it not
+// made it whole, through whatever door, libui's own included: charged.
+static void motion_work_end(bool was)
+{
+    if (!was && !s_motion_work_found_whole && os64_ui_dirty_covers(&g.ui, g.view.bounds))
+        s_whole_charged = true;
+    s_motion_work = was;
+}
+
+// The paint's take of what marked the view since the last one: the first
+// whole mark (`by`, s_whole_by), the parts' reach (`reach`,
+// s_parts_reach), each started again, and whether the paint is FORCED:
+// some whole mark was forced and none charged.
+static bool whole_take(WholeBy *by, os64_gui_rect_t *reach)
+{
+    *by = s_whole_by;
+    *reach = s_parts_reach;
+    bool forced = s_whole_forced && !s_whole_charged;
+    s_whole_by = WHOLE_PARTS;
+    s_parts_reach = (os64_gui_rect_t){0, 0, 0, 0};
+    s_whole_forced = s_whole_charged = false;
+    return forced;
+}
+
+// Whether a change inside `box` cannot be bounded by where the box lies:
+// it or an ancestor draws as a group (opacity, isolation, a blend, a
+// filter, a backdrop), through a matrix, or may start to (will-change, an
+// animation), and a change there repaints the whole view.
+static bool damage_unbounded(const flow_box_t *box)
+{
+    for (const flow_box_t *b = box; b != NULL; b = b->parent) {
+        const flow_style_t *s = b->style;
+        if (s->opacity != 1000 || s->transform || s->translate || s->rotate || s->scale || s->will_change ||
+            s->animating || s->nfilter || s->nbackdrop_filter || s->mix_blend != FLOW_BLEND_NORMAL || s->isolate)
+            return true;
+    }
+    return false;
+}
+
+// What FRAME `c`'s document shows changed in `r`, in its document's
+// coordinates, or anywhere in its view for NULL: marked where it shows in
+// the page on screen. Joined with every backdrop of its document it
+// reaches (flow_backdrop_damage), less the frame's own scroll, cut to its
+// content box, moved to where that box lies in its parent's document as
+// the painter puts it (yonder_content_rect at flow_box_doc_offset, the
+// parent's scroll), and so up the frames, each document's backdrops joined
+// in turn, to the page on screen (mark_part, whose own backdrops
+// backdrop_damage joins), the parts counted as a frame's. A frame whose box, or whose parent's, is
+// missing from its parent's tree shows nothing and marks nothing; one
+// under a box damage_unbounded holds, at any level, or placed past what 32
+// bits say, marks the whole view (WHOLE_FRAME). Only a frame that can show
+// marks: laid out, at an area, and in the page on screen where some of it
+// is painted in the view, its box and those above it drawn for their
+// `visibility` (frame_on_screen, which answers true where it cannot say).
+// A frame hidden, empty or out of view marks nothing, so the
+// pictures and layouts of frames nobody sees spoil no kept drawing, even
+// under a group;
+// what brings one into view (its parent's layout, a scroll) marks what it
+// shows.
+static void frames_mark(Page *c, const os64_gui_rect_t *r)
+{
+    if (c->parent == NULL || c->tree == NULL || c->laid_width <= 0 || c->laid_height <= 0 || !frame_on_screen(c))
+        return;
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    if (r != NULL) {
+        x0 = r->x, y0 = r->y;
+        x1 = x0 + r->w, y1 = y0 + r->h;
+    }
+    for (; c->parent != NULL; c = c->parent) {
+        Page *up = c->parent;
+        const flow_box_t *b = up->tree != NULL && !c->frame_going ? flow_box_for(up->tree, c->frame) : NULL;
+        if (b == NULL)
+            return;
+        if (damage_unbounded(b)) {
+            mark_whole(WHOLE_FRAME, false);
+            return;
+        }
+        // A backdrop in this frame's document reads what lies within its
+        // reach of a change, so the part is joined first with every one it
+        // reaches, as backdrop_damage joins the page on screen's. The whole
+        // view (no `r`) needs no joining: it is cut to the box just below.
+        if (x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {
+            os64_gui_rect_t part = {(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};
+            os64_gui_rect_t wide = flow_backdrop_damage(c->tree, part, page_scroll(c));
+            x0 = wide.x, y0 = wide.y;
+            x1 = (int64_t)wide.x + wide.w, y1 = (int64_t)wide.y + wide.h;
+        }
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t at = flow_box_doc_offset(b, page_scroll(up));
+        x0 -= c->frame_scroll.x, x1 -= c->frame_scroll.x;
+        y0 -= c->frame_scroll.y, y1 -= c->frame_scroll.y;
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+        x1 = x1 > content.w ? content.w : x1, y1 = y1 > content.h ? content.h : y1;
+        if (x1 <= x0 || y1 <= y0)
+            return;
+        int64_t dx = (int64_t)content.x + at.x, dy = (int64_t)content.y + at.y;
+        x0 += dx, x1 += dx, y0 += dy, y1 += dy;
+        if (x0 < INT32_MIN || y0 < INT32_MIN || x1 > INT32_MAX || y1 > INT32_MAX) {
+            mark_whole(WHOLE_FRAME, false);
+            return;
+        }
+    }
+    s_marking_frame = true;
+    mark_part((os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)});
+    s_marking_frame = false;
+}
+
+// The place stamp as it stands (PlaceStamp).
+static PlaceStamp place_stamp_now(void)
+{
+    return (PlaceStamp){s_trees_given, s_ticks_moved, s_scrolls_moved, s_places_struck,
+                        g.sx, g.sy, g.view.bounds.w, g.view.bounds.h, fs_layer()};
+}
+
+static bool place_stamp_same(const PlaceStamp *a, const PlaceStamp *b)
+{
+    return a->trees == b->trees && a->ticks == b->ticks && a->scrolls == b->scrolls && a->struck == b->struck &&
+           a->sx == b->sx && a->sy == b->sy && a->w == b->w && a->h == b->h && a->fs == b->fs;
+}
+
+// How often a moving frame's place was judged (frame_place; the host's
+// cases read it).
+static uint64_t s_frames_places;
+
+// Whether moving frame `c` can be seen (frames_mark's rule: laid out, at
+// an area, and frame_on_screen, with no frame of its chain going), from
+// its place (FramePlace) while the place stamp has not moved and it is not
+// going, else judged again, with the levels frame_place_mark reads. A
+// frame above it going, or losing its tree, strikes the stamp
+// (s_places_struck); a box hidden or shown gives its page a tree, which
+// moves it (PlaceStamp). A frame found shown where it was not came in
+// (`came_in`).
+static bool frame_place(Page *c)
+{
+    FramePlace *pl = &c->place;
+    if (c->frame_going)
+        return false;
+    PlaceStamp now = place_stamp_now();
+    if (pl->judged && place_stamp_same(&pl->at, &now))
+        return pl->shown;
+    s_frames_places++;
+    bool was = pl->judged && pl->shown;
+    pl->at = now;
+    pl->judged = true;
+    pl->whole = false;
+    pl->depth = 0;
+    pl->shown = c->tree != NULL && c->laid_width > 0 && c->laid_height > 0 && frame_on_screen(c);
+    for (Page *k = c; pl->shown && !pl->whole && k->parent != NULL; k = k->parent) {
+        const flow_box_t *b = k->parent->tree != NULL && !k->frame_going ? flow_box_for(k->parent->tree, k->frame)
+                                                                          : NULL;
+        if (b == NULL || pl->depth == FRAME_PAINT_DEPTH) {
+            pl->shown = false;
+            break;
+        }
+        if (damage_unbounded(b)) {
+            pl->whole = true;
+            break;
+        }
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t at = flow_box_doc_offset(b, page_scroll(k->parent));
+        pl->level[pl->depth].page = k;
+        pl->level[pl->depth].w = content.w;
+        pl->level[pl->depth].h = content.h;
+        pl->level[pl->depth].dx = (int64_t)content.x + at.x;
+        pl->level[pl->depth].dy = (int64_t)content.y + at.y;
+        pl->depth++;
+    }
+    pl->came_in = pl->came_in || (pl->shown && !was);
+    return pl->shown;
+}
+
+// frames_mark for a moving frame `c` whose place (frame_place) holds now:
+// the same part marked in the same place, from the levels it holds, with
+// no lookup of a box and no walk of the frames above it but its own
+// levels. Each level's backdrops are joined (flow_backdrop_damage) and
+// its view's scroll taken off as it stands, which the stamp says has not
+// moved since the levels were found.
+static void frame_place_mark(Page *c, const os64_gui_rect_t *r)
+{
+    const FramePlace *pl = &c->place;
+    if (!pl->shown)
+        return;
+    if (pl->whole) {
+        mark_whole(WHOLE_FRAME, false);
+        return;
+    }
+    int64_t x0 = 0, y0 = 0, x1 = INT32_MAX, y1 = INT32_MAX;
+    if (r != NULL) {
+        x0 = r->x, y0 = r->y;
+        x1 = x0 + r->w, y1 = y0 + r->h;
+    }
+    for (int32_t i = 0; i < pl->depth; i++) {
+        const Page *k = pl->level[i].page;
+        if (x1 - x0 < INT32_MAX && y1 - y0 < INT32_MAX) {
+            os64_gui_rect_t part = {(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};
+            os64_gui_rect_t wide = flow_backdrop_damage(k->tree, part, page_scroll(k));
+            x0 = wide.x, y0 = wide.y;
+            x1 = (int64_t)wide.x + wide.w, y1 = (int64_t)wide.y + wide.h;
+        }
+        x0 -= k->frame_scroll.x, x1 -= k->frame_scroll.x;
+        y0 -= k->frame_scroll.y, y1 -= k->frame_scroll.y;
+        x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+        x1 = x1 > pl->level[i].w ? pl->level[i].w : x1, y1 = y1 > pl->level[i].h ? pl->level[i].h : y1;
+        if (x1 <= x0 || y1 <= y0)
+            return;
+        x0 += pl->level[i].dx, x1 += pl->level[i].dx, y0 += pl->level[i].dy, y1 += pl->level[i].dy;
+        if (x0 < INT32_MIN || y0 < INT32_MIN || x1 > INT32_MAX || y1 > INT32_MAX) {
+            mark_whole(WHOLE_FRAME, false);
+            return;
+        }
+    }
+    s_marking_frame = true;
+    mark_part((os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)});
+    s_marking_frame = false;
 }
 
 static yonder_diag_t *layout_profile_diag(const Page *p)
@@ -3514,10 +7541,13 @@ static struct {
     os64_page_t *model;
     garb_cascade_t *cascade;
     flow_tree_t *tree;
-    Sheet *sheets;
+    // The tree's count among the trees given (s_trees_given), which a
+    // frame's view compares (frame_view_box).
+    uint64_t tree_given;
+    Sheet **sheets;
     int32_t nsheets, ready;
     flow_reuse_inputs_t inputs;
-    bool dark, reduced_motion;
+    LayoutSettings settings;
 } s_measured;
 static Page s_measuring;            // the copy a measured layout is made from
 static void sheets_start(Page *p);
@@ -3567,8 +7597,8 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     bool mine = s_measured.doc == doc && s_measured.model != NULL;
     if (mine && s_measured.version == version && s_measured.width == width &&
         s_measured.height == height && s_measured.zoom == g.zoom && s_measured.serial == p->serial &&
-        s_measured.sheets_ready == p->sheets_ready && s_measured.dark == s_dark &&
-        s_measured.reduced_motion == s_reduce_motion && layout_inputs_same(s_measured.inputs, inputs))
+        s_measured.sheets_ready == p->sheets_ready && s_measured.settings == layout_settings_now() &&
+        layout_inputs_same(s_measured.inputs, inputs))
         return true;
     os64_page_t *model = NULL;
     if (mine && s_measured.version == version)
@@ -3638,14 +7668,209 @@ static bool measured_layout(const Page *p, os64_page_state_t *state, const char 
     s_measured.zoom = g.zoom;
     s_measured.model = model;
     s_measured.inputs = layout_inputs(&s_measuring, state);
-    s_measured.dark = s_dark; s_measured.reduced_motion = s_reduce_motion;
+    s_measured.settings = layout_settings_now();
     s_measured.cascade = s_measuring.cascade;
     s_measured.tree = s_measuring.tree;
+    s_measured.tree_given = s_measuring.tree_given;
     s_measured.sheets = s_measuring.sheets;
     s_measured.nsheets = s_measuring.nsheets;
     s_measured.ready = s_measuring.sheets_ready;
     os64_memset(&s_measuring, 0, sizeof(s_measuring));
     return true;
+}
+
+// ── What a frame's script reads (IFRAME.md § As built, F.9.5.1) ─────────
+
+// What a frame's read answers from: a tree, the view it was laid out in
+// (device pixels; 0 by 0 for a frame with no box), its zoom, the frame's
+// scroll, and the cascade its styles came from.
+typedef struct {
+    const flow_tree_t *tree;
+    int32_t width, height;
+    uint32_t zoom;
+    flow_point_t scroll;
+    garb_cascade_t *cascade;
+} FrameRead;
+
+static Page *page_of_doc(const os64_html_document_t *doc);
+
+// The frame Page whose document is `doc`, under any root page_of_doc knows
+// (on screen, held, waiting for its sheets, arriving): the providers'
+// frame arm (frame_current). NULL for a root's document and for none. A
+// going frame is answered too, and frame_current reads it as a frame with
+// nothing laid out, so a read there answers zeros, never an exception.
+static Page *frame_of_doc(const os64_html_document_t *doc)
+{
+    Page *p = page_of_doc(doc);
+    return p != NULL && p->parent != NULL ? p : NULL;
+}
+
+// Root `p`'s document: the stream's Page's is its parser's while it arrives
+// (page_of_doc's rule).
+static const os64_html_document_t *root_doc(const Page *p)
+{
+    if (p == &g.stream.page)
+        return g.stream.parser != NULL ? os64_html_parser_document(g.stream.parser) : NULL;
+    return page_doc(p);
+}
+
+// `c` laid out at 0 by 0, at `zoom`, for a read, as other browsers lay out
+// a frame with no box (not captured): its document gathered if it moved,
+// then laid out unless its tree already stands at 0 by 0 from what it holds
+// now, through frame_lay_out's door, where a refusal at 0 by 0 that still
+// stands is not tried again. It is never painted (pane_frame draws a tree with no area as none)
+// and is kept until a walk or a read finds its box with area and lays it
+// out there. True when it has a tree.
+static bool frame_boxless_current(Page *c, uint32_t zoom)
+{
+    const os64_html_document_t *doc = page_doc(c);
+    if (doc == NULL || zoom == 0)
+        return false;
+    if (c->frame_gathered_at != os64_html_version(doc))
+        frame_gather(c);
+    if (c->frame_gathered_at != os64_html_version(doc))
+        return false;
+    if (c->tree != NULL && c->laid_width == 0 && c->laid_height == 0 && !c->frame_owed &&
+        !c->frame_restage_owed && c->frame_laid_at == c->frame_gathered_at && c->laid_zoom == zoom &&
+        laid_view_moved(c) == NULL)
+        return true;
+    frame_sheets_lapse(c);
+    frame_lay_out(c, (os64_gui_rect_t){0, 0, 0, 0}, zoom);
+    return c->tree != NULL && !c->frame_judged.refused;
+}
+
+static bool script_current(int32_t width, int32_t height, int asking);
+static bool measured_for(const os64_html_document_t *doc, int32_t width, int32_t height);
+
+// THE FRAME MADE CURRENT FOR A READ (F9F_RULINGS.md): frame `c`, for a
+// script's read of its geometry or its styles. The root first: the page
+// on screen by its own rule (script_current at the view's size, `asking`),
+// a root not on screen measured beside itself at the view's size
+// (measured_for, the layout its own reads use). Then each frame on the
+// chain from the root's frame down to `c`, its document gathered if it
+// moved and laid out now in its box if it owes a layout, with no budget
+// and whether or not it is on screen, a first layout waiting for its
+// sheets laid out with what has arrived: under the page on screen by the
+// walk's own judgement (frame_layout_owes); under a root not on screen in
+// its box in its parent's layout, the root's measured one for the root's
+// frame, at the zoom that is measured at, whenever its tree was laid out
+// from anything else. Frames off the chain are not touched. A frame with
+// no box in its parent's layout, an empty one, or past the paint's depth,
+// and every frame below such a one or below one still being parsed, reads
+// as laid out at 0 by 0 (frame_boxless_current). A frame whose document
+// is still being parsed is measured beside itself at its box's size
+// (measured_layout). Under a root not on screen each frame on the chain
+// takes the box it is found in as its view, and under the page on screen
+// one still being parsed that has a box does (frame_view_found; the walk's judgement
+// finds the rest). With nothing changed this costs the root's compares
+// and a few a frame on the chain. What it lays out is charged to the
+// reading script, as the root's reads are (geometry_layout_total). Under
+// any root, what cannot be laid out (a root that could not be laid out or
+// measured, a frame going, a gathering or a layout refused, fresh or
+// standing since the walk or a read tried it (frame_refusal_holds, which
+// is not tried again until the frame's box or what it reads moves), no
+// memory) leaves `out`'s tree NULL, saying
+// nothing is laid out, which the providers answer as a frame with no box
+// is answered, zeros, no element and no rects: a frame's read never meets
+// an exception (F9F_RULINGS.md, ruling 3).
+static void frame_current(Page *c, int32_t width, int32_t height, int asking, FrameRead *out)
+{
+    Page *root = page_root(c);
+    bool shown = root == &g.page;
+    const flow_tree_t *root_tree = NULL;
+    uint32_t zoom = g.zoom;
+    *out = (FrameRead){NULL, 0, 0, zoom, {0, 0}, NULL};
+    if (shown) {
+        if (!script_current(width, height, asking))
+            return;
+        root_tree = g.page.tree;
+        zoom = g.page.laid_zoom;
+    } else {
+        const os64_html_document_t *rd = root_doc(root);
+        if (rd == NULL || !measured_for(rd, width, height))
+            return;
+        root_tree = s_measured.tree;
+    }
+    out->zoom = zoom;
+    Page *chain[FRAME_PAINT_DEPTH];
+    int32_t n = 0;
+    bool boxless = false;
+    for (Page *k = c; k->parent != NULL && !boxless; k = k->parent) {
+        if (n == FRAME_PAINT_DEPTH)
+            boxless = true;
+        else
+            chain[n++] = k;
+    }
+    uint64_t now = UINT64_MAX;
+    os64_gui_rect_t box = {0, 0, 0, 0};
+    while (n > 0 && !boxless) {
+        Page *k = chain[--n];
+        const os64_html_document_t *doc = page_doc(k);
+        // The layout `k`'s box is in: its parent frame's, or the root's.
+        const flow_tree_t *up = k->parent == root ? root_tree : k->parent->tree;
+        if (k->frame_going || doc == NULL)
+            return;
+        if (k->load != NULL && k->load->parser != NULL) {
+            // Still parsing: nothing below it has a box to be laid out in.
+            if (k != c) {
+                boxless = true;
+                break;
+            }
+            const flow_box_t *b = up != NULL ? flow_box_for(up, k->frame) : NULL;
+            box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
+            if (b != NULL || !shown)
+                frame_view_found(k, box, zoom);
+            break;
+        }
+        if (k->frame_gathered_at != os64_html_version(doc))
+            frame_gather(k);
+        if (k->frame_gathered_at != os64_html_version(doc))
+            return;
+        if (shown) {
+            FrameLayout owes = frame_layout_owes(k, &box, &now);
+            if (owes == FRAME_LAYOUT_WAITS) {
+                frame_sheets_lapse(k);
+                owes = FRAME_LAYOUT_OWED;
+            }
+            if (owes == FRAME_LAYOUT_OWED)
+                frame_lay_out(k, box, zoom);
+            else if (k->frame_boxless)
+                boxless = true;
+            if (k->frame_judged.refused)
+                return;
+            continue;
+        }
+        const flow_box_t *b = up != NULL ? flow_box_for(up, k->frame) : NULL;
+        box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
+        boxless = b == NULL || box.w <= 0 || box.h <= 0 || frame_depth(k) > FRAME_PAINT_DEPTH;
+        frame_view_found(k, boxless ? (os64_gui_rect_t){0, 0, 0, 0} : box, zoom);
+        if (boxless)
+            break;
+        if (k->tree == NULL || k->laid_width != box.w || k->laid_height != box.h || k->laid_zoom != zoom ||
+            k->frame_owed || k->frame_restage_owed || k->frame_laid_at != k->frame_gathered_at ||
+            laid_view_moved(k) != NULL) {
+            frame_sheets_lapse(k);
+            frame_lay_out(k, box, zoom);
+        }
+        if (k->frame_judged.refused)
+            return;
+    }
+    if (c->load != NULL && c->load->parser != NULL) {
+        char base[OS64_FETCH_URL_MAX];
+        if (boxless) {
+            box = (os64_gui_rect_t){0, 0, 0, 0};
+            if (!shown)
+                frame_view_found(c, box, zoom);
+        }
+        if (page_base_address(c, base, sizeof(base)) &&
+            measured_layout(c, c->state, base, box.w > 0 ? box.w : 0, box.h > 0 ? box.h : 0))
+            *out = (FrameRead){s_measured.tree, s_measured.width, s_measured.height, s_measured.zoom, {0, 0},
+                               s_measured.cascade};
+        return;
+    }
+    if ((boxless && !frame_boxless_current(c, zoom)) || c->tree == NULL)
+        return;
+    *out = (FrameRead){c->tree, c->laid_width, c->laid_height, c->laid_zoom, c->frame_scroll, c->cascade};
 }
 
 // A select's list shows this many rows when the page does not say: enough
@@ -4355,6 +8580,11 @@ static yonder_diag_t *diag_begin(const char *url)
         yonder_diag_head_fact(d, "laid out at", v);
         for (size_t i = 1; i < sizeof(kDiagSettings) / sizeof(kDiagSettings[0]); i++)
             yonder_diag_head_fact(d, kDiagSettings[i], diag_setting(kDiagSettings[i], v, sizeof(v)));
+        // Named only when on, so a record made with the switch off is the
+        // record yonder made before the switch existed. It is read at
+        // start, so no load sees it change.
+        if (s_frames_switch)
+            yonder_diag_head_fact(d, "frames", "on");
     }
     if (d != NULL && s_diag.dir[0] != '\0') {
         int64_t claimed = yonder_diag_claim(d, s_diag.dir, s_diag.keep);
@@ -4437,7 +8667,7 @@ static void diag_keep(yonder_diag_t *d, yonder_diag_kept_t kind, uint32_t job, c
         diag_kept(yonder_diag_keep_resource(yonder_diag_claimed(d), kind, job, url, final, label, bytes, n));
 }
 
-// A module's fetch as the page's module map received it (scripts.h), kept
+// A module's fetch as a root's module map received it (scripts.h), kept
 // as a script is: its source as read, or a line saying it did not come.
 static void script_kept_module(void *opaque, yonder_diag_t *diag, uint32_t token, const char *url,
                                const char *final, const char *source, size_t length)
@@ -4499,17 +8729,23 @@ static void diag_abandon(yonder_diag_t *d, const char *line)
 // its retained bitmap. Enabled inline SVG reports render refusals
 // at the paint boundary instead of declaring every SVG missing. A frame
 // is not a failure here: its stand-in takes a click to
-// its document.
+// its document, and one that has a document of its own is shown. Page `p`
+// is the one whose document is counted.
 #define DIAG_CUSTOM_MAX 64
-static void diag_elements(yonder_diag_t *d, const os64_html_document_t *doc, const yonder_scripts_t *scripts,
-                          bool scripting, bool modern)
+static void diag_elements(yonder_diag_t *d, Page *p)
 {
-    // A frame's document is not loaded into its box (it is offered as a
-    // link instead), and an embed makes no box: both are asked for and not
-    // shown. An object shows its fallback, as a browser does for what it
-    // cannot play, and is not counted. The Modern Web surface draws a
-    // canvas and an svg, and with scripts on plays an audio and a video
-    // (its picture too, VIDEO.md § 5).
+    const os64_html_document_t *doc = page_doc(p);
+    bool scripting = p->scripting, modern = p->modern;
+    // An iframe with a frame of its own (frames_child_of) has its document
+    // drawn in its box, whatever became of the document's load (the
+    // record's frames line says that); one with none (frames off, a
+    // sandboxed one, one with `srcdoc`, frames_iframe) is a stand-in that
+    // offers its document as a link, and is counted as asked for and not
+    // shown. So is a frameset's frame, always, and an embed, which makes no
+    // box. An object shows
+    // its fallback, as a browser does for what it cannot play, and is not
+    // counted. The Modern Web surface draws a canvas and an svg, and with
+    // scripts on plays an audio and a video (its picture too, VIDEO.md § 5).
     static const char *const kNothing[] = {"canvas", "video", "audio", "svg", "iframe", "frame", "embed"};
     enum { NOTHING = sizeof(kNothing) / sizeof(kNothing[0]) };
     uint32_t nothing[NOTHING] = {0}, canvases = 0;
@@ -4519,10 +8755,13 @@ static void diag_elements(yonder_diag_t *d, const os64_html_document_t *doc, con
     const os64_html_node_t *top = doc != NULL ? doc->document : NULL;
     for (const os64_html_node_t *n = top; n != NULL; n = os64_html_shadow_including_next(top, n)) {
         if (n->kind == OS64_HTML_ELEMENT && n->name != NULL) {
+            bool framed = n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_IFRAME &&
+                          frames_child_of(p, n) != NULL;
             for (int k = 0; k < NOTHING; k++) {
-                bool shown = modern && (os64_streq(kNothing[k], "svg") || os64_streq(kNothing[k], "canvas") ||
-                                        (scripting && (os64_streq(kNothing[k], "audio") ||
-                                                       os64_streq(kNothing[k], "video"))));
+                bool shown = framed ||
+                             (modern && (os64_streq(kNothing[k], "svg") || os64_streq(kNothing[k], "canvas") ||
+                                         (scripting && (os64_streq(kNothing[k], "audio") ||
+                                                        os64_streq(kNothing[k], "video")))));
                 nothing[k] += os64_streq(n->name, kNothing[k]) && !shown;
             }
             canvases += n->ns == OS64_HTML_NS_HTML && n->tag == OS64_HTML_TAG_CANVAS;
@@ -4551,7 +8790,7 @@ static void diag_elements(yonder_diag_t *d, const os64_html_document_t *doc, con
         char why[256], line[sizeof(why) + 80];
         if (!custom[c].failed)
             yonder_diag_missing_seen(d, "element", custom[c].name, custom[c].n);
-        else if (yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {
+        else if (yonder_scripts_custom_failure(p->scripts, custom[c].name, why, sizeof(why))) {
             os64_snprintf(line, sizeof(line), "%s: %s", custom[c].name, why);
             yonder_diag_failed_most(d, "element", line, custom[c].n);
         } else
@@ -4626,6 +8865,7 @@ static const char *const kWholeBy[WHOLE_COUNT] = {
     "scripts' changes", "scrolls", "pictures that came in", "faces that came in",
     "the window, its bars, a page shown and settings", "the page's background moving behind the whole view",
     "a moving part as big as the view", "the toolkit's own marks",
+    "a frame's document laid out, its pictures or its leaving",
 };
 
 // Why a layout for the animations refused its parts (s_parts.why), as the
@@ -4700,6 +8940,7 @@ static struct {
     uint64_t layouts_motion;                // of `layouts`, those for the animations alone (LaidFor)
     uint64_t layouts_in_ticks;              // cycles of PS_LAYOUTS made inside a tick, no script forcing them
     uint64_t layouts_parts;                 // of those, the ones that marked only what they changed
+    uint64_t layouts_frames;                // of `layouts`, frames' (frame_lay_out)
     // The paints of the whole view, by what marked it (s_whole_by), and the
     // layouts for the animations that marked it, by why (s_parts.why), with
     // the last one's reason and what refused.
@@ -4832,15 +9073,21 @@ static inline uint64_t cycles(void)
     return (uint64_t)hi << 32 | lo;
 }
 
-// The counter since `from`: nothing, and counted, when it reads behind it.
-static uint64_t cycles_since(uint64_t from)
+// A counter's `now` since `from`: nothing, and counted, when it reads
+// behind it.
+static uint64_t counter_since(uint64_t now, uint64_t from)
 {
-    uint64_t now = cycles();
     if (now < from) {
         s_cost.backward++;
         return 0;
     }
     return now - from;
+}
+
+// The counter since `from` (counter_since).
+static uint64_t cycles_since(uint64_t from)
+{
+    return counter_since(cycles(), from);
 }
 
 static uint64_t tr_now(void)
@@ -4862,12 +9109,29 @@ static void tr_call(yonder_tr_call_t call)
 }
 
 // The counter's ticks in a millisecond, from the counter and the clock since
-// yonder started: what the reading's lines turn ticks into time with.
+// yonder started, the clock read at `now_us`: what the reading's lines and
+// the animations' costs turn ticks into time with. The last answer is kept
+// (s_counter_per_ms) for counter_us, which reads no clock.
+static uint64_t s_counter_per_ms;
+
+static uint64_t counter_per_ms_at(int64_t now_us)
+{
+    int64_t us = now_us - s_started_us;
+    uint64_t ticks = os64_js_ledger_now() - s_started_cycles;
+    s_counter_per_ms = us > 0 ? ticks * 1000 / (uint64_t)us : 0;
+    return s_counter_per_ms;
+}
+
 static uint64_t counter_per_ms(void)
 {
-    int64_t us = os64_micros() - s_started_us;
-    uint64_t ticks = os64_js_ledger_now() - s_started_cycles;
-    return us > 0 ? ticks * 1000 / (uint64_t)us : 0;
+    return counter_per_ms_at(os64_micros());
+}
+
+// `ticks` of the counter in microseconds, at the rate last found
+// (counter_per_ms_at): 0 before one is.
+static uint64_t counter_us(uint64_t ticks)
+{
+    return s_counter_per_ms != 0 ? ticks * 1000 / s_counter_per_ms : 0;
 }
 
 // The shown page's collector counts, in the reading's words.
@@ -4939,6 +9203,23 @@ static void cost_end(PaintStage s)
         s_cost.now[s] += cycles_since(s_cost.began[s]);
 }
 
+// Stage `s`'s time in the counter's ticks, folded and not, the span still
+// open included: what a page's own work took is the difference between
+// two answers (motion_own).
+static uint64_t cost_so_far(PaintStage s)
+{
+    uint64_t t = s_cost.total[s] + s_cost.now[s];
+    if (s_cost.depth[s] > 0)
+        t += cycles_since(s_cost.began[s]);
+    return t;
+}
+
+// The layouts' time so far (frames_lay_out's budget, page_lay_out's own).
+static uint64_t cost_layout_ticks(void)
+{
+    return cost_so_far(PS_LAYOUTS);
+}
+
 // The stages `from`..`to` of one paint or tick into the counts.
 static void cost_fold(PaintStage from, PaintStage to)
 {
@@ -4960,9 +9241,10 @@ static bool page_records_shown(const Page *p)
 // What a layout of the page on screen would read besides the document and
 // has moved since its tree was laid out: the view's size and zoom, the
 // sheets, the pictures and the fonts (script_geometry's own conditions for
-// a relayout), and the form state the graft's inputs carry, which moves
-// without the document's version: the tree's must be the state's now. Each
-// says why, for the record; NULL when none has.
+// a relayout), and what laid_view_moved compares: the form state the
+// graft's inputs carry, which moves without the document's version (the
+// tree's must be the state's now), and the settings. Each says why, for
+// the record; NULL when none has.
 static const char *shown_moved(void)
 {
     Page *p = &g.page;
@@ -4975,10 +9257,7 @@ static const char *shown_moved(void)
                       : p->sheets_changed  ? "restyle: the sheets"
                       : g.pictures_moved   ? "restyle: the pictures"
                       : s_web.moved        ? "restyle: the fonts"
-                                           : NULL;
-    os64_page_state_t *state = why == NULL ? os64_page_shared_state(page_model(p)) : NULL;
-    if (why == NULL && (state == NULL || os64_page_state_version(state) != p->laid_state))
-        why = "restyle: the form state";
+                                           : laid_view_moved(p);
     return why;
 }
 // A verdict of the page on screen, noted for the record.
@@ -5386,8 +9665,9 @@ static uint64_t pointer_cancel_due(void);
 static bool pointer_turn(void);
 static void pointer_cancel_run(void);
 
-// A layout, timed (s_cost): page_lay_out_run is the layout itself. With
-// the profile on, the whole of one goes to the record as well
+// A layout, timed (s_cost) and kept as the page's last (Page.laid_ticks),
+// whatever came of it: page_lay_out_run is the layout itself. With the
+// profile on, the whole of one goes to the record as well
 // (layout_profile_one), when it got as far as its cascade.
 static void layout_profile_one(const Page *p, const yonder_layout_one_t *one);
 static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, Page *reclaim)
@@ -5398,7 +9678,7 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     yonder_scripts_t *forcing = yonder_scripts_ledger_running(page_scripts(p)) ? page_scripts(p) : NULL;
     yonder_scripts_ledger_layout(forcing, true);
     bool in_tick = s_cost.depth[PS_TICKS] != 0;
-    uint64_t layout_began = cycles();
+    uint64_t layout_began = cycles(), own_from = cost_layout_ticks();
     int64_t lt_began = s_lt.on ? os64_micros() : 0;
     cost_begin(PS_LAYOUTS);
     bool profiled = s_layout_profile && layout_profile_diag(p) && !s_one_open;
@@ -5418,6 +9698,8 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
         forced_one(&s_one);
     }
     if (laid && p == &g.page) pointer_geometry_changed();
+    // Its frames' boxes may have moved or changed size.
+    if (laid && p->first_child != NULL) s_frames_layout_owed = true;
     if (s_lt.on) {
         // Its cascade, when the profile timed this layout as its own.
         yonder_lt_cascade_t cascade = {s_one.cascade_us, s_one.cascade_why >= 0};
@@ -5427,10 +9709,12 @@ static bool page_lay_out(Page *p, int32_t width, int32_t height, uint32_t zoom, 
     }
     tr_inside(YONDER_TR_IN_LAYOUTS, layout_began);
     cost_end(PS_LAYOUTS);
+    p->laid_ticks = cost_layout_ticks() - own_from;
     if (in_tick && forcing == NULL)
         s_cost.layouts_in_ticks += cycles_since(layout_began);
     yonder_scripts_ledger_layout(forcing, false);
     s_cost.layouts++;
+    s_cost.layouts_frames += p->parent != NULL;
     cost_fold(PS_LAYOUTS, PS_LAYOUTS);
     return laid;
 }
@@ -5557,9 +9841,9 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
     // Entries may share a parse (SheetParse.refs): each is counted once.
     uint64_t sheets = 0;
     for (int32_t i = 0; i < p->nsheets; i++) {
-        const SheetParse *source = p->sheets[i].source;
+        const SheetParse *source = p->sheets[i]->source;
         bool seen = source == NULL;
-        for (int32_t j = 0; j < i && !seen; j++) seen = p->sheets[j].source == source;
+        for (int32_t j = 0; j < i && !seen; j++) seen = p->sheets[j]->source == source;
         if (!seen) sheets += os64_arena_stats(source->parsed.arena).reserved_bytes;
     }
     yonder_census_owner(sheet, "sheets", sheets, (uint64_t)p->nsheets, "sheets");
@@ -5568,7 +9852,7 @@ static void census_fill(Page *p, yonder_census_sheet_t *sheet, bool detail)
     uint64_t others = 0, nothers = 0;
     for (const SheetParse *source = s_live_parses; source != NULL; source = source->live_next) {
         bool named = false;
-        for (int32_t i = 0; i < p->nsheets && !named; i++) named = p->sheets[i].source == source;
+        for (int32_t i = 0; i < p->nsheets && !named; i++) named = p->sheets[i]->source == source;
         if (named) continue;
         others += os64_arena_stats(source->parsed.arena).reserved_bytes;
         nothers++;
@@ -5859,12 +10143,52 @@ static void diag_mse(Page *p)
     yonder_diag_mse_fact(p->diag, "mse fed buffers", line);
 }
 
+// The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
+// written, nested ones included: how many are loaded, how many ended in a
+// refusal or a failure, how many are still loading, and whether the
+// page's `load` stopped waiting for some of its own (FRAMES_WAIT_MS), with
+// the first three of their addresses.
+// A page holding no frame now leaves the line as it last stood: none at
+// all for one that never held a frame, and for a page being left the line
+// page_clear took before its frames went.
+static void diag_frames(Page *p)
+{
+    if (p->diag == NULL || p->first_child == NULL)
+        return;
+    uint32_t loaded = 0, failed = 0, loading = 0, held = 0;
+    char named[3 * 96] = "";
+    size_t at = 0;
+    for (const Page *c = frames_next_in(p, p); c != NULL; c = frames_next_in(p, c)) {
+        if (c->frame_failed)
+            failed++;
+        else if (c->loaded)
+            loaded++;
+        else
+            loading++;
+        if (c->frame_held && c->parent == p) {
+            held++;
+            if (held <= 3 && at < sizeof(named))
+                at += (size_t)os64_snprintf(named + at, sizeof(named) - at, "%s%.80s", held > 1 ? ", " : "",
+                                            c->way.url);
+        }
+    }
+    char v[160 + sizeof(named)];
+    size_t n = (size_t)os64_snprintf(v, sizeof(v), "%u loaded, %u refused or failed, %u loading", (unsigned)loaded,
+                                     (unsigned)failed, (unsigned)loading);
+    if (held > 0 && n < sizeof(v))
+        os64_snprintf(v + n, sizeof(v) - n, "; the page's load stopped waiting for %u after %d s: %s%s",
+                      (unsigned)held, FRAMES_WAIT_MS / 1000, named, held > 3 ? ", ..." : "");
+    yonder_diag_fact(p->diag, "frames", v);
+}
+
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_frames(p);
     diag_mse(p);
-    diag_elements(d, page_doc(p), p->scripts, p->scripting, p->modern);
+    if (!p->elements_seen_leaving)
+        diag_elements(d, p);
     if (p->cascade != NULL)
         diag_cascade(d, p->cascade);
     char v[128];
@@ -6096,6 +10420,24 @@ static flow_point_t scroll_now(void)
     return (flow_point_t){g.sx, g.sy};
 }
 
+// Where `p`'s view is scrolled to: the page on screen's scroll, a frame's
+// own (frame_scroll), and any other page's top.
+static flow_point_t page_scroll(const Page *p)
+{
+    return p == &g.page ? scroll_now() : p->parent != NULL ? p->frame_scroll : (flow_point_t){0, 0};
+}
+
+// What of `p`'s document its view shows, in its page coordinates, as its
+// animations are asked what they show next: a frame's own view, its laid
+// size at its scroll; a root's, the window's view at page_scroll.
+static os64_gui_rect_t motion_view(const Page *p)
+{
+    flow_point_t s = page_scroll(p);
+    if (p->parent != NULL)
+        return (os64_gui_rect_t){s.x, s.y, p->laid_width, p->laid_height};
+    return (os64_gui_rect_t){s.x, s.y, g.view.bounds.w, g.view.bounds.h};
+}
+
 // What keeps the shown page moving, on its record at each write
 // (flow_motion_entries): how many elements its animations run on, how many
 // of those draw nothing (no box in or under them), how many the view
@@ -6275,6 +10617,7 @@ static void sync_bars(void)
 
 static void hover(int32_t x, int32_t y);
 static void forms_place(void);
+static void forms_place_scrolled(void);
 static void players_build(void);
 static void posters_register(void);
 static void players_place(void);
@@ -6282,6 +10625,7 @@ static void players_drop(void);
 static void players_show(void);
 static void players_ask_run(void);
 static void page_widgets_chain(void);
+static void forms_spans(void);
 
 // A page's scroll coordinate in device pixels, rounded and then held to
 // int32_t: a script may ask for any finite double (and a sum of two may
@@ -6301,7 +10645,7 @@ static void scroll_to(int32_t x, int32_t y)
     clamp_scroll();
     sync_bars();
     mark_whole(WHOLE_SCROLL, false);
-    forms_place();
+    forms_place_scrolled();
     pictures_schedule();
     // The page moved under a pointer that did not: what it rests on now.
     hover(g.pointer_x, g.pointer_y);
@@ -6355,21 +10699,24 @@ static os64_gui_rect_t padding_of(const flow_box_t *b, os64_gui_rect_t r)
 // (flow_scroll_reveal: its top at each box's top, and across as little as
 // shows it) — `hidden` boxes too, since what a person cannot scroll a link
 // may — and then in the page by the same rule, as Chrome and Firefox do.
-static void scroll_to_node(const os64_html_node_t *node)
+// The scroll of `p`'s view, `view_w` wide, that reveals `node` (NULL: the
+// document's top), in `to`; false, with nothing moved, for a target with
+// no box in its tree.
+static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, flow_point_t *to)
 {
-    flow_tree_t *t = g.page.tree;
+    flow_tree_t *t = p->tree;
     const flow_box_t *b = node != NULL && t != NULL ? flow_box_for(t, node) : NULL;
-    if (node != NULL && b == NULL) {
-        status_rest("that target has no box on this page");
-        return;
-    }
+    if (node != NULL && b == NULL)
+        return false;
+    flow_point_t at = page_scroll(p);
     if (b != NULL) {
         flow_scroll_reveal(t, b);
+        s_scrolls_moved++;
         // A scroller a pseudo-element made is not kept: it names its
         // element, whose own scroller the position belongs to.
         for (int32_t i = flow_box_scroller(b); i >= 0; i = flow_box_scroller(flow_scroller(t, i)))
             if (flow_scroller(t, i)->pseudo == 0)
-                page_keep_box_scroll(&g.page, flow_scroller(t, i)->node, flow_scroll_at(t, i));
+                page_keep_box_scroll(p, flow_scroller(t, i)->node, flow_scroll_at(t, i));
     }
     // A target in a fixed box is on the glass wherever the page is: no
     // scroll of the page brings it nearer, so none is made (as Chrome
@@ -6377,17 +10724,28 @@ static void scroll_to_node(const os64_html_node_t *node)
     // its boxes' scrolls put it on the page unscrolled, so a sticky one is
     // where the flow put it, not where the scroll now pushes it.
     if (b != NULL && b->fixed) {
-        scroll_to(g.sx, g.sy);
-        return;
+        *to = at;
+        return true;
     }
     os64_gui_rect_t r = b != NULL ? flow_box_doc_rect(b, (flow_point_t){0, 0})
                                   : (os64_gui_rect_t){0, 0, 0, 0};
-    int32_t x = g.sx;
-    if (r.x < g.sx || r.w > g.view.bounds.w)
+    int32_t x = at.x;
+    if (r.x < at.x || r.w > view_w)
         x = r.x;
-    else if ((int64_t)r.x + r.w > (int64_t)g.sx + g.view.bounds.w)
-        x = r.x + r.w - g.view.bounds.w;
-    scroll_to(x, r.y);
+    else if ((int64_t)r.x + r.w > (int64_t)at.x + view_w)
+        x = r.x + r.w - view_w;
+    *to = (flow_point_t){x, r.y};
+    return true;
+}
+
+static void scroll_to_node(const os64_html_node_t *node)
+{
+    flow_point_t to;
+    if (!page_reveal(&g.page, node, g.view.bounds.w, &to)) {
+        status_rest("that target has no box on this page");
+        return;
+    }
+    scroll_to(to.x, to.y);
 }
 
 static void scroll_to_fragment(const char *name)
@@ -6540,7 +10898,10 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     }
     os64_ticks_t t0, t1;
     uint64_t began_ms = yonder_now_ms();
-    int64_t began_us = os64_micros();
+    bool for_motion = laid_for == LAID_FOR_MOTION || laid_for == LAID_FOR_TICK;
+    if (for_motion)
+        motion_begin();
+    uint64_t own_from = cost_layout_ticks();
     os64_ticks(&t0);
     page_timeline(&g.page);
     s_cost.layouts_motion += laid_for != LAID_FOR_PAGE;
@@ -6562,23 +10923,20 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     s_parts.page = NULL;
     s_cost.layouts_parts += parts;
     os64_ticks(&t1);
-    // A frame's layout; its paint is added when it is done (motion_painted).
-    // One that fails is its half's last: its cost reads as past every limit
-    // (motion_next, ticks_run).
-    if (laid_for == LAID_FOR_MOTION) {
-        g.motion_laid = true;
-        g.motion_painting = laid;
-        g.motion_began = began_ms;
-        g.motion_began_us = began_us;
-        g.motion_ended = yonder_now_ms();
-        g.motion_us = laid ? (uint64_t)(os64_micros() - began_us) : UINT64_MAX;
-    } else if (laid_for == LAID_FOR_TICK) {
-        g.ticked = true;
-        g.tick_painting = laid;
-        g.tick_began = began_ms;
-        g.tick_began_us = began_us;
-        g.tick_ended = yonder_now_ms();
-        g.tick_us = laid ? (uint64_t)(os64_micros() - began_us) : UINT64_MAX;
+    // A frame's layout, its own work the layout's and, standing in for a
+    // tick, that tick's (motion_carried, motion_own); its paint is added
+    // when it is done (motion_painted). One that fails is its half's last:
+    // its cost reads as past every limit (motion_next, ticks_run).
+    if (for_motion) {
+        MotionFrame *f = laid_for == LAID_FOR_MOTION ? &g.page.motion.layout : &g.page.motion.tick;
+        f->had = true;
+        f->painting = laid;
+        f->began = began_ms;
+        f->ended = yonder_now_ms();
+        motion_own(f, cost_layout_ticks() - own_from + g.page.motion_carried);
+        g.page.motion_carried = 0;
+        if (!laid)
+            f->us = UINT64_MAX;
     }
     // The attempt consumes the moves whether or not it fits: kept, they
     // would retry a layout that just failed at every event batch.
@@ -6588,15 +10946,15 @@ static bool lay_out_shown(bool again, LaidFor laid_for)
     if (!laid) {
         // What the failed layout wanted is still asked for, and nothing
         // is held for it.
-        webfonts_unhold();
-        webfonts_feed(false);
+        webfonts_unhold(&g.page, &s_web);
+        webfonts_feed(&g.page, &s_web, false);
         say_failed(g.page.diag, "layout", "Out of memory laying the page out; this is the last layout that fit.");
         return false;
     }
     g.laid_at = t1;
     g.sx = sx;
     css_pictures(&g.page);
-    webfonts_feed(true);
+    webfonts_feed(&g.page, &s_web, true);
     if (anchor != NULL) {
         const flow_box_t *b = flow_box_for(g.page.tree, anchor);
         if (b != NULL)
@@ -6629,7 +10987,7 @@ static bool relayout(bool again)
 }
 
 static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, const char *from,
-                             way_initiator_t by, yonder_diag_t *record);
+                             const way_origin_t *initiator, way_initiator_t by, yonder_diag_t *record);
 static void buttons_follow(void);
 static void pictures_start(Page *p);
 static void pictures_leave(Page *p);
@@ -6689,7 +11047,7 @@ static void refresh_if_declared(void)
         os64_page_request_free(&request);
         break;
     case WAY_REFRESH_GO:
-        request_navigate(&request, NAV_REFRESH, WAY_ASK_GO, g.page.way.url, WAY_BY_PAGE, g.page.diag);
+        request_navigate(&request, NAV_REFRESH, WAY_ASK_GO, g.page.way.url, NULL, WAY_BY_PAGE, g.page.diag);
         break;
     case WAY_REFRESH_NONE:
         break;
@@ -6705,20 +11063,34 @@ static void refresh_if_declared(void)
 // THE PAGE ON SCREEN DEPARTS: a navigation away from it has become a page,
 // whose parse begins now (stream_parser), or the window is closing. This is
 // where a browser unloads the document, and so does yonder: its scripts'
-// runtime is retired (yonder_scripts_depart), so no task of its runs again,
-// and what it changed in its storage is committed now, so the next page's
+// runtime is retired (yonder_scripts_depart), its frames' first, so no
+// task of theirs runs again, and what they changed in storage is
+// committed now, so the next page's
 // scripts read it: localStorage in the file, sessionStorage in the
 // window's image. The page stays on screen, scriptless, until the new one
 // is laid out, and stays so if that one never is (Stop, or a layout out of
 // memory). The requests its scripts have out go with the runtime:
-// draining it cancels each one.
+// draining it cancels each one; its frames' loads end here too.
 static void page_departs(void)
 {
     // The compositor keeps a pressed window's grab across navigation.
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
     census_depart(&g.page);
+    // Its frames' hosts first: the root's retire ends them (scripts.c,
+    // children_end).
     yonder_scripts_depart(g.page.scripts);
+    // And its frames' navigations, as a document's unloading aborts its
+    // children's: each load ends keeping what came (the page stays on
+    // screen until the next arrives), so no trip of its takes a worker or
+    // a slot ahead of the arriving page's frames, and none starts again
+    // (frame_navigate). Its `load` will not fire now, so nothing in its
+    // tree waits any more (frames_wait_end), and what its frames' turns
+    // still owe is done unheard (s_frames_hosts_moved).
+    g.page.frames_departed = true;
+    frames_loads_end(&g.page);
+    frames_wait_end(&g.page);
+    s_frames_hosts_moved = true;
 }
 
 // A milestone of a page's navigation timing (stream_mark's, for a page
@@ -6747,6 +11119,40 @@ static bool session_holds(bool back, uint64_t entry)
     return false;
 }
 
+// A root's `load`, at window: after its sheets' wait, not after its
+// pictures (DOM_D7.md § Booked), and after the frames its wait counted
+// (frames_wait_begin). The document reads as its target, as HTML's legacy
+// target override has it. `shown`: the page is the one on screen, whose
+// status line may say again what its scripts said.
+static void page_load_fire(Page *p, bool shown)
+{
+    p->load_begun = true;
+    p->frames_wait_set = p->frames_wait_due = 0;
+    yonder_scripts_t *host = page_scripts(p);
+    if (host != NULL) {
+        os64_dom_event_t loaded = {.type = "load"};
+        os64_js_outcome_t out;
+        int64_t began = task_begin(host);
+        const os64_html_document_t *doc = page_doc(p);
+        // The document is complete as its load event begins.
+        page_mark(host, OS64_DOM_TIMING_DOM_COMPLETE);
+        page_mark(host, OS64_DOM_TIMING_LOAD_START);
+        yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
+        page_mark(host, OS64_DOM_TIMING_LOAD_END);
+        task_said(host, true, "load", &out, began);
+        if (!shown || script_rebuild())
+            asks_perform(host, doc, shown);
+        // What the page's scripts said while it arrived is said again: the
+        // arrival wrote the status line over it.
+        const char *note = yonder_scripts_note(host);
+        if (shown && note != NULL && page_doc(p) == doc)
+            status_rest(note);
+    }
+    p->loaded = true;
+}
+
+static void frames_wait_begin(Page *p, uint64_t due);
+
 static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
                        const char *fragment)
 {
@@ -6760,7 +11166,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     uint64_t built = fresh->model_version;
     bool laid = page_model_refresh(fresh);
     if (laid && fresh->model_version != built)
-        sheets_restage(fresh);
+        sheets_restage(fresh, NULL);
     page_timeline(fresh);
     yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_ARRIVAL);
     laid = laid && lay_out_page(fresh, width, height);
@@ -6837,8 +11243,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     page_clear(&g.page);
     // After the departure write (page_clear), which names the page's fonts.
     webfonts_leave();
-    g.page = *fresh;
-    os64_memset(fresh, 0, sizeof(*fresh));
+    page_move(&g.page, fresh);
     // The entries its scripts made before it was shown join the session:
     // those behind it each a new way, as a pushState is, and those ahead
     // of it (a Back before it was shown made them) where Forward goes. A
@@ -6888,8 +11293,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     }
     g.settle_due = YONDER_NEVER;       // the deadline goes with the moves it was for
     g.laid_at = t1;
-    g.motion_laid = false;             // a new page's own layout stands for its cost
-    g.ticked = false;
+    g.page.motion = (Motion){0};       // a new page's own layout stands for its cost
     g.raf_painting = false;
     g.script_painting = false;
     g.resize_paced = false;
@@ -6920,31 +11324,21 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     say_laid_out(ms_between(&t0, &t1));
     if (fragment != NULL)
         scroll_to_fragment(fragment);
-    // `load`, at window, now the page is shown: after its sheets' wait, not
-    // after its pictures (DOM_D7.md § Booked). The document reads as its
-    // target, as HTML's legacy target override has it.
-    if (g.page.scripts != NULL) {
-        os64_dom_event_t loaded = {.type = "load"};
-        os64_js_outcome_t out;
-        int64_t began = task_begin(g.page.scripts);
-        const os64_html_document_t *doc = page_doc(&g.page);
-        // The document is complete as its load event begins.
-        page_mark(g.page.scripts, OS64_DOM_TIMING_DOM_COMPLETE);
-        page_mark(g.page.scripts, OS64_DOM_TIMING_LOAD_START);
-        yonder_scripts_dispatch(g.page.scripts, NULL, &loaded, NULL, &out);
-        page_mark(g.page.scripts, OS64_DOM_TIMING_LOAD_END);
-        task_said(g.page.scripts, true, "load", &out, began);
-        if (script_rebuild())
-            asks_perform(g.page.scripts, doc, true);
-        // What the page's scripts said while it arrived is said again: the
-        // arrival wrote the status line over it.
-        const char *note = yonder_scripts_note(g.page.scripts);
-        if (note != NULL && page_doc(&g.page) == doc)
-            status_rest(note);
-    }
-    g.page.loaded = true;
+    // `load`, now the page is shown (page_load_fire), unless frames it
+    // holds are still loading: then it waits for them, FRAMES_WAIT_MS at
+    // most, and is owed as a task once they have (frame_count_leave). An
+    // iframe no pass has met yet is born first (frames_follow, a stamp's
+    // compare when none is new), so the count holds every iframe the
+    // document shown has.
+    if (s_frames_switch)
+        frames_follow(&g.page);
+    if (g.page.frames_loading > 0)
+        frames_wait_begin(&g.page, yonder_now_ms() + FRAMES_WAIT_MS);
+    else
+        page_load_fire(&g.page, true);
     // The arrival write: what the page was once it was shown and its `load`
-    // had run. Its departure writes the file again, complete.
+    // had run, or had begun to wait for its frames. Its departure writes
+    // the file again, complete.
     diag_arrived(&g.page, g.laid_ms);
     g.badge_missing = g.badge_failed = UINT32_MAX;     // a new page's badge, whatever it shows
     badge_follow();
@@ -6964,7 +11358,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
     // A streamed page has its serial from the start of its navigation: its
     // scripts' fetches already carry it.
     if (fresh->serial == 0)
-        fresh->serial = ++g.pages_made;
+        fresh->serial = fresh->identity = ++g.pages_made;
     // DOMContentLoaded's listeners may have changed the tree since the
     // model was built; the sheet table is read from the model.
     if (!page_model_refresh(fresh)) {
@@ -6984,8 +11378,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         return;
     }
     g.coming.active = true;
-    g.coming.page = *fresh;
-    os64_memset(fresh, 0, sizeof(*fresh));
+    page_move(&g.coming.page, fresh);
     g.coming.kind = kind;
     if (crumb != NULL)
         g.coming.crumb = *crumb;
@@ -7093,7 +11486,7 @@ static void open_local(const char *path, NavKind kind, const way_position_t *cru
         g.stream.crumb = *crumb;
     g.stream.scripting = g.scripts_on;
     stream_modern_capture();
-    g.stream.serial = ++g.pages_made;
+    g.stream.page.identity = g.stream.serial = ++g.pages_made;
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     g.stream.has_head = true;
@@ -7171,6 +11564,9 @@ static void bar_ask(Asker asker, uint32_t number, const char *question)
 
 static void start_trip(const char *url, os64_page_request_t *request, const char *referrer, NavKind kind,
                        way_initiator_t by, const way_position_t *crumb);
+static void start_trip_as(const char *url, os64_page_request_t *request, const char *referrer,
+                          const way_origin_t *initiator, NavKind kind, way_initiator_t by,
+                          const way_position_t *crumb);
 
 static void bar_answered(bool yes)
 {
@@ -7184,7 +11580,8 @@ static void bar_answered(bool yes)
     } else if (asker == ASK_REQUEST) {
         if (yes) {
             g.replaying = g.pending_replays ? &g.pending_replay : NULL;
-            start_trip(g.pending.url, &g.pending, g.pending_referrer, g.pending_kind, g.pending_by, NULL);
+            start_trip_as(g.pending.url, &g.pending, g.pending_referrer, &g.pending_initiator, g.pending_kind,
+                          g.pending_by, NULL);
             g.replaying = NULL;
             // Whoever asked, the person said yes: leaving is their choice,
             // and marks nothing (arrive_now, which no trip reaches before
@@ -7203,13 +11600,21 @@ static void bar_answered(bool yes)
 // the parser is ABANDONED, handing over the document as far as it was
 // built, because a runtime, wrappers and the control state may point into
 // it; then the scripts (lists, registries, engine), then the state, then
-// the document. The mailbox this window held is let go, and outlives it for
-// as long as the job still holds its own.
+// the document, or the cluster holding both (yonder_scripts_document_free;
+// a group refuses to free a member still parsing, which is one more reason
+// the parser goes first). The mailbox this window held is let go, and
+// outlives it for as long as the job still holds its own.
 static void stream_drop(void)
 {
     if (g.asker == ASK_WORKER)
         bar_forget();
     os64_html_document_t *doc = g.stream.parser != NULL ? os64_html_parser_abandon(g.stream.parser) : NULL;
+    // Its frames go first, as page_clear's do (the stream's page is never
+    // given to page_clear); a page with frames departs before they go,
+    // since its retire is what ends their hosts (scripts.c, children_end).
+    if (g.stream.page.first_child != NULL)
+        yonder_scripts_depart(g.stream.scripts);
+    page_children_free(&g.stream.page);
     // The sheets it sent for are not wanted; their holds are on the
     // document, which goes last.
     sheets_leave(&g.stream.page);
@@ -7225,8 +11630,7 @@ static void stream_drop(void)
     diag_write(g.stream.diag);
     yonder_diag_free(g.stream.diag);
     g.stream.diag = NULL;
-    os64_page_state_free(g.stream.state);
-    os64_html_document_free(doc);
+    yonder_scripts_document_free(doc, g.stream.state);
     os64_free(g.stream.local);
     yonder_mail_drop(g.stream.mail);
     if (g.stream.has_sent)
@@ -7314,15 +11718,17 @@ static void place_take(Place *place)
     p->nback = p->nahead = 0;
 }
 
-static void trip_send(const char *url, os64_page_request_t *request, const char *referrer, NavKind kind,
-                      way_initiator_t by, const way_position_t *crumb);
+static void trip_send(const char *url, os64_page_request_t *request, const char *referrer,
+                      const way_origin_t *initiator, NavKind kind, way_initiator_t by,
+                      const way_position_t *crumb);
 
 // Sends `url` (with `request`'s body, if it is a form: MOVED into the job)
 // to a worker, `referrer` the address of the page that asked for it (NULL
 // for none: an address typed, a traversal, a reload). `by` is who started
-// it, and the page that did is `referrer` (its Fetch Metadata: a page
-// whose address is not kept reads as cross-site, the answer that claims
-// least). The navigation it replaces is stopped first: one at a time.
+// it, and the page that did is `initiator`, its origin as handed down
+// (start_trip_as), else the origin of `referrer` (its Fetch Metadata: a
+// page whose address is not kept reads as cross-site, the answer that
+// claims least). The navigation it replaces is stopped first: one at a time.
 // One started by a page not yet shown (g.replacing) takes that page's place
 // (Place) instead of coming from the page on screen, and a traversal the
 // page was coming by goes on as the new page's: the session moves to that
@@ -7331,6 +11737,13 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
 // document's.
 static void start_trip(const char *url, os64_page_request_t *request, const char *referrer, NavKind kind,
                        way_initiator_t by, const way_position_t *crumb)
+{
+    start_trip_as(url, request, referrer, NULL, kind, by, crumb);
+}
+
+static void start_trip_as(const char *url, os64_page_request_t *request, const char *referrer,
+                          const way_origin_t *initiator, NavKind kind, way_initiator_t by,
+                          const way_position_t *crumb)
 {
     Place place;
     place_take(&place);
@@ -7341,7 +11754,7 @@ static void start_trip(const char *url, os64_page_request_t *request, const char
     // and so leaves who left the page on screen as it was.
     if (!place.taken)
         g.leaving_by = by;
-    trip_send(url, request, referrer, place.taken ? place.kind : kind, by, crumb);
+    trip_send(url, request, referrer, initiator, place.taken ? place.kind : kind, by, crumb);
     if (!place.taken)
         return;
     if (!g.stream.active) {
@@ -7374,8 +11787,9 @@ static void start_trip(const char *url, os64_page_request_t *request, const char
     g.traversing = traversal;
 }
 
-static void trip_send(const char *url, os64_page_request_t *request, const char *referrer, NavKind kind,
-                      way_initiator_t by, const way_position_t *crumb)
+static void trip_send(const char *url, os64_page_request_t *request, const char *referrer,
+                      const way_origin_t *initiator, NavKind kind, way_initiator_t by,
+                      const way_position_t *crumb)
 {
     // A navigation carries the cookies another window kept since this one
     // last looked: a sign-in there is this window's at its next page.
@@ -7383,11 +11797,18 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     // What a page asked for names that page in its Referer; a Reload, even
     // one sending a form again, names nothing. Read now: `referrer` may be
     // the asking page's own address, which the stop below can let go. The
-    // origin it starts from too, for the same reason.
+    // origin it starts from too, for the same reason: `initiator`, the
+    // asking document's origin as it was handed down, which an address
+    // cannot always rebuild (an about:blank frame's is its parent's);
+    // NULL, the origin of `referrer`, for a navigation the page on screen
+    // or the browser asks for, whose origin is its address's.
     char named[OS64_FETCH_URL_MAX];
     os64_strcopy(named, sizeof(named), request != NULL && kind != NAV_RELOAD && referrer != NULL ? referrer : "");
     way_origin_t from;
-    way_origin_of(referrer, 0, &from);
+    if (initiator != NULL)
+        from = *initiator;
+    else
+        way_origin_of(referrer, 0, &from);
     // How it is asked: the entry's own, when the browser's Reload or Back
     // replays it (g.replaying), else who asks now, from where.
     way_metadata_t asked;
@@ -7482,7 +11903,7 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
     }
     g.nav.id = id;
     g.stream.active = true;
-    g.stream.serial = ++g.pages_made;
+    g.stream.page.identity = g.stream.serial = ++g.pages_made;
     g.stream.page.document = ++g.documents_made;
     g.stream.page.entry = ++g.entries_made;
     // What its entries keep for a later Reload or Back to replay: the
@@ -7505,11 +11926,12 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
 // A local document's file GET goes to the local reader; other requests are
 // judged by libway: refused, asked about in the bar, or sent. `request` is
 // consumed either way. The page that asked is the one the request names and tells: `from`, its
-// address, is its Referer, and `record` takes a refusal's line — that
+// address, is its Referer, `initiator` its origin (trip_send; NULL, the
+// origin of `from`), and `record` takes a refusal's line — that
 // page's own wherever it is in its arrival, whichever page is on screen.
 // `by` is whether a person on that page asked or the page itself did.
 static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask_t ask, const char *from,
-                             way_initiator_t by, yonder_diag_t *record)
+                             const way_origin_t *initiator, way_initiator_t by, yonder_diag_t *record)
 {
     // The network scheme policy cannot authorize the local reader. A file
     // document may follow another file, while a network document still goes
@@ -7518,7 +11940,7 @@ static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask
         from != NULL && os64_strlen(from) >= 7 && os64_memcmp(from, "file://", 7) == 0 &&
         request->url != NULL && os64_strlen(request->url) >= 7 &&
         os64_memcmp(request->url, "file://", 7) == 0) {
-        start_trip(request->url, request, from, kind, by, NULL);
+        start_trip_as(request->url, request, from, initiator, kind, by, NULL);
         return;
     }
     way_judgement_t j = way_judge(&g.way, request, ask);
@@ -7536,8 +11958,12 @@ static void request_navigate(os64_page_request_t *request, NavKind kind, way_ask
         g.pending_replays = false;
         g.pending_refused = j.refused;
         os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), from != NULL ? from : "");
+        if (initiator != NULL)
+            g.pending_initiator = *initiator;
+        else
+            way_origin_of(from, 0, &g.pending_initiator);
     } else {
-        start_trip(request->url, request, from, kind, by, NULL);
+        start_trip_as(request->url, request, from, initiator, kind, by, NULL);
     }
 }
 
@@ -7600,6 +12026,7 @@ static void resend_form(way_initiator_t by, const way_metadata_t *replay)
     // The page it is sent from: a Reload names nothing in its Referer
     // (trip_send), and a page's own reload starts from this origin.
     os64_strcopy(g.pending_referrer, sizeof(g.pending_referrer), g.page.way.url);
+    way_origin_of(g.page.way.url, 0, &g.pending_initiator);
     g.pending_kind = NAV_RELOAD;
     g.pending_by = by;
     g.pending_replays = replay != NULL;
@@ -7672,19 +12099,55 @@ static bool picture_sized(const Page *p, const os64_html_node_t *node)
 
 // Who asks for a page's picture, sheet, script or font, and what for: the
 // agent's preset lines, read with the agent, and the request's metadata
-// from the page at `page_url`. This display-resource path uses no-cors;
-// Modern image requests use fetch_job's hop and CORS checks separately.
-static void hooks_ask(way_hooks_t *hooks, const char *page_url, way_dest_t dest)
+// from a document of origin `page` (hooks_ask: from the page at
+// `page_url`). This display-resource path uses no-cors; Modern image
+// requests use fetch_job's hop and CORS checks separately.
+static void hooks_ask_from(way_hooks_t *hooks, const way_origin_t *page, way_dest_t dest)
 {
     hooks->identity = g.way.identity;
+    way_metadata_request(&hooks->metadata, page, dest, WAY_MODE_NO_CORS);
+}
+static void hooks_ask(way_hooks_t *hooks, const char *page_url, way_dest_t dest)
+{
     way_origin_t page;
     way_origin_of(page_url, 0, &page);
-    way_metadata_request(&hooks->metadata, &page, dest, WAY_MODE_NO_CORS);
+    hooks_ask_from(hooks, &page, dest);
+}
+
+// The origin `p`'s own subresources are asked for from: a frame's
+// document's (an about:blank document's is the one it inherited, which its
+// address does not say), any other page's from its address, `document`
+// naming it when that origin is opaque.
+static void request_origin(const Page *p, uint64_t document, way_origin_t *out)
+{
+    if (p->parent != NULL)
+        *out = p->frame_origin;
+    else
+        way_origin_of(p->way.url, document, out);
+}
+
+// WHO `host`'s DOCUMENT ASKS AS, for its scripts' requests (a src script's,
+// fetch's, XMLHttpRequest's) and its document.cookie: the address its
+// cookies are of, the answer, and the origin its requests are made from in
+// `origin` unless that is NULL. A frame's document asks as its member says
+// (yonder_scripts_requester: its frame's origin as bound, an about:blank
+// document's the one it inherited, its cookies the address of the document
+// it inherits from); a page's document as the address its scripts run at,
+// an opaque origin named by `document`.
+static const char *script_requester(const yonder_scripts_t *host, uint64_t document, way_origin_t *origin)
+{
+    const char *address;
+    if (yonder_scripts_requester(host, origin, &address))
+        return address;
+    address = yonder_scripts_url(host);
+    if (origin != NULL)
+        way_origin_of(address, document, origin);
+    return address;
 }
 
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked);
-static void picture_fact(const Picture *pic, const char *what);
+static void picture_fact(const Page *p, const Picture *pic, const char *what);
 
 // Hands picture `index` to the pool: its job, asked to cover `cover_w` x
 // `cover_h` device pixels (0 x 0: whole), a resample of one already had when
@@ -7702,7 +12165,7 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     }
     job->kind = YONDER_JOB_PICTURE;
     job->index = index;
-    job->generation = g.page_serial;
+    job->generation = p->identity;
     job->agent = g.way.agent;
     job->svg_enabled = p->modern;
     job->dark = s_dark;
@@ -7741,7 +12204,9 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
-    hooks_ask(&job->hooks, p->way.url, WAY_DEST_IMAGE);
+    way_origin_t from;
+    request_origin(p, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_IMAGE);
     os64_work_t work = {yonder_picture_run, yonder_picture_release, job, PICTURE_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -7793,7 +12258,7 @@ static void pictures_feed(Page *p)
         pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);
         if (pic->resample_id == 0) {
             pic->refused_w=pic->want_w;pic->refused_h=pic->want_h;
-            picture_fact(pic, "could not be asked for again at the size it is drawn");
+            picture_fact(p, pic, "could not be asked for again at the size it is drawn");
             continue;
         }
         pic->resampling = true;
@@ -7921,46 +12386,63 @@ static int32_t picture_for(Page *p,const char *url) { return picture_for_mode(p,
 #include "style_preload.inc"
 
 // Whether the first paint waits for a sheet: its media holds on this glass
-// as it is now, at its size and zoom — an import's own media list as well
-// as its importer's. An import's supports() is the cascade's to judge and
-// is not asked here, so one that fails is waited for all the same; rare,
-// and never wrong about what applies.
+// as it is now, at its size and zoom, or for a frame in its viewport
+// (frame_view_w and _h at frame_view_zoom, the view its layout is given)
+// — an import's own media list as well as its importer's. An import's
+// supports() is the cascade's to judge and is not asked here, so one that
+// fails is waited for all the same; rare, and never wrong about what
+// applies.
 static bool sheet_holds(const Page *p, const Sheet *sh)
 {
     if (sh->lapsed)
         return false;
-    garb_env_t view = css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
+    garb_env_t view = p->parent != NULL
+        ? css_view(p->frame_view_w, p->frame_view_h, p->frame_view_zoom != 0 ? p->frame_view_zoom : 1000)
+        : css_view(g.view.bounds.w, g.view.bounds.h, g.zoom);
     view.scripting = p->scripting;
     if (sh->importer >= 0) {
-        const garb_import_t *im = &p->sheets[sh->importer].imports[sh->import_index];
-        return p->sheets[sh->importer].holds && garb_media_matches(im->media, im->nmedia, view);
+        const garb_import_t *im = &p->sheets[sh->importer]->imports[sh->import_index];
+        return p->sheets[sh->importer]->holds && garb_media_matches(im->media, im->nmedia, view);
     }
     return sh->media == NULL || garb_media_text_matches(sh->media, view);
 }
 
-// A new entry, NULL when the page has as many as it may.
+// A new entry, NULL without the memory for it. When the table's blocks
+// are full it gains one, and its list a pointer for each of that block's
+// entries: the list is made again longer, which may move it, so the
+// address a Page keeps for it (`sheets`) is good only until the table
+// grows, while the entries stay where they are.
 static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media,
                         int32_t importer, int32_t import_index)
 {
-    if (p->sheets == NULL)
-        p->sheets = os64_calloc(SHEETS_MAX, sizeof(Sheet));
-    if (p->sheets == NULL || p->nsheets == SHEETS_MAX)
+    StyleRequest request;
+    if (!style_request_read(node, &request))
         return NULL;
-    Sheet *sh = &p->sheets[p->nsheets++];
+    if (p->nsheets % SHEETS_BLOCK == 0) {
+        Sheet **list = p->nsheets <= INT32_MAX - SHEETS_BLOCK
+            ? os64_realloc(p->sheets, ((size_t)p->nsheets + SHEETS_BLOCK) * sizeof(*list)) : NULL;
+        if (list != NULL)
+            p->sheets = list;
+        Sheet *block = list != NULL ? os64_calloc(SHEETS_BLOCK, sizeof(*block)) : NULL;
+        if (block == NULL) {
+            os64_free(request.integrity);
+            return NULL;
+        }
+        for (int32_t k = 0; k < SHEETS_BLOCK; k++)
+            list[p->nsheets + k] = &block[k];
+    }
+    Sheet *sh = p->sheets[p->nsheets];
+    sh->at = p->nsheets++;
+    sh->request = request;
     // Held, so an element a script removes and frees cannot lend its
     // address to a new one the table would take for it.
     if (node != NULL)
         os64_html_hold(page_doc(p), node);
     sh->node = node;
-    if (!style_request_read(node, &sh->request)) {
-        if (node != NULL) os64_html_release(page_doc(p), node);
-        --p->nsheets;
-        return NULL;
-    }
     if (importer >= 0) {
-        sh->request.mode = p->sheets[importer].request.mode;
-        sh->request.credentials = p->sheets[importer].request.credentials;
-        sh->request.policy = p->sheets[importer].request.policy;
+        sh->request.mode = p->sheets[importer]->request.mode;
+        sh->request.credentials = p->sheets[importer]->request.credentials;
+        sh->request.policy = p->sheets[importer]->request.policy;
     }
     sh->media = media;
     sh->importer = importer;
@@ -7980,8 +12462,8 @@ static void sheets_rejudge(Page *p)
 {
     p->sheets_waiting = 0;
     for (int32_t i = 0; i < p->nsheets; i++) {
-        p->sheets[i].holds = sheet_holds(p, &p->sheets[i]);
-        if (p->sheets[i].waiting && p->sheets[i].holds)
+        p->sheets[i]->holds = sheet_holds(p, p->sheets[i]);
+        if (p->sheets[i]->waiting && p->sheets[i]->holds)
             p->sheets_waiting++;
     }
 }
@@ -8014,8 +12496,7 @@ static void sheet_owe(Page *p, Sheet *sh, bool failed)
         return;
     sh->settled = true;
     sh->failed = failed;
-    yonder_scripts_t *host = page_scripts(p);
-    if (host == NULL) host = scripts_for(p->serial);
+    yonder_scripts_t *host = page_host(p);
     sh->told = sh->preload > 0 && p->preloads != NULL
         ? yonder_scripts_owe_guarded(host, sh->node, failed, preload_consumer_valid,
                                      &p->preloads->entries[sh->preload - 1])
@@ -8031,8 +12512,8 @@ static void sheets_tell(Page *p)
 {
     preloads_tell(p);
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].settled && !p->sheets[e].told)
-            sheet_owe(p, &p->sheets[e], p->sheets[e].failed);
+        if (p->sheets[e]->settled && !p->sheets[e]->told)
+            sheet_owe(p, p->sheets[e], p->sheets[e]->failed);
 }
 
 // A linked sheet's address sent to a worker, or its parse taken from the
@@ -8046,7 +12527,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     if (sh->url != NULL && p->reuse_sheets != NULL) {
         Page *old = p->reuse_sheets;
         for (int32_t i = 0; i < old->nsheets; i++) {
-            Sheet *source = &old->sheets[i];
+            Sheet *source = old->sheets[i];
             const char *asked = source->asked != NULL ? source->asked : source->url;
             if (!source->ready || asked == NULL || !os64_streq(asked, url) ||
                 !style_request_same(&source->request, &sh->request))
@@ -8058,7 +12539,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             sh->url = final;
             sh->source = source->source;
             ++sh->source->refs;
-            sheet_ready(p, (int32_t)(sh - p->sheets));
+            sheet_ready(p, sh->at);
             return;
         }
     }
@@ -8080,7 +12561,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     }
     style_job_request(p, &sh->request, url, job);
     job->page = p->serial;
-    job->index = (int32_t)(sh - p->sheets);
+    job->index = sh->at;
     job->blob = blob;
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
     sh->id = os64_work_submit(g.pool, &work);
@@ -8101,7 +12582,7 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
 // which would import itself for ever.
 static void sheet_ready(Page *p, int32_t e)
 {
-    Sheet *sh = &p->sheets[e];
+    Sheet *sh = p->sheets[e];
     sh->ready = true;
     p->sheets_ready++;
     p->sheets_changed = true;
@@ -8139,12 +12620,12 @@ static void sheet_ready(Page *p, int32_t e)
         if (!os64_page_url_absolute(base, written, url, sizeof(url)))
             continue;
         bool looping = false;
-        for (int32_t up = e; up >= 0 && !looping; up = p->sheets[up].importer)
-            looping = p->sheets[up].url != NULL && os64_streq(p->sheets[up].url, url);
+        for (int32_t up = e; up >= 0 && !looping; up = p->sheets[up]->importer)
+            looping = p->sheets[up]->url != NULL && os64_streq(p->sheets[up]->url, url);
         Sheet *child = looping ? NULL : sheet_new(p, NULL, NULL, e, k);
         if (child == NULL)
             continue;
-        sh->child[k] = (int32_t)(child - p->sheets);
+        sh->child[k] = child->at;
         sheet_fetch(p, child, url);
     }
 }
@@ -8166,12 +12647,12 @@ static void sheet_inline(Page *p, Sheet *sh)
 {
     if (p->reuse_sheets) {
         int32_t e = sheet_of(p->reuse_sheets, sh->node);
-        Sheet *old = e >= 0 ? &p->reuse_sheets->sheets[e] : NULL;
+        Sheet *old = e >= 0 ? p->reuse_sheets->sheets[e] : NULL;
         if (old && old->ready && old->url == NULL && old->source->refs < UINT32_MAX &&
             sheet_inline_matches(old->source, sh->node)) {
             sh->source = old->source;
             ++sh->source->refs;
-            sheet_ready(p, (int32_t)(sh - p->sheets));
+            sheet_ready(p, sh->at);
             return;
         }
     }
@@ -8198,7 +12679,7 @@ static void sheet_inline(Page *p, Sheet *sh)
         }
     source->inline_text[len] = '\0';
     if (garb_parse_sheet_text(source->inline_text, len, &source->parsed) == GARB_OK)
-        sheet_ready(p, (int32_t)(sh - p->sheets));
+        sheet_ready(p, sh->at);
     else
         sheet_owe(p, sh, true);
 }
@@ -8212,7 +12693,8 @@ static void sheet_inline(Page *p, Sheet *sh)
 // table this one replaces, ready or failed (LOAD_EVENTS.md § 3.3): a link's
 // by element and the address it asked for, a `style`'s by element and its
 // text, since HTML makes a `style` a new sheet, and fires again, when its
-// text changes. False once the table is full.
+// text changes. False with no memory for its entry, which ends the walk
+// that offered it.
 static bool sheet_add(void *page, const os64_page_sheet_t *one)
 {
     Page *p = page;
@@ -8220,11 +12702,11 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
         return true;
     Sheet *sh = sheet_new(p, one->node, one->media, -1, -1);
     if (sh == NULL)
-        return false;               // the table is full
+        return false;
     sh->asked = one->linked ? copy_text(one->href.url) : NULL;
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
     if (was >= 0) {
-        const Sheet *old = &p->reuse_sheets->sheets[was];
+        const Sheet *old = p->reuse_sheets->sheets[was];
         sh->told = old->told && (one->linked ? old->asked != NULL && sh->asked != NULL &&
                                                    os64_streq(old->asked, sh->asked) &&
                                                    style_request_same(&old->request, &sh->request)
@@ -8249,15 +12731,6 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
     return true;
 }
 
-// The script host whose binding holds `p`'s adoptions: its own (page_scripts),
-// or for a copy of a page laid out beside it (a measurement), the host its
-// serial names. NULL with none.
-static const yonder_scripts_t *adoptions_host(const Page *p)
-{
-    const yonder_scripts_t *own = page_scripts(p);
-    return own != NULL ? own : scripts_for(p->serial);
-}
-
 // The roots whose adoptions count, in shadow-including order: the document
 // node and every connected shadow root. `x` NULL starts; NULL after the last.
 static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, const os64_html_node_t *x)
@@ -8276,7 +12749,7 @@ static const os64_html_node_t *adopting_root(const os64_html_document_t *doc, co
 // table has no entry for its text: the replaced table's parse of that text
 // when it had one, or parsed now, its text kept to be known by. A sheet
 // whose text will not parse, or that there is no memory for, is left out,
-// as a `style`'s is. False once the table is full.
+// as a `style`'s is. False with no memory for its entry.
 static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
 {
     if (sheet_constructed(p, one->text, one->length) >= 0)
@@ -8285,9 +12758,9 @@ static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
     if (sh == NULL)
         return false;
     sh->constructed = true;
-    int32_t e = (int32_t)(sh - p->sheets);
+    int32_t e = sh->at;
     int32_t old = p->reuse_sheets ? sheet_constructed(p->reuse_sheets, one->text, one->length) : -1;
-    Sheet *from = old >= 0 ? &p->reuse_sheets->sheets[old] : NULL;
+    Sheet *from = old >= 0 ? p->reuse_sheets->sheets[old] : NULL;
     if (from != NULL && from->ready && from->source->refs < UINT32_MAX) {
         sh->source = from->source;
         ++sh->source->refs;
@@ -8312,12 +12785,12 @@ static bool sheet_adopt(Page *p, const os64_dom_adopted_sheet_t *one)
 
 // The constructed sheets the page's trees adopted, after the sheets its
 // model lists, every adoption read: one whose text the table already has
-// costs nothing, and a full table leaves out only new texts. A sheet that
-// will not parse is left out, as a `style`'s is.
+// costs nothing. A sheet that will not parse, or that there is no memory
+// for, is left out, as a `style`'s is.
 static void sheets_adopted(Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
-    const yonder_scripts_t *scripts = adoptions_host(p);
+    const yonder_scripts_t *scripts = page_host(p);
     if (doc == NULL || doc->document == NULL || scripts == NULL)
         return;
     os64_dom_adopted_sheet_t *list = NULL;
@@ -8345,8 +12818,8 @@ static void sheets_start(Page *p)
 static void sheets_leave(Page *p)
 {
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].waiting && p->sheets[e].id != 0 && g.pool != NULL)
-            os64_work_cancel(g.pool, p->sheets[e].id);
+        if (p->sheets[e]->waiting && p->sheets[e]->id != 0 && g.pool != NULL)
+            os64_work_cancel(g.pool, p->sheets[e]->id);
 }
 
 // The page waiting for its sheets is shown, with what has come.
@@ -8354,7 +12827,8 @@ static void coming_show(void)
 {
     if (!g.coming.active)
         return;
-    Page page = g.coming.page;
+    Page page;
+    page_move(&page, &g.coming.page);
     NavKind kind = g.coming.kind;
     way_position_t crumb = g.coming.crumb;
     char fragment[sizeof(g.coming.fragment)];
@@ -8379,8 +12853,9 @@ static void coming_drop(void)
 
 // A sheet's job finished. It belongs to the page waiting for its sheets —
 // which is shown once the last is in — to the page on screen, which is
-// laid out again with it, or to the stream's page, whose stopped script
-// the next turn looks at again; any other page's is let go.
+// laid out again with it, to the stream's page, whose stopped script the
+// next turn looks at again, or to a frame of one of them, whose sheet is
+// kept; a page that is gone has it let go.
 static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
     // A preload's job is placed by its preloads table, not a sheet table:
@@ -8389,13 +12864,11 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         preload_arrived(job, got);
         return;
     }
-    Page *p = g.coming.active && g.coming.page.serial == job->page ? &g.coming.page
-            : g.page.serial == job->page ? &g.page
-            : g.stream.active && g.stream.serial == job->page ? &g.stream.page : NULL;
+    Page *p = page_of_serial(job->page);
     if (p == NULL || job->index < 0 || job->index >= p->nsheets)
         return;
     diag_cookies_short(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks.cookies_short);
-    Sheet *sh = &p->sheets[job->index];
+    Sheet *sh = p->sheets[job->index];
     if (!sh->waiting)
         return;
     if (sh->preload > 0 && p->preloads != NULL &&
@@ -8440,7 +12913,21 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
         relayout(true);
         lt_why_end(why_was);
+    } else if (p->parent != NULL) {
+        frame_owes(p);
     }
+}
+
+// The sheet the cascade's input `in` is, NULL when `p` has no input of
+// that number: by the list of the layout in progress when the question is
+// about its cascade (`laying`, s_laying), else by what `p`'s last layout
+// left in its table (Sheet.input_entry).
+static const Sheet *page_input_sheet(const Page *p, bool laying, int32_t in)
+{
+    if (p == NULL || in < 0 || in >= (laying ? s_laying.entries : p->nsheets))
+        return NULL;
+    int32_t e = laying ? s_laying.entry[in] : p->sheets[in]->input_entry;
+    return e >= 0 && e < p->nsheets ? p->sheets[e] : NULL;
 }
 
 // ── Pictures a sheet names ──────────────────────────────────────────────
@@ -8458,9 +12945,9 @@ static bool css_url(const Page *p, const flow_layer_t *l, char *out, size_t cap)
     const char *base = os64_page_base(page_model(p));
     int32_t in = l->sheet;
     if (in >= 0) {
-        if (in >= SHEETS_MAX || p->cascade == NULL)
+        const Sheet *sh = p->cascade != NULL ? page_input_sheet(p, false, in) : NULL;
+        if (sh == NULL)
             return false;
-        const Sheet *sh = &p->sheets[p->cascade_entry[in]];
         if (sh->url != NULL)
             base = sh->url;
     }
@@ -9002,6 +13489,7 @@ static bool picture_moves_page(const Page *p, int32_t pic)
 // answered, its data: address would not decode as one, or the picture
 // would not) is FAILED picture-fetch, a kind of its own because a replay,
 // which fetches no picture, cannot reproduce it (MISSING image is one too).
+// The window's badge follows the page on screen's record alone.
 static void picture_failed(Page *p, const char *url, const yonder_picture_t *product,
                            const char *asked)
 {
@@ -9023,17 +13511,18 @@ static void picture_failed(Page *p, const char *url, const yonder_picture_t *pro
         os64_snprintf(line, sizeof(line), "%s: %s", url, why);
         yonder_diag_failed(p->diag, asked != NULL ? "picture" : "picture-fetch", line);
     }
-    badge_follow();
+    if (p == &g.page)
+        badge_follow();
 }
 
 static void pictures_judge(Page *p);
 
-// A note on the page's record about picture `pic`, keyed by its address.
-static void picture_fact(const Picture *pic, const char *what)
+// A note on page `p`'s record about its picture `pic`, keyed by its address.
+static void picture_fact(const Page *p, const Picture *pic, const char *what)
 {
     char key[OS64_FETCH_URL_MAX + 16], name[128];
     os64_snprintf(key, sizeof(key), "picture %s", picture_name(pic->url, name, sizeof(name)));
-    yonder_diag_fact(g.page.diag, key, what);
+    yonder_diag_fact(p->diag, key, what);
 }
 
 // A shown picture's pixels asked for again at the size it is drawn
@@ -9056,7 +13545,7 @@ static void picture_resampled(yonder_picture_job_t *job, yonder_picture_t *produ
         ? (size_t)pic->image.width*pic->image.height*4 : 0;
     if(!product || product->status!=OS64_IMAGE_OK || product->kind!=YONDER_PICTURE_RASTER ||
        (!shown && pic->state!=PIC_NOT_KEPT)) {
-        picture_fact(pic,"could not be had again at the size it is drawn");
+        picture_fact(&g.page,pic,"could not be had again at the size it is drawn");
         goto refused;
     }
     if(shown && product->image.width==pic->image.width && product->image.height==pic->image.height)
@@ -9079,7 +13568,7 @@ static void picture_resampled(yonder_picture_job_t *job, yonder_picture_t *produ
     added+=incoming_encoded;
     if(added>PICTURES_KEPT_MAX-(g.page.kept_bytes-retired)) {
         g.page.picture_budget_refusals++;
-        if(shown)picture_fact(pic,"past the memory kept at the size it is drawn; kept at the size it was");
+        if(shown)picture_fact(&g.page,pic,"past the memory kept at the size it is drawn; kept at the size it was");
         goto refused;
     }
     yonder_picture_backing_t *full=NULL;
@@ -9106,7 +13595,7 @@ static void picture_resampled(yonder_picture_job_t *job, yonder_picture_t *produ
     if(g.page.kept_bytes>g.page.picture_kept_peak)g.page.picture_kept_peak=g.page.kept_bytes;
     if(!shown) {
         pic->state=PIC_SHOWN;g.page.not_kept--;
-        picture_fact(pic,"kept at the size it is drawn: whole, it was past the memory kept");
+        picture_fact(&g.page,pic,"kept at the size it is drawn: whole, it was past the memory kept");
     }
     mark_whole(WHOLE_PICTURE,false);
     pictures_judge(&g.page);return;
@@ -9115,46 +13604,61 @@ refused:
     pictures_judge(&g.page);
 }
 
+// A picture's job finished, for the page it names (Page.identity) wherever
+// that page is in the page trees: what it counts and keeps is that page's,
+// and what it does to the window — the view marked, the layout's pictures
+// revised, a layout or a judging owed, the badge — only the page on
+// screen's. A page that is gone has it let go.
 static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product)
 {
-    if (job->generation != g.page_serial || job->index < 0 || job->index >= g.page.npics)
-        return;                     // a page no longer on screen
-    Picture *pic = &g.page.pics[job->index];
+    Page *p = page_of_identity(job->generation);
+    if (p == NULL || job->index < 0 || job->index >= p->npics)
+        return;                     // a page that is gone
+    Picture *pic = &p->pics[job->index];
     if (job->resample ? !pic->resampling : pic->state != PIC_WAITING)
         return;
-    g.page.picture_jobs++;
-    g.page.picture_resamples += job->resample;
+    p->picture_jobs++;
+    p->picture_resamples += job->resample;
     if (product != NULL) {
-        g.page.picture_decodes += product->decoded;
-        g.page.picture_reductions += product->reduced;
-        g.page.picture_decode_us += product->decode_us;
-        if (product->decode_us > g.page.picture_decode_max_us)
-            g.page.picture_decode_max_us = product->decode_us;
-        g.page.picture_decode_untimed += (product->decoded || product->reduced) && !product->decode_timed;
-        g.page.picture_decode_nomem += product->decoded && product->status == OS64_IMAGE_NO_MEMORY;
-        g.page.picture_decode_limit += product->decoded && product->status == OS64_IMAGE_LIMIT;
+        p->picture_decodes += product->decoded;
+        p->picture_reductions += product->reduced;
+        p->picture_decode_us += product->decode_us;
+        if (product->decode_us > p->picture_decode_max_us)
+            p->picture_decode_max_us = product->decode_us;
+        p->picture_decode_untimed += (product->decoded || product->reduced) && !product->decode_timed;
+        p->picture_decode_nomem += product->decoded && product->status == OS64_IMAGE_NO_MEMORY;
+        p->picture_decode_limit += product->decoded && product->status == OS64_IMAGE_LIMIT;
         if (product->fetched) {
-            g.page.picture_network += product->served == WAY_SERVED_NETWORK;
+            p->picture_network += product->served == WAY_SERVED_NETWORK;
             if (product->served == WAY_SERVED_NETWORK)
-                g.page.picture_network_bytes += product->body_bytes;
-            g.page.picture_fresh += product->served == WAY_SERVED_KEPT;
-            g.page.picture_validated += product->served == WAY_SERVED_CONFIRMED;
-            g.page.picture_stale += product->served == WAY_SERVED_STALE;
+                p->picture_network_bytes += product->body_bytes;
+            p->picture_fresh += product->served == WAY_SERVED_KEPT;
+            p->picture_validated += product->served == WAY_SERVED_CONFIRMED;
+            p->picture_stale += product->served == WAY_SERVED_STALE;
         }
     }
-    diag_cookies_short(g.page.diag, &job->hooks.cookies_short);
+    diag_cookies_short(p->diag, &job->hooks.cookies_short);
     if (job->resample) {
-        picture_resampled(job, product);
+        // Asked for by pictures_judge, which judges the page on screen alone.
+        if (p == &g.page)
+            picture_resampled(job, product);
         return;
     }
-    g.page.waiting--;
-    g.page.in_flight--;
+    // Shown, failed or refused, a frame's picture marks the frame for its
+    // layout (frame_owes), never the page on screen's; one shown marks the
+    // frame's view as well (frames_mark, below), for a tree the layout
+    // refuses to replace that draws it.
+    if (p->parent != NULL)
+        frame_owes(p);
+    p->waiting--;
+    p->in_flight--;
     if (product == NULL || product->status != OS64_IMAGE_OK) {
         pic->state = PIC_FAILED;
-        picture_failed(&g.page, pic->url, product, NULL);
+        picture_failed(p, pic->url, product, NULL);
         return;
     }
-    layout_revision(&s_layout_resources.pictures);
+    if (p == &g.page)
+        layout_revision(&s_layout_resources.pictures);
     pic->origin_clean = product->origin_clean;
     pic->kind = product->kind;
     pic->width = product->width;
@@ -9166,30 +13670,30 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
     size_t backing=pic->kind==YONDER_PICTURE_SEQUENCE?0:encoded;
     // Admit display pixels even if their reconstruction does not fit. Whole
     // rasters keep bytes for the first layout decision when there is room.
-    if(bytes<=PICTURES_KEPT_MAX-g.page.kept_bytes &&
-       backing>PICTURES_KEPT_MAX-g.page.kept_bytes-bytes)backing=0;
-    if (bytes > PICTURES_KEPT_MAX - g.page.kept_bytes ||
-        backing > PICTURES_KEPT_MAX - g.page.kept_bytes - bytes) {
-        g.page.picture_budget_refusals++;
+    if(bytes<=PICTURES_KEPT_MAX-p->kept_bytes &&
+       backing>PICTURES_KEPT_MAX-p->kept_bytes-bytes)backing=0;
+    if (bytes > PICTURES_KEPT_MAX - p->kept_bytes ||
+        backing > PICTURES_KEPT_MAX - p->kept_bytes - bytes) {
+        p->picture_budget_refusals++;
         // Metadata remains successful. Raster backing can supply a smaller
         // display; refused sequences leave room for other displayable images.
         pic->state = PIC_NOT_KEPT;
-        if(pic->kind==YONDER_PICTURE_RASTER && encoded && encoded<=PICTURES_KEPT_MAX-g.page.kept_bytes) {
+        if(pic->kind==YONDER_PICTURE_RASTER && encoded && encoded<=PICTURES_KEPT_MAX-p->kept_bytes) {
             pic->encoded=product->encoded;product->encoded=NULL;
-            pic->cost=encoded;g.page.kept_bytes+=encoded;
-            if(g.page.kept_bytes>g.page.picture_kept_peak)g.page.picture_kept_peak=g.page.kept_bytes;
+            pic->cost=encoded;p->kept_bytes+=encoded;
+            if(p->kept_bytes>p->picture_kept_peak)p->picture_kept_peak=p->kept_bytes;
         }
-        g.page.not_kept++;
-        picture_fact(pic, "past the memory kept for the page's pictures");
-        if (picture_moves_page(&g.page, job->index))g.pictures_moved = true;
-        if (pic->kind == YONDER_PICTURE_RASTER)g.pictures_judge_owed = true;
+        p->not_kept++;
+        picture_fact(p, pic, "past the memory kept for the page's pictures");
+        if (p == &g.page && picture_moves_page(p, job->index))g.pictures_moved = true;
+        if (p == &g.page && pic->kind == YONDER_PICTURE_RASTER)g.pictures_judge_owed = true;
         return;
     }
     if(full && job->recoverable) {
         pic->full=yonder_picture_backing_new();
         if(!pic->full) {
             pic->state=PIC_FAILED;
-            picture_failed(&g.page,pic->url,NULL,"no memory for image pixel owner");
+            picture_failed(p,pic->url,NULL,"no memory for image pixel owner");
             return;
         }
         pic->full->image=product->image;
@@ -9206,15 +13710,19 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
     product->sequence = NULL;
     pic->state = PIC_SHOWN;
     pic->cost = bytes;
-    g.page.kept_bytes += bytes;
-    if (g.page.kept_bytes > g.page.picture_kept_peak)
-        g.page.picture_kept_peak = g.page.kept_bytes;
+    p->kept_bytes += bytes;
+    if (p->kept_bytes > p->picture_kept_peak)
+        p->picture_kept_peak = p->kept_bytes;
     if (pic->moving != NULL) {
         pic->playing = true;
         pic->due = yonder_now_ms() + frame_delay(pic);
         pictures_schedule();
     }
-    if (picture_moves_page(&g.page, job->index))
+    if (p != &g.page) {
+        frames_mark(p, NULL);
+        return;
+    }
+    if (picture_moves_page(p, job->index))
         g.pictures_moved = true;
     if (pic->kind == YONDER_PICTURE_RASTER)
         g.pictures_judge_owed = true;
@@ -9268,29 +13776,45 @@ static bool webfonts_undrawn(const os64_html_node_t *n)
     return false;
 }
 
-// The document's characters (s_web.chars), found once a layout: its text
-// nodes, but for those webfonts_undrawn holds. Text a page shows that is
-// in no text node (generated content, a list marker, an image's alt text,
-// a control's value and placeholder, and what text-transform makes of a
-// character) is not read (DEBTS), so a face only such text would meet is
-// never fetched, and no layout's lists depend on it either.
-static void webfonts_chars(const Page *p)
+// The layouts that key a table's characters: the root's for s_web, every
+// layout for a frame's table, whose characters only its own layouts and
+// their lookups read.
+static uint64_t webfonts_layout_now(const WebFonts *t)
+{
+    return t == &s_web ? s_root_layouts : geometry_layout_total;
+}
+
+// The times a table's characters were counted, since the program started
+// (the host's cases count them).
+static uint64_t s_webfonts_counted;
+
+// The document's characters (the table's `chars`), found once a layout:
+// its text nodes, but for those webfonts_undrawn holds. Text a page shows
+// that is in no text node (generated content, a list marker, an image's
+// alt text, a control's value and placeholder, and what text-transform
+// makes of a character) is not read (DEBTS), so a face only such text
+// would meet is never fetched, and no layout's lists depend on it either.
+// The table has its sets (WebFonts.sets).
+static void webfonts_chars(WebFonts *t, const Page *p)
 {
     const os64_html_document_t *doc = page_doc(p);
     uint64_t version = doc != NULL ? os64_html_version(doc) : 0;
-    if (s_web.chars_layout == geometry_layout_total && s_web.chars_doc == doc && s_web.chars_version == version)
+    uint64_t layout = webfonts_layout_now(t);
+    if (t->chars_layout == layout && t->chars_doc == doc && t->chars_version == version)
         return;
-    s_web.chars_layout = geometry_layout_total;
-    s_web.chars_doc = doc;
-    s_web.chars_version = version;
-    os64_memset(s_web.chars, 0, sizeof(s_web.chars));
+    s_webfonts_counted++;
+    WebFontSets *s = t->sets;
+    t->chars_layout = layout;
+    t->chars_doc = doc;
+    t->chars_version = version;
+    os64_memset(s->chars, 0, sizeof(s->chars));
     for (const os64_html_node_t *n = doc != NULL ? doc->document : NULL; n != NULL;) {
         if (n->kind == OS64_HTML_TEXT) {
             for (size_t at = 0; at < n->text_len;) {
                 uint32_t cp;
                 at += os64_utf8_decode(n->text + at, n->text_len - at, &cp);
                 if (cp <= 0x10FFFF)
-                    s_web.chars[cp >> 6] |= 1ull << (cp & 63);
+                    s->chars[cp >> 6] |= 1ull << (cp & 63);
             }
         }
         // The flat tree's text: what renders, a shadow tree's and a slot's
@@ -9307,8 +13831,8 @@ static void webfonts_chars(const Page *p)
     }
     uint16_t upto = 0;
     for (uint32_t w = 0; w < 0x110000 / 64; w++) {
-        upto += s_web.chars[w] != 0;
-        s_web.chars_upto[w] = upto;
+        upto += s->chars[w] != 0;
+        s->chars_upto[w] = upto;
     }
 }
 
@@ -9333,17 +13857,21 @@ static bool webfonts_meet_in(const garb_font_face_t *f, const uint64_t *set, con
     return false;
 }
 
-// Whether a face's ranges meet the document's characters: one without
-// ranges always does. For the document met_doc, every character it has
-// held counts (s_web.met), and the ones it holds now, which a canvas may
-// ask about between layouts. libgarb keeps a range within U+10FFFF and
-// forwards.
-static bool webfonts_meet(const garb_font_face_t *f)
+// Whether a face's ranges meet the document's characters (the table's):
+// one without ranges always does, and in a table with no sets (a frame's
+// whose faces had no range when it was laid out, or whose sets found no
+// memory) one with ranges meets none. For the document met_doc, every
+// character it has held counts (`met`), and the ones it holds now, which a
+// canvas may ask about between layouts. libgarb keeps a range within
+// U+10FFFF and forwards.
+static bool webfonts_meet(const WebFonts *t, const garb_font_face_t *f)
 {
-    if (webfonts_meet_in(f, s_web.chars, s_web.chars_upto))
+    const WebFontSets *s = t->sets;
+    if (s == NULL)
+        return f->nranges == 0;
+    if (webfonts_meet_in(f, s->chars, s->chars_upto))
         return true;
-    return s_web.met_doc != NULL && s_web.met_doc == s_web.chars_doc &&
-           webfonts_meet_in(f, s_web.met, s_web.met_upto);
+    return t->met_doc != NULL && t->met_doc == t->chars_doc && webfonts_meet_in(f, s->met, s->met_upto);
 }
 
 // Whether a face has a source yonder could fetch and read: one without
@@ -9370,33 +13898,41 @@ static bool webfonts_loadable(const garb_font_face_t *f)
 // the document is the one laid out. A layout of another (a page arriving,
 // a measured one) starts the set again for that one, and is a change: the
 // first document's next layout starts from its characters as they stand,
-// and moves the revision.
-static bool webfonts_newly_met(const Page *p, const garb_font_face_t *faces, int32_t nfaces)
+// and moves the revision. A frame's table with no sets has no range to
+// meet: only another document's first layout is a change there.
+static bool webfonts_sets_make(WebFonts *t, Page *p, const garb_font_face_t *faces, int32_t nfaces);
+static bool webfonts_newly_met(WebFonts *t, Page *p, const garb_font_face_t *faces, int32_t nfaces)
 {
-    webfonts_chars(p);
-    const os64_html_document_t *doc = s_web.chars_doc;
+    if (t->sets == NULL && !webfonts_sets_make(t, p, faces, nfaces)) {
+        bool first = t->met_doc != page_doc(p);
+        t->met_doc = page_doc(p);
+        return first;
+    }
+    webfonts_chars(t, p);
+    WebFontSets *s = t->sets;
+    const os64_html_document_t *doc = t->chars_doc;
     bool grew = false;
-    if (s_web.met_doc != doc) {
-        s_web.met_doc = doc;
-        os64_memset(s_web.met, 0, sizeof(s_web.met));
-        os64_memset(s_web.met_upto, 0, sizeof(s_web.met_upto));
+    if (t->met_doc != doc) {
+        t->met_doc = doc;
+        os64_memset(s->met, 0, sizeof(s->met));
+        os64_memset(s->met_upto, 0, sizeof(s->met_upto));
         grew = true;
     } else {
         for (int32_t i = 0; i < nfaces && !grew; i++)
             grew = faces[i].nranges > 0 && webfonts_loadable(&faces[i]) &&
-                   !webfonts_meet_in(&faces[i], s_web.met, s_web.met_upto) &&
-                   webfonts_meet_in(&faces[i], s_web.chars, s_web.chars_upto);
+                   !webfonts_meet_in(&faces[i], s->met, s->met_upto) &&
+                   webfonts_meet_in(&faces[i], s->chars, s->chars_upto);
     }
     bool more = false;
     for (uint32_t w = 0; w < 0x110000 / 64; w++) {
-        more |= (s_web.chars[w] & ~s_web.met[w]) != 0;
-        s_web.met[w] |= s_web.chars[w];
+        more |= (s->chars[w] & ~s->met[w]) != 0;
+        s->met[w] |= s->chars[w];
     }
     if (more) {
         uint16_t upto = 0;
         for (uint32_t w = 0; w < 0x110000 / 64; w++) {
-            upto += s_web.met[w] != 0;
-            s_web.met_upto[w] = upto;
+            upto += s->met[w] != 0;
+            s->met_upto[w] = upto;
         }
     }
     return grew;
@@ -9418,8 +13954,9 @@ static bool webfonts_readable(const garb_face_src_t *s)
 // A url() source of a face resolved: against the sheet the rule was
 // written in, after its redirects, or the page's base for a `style`
 // element; held to the schemes yonder fetches, a blob: address's entry
-// taken when the font is sent for (BLOB_URLS.md).
-static bool webfonts_url(const Page *p, const int32_t *entry, const garb_font_face_t *f,
+// taken when the font is sent for (BLOB_URLS.md). `laying` says the face
+// is of the cascade of the layout in progress (page_input_sheet).
+static bool webfonts_url(const Page *p, bool laying, const garb_font_face_t *f,
                          const garb_face_src_t *s, char *out, size_t cap)
 {
     char written[OS64_FETCH_URL_MAX];
@@ -9429,9 +13966,9 @@ static bool webfonts_url(const Page *p, const int32_t *entry, const garb_font_fa
     written[s->len] = '\0';
     const char *base = os64_page_base(page_model(p));
     if (f->sheet >= 0) {
-        if (f->sheet >= SHEETS_MAX || entry == NULL)
+        const Sheet *sh = page_input_sheet(p, laying, f->sheet);
+        if (sh == NULL)
             return false;
-        const Sheet *sh = &p->sheets[entry[f->sheet]];
         if (sh->url != NULL)
             base = sh->url;
     }
@@ -9443,74 +13980,95 @@ static bool webfonts_url(const Page *p, const int32_t *entry, const garb_font_fa
            (os64_strlen(out) > 5 && os64_memcmp(out, "blob:", 5) == 0);
 }
 
-static int32_t webfonts_find(const char *url)
+static int32_t webfonts_find(const WebFonts *t, const char *url)
 {
-    for (int32_t i = 0; i < s_web.nfiles; i++)
-        if (os64_strcmp(s_web.files[i].url, url) == 0)
+    for (int32_t i = 0; i < t->nfiles; i++)
+        if (os64_strcmp(t->files[i].url, url) == 0)
             return i;
     return -1;
 }
 
-// A file wanted for the first time: queued to be fetched. -1 past the
-// files a page may name, or on no memory.
-static int32_t webfonts_add(const char *url, const char **why)
+// What a frame's tree refuses a file for: past the files its frames'
+// tables keep together (the root's frame_font_files), said on the root's
+// record (webfonts_file).
+static const char kWebFontsTreeFull[] = "past the font files a page's frames keep";
+
+// A file wanted for the first time in table `t` (the page `p`'s): queued
+// to be fetched. -1 past the files a table may name, past those a root's
+// frames may name together, or on no memory.
+static int32_t webfonts_add(WebFonts *t, Page *p, const char *url, const char **why)
 {
     *why = "no memory to keep it";
-    if (s_web.nfiles >= WEBFONT_FILES_MAX) {
+    if (t->nfiles >= WEBFONT_FILES_MAX) {
         *why = "past the font files a page keeps";
         return -1;
     }
-    if (s_web.nfiles == s_web.cap) {
-        int32_t cap = s_web.cap > 0 ? s_web.cap * 2 : 16;
-        WebFontFile *grown = os64_realloc(s_web.files, (size_t)cap * sizeof(*grown));
+    Page *root = t != &s_web ? page_root(p) : NULL;
+    if (root != NULL && root->frame_font_files >= WEBFONT_FILES_MAX) {
+        *why = kWebFontsTreeFull;
+        return -1;
+    }
+    if (t->nfiles == t->cap) {
+        int32_t cap = t->cap > 0 ? t->cap * 2 : 16;
+        WebFontFile *grown = os64_realloc(t->files, (size_t)cap * sizeof(*grown));
         if (grown == NULL)
             return -1;
-        s_web.files = grown;
-        s_web.cap = cap;
+        t->files = grown;
+        t->cap = cap;
     }
     size_t len = os64_strlen(url) + 1;
     char *copy = os64_malloc(len);
     if (copy == NULL)
         return -1;
     os64_memcpy(copy, url, len);
-    s_web.files[s_web.nfiles] = (WebFontFile){.url = copy, .state = WF_QUEUED};
-    s_web.waiting++;
-    return s_web.nfiles++;
+    t->files[t->nfiles] = (WebFontFile){.url = copy, .state = WF_QUEUED};
+    t->waiting++;
+    if (root != NULL)
+        root->frame_font_files++;
+    return t->nfiles++;
+}
+
+// The record a table's lines go to: the page on screen's for s_web, the
+// frame Page's own for a frame's (none until a frame has a record, F.11).
+static yonder_diag_t *webfonts_diag(const WebFonts *t, const Page *p)
+{
+    return t == &s_web ? g.page.diag : p->diag;
 }
 
 // The file a face (`face` of the cascade's) is drawn from: its first
-// source yonder can read whose file has not failed, interned when it is
-// wanted for the first time — a source that cannot be interned (the table
-// full, no memory) is passed over like a failed one, for a later source
-// already in hand, and is a FAILED font on the record; -1 when there is
-// none.
+// source yonder can read whose file has not failed, interned in the table
+// `t` when it is wanted for the first time — a source that cannot be
+// interned (the table full, the frames' tree full, no memory) is passed
+// over like a failed one, for a later source already in hand, and is a
+// FAILED font on the record, the root's for the tree's ceiling; -1 when
+// there is none.
 // local() names a system font by its full name, and yonder's have none a
 // page writes: it is passed over to the next source.
-static int32_t webfonts_file(const Page *p, const int32_t *entry, const garb_font_face_t *f,
+static int32_t webfonts_file(WebFonts *t, Page *p, bool laying, const garb_font_face_t *f,
                              int32_t face, uint8_t *face_use)
 {
     for (int32_t i = 0; i < f->nsrc; i++) {
         const garb_face_src_t *s = &f->src[i];
         char url[OS64_FETCH_URL_MAX];
         if (s->kind != GARB_FACE_URL || !webfonts_readable(s) ||
-            !webfonts_url(p, entry, f, s, url, sizeof(url)))
+            !webfonts_url(p, laying, f, s, url, sizeof(url)))
             continue;
-        int32_t file = webfonts_find(url);
+        int32_t file = webfonts_find(t, url);
         const char *why = NULL;
         if (file < 0)
-            file = webfonts_add(url, &why);
+            file = webfonts_add(t, p, url, &why);
         if (file < 0) {
             // Once on the record, however many layouts meet it — a full
             // table stays full; the badge follows after the layout
             // (webfonts_feed).
             char line[OS64_FETCH_URL_MAX + 80];
             os64_snprintf(line, sizeof(line), "%s: %s", url, why);
-            yonder_diag_failed_seen(g.page.diag, "font", line);
+            yonder_diag_failed_seen(why == kWebFontsTreeFull ? frames_diag(p) : webfonts_diag(t, p), "font", line);
             if (face_use != NULL)
                 face_use[face] |= WF_USE_UNKEPT;
-            s_web.unkept = true;
+            t->unkept = true;
         }
-        if (file < 0 || s_web.files[file].state == WF_FAILED)
+        if (file < 0 || t->files[file].state == WF_FAILED)
             continue;
         return file;
     }
@@ -9539,43 +14097,44 @@ static uint64_t webfonts_size_key(int32_t file, uint32_t px, uint64_t ranges)
 // will not open — and
 // one refused for room (`*room`) is recorded, to ask for a layout after
 // this one (webfonts_feed).
-static os64_text_font_t *webfonts_handle(int32_t file, const garb_font_face_t *f, uint32_t px, bool *room)
+static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
+                                         bool *room)
 {
     *room = false;
     uint64_t key = webfonts_ranges_key(f);
-    for (int32_t i = 0; i < s_web.nhandles; i++) {
-        WebFontHandle *h = &s_web.handles[i];
+    for (int32_t i = 0; i < t->nhandles; i++) {
+        WebFontHandle *h = &t->handles[i];
         if (h->file == file && h->px == px && h->ranges == key) {
-            h->used = ++s_web.clock;
+            h->used = ++t->clock;
             return h->font;
         }
     }
     // The table full, the least lately used goes first, so its room is
     // there for the open: a run that draws in it holds it.
-    if (s_web.nhandles == WEBFONT_HANDLES_MAX) {
+    if (t->nhandles == WEBFONT_HANDLES_MAX) {
         int32_t lru = 0;
-        for (int32_t i = 1; i < s_web.nhandles; i++)
-            if (s_web.handles[i].used < s_web.handles[lru].used)
+        for (int32_t i = 1; i < t->nhandles; i++)
+            if (t->handles[i].used < t->handles[lru].used)
                 lru = i;
-        os64_text_font_release(s_web.handles[lru].font);
-        s_web.handles[lru] = s_web.handles[--s_web.nhandles];
+        os64_text_font_release(t->handles[lru].font);
+        t->handles[lru] = t->handles[--t->nhandles];
     }
     os64_font_face_options_t o = {px, OS64_FONT_HINT_NORMAL};
     os64_text_font_t *font = NULL;
-    os64_font_status_t st = os64_text_font_open_like(s_web.files[file].base, &o, (const os64_text_range_t *)f->ranges,
+    os64_font_status_t st = os64_text_font_open_like(t->files[file].base, &o, (const os64_text_range_t *)f->ranges,
                                                       (size_t)f->nranges, &font);
     if (st != OS64_FONT_OK) {
-        // Room the tree on screen may hold: tried again after this layout.
+        // Room the trees may hold: tried again after this layout.
         uint64_t size = webfonts_size_key(file, px, key);
         bool known = false;
-        for (int32_t i = 0; i < s_web.nrefused; i++)
-            known |= s_web.refused[i] == size;
+        for (int32_t i = 0; i < t->nrefused; i++)
+            known |= t->refused[i] == size;
         *room = st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY;
-        if (*room && !known && s_web.nrefused < WEBFONT_REFUSED_MAX)
-            s_web.refused[s_web.nrefused++] = size;
+        if (*room && !known && t->nrefused < WEBFONT_REFUSED_MAX)
+            t->refused[t->nrefused++] = size;
         return NULL;
     }
-    s_web.handles[s_web.nhandles++] = (WebFontHandle){file, px, key, font, ++s_web.clock};
+    t->handles[t->nhandles++] = (WebFontHandle){file, px, key, font, ++t->clock};
     return font;
 }
 
@@ -9735,14 +14294,14 @@ static void webfonts_families_missing(const WebFontFamilies *t, yonder_diag_t *d
 // A layout begins: a layout of the shown document records its answers,
 // and how its faces fared, afresh (s_web.laying, face_laying), and a page
 // arriving its answers (s_arriving) — whether or not its text asks for a
-// font at all.
+// font at all. A frame's layout records nothing (F.11).
 static void webfonts_layout_begins(const Page *p)
 {
     if (page_doc(p) == page_doc(&g.page)) {
         webfonts_families_free(&s_web.laying);
         s_web.laying_layout = geometry_layout_total;
         os64_memset(s_web.face_laying, 0, sizeof(s_web.face_laying));
-    } else if (p->diag != NULL) {
+    } else if (p->parent == NULL && p->diag != NULL) {
         webfonts_families_free(&s_arriving.families);
         s_arriving.staged = true;
         s_arriving.seq = yonder_diag_seq(p->diag);
@@ -9766,16 +14325,33 @@ static void webfonts_families_shown(const Page *p)
     badge_follow();
 }
 
+// The table whose faces `p`'s document draws in: a frame's own (NULL until
+// its layout makes one: webfonts_table_make, never a lookup), s_web for the
+// page on screen or a copy of it a script's rebuild or a measurement lays
+// out (its document is the one on screen), and none for a page arriving,
+// which has its own until it is shown (arrive_now), or for no page.
+static WebFonts *page_web(const Page *p)
+{
+    if (p == NULL)
+        return NULL;
+    if (p->parent != NULL)
+        return p->web;
+    return page_doc(p) == page_doc(&g.page) ? &s_web : NULL;
+}
+
 // The list is borrowed until the next call, which is libflow's contract
 // for this callback too (flow_env_t.fonts). The names in their written
-// order: the shown page's faces of a name that are open (webfonts_match,
-// the later of a composite first), and the system's family for the first
-// name no face serves that it knows (os64_font_family_open), else the
-// generic, which comes last. The resolver opens no file: a face is
+// order: the faces of the document's table (page_web) of a name that are
+// open (webfonts_match, the later of a composite first), and the system's
+// family for the first name no face serves that it knows
+// (os64_font_family_open), else the generic, which comes last. A face
+// declared by another document of the tree is not in the table, so it
+// serves nothing here. The resolver opens no file: a face is
 // another size of a file the text context already holds, as the system's
 // sizes are the provider's. During layout, what served each name is on
 // the record (webfonts_served), and a name with neither is MISSING there:
-// the shown page's, or a page arriving (s_arriving). The metrics are the first font's, as
+// the shown page's, or a page arriving (s_arriving); a frame's names are
+// on no record (F.11). The metrics are the first font's, as
 // an empty run would report them: a line at least as tall as its ascent
 // and descent.
 static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
@@ -9783,28 +14359,28 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
                                      size_t *count, os64_font_face_info_t *primary)
 {
     Page *p = ctx;
-    // The shown page, or a copy of it a script's rebuild or a measurement
-    // lays out: its document is the one on screen. A page arriving has
-    // its own until it is shown (arrive_now).
     // Canvas also resolves fonts between layouts. Its owning page keeps
-    // both the cascade and the sheet mapping needed for relative font URLs.
+    // the cascade, and its table the sheet mapping, needed for relative
+    // font URLs.
     bool laying = s_laying.cascade != NULL && s_env.ctx == p;
     const garb_cascade_t *cascade = laying ? s_laying.cascade : p != NULL ? p->cascade : NULL;
-    const int32_t *entry = laying ? s_laying.entry : p != NULL ? p->cascade_entry : NULL;
-    uint8_t *face_use = laying ? s_web.face_laying : NULL;
-    bool shown = p != NULL && page_doc(p) == page_doc(&g.page) && cascade != NULL;
+    WebFonts *t = page_web(p);
+    bool root = t == &s_web;
+    uint8_t *face_use = laying && root ? s_web.face_laying : NULL;
+    bool shown = t != NULL && cascade != NULL;
     const garb_font_face_t *faces = NULL;
     int32_t own = cascade != NULL ? garb_cascade_font_faces(cascade, &faces, NULL) : 0;
     int32_t nfaces = shown ? own : 0;
     // Layout diagnostics describe the tree being built. A Canvas lookup
     // leaves those records intact.
     WebFontFamilies *record = NULL;
-    if (laying && shown)
+    if (laying && shown && root)
         record = &s_web.laying;
-    else if (laying && p != NULL && p->diag != NULL && s_arriving.staged && s_arriving.seq == yonder_diag_seq(p->diag))
+    else if (laying && p != NULL && p->parent == NULL && p->diag != NULL && s_arriving.staged &&
+             s_arriving.seq == yonder_diag_seq(p->diag))
         record = &s_arriving.families;
-    if (nfaces > 0)
-        webfonts_chars(p);
+    if (nfaces > 0 && t->sets != NULL)
+        webfonts_chars(t, p);
     // The names no page face serves, and the names they do with how many
     // of each joined: as many as the list holds.
     os64_font_family_name_t small[WEBFONT_NAMES_MAX];
@@ -9878,13 +14454,13 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
         for (int32_t i = nfaces - 1; i >= 0 && places < keep; i--) {
             const garb_font_face_t *f = &faces[i];
             if (!webfonts_chosen(f, &families->names[k], bold, &pick) || f->nranges > (int32_t)OS64_TEXT_RANGES_MAX ||
-                !webfonts_meet(f))
+                !webfonts_meet(t, f))
                 continue;
-            int32_t file = webfonts_file(p, entry, f, i, face_use);
+            int32_t file = webfonts_file(t, p, laying, f, i, face_use);
             if (file < 0)
                 continue;
-            bool ready = s_web.files[file].state == WF_READY, room = false;
-            os64_text_font_t *font = ready ? webfonts_handle(file, f, px, &room) : NULL;
+            bool ready = t->files[file].state == WF_READY, room = false;
+            os64_text_font_t *font = ready ? webfonts_handle(t, file, f, px, &room) : NULL;
             if (ready && face_use != NULL)
                 face_use[i] |= font != NULL ? WF_USE_LISTED : room ? WF_USE_ROOM : WF_USE_REFUSED;
             if (ready && font == NULL && !room)
@@ -9917,19 +14493,19 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
     size_t n = 0;
     for (size_t i = 0; i < nmine; i++)
         if (mine_name[i] < system_at)
-            s_web.list[n++] = mine[i];
+            s_web_list[n++] = mine[i];
     bool page_first = n > 0;
     if (named)
-        s_web.list[n++] = view.fonts[0];
+        s_web_list[n++] = view.fonts[0];
     for (size_t i = 0; i < nmine; i++)
         if (mine_name[i] > system_at)
-            s_web.list[n++] = mine[i];
+            s_web_list[n++] = mine[i];
     for (size_t i = named ? 1 : 0; i < view.font_count; i++)
-        s_web.list[n++] = view.fonts[i];
-    *list = s_web.list;
+        s_web_list[n++] = view.fonts[i];
+    *list = s_web_list;
     *count = n;
     if (page_first)
-        (void)os64_text_font_info(s_web.list[0], primary);
+        (void)os64_text_font_info(s_web_list[0], primary);
     else
         *primary = view.primary;
     if (primary->line_height < primary->ascent + primary->descent)
@@ -9993,8 +14569,10 @@ static void webfonts_public(Page *p, const flow_box_t *box, FontReport *report)
                 if (page_fonts(p, &style->family, style->font_weight >= 600,
                         style->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                         &list, &count, &primary) != OS64_FONT_OK) {
+                    // The record of the layout it was: the shown page's or
+                    // an arriving one's; a frame's is no record's (F.11).
                     if (page_doc(p) == page_doc(&g.page)) s_web.laying.short_of_memory = true;
-                    else s_arriving.families.short_of_memory = true;
+                    else if (p->parent == NULL) s_arriving.families.short_of_memory = true;
                     layout_revision(&s_layout_resources.fonts);
                 }
             }
@@ -10010,12 +14588,18 @@ static void webfonts_layout_copied(Page *p, const flow_tree_t *tree)
     webfonts_public(p, flow_root(tree), &report);
 }
 
-// The page is to be laid out again (pictures_settle) — and now, so a move
-// made after a settle has run (by the feed, after its layout) is not left
-// waiting for an event: the ticker is armed for this moment.
-static void webfonts_move(void)
+// The page of table `t` is to be laid out again. The shown page through its
+// settle (pictures_settle) — and now, so a move made after a settle has run
+// (by the feed, after its layout) is not left waiting for an event: the
+// ticker is armed for this moment. A frame through the frames' layouts
+// (frame_owes), its root not at all.
+static void webfonts_move(Page *p, WebFonts *t)
 {
     layout_revision(&s_layout_resources.fonts);
+    if (t != &s_web) {
+        frame_owes(p);
+        return;
+    }
     s_web.moved = true;
     g.settle_due = yonder_now_ms();
     pictures_schedule();
@@ -10034,18 +14618,21 @@ static const char *webfonts_refusal(os64_font_status_t st)
                                        : "would not open";
 }
 
-// A file is failed: named in the page's record, and the badge told. One
+// A file of table `t` (the page `p`'s) is failed: named in the page's
+// record, and for the shown page the badge told. One
 // whose fetch decided it (`fetched`: the job came back, or its bytes would
 // not open) is FAILED font-fetch, a kind of its own because a replay,
 // which fetches no font, cannot reproduce it; one never fetched is FAILED
 // font.
-static void webfonts_fail(WebFontFile *w, const char *why, bool fetched)
+static void webfonts_fail(Page *p, WebFonts *t, WebFontFile *w, const char *why, bool fetched)
 {
     w->state = WF_FAILED;
     w->failed_layout = geometry_layout_total;
     char line[OS64_FETCH_URL_MAX + 80];
     os64_snprintf(line, sizeof(line), "%s: %s", w->url, why);
-    yonder_diag_failed(g.page.diag, fetched ? "font-fetch" : "font", line);
+    yonder_diag_failed(webfonts_diag(t, p), fetched ? "font-fetch" : "font", line);
+    if (t != &s_web)
+        return;
     badge_follow();
     // The record is written again once nothing is out and the page is laid
     // out (diag_pictures_in), whichever way the failure came.
@@ -10053,37 +14640,77 @@ static void webfonts_fail(WebFontFile *w, const char *why, bool fetched)
         g.page.record_owed = true;
 }
 
-// The files wanted and not yet asked for handed to the pool, at most
-// WEBFONTS_AT_ONCE out at a time; a file that cannot be asked for is
-// failed, and the page laid out again for its next source. After a layout
-// of the shown page (`laid`), which let the old tree's room go, the files
-// held for room are opened once more — refused again, they fail — and a
-// size refused for room gets its one more layout. A source the layout
-// could not keep (webfonts_file) is the badge's, and owes the record.
-static void webfonts_feed(bool laid)
+// A HELD file's bytes let go: off its table's count, and off its root's
+// count for its frames when the table is a frame's.
+static void webfonts_unheld(Page *p, WebFonts *t, WebFontFile *w)
 {
-    if (s_web.unkept) {
-        s_web.unkept = false;
-        badge_follow();
-        if (g.page.diag != NULL)
-            g.page.record_owed = true;
+    os64_free(w->sfnt);
+    w->sfnt = NULL;
+    t->held_bytes -= w->sfnt_len;
+    if (t != &s_web)
+        page_root(p)->frame_font_held -= w->sfnt_len;
+}
+
+// The request a font job of table `t` (the page `p`'s) makes. The shown
+// page's carries its address as the referrer and the origin; a frame's
+// carries its document's (request_origin: an about:blank document's is the
+// origin it inherited), so the server's CORS answer is judged for the
+// frame and a face the frame may not read fails in the frame's table
+// alone. A blob: address's entry comes from the store of the scripts the
+// page runs.
+static void webfonts_request(Page *p, WebFonts *t, yonder_webfont_job_t *job, const char *url)
+{
+    *job = (yonder_webfont_job_t){.kind = YONDER_JOB_FONT, .index = t->next, .generation = p->identity,
+                                  .table = t->serial, .agent = g.way.agent};
+    os64_strcopy(job->url, sizeof(job->url), url);
+    job->hooks.jar = g.way.jar;
+    job->hooks.cache = g.cache;
+    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
+    // A blob: address's entry, taken at the face's first use: later
+    // than the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
+    if (t == &s_web) {
+        job->blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), url);
+        hooks_ask(&job->hooks, g.page.way.url, WAY_DEST_FONT);
+        return;
     }
-    for (int32_t i = 0; laid && i < s_web.nfiles; i++) {
-        WebFontFile *w = &s_web.files[i];
+    job->blob = os64_dom_blob_url_take(page_blobs(p), url);
+    way_origin_t from;
+    request_origin(p, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_FONT);
+}
+
+// The files of table `t` (the page `p`'s) wanted and not yet asked for
+// handed to the pool, at most WEBFONTS_AT_ONCE out at a time from one
+// table; a file that cannot be asked for is failed, and the page laid out
+// again for its next source. After a layout of the page (`laid`), which let
+// its old tree's room go, the files held for room are opened once more —
+// refused again, they fail — and a size refused for room gets its one more
+// layout. A source the shown page's layout could not keep (webfonts_file)
+// is the badge's, and owes the record.
+static void webfonts_feed(Page *p, WebFonts *t, bool laid)
+{
+    if (t->unkept) {
+        t->unkept = false;
+        if (t == &s_web) {
+            badge_follow();
+            if (g.page.diag != NULL)
+                g.page.record_owed = true;
+        }
+    }
+    for (int32_t i = 0; laid && i < t->nfiles; i++) {
+        WebFontFile *w = &t->files[i];
         if (w->state != WF_HELD)
             continue;
         os64_font_status_t st = webfonts_open(w, w->sfnt, w->sfnt_len);
-        os64_free(w->sfnt);
-        w->sfnt = NULL;
-        s_web.held_bytes -= w->sfnt_len;
+        webfonts_unheld(p, t, w);
         if (st == OS64_FONT_OK) {
             w->state = WF_READY;
             w->ready_layout = geometry_layout_total;
         } else if (st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY)
-            webfonts_fail(w, "no room to open it", true);
+            webfonts_fail(p, t, w, "no room to open it", true);
         else
-            webfonts_fail(w, webfonts_refusal(st), true);
-        webfonts_move();
+            webfonts_fail(p, t, w, webfonts_refusal(st), true);
+        webfonts_move(p, t);
     }
     // A size refused for room gets one more layout: the tree that held the
     // room is gone after it. Refused again, the fallback stands — for that
@@ -10092,31 +14719,31 @@ static void webfonts_feed(bool laid)
     // zoom and width (a height alone changed, a script's rebuild) forgets
     // nothing, though it may have let the room go: BROWSER_DEBTS.md.
     if (laid) {
-        if (g.page.laid_zoom != s_web.retried_zoom || g.page.laid_width != s_web.retried_width) {
-            s_web.nretried = 0;
-            s_web.retried_zoom = g.page.laid_zoom;
-            s_web.retried_width = g.page.laid_width;
+        if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {
+            t->nretried = 0;
+            t->retried_zoom = p->laid_zoom;
+            t->retried_width = p->laid_width;
         }
         bool again = false;
-        for (int32_t i = 0; i < s_web.nrefused; i++) {
+        for (int32_t i = 0; i < t->nrefused; i++) {
             bool tried = false;
-            for (int32_t j = 0; j < s_web.nretried; j++)
-                tried |= s_web.retried[j] == s_web.refused[i];
-            if (!tried && s_web.nretried < WEBFONT_REFUSED_MAX) {
-                s_web.retried[s_web.nretried++] = s_web.refused[i];
+            for (int32_t j = 0; j < t->nretried; j++)
+                tried |= t->retried[j] == t->refused[i];
+            if (!tried && t->nretried < WEBFONT_REFUSED_MAX) {
+                t->retried[t->nretried++] = t->refused[i];
                 again = true;
             }
         }
-        if (s_web.nrefused == 0)
-            s_web.nretried = 0;
-        s_web.nrefused = 0;
+        if (t->nrefused == 0)
+            t->nretried = 0;
+        t->nrefused = 0;
         if (again)
-            webfonts_move();
+            webfonts_move(p, t);
     }
-    while (s_web.next < s_web.nfiles && s_web.in_flight < WEBFONTS_AT_ONCE) {
-        WebFontFile *w = &s_web.files[s_web.next];
+    while (t->next < t->nfiles && t->in_flight < WEBFONTS_AT_ONCE) {
+        WebFontFile *w = &t->files[t->next];
         if (w->state != WF_QUEUED) {
-            s_web.next++;
+            t->next++;
             continue;
         }
         const char *why = NULL;
@@ -10126,16 +14753,7 @@ static void webfonts_feed(bool laid)
         } else if (job == NULL) {
             why = "no memory to ask for it";
         } else {
-            *job = (yonder_webfont_job_t){.kind = YONDER_JOB_FONT, .index = s_web.next,
-                                          .generation = g.page_serial, .agent = g.way.agent};
-            os64_strcopy(job->url, sizeof(job->url), w->url);
-            // A blob: address's entry, taken at the face's first use: later
-            // than the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
-            job->blob = os64_dom_blob_url_take(yonder_scripts_blobs(g.page.scripts), w->url);
-            job->hooks.jar = g.way.jar;
-            job->hooks.cache = g.cache;
-            os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), g.page.way.url);
-            hooks_ask(&job->hooks, g.page.way.url, WAY_DEST_FONT);
+            webfonts_request(p, t, job, w->url);
             os64_work_t work = {yonder_webfont_run, yonder_webfont_release, job, WEBFONT_RESERVE};
             w->id = os64_work_submit(g.pool, &work);
             if (w->id == 0) {
@@ -10144,50 +14762,48 @@ static void webfonts_feed(bool laid)
             }
         }
         if (why != NULL) {
-            s_web.waiting--;
-            webfonts_fail(w, why, false);
-            webfonts_move();
+            t->waiting--;
+            webfonts_fail(p, t, w, why, false);
+            webfonts_move(p, t);
         } else {
             w->state = WF_WAITING;
-            s_web.in_flight++;
+            t->in_flight++;
         }
-        s_web.next++;
+        t->next++;
     }
 }
 
-// A layout of the shown page failed, so the room the held files wait for
-// was not let go: each fails, its bytes freed, rather than waiting for a
-// layout that may not come. The page is not moved for them — the failed
-// layout's moves were consumed so it is not retried at every batch — so
-// each face's next source is asked for by whichever layout comes next,
-// and until then the record says it is not asked for yet.
-static void webfonts_unhold(void)
+// A layout of the page of table `t` failed, so the room the held files
+// wait for was not let go: each fails, its bytes freed, rather than
+// waiting for a layout that may not come. The page is not moved for them —
+// the failed layout's moves were consumed so it is not retried at every
+// batch — so each face's next source is asked for by whichever layout
+// comes next, and until then the record says it is not asked for yet.
+static void webfonts_unhold(Page *p, WebFonts *t)
 {
     layout_revision(&s_layout_resources.fonts);
-    for (int32_t i = 0; i < s_web.nfiles; i++) {
-        WebFontFile *w = &s_web.files[i];
+    for (int32_t i = 0; i < t->nfiles; i++) {
+        WebFontFile *w = &t->files[i];
         if (w->state != WF_HELD)
             continue;
-        os64_free(w->sfnt);
-        w->sfnt = NULL;
-        s_web.held_bytes -= w->sfnt_len;
-        webfonts_fail(w, "no room to open it", true);
+        webfonts_unheld(p, t, w);
+        webfonts_fail(p, t, w, "no room to open it", true);
     }
 }
 
-// A file came back: opened in the page's text context, held for room
-// (WF_HELD), or named as failed — and the next layout draws the face from
-// its next source.
-static void webfont_arrived(const yonder_webfont_job_t *job, yonder_webfont_t *product)
+// A file of table `t` (the page `p`'s) came back: opened in the shared
+// text context, held for room (WF_HELD: the table's own bytes, and for a
+// frame's the bytes its root's frames hold together, each to
+// WEBFONT_HELD_MAX), or named as failed — and the next layout of the page
+// draws the face from its next source.
+static void webfont_take(Page *p, WebFonts *t, const yonder_webfont_job_t *job, yonder_webfont_t *product)
 {
-    if (job->generation != g.page_serial || job->index < 0 || job->index >= s_web.nfiles)
-        return;                     // a page no longer on screen
-    diag_cookies_short(g.page.diag, &job->hooks.cookies_short);
-    WebFontFile *w = &s_web.files[job->index];
+    diag_cookies_short(p->diag, &job->hooks.cookies_short);
+    WebFontFile *w = &t->files[job->index];
     if (w->state != WF_WAITING)
         return;
-    s_web.waiting--;
-    s_web.in_flight--;
+    t->waiting--;
+    t->in_flight--;
     if (product != NULL && product->fetched) {
         w->container = product->container;
         w->got = product->got;
@@ -10196,15 +14812,19 @@ static void webfont_arrived(const yonder_webfont_job_t *job, yonder_webfont_t *p
     if (why == NULL) {
         os64_font_status_t st = webfonts_open(w, product->sfnt, product->len);
         bool room = st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY;
-        if (room && product->len <= WEBFONT_HELD_MAX - s_web.held_bytes) {
+        Page *root = t != &s_web ? page_root(p) : NULL;
+        if (room && product->len <= WEBFONT_HELD_MAX - t->held_bytes &&
+            (root == NULL || product->len <= WEBFONT_HELD_MAX - root->frame_font_held)) {
             // Room, not the file: held, and opened once more after the
             // next layout, which this asks for (webfonts_feed).
             w->state = WF_HELD;
             w->sfnt = product->sfnt;
             w->sfnt_len = product->len;
-            s_web.held_bytes += product->len;
+            t->held_bytes += product->len;
+            if (root != NULL)
+                root->frame_font_held += product->len;
             product->sfnt = NULL;
-            webfonts_move();
+            webfonts_move(p, t);
             return;
         }
         if (room)
@@ -10213,37 +14833,76 @@ static void webfont_arrived(const yonder_webfont_job_t *job, yonder_webfont_t *p
             why = webfonts_refusal(st);
     }
     if (why != NULL) {
-        webfonts_fail(w, why, true);
+        webfonts_fail(p, t, w, why, true);
     } else {
         w->state = WF_READY;
         w->ready_layout = geometry_layout_total;
     }
     // Either way the page is laid out again: a face to draw, or the next
-    // source to want.
-    webfonts_move();
-    mark_whole(WHOLE_FACE, false);
+    // source to want. A frame's layout marks what it changes (frame_lay_out).
+    webfonts_move(p, t);
+    if (t == &s_web)
+        mark_whole(WHOLE_FACE, false);
 }
 
-// The workers stopped with files out: each one with them is named as
-// failed, and the page laid out again for each face's next source; each
-// still queued goes through webfonts_feed, which names it too; then the
-// record is written.
-static void webfonts_orphaned(void)
+// A job of the page on screen's table (its serial 0) came back. One naming
+// any other page is let go: the page it was asked for has been left.
+static void webfont_arrived(const yonder_webfont_job_t *job, yonder_webfont_t *product)
+{
+    if (page_of_identity(job->generation) != &g.page || job->index < 0 || job->index >= s_web.nfiles)
+        return;                     // not the page on screen's
+    webfont_take(&g.page, &s_web, job, product);
+}
+
+// A job of a frame's table came back (its serial is not 0): taken by that
+// table while it is still its frame's, which is then fed its next files.
+// One whose table is gone (its frame committed or went, either of which
+// frees it, and a serial is never given twice) is let go touching no
+// table, record or mark. The job is released here either way.
+static void webfont_frame_reaped(yonder_webfont_job_t *job, yonder_webfont_t *product)
+{
+    Page *p = page_of_identity(job->generation);
+    WebFonts *t = p != NULL && p->parent != NULL ? p->web : NULL;
+    bool live = t != NULL && t->serial == job->table && job->index >= 0 && job->index < t->nfiles;
+    if (live)
+        webfont_take(p, t, job, product);
+    yonder_webfont_release(job, product);
+    if (live)
+        webfonts_feed(p, t, false);
+}
+
+// Table `t`'s files with the workers when they stopped, each named as
+// failed and the page laid out again for each face's next source; each
+// still queued goes through webfonts_feed, which names it too. Whether any
+// was out.
+static bool webfonts_orphaned_in(Page *p, WebFonts *t)
 {
     bool any = false;
-    for (int32_t i = 0; i < s_web.nfiles; i++) {
-        WebFontFile *w = &s_web.files[i];
+    for (int32_t i = 0; i < t->nfiles; i++) {
+        WebFontFile *w = &t->files[i];
         if (w->state != WF_WAITING)
             continue;
-        s_web.waiting--;
-        webfonts_fail(w, "the workers stopped", false);
-        webfonts_move();
+        t->waiting--;
+        webfonts_fail(p, t, w, "the workers stopped", false);
+        webfonts_move(p, t);
         any = true;
     }
-    s_web.in_flight = 0;
-    webfonts_feed(false);
+    t->in_flight = 0;
+    webfonts_feed(p, t, false);
+    return any;
+}
+
+// The workers stopped with files out: the page on screen's, whose record
+// is then written, and every frame's table in the trees.
+static void webfonts_orphaned(void)
+{
+    bool any = webfonts_orphaned_in(&g.page, &s_web);
     if (any && g.page.waiting == 0)
         diag_pictures_in(&g.page);
+    PageWalk walk;
+    for (Page *p = page_walk_first(&walk); p != NULL; p = page_walk_next(&walk))
+        if (p->parent != NULL && p->web != NULL)
+            (void)webfonts_orphaned_in(p, p->web);
 }
 
 // The page is being left: its files in the pool are cancelled, and every
@@ -10266,6 +14925,96 @@ static void webfonts_leave(void)
     webfonts_families_free(&s_web.laying);
     os64_free(s_web.files);
     os64_memset(&s_web, 0, sizeof(s_web));
+    os64_memset(&s_web_sets, 0, sizeof(s_web_sets));
+    s_web.sets = &s_web_sets;
+}
+
+// A frame's document's table, made by that document's layout
+// (frame_font_dependencies) on the Page page_of_doc names, so a copy laid
+// out for a measurement borrows it and cannot own it; counted on its root
+// (frame_font_bytes). NULL with no memory, said once on the root's record:
+// the document then draws in the system's faces.
+static WebFonts *webfonts_table_make(Page *p)
+{
+    Page *real = page_of_doc(page_doc(p));
+    if (real == NULL || real->parent == NULL || real->web_refused)
+        return NULL;
+    if (real->web == NULL) {
+        WebFonts *t = os64_calloc(1, sizeof(*t));
+        if (t == NULL) {
+            real->web_refused = true;
+            size_t have;
+            char line[OS64_FETCH_URL_MAX + 64];
+            os64_snprintf(line, sizeof(line), "no memory for its web fonts: %s", page_address(real, &have));
+            yonder_diag_failed(frames_diag(real), "font", line);
+            return NULL;
+        }
+        t->serial = ++s_web_tables;
+        page_root(real)->frame_font_bytes += sizeof(*t);
+        real->web = t;
+    }
+    p->web = real->web;
+    return real->web;
+}
+
+// A frame's table's character sets, made when a face of its cascade first
+// has a range to meet, and counted on its root (frame_font_bytes). False
+// when no face has one, or with no memory, said once on the root's record:
+// a face with a range then meets nothing (webfonts_meet), so it is never
+// fetched.
+static bool webfonts_sets_make(WebFonts *t, Page *p, const garb_font_face_t *faces, int32_t nfaces)
+{
+    if (t->sets != NULL)
+        return true;
+    bool ranged = false;
+    for (int32_t i = 0; i < nfaces && !ranged; i++)
+        ranged = faces[i].nranges > 0;
+    if (!ranged || t->sets_refused)
+        return false;
+    t->sets = os64_calloc(1, sizeof(*t->sets));
+    if (t->sets == NULL) {
+        t->sets_refused = true;
+        size_t have;
+        char line[OS64_FETCH_URL_MAX + 80];
+        os64_snprintf(line, sizeof(line), "no memory for its characters, so no unicode-range face: %s",
+                      page_address(p, &have));
+        yonder_diag_failed(frames_diag(p), "font", line);
+        return false;
+    }
+    page_root(p)->frame_font_bytes += sizeof(*t->sets);
+    return true;
+}
+
+// A frame's table let go with the document it was made for
+// (frame_document_leave): its files in the pool cancelled (one that
+// finishes anyway names a serial no table has: webfont_frame_reaped),
+// every face and file let go — a run on the old tree that holds one keeps
+// it until the tree goes — and what it held given back to its root's
+// counts. The frame's next document makes its own.
+static void webfonts_table_free(Page *c)
+{
+    WebFonts *t = c->web;
+    c->web = NULL;
+    c->web_refused = false;
+    if (t == NULL)
+        return;
+    Page *root = page_root(c);
+    for (int32_t i = 0; i < t->nfiles; i++) {
+        WebFontFile *w = &t->files[i];
+        if (w->state == WF_WAITING && g.pool != NULL)
+            os64_work_cancel(g.pool, w->id);
+        os64_text_font_release(w->base);
+        os64_free(w->sfnt);
+        os64_free(w->url);
+    }
+    for (int32_t i = 0; i < t->nhandles; i++)
+        os64_text_font_release(t->handles[i].font);
+    root->frame_font_files -= t->nfiles;
+    root->frame_font_held -= t->held_bytes;
+    root->frame_font_bytes -= sizeof(*t) + (t->sets != NULL ? sizeof(*t->sets) : 0);
+    os64_free(t->files);
+    os64_free(t->sets);
+    os64_free(t);
 }
 
 // ── The page's fonts on its record (BROWSER_DEBTS, S9a4) ───────────────
@@ -10423,7 +15172,7 @@ static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
     dt_put(&t, ": ");
     if (f->nranges > (int32_t)OS64_TEXT_RANGES_MAX) {
         dt_put(&t, "passed over: %d ranges, past the %u a font takes", (int)f->nranges, (unsigned)OS64_TEXT_RANGES_MAX);
-    } else if (!webfonts_meet(f)) {
+    } else if (!webfonts_meet(&s_web, f)) {
         dt_put(&t, "not needed: its range is not in the page's text");
     } else {
         bool failed_late = false;
@@ -10438,13 +15187,13 @@ static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
                 dt_put(&t, "format(%.*s) not read: %.*s", (int)s->format_len, s->format, (int)s->len, s->text);
             } else {
                 char url[OS64_FETCH_URL_MAX];
-                if (!webfonts_url(p, p->cascade_entry, f, s, url, sizeof(url))) {
+                if (!webfonts_url(p, false, f, s, url, sizeof(url))) {
                     dt_put(&t, "%.*s, an address yonder does not fetch", (int)s->len, s->text);
                 } else if (!shown) {
                     // The files are the shown page's: this page asked for none.
                     dt_put(&t, "%s not asked for yet: a page is laid out in its faces once it is shown", url);
                 } else {
-                    int32_t file = webfonts_find(url);
+                    int32_t file = webfonts_find(&s_web, url);
                     const WebFontFile *w = file >= 0 ? &s_web.files[file] : NULL;
                     // A layout that met this face tried each source in
                     // turn, so one it could not keep is a failed one.
@@ -10527,9 +15276,10 @@ static bool paint_lines(DiagText *t, DiagText *u)
     if (s_cost.backward != 0)
         dt_put(t, "; the counter stepped back %lu times (the cores' counters disagree: these times are suspect)",
                (unsigned long)s_cost.backward);
-    dt_put(t, "; %lu layouts, %lu of them for animations, %lu of those repainting only what they changed",
+    dt_put(t, "; %lu layouts, %lu of them for animations, %lu of those repainting only what they changed, "
+           "%lu of them frames'",
            (unsigned long)s_cost.layouts, (unsigned long)s_cost.layouts_motion,
-           (unsigned long)s_cost.layouts_parts);
+           (unsigned long)s_cost.layouts_parts, (unsigned long)s_cost.layouts_frames);
     dt_put(t, "; frames late at most %lu ms, %lu more than %d ms", (unsigned long)s_cost.late_most,
            (unsigned long)s_cost.late_frames, FRAME_LATE_MS);
     dt_put(t, "; the display's frames: %lu asked for, %lu answered, %lu refreshes skipped",
@@ -10547,6 +15297,27 @@ static bool paint_lines(DiagText *t, DiagText *u)
                (unsigned long)(kept.bytes / 1024), (unsigned long)kept.entries, (unsigned long)(kept.budget / 1024));
     else
         dt_put(t, "; no paint cache");
+    // The frames' own caches (Page.frame_paint_cache), summed over the
+    // frames the page holds now: what a frame's paint found is in none of
+    // the window's counts above.
+    yonder_paint_cache_counts_t framed = {0};
+    uint32_t caches = 0;
+    PageWalk walk;
+    for (Page *c = page_walk_first(&walk); c != NULL; c = page_walk_next(&walk)) {
+        if (c->parent == NULL || c->frame_paint_cache == NULL || page_root(c) != &g.page)
+            continue;
+        yonder_paint_cache_counts_t k = yonder_paint_cache_counts(c->frame_paint_cache);
+        framed.hits += k.hits;
+        framed.made += k.made;
+        framed.evicted += k.evicted;
+        framed.bytes += k.bytes;
+        framed.entries += k.entries;
+        caches++;
+    }
+    if (caches > 0)
+        dt_put(t, "; the frames' paint caches (%u): %lu blocks found, %lu made, %lu let go for room; %lu KiB held "
+               "in %lu blocks", (unsigned)caches, (unsigned long)framed.hits, (unsigned long)framed.made,
+               (unsigned long)framed.evicted, (unsigned long)(framed.bytes / 1024), (unsigned long)framed.entries);
     // What the canvases' smoothed draws kept, among those blocks (canvas_keep.h).
     yonder_canvas_keep_counts_t canvases = yonder_canvas_keep_counts(g.canvas_keeps);
     if (canvases.kept + canvases.found + canvases.dropped + canvases.refused > 0)
@@ -11365,7 +16136,7 @@ static void diag_fonts(Page *p)
     // tree on screen may be one laid out before the page was shown, which
     // looked for no face's range.
     if (n > 0)
-        webfonts_chars(p);
+        webfonts_chars(&s_web, p);
     for (int32_t i = 0; i < n; i++)
         diag_face(p, i, &faces[i], shown);
     for (int32_t i = 0; i < fams->n; i++) {
@@ -11470,6 +16241,8 @@ static void mark_part(os64_gui_rect_t r)
             s_damage_since.parts_video++;
         else if (s_marking_canvas != NULL)
             s_damage_since.parts_canvas++;
+        else if (s_marking_frame)
+            s_damage_since.parts_frame++;
         else
             s_damage_since.parts_other++;
     }
@@ -11485,6 +16258,8 @@ static void mark_part(os64_gui_rect_t r)
             element_named(s_cost.mark_who, sizeof(s_cost.mark_who), "an animation of ", ticked);
         else if (s_video_marking)
             os64_strcopy(s_cost.mark_who, sizeof(s_cost.mark_who), "a video's new picture");
+        else if (s_marking_frame)
+            os64_strcopy(s_cost.mark_who, sizeof(s_cost.mark_who), "a frame's document");
         else if (s_marking_named != NULL && s_marking_named[0] != '\0')
             os64_snprintf(s_cost.mark_who, sizeof(s_cost.mark_who), "a change to %s", s_marking_named);
         else
@@ -11750,117 +16525,206 @@ static void picture_flags_free(bool *flags, bool *small)
         os64_free(flags);
 }
 
-// What the shown page's frames are held to (MOTION_COST_MS), in
-// microseconds: its last frame's cost, or before it has had one, its last
-// layout's.
-static uint64_t motion_cost_us(void)
+// THE DISPLAY FRAME'S MOTION, every page that ticked or was laid out for
+// its animations in it, until its paint ends it (motion_painted): whether
+// one is under way (`on`), the counter's rate found when it began
+// (counter_per_ms_at, os64_micros' one read for them all before the
+// paint), and `paint`, the counter's ticks the window's paint took,
+// measured around it (motion_paint_counted): the one cost they share,
+// unless `forced`, the paint forced whole by something else (whole_forced),
+// whose cost is that thing's and none of theirs. Each page's own work is
+// its frame's alone (motion_own), so nothing a page did, and nothing the
+// loop did beside the paint, is charged to another page.
+static struct {
+    bool on, forced;
+    uint64_t paint;
+} s_motion;
+
+static void motion_begin(void)
 {
-    return g.motion_laid ? g.motion_us : g.laid_ms * 1000;
+    if (s_motion.on)
+        return;
+    s_motion.on = true;
+    s_motion.forced = false;
+    s_motion.paint = 0;
+    (void)counter_per_ms_at(os64_micros());
 }
 
-// Whether the cost rule is what keeps some of the shown page's animations
-// still, and if so, in `out`, what cost too much, and in `*some`, whether
-// others still move. Each half is held apart (PILE3.md § Animations in
-// place, What a tick may cost): the layouts stop when their last frame —
-// before the page has had one, its own layout — took more than
-// MOTION_COST_MS and a change is left for a layout to show
-// (flow_motion_pending_in); the ticks stop when theirs did and one is left
-// for a tick. The other half still moves when it has a change to show and
-// nothing stops it. It is the page's state at its tree's time, not the
-// view's: scrolling changes nothing about it. A frame that failed is said
-// where it failed (say_failed), and a page with nothing to show has
-// nothing paused. A frame whose paint is still to come is not judged until
-// it is whole (motion_painted): its cost so far is its layout's or its
-// tick's alone. Its half was running when the frame began, and is taken to
-// run until then; the other half is judged as it stands, so a pause said
-// stays said while the other half paints.
-static bool motion_paused_why(char *out, size_t cap, bool *some)
+// `ticks` of a page's own work on the counter in the display frame's
+// motion (s_motion), charged to its frame `f`, whose cost until its paint
+// is that work alone.
+static void motion_own(MotionFrame *f, uint64_t ticks)
+{
+    f->own = ticks;
+    f->us = counter_us(ticks);
+}
+
+// The window's paint took `ticks` of the counter, `forced` whole or not
+// (glass_paint): while a display frame's motion is under way, its frames
+// share it (motion_painted).
+static void motion_paint_counted(uint64_t ticks, bool forced)
+{
+    if (!s_motion.on)
+        return;
+    s_motion.paint += ticks;
+    s_motion.forced = s_motion.forced || forced;
+}
+
+// What page `p`'s animation frames are held to (MOTION_COST_MS), in
+// microseconds: its last layout's frame's cost, or before it has had one,
+// its own last layout's (the shown page's, g.laid_ms; a frame's, on the
+// counter, Page.laid_ticks).
+static uint64_t motion_cost_us(const Page *p)
+{
+    if (p->motion.layout.had)
+        return p->motion.layout.us;
+    return p->parent == NULL ? g.laid_ms * 1000 : counter_us(p->laid_ticks);
+}
+
+// Whether frame `p`'s last layout was refused and the refusal holds
+// (frame_refusal_holds): its layouts' half is held still until it lifts,
+// whatever its frames cost. Never the page on screen.
+static bool motion_refused(Page *p)
+{
+    return p->parent != NULL && frame_refusal_holds(p, page_root(p)->laid_zoom);
+}
+
+// Whether the cost rule is what keeps some of page `p`'s animations still,
+// and if so, in `out`, what cost too much, and in `*some`, whether others
+// still move. Each half is held apart (PILE3.md § Animations in place,
+// What a tick may cost): the layouts stop when their last frame — before
+// the page has had one, its own layout — took more than MOTION_COST_MS,
+// or while a frame's refused layout holds (motion_refused), and a change is
+// left for a layout to show (flow_motion_pending_in); the ticks stop when
+// theirs did and one is left for a tick. The other half still moves when
+// it has a change to show and nothing stops it. It is the page's state at
+// its tree's time, not the view's: scrolling changes nothing about it. A
+// frame that failed is said where it failed (say_failed), and a page with
+// nothing to show has nothing paused. A frame whose paint is still to come
+// is not judged until it is whole (motion_painted): its cost so far is its
+// layout's or its tick's alone. Its half was running when the frame began,
+// and is taken to run until then; the other half is judged as it stands,
+// so a pause said stays said while the other half paints. The costs are
+// compared before anything is asked of libflow, so a page whose halves are
+// both within the rule costs compares.
+static bool motion_paused_why(Page *p, char *out, size_t cap, bool *some)
 {
     out[0] = '\0';
     *some = false;
     if (!s_animations)
         return false;
-    uint64_t lay_us = motion_cost_us(), tick_us = g.ticked ? g.tick_us : 0;
+    const Motion *m = &p->motion;
+    uint64_t lay_us = motion_cost_us(p), tick_us = m->tick.had ? m->tick.us : 0;
     uint64_t limit = (uint64_t)MOTION_COST_MS * 1000;
-    bool lay_owed = flow_motion_pending_in(g.page.tree, false);
-    bool tick_owed = flow_motion_pending_in(g.page.tree, true);
-    bool lay_over = !g.motion_painting && lay_us > limit;
-    bool tick_over = !g.tick_painting && tick_us > limit;
-    bool lay_stopped = lay_us != UINT64_MAX && lay_over && lay_owed;
-    bool tick_stopped = tick_us != UINT64_MAX && tick_over && tick_owed;
+    bool refused = motion_refused(p);
+    bool lay_over = !m->layout.painting && (refused || lay_us > limit);
+    bool tick_over = !m->tick.painting && tick_us > limit;
+    bool lay_may = lay_over && (refused || lay_us != UINT64_MAX);
+    bool tick_may = tick_over && tick_us != UINT64_MAX;
+    if (!lay_may && !tick_may)
+        return false;
+    bool lay_owed = flow_motion_pending_in(p->tree, false);
+    bool tick_owed = flow_motion_pending_in(p->tree, true);
+    bool lay_stopped = lay_may && lay_owed;
+    bool tick_stopped = tick_may && tick_owed;
     if (!lay_stopped && !tick_stopped)
         return false;
     *some = lay_stopped ? tick_owed && !tick_over : lay_owed && !lay_over;
+    if (lay_stopped && refused) {
+        os64_strcopy(out, cap, "its layout was refused");
+        return true;
+    }
     uint64_t cost_us = lay_stopped ? lay_us : tick_us;
     os64_snprintf(out, cap, "%s took %lu ms, over %d",
-                  !lay_stopped ? "a tick's frame" : g.motion_laid ? "a layout's frame" : "the layout",
+                  !lay_stopped ? "a tick's frame" : m->layout.had ? "a layout's frame" : "the layout",
                   (unsigned long)((cost_us + 999) / 1000), MOTION_COST_MS);
     return true;
 }
 
-// A CSS animation frame or a script's fresh layout awaits presentation.
-// A script layout already sampled the CSS timeline; sampling it again before
-// that paint would spend a second layout on a frame nobody sees.
+// Page `p`'s CSS animation frame, or the shown page's fresh script layout,
+// awaits presentation. A script layout already sampled the CSS timeline;
+// sampling it again before that paint would spend a second layout on a
+// frame nobody sees.
+static bool motion_unpainted(const Page *p)
+{
+    return p->motion.layout.painting || p->motion.tick.painting || (p == &g.page && g.script_painting);
+}
+
 static bool frame_unpainted(void)
 {
-    return g.motion_painting || g.tick_painting || g.script_painting;
+    return motion_unpainted(&g.page);
 }
 
-// When the shown page is next laid out for an animation: when libflow says
-// what the view shows next changes, held to the cost rules
+// When page `p` is next laid out for an animation: when libflow says what
+// its view (motion_view) shows next changes, held to the cost rules
 // (MOTION_COST_MS, frame_plan_half_due); never while animations are off or
 // the window is covered, nor while a frame waits for its paint
-// (frame_unpainted), nor while a script's change waits for its rebuild — a
-// layout then is script_rebuild's, page_lay_out refuses any other, and a
-// frame refused would read as one past every limit. The layout itself
-// waits for a frame of the display (motion_tick).
-static uint64_t motion_next(void)
+// (motion_unpainted), nor while a script's change waits for its rebuild —
+// a layout then is script_rebuild's, page_lay_out refuses any other, and a
+// frame refused would read as one past every limit — nor while a frame's
+// layout its animations asked for waits for the frames' walk
+// (motion_owed), nor while a frame's refused layout holds
+// (motion_refused). The layout itself waits for a frame of the display
+// (motion_tick, frames_motion).
+static uint64_t motion_next_of(Page *p)
 {
-    if (!s_animations || g.covered || g.page.tree == NULL || page_rebuild_owed(&g.page) ||
-        frame_unpainted())
+    if (!s_animations || g.covered || p->tree == NULL || page_rebuild_owed(p) || motion_unpainted(p) ||
+        p->motion_owed)
         return YONDER_NEVER;
     // The rule first, so a page it stopped asks libflow nothing.
-    uint64_t cost_us = motion_cost_us();
-    if (cost_us > (uint64_t)MOTION_COST_MS * 1000)
+    uint64_t cost_us = motion_cost_us(p);
+    if (cost_us > (uint64_t)MOTION_COST_MS * 1000 || motion_refused(p))
         return YONDER_NEVER;
-    os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    uint64_t due = flow_motion_due(g.page.tree, view, scroll_now());
-    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, g.motion_laid, g.motion_ended,
-                               cost_us, 2, (uint64_t)MOTION_COST_MS * 1000);
+    uint64_t due = flow_motion_due(p->tree, motion_view(p), page_scroll(p));
+    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, p->motion.layout.had,
+                               p->motion.layout.ended, cost_us, 2, (uint64_t)MOTION_COST_MS * 1000);
 }
 
-// Whether the shown page's ticks may run (PILE3.md § Animations in place):
-// never while animations are off or the window is covered, nor while a
-// script's change waits for its rebuild, nor once a tick's frame cost more
-// than MOTION_COST_MS — or found no room with no layout to stand in.
-static bool ticks_run(void)
+static uint64_t motion_next(void)
 {
-    return s_animations && !g.covered && g.page.tree != NULL && !page_rebuild_owed(&g.page) &&
-           !(g.ticked && g.tick_us > (uint64_t)MOTION_COST_MS * 1000);
+    return motion_next_of(&g.page);
 }
 
-// When the shown page's animations next tick: when libflow says what the
-// view shows of them next changes (flow_motion_tick_due) and, after the
-// last tick ended, as long again as it and its painting took — so ticking
+// Whether page `p`'s ticks may run (PILE3.md § Animations in place): never
+// while animations are off or the window is covered, nor while a script's
+// change waits for its rebuild, nor once a tick's frame cost more than
+// MOTION_COST_MS — or found no room with no layout to stand in.
+static bool ticks_run(const Page *p)
+{
+    return s_animations && !g.covered && p->tree != NULL && !page_rebuild_owed(p) &&
+           !(p->motion.tick.had && p->motion.tick.us > (uint64_t)MOTION_COST_MS * 1000);
+}
+
+// When page `p`'s animations next tick: when libflow says what its view
+// shows of them next changes (flow_motion_tick_due) and, after the last
+// tick ended, as long again as it and the painting charged to it took
+// (motion_painted) — so ticking
 // spends at most half the time (frame_plan_half_due) — and never while a
-// frame waits for its paint (frame_unpainted). The tick itself waits for
-// a frame of the display (motion_tick).
+// frame waits for its paint (motion_unpainted) or a frame's layout its
+// animations asked for waits for the frames' walk (motion_owed). The tick
+// itself waits for a frame of the display (motion_tick, frames_motion).
+static uint64_t tick_next_of(Page *p)
+{
+    if (!ticks_run(p) || motion_unpainted(p) || p->motion_owed)
+        return YONDER_NEVER;
+    uint64_t due = flow_motion_tick_due(p->tree, motion_view(p), page_scroll(p));
+    // ticks_run already stopped a tick past the limit.
+    const MotionFrame *t = &p->motion.tick;
+    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, t->had, t->ended,
+                               t->had ? t->us : 0, 1, UINT64_MAX);
+}
+
 static uint64_t tick_next(void)
 {
-    if (!ticks_run() || frame_unpainted())
-        return YONDER_NEVER;
-    os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    uint64_t due = flow_motion_tick_due(g.page.tree, view, scroll_now());
-    // ticks_run already stopped a tick past the limit.
-    return frame_plan_half_due(due == FLOW_NEVER ? FRAME_PLAN_NEVER : due, g.ticked, g.tick_ended,
-                               g.ticked ? g.tick_us : 0, 1, UINT64_MAX);
+    return tick_next_of(&g.page);
 }
 
 // Script frames use the rendering loop even when CSS animations are disabled:
 // pages also use them to deliver state. Covered windows retain requests but
 // spend no frames. Rebuild retries and unfinished paints precede another batch.
 // Web Animations' update step is on the same rendering step, before the
-// frame callbacks (script_turn), and both wait for a frame of the display.
+// frame callbacks (script_turn), and both wait for a frame of the display;
+// so do the page's frames' update steps and the callbacks they asked for.
 static uint64_t animation_next(void)
 {
     if (!g.scripts_on || g.covered || g.page.tree == NULL ||
@@ -11868,7 +16732,21 @@ static uint64_t animation_next(void)
         return YONDER_NEVER;
     uint64_t due = yonder_scripts_animation_next(g.page.scripts);
     uint64_t step = yonder_scripts_web_animations_next(g.page.scripts);
-    return step < due ? step : due;
+    if (step < due)
+        due = step;
+    // The frames' steps and callbacks, which run in the root's frames
+    // (script_turn), each frame asked once for both.
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
+        if (c->frame_host == NULL)
+            continue;
+        uint64_t stepped;
+        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &stepped);
+        if (asked < due)
+            due = asked;
+        if (stepped < due)
+            due = stepped;
+    }
+    return due;
 }
 
 // pictures_schedule asks for the display's next frame when frame work is
@@ -11906,17 +16784,38 @@ static uint64_t videos_next(void);
 static uint64_t strips_next(void);
 static uint64_t plane_rate_due(void);
 
+// When the shown page's moving frames (Page.frames_moving) next have a
+// layout or a tick for their animations, by the rule the page's own are
+// held to (motion_next_of, tick_next_of), each frame's own: never for a
+// frame that cannot be seen (frame_place), whose animations wait until it
+// can. One compare with no frame moving.
+static uint64_t frames_motion_next(void)
+{
+    uint64_t due = YONDER_NEVER, next;
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
+        if (!frame_place(c))
+            continue;
+        if ((next = motion_next_of(c)) < due)
+            due = next;
+        if ((next = tick_next_of(c)) < due)
+            due = next;
+    }
+    return due;
+}
+
 // The earliest frame work the shown page has: a layout or a tick for its
-// CSS animations, the Web Animations step and requestAnimationFrame's
-// callbacks, a ResizeObserver step, the pointer's re-hit, a video's
-// picture or a layer pass it owes. Each runs only in
-// an open frame of the display; FRAME_PLAN_NEVER for none.
+// CSS animations, or its frames' (frames_motion_next), the Web Animations
+// step and requestAnimationFrame's callbacks, a ResizeObserver step, the
+// pointer's re-hit, a video's picture or a layer pass it owes. Each runs
+// only in an open frame of the display; FRAME_PLAN_NEVER for none.
 static uint64_t frame_work_due(void)
 {
     uint64_t due = motion_next(), next;
     if ((next = videos_next()) < due)
         due = next;
     if ((next = tick_next()) < due)
+        due = next;
+    if ((next = frames_motion_next()) < due)
         due = next;
     if ((next = animation_next()) < due)
         due = next;
@@ -11929,13 +16828,14 @@ static uint64_t frame_work_due(void)
 
 // The deadline an idle period is held to: the earliest frame work, and for
 // work already waiting on a frame, the display's next blank, which is when
-// that frame comes (frame_plan_next_blank_us).
-static uint64_t idle_render_due(void)
+// that frame comes (frame_plan_next_blank_us). `now_ms` and `now_us` are
+// the pass's time.
+static uint64_t idle_render_due(uint64_t now_ms, uint64_t now_us)
 {
-    uint64_t due = frame_work_due(), now = yonder_now_ms();
-    if (due > now)
+    uint64_t due = frame_work_due();
+    if (due > now_ms)
         return due;
-    return frame_plan_next_blank_us(&s_frames, yonder_now_us()) / 1000;
+    return frame_plan_next_blank_us(&s_frames, now_us) / 1000;
 }
 
 // The display's next frame asked for (frame_plan_step said to). A refusal
@@ -12012,6 +16912,7 @@ static void exit_follow(void)
     g.running = false;
 }
 
+static bool frame_load_waits_on_sheets(const Page *c);
 static void deadline_offer(NextDeadline *d, uint64_t due, PastDeadline from)
 {
     bool bell = from != PAST_TIMERS && from != PAST_SETTLE && from != PAST_STREAM && from != PAST_FRAMES;
@@ -12033,9 +16934,19 @@ static void pictures_schedule(void)
     // The frame work (frame_work_due): due now, it asks for the display's
     // next frame and hands the ticker nothing, since the answer wakes the
     // loop; due later, the ticker wakes the loop then and that look asks.
-    frame_plan_step_t frame = frame_plan_step(&s_frames, frame_work_due(), yonder_now_ms());
+    uint64_t planned = yonder_now_ms();
+    frame_plan_step_t frame = frame_plan_step(&s_frames, frame_work_due(), planned);
     if (frame.ask)
         frame_ask();
+    // A frame's first layout waiting for its sheets (frame_layout_owes):
+    // its wait ended, the frames are owed a look, and the loop comes round
+    // for it; else the ticker wakes the loop at its end.
+    if (s_frames_sheets_due != 0 && planned >= s_frames_sheets_due) {
+        s_frames_sheets_due = 0;
+        s_frames_layout_owed = true;
+        (void)os64_gui_event_ring(g.win, BELL_FRAMES);
+    }
+    deadline_offer(&d, s_frames_sheets_due != 0 ? s_frames_sheets_due : YONDER_NEVER, PAST_FRAMES);
     deadline_offer(&d, frame.wake_ms, PAST_FRAMES);
     // A pointer cancel owed, which the loop's next turn runs (pointer_turn).
     deadline_offer(&d, pointer_cancel_due(), PAST_FRAMES);
@@ -12047,14 +16958,41 @@ static void pictures_schedule(void)
         deadline_offer(&d, g.coming.due, PAST_ARRIVAL);
     if (g.stream.active && g.stream.sheets_due != 0)
         deadline_offer(&d, g.stream.sheets_due, PAST_STREAM);
-    // A page's timers, covered or not: a page that counts down keeps
-    // counting while another window is in front (DOM_D7.md § The clock).
-    const yonder_scripts_t *hosts[] = {g.page.scripts, g.stream.scripts,
-                                       g.coming.active ? g.coming.page.scripts : NULL};
-    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++) {
-        deadline_offer(&d, yonder_scripts_timer_next(hosts[i]), PAST_TIMERS);
-        // Its storage's next commit, which the loop meets (storage_turn).
-        deadline_offer(&d, yonder_scripts_storage_due(hosts[i]), PAST_TIMERS);
+    // Every page's timers, frames' included, covered or not: a page that
+    // counts down keeps counting while another window is in front
+    // (DOM_D7.md § The clock). A frame's are offered while its turns serve
+    // it (yonder_frame_serves): a removed frame's never shorten the wait.
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p->frame_host != NULL)
+            deadline_offer(&d, yonder_frame_timer_next(p->frame_host), PAST_TIMERS);
+        // A frame's owed view step not yet due (frame_view_due), which its
+        // turn takes then: one compare a Page while none is owed.
+        if (p->frame_view_owed)
+            deadline_offer(&d, yonder_scripts_view_due_at(yonder_frame_member(p->frame_host)), PAST_TIMERS);
+        const yonder_scripts_t *host = page_scripts(p);
+        deadline_offer(&d, yonder_scripts_timer_next(host), PAST_TIMERS);
+        // Its storage's next commit, its frames' included, which the loop
+        // meets (storage_turn).
+        deadline_offer(&d, yonder_scripts_storage_due(host), PAST_TIMERS);
+        // The end of its wait for its frames (FRAMES_WAIT_MS), which the
+        // turn of a frame it holds meets (frame_wait_over, heard or not):
+        // nothing else may bring the loop round then. One compare a Page
+        // in this walk; the deadline is set only while its wait is on
+        // (frames_wait_begin), so it is never a past one left behind.
+        deadline_offer(&d, p->frames_wait_due != 0 ? p->frames_wait_due : YONDER_NEVER, PAST_TIMERS);
+        // The end of a frame's sheets' wait while it is all that holds its
+        // load (frame_load_waits_on_sheets), which its turn meets: a sheet
+        // whose media does not apply holds the load and not the layout, so
+        // the layouts' own offer (s_frames_sheets_due) does not cover it,
+        // and a frame navigated after its parent's load has no parent's
+        // wait to end it. The offer asks no time: past, it is the
+        // schedule's retry, and the judge on that pass releases the load,
+        // since a judge at or after the deadline never answers "held"
+        // (frame_sheets_coming); whether the wait is over is decided there
+        // alone. One compare a Page while its load step is not owed.
+        if (frame_load_waits_on_sheets(p))
+            deadline_offer(&d, p->frame_sheets_due, PAST_TIMERS);
     }
     // The cookie file's next write, which the loop makes (cookies_turn).
     deadline_offer(&d, yonder_cookies_due(s_cookies), PAST_TIMERS);
@@ -12192,13 +17130,15 @@ static void tick_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
 
 // The shown page's ticking animations moved to `now` (flow_motion_tick),
 // what they repainted marked, and the controls placed again when a frame
-// moved. A `frame` is the ticks' own, timed for the cost rule until its
-// paint ends (motion_painted). A tick that is no frame — before a whole
+// moved. A `frame` is the ticks' own, its work on the counter the page's
+// own (motion_own), timed for the cost rule until its paint ends
+// (motion_painted). A tick that is no frame — before a whole
 // view is painted for something else — marks nothing: the whole view is.
 // One not taken, either way — its lists found no room — is a layout
-// instead, the ticks' frame with its paint (LAID_FOR_TICK); with the
+// instead, the ticks' frame with its paint, costing the tick's work too
+// (LAID_FOR_TICK, motion_carried); with the
 // layouts stopped by what they cost, the ticks stop too, said where they
-// failed (say_failed).
+// failed (say_failed). All of it is an animation's work (motion_work_begin).
 static void tick_page_run(uint64_t now, bool frame);
 
 // The elements a tick changed, named for the record (flow_motion_ticked):
@@ -12273,7 +17213,9 @@ static void tick_named(void *ctx, const os64_html_node_t *node, uint8_t pseudo, 
 static void tick_page(uint64_t now, bool frame)
 {
     cost_begin(PS_TICKS);
+    bool was = motion_work_begin();
     tick_page_run(now, frame);
+    motion_work_end(was);
     cost_end(PS_TICKS);
     s_cost.ticks++;
     cost_fold(PS_TICKS, PS_TICKS);
@@ -12282,22 +17224,27 @@ static void tick_page(uint64_t now, bool frame)
 static void tick_page_run(uint64_t now, bool frame)
 {
     os64_gui_rect_t v = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h};
-    int64_t began_us = os64_micros();
+    if (frame)
+        motion_begin();
+    uint64_t own_from = cost_so_far(PS_TICKS);
     bool moved = false;
     const os64_gui_rect_t most_was = s_cost.mark_most;
     s_tick_marks = 0;
     if (!flow_motion_tick(g.page.tree, now, scroll_now(), frame ? tick_mark : NULL, &v, &moved)) {
-        if (motion_cost_us() > (uint64_t)MOTION_COST_MS * 1000) {
-            g.ticked = true;
-            g.tick_began = now;
-            g.tick_us = UINT64_MAX;
+        if (motion_cost_us(&g.page) > (uint64_t)MOTION_COST_MS * 1000) {
+            g.page.motion.tick.had = true;
+            g.page.motion.tick.began = now;
+            g.page.motion.tick.us = UINT64_MAX;
             say_failed(g.page.diag, "animations",
                        "No room to move the page's animations between layouts; they stop here.");
             return;
         }
+        // The layout standing in for the tick costs the tick's work too.
+        g.page.motion_carried = cost_so_far(PS_TICKS) - own_from;
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_MOTION);
         (void)lay_out_shown(true, LAID_FOR_TICK);
         lt_why_end(why_was);
+        g.page.motion_carried = 0;
         return;
     }
     if (moved) {
@@ -12305,10 +17252,9 @@ static void tick_page_run(uint64_t now, bool frame)
         s_ticks_moved++;
     }
     if (frame) {
-        g.ticked = true;
-        g.tick_painting = true;
-        g.tick_began = now;
-        g.tick_began_us = began_us;
+        g.page.motion.tick.had = true;
+        g.page.motion.tick.painting = true;
+        g.page.motion.tick.began = now;
         // The record names what the tick changed, with the longhands it
         // animates: when one element changed, the biggest part this tick
         // marked was its. With more, the part keeps the name of the box
@@ -12334,6 +17280,201 @@ static void tick_page_run(uint64_t now, bool frame)
                               (unsigned)s_tick_marks);
             }
         }
+        motion_own(&g.page.motion.tick, cost_so_far(PS_TICKS) - own_from);
+    }
+}
+
+// A part a frame's tick repaints, in its document's coordinates, marked
+// where it shows in the page on screen (frame_place_mark), cut to the
+// frame's view (motion_view) first, as tick_mark cuts the page's; the box
+// whose background the frame's canvas takes marks the frame's whole view.
+static void frame_tick_mark(void *ctx, const flow_box_t *box, os64_gui_rect_t r)
+{
+    Page *c = ctx;
+    const yonder_verbs_t asking = {.backdrop = glass_backdrop};
+    os64_gui_rect_t meet;
+    s_tick_marking = true;
+    if (box == yonder_canvas_owner(c->tree, &asking))
+        frame_place_mark(c, NULL);
+    else if (os64_rect_intersect(r, motion_view(c), &meet))
+        frame_place_mark(c, &meet);
+    s_tick_marking = false;
+}
+
+// How many frames' ticks and layouts their animations asked for ran, and
+// how often the budget put the rest off to the next display frame
+// (frames_motion; the host's cases read them).
+static uint64_t s_frames_ticked, s_frames_motion_owed, s_frames_ticks_put_off;
+
+// A layout of moving frame `c` asked of the frames' walk (frames_lay_out)
+// for its animations, for the layouts' half or, `tick`, standing in for a
+// tick, its frame begun at `now` (frame_lay_out records it).
+static void frame_motion_owe(Page *c, bool tick, uint64_t now)
+{
+    c->motion_owed = true;
+    c->motion_owed_tick = tick;
+    c->motion_owed_at = now;
+    s_frames_layout_owed = true;
+    s_frames_motion_owed++;
+}
+
+// Moving frame `c`'s ticking animations moved to `sample`
+// (flow_motion_tick) and what they repainted marked (frame_tick_mark): the
+// frame's tick, begun at `now`, timed as a tick (s_cost) and its work the
+// frame's own (motion_own), its paint added when it is done
+// (motion_painted). One that moved a box owes the frame's controls'
+// widgets, and those of the frames inside it, a place (frame_forms_moved),
+// and one that moved a box of a frame holding frames moved what lies
+// inside it (s_ticks_moved). One not taken is a layout instead
+// (frame_motion_owe), whose frame costs this tick's work too
+// (motion_carried), unless its layouts are stopped, by what they cost or
+// a refusal that holds (motion_refused): then its ticks stop too, said on
+// the root's record with the frame's address. What it took on the counter
+// is returned, for the frames' budget.
+static uint64_t frame_animations_tick(Page *c, uint64_t sample, uint64_t now)
+{
+    bool moved = false;
+    uint64_t own_from = cost_so_far(PS_TICKS);
+    cost_begin(PS_TICKS);
+    bool ticked = flow_motion_tick(c->tree, sample, page_scroll(c), frame_tick_mark, c, &moved);
+    cost_end(PS_TICKS);
+    s_cost.ticks++;
+    cost_fold(PS_TICKS, PS_TICKS);
+    uint64_t own = cost_so_far(PS_TICKS) - own_from;
+    if (!ticked) {
+        if (motion_cost_us(c) > (uint64_t)MOTION_COST_MS * 1000 || motion_refused(c)) {
+            c->motion.tick.had = true;
+            c->motion.tick.began = now;
+            c->motion.tick.us = UINT64_MAX;
+            size_t have;
+            char line[OS64_FETCH_URL_MAX + 96];
+            os64_snprintf(line, sizeof(line), "No room to move a frame's animations between layouts; they stop here: %s",
+                          page_address(c, &have));
+            yonder_diag_failed(frames_diag(c), "animations", line);
+            return own;
+        }
+        c->motion_carried = own;
+        frame_motion_owe(c, true, now);
+        return own;
+    }
+    if (moved) {
+        frame_forms_moved(c);
+        if (c->first_child != NULL)
+            s_ticks_moved++;
+    }
+    c->motion.tick.had = true;
+    c->motion.tick.painting = true;
+    c->motion.tick.began = now;
+    motion_own(&c->motion.tick, own);
+    s_frames_ticked++;
+    return own;
+}
+
+// Moving frame `c` made the first of its root's list, those before it
+// following the list's last, so the frames' next display frame begins
+// with it (frames_motion's rotation).
+static void frames_motion_rotate(Page *root, Page *c)
+{
+    if (root->frames_moving == c)
+        return;
+    Page **at = &root->frames_moving;
+    while (*at != c)
+        at = &(*at)->moving_next;
+    *at = NULL;
+    Page *last = c;
+    while (last->moving_next != NULL)
+        last = last->moving_next;
+    last->moving_next = root->frames_moving;
+    root->frames_moving = c;
+}
+
+// THE FRAMES' MOTION, in an open frame of the display after the page's own
+// (motion_tick), at `now`, the time motion_tick read: each moving frame
+// that can be seen (frame_place) and has a layout or a tick due, by its
+// own cost rule (motion_next_of, tick_next_of), has its layout asked of
+// the frames' walk (frame_motion_owe), which makes it before this pass's
+// paint while the walk's budget lasts, or its tick run
+// (frame_animations_tick), sampled at the frame's time (frame_plan_sample,
+// which reads no clock in an open frame). A frame that cannot be seen has
+// neither: coming into view, it is brought to now before the paint
+// (frames_ticks_before_paint), and has neither in that display frame
+// either, since its paint is what brought it in (a scroll's, its first
+// layout's), not its animations' frame, and charged to them it could stop
+// them for a paint they did not make. A layout owed since an earlier
+// display frame and not made yet (the walk's budget, or a parent's layout
+// it waits for) begins in this one, which is its frame's time from now on.
+// The first frame that runs begins the display frame's motion
+// (motion_begin), which reads the clock once if the page's own did not,
+// and the budget is kept on the counter: once the frames' ticks have taken
+// FRAMES_TICK_BUDGET_MS of a display frame (what frame_animations_tick
+// returns, at the rate found then), the rest wait for the next, which
+// begins with the first put off (frames_motion_rotate). Nothing here runs
+// a script or lays a frame out, so the list holds still under the walk.
+#define FRAMES_TICK_BUDGET_MS 4
+
+static void frames_motion(uint64_t now)
+{
+    uint64_t sample = 0, spent = 0;
+    bool began = false;
+    Page *put_off = NULL;
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
+        if (c->motion_owed) {
+            c->motion_owed_at = now;
+            continue;
+        }
+        if (put_off != NULL || !frame_place(c) || c->place.came_in)
+            continue;
+        bool lay = motion_next_of(c) <= now;
+        if (!lay && tick_next_of(c) > now)
+            continue;
+        if (began && spent >= (uint64_t)FRAMES_TICK_BUDGET_MS * s_counter_per_ms) {
+            put_off = c;
+            s_frames_ticks_put_off++;
+            continue;
+        }
+        if (!began) {
+            motion_begin();
+            sample = frame_plan_sample(&s_frames, now * 1000) / 1000;
+            began = true;
+        }
+        if (lay) {
+            frame_motion_owe(c, false, now);
+            continue;
+        }
+        spent += frame_animations_tick(c, sample, now);
+    }
+    if (put_off != NULL)
+        frames_motion_rotate(&g.page, put_off);
+}
+
+// Each moving frame that came into view since it was last judged
+// (frame_place, FramePlace.came_in) brought to now when its ticking
+// animations are behind, unpaced and marking nothing, as the page's are
+// before a whole view's paint (ticks_before_paint): nothing ticked it
+// while it could not be seen. One that moved a box owes the frame's
+// controls a place and moved what lies inside it, as the frame's tick does
+// (frame_animations_tick). A tick not taken leaves it as it was, and
+// asks for nothing: the paint that brought it in is not its animations'
+// frame (frames_motion), so its next display frame's tick, finding no room
+// in turn, has its layout stand in there (frame_animations_tick).
+static void frames_ticks_before_paint(void)
+{
+    uint64_t now = UINT64_MAX;
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
+        if (!frame_place(c) || !c->place.came_in)
+            continue;
+        c->place.came_in = false;
+        if (!ticks_run(c) || motion_unpainted(c) || c->motion_owed)
+            continue;
+        if (now == UINT64_MAX)
+            now = animation_time_ms();
+        bool moved = false;
+        if (flow_motion_tick_due(c->tree, motion_view(c), page_scroll(c)) <= now &&
+            flow_motion_tick(c->tree, now, page_scroll(c), NULL, NULL, &moved) && moved) {
+            frame_forms_moved(c);
+            if (c->first_child != NULL)
+                s_ticks_moved++;
+        }
     }
 }
 
@@ -12345,11 +17486,14 @@ static void tick_page_run(uint64_t now, bool frame)
 // animation_time_ms). Not a frame: its paint is the scroll's. A paint of
 // parts does not tick, even parts far apart whose box spans the view: what
 // it repaints of an animation is on the glass beside it already. The
-// window loop asks before each paint.
+// window loop asks before each paint. A moving frame that came into view
+// (FramePlace.came_in) is brought to now the same way, whatever the paint
+// covers: what brought it in marked what it shows.
 static void ticks_before_paint(void)
 {
+    frames_ticks_before_paint();
     const os64_gui_rect_t v = g.view.bounds;
-    if (!os64_ui_dirty_covers(&g.ui, v) || !ticks_run() || frame_unpainted())
+    if (!os64_ui_dirty_covers(&g.ui, v) || !ticks_run(&g.page) || frame_unpainted())
         return;
     uint64_t now = animation_time_ms();
     os64_gui_rect_t view = {g.sx, g.sy, v.w, v.h};
@@ -12358,13 +17502,15 @@ static void ticks_before_paint(void)
 }
 
 // In an open frame of the display, after script callbacks, meet a due CSS
-// layout (lay_out_shown) or tick (tick_page), sampled at the frame's time.
-// A fresh script layout waits for its paint before another CSS frame can
-// begin (frame_unpainted).
+// layout (lay_out_shown) or tick (tick_page), sampled at the frame's time,
+// then the frames' (frames_motion). A fresh script layout waits for its
+// paint before another CSS frame can begin (frame_unpainted). All of it is
+// an animation's work (motion_work_begin).
 static void motion_tick(void)
 {
     if (!s_frames.open)
         return;
+    bool was = motion_work_begin();
     uint64_t now = yonder_now_ms();
     if (motion_next() <= now) {
         yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_MOTION);
@@ -12372,28 +17518,53 @@ static void motion_tick(void)
         lt_why_end(why_was);
     } else if (tick_next() <= now)
         tick_page(animation_time_ms(), true);
+    frames_motion(now);
+    motion_work_end(was);
 }
 
-// The window painted: a frame for an animation costs its layout, or its
-// tick, and the paint that shows it, so the frame ends now and costs all of
-// it. A frame that cost too much is its half's last (motion_pause_said says
-// so).
+// A frame for an animation whose paint is done ends at `ended` and costs
+// its page's own work in it, its layout or its tick, and `paint_us`, the
+// paint that shows it as motion_painted charges it (none when something
+// else forced it whole).
+static void motion_frame_painted(MotionFrame *f, uint64_t ended, uint64_t paint_us)
+{
+    if (!f->painting)
+        return;
+    f->painting = false;
+    f->ended = ended;
+    f->us = counter_us(f->own) + paint_us;
+}
+
+// The window painted: the display frame's motion ends (s_motion), and with
+// it the shown page's frame for an animation and each of its moving
+// frames' (motion_frame_painted). Each is charged its own page's work and
+// the paint as it was measured (motion_paint_counted), which all of them
+// share whole, or no paint at all when it was forced whole
+// (whole_forced). A frame that cost too much is its half's last
+// (motion_pause_said says so).
 static void motion_painted(void)
 {
     g.script_painting = false;
     g.raf_painting = false;
     g.resize_paced = false;
-    if (g.motion_painting) {
-        g.motion_painting = false;
-        g.motion_ended = yonder_now_ms();
-        g.motion_us = (uint64_t)(os64_micros() - g.motion_began_us);
-    }
-    if (g.tick_painting) {
-        g.tick_painting = false;
-        g.tick_ended = yonder_now_ms();
-        g.tick_us = (uint64_t)(os64_micros() - g.tick_began_us);
+    bool began = s_motion.on;
+    s_motion.on = false;
+    bool painting = motion_unpainted(&g.page);
+    for (const Page *c = g.page.frames_moving; c != NULL && !painting; c = c->moving_next)
+        painting = motion_unpainted(c);
+    if (!painting)
+        return;
+    uint64_t ended = yonder_now_ms();
+    uint64_t paint_us = began && !s_motion.forced ? counter_us(s_motion.paint) : 0;
+    motion_frame_painted(&g.page.motion.layout, ended, paint_us);
+    motion_frame_painted(&g.page.motion.tick, ended, paint_us);
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
+        motion_frame_painted(&c->motion.layout, ended, paint_us);
+        motion_frame_painted(&c->motion.tick, ended, paint_us);
     }
 }
+
+static void frames_pause_said(void);
 
 // The status row made to say what the cost rule does to the shown page
 // now (motion_paused_why), before whatever it says, and the page's record
@@ -12401,12 +17572,14 @@ static void motion_painted(void)
 // changed. The window loop asks before each paint, and after a frame's
 // paint ends, which may be the page's last — whatever changed it, a
 // frame, a layout, a script's rebuild, the settings, the page — and a
-// page that stays paused stays said, whatever message the row shows.
+// page that stays paused stays said, whatever message the row shows. Its
+// moving frames' pauses are said on its record alone (frames_pause_said).
 static bool motion_pause_said(void)
 {
+    frames_pause_said();
     char why[64], now[sizeof(g.motion_pause)] = "";
     bool some = false;
-    if (motion_paused_why(why, sizeof(why), &some))
+    if (motion_paused_why(&g.page, why, sizeof(why), &some))
         os64_snprintf(now, sizeof(now), "%sANIMATIONS PAUSED: %s | ", some ? "SOME " : "", why);
     if (os64_streq(now, g.motion_pause))
         return false;
@@ -12426,11 +17599,40 @@ static bool motion_pause_said(void)
     return true;
 }
 
+// What the cost rule does to each of the shown page's moving frames
+// (motion_paused_why, the frame's own), said on the page's record when it
+// changed since the frame last said it (Page.motion_pause), as a line of
+// its own naming the frame's address: "paused: ..." or "some paused: ...",
+// then "running", or "none" once nothing is left to show. The status row
+// stays the page's. A frame that leaves the list says nothing more.
+static void frames_pause_said(void)
+{
+    if (g.page.diag == NULL)
+        return;
+    for (Page *c = g.page.frames_moving; c != NULL; c = c->moving_next) {
+        char why[64], now[sizeof(c->motion_pause)] = "";
+        bool some = false;
+        if (motion_paused_why(c, why, sizeof(why), &some))
+            os64_snprintf(now, sizeof(now), "%spaused: %s", some ? "some " : "", why);
+        if (os64_streq(now, c->motion_pause))
+            continue;
+        size_t have;
+        char key[OS64_FETCH_URL_MAX + 32];
+        os64_snprintf(key, sizeof(key), "animations in frame %s", page_address(c, &have));
+        yonder_diag_fact(g.page.diag, key, now[0] != '\0' ? now
+                                          : !s_animations ? "off"
+                                          : !flow_motion_pending(c->tree) ? "none"
+                                          : "running");
+        os64_strcopy(c->motion_pause, sizeof(c->motion_pause), now);
+    }
+}
+
 // A paint of the rectangles damage[0..count) counted (s_cost): the view's
 // pixels each covers, and when one covers the whole view, what marked it —
 // `by`, else the parts when what they reach (`reach`) spans the view (a
 // full list that became one rectangle, or one part as big as the view),
-// else libui's own marks.
+// else libui's own marks (WHOLE_TOOLKIT, which forces no paint:
+// whole_forced).
 static void paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy by,
                           os64_gui_rect_t reach)
 {
@@ -12463,7 +17665,19 @@ static void paint_counted(const os64_gui_rect_t *damage, uint32_t count, WholeBy
 // with every backdrop box that part reaches (flow_backdrop_damage;
 // FILTER.md § 7). It is done here, over libui's own list, because not
 // every part comes through mark_part: libui marks a form control's part
-// itself, when it is hovered or focused.
+// itself, when it is hovered or focused. The parts yonder marked, joined
+// so with what they reach, that come to cover the view make it whole as
+// parts that grew do, which charges the paint (s_whole_charged): asked of
+// the parts' reach (s_parts_reach), which a whole mark beside them leaves
+// as it is where it swallows libui's list. The reach is one rectangle
+// round every part, so parts far apart may be joined to a backdrop between
+// them that neither reaches, which errs toward charging. A reach that
+// covers the view WITHOUT growing charges nothing: two small parts in
+// opposite corners cover it as well, and a false charge stops an
+// animation until the page is left (MOTION_COST_MS), where a false
+// exemption lasts only while something else forces the whole view, since
+// parts that truly cover it are charged at the first display frame
+// nothing forced (DECLINED.md).
 static void backdrop_damage(void)
 {
     if (g.page.tree == NULL || !g.ui.any_dirty)
@@ -12473,6 +17687,15 @@ static void backdrop_damage(void)
     os64_memcpy(list, g.ui.damage, (size_t)n * sizeof(list[0]));
     const os64_gui_rect_t v = g.view.bounds;
     flow_point_t scroll = scroll_now();
+    os64_gui_rect_t reached;
+    if (os64_rect_intersect(s_parts_reach, v, &reached)) {
+        os64_gui_rect_t page = {reached.x - v.x + g.sx, reached.y - v.y + g.sy, reached.w, reached.h};
+        os64_gui_rect_t wide = flow_backdrop_damage(g.page.tree, page, scroll), in;
+        os64_gui_rect_t at = {v.x + wide.x - g.sx, v.y + wide.y - g.sy, wide.w, wide.h};
+        if ((wide.x != page.x || wide.y != page.y || wide.w != page.w || wide.h != page.h) &&
+            os64_rect_intersect(at, v, &in) && in.w == v.w && in.h == v.h)
+            s_whole_charged = true;
+    }
     for (uint32_t i = 0; i < n; i++) {
         os64_gui_rect_t in;
         if (!os64_rect_intersect(list[i], v, &in))
@@ -12509,8 +17732,10 @@ static void videos_glass_published(void);
 // (paint_counted). What marked the view is this paint's, so it starts
 // again here. Each part is first widened to the backdrops it reaches. The
 // videos on planes decide their places around the render (the Videos on
-// planes section), and the publish carries them.
-static void glass_paint(void)
+// planes section), and the publish carries them. True when the paint was
+// forced whole (whole_take), for the display frame's motion
+// (motion_paint_counted).
+static bool glass_paint(void)
 {
     // The load's timeline and the thread reading time the whole of it as
     // drawing: the backdrops' marks, the kept drawings, the render and the
@@ -12519,10 +17744,9 @@ static void glass_paint(void)
     uint64_t tr_drawn = tr_now();
     backdrop_damage();
     os64_gui_rect_t damage[PAINT_DAMAGE_MAX];
-    WholeBy by = s_whole_by;
-    os64_gui_rect_t reach = s_parts_reach;
-    s_whole_by = WHOLE_PARTS;
-    s_parts_reach = (os64_gui_rect_t){0, 0, 0, 0};
+    WholeBy by;
+    os64_gui_rect_t reach;
+    bool forced = whole_take(&by, &reach);
     // One paint of the kept drawings for every part the view paints in it
     // (keep.h): a group asked about in two parts of one paint is not
     // asked about twice. One paint of the kept canvas pictures too
@@ -12554,7 +17778,7 @@ static void glass_paint(void)
         if (s_lt.on)
             yonder_lt_inside(&s_lt, YONDER_LT_IN_DRAWING, (uint64_t)(os64_micros() - drawn_from));
         tr_inside(YONDER_TR_IN_DRAWING, tr_drawn);
-        return;
+        return forced;
     }
     planes_hole(damage, count);
     planes_hides_let_go();
@@ -12569,6 +17793,41 @@ static void glass_paint(void)
     if (s_lt.on)
         yonder_lt_inside(&s_lt, YONDER_LT_IN_DRAWING, (uint64_t)(os64_micros() - drawn_from));
     tr_inside(YONDER_TR_IN_DRAWING, tr_drawn);
+    return forced;
+}
+
+// The view's paints (view_paint, view_damage_check) since the scratch they
+// borrow from last let go of what sat idle (scratch_let_go).
+static uint32_t s_scratch_paints;
+
+// Each paint counted since the last time ends for the paint scratch
+// (yonder_scratch_paint_end), which lets go of the buffers no paint used
+// in YONDER_SCRATCH_IDLE_PAINTS. A buffer of 128 KB or more goes back to
+// the kernel by an unmap, which on many CPUs can take a display frame's
+// time or more (DEBTS: batch TLB shootdowns), and what it frees no paint
+// in that while used, so it is the cost of whatever grew it (a scroll's
+// layers), never an animation's: this runs after the paint's measure has
+// closed (frame_paint_measured). It frees only idle buffers, never one
+// lent, so what runs between the paints and here may take and give
+// freely; what must not come between is a pointer kept to a buffer
+// already given back, which is idle and may be freed here.
+static void scratch_let_go(void)
+{
+    for (; s_scratch_paints > 0; s_scratch_paints--)
+        yonder_scratch_paint_end(g.paint_scratch);
+}
+
+// The window loop's paint for a display frame: `paint` measured on
+// `counter` (the window's paint, on the cycle counter), which the frame's
+// animations share (motion_paint_counted), and only after that measure the
+// scratch let go (scratch_let_go). Its frames are charged when the loop
+// asks motion_painted.
+static void frame_paint_measured(bool (*paint)(void), uint64_t (*counter)(void))
+{
+    uint64_t painted_from = counter();
+    bool forced = paint();
+    motion_paint_counted(counter_since(counter(), painted_from), forced);
+    scratch_let_go();
 }
 
 // What the window loop does before each paint: a whole view's paint shows
@@ -12608,19 +17867,36 @@ static void window_seen(void)
 
 static FormKind control_kind(const os64_page_control_t *c);
 
+// The widget's control in its Page's model (fw->page), -1 when the model no
+// longer lists one of its kind there.
 static int32_t widget_control(const FormWidget *fw)
 {
-    int32_t at = os64_page_control_for(page_model(&g.page), fw->node);
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), at);
+    const os64_page_t *model = page_model(fw->page);
+    int32_t at = os64_page_control_for(model, fw->node);
+    const os64_page_control_t *c = os64_page_control(model, at);
     return c != NULL && c->input != OS64_PAGE_INPUT_HIDDEN &&
            c->input != OS64_PAGE_INPUT_IMAGE && control_kind(c) == fw->kind ? at : -1;
 }
 
-static FormWidget *form_widget(int32_t control)
+// The widget of `p`'s control `control`, an index of `p`'s model: two
+// Pages' indices name different controls, so the widget is found by its
+// node and its Page, in `p`'s run of the list (forms_spans).
+static FormWidget *form_widget(const Page *p, int32_t control)
 {
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
-    for (int32_t i = 0; c != NULL && i < g.nfw; i++)
-        if (g.fw[i]->node == c->node)
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
+    int32_t end = p->fw_first + p->fw_count < g.nfw ? p->fw_first + p->fw_count : g.nfw;
+    for (int32_t i = p->fw_first; c != NULL && i < end; i++)
+        if (g.fw[i]->node == c->node && g.fw[i]->page == p)
+            return g.fw[i];
+    return NULL;
+}
+
+// The widget standing for `node`, a control of any document of the page on
+// screen's tree, NULL for none.
+static FormWidget *form_widget_of(const os64_html_node_t *node)
+{
+    for (int32_t i = 0; node != NULL && i < g.nfw; i++)
+        if (g.fw[i]->node == node)
             return g.fw[i];
     return NULL;
 }
@@ -12675,7 +17951,7 @@ static void button_caption(const os64_page_control_t *c, char *out, size_t cap)
 static const char *option_label(size_t i, void *user)
 {
     const FormWidget *fw = user;
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     return c != NULL && (int32_t)i < c->noptions && c->options[i].label != NULL
                ? c->options[i].label : "";
 }
@@ -12702,20 +17978,25 @@ static uint64_t options_signature(const os64_page_control_t *c)
 static bool option_enabled(size_t i, void *user)
 {
     const FormWidget *fw = user;
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     return c != NULL && (int32_t)i < c->noptions && !c->options[i].disabled;
 }
 
-static void form_send(int32_t control, os64_page_activation_t how);
+static void form_send(Page *p, int32_t control, os64_page_activation_t how);
+static void widget_input(const FormWidget *fw, InputKind kind, const os64_html_node_t *related, int32_t x,
+                         int32_t y, uint8_t was);
 
+// Enter in a field: its form's implicit submission, through the door of its
+// own document, the root's or a frame's (form_send).
 static void field_submitted(os64_ui_textfield_t *tf, void *user)
 {
     (void)tf;
+    const FormWidget *fw = user;
     if (scripts_live()) {
-        input_queue(IN_IMPLICIT, ((FormWidget *)user)->node, NULL, 0, 0, false);
+        widget_input(fw, IN_IMPLICIT, NULL, 0, 0, false);
         return;
     }
-    form_send(widget_control((FormWidget *)user), OS64_PAGE_ACTIVATE_IMPLICIT);
+    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_IMPLICIT);
 }
 
 // A person's edit changed a field: its `input` event (libui's on_change).
@@ -12723,7 +18004,7 @@ static void field_changed(os64_ui_textfield_t *tf, void *user)
 {
     (void)tf;
     if (scripts_live())
-        input_queue(IN_INPUT, ((FormWidget *)user)->node, NULL, 0, 0, false);
+        widget_input(user, IN_INPUT, NULL, 0, 0, false);
 }
 
 static void field_cancelled(os64_ui_textfield_t *tf, void *user)
@@ -12735,37 +18016,59 @@ static void field_cancelled(os64_ui_textfield_t *tf, void *user)
 
 static void forms_sync_from_model(bool text);
 
+// The program's form state and document counts (os64_page_state_epoch,
+// os64_html_versions_moved) when script_rebuild last compared the frames'
+// form states, and how many frames that compare has visited. A person's own
+// write through a widget (forms_flush's text, check_changed's tick,
+// option_chosen's choice) is not a move the compare must look for, since
+// the widgets already show it: so when the compare had seen every move
+// before the write, the epoch it last saw is taken again after it, which
+// leaves script_rebuild no frame to visit for that write, in a frame or the
+// page's own.
+static uint64_t s_forms_epoch, s_forms_docs, s_forms_frame_visits;
+
 // A tick: the model's, then every tick's again — a radio's group is
-// libpage's, so picking one may have cleared others.
+// libpage's, so picking one may have cleared others, and every widget is
+// synced from the model, which is what lets the tick be counted out of
+// the frames' compare (s_forms_epoch).
 static void check_changed(os64_ui_checkbox_t *cb, void *user)
 {
     if (s_pointer_replay) { forms_sync_from_model(false); return; }
     const FormWidget *fw = user;
     uint8_t was = 0;
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    os64_page_t *model = page_model(fw->page);
+    const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
     if (c != NULL)
         was = (c->checked ? WAS_CHECKED : 0) | (c->indeterminate ? WAS_INDETERMINATE : 0);
-    if (os64_page_set_checked(page_model(&g.page), widget_control(fw), cb->checked) < 0)
+    bool seen = os64_page_state_epoch() == s_forms_epoch;
+    if (os64_page_set_checked(model, widget_control(fw), cb->checked) < 0)
         status_rest("the page keeps that one as it is");
+    if (seen)
+        s_forms_epoch = os64_page_state_epoch();
     forms_sync_from_model(false);
     // The box changed before its click, as HTML's legacy-pre-activation
     // behaviour has it; the click may still put it back (inputs_run).
     if (scripts_live())
-        input_queue(IN_CHECK, fw->node, NULL, g.pointer_x, g.pointer_y, was);
+        widget_input(fw, IN_CHECK, NULL, g.pointer_x, g.pointer_y, was);
 }
 
 // A listbox's row chosen, or a dropdown's value changed: the model's choice,
 // then the page's `input` and `change` (IN_LIST). A dropdown calls it only
 // for a new value, never for a commit of the value it had. A choice the
 // model refuses (an option disabled since the list was drawn) changes
-// nothing, and the widget is synced back to what the model holds.
+// nothing, and the widget is synced back to what the model holds. Either
+// way every widget is synced, so the choice is counted out of the frames'
+// compare (s_forms_epoch).
 static void option_chosen(const FormWidget *fw, int selected)
 {
+    bool seen = os64_page_state_epoch() == s_forms_epoch;
     bool chosen = selected >= 0 &&
-        os64_page_set_chosen(page_model(&g.page), widget_control(fw), (int32_t)selected, true) >= 0;
+        os64_page_set_chosen(page_model(fw->page), widget_control(fw), (int32_t)selected, true) >= 0;
+    if (seen)
+        s_forms_epoch = os64_page_state_epoch();
     forms_sync_from_model(false);
     if (chosen && scripts_live())
-        input_queue(IN_LIST, fw->node, NULL, 0, 0, false);
+        widget_input(fw, IN_LIST, NULL, 0, 0, false);
 }
 
 static void list_changed(os64_ui_listbox_t *list, void *user)
@@ -12778,20 +18081,22 @@ static void drop_changed(os64_ui_dropdown_t *drop, void *user)
     option_chosen(user, drop->selected);
 }
 
-// A form reset, by a reset button or a script's reset(): libpage puts the
-// values back, and this form's unflushed edits go even when its native
-// values were already defaults. Other forms keep their editor state.
-static void form_reset(int32_t form)
+// A form of `p`'s reset, by a reset button or a script's reset(): libpage
+// puts the values back, and this form's unflushed edits go even when its
+// native values were already defaults. Other forms keep their editor state,
+// and so do other documents' forms, whose indices are their models'.
+static void form_reset(Page *p, int32_t form)
 {
-    int64_t result = os64_page_reset(page_model(&g.page), form);
+    int64_t result = os64_page_reset(page_model(p), form);
     if (result < 0) {
         status_rest(os64_page_reason_name((os64_page_reason_t)-result));
         return;
     }
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *editor = g.fw[i];
-        const os64_page_control_t *control =
-            os64_page_control(page_model(&g.page), widget_control(editor));
+        if (editor->page != p)
+            continue;
+        const os64_page_control_t *control = os64_page_control(page_model(p), widget_control(editor));
         if (control != NULL && control->form == form &&
             (editor->kind == FW_TEXT || editor->kind == FW_PASSWORD))
             editor->presented = false;
@@ -12800,12 +18105,13 @@ static void form_reset(int32_t form)
 }
 
 static const os64_html_node_t *element_at(int32_t x, int32_t y, const os64_html_node_t **link);
+static const os64_html_node_t *element_at_in(const Page *p, int32_t x, int32_t y);
 
-// What a button's click is dispatched at: the element under the pointer
-// when the pointer pressed it and is inside it, as other browsers target a
-// click on a button's icon at the icon and let it bubble; else the button
-// itself (a face's button holds no element, and a key's press is the
-// focused button's, wherever the pointer rests).
+// What a button's click is dispatched at: the element of the button's
+// document under the pointer when the pointer pressed it and is inside it,
+// as other browsers target a click on a button's icon at the icon and let
+// it bubble; else the button itself (a face's button holds no element, and
+// a key's press is the focused button's, wherever the pointer rests).
 static const os64_html_node_t *button_target(const FormWidget *fw)
 {
     if (!s_pointer_activation)
@@ -12813,28 +18119,31 @@ static const os64_html_node_t *button_target(const FormWidget *fw)
     os64_gui_rect_t r = fw->w->bounds;
     if (g.pointer_x < r.x || g.pointer_y < r.y || g.pointer_x >= r.x + r.w || g.pointer_y >= r.y + r.h)
         return fw->node;
-    const os64_html_node_t *at = element_at(g.pointer_x, g.pointer_y, NULL);
-    for (const os64_html_node_t *n = at; n != NULL; n = os64_html_flat_parent(page_doc(&g.page), n))
+    const os64_html_node_t *at = element_at_in(fw->page, g.pointer_x, g.pointer_y);
+    for (const os64_html_node_t *n = at; n != NULL; n = os64_html_flat_parent(page_doc(fw->page), n))
         if (n == fw->node)
             return at;
     return fw->node;
 }
 
+// A button pressed with no page scripts: a reset button resets its form,
+// any other submits it, each in its own document, the root's or a frame's
+// (form_send).
 static void button_clicked(os64_ui_widget_t *w, void *user)
 {
     if (s_pointer_replay) return;
     (void)w;
     const FormWidget *fw = user;
     if (scripts_live()) {
-        input_queue(IN_BUTTON, fw->node, button_target(fw), g.pointer_x, g.pointer_y, false);
+        widget_input(fw, IN_BUTTON, button_target(fw), g.pointer_x, g.pointer_y, false);
         return;
     }
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), widget_control(fw));
+    const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
     if (c != NULL && c->resets) {
-        form_reset(c->form);
+        form_reset(fw->page, c->form);
         return;
     }
-    form_send(widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);
+    form_send(fw->page, widget_control(fw), OS64_PAGE_ACTIVATE_CONTROL);
 }
 
 // A password field shows one bullet per character of the value yonder keeps.
@@ -12865,10 +18174,9 @@ static size_t editor_value(const FormWidget *fw, const os64_page_control_t *c, c
 // successful reset replace them; unrelated scripts preserve caret/selection.
 static void forms_sync_from_model(bool text)
 {
-    const os64_page_t *model = page_model(&g.page);
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
-        const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
+        const os64_page_control_t *c = os64_page_control(page_model(fw->page), widget_control(fw));
         if (c == NULL) {
             os64_ui_set_enabled(&g.ui, fw->w, false);
             continue;
@@ -13032,7 +18340,7 @@ static FieldSelection field_selection(const FormWidget *fw)
 // input) or one that cannot be read now.
 static bool record_selection(const FormWidget *fw, FieldSelection *out)
 {
-    os64_page_state_t *state = os64_page_shared_state(page_model(&g.page));
+    os64_page_state_t *state = os64_page_shared_state(page_model(fw->page));
     out->writes = os64_page_node_selection_writes(state, fw->node);
     return os64_page_node_selection(state, fw->node, &out->start, &out->end, &out->direction) == 0;
 }
@@ -13062,7 +18370,7 @@ static void field_selection_push(FormWidget *fw, bool written)
     FieldSelection now = field_selection(fw);
     if (!written && same_selection(now, fw->field_seen))
         return;
-    os64_page_state_t *state = os64_page_shared_state(page_model(&g.page));
+    os64_page_state_t *state = os64_page_shared_state(page_model(fw->page));
     (void)os64_page_node_set_selection(state, fw->node, now.start, now.end, now.direction);
     field_selection_note(fw);
 }
@@ -13116,12 +18424,14 @@ static void forms_pull_selections(void)
 
 // Flush before script and activation so the binding observes a person's edit
 // and where the person left the caret. A stale/refused edit keeps its buffer
-// and reports the native refusal.
+// and reports the native refusal. The person's write is not a move the
+// frames' compare must look for (s_forms_epoch): the widget it came from
+// already shows it, and the flush notes what the model holds (model_text).
 static void forms_flush(void)
 {
-    os64_page_t *model = page_model(&g.page);
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
+        os64_page_t *model = page_model(fw->page);
         const os64_page_control_t *c = os64_page_control(model, widget_control(fw));
         if (c == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))
             continue;
@@ -13131,7 +18441,10 @@ static void forms_flush(void)
         // change, but its selection still is.
         bool written = false;
         if (!c->readonly && !c->disabled && (n != fw->synced_len || os64_memcmp(v, fw->synced, n) != 0)) {
+            bool seen = os64_page_state_epoch() == s_forms_epoch;
             int64_t result = os64_page_set_text(model, widget_control(fw), v, n);
+            if (seen)
+                s_forms_epoch = os64_page_state_epoch();
             if (result < 0) {
                 status_rest(os64_page_reason_name((os64_page_reason_t)-result));
                 continue;
@@ -13147,64 +18460,83 @@ static void forms_flush(void)
     }
 }
 
-// Sends a form: the button pressed (CONTROL) or Enter in a field (IMPLICIT).
-// libpage decides what goes and where; libway judges it; an INVALID
-// refusal puts the focus on the control that failed and its validation
-// message on the status line. `kind` is how the
-// reply comes: a new way, or a refresh when a script sends the form before
-// its page has completely loaded (navigation_perform). `by` is whether a
-// person sent it or the page's script did. `validated`: the page's scripts
-// validated it before its submit event, and the model does not again.
-static void form_send_as(int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
-                         bool validated)
+// Why the model refused a submission of document `p`'s form (`request`),
+// said: a refusal on its record, an invalid control's own sentence in the
+// status line with the focus on its widget, or the reason's name.
+static void form_refusal_say(Page *p, const os64_page_request_t *request)
+{
+    // A button with no form, or one whose type submits nothing, does
+    // nothing by HTML's own rule: on a page whose scripts run, what it
+    // does is theirs, and saying it refused would be wrong. Without
+    // scripts the sentence is why nothing happened.
+    bool scripts_own_it = scripts_live() && (request->reason == OS64_PAGE_REASON_NO_FORM ||
+                                             request->reason == OS64_PAGE_REASON_NO_SUBMISSION);
+    const os64_page_control_t *invalid = request->reason == OS64_PAGE_REASON_INVALID
+        ? os64_page_control(page_model(p), request->control) : NULL;
+    char sentence[256];
+    uint32_t flags = 0;
+    if (reason_refuses(request->reason))
+        say_failed(p == &g.page ? g.page.diag : frames_diag(p), "form refused",
+                   os64_page_reason_name(request->reason));
+    else if (invalid != NULL &&
+             os64_page_node_validity(os64_page_shared_state(page_model(p)), invalid->node, NULL, NULL, &flags) >= 0 &&
+             os64_page_node_validation_message(os64_page_shared_state(page_model(p)), invalid->node, flags, sentence,
+                                               sizeof(sentence)) >= 0 &&
+             sentence[0] != '\0')
+        // The control's own sentence, as the page's report says it.
+        status_rest(sentence);
+    else if (!scripts_own_it)
+        status_rest(os64_page_reason_name(request->reason));
+    FormWidget *failed = request->reason == OS64_PAGE_REASON_INVALID ? form_widget(p, request->control) : NULL;
+    if (failed != NULL && !failed->w->hidden)
+        os64_ui_set_focus(&g.ui, failed->w);
+}
+
+// The door of a submission of a form of document `p`, the root's or a
+// frame's: by `control`, a button pressed or a key on it (CONTROL), Enter
+// in a field (IMPLICIT), or a script's submission of the form `control`
+// names (FORM). libpage decides whether it is sent, what goes and where:
+// its validation, the rules of implicit submission, a control with no
+// form. The root's goes to libway, which judges it; `kind` is how the reply
+// comes, a new way or a refresh when a script sends the form before its
+// page has completely loaded (navigation_perform), and `by` is whether a
+// person sent it or the page's script did. A frame's navigation is not
+// built (IFRAME_TRACKER.csv, F.10.3), so what a frame would send, a
+// fragment of its own among it, is recorded (frame_form_record) and sends
+// nothing. A refusal is said in the document it is of (form_refusal_say),
+// the focus on an invalid control's widget in a frame as at the root,
+// unless `quiet`: a frame's binding ran the click's activation and
+// reported its own validation (frame_click_record). `validated`: the page's
+// scripts validated it before its submit event, and the model does not
+// again.
+static void frame_form_record(Page *c, os64_page_activation_t how);
+static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
+                         bool validated, bool quiet)
 {
     forms_flush();
     os64_page_what_t what = {how, control, 0, 0};
     os64_page_request_t request;
-    os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(&g.page), what, &request)
-                                            : os64_page_activate(page_model(&g.page), what, &request);
-    if (verdict == OS64_PAGE_NAVIGATE) {
+    os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(p), what, &request)
+                                            : os64_page_activate(page_model(p), what, &request);
+    if (verdict == OS64_PAGE_NAVIGATE && p == &g.page) {
         g.chain = 0;
-        request_navigate(&request, kind, WAY_ASK_SEND, g.page.way.url, by, g.page.diag);
+        request_navigate(&request, kind, WAY_ASK_SEND, g.page.way.url, NULL, by, g.page.diag);
         return;
     }
-    if (verdict == OS64_PAGE_FRAGMENT) {
+    if (p != &g.page && (verdict == OS64_PAGE_NAVIGATE || verdict == OS64_PAGE_FRAGMENT))
+        frame_form_record(p, how);
+    else if (verdict == OS64_PAGE_FRAGMENT)
         scroll_to_node(request.anchor);
-    } else {
-        // A button with no form, or one whose type submits nothing, does
-        // nothing by HTML's own rule: on a page whose scripts run, what it
-        // does is theirs, and saying it refused would be wrong. Without
-        // scripts the sentence is why nothing happened.
-        bool scripts_own_it = scripts_live() && (request.reason == OS64_PAGE_REASON_NO_FORM ||
-                                                 request.reason == OS64_PAGE_REASON_NO_SUBMISSION);
-        const os64_page_control_t *invalid = request.reason == OS64_PAGE_REASON_INVALID
-            ? os64_page_control(page_model(&g.page), request.control) : NULL;
-        char sentence[256];
-        uint32_t flags = 0;
-        if (reason_refuses(request.reason))
-            say_failed(g.page.diag, "form refused", os64_page_reason_name(request.reason));
-        else if (invalid != NULL &&
-                 os64_page_node_validity(os64_page_shared_state(page_model(&g.page)), invalid->node, NULL, NULL,
-                                         &flags) >= 0 &&
-                 os64_page_node_validation_message(os64_page_shared_state(page_model(&g.page)), invalid->node,
-                                                   flags, sentence, sizeof(sentence)) >= 0 &&
-                 sentence[0] != '\0')
-            // The control's own sentence, as the page's report says it.
-            status_rest(sentence);
-        else if (!scripts_own_it)
-            status_rest(os64_page_reason_name(request.reason));
-        FormWidget *failed = request.reason == OS64_PAGE_REASON_INVALID
-                                 ? form_widget(request.control) : NULL;
-        if (failed != NULL && !failed->w->hidden)
-            os64_ui_set_focus(&g.ui, failed->w);
-    }
+    else if (!quiet)
+        form_refusal_say(p, &request);
     os64_page_request_free(&request);
 }
 
-// A form a person sent: a button pressed, Enter in a field.
-static void form_send(int32_t control, os64_page_activation_t how)
+// A form of document `p`'s a person sent: a button pressed, Enter in a
+// field.
+static void form_send(Page *p, int32_t control, os64_page_activation_t how)
 {
-    form_send_as(control, how, NAV_GO, WAY_BY_PERSON, false);
+    form_send_as(p, control, how, NAV_GO, WAY_BY_PERSON, false, false);
 }
 
 // The byte offset in a password's value of its `chars`th character, the
@@ -13286,11 +18618,20 @@ static FormKind control_kind(const os64_page_control_t *c)
     return c->input == OS64_PAGE_INPUT_PASSWORD ? FW_PASSWORD : FW_TEXT;
 }
 
+// A widget let go: the focus passes to the view when it held it, and a
+// press it holds (libui's grab) or the hover it shows ends; a gesture
+// anywhere else in the window (the window's scroll bar dragged, a press on
+// a widget that stays) is left alone, so a frame that navigates or loses a
+// control cuts off no drag of the person's elsewhere. libui's header
+// publishes which widget holds the grab and the hover.
 static void widget_destroy(FormWidget *fw)
 {
     if (fw->w == g.ui.focus)
         os64_ui_set_focus(&g.ui, &g.view);
-    os64_ui_cancel_gestures(&g.ui);
+    if (g.ui.grab == fw->w)
+        os64_ui_cancel_gestures(&g.ui);
+    else if (g.ui.hover == fw->w)
+        os64_ui_clear_hover(&g.ui);
     os64_ui_widget_t *w = fw->w;
     if (w->cls != NULL && w->cls->destroy != NULL)
         w->cls->destroy(w);
@@ -13300,82 +18641,202 @@ static void widget_destroy(FormWidget *fw)
     os64_free(fw);
 }
 
-// Build a new list beside the old. Surviving widgets keep their addresses;
-// allocation refusal leaves the old list available, resolved by native node.
-static void forms_build(void)
+// Whether node `n` comes before node `m` in tree order, both of one
+// document: the deeper lifted to the other's depth, then both to the
+// children of one parent, whose siblings are walked from `n`'s. It costs
+// both depths and the siblings walked, and is asked only where the widget
+// list is rebuilt for a tree with a frame's controls (forms_run), which a
+// key, a paint or a pass does only when a tree's controls changed;
+// s_forms_tree_compares counts the asks. Nodes of
+// two trees (a frame element in a shadow tree, a control in the light
+// one) meet at no parent, and answer false (DEBTS.md).
+static uint64_t s_forms_tree_compares;
+static bool node_precedes(const os64_html_node_t *n, const os64_html_node_t *m)
 {
+    s_forms_tree_compares++;
+    int32_t dn = 0, dm = 0;
+    for (const os64_html_node_t *a = n; a->parent != NULL; a = a->parent)
+        dn++;
+    for (const os64_html_node_t *b = m; b->parent != NULL; b = b->parent)
+        dm++;
+    const os64_html_node_t *a = n, *b = m;
+    for (; dn > dm; dn--)
+        a = a->parent;
+    for (; dm > dn; dm--)
+        b = b->parent;
+    if (a == b)
+        return a == n && n != m;        // `n` holds `m`: it comes first
+    while (a->parent != b->parent) {
+        a = a->parent;
+        b = b->parent;
+    }
+    if (a->parent == NULL)
+        return false;
+    for (const os64_html_node_t *s = a->next; s != NULL; s = s->next)
+        if (s == b)
+            return true;
+    return false;
+}
+
+// Whether frame `c`, or a frame inside it, counts controls and has a tree
+// to place their widgets in, and is not gone for input
+// (page_gone_for_input).
+static bool frame_has_controls(const Page *c)
+{
+    for (const Page *p = c; p != NULL; p = frames_next_in(c, p))
+        if (p->form_controls > 0 && p->tree != NULL && !page_gone_for_input(p))
+            return true;
+    return false;
+}
+
+// The most frames of one Page a run splices at their elements' places;
+// any past it follow the Page's own controls, in the Page tree's order.
+#define FORMS_SPLICE_MAX WAY_FRAME_TREE_MAX
+
+static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth);
+
+// One control of `p`'s model, index `at`, into the run: its widget kept
+// when it has one of its kind, else made at its box in `p`'s tree. False
+// on no memory.
+static bool forms_one(Page *p, int32_t at, FormWidget **fresh, int32_t *n)
+{
+    const os64_page_control_t *c = os64_page_control(page_model(p), at);
+    if (c == NULL || c->input == OS64_PAGE_INPUT_IMAGE || c->input == OS64_PAGE_INPUT_HIDDEN)
+        return true;
+    for (int32_t j = 0; j < *n; j++)
+        if (fresh[j]->node == c->node)
+            return true;
+    FormKind kind = control_kind(c);
+    FormWidget *fw = form_widget(p, at);
+    if (fw != NULL && fw->kind == kind) {
+        fresh[(*n)++] = fw;
+        return true;
+    }
+    const flow_box_t *box = flow_box_for(p->tree, c->node);
+    if (box == NULL || box->control < 0)
+        return true;
+    fw = os64_calloc(1, sizeof(*fw));
+    if (fw == NULL)
+        return false;
+    fw->node = c->node;
+    fw->page = p;
+    fw->document = page_doc(p);
+    os64_html_hold(fw->document, fw->node);
+    fw->kind = kind;
+    switch (kind) {
+    case FW_LIST:
+        os64_ui_listbox(&fw->u.list, (size_t)c->noptions, option_label, list_changed, fw);
+        fw->w = &fw->u.list.w;
+        break;
+    case FW_DROPDOWN:
+        os64_ui_dropdown(&fw->u.drop, (size_t)c->noptions, option_label, drop_changed, fw);
+        fw->u.drop.enabled = option_enabled;
+        fw->w = &fw->u.drop.w;
+        break;
+    case FW_BUTTON:
+    case FW_FILE:
+        button_caption(c, fw->text, sizeof(fw->text));
+        os64_ui_button(&fw->u.button, fw->text, button_clicked, fw);
+        fw->w = &fw->u.button;
+        break;
+    case FW_CHECK:
+        os64_ui_checkbox(&fw->u.check, "", c->checked, check_changed, fw);
+        fw->w = &fw->u.check.w;
+        break;
+    case FW_TEXT:
+    case FW_PASSWORD:
+        os64_ui_textfield(&fw->u.field, fw->text, sizeof(fw->text), field_submitted,
+                          field_cancelled, fw);
+        fw->u.field.on_change = field_changed;
+        fw->w = &fw->u.field.w;
+        break;
+    }
+    fw->w->hidden = true;
+    fresh[(*n)++] = fw;
+    os64_ui_widget_app_face(&g.ui, fw->w, true); // page face, like the layout
+    return true;
+}
+
+// `p`'s run: its controls in its model's order (tree order), each frame of
+// its with controls (frame_has_controls) spliced in, its own run first,
+// before the first of `p`'s controls its element precedes, so Tab enters a
+// frame after the control before its iframe and leaves to the one after.
+// The frames are put in their elements' tree order first. A Page with no
+// frame with controls makes no compare. False on no memory.
+static bool forms_run(Page *p, FormWidget **fresh, int32_t *n, int32_t depth)
+{
+    const os64_page_t *model = page_model(p);
+    int32_t boxes = model != NULL ? os64_page_ncontrols(model) : 0;
+    Page *frames[FORMS_SPLICE_MAX];
+    int32_t nf = 0;
+    bool past = false;
+    for (Page *c = depth < FRAME_PAINT_DEPTH && g.page.frames_with_controls > 0 ? p->first_child : NULL; c != NULL;
+         c = c->next_sibling) {
+        if (c->frame_going || c->tree == NULL || !frame_has_controls(c))
+            continue;
+        if (nf == FORMS_SPLICE_MAX) {
+            past = true;
+            continue;
+        }
+        int32_t k = nf++;
+        for (; k > 0 && node_precedes(c->frame, frames[k - 1]->frame); k--)
+            frames[k] = frames[k - 1];
+        frames[k] = c;
+    }
+    int32_t next = 0;
+    for (int32_t i = 0; i < boxes; i++) {
+        const os64_page_control_t *c = os64_page_control(model, i);
+        while (c != NULL && next < nf && node_precedes(frames[next]->frame, c->node))
+            if (!forms_run(frames[next++], fresh, n, depth + 1))
+                return false;
+        if (!forms_one(p, i, fresh, n))
+            return false;
+    }
+    while (next < nf)
+        if (!forms_run(frames[next++], fresh, n, depth + 1))
+            return false;
+    for (Page *c = past ? p->first_child : NULL; c != NULL; c = c->next_sibling) {
+        bool spliced = false;
+        for (int32_t k = 0; k < nf; k++)
+            spliced |= frames[k] == c;
+        if (!spliced && !c->frame_going && c->tree != NULL && frame_has_controls(c) &&
+            !forms_run(c, fresh, n, depth + 1))
+            return false;
+    }
+    return true;
+}
+
+// Build a new list beside the old: the page on screen's run (forms_run),
+// with its frames' controls spliced in at their iframes' places while any
+// frame of its tree counts controls (frames_with_controls); then placed and
+// synced. Surviving widgets keep their addresses; allocation refusal leaves
+// the old list available, resolved by native node. The list and its new
+// widgets (forms_one) are allocated by this build; s_forms_lists counts
+// the builds.
+static uint64_t s_forms_lists;
+static void forms_widgets(void)
+{
+    s_forms_lists++;
     const os64_page_t *model = page_model(&g.page);
     int32_t boxes = model != NULL ? os64_page_ncontrols(model) : 0;
+    for (const Page *c = g.page.frames_with_controls > 0 ? frames_next_in(&g.page, &g.page) : NULL; c != NULL;
+         c = frames_next_in(&g.page, c))
+        if (c->tree != NULL && page_model(c) != NULL)
+            boxes += os64_page_ncontrols(page_model(c));     // every run forms_run may make
     FormWidget **fresh = boxes > 0 ? os64_calloc((size_t)boxes, sizeof(*fresh)) : NULL;
     if (boxes > 0 && fresh == NULL)
         goto refused;
     int32_t n = 0;
-    for (int32_t i = 0; i < boxes; i++) {
-        const os64_page_control_t *c = os64_page_control(model, i);
-        int32_t at = i;
-        if (c == NULL || c->input == OS64_PAGE_INPUT_IMAGE || c->input == OS64_PAGE_INPUT_HIDDEN)
-            continue;
-        bool duplicate = false;
-        for (int32_t j = 0; j < n; j++)
-            duplicate |= fresh[j]->node == c->node;
-        if (duplicate)
-            continue;
-        FormKind kind = control_kind(c);
-        FormWidget *fw = form_widget(at);
-        if (fw != NULL && fw->kind == kind) {
-            fresh[n++] = fw;
-            continue;
+    if (!forms_run(&g.page, fresh, &n, 0)) {
+        for (int32_t j = 0; j < n; j++) {
+            bool kept = false;
+            for (int32_t k = 0; k < g.nfw; k++)
+                kept |= fresh[j] == g.fw[k];
+            if (!kept)
+                widget_destroy(fresh[j]);
         }
-        const flow_box_t *box = flow_box_for(g.page.tree, c->node);
-        if (box == NULL || box->control < 0)
-            continue;
-        fw = os64_calloc(1, sizeof(*fw));
-        if (fw == NULL) {
-            for (int32_t j = 0; j < n; j++) {
-                bool kept = false;
-                for (int32_t k = 0; k < g.nfw; k++)
-                    kept |= fresh[j] == g.fw[k];
-                if (!kept)
-                    widget_destroy(fresh[j]);
-            }
-            os64_free(fresh);
-            goto refused;
-        }
-        fw->node = c->node;
-        fw->document = page_doc(&g.page);
-        os64_html_hold(fw->document, fw->node);
-        fw->kind = kind;
-        switch (kind) {
-        case FW_LIST:
-            os64_ui_listbox(&fw->u.list, (size_t)c->noptions, option_label, list_changed, fw);
-            fw->w = &fw->u.list.w;
-            break;
-        case FW_DROPDOWN:
-            os64_ui_dropdown(&fw->u.drop, (size_t)c->noptions, option_label, drop_changed, fw);
-            fw->u.drop.enabled = option_enabled;
-            fw->w = &fw->u.drop.w;
-            break;
-        case FW_BUTTON:
-        case FW_FILE:
-            button_caption(c, fw->text, sizeof(fw->text));
-            os64_ui_button(&fw->u.button, fw->text, button_clicked, fw);
-            fw->w = &fw->u.button;
-            break;
-        case FW_CHECK:
-            os64_ui_checkbox(&fw->u.check, "", c->checked, check_changed, fw);
-            fw->w = &fw->u.check.w;
-            break;
-        case FW_TEXT:
-        case FW_PASSWORD:
-            os64_ui_textfield(&fw->u.field, fw->text, sizeof(fw->text), field_submitted,
-                              field_cancelled, fw);
-            fw->u.field.on_change = field_changed;
-            fw->w = &fw->u.field.w;
-            break;
-        }
-        fw->w->hidden = true;
-        fresh[n++] = fw;
-        os64_ui_widget_app_face(&g.ui, fw->w, true); // page face, like the layout
+        os64_free(fresh);
+        goto refused;
     }
     for (int32_t i = 0; i < g.nfw; i++) {
         bool kept = false;
@@ -13388,16 +18849,49 @@ static void forms_build(void)
     g.fw = fresh;
     g.nfw = n;
     page_widgets_chain();
+    forms_spans();
     forms_place();
     forms_sync_from_model(true);
-    players_build();
-    posters_register();
     return;
 refused:
     say_failed(g.page.diag, "controls", "Out of memory making this page's controls; existing controls are kept.");
     forms_sync_from_model(true);
+}
+
+// The page on screen's controls and players built (forms_widgets,
+// players_build) and its posters registered: after its layout.
+static void forms_build(void)
+{
+    forms_widgets();
     players_build();
     posters_register();
+}
+
+// THE FRAMES' CONTROLS' STEP, after the frames' layouts: two flags compared
+// while nothing is owed. A build owed (frame_forms_count) makes the widget
+// list again, which places it; a place owed (a frame's view or boxes moved
+// or its tree went: frame_forms_moved) places the widgets of each frame
+// marked as owing it and of the frames inside it, and no other's.
+static uint64_t s_frame_forms_builds, s_frame_forms_places;
+static void frame_controls_place(Page *c, os64_gui_rect_t v);
+static void forms_frames_turn(void)
+{
+    if (!s_frame_forms_build && !s_frame_forms_place)
+        return;
+    bool build = s_frame_forms_build;
+    s_frame_forms_build = s_frame_forms_place = false;
+    if (build) {
+        s_frame_forms_builds++;
+        forms_widgets();
+        return;
+    }
+    s_frame_forms_places++;
+    pointer_geometry_changed();
+    for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(&g.page, &g.page) : NULL; c != NULL;
+         c = (Page *)frames_next_in(&g.page, c))
+        if (c->fw_place_owed)
+            for (Page *q = c; q != NULL; q = (Page *)frames_next_in(c, q))
+                frame_controls_place(q, g.view.bounds);
 }
 
 // Every control's widget at its box on the glass, clipped to the page view
@@ -13419,9 +18913,9 @@ refused:
 // where the control is and takes its clicks, its focus and its keys as any
 // control's does, painting nothing (unpainted_class), so a click ticks it
 // and Space ticks it again, with every event a script listens for.
-static bool gadget(const flow_box_t *b, int32_t control)
+static bool gadget(const Page *p, const flow_box_t *b, int32_t control)
 {
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
     return b->unpainted && c != NULL && c->form < 0 && (c->name == NULL || c->name[0] == '\0');
 }
 
@@ -13445,56 +18939,180 @@ static const os64_ui_class_t *unpainted_class(const os64_ui_class_t *cls)
     return &copies[n++];
 }
 
-static void forms_place(void)
+// One widget at window rect (x, y, w, h) of box `b`, clipped to `clip` in
+// the window: shown when some of it is in the clip and `reachable` (its
+// control not covered in its own document), hidden otherwise.
+static void control_place(FormWidget *fw, const flow_box_t *b, int64_t x, int64_t y, int32_t w, int32_t h,
+                          os64_gui_rect_t clip, bool reachable)
+{
+    if (fw->own_class == NULL)
+        fw->own_class = fw->w->cls;
+    const os64_ui_class_t *cls = fw->own_class;
+    // A button the page draws is laid out, not replaced, and its widget
+    // rides over it unpainted, as a gadget's does (STYLED_BUTTONS.md).
+    if (gadget(fw->page, b, widget_control(fw)) || !b->replaced)
+        cls = unpainted_class(fw->own_class);
+    bool shown = x < (int64_t)clip.x + clip.w && y < (int64_t)clip.y + clip.h && x + w > clip.x &&
+                 y + h > clip.y && w > 0 && h > 0 && clip.w > 0 && clip.h > 0 && reachable && cls != NULL;
+    fw->w->clipped = true;
+    fw->w->clip = clip;
+    if (cls != NULL && cls != fw->w->cls) {
+        fw->w->cls = cls;
+        control_mark(fw);
+    }
+    os64_gui_rect_t r = {clamp32(x), clamp32(y), w, h};
+    if (!shown) {
+        if (!fw->w->hidden)
+            control_hidden(fw, true);
+        fw->w->bounds = r;          // a field scrolls its text by its width
+        return;
+    }
+    bool moved = r.x != fw->w->bounds.x || r.y != fw->w->bounds.y ||
+                 r.w != fw->w->bounds.w || r.h != fw->w->bounds.h;
+    if (moved && !fw->w->hidden)
+        control_mark(fw);
+    fw->w->bounds = r;
+    if (fw->w->hidden)
+        control_hidden(fw, false);
+    else if (moved)
+        control_mark(fw);
+}
+
+// The box of a widget's control in its Page's tree, NULL (and the widget
+// hidden) when there is none to place it at.
+static const flow_box_t *control_box(FormWidget *fw)
+{
+    const flow_box_t *b = fw->page->tree != NULL ? flow_box_for(fw->page->tree, fw->node) : NULL;
+    if (b == NULL || b->control < 0 || widget_control(fw) < 0) {
+        if (!fw->w->hidden)
+            control_hidden(fw, true);
+        return NULL;
+    }
+    return b;
+}
+
+// Frame `c`'s widgets placed: the climb (frame_climb_take) taken once for
+// all of them, and with it the window rect the frame's view shows in, cut
+// on the way to each frame's view less its own bars (frame_view_unbarred)
+// and to the window's view, which clips each of them, so no widget draws
+// over a frame's bar or takes a press there; each control's rect in its
+// document placed up the climb to the window (frame_climb_place), and
+// hidden when the frame is not the page on screen's or not laid out, when
+// nothing of it is in the clip, or when the pointer cannot reach the
+// control at the centre of what is seen of it (frame_control_reachable),
+// in its own document or any round it. A frame with no widget of its own
+// is not climbed; its widgets are found in its run of the list
+// (forms_spans). What hid them for want of the view is kept (Page.fw_off)
+// for a scroll of the root alone (forms_place_scrolled).
+static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os64_html_node_t *node, int32_t x,
+                                    int32_t y);
+static void frame_controls_place(Page *c, os64_gui_rect_t v)
+{
+    c->fw_place_owed = false;
+    if (c->fw_own == 0)
+        return;
+    c->fw_places++;
+    FrameClimb k;
+    int64_t cut[4] = {0, 0, 0, 0};
+    bool climbed = c->tree != NULL && page_root(c) == &g.page && frame_climb_take(c, &k) == CLIMB_TAKEN;
+    bool in = climbed && frame_climb_rect(&k, NULL, cut, true);
+    c->fw_off_always = !in;
+    c->fw_cut[0] = cut[0], c->fw_cut[1] = cut[1], c->fw_cut[2] = cut[2], c->fw_cut[3] = cut[3];
+    c->fw_cut_sx = g.sx, c->fw_cut_sy = g.sy;
+    os64_gui_rect_t clip = {0, 0, 0, 0};
+    if (in) {
+        int64_t x0 = (int64_t)v.x + cut[0] - g.sx, y0 = (int64_t)v.y + cut[1] - g.sy;
+        int64_t x1 = (int64_t)v.x + cut[2] - g.sx, y1 = (int64_t)v.y + cut[3] - g.sy;
+        x0 = x0 < v.x ? v.x : x0, y0 = y0 < v.y ? v.y : y0;
+        x1 = x1 > (int64_t)v.x + v.w ? (int64_t)v.x + v.w : x1;
+        y1 = y1 > (int64_t)v.y + v.h ? (int64_t)v.y + v.h : y1;
+        in = x1 > x0 && y1 > y0;
+        if (in)
+            clip = (os64_gui_rect_t){(int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0)};
+    }
+    c->fw_off = !in;
+    int32_t end = c->fw_first + c->fw_count < g.nfw ? c->fw_first + c->fw_count : g.nfw;
+    for (int32_t i = c->fw_first; i < end; i++) {
+        FormWidget *fw = g.fw[i];
+        if (fw->page != c)
+            continue;
+        const flow_box_t *b = control_box(fw);
+        if (b == NULL)
+            continue;
+        os64_gui_rect_t place = flow_box_doc_rect(b, page_scroll(c));
+        if (in)
+            place = frame_climb_place(&k, place);
+        int64_t x = (int64_t)v.x + place.x - g.sx, y = (int64_t)v.y + place.y - g.sy;
+        int64_t x0 = x > clip.x ? x : clip.x, y0 = y > clip.y ? y : clip.y;
+        int64_t x1 = x + place.w < (int64_t)clip.x + clip.w ? x + place.w : (int64_t)clip.x + clip.w;
+        int64_t y1 = y + place.h < (int64_t)clip.y + clip.h ? y + place.h : (int64_t)clip.y + clip.h;
+        bool reachable = in && x1 > x0 && y1 > y0 &&
+                         frame_control_reachable(c, b, fw->node, (int32_t)((x0 + x1) / 2), (int32_t)((y0 + y1) / 2));
+        control_place(fw, b, x, y, place.w, place.h, clip, reachable);
+    }
+}
+
+// Whether frame `c`'s view, found outside the window's view at its last
+// place (Page.fw_off), is outside it still now the root alone has
+// scrolled: a reason no scroll changes (fw_off_always), or a cut that
+// misses the view however the scroll moved it, since a box of the root's
+// that is fixed moves the whole way with the scroll, one in the flow none
+// of it and one that sticks between the two.
+static bool frame_view_still_off(const Page *c)
+{
+    if (!c->fw_off)
+        return false;
+    if (c->fw_off_always)
+        return true;
+    int64_t dx = (int64_t)g.sx - c->fw_cut_sx, dy = (int64_t)g.sy - c->fw_cut_sy;
+    int64_t x0 = c->fw_cut[0] + (dx < 0 ? dx : 0), x1 = c->fw_cut[2] + (dx > 0 ? dx : 0);
+    int64_t y0 = c->fw_cut[1] + (dy < 0 ? dy : 0), y1 = c->fw_cut[3] + (dy > 0 ? dy : 0);
+    return x1 <= g.sx || x0 >= (int64_t)g.sx + g.view.bounds.w || y1 <= g.sy || y0 >= (int64_t)g.sy + g.view.bounds.h;
+}
+
+// Every widget placed: the root's at their boxes (the page's edges add in
+// 64 bits, since a box near INT32_MAX would wrap back inside the view, and
+// what is kept is clamped to int32), and, while a frame of the page on
+// screen's tree counts controls, each such frame's (frame_controls_place).
+// It runs when something may have moved them (a layout, a scroll, a forms
+// build); what marks a frame's stale is frame_forms_moved, which
+// forms_frames_turn answers, so an idle pass places nothing. For a scroll
+// of the root's view alone (`scrolled`), a frame whose view was off screen
+// and still is (frame_view_still_off) keeps its widgets hidden and is not
+// climbed, so a scroll step costs a climb for each frame with widgets on
+// screen, or coming on or going off it.
+static void forms_place_as(bool scrolled)
 {
     pointer_geometry_changed();
     const os64_gui_rect_t v = g.view.bounds;
     for (int32_t i = 0; i < g.nfw; i++) {
         FormWidget *fw = g.fw[i];
-        const flow_box_t *b = flow_box_for(g.page.tree, fw->node);
-        if (b == NULL || b->control < 0 || widget_control(fw) < 0) {
-            if (!fw->w->hidden)
-                control_hidden(fw, true);
+        if (fw->page != &g.page)
             continue;
-        }
-        // The page's edges add in 64 bits (a box near INT32_MAX would wrap
-        // back inside the view), and whatever is kept is clamped to int32.
+        const flow_box_t *b = control_box(fw);
+        if (b == NULL)
+            continue;
         os64_gui_rect_t at = flow_box_doc_rect(b, scroll_now());
-        int64_t x = (int64_t)v.x + at.x - g.sx, y = (int64_t)v.y + at.y - g.sy;
-        if (fw->own_class == NULL)
-            fw->own_class = fw->w->cls;
-        const os64_ui_class_t *cls = fw->own_class;
-        // A button the page draws is laid out, not replaced, and its widget
-        // rides over it unpainted, as a gadget's does (STYLED_BUTTONS.md).
-        if (gadget(b, widget_control(fw)) || !b->replaced)
-            cls = unpainted_class(fw->own_class);
-        bool shown = x < (int64_t)v.x + v.w && y < (int64_t)v.y + v.h && x + at.w > v.x && y + at.h > v.y &&
-                     at.w > 0 && at.h > 0 && !page_covered(b, scroll_now()) && cls != NULL;
-        fw->w->clipped = true;
-        fw->w->clip = v;
-        if (cls != NULL && cls != fw->w->cls) {
-            fw->w->cls = cls;
-            control_mark(fw);
-        }
-        os64_gui_rect_t r = {clamp32(x), clamp32(y), at.w, at.h};
-        if (!shown) {
-            if (!fw->w->hidden)
-                control_hidden(fw, true);
-            fw->w->bounds = r;          // a field scrolls its text by its width
-            continue;
-        }
-        bool moved = r.x != fw->w->bounds.x || r.y != fw->w->bounds.y ||
-                     r.w != fw->w->bounds.w || r.h != fw->w->bounds.h;
-        if (moved && !fw->w->hidden)
-            control_mark(fw);
-        fw->w->bounds = r;
-        if (fw->w->hidden)
-            control_hidden(fw, false);
-        else if (moved)
-            control_mark(fw);
+        control_place(fw, b, (int64_t)v.x + at.x - g.sx, (int64_t)v.y + at.y - g.sy, at.w, at.h, v,
+                      !page_covered(b, scroll_now()));
     }
+    for (Page *c = g.page.frames_with_controls > 0 ? (Page *)frames_next_in(&g.page, &g.page) : NULL; c != NULL;
+         c = (Page *)frames_next_in(&g.page, c))
+        if (!scrolled || c->fw_place_owed || !frame_view_still_off(c))
+            frame_controls_place(c, v);
     // The media players are the page's controls too.
     players_place();
+}
+
+static void forms_place(void)
+{
+    forms_place_as(false);
+}
+
+// forms_place for a scroll of the root's view alone (forms_place_as).
+static void forms_place_scrolled(void)
+{
+    forms_place_as(true);
 }
 
 // The page's controls leave with it: interaction first (a hover or a press
@@ -13504,6 +19122,7 @@ static void forms_place(void)
 // teardown releases them, then the list.
 static void forms_drop(void)
 {
+    os64_ui_cancel_gestures(&g.ui);
     for (int32_t i = 0; i < g.nfw; i++)
         widget_destroy(g.fw[i]);
     os64_free(g.fw);
@@ -13511,7 +19130,42 @@ static void forms_drop(void)
     g.nfw = 0;
     players_drop();
     page_widgets_chain();
+    forms_spans();
     mark_whole(WHOLE_WINDOW, true);
+}
+
+// The widgets of frame `c`'s document destroyed, and with `inside` those of
+// every frame inside it, the list closed up and threaded again: before the
+// document whose nodes they hold goes (input_scrub), and when the frame
+// goes for input (input_going), so no going frame's control keeps a place
+// in Tab's order or the focus (widget_destroy gives a focus to the view).
+// One that was showing leaves the window marked.
+static bool page_in(const Page *p, const Page *c);
+static void forms_scrub(const Page *c, bool inside)
+{
+    int32_t n = 0;
+    bool shown = false;
+    for (int32_t i = 0; i < g.nfw; i++) {
+        FormWidget *fw = g.fw[i];
+        if (fw->page == c || (inside && page_in(fw->page, c))) {
+            shown |= !fw->w->hidden;
+            widget_destroy(fw);
+        } else {
+            g.fw[n++] = fw;
+        }
+    }
+    if (n == g.nfw)
+        return;
+    g.nfw = n;
+    page_widgets_chain();
+    forms_spans();
+    // A widget hidden before it went (its frame's climb failed first) had
+    // already lost the focus to nothing, libui's answer for a hidden focus;
+    // the view takes it, as widget_destroy gives it.
+    if (g.ui.focus == NULL)
+        os64_ui_set_focus(&g.ui, &g.view);
+    if (shown)
+        mark_whole(WHOLE_WINDOW, true);
 }
 
 // The page's widgets follow the status row in the root's list, the form
@@ -13530,18 +19184,50 @@ static void page_widgets_chain(void)
     }
 }
 
+// Each Page's RUN OF THE WIDGET LIST set again from the list (Page.fw_first,
+// fw_count, fw_own), for every Page of the page on screen's tree: a Page's
+// run spans its own widgets and its frames', which forms_run puts
+// together, so finding one of its widgets walks its run, not the list. Set
+// after the list changes, at a cost of the list times the depth.
+static void forms_spans(void)
+{
+    for (Page *c = &g.page; c != NULL; c = (Page *)frames_next_in(&g.page, c))
+        c->fw_first = c->fw_count = c->fw_own = 0;
+    for (int32_t i = 0; i < g.nfw; i++) {
+        Page *q = g.fw[i]->page;
+        q->fw_own++;
+        for (Page *a = q; a != NULL; a = a->parent) {
+            if (a->fw_count == 0)
+                a->fw_first = i;
+            a->fw_count = i - a->fw_first + 1;
+        }
+    }
+}
+
 // The element a page widget stands for (a form control's or a player's),
 // NULL for any other widget: what focus and keys at the widget are, to
-// the page.
-static const os64_html_node_t *page_widget_node(const os64_ui_widget_t *w)
+// the page; in `*page`, when asked, the Page whose document it is in (a
+// player's is the root's).
+static const os64_html_node_t *page_widget_node_in(const os64_ui_widget_t *w, Page **page)
 {
     for (int32_t i = 0; i < g.nfw; i++)
-        if (g.fw[i]->w == w)
+        if (g.fw[i]->w == w) {
+            if (page != NULL)
+                *page = g.fw[i]->page;
             return g.fw[i]->node;
+        }
     for (int32_t i = 0; i < g.nplayers; i++)
-        if (&g.players[i]->p.w == w)
+        if (&g.players[i]->p.w == w) {
+            if (page != NULL)
+                *page = &g.page;
             return g.players[i]->node;
+        }
     return NULL;
+}
+
+static const os64_html_node_t *page_widget_node(const os64_ui_widget_t *w)
+{
+    return page_widget_node_in(w, NULL);
 }
 
 // ── The players (player.h; AUDIO_YONDER.md § The controls) ──────────────
@@ -16152,13 +21838,33 @@ static bool page_model_refresh(Page *p)
     return true;
 }
 
-// A page not yet laid out whose model was just refreshed takes its sheet
-// table from that model, as script_rebuild's staged page does: parses
-// already in are shared, waits on the old table are cancelled, and a new
-// serial keeps an old table's job out of the new one. Sheets the scripts
-// linked are fetched and join when they arrive; the first paint does not
-// wait for them.
-static void sheets_restage(Page *p)
+// `p`'s sheet table, `t` in its place.
+static SheetTable sheets_swap(Page *p, SheetTable t)
+{
+    SheetTable was = {p->sheets, p->nsheets, p->sheets_waiting, p->sheets_ready, p->sheets_changed, p->serial};
+    p->sheets = t.sheets;
+    p->nsheets = t.nsheets;
+    p->sheets_waiting = t.sheets_waiting;
+    p->sheets_ready = t.sheets_ready;
+    p->sheets_changed = t.sheets_changed;
+    p->serial = t.serial;
+    return was;
+}
+
+// A Page whose model was just refreshed takes its sheet table from that
+// model, as script_rebuild's staged page does: parses already in are
+// shared, waits on the old table are cancelled, and a new serial keeps an
+// old table's job out of the new one. Sheets the scripts linked are fetched
+// and join when they arrive; the first paint does not wait for them. With
+// no `kept` the old table is freed, which only a Page with no cascade may
+// ask: a cascade names its sheets' objects, and its tree names its inputs
+// by number, which the table turns into entries (Sheet.input_entry): the
+// new table has none of that until a layout is made over it. Given `kept`,
+// the old table is handed
+// back there, still whole, for the caller to free once a new cascade has
+// replaced the one built from it, or that cascade and its tree are freed
+// (frame_lay_out).
+static void sheets_restage(Page *p, SheetTable *kept)
 {
     Page next = *p;
     next.reuse_sheets = p;
@@ -16168,13 +21874,14 @@ static void sheets_restage(Page *p)
     next.serial = ++g.pages_made;
     sheets_start(&next);
     sheets_leave(p);
-    sheets_free(p);
-    p->sheets = next.sheets;
-    p->nsheets = next.nsheets;
-    p->sheets_waiting = next.sheets_waiting;
-    p->sheets_ready = next.sheets_ready;
-    p->sheets_changed = next.sheets_changed;
-    p->serial = next.serial;
+    SheetTable was = sheets_swap(p, (SheetTable){next.sheets, next.nsheets, next.sheets_waiting, next.sheets_ready,
+                                                 next.sheets_changed, next.serial});
+    if (kept != NULL) {
+        *kept = was;
+    } else {
+        measured_forget(page_doc(p));
+        sheet_table_free(page_doc(p), was.sheets, was.nsheets);
+    }
     p->reuse_sheets = NULL;
 }
 
@@ -16231,9 +21938,13 @@ static os64_gui_rect_t canvas_reach(const flow_box_t *box, flow_point_t scroll)
                              (int32_t)(h > INT32_MAX ? INT32_MAX : h)};
 }
 
-// Why the shown page's canvas `box` cannot show (CanvasUnseen); a page not
-// shown is asked only of its styles.
-static CanvasUnseen canvas_unseen(const Page *p, const flow_box_t *box)
+// Why canvas `box` of `p` cannot show (CanvasUnseen): the shown page's, or
+// a frame's, which is out of view as well where nothing of the frame can
+// be seen (frame_on_screen, the test frames_mark marks by) or where all
+// the canvas paints lies outside the frame's own view (its laid size at
+// its scroll, which frames_mark cuts to). Any other page is asked only of
+// its styles.
+static CanvasUnseen canvas_unseen(Page *p, const flow_box_t *box)
 {
     for (const flow_box_t *b = box; b != NULL; b = b->parent)
         if (b->unpainted)
@@ -16241,14 +21952,19 @@ static CanvasUnseen canvas_unseen(const Page *p, const flow_box_t *box)
     for (const flow_box_t *b = box; b != NULL; b = b->parent)
         if (b->style->opacity < 1000 && yonder_group_alpha(b) == 0)
             return CANVAS_ALPHA0;
+    bool frame = p->parent != NULL;
+    if (frame && !frame_on_screen(p))
+        return CANVAS_OUT_OF_VIEW;
     // Out of view only where nothing round it may be drawn elsewhere than
     // its matrix says (canvas_reach).
+    flow_point_t scroll = frame ? page_scroll(p) : scroll_now();
     bool through = false;
     for (const flow_box_t *b = box; b != NULL && !through; b = b->parent)
-        through = flow_box_through(b, scroll_now(), (double[6]){0}, NULL, NULL);
-    if (p == &g.page && !through) {
-        os64_gui_rect_t view = {g.sx, g.sy, g.view.bounds.w, g.view.bounds.h}, meet;
-        if (view.w > 0 && view.h > 0 && !os64_rect_intersect(canvas_reach(box, scroll_now()), view, &meet))
+        through = flow_box_through(b, page_scroll(p), (double[6]){0}, NULL, NULL);
+    if ((p == &g.page || frame) && !through) {
+        os64_gui_rect_t view = frame ? (os64_gui_rect_t){scroll.x, scroll.y, p->laid_width, p->laid_height}
+                                     : (os64_gui_rect_t){g.sx, g.sy, g.view.bounds.w, g.view.bounds.h}, meet;
+        if (view.w > 0 && view.h > 0 && !os64_rect_intersect(canvas_reach(box, scroll), view, &meet))
             return CANVAS_OUT_OF_VIEW;
     }
     return CANVAS_SEEN;
@@ -16280,11 +21996,30 @@ static bool unseen_canvas_keep(const os64_html_node_t *node, CanvasUnseen why)
     return true;
 }
 
+// The damage visits script_rebuild made (the host's cases read it).
+static uint64_t s_canvas_visits;
+
+// A canvas's damage, visited from the root `opaque`, whose binding's visit
+// takes its frames' canvases too (os64_dom_canvas_visit_damage): each is
+// marked in the Page whose document holds it, the root's found by one
+// compare, a frame's by page_of_doc (its document's slot, no walk). A
+// canvas a going frame or one with no box holds is seen by no view
+// (frame_on_screen), and one in a frame that has no tree shows nothing:
+// each marks nothing and is acknowledged unseen.
 static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_t width,uint32_t height,
                                const draw2d_damage_t *damage)
 {
-    Page *p=opaque;
-    const flow_box_t *box=p->tree?flow_box_for(p->tree,node):NULL;
+    Page *root=opaque;
+    const os64_html_document_t *doc=os64_html_node_owner(node);
+    Page *p=doc==page_doc(root)?root:page_of_doc(doc);
+    // A frame with no tree shows nothing of its canvases, and its first
+    // layout marks its whole view (frames_mark): their damage is
+    // acknowledged unseen, or it would be visited after every touch.
+    if(p!=NULL && p->parent!=NULL && p->tree==NULL){
+        (void)unseen_canvas_keep(node,CANVAS_OUT_OF_VIEW);
+        return;
+    }
+    const flow_box_t *box=p!=NULL && p->tree?flow_box_for(p->tree,node):NULL;
     if(!box || !box->replaced || box->style->visibility!=FLOW_VISIBLE)return;
     // A canvas that cannot show marks nothing: its damage is acknowledged
     // instead, as a covered paint acknowledges one it culled. That is
@@ -16298,18 +22033,26 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
     // for one whose reach lies wholly outside the view (canvas_reach),
     // whatever brings any of it in paints that area: a scroll paints what
     // it exposes, and a move, a matrix's tick or a resize marks where the
-    // box lands. A canvas partly in view is marked as ever, and only the
+    // box lands. A frame's canvas is judged in the frame's view, which its
+    // own scroll and layout mark whole (frames_mark), and one in a frame
+    // that cannot show is seen again only through what places the frame
+    // on screen: a scroll round it, its box moved or resized, or its
+    // layout. A canvas partly in view is marked as ever, and only the
     // paint that draws it acknowledges it. Left pending, it would be
-    // visited again after every script task, and under a group its mark is
-    // the whole view (canvas_damage_part).
+    // visited again whenever any canvas of the cluster is touched, and
+    // under a group its mark is the whole view (canvas_damage_part).
     CanvasUnseen why=canvas_unseen(p,box);
     if(why!=CANVAS_SEEN && unseen_canvas_keep(node,why))
         return;
     s_cost.canvas_marks++;
-    // The shown page's, which a covered paint acknowledges (canvases_acknowledge).
-    if(p==&g.page){
-        if(s_nmarked_canvases<MARKED_CANVASES)s_marked_canvases[s_nmarked_canvases++]=node;
-        else s_marked_canvases_lost=true;
+    // The shown page's and its frames', which a covered paint acknowledges
+    // (canvases_acknowledge): each once, however often it is visited
+    // before that paint.
+    if(root==&g.page){
+        bool listed=false;
+        for(int32_t i=0;i<s_nmarked_canvases && !listed;i++)listed=s_marked_canvases[i]==node;
+        if(!listed && s_nmarked_canvases<MARKED_CANVASES)s_marked_canvases[s_nmarked_canvases++]=node;
+        else if(!listed)s_marked_canvases_lost=true;
     }
     s_marking_canvas=node;
     canvas_damage_part(p,box,width,height,damage);
@@ -16318,7 +22061,8 @@ static void canvas_damage_mark(void *opaque,const os64_html_node_t *node,uint32_
 
 // The canvases the damage visit just found unseen, each looked up (which
 // applies a pending reset) and acknowledged, no script between, and
-// counted by why.
+// counted by why: through the visiting root's binding, a frame's as well
+// (canvases_acknowledge says why it can).
 static void canvases_unseen_acknowledge(Page *p)
 {
     for(int32_t i=0;i<s_nunseen_canvases;i++){
@@ -16332,26 +22076,30 @@ static void canvases_unseen_acknowledge(Page *p)
     s_nunseen_canvases=0;
 }
 
+// `r`, in `p`'s document coordinates, marked where it shows: the page on
+// screen's by mark_part, a frame's through its frames (frames_mark).
+static void doc_mark(Page *p,os64_gui_rect_t r)
+{
+    if(p==&g.page)mark_part(r);
+    else frames_mark(p,&r);
+}
+
 // canvas_damage_mark's part: the canvas's changed texels where the
-// painter draws them, or the whole view when an ancestor's effect keeps
-// them from being bounded so.
+// painter draws them, or its page's whole view when an ancestor's effect
+// keeps them from being bounded so (damage_unbounded: groups and
+// transformed ancestors keep conservative invalidation; plain canvases
+// share the painter's content and object-fit geometry).
 static void canvas_damage_part(Page *p,const flow_box_t *box,uint32_t width,uint32_t height,
                                const draw2d_damage_t *damage)
 {
-    os64_gui_rect_t view={g.sx,g.sy,g.view.bounds.w,g.view.bounds.h};
-    if(!damage || !width || !height){mark_part(view);return;}
-    // Groups and transformed ancestors retain conservative invalidation.
-    // Plain canvases share the painter's content and object-fit geometry.
-    for(const flow_box_t *b=box;b;b=b->parent) {
-        const flow_style_t *s=b->style;
-        if(s->opacity!=1000 || s->transform || s->translate || s->rotate || s->scale ||
-           s->will_change || s->animating || s->nfilter || s->nbackdrop_filter ||
-           s->mix_blend!=FLOW_BLEND_NORMAL || s->isolate){mark_part(view);return;}
-    }
+    flow_point_t scroll=page_scroll(p);
+    os64_gui_rect_t view=p==&g.page?(os64_gui_rect_t){g.sx,g.sy,g.view.bounds.w,g.view.bounds.h}
+                                   :(os64_gui_rect_t){scroll.x,scroll.y,p->laid_width,p->laid_height};
+    if(!damage || !width || !height || damage_unbounded(box)){doc_mark(p,view);return;}
     os64_gui_rect_t content=yonder_content_rect(box);
-    flow_point_t offset=flow_box_doc_offset(box,scroll_now());
+    flow_point_t offset=flow_box_doc_offset(box,scroll);
     int64_t cx=(int64_t)content.x+offset.x,cy=(int64_t)content.y+offset.y;
-    if(cx<INT32_MIN || cx>INT32_MAX || cy<INT32_MIN || cy>INT32_MAX){mark_part(view);return;}
+    if(cx<INT32_MIN || cx>INT32_MAX || cy<INT32_MIN || cy>INT32_MAX){doc_mark(p,view);return;}
     content.x=cx;content.y=cy;
     os64_gui_rect_t at=yonder_object_rect(box->style,content,zoomed_px(width,p->laid_zoom),
                                          zoomed_px(height,p->laid_zoom));
@@ -16364,8 +22112,8 @@ static void canvas_damage_part(Page *p,const flow_box_t *box,uint32_t width,uint
     x0=fmax(x0,fmax(content.x,view.x));y0=fmax(y0,fmax(content.y,view.y));
     x1=fmin(x1,fmin((double)content.x+content.w,(double)view.x+view.w));
     y1=fmin(y1,fmin((double)content.y+content.h,(double)view.y+view.h));
-    if(x0>INT32_MAX || y0>INT32_MAX){mark_part(view);return;}
-    if(x1>x0 && y1>y0)mark_part((os64_gui_rect_t){x0,y0,x1-x0,y1-y0});
+    if(x0>INT32_MAX || y0>INT32_MAX){doc_mark(p,view);return;}
+    if(x1>x0 && y1>y0)doc_mark(p,(os64_gui_rect_t){x0,y0,x1-x0,y1-y0});
 }
 
 // `whole views by a script's change reading N` in the record
@@ -16983,7 +22731,7 @@ static bool script_rebuild(void)
             tree_free(next.tree);
             garb_cascade_free(next.cascade);
             sheets_free(&next);
-            webfonts_feed(false);       // the files its layout wanted are still asked for
+            webfonts_feed(&g.page, &s_web, false); // the files its layout wanted are still asked for
             say_failed(p->diag, "layout", p->tree != NULL
                 ? "Out of memory laying out the changed page; this is the last layout that fit."
                 : "Out of memory laying out the changed page.");
@@ -17003,6 +22751,7 @@ static bool script_rebuild(void)
         p->laid_height = next.laid_height;
         p->laid_zoom = next.laid_zoom;
         p->laid_state = next.laid_state;
+        p->laid_settings = next.laid_settings;
         p->cascade = next.cascade;
         p->sheets = next.sheets;
         p->nsheets = next.nsheets;
@@ -17010,7 +22759,6 @@ static bool script_rebuild(void)
         p->sheets_ready = next.sheets_ready;
         p->sheets_changed = next.sheets_changed;
         p->serial = next.serial;
-        os64_memcpy(p->cascade_entry, next.cascade_entry, sizeof(p->cascade_entry));
         p->rendered_version = version;
         g.hover_link = g.pressed_link = -1;
         // A rebuild can finish a zoom whose relayout waited for this
@@ -17022,7 +22770,7 @@ static bool script_rebuild(void)
                 g.sy = b->rect.y - offset;
         }
         css_pictures(p);
-        webfonts_feed(true);
+        webfonts_feed(&g.page, &s_web, true);
         forms_build();
         // A page that no longer reaches as far scrolls the view back with
         // it, which moves everything: the whole view.
@@ -17072,18 +22820,55 @@ static bool script_rebuild(void)
     }
     os64_page_state_t *state = os64_page_shared_state(page_model(p));
     uint64_t revision = os64_page_state_version(state);
-    if (revision != p->state_version) {
-        forms_sync_from_model(true);
-        p->state_version = revision;
+    bool sync = revision != p->state_version;
+    p->state_version = revision;
+    // A frame's controls' state moves under a task too, its own or its
+    // parent's (a same-origin parent's script may write a child's form).
+    // One compare first: while no form state and no document of the
+    // program has moved since the frames were last compared
+    // (os64_page_state_epoch, os64_html_versions_moved), no frame's state
+    // or model has anything new. A person's own write through a widget is
+    // not such a move (s_forms_epoch says why); what makes the walk is a
+    // task's: a script that wrote a form state or changed a document, in any
+    // document of the program. Then every frame of the tree is visited, at
+    // most its 64, each costing a compare or two (DEBTS.md, "a task's
+    // change visits every frame"), and one counting controls is compared,
+    // its model first brought up to its document (frame_model), as the
+    // root's is above, so a person's next edit there is not refused as
+    // stale.
+    bool frames_moved = g.page.frames_with_controls > 0 && (os64_page_state_epoch() != s_forms_epoch ||
+                                                           os64_html_versions_moved() != s_forms_docs);
+    for (Page *c = frames_moved ? (Page *)frames_next_in(p, p) : NULL; c != NULL;
+         c = (Page *)frames_next_in(p, c)) {
+        s_forms_frame_visits++;
+        const os64_page_t *model =
+            c->form_controls > 0 && !page_gone_for_input(c) && frame_model(c) ? page_model(c) : NULL;
+        uint64_t v = model != NULL ? os64_page_state_version(os64_page_shared_state(model)) : c->form_state;
+        sync |= v != c->form_state;
+        c->form_state = v;
     }
+    if (frames_moved) {
+        s_forms_epoch = os64_page_state_epoch();
+        s_forms_docs = os64_html_versions_moved();
+    }
+    if (sync)
+        forms_sync_from_model(true);
     // A selection a script set changes no revision: it is asked of every
     // text field, after its text.
     forms_pull_selections();
     // Pixel-only changes reuse layout. Plain canvases invalidate mapped pixel
     // damage; resets and effects retain the conservative viewport fallback.
-    s_nunseen_canvases=0;
-    yonder_scripts_canvas_visit_damage(p->scripts,canvas_damage_mark,p);
-    canvases_unseen_acknowledge(p);
+    // A read's rebuild meets this too (script_current), so the visit runs
+    // only when a canvas of the cluster was touched since the last one: a
+    // script that draws and then reads a hundred boxes is visited once.
+    uint64_t touches = yonder_scripts_canvas_touches(p->scripts);
+    if (touches != p->canvas_visited_at) {
+        p->canvas_visited_at = touches;
+        s_canvas_visits++;
+        s_nunseen_canvases=0;
+        yonder_scripts_canvas_visit_damage(p->scripts,canvas_damage_mark,p);
+        canvases_unseen_acknowledge(p);
+    }
     return true;
 }
 
@@ -17119,29 +22904,29 @@ static bool fetchable(const char *url)
            (os64_strlen(url) > 7 && os64_memcmp(url, "file://", 7) == 0);
 }
 
-// The host a serial names, in whichever role its page is: arriving, held
+// The host a serial names, in whichever role its page is — arriving, held
 // by stream_finish for its DOMContentLoaded, waiting for its sheets, or on
-// screen. NULL: its page is gone. A script's request is its own page's
-// wherever that page is: what the window gives it of a page — its origin,
-// a `src` script's Referer, the record it is written in — comes from this
-// host, and a serial that finds none is refused, which the page sees as a
-// network error, never taken as the page on screen's.
+// screen — or a frame of any of them. NULL: its page is gone. The serial is
+// a HOST's (yonder_scripts_serial: what its providers and its requests carry),
+// never a Page's, which a restage moves (page_host says why). A script's
+// request is its own page's wherever that page is: what the window gives
+// it of a page — its origin, a `src` script's Referer, the record it is
+// written in — comes from this host, and a serial that finds none is
+// refused, which the page sees as a network error, never taken as the page
+// on screen's.
 static yonder_scripts_t *scripts_for(uint64_t serial)
 {
-    if (g.stream.scripts != NULL && yonder_scripts_serial(g.stream.scripts) == serial)
-        return g.stream.scripts;
-    if (g.finishing.page != NULL && g.finishing.page->scripts != NULL &&
-        yonder_scripts_serial(g.finishing.page->scripts) == serial)
-        return g.finishing.page->scripts;
-    if (g.coming.active && g.coming.page.scripts != NULL &&
-        yonder_scripts_serial(g.coming.page.scripts) == serial)
-        return g.coming.page.scripts;
-    if (g.page.scripts != NULL && yonder_scripts_serial(g.page.scripts) == serial)
-        return g.page.scripts;
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        yonder_scripts_t *host = page_host(p);
+        if (host != NULL && yonder_scripts_serial(host) == serial)
+            return host;
+    }
     return NULL;
 }
 
-// A `src` script's fetch, its Referer the address its page's scripts run
+// A `src` script's fetch, asked from the origin its document asks as
+// (script_requester), its Referer the address its page's scripts run
 // at (none when that address was too long to keep whole:
 // yonder_scripts_referrer). A blob: address's entry is taken here, which
 // is inside the verb that connected the script or the parser's reaching it
@@ -17171,7 +22956,9 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     job->hooks.cache = g.cache;
     const char *referrer = yonder_scripts_referrer(host);
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), referrer != NULL ? referrer : "");
-    hooks_ask(&job->hooks, yonder_scripts_url(host), WAY_DEST_SCRIPT);
+    way_origin_t from;
+    (void)script_requester(host, 0, &from);
+    hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0)
@@ -17213,14 +23000,30 @@ static void script_activate(void *opaque, const os64_html_node_t *node, os64_dom
     g.nasks++;
 }
 
-// document.write, from the script the arriving page's parse is stopped at:
-// the stream's parser takes it at its insertion point. A host whose
-// document is not the one being parsed has no parser to write into.
+// The parser of the running frame load that builds `doc`, NULL for none: a
+// look at each of the FRAMES_AT_ONCE slots.
+static os64_html_parser_t *frame_parser_of(const void *doc)
+{
+    for (int32_t i = 0; i < FRAMES_AT_ONCE; i++) {
+        Page *c = s_frame_running[i];
+        if (c != NULL && c->load->parser != NULL && os64_html_parser_document(c->load->parser) == doc)
+            return c->load->parser;
+    }
+    return NULL;
+}
+
+// document.write, from the script a parse is stopped at, the arriving
+// page's or a frame's: the parser building the writer's document (`opaque`)
+// takes it at its insertion point. A host whose document is not one being
+// parsed has no parser to write into.
 static int64_t script_write(void *opaque, const char *utf8, size_t length)
 {
-    if (g.stream.parser == NULL || os64_html_parser_document(g.stream.parser) != opaque)
+    os64_html_parser_t *parser = g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == opaque
+                                 ? g.stream.parser
+                                 : frame_parser_of(opaque);
+    if (parser == NULL)
         return OS64_HTML_BAD_ARGUMENT;
-    return os64_html_parser_write(g.stream.parser, utf8, length);
+    return os64_html_parser_write(parser, utf8, length);
 }
 
 static const char *script_user_agent(void *opaque)
@@ -17229,17 +23032,19 @@ static const char *script_user_agent(void *opaque)
     return g.way.agent != NULL ? g.way.agent : YONDER_AGENT;
 }
 
-// document.cookie: the browser's jar, for the page's own address
-// (libway's script door, which keeps HttpOnly cookies from scripts).
+// document.cookie: the browser's jar, for the address the document asks
+// as (script_requester: the page's own; an about:blank frame's, the one it
+// inherits from), through libway's script door, which keeps HttpOnly
+// cookies from scripts.
 static size_t script_cookies_get(void *opaque, char *out, size_t cap, bool *whole)
 {
-    return way_script_cookies(g.way.jar, yonder_scripts_url(opaque), yonder_scripts_encrypted(opaque),
+    return way_script_cookies(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque),
                               out, cap, whole);
 }
 
 static void script_cookies_set(void *opaque, const char *text, size_t length)
 {
-    way_script_cookie(g.way.jar, yonder_scripts_url(opaque), yonder_scripts_encrypted(opaque), text,
+    way_script_cookie(g.way.jar, script_requester(opaque, 0, NULL), yonder_scripts_encrypted(opaque), text,
                       length);
 }
 
@@ -17255,6 +23060,8 @@ static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stat
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost);
 static size_t script_hit(void *, double, double, const os64_html_node_t **, size_t, os64_dom_geometry_stats_t *);
+static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
+                                          const os64_html_node_t **link, const os64_html_node_t **boxed);
 static size_t script_text_rects(void *, const os64_html_node_t *, size_t, size_t, double *, size_t,
                                 os64_dom_geometry_stats_t *);
 static os64_geometry_status_t script_svg_hit(void *, const os64_html_node_t *, double, double,
@@ -17271,14 +23078,14 @@ static bool history_fragment(void *opaque, const char *url, bool replace);
 static uint32_t history_length(void *opaque);
 
 // document.activeElement's and hasFocus()'s answer for the page whose
-// document is `opaque`: the element focused in it (the window keeps focus
-// in the page on screen's document alone), and whether it is the page on
-// screen. Whether the window itself has the person's focus is not
+// document is `opaque`: the focus chain's (focus_chain_answer), so the page
+// on screen and the frames holding the focus say they have it, and no page
+// off screen does. Whether the window itself has the person's focus is not
 // followed (DEBTS.md), so the page on screen always says it has.
+static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused);
 static bool script_focus(void *opaque, const os64_html_node_t **focused)
 {
-    *focused = g.focus_node != NULL && g.focus_doc == opaque ? g.focus_node : NULL;
-    return opaque == page_doc(&g.page);
+    return focus_chain_answer(opaque, focused);
 }
 
 // What the arriving page's document says of its own request: its referrer,
@@ -17631,6 +23438,40 @@ static void fed_retype(void *opaque, void *session, void *buffer, const char *ty
     fed_result(&r, out);
 }
 
+// THE NAVIGATION POLICY'S QUESTION OF THE WINDOW (scripts.h, the options'
+// navigation_loaded), asked under libdom's provider loans at each ask to
+// navigate a context: whether `target`'s document has completely loaded
+// (Page.loaded; a host no Page holds answers loaded, which asks for no
+// replacement). A walk of the Pages an ask, which no pass makes.
+static bool navigation_loaded(void *opaque, const yonder_scripts_t *target)
+{
+    (void)opaque;
+    const Page *p = page_of_host(target);
+    return p == NULL || p->loaded;
+}
+
+// THE ASKER'S RECORD (scripts.h, the options' navigation_source), asked
+// beside navigation_loaded at each ask: the address and origin of
+// `source`'s Page (page_address, page_origin), which the request carries
+// to its perform, so it is performed from them whatever becomes of that
+// Page by then. A host no Page holds answers the empty address and an
+// opaque origin, which send no Referer and claim no origin's authority.
+static bool navigation_source(void *opaque, const yonder_scripts_t *source, char *url, size_t cap,
+                              way_origin_t *origin)
+{
+    (void)opaque;
+    Page *p = page_of_host(source);
+    size_t have;
+    if (p == NULL) {
+        url[0] = '\0';
+        os64_memset(origin, 0, sizeof(*origin));
+        origin->opaque = true;
+        return true;
+    }
+    page_origin(p, origin);
+    return os64_strcopy(url, cap, page_address(p, &have)) < cap;
+}
+
 static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state_t *state,
                                       const char *url, bool encrypted, uint64_t serial,
                                       yonder_diag_t *diag, bool modern)
@@ -17668,11 +23509,17 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .request = script_request, .run = script_run, .release = script_release, .more = script_more,
         .referrer = referrer, .last_modified = modified, .focus = script_focus,
         .ledger = s_ledger != YONDER_LEDGER_OFF, .ledger_profile = s_ledger == YONDER_LEDGER_PROFILE,
-        .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0'};
+        .ledger_sample_ticks = ledger_sample_ticks(), .timer_sites = s_diag.dir[0] != '\0',
+        .frames = s_frames_switch, .frame_wanted = s_frames_switch ? frame_wanted : NULL,
+        .navigation_loaded = navigation_loaded, .navigation_source = navigation_source};
     yonder_scripts_t *host = yonder_scripts_new(doc, state, &options);
     yonder_scripts_set_user_agent(host, script_user_agent, NULL);
     const os64_dom_cookies_t cookies = {script_cookies_get, script_cookies_set, host, script_cookies_enabled};
     yonder_scripts_set_cookies(host, &cookies);
+    // The runtime, and with the switch on the cluster, the binding and the
+    // root context, come at the page's first need of them (scripts.c
+    // ensure_runtime), whichever way the switch is set: a page that never
+    // needs script makes none of them.
     return host;
 }
 
@@ -17741,12 +23588,22 @@ static uint64_t s_task_began;
 // The same moment on the clock, for the load's timeline while it runs
 // (0 while it does not).
 static int64_t s_lt_task_began;
+// The member host of the frame whose task just ran, set once the frame's
+// task has run and before task_said, NULL for the root's own: task_said
+// reads the task's records and its name from it, and the page's from the
+// root, and clears it. task_begin clears it too, which is why it is set
+// after the fire and not before.
+static yonder_scripts_t *s_task_realm;
 
 // A task is about to run: the layouts it forces are counted from zero
 // (DOM.md § Geometry), and the audit's clock starts, and the paint counts',
 // and the timeline's. Every task kind begins here and ends at task_said.
+// A task may write into any same-origin frame's document, so the frames
+// may owe a gathering (frames_resources).
 static int64_t task_begin(yonder_scripts_t *host)
 {
+    s_task_realm = NULL;
+    s_frames_owed = true;
     (void)yonder_scripts_geometry_stats(host, true);
     s_task_phases = (forced_phases_t){0};
     s_task_began = cycles();
@@ -17773,12 +23630,21 @@ static void task_cost(const char *what)
 // by the sentence that says the page goes on without script. The audit
 // logs every task, what it cost, what it forced and what it wrote: a page
 // that writes its whole body shows as one. The load's timeline, while it
-// runs, hears of each task with its name, its time and what it forced.
+// runs, hears of each task with its name, its time and what it forced. A
+// frame's task (s_task_realm) is said from its member's records, and the
+// record adds the frame's address to a name that is not the frame's own
+// (a message's, say, or another script's address): the key is the name
+// alone when it is the frame's address or that and a fragment. The
+// record and the status line are the page's, and so is the count of
+// layouts forced, which is the root binding's: what a frame's script forces
+// in its own document is counted on the frame's binding, unread here.
 static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
                       const os64_js_outcome_t *out, int64_t began)
 {
     uint64_t spent = cycles_since(s_task_began);
     uint64_t said_from = tr_now();
+    yonder_scripts_t *realm = s_task_realm != NULL ? s_task_realm : host;
+    s_task_realm = NULL;
     task_cost(what);
 
     os64_dom_geometry_stats_t forced = yonder_scripts_geometry_stats(host, false);
@@ -17787,7 +23653,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         // A timer by the site that set it; the forced layouts' time is the
         // DOM's microseconds, turned into the counter's ticks.
         uint64_t forced_ticks = forced.elapsed_us * s_tr_per_ms / 1000;
-        const char *site = os64_streq(what, "timer") ? yonder_scripts_timer_site(host) : NULL;
+        const char *site = os64_streq(what, "timer") ? yonder_scripts_timer_site(realm) : NULL;
         if (os64_streq(what, "timer"))
             yonder_tr_timer(&s_tr, site, spent, forced.layouts, forced_ticks);
         // Any task, for its turn: a timer by its site as the timers line
@@ -17819,7 +23685,7 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
         os64_snprintf(line, sizeof(line), "yonder: task %s %s: status %d in %ld us, wrote %lu bytes, "
                       "forced %lu layouts in %lu us",
                       what, out->source_name, (int)out->status, (long)(os64_micros() - began),
-                      (unsigned long)yonder_scripts_written(host), (unsigned long)forced.layouts,
+                      (unsigned long)yonder_scripts_written(realm), (unsigned long)forced.layouts,
                       (unsigned long)forced.elapsed_us);
         os64_debug_log(line);
     }
@@ -17838,15 +23704,27 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     const char *name = out->source_name[0] ? out->source_name : what;
     // The record names a `src` script by its whole address, which the
     // engine's source name may cut short; the status line keeps the name.
-    const char *address = yonder_scripts_task_address(host);
-    char key[OS64_DOM_URL_MAX + 16];
-    os64_snprintf(key, sizeof(key), "script %s", address != NULL ? address : name);
+    const char *address = yonder_scripts_task_address(realm);
+    // A name is the frame's own when it is the frame's address, or that and
+    // a fragment (`#timer-1`, `#animation-frame`): a script's address that
+    // merely begins with the frame's is another script's.
+    const char *frame_url = realm != host ? yonder_scripts_url(realm) : NULL;
+    size_t frame_len = frame_url != NULL ? os64_strlen(frame_url) : 0;
+    bool frames_own = frame_url != NULL && os64_strlen(name) >= frame_len &&
+                      os64_memcmp(name, frame_url, frame_len) == 0 && (name[frame_len] == '\0' || name[frame_len] == '#');
+    char key[2 * OS64_DOM_URL_MAX + 16];
+    if (address != NULL)
+        os64_snprintf(key, sizeof(key), "script %s", address);
+    else if (frame_url != NULL && !frames_own)
+        os64_snprintf(key, sizeof(key), "script %s in %s", name, frame_url);
+    else
+        os64_snprintf(key, sizeof(key), "script %s", name);
     // How long the engine took over it, compiling included, when the task
     // evaluated a script: `ran in 1520 us`, and `ran in 80 us from its
     // bytecode` when the compile was its kept bytecode's read instead
     // (BYTECODE_CACHE.md), which is the before and after.
-    int64_t us = yonder_scripts_task_us(host);
-    const char *from = yonder_scripts_task_from_bytecode(host) ? " from its bytecode" : "";
+    int64_t us = yonder_scripts_task_us(realm);
+    const char *from = yonder_scripts_task_from_bytecode(realm) ? " from its bytecode" : "";
     char ran[64] = "ran", died[64] = "failed";
     if (us >= 0) {
         os64_snprintf(ran, sizeof(ran), "ran in %ld us%s", (long)us, from);
@@ -17872,32 +23750,19 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // the same failure at the same place is one line however many times it
     // happens, and the count says how many.
     char failure[OS64_JS_MESSAGE_CAP + 64];
-    if (was_alive && !yonder_scripts_alive(host)) {
-        if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
-            os64_snprintf(failure, sizeof(failure), "execution stopped after %lu s "
-                          "(this page runs without script)",
-                          (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
-            os64_snprintf(failure, sizeof(failure), "the script heap's %lu MiB ran out "
-                          "(this page runs without script)",
-                          (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_SOURCE)
-            // Past the fetch's limit by its bytes, a script can still decode
-            // longer (windows-1252, U+FFFD's three bytes) and meet the
-            // runtime's.
-            os64_snprintf(failure, sizeof(failure), "a script longer than %lu MiB once decoded "
-                          "(this page runs without script)", (unsigned long)(SCRIPT_SOURCE_MAX >> 20));
-        else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_JOBS)
-            os64_snprintf(failure, sizeof(failure), "too many jobs in one turn (this page runs without script)");
-        else
-            os64_snprintf(failure, sizeof(failure), "%s (this page runs without script)",
-                          out->message[0] ? out->message : "the runtime failed");
+    if (was_alive && !yonder_scripts_alive(realm)) {
+        // A frame's parse stopped at a script of a retired page goes on
+        // scriptless at the loads' turn (frames_load_turn § THE WAKE), and
+        // what its frames' turns owe is done unheard (frames_turn).
+        s_frame_loads_owed = true;
+        s_frames_hosts_moved = true;
+        retired_sentence(host, out, failure, sizeof(failure));
     } else {
         os64_strcopy(failure, sizeof(failure), out->message[0] ? out->message : "error");
     }
     os64_snprintf(line + at, sizeof(line) - at, "Script %s: %s", name, failure);
     char placed[OS64_JS_MESSAGE_CAP + OS64_DOM_URL_MAX + 128];
-    yonder_scripts_failure(host, address, failure, out->stack_trace, placed, sizeof(placed));
+    yonder_scripts_failure(realm, address, failure, out->stack_trace, placed, sizeof(placed));
     yonder_diag_failed(diag, key, placed);
     if (out->source_name[0] != '\0')
         yonder_diag_fact(diag, key, died);
@@ -17905,6 +23770,45 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     status_rest(line);
     yonder_scripts_set_note(host, line);
     tr_inside(YONDER_TR_IN_SAID, said_from);
+}
+
+// Why `host`'s runtime was retired, as the status line and the record say
+// it, from the outcome that retired it: `failure`, `cap` bytes.
+static void retired_sentence(yonder_scripts_t *host, const os64_js_outcome_t *out, char *failure, size_t cap)
+{
+    if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_EXECUTION)
+        os64_snprintf(failure, cap, "execution stopped after %lu s (this page runs without script)",
+                      (unsigned long)(yonder_scripts_execution_ms(host) / 1000));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_MEMORY)
+        os64_snprintf(failure, cap, "the script heap's %lu MiB ran out (this page runs without script)",
+                      (unsigned long)(yonder_scripts_memory_bytes(host) >> 20));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_SOURCE)
+        // Past the fetch's limit by its bytes, a script can still decode
+        // longer (windows-1252, U+FFFD's three bytes) and meet the
+        // runtime's.
+        os64_snprintf(failure, cap, "a script longer than %lu MiB once decoded (this page runs without script)",
+                      (unsigned long)(SCRIPT_SOURCE_MAX >> 20));
+    else if (out->status == OS64_JS_LIMIT && out->limit == OS64_JS_LIMIT_JOBS)
+        os64_snprintf(failure, cap, "too many jobs in one turn (this page runs without script)");
+    else
+        os64_snprintf(failure, cap, "%s (this page runs without script)",
+                      out->message[0] ? out->message : "the runtime failed");
+}
+
+// The root's host retired at a frame's first script (frame_root_host),
+// before any task ran: said as task_said says a retire, on the status line
+// and on the record, the script named by the frame's address, which asked.
+static void frame_bind_failed(yonder_scripts_t *host, const Page *c, const os64_js_outcome_t *out)
+{
+    char failure[OS64_JS_MESSAGE_CAP + 64];
+    retired_sentence(host, out, failure, sizeof(failure));
+    char key[OS64_DOM_URL_MAX + 16];
+    os64_snprintf(key, sizeof(key), "script %s", c->way.url);
+    yonder_diag_failed(yonder_scripts_diag(host), key, failure);
+    char line[OS64_JS_MESSAGE_CAP + OS64_DOM_URL_MAX + 80];
+    os64_snprintf(line, sizeof(line), "Script %s: %s", c->way.url, failure);
+    status_rest(line);
+    yonder_scripts_set_note(host, line);
 }
 
 // ── A script's requests (MODERN_WEB.md § Slice 2) ──────────────────────
@@ -17928,10 +23832,10 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     yonder_scripts_t *host = scripts_for(serial);
     if (url_len > YONDER_FETCH_DATA_URL_MAX || host == NULL)
         return NULL;
-    // The page's origin, from the address its scripts run at; an opaque
+    // The origin the document asks as (script_requester); a page's opaque
     // one is this page's own, named by its serial.
     way_origin_t origin;
-    way_origin_of(yonder_scripts_url(host), serial != 0 ? serial : 1, &origin);
+    (void)script_requester(host, serial != 0 ? serial : 1, &origin);
     yonder_fetch_job_t *job = os64_calloc(1, sizeof(*job));
     if (job == NULL)
         return NULL;
@@ -18365,20 +24269,21 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
 // The document a host's page is, for the asks its task made.
 static const os64_html_document_t *scripts_doc(const yonder_scripts_t *host)
 {
-    if (host == g.page.scripts)
-        return page_doc(&g.page);
-    if (g.coming.active && host == g.coming.page.scripts)
-        return page_doc(&g.coming.page);
-    if (g.finishing.page != NULL && host == g.finishing.page->scripts)
-        return page_doc(g.finishing.page);
-    if (host == g.stream.scripts && g.stream.parser != NULL)
-        return os64_html_parser_document(g.stream.parser);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p != &g.stream.page) {
+            if (host == p->scripts)
+                return page_doc(p);
+        } else if (host == g.stream.scripts && g.stream.parser != NULL) {
+            return os64_html_parser_document(g.stream.parser);
+        }
+    }
     return NULL;
 }
 
 // A request's job was reaped: its answer is the page's task, as a timer's
 // is, and what the task asked of the widgets is performed after it. A
-// module's compiled form is the page's module map's now. An answer whose
+// module's compiled form is its document's module map's now. An answer whose
 // head went down its pipe is handed over from there by bodies_turn: the
 // head if the page has not had it, every byte left, and the end.
 static void request_arrived(const yonder_fetch_job_t *job, yonder_fetched_t *got)
@@ -18577,16 +24482,18 @@ static bool unshown_at(const Page *p, int64_t *at)
 
 // Whether a navigation a page's script asks for replaces the page's own
 // entry: until the page has completely loaded (Page.loaded), HTML navigates
-// with historyHandling "replace", by address (§ 7.2.4 The Location
-// interface, "Location-object navigate", step 3, short of transient
-// activation) and by a form (§ 4.10.22.3 Form submission algorithm, step
-// 25). No activation is weighed: a page is shown and its `load` runs in one
-// turn (arrive_now), so a person's input has no task in that window. A
-// fragment navigation is not held to it (DEBTS.md § Classic browser
-// scripting).
-static bool page_navigation_replaces(const Page *p)
+// with historyHandling "replace", by address while the asking document has
+// no transient activation (§ 7.2.4 The Location interface,
+// "Location-object navigate", step 3: `activated`, the asker's,
+// yonder_scripts_activation_transient) and by a form whatever the
+// activation (§ 4.10.22.3 Form submission algorithm, step 25: forms pass
+// false). A fragment navigation is not held to it (DEBTS.md § Classic
+// browser scripting). A navigation of the page that a frame's script asks
+// for is libdom's to judge by the same rule (frames.h § NAVIGATION, the
+// snapshot's target_loaded), and arrives decided (page_navigate).
+static bool page_navigation_replaces(const Page *p, bool activated)
 {
-    return p != NULL && !p->loaded;
+    return p != NULL && !p->loaded && !activated;
 }
 
 // Back or Forward from a page not yet shown, past its own entries (`delta`
@@ -18713,77 +24620,98 @@ static bool blob_follow(const os64_dom_navigation_t *ask)
     return true;
 }
 
+// A ROOT PAGE'S NAVIGATION TO AN ADDRESS: `url` as its binding resolved
+// it, for the page whose host is `host` (the page on screen when `shown`,
+// else the page not yet shown that `host` names). `replace_asked`:
+// location.replace(); `replaces`: the page's entry is replaced as for one
+// not completely loaded (page_navigation_replaces). The asking document's
+// address `from` is what a downgrade is judged from and the request's
+// Referer (NULL: none), `initiator` its origin, the request's initiator
+// (NULL: the origin of `from`, which is a root page's own), `base` what
+// the address is read against, `by` who asked, and `record` takes a
+// refusal's line.
+static void page_go_url(const yonder_scripts_t *host, const char *url, bool replace_asked, bool replaces,
+                        bool shown, const char *from, const way_origin_t *initiator, const char *base,
+                        way_initiator_t by, yonder_diag_t *record)
+{
+    if (blob_scheme(url)) {
+        blob_page_refused(url);
+        return;
+    }
+    // Only the fragment changed: a place in the page, no request. On
+    // screen it scrolls now; a page not yet shown keeps the fragment, and
+    // arriving scrolls to it.
+    size_t n = before_fragment(url);
+    const char *here = NULL;
+    char *fragment = NULL;
+    size_t cap = 0;
+    bool *has_fragment = NULL;
+    if (shown)
+        here = g.page.way.url;
+    else if (!unshown_place(host, &here, &fragment, &cap, &has_fragment))
+        here = NULL;
+    // A fragment navigation (MODERN_WEB.md § Slice 1b): an entry, and for
+    // the page on screen the scroll; one not yet shown scrolls when it
+    // arrives. The binding asked for it here only when it did not make it
+    // itself (dom.h § HISTORY): its page's events are owed all the same,
+    // and are heard when the arc's surface is on. With no memory for the
+    // entry it is the scroll alone.
+    if (here != NULL && url[n] == '#' && n == before_fragment(here) && os64_memcmp(url, here, n) == 0) {
+        bool replace = replace_asked || os64_strcmp(url, here) == 0;
+        Page *p = shown ? &g.page : page_of_host(host);
+        if (p != NULL)
+            (void)page_fragment(p, url, replace, true);
+        if (shown) {
+            fragment_scroll(NULL, url + n + 1);
+        } else {
+            os64_strcopy(fragment, cap, url + n + 1);
+            *has_fragment = true;
+        }
+        return;
+    }
+    os64_page_request_t request;
+    if (!request_for(url, base, &request)) {
+        say_failed(record, "navigation", "A script asked for an address this browser cannot go to.");
+        return;
+    }
+    // A page's navigation is from its own entry, which replace() replaces,
+    // and so does one that `replaces`. For the page on screen, whose `load`
+    // is running, that entry is the one on screen. A page not yet shown is
+    // the session's entry already (unshown_go says why), not the page on
+    // screen's: the new page takes its place (start_trip). One that waits on
+    // the question bar is still judged and named as the asking page's (its
+    // downgrade, and its Referer on a yes), but its place in the session is
+    // the page on screen's: a page not yet shown's place is not taken
+    // (DEBTS.md).
+    Page *p = shown ? &g.page : page_of_host(host);
+    g.replacing = replaces && p != NULL && p != &g.page ? p : NULL;
+    request_navigate(&request, replace_asked || (replaces && p == &g.page) ? NAV_REFRESH : NAV_GO, WAY_ASK_GO,
+                     from, initiator, by, record);
+    g.replacing = NULL;
+}
+
 static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navigation_t *ask,
                                bool shown)
 {
     switch (ask->kind) {
     case OS64_DOM_NAVIGATE_URL:
     case OS64_DOM_NAVIGATE_REPLACE: {
-        if (blob_scheme(ask->url)) {
-            blob_page_refused(ask->url);
-            return;
-        }
-        // Only the fragment changed: a place in the asking page, no
-        // request. On screen it scrolls now; a page not yet shown keeps
-        // the fragment, and arriving scrolls to it.
-        size_t n = before_fragment(ask->url);
-        const char *here = NULL;
-        char *fragment = NULL;
-        size_t cap = 0;
-        bool *has_fragment = NULL;
-        if (shown)
-            here = g.page.way.url;
-        else if (!unshown_place(host, &here, &fragment, &cap, &has_fragment))
-            here = NULL;
-        // A fragment navigation (MODERN_WEB.md § Slice 1b): an entry, and
-        // for the page on screen the scroll; one not yet shown scrolls when
-        // it arrives. The binding asked for it here only when it did not
-        // make it itself (dom.h § HISTORY): its page's events are owed all
-        // the same, and are heard when the arc's surface is on. With no
-        // memory for the entry it is the scroll alone.
-        if (here != NULL && ask->url[n] == '#' && n == before_fragment(here) &&
-            os64_memcmp(ask->url, here, n) == 0) {
-            bool replace = ask->kind == OS64_DOM_NAVIGATE_REPLACE || os64_strcmp(ask->url, here) == 0;
-            Page *p = shown ? &g.page : page_of_host(host);
-            if (p != NULL)
-                (void)page_fragment(p, ask->url, replace, true);
-            if (shown) {
-                fragment_scroll(NULL, ask->url + n + 1);
-            } else {
-                os64_strcopy(fragment, cap, ask->url + n + 1);
-                *has_fragment = true;
-            }
-            return;
-        }
         // The navigation is the asking page's, wherever that page is: its
         // address is what a downgrade is judged from and the request's
         // Referer (none when it was too long to keep whole:
-        // yonder_scripts_referrer), and its record takes a refusal's line.
-        const char *from = yonder_scripts_referrer(host);
-        yonder_diag_t *record = yonder_scripts_diag(host);
-        os64_page_request_t request;
-        if (!request_for(ask->url, yonder_scripts_url(host), &request)) {
-            say_failed(record, "navigation", "A script asked for an address this browser cannot go to.");
-            return;
-        }
-        // A page's navigation is from its own entry, which replace()
-        // replaces, and so does an ordinary navigation until the page has
-        // completely loaded (page_navigation_replaces). For the page on
-        // screen, whose `load` is running, that entry is the one on screen.
-        // A page not yet shown is the session's entry already (unshown_go
-        // says why), not the page on screen's: the new page takes its place
-        // (start_trip). One that waits on the question bar is still judged
-        // and named as the asking page's (its downgrade, and its Referer on
-        // a yes), but its place in the session is the page on screen's: a
-        // page not yet shown's place is not taken (DEBTS.md).
+        // yonder_scripts_referrer), its origin the request's initiator
+        // whether or not its address was kept, and its record takes a
+        // refusal's line. Until it has completely loaded, an address its
+        // script asks for with no activation replaces its entry
+        // (page_navigation_replaces).
         Page *p = shown ? &g.page : page_of_host(host);
-        bool replaces = page_navigation_replaces(p);
-        g.replacing = replaces && p != &g.page ? p : NULL;
-        request_navigate(&request,
-                         ask->kind == OS64_DOM_NAVIGATE_REPLACE || (replaces && p == &g.page) ? NAV_REFRESH
-                                                                                                : NAV_GO,
-                         WAY_ASK_GO, from, WAY_BY_PAGE, record);
-        g.replacing = NULL;
+        way_origin_t origin;
+        if (p != NULL)
+            page_origin(p, &origin);
+        page_go_url(host, ask->url, ask->kind == OS64_DOM_NAVIGATE_REPLACE,
+                    page_navigation_replaces(p, yonder_scripts_activation_transient(host)), shown,
+                    yonder_scripts_referrer(host), p != NULL ? &origin : NULL, yonder_scripts_url(host),
+                    WAY_BY_PAGE, yonder_scripts_diag(host));
         return;
     }
     case OS64_DOM_NAVIGATE_RELOAD:
@@ -18815,17 +24743,18 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
         if (shown) {
             // A form sent before its page has completely loaded replaces
             // the page's entry, as an address does.
-            NavKind kind = page_navigation_replaces(&g.page) ? NAV_REFRESH : NAV_GO;
+            NavKind kind = page_navigation_replaces(&g.page, false) ? NAV_REFRESH : NAV_GO;
             int32_t control = ask->submitter != NULL
                 ? os64_page_control_for(page_model(&g.page), ask->submitter) : -1;
             // With the Modern Web switch on, the binding validated a
             // submitter's submission before its submit event (libdom's
             // window.c), and the model must not judge it again.
             if (control >= 0)
-                form_send_as(control, OS64_PAGE_ACTIVATE_CONTROL, kind, ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, g.page.modern);
+                form_send_as(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, kind,
+                             ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, g.page.modern, false);
             else
-                form_send_as(os64_page_form_for(page_model(&g.page), ask->node), OS64_PAGE_ACTIVATE_FORM, kind,
-                             ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, false);
+                form_send_as(&g.page, os64_page_form_for(page_model(&g.page), ask->node), OS64_PAGE_ACTIVATE_FORM,
+                             kind, ask->user_activated ? WAY_BY_PERSON : WAY_BY_PAGE, false, false);
         }
         return;
     case OS64_DOM_NAVIGATE_NONE:
@@ -18833,27 +24762,223 @@ static void navigation_perform(const yonder_scripts_t *host, const os64_dom_navi
     }
 }
 
+static bool fragments_differ(const char *a, const char *b);
+
+// A hashchange from `old` to where frame `c`'s document is now, owed as a
+// task of the frame's (FRAME_OWES_HASHCHANGE), its addresses captured now.
+// A frame with no host has nothing to hear it, and one owed more than
+// PAGE_EVENTS_MAX has its newest let go, as a root's events are; so is one
+// with no memory for its addresses.
+static void frame_hashchange_owe(Page *c, const char *old)
+{
+    if (c->frame_host == NULL || c->nevents >= PAGE_EVENTS_MAX)
+        return;
+    PageEvent e = {.hashchange = true, .old_url = copy_text(old), .new_url = copy_text(c->way.url)};
+    if (e.old_url == NULL || e.new_url == NULL) {
+        page_event_free(&e);
+        return;
+    }
+    c->events[c->nevents++] = e;
+    frame_owe(c, FRAME_OWES_HASHCHANGE);
+}
+
+// The first hashchange frame `c` is owed, as its task: true when its
+// document heard it.
+static bool frame_hashchange_task(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    *what = "hashchange";
+    if (c->nevents == 0) {
+        c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;
+        return false;
+    }
+    PageEvent e = c->events[0];
+    os64_memmove(c->events, c->events + 1, (size_t)(c->nevents - 1) * sizeof(c->events[0]));
+    if (--c->nevents == 0)
+        c->frame_events_owed &= (uint8_t)~FRAME_OWES_HASHCHANGE;
+    os64_dom_history_event_t event = {true, e.old_url, e.new_url, NULL, 0, 0};
+    bool ran = yonder_frame_history_fire(c->frame_host, &event, out);
+    page_event_free(&e);
+    return ran;
+}
+
+// A FRAME'S FRAGMENT NAVIGATION, to `url`, whose part before its fragment
+// is its document's address: no request and no load (one in hand goes on,
+// as HTML's navigation to a fragment leaves it). Its binding hears the
+// address first, the step that can fail (yonder_frame_fragment: no memory,
+// nothing moved); then the Page's address moves, a hashchange is owed when
+// the fragment did, and the view scrolls to it (an empty one is the top),
+// now when the frame has a tree, else at its first layout. No entry is
+// added: a frame's navigations
+// step no history (DEBTS.md).
+static void frame_fragment_go(Page *c, const char *url)
+{
+    if (yonder_frame_serves(c->frame_host) && !yonder_frame_fragment(c->frame_host, url))
+        return;
+    char old[OS64_FETCH_URL_MAX];
+    os64_strcopy(old, sizeof(old), c->way.url);
+    os64_strcopy(c->way.url, sizeof(c->way.url), url);
+    if (fragments_differ(old, url))
+        frame_hashchange_owe(c, old);
+    c->frame_fragment_owed = os64_strcopy(c->frame_fragment, sizeof(c->frame_fragment),
+                                          url + before_fragment(url) + 1) < sizeof(c->frame_fragment);
+    if (c->tree != NULL && c->frame_fragment_owed) {
+        frame_scroll_to_fragment(c);
+        c->frame_fragment_owed = false;
+    }
+}
+
+// THE NAVIGATION DOOR (IFRAME.md § As built, F.7.22): navigate `p`, a frame
+// or a root, to `url`, an absolute address, asked as `ask` says (PageAsk). A
+// frame's is a fragment navigation when only the fragment differs from its
+// document's address (frame_fragment_go), else its load
+// (frame_navigate_to); a root's is page_go_url's (root_navigate), from the
+// asking document's address and with its origin as the ask recorded them
+// (PageAsk), never rebuilt from the address (an about:blank frame's origin
+// is its parent's), as a frame's load takes them (FrameLoad.initiator). It
+// carries a GET and nothing more: no method, body or enctype, which a
+// form's POST in a frame needs (F.10.3 adds them). `ask` may be NULL for a
+// frame (asked by its parent), never for a root. It judges nothing about
+// who may ask: the policy did, at the ask (scripts.c § The navigation
+// policy), and a person's input on a document is its own.
+static void root_navigate(Page *p, const char *url, const PageAsk *ask);
+static void page_navigate(Page *p, const char *url, const PageAsk *ask)
+{
+    if (p->parent != NULL) {
+        size_t n = before_fragment(url);
+        if (url[n] == '#' && n == before_fragment(p->way.url) && os64_memcmp(url, p->way.url, n) == 0)
+            frame_fragment_go(p, url);
+        else
+            frame_navigate_to(p, url, ask);
+        return;
+    }
+    root_navigate(p, url, ask);
+}
+
+// Root `p`'s navigation to `url` as `ask` says: from the address and with
+// the origin the ask recorded, or with none recorded the root's own.
+static void root_navigate(Page *p, const char *url, const PageAsk *ask)
+{
+    size_t cap;
+    way_origin_t own;
+    const char *from = ask->from;
+    const way_origin_t *origin = ask->origin;
+    if (from == NULL) {
+        from = page_address(p, &cap);
+        page_origin(p, &own);
+        origin = &own;
+    }
+    page_go_url(page_scripts(p), url, ask->replace_asked, ask->replace, p == &g.page, from, origin, from,
+                ask->by_person ? WAY_BY_PERSON : WAY_BY_PAGE, frames_diag(p));
+}
+
+// THE FRAMES' NAVIGATIONS (IFRAME.md § As built, F.7.22): the asks to
+// navigate a frame, or to navigate the page from a frame, that `root`'s
+// policy accepted (yonder_scripts_navigations_owed, the mark cleared
+// here), taken from each context and performed in the frames' turn, after
+// the asking task has ended. A context holds the last
+// ask made of it, through any door (frames.h § NAVIGATION: an accepted
+// request lets go of the page's own ask and of a frame's `src` mark, and
+// each of those lets go of a request). A request carries what it needs of
+// its asker, the address and origin it asked from (yonder_navigation_t),
+// so what becomes of the asker after the ask (removed, emptied, navigated,
+// replaced by a document of another origin) changes nothing about it; only
+// its target's departure voids it. The root's request, which may replace
+// the page and its whole tree, is taken before the frames' walk and
+// PERFORMED after it, so the frames' navigations of the same task are made
+// before it can replace their tree. The frames' walk takes a Page's frames before the
+// Page itself, so a navigation that lets a frame's frames go comes after
+// theirs, and starts again after each perform, which may have freed Pages,
+// until a walk performs nothing: each perform spends a request and runs no
+// script, so no request is made while it goes and the walks end.
+// `s_frames_nav_walks` counts the turns that took, for the host's counting
+// case.
+static uint64_t s_frames_nav_walks;
+static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yonder_navigation_t *nav);
+static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav);
+static void frames_navigations(Page *root)
+{
+    s_frames_nav_walks++;
+    yonder_scripts_t *host = page_scripts(root);
+    yonder_scripts_navigations_clear(host);
+    yonder_navigation_t top, nav;
+    bool top_owed = yonder_scripts_navigation_take(host, yonder_scripts_context(host), &top);
+    while (frames_navigation_in(root, host, root, &nav)) {
+    }
+    if (top_owed)
+        frames_navigation_perform(root, &top);
+}
+
+// The first frame in `p`'s tree, frames before their Page, holding an
+// accepted request, taken into `nav` (one record for the whole walk, so the
+// recursion's frames hold none) and performed: true when one was (the walk
+// goes again), false for none.
+static bool frames_navigation_in(Page *root, yonder_scripts_t *host, Page *p, yonder_navigation_t *nav)
+{
+    for (Page *c = p->first_child; c != NULL; c = c->next_sibling)
+        if (frames_navigation_in(root, host, c, nav))
+            return true;
+    os64_dom_context_t *context = p == root || p->frame_going ? NULL : yonder_frame_context(p->frame_host);
+    if (context == NULL || !yonder_scripts_navigation_take(host, context, nav))
+        return false;
+    frames_navigation_perform(p, nav);
+    return true;
+}
+
+// `nav`, taken from `p`'s context, performed from the address and origin
+// its asker had at the ask.
+static void frames_navigation_perform(Page *p, const yonder_navigation_t *nav)
+{
+    PageAsk ask = {nav->from, &nav->origin, false, nav->replace, nav->action == OS64_DOM_FRAME_NAV_REPLACE};
+    if (nav->action != OS64_DOM_FRAME_NAV_RELOAD) {
+        page_navigate(p, nav->url, &ask);
+    } else if (p->parent != NULL) {
+        // A frame's reload is a load of its own address, from itself
+        // (libdom's source for a reload is its target), never a fragment
+        // navigation, whatever fragment that address has.
+        char again[OS64_FETCH_URL_MAX];
+        os64_strcopy(again, sizeof(again), p->way.url);
+        frame_navigate_to(p, again, &ask);
+    } else if (p == &g.page) {
+        // The page's reload; a page not yet shown reloads nothing, as when
+        // it asks for its own (navigation_perform).
+        reload_as(WAY_BY_PAGE);
+    }
+}
+
 // After a task: widget asks, then navigation, using the rebuilt model.
 // Consumes the optional held frame fallback; a script navigation takes priority.
 // Shown-page nodes remain held while navigation reads them. An unshown-page
 // request releases its nodes before navigation, which may free its document.
+// The Page of the page on screen's tree whose document `doc` is: page_of_doc's
+// answer when its root is the page on screen. NULL for none, for a page of
+// another root (held, waiting for its sheets, arriving), and for a frame gone
+// for input (page_gone_for_input), which page_of_doc still answers.
+static Page *shown_page_of_doc(const os64_html_document_t *doc)
+{
+    Page *p = page_of_doc(doc);
+    return p != NULL && page_root(p) == &g.page && !page_gone_for_input(p) ? p : NULL;
+}
+
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
                                        bool shown, const os64_html_node_t *fallback)
 {
     for (int32_t i = 0; i < g.nasks; i++) {
-        if (shown && g.asks[i].doc == page_doc(&g.page)) {
-            int32_t control = os64_page_control_for(page_model(&g.page), g.asks[i].node);
-            FormWidget *fw = control >= 0 ? form_widget(control) : NULL;
+        // A control's ask, of any document of the page on screen's tree:
+        // its widget is that document's control's (form_widget).
+        Page *ap = shown ? shown_page_of_doc(g.asks[i].doc) : NULL;
+        if (ap != NULL) {
+            int32_t control = os64_page_control_for(page_model(ap), g.asks[i].node);
+            FormWidget *fw = control >= 0 ? form_widget(ap, control) : NULL;
             // What focus() and blur() move: the control's widget, or the
-            // media element's player.
+            // media element's player (the root's alone).
             os64_ui_widget_t *w = fw != NULL ? fw->w : NULL;
-            for (int32_t k = 0; k < g.nplayers && w == NULL; k++)
+            for (int32_t k = 0; k < g.nplayers && w == NULL && ap == &g.page; k++)
                 if (g.players[k]->node == g.asks[i].node)
                     w = &g.players[k]->p.w;
             if (g.asks[i].what == OS64_DOM_ACTIVATE_RESET) {
-                int32_t form = os64_page_form_for(page_model(&g.page), g.asks[i].node);
+                int32_t form = os64_page_form_for(page_model(ap), g.asks[i].node);
                 if (form >= 0)
-                    form_reset(form);
+                    form_reset(ap, form);
             } else if (w != NULL && !w->hidden && g.asks[i].what == OS64_DOM_ACTIVATE_FOCUS) {
                 os64_ui_set_focus(&g.ui, w);
             } else if (w != NULL && g.ui.focus == w && g.asks[i].what == OS64_DOM_ACTIVATE_BLUR) {
@@ -18864,7 +24989,9 @@ static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_d
                 char said[256];
                 if (fw != NULL && !fw->w->hidden)
                     os64_ui_set_focus(&g.ui, fw->w);
-                if (yonder_scripts_report_message(host, g.asks[i].node, said, sizeof(said)) && said[0] != '\0')
+                if (yonder_scripts_report_message(ap == &g.page ? host : page_host(ap), g.asks[i].node, said,
+                                                  sizeof(said)) &&
+                    said[0] != '\0')
                     status_rest(said);
             }
         }
@@ -18915,6 +25042,46 @@ static void asks_perform(yonder_scripts_t *host, const os64_html_document_t *doc
 // timer or opted-in engine cleanup. True when one ran. `shown` decides
 // whether its asks may reach the page on screen.
 static bool page_event_run(Page *p, bool shown);
+static void page_load_fire(Page *p, bool shown);
+
+// Whether the shown page's turn just ran one of the view's events: more
+// may be owed (script_followup).
+static bool s_view_ran;
+
+// THE PASS'S CLOCK (F7B3_RULINGS.md § 1): the time a turn's script steps
+// take, read at the first step that needs it. A reading holds only until
+// script runs: after anything that ran script (a task, a history event's
+// handler, a batch of callbacks) the next need reads again
+// (pass_after_task), so no step judges what script just queued by a time
+// from before it. Every step between takes the same reading. 0 is unread.
+typedef struct {
+    uint64_t us;
+} PassClock;
+
+static uint64_t pass_us(PassClock *c)
+{
+    if (c->us == 0)
+        c->us = yonder_now_us();
+    return c->us;
+}
+
+static uint64_t pass_ms(PassClock *c)
+{
+    return pass_us(c) / 1000;
+}
+
+static void pass_after_task(PassClock *c)
+{
+    c->us = 0;
+}
+
+// Whether a queue's next task is its oldest message rather than its timer
+// (queued_task's rule): the message was posted before the timer fell due.
+// A timer's 0 (custom element reactions owed) goes first.
+static bool queued_message_first(uint64_t message, uint64_t timer, uint64_t now)
+{
+    return message <= now && (timer > now || message < timer);
+}
 
 // A page's queued task (MODERN_WEB.md § P2b): the oldest on its message
 // queue (a posted message, or a task of the binding's own such as a
@@ -18923,11 +25090,10 @@ static bool page_event_run(Page *p, bool shown);
 // when both were queued at once, so a page whose every message posts
 // another still has its timers run. `what` names the one tried, by the
 // source of the task that ran. True when one ran.
-static bool queued_task(yonder_scripts_t *host, const char **what, os64_js_outcome_t *out)
+static bool queued_task(yonder_scripts_t *host, uint64_t now, const char **what, os64_js_outcome_t *out)
 {
-    uint64_t now = yonder_now_ms(), timer = yonder_scripts_timer_next(host);
-    uint64_t message = yonder_scripts_message_next(host);
-    if (message <= now && (timer > now || message < timer)) {
+    uint64_t timer = yonder_scripts_timer_next(host), message = yonder_scripts_message_next(host);
+    if (queued_message_first(message, timer, now)) {
         *what = "message";
         if (yonder_scripts_message_fire(host, out)) {
             // Named after it ran: the queue may drop a message nobody
@@ -18940,54 +25106,511 @@ static bool queued_task(yonder_scripts_t *host, const char **what, os64_js_outco
     return yonder_scripts_timer_fire(host, now, out);
 }
 
-static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, const char **what,
-                          os64_js_outcome_t *out);
+// A frame's one task in its turn (realms_task): a ready script of its
+// document's, else a sheet's `load` or `error` owed it (sheet_owe), else
+// its queued task, by queued_task's rule over its binding. Its animations'
+// update step and animation frames run in the root's display frames
+// (frames_rendering_part); what else a frame's loop would run is not
+// served (DEBTS.md, the rows booked with F.7.5, and "A frame's pictures
+// fire no `load` or `error`").
+static bool frame_queued_task(yonder_frame_t *f, uint64_t now, const char **what, os64_js_outcome_t *out)
+{
+    *what = "script";
+    if (yonder_scripts_pending(yonder_frame_member(f)) && yonder_frame_script_fire(f, out))
+        return true;
+    if (yonder_scripts_owed_pending(yonder_frame_member(f))) {
+        *what = "sheet";
+        if (yonder_frame_owed_fire(f, out))
+            return true;
+    }
+    uint64_t timer = yonder_frame_timer_next(f), message = yonder_frame_message_next(f);
+    if (queued_message_first(message, timer, now)) {
+        *what = "message";
+        if (yonder_frame_message_fire(f, out)) {
+            *what = yonder_frame_message_kind(f);
+            return true;
+        }
+    }
+    *what = "timer";
+    return yonder_frame_timer_fire(f, now, out);
+}
+
+static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, PassClock *clock,
+                          const char **what, os64_js_outcome_t *out);
 // The ages of a host no page holds (page_of_host): a page's are its own.
 static task_age_t s_hostless_ages[TS_COUNT];
 
-static bool scripts_task(yonder_scripts_t *host, const os64_html_document_t *doc, bool shown)
+// Whether `c`'s parse waits at a script its turn can take now
+// (FrameLoad.stopped): the script's source is in hand, a script it
+// connected is ready, or the script has run. A parse whose member serves
+// no more owes the loop's tasks nothing: the loads' turn takes it on
+// (frame_stop_orphaned). A frame with no load costs one compare.
+static bool frame_stop_due(const Page *c)
 {
-    if (host == NULL || !yonder_scripts_alive(host))
+    if (c->load == NULL || !c->load->stopped)
         return false;
-    os64_js_outcome_t cleanup;
-    int64_t cleanup_began = task_begin(host);
-    Page *p = page_of_host(host);
-    task_age_t *ages = p != NULL ? p->task_ages : s_hostless_ages;
-    if (yonder_scripts_finalization_fire(host, false, &cleanup)) {
-        // Cleanup's turn, as if ordinary_task had chosen it: its next head
-        // is aged from now.
-        task_age_ran(&ages[TS_CLEANUP], yonder_scripts_finalization_pending(host), yonder_now_ms());
-        task_said(host, true, "cleanup", &cleanup, cleanup_began);
-        asks_perform(host, doc, shown);
-        return true;
-    }
-    // History events retain their order within the ordinary task sources.
-    if (p != NULL && page_event_run(p, shown))
-        return true;
-    os64_js_outcome_t out;
-    int64_t began = task_begin(host);
-    const char *what = "script";
-    if (!ordinary_task(host, ages, false, &what, &out))
-        return false;
-    task_said(host, true, what, &out, began);
-    asks_perform(host, doc, shown);
-    return true;
+    const yonder_scripts_t *m = yonder_frame_member(c->frame_host);
+    return yonder_scripts_alive(m) && (!yonder_scripts_blocked(m) || yonder_scripts_blocking_ready(m) ||
+                                       yonder_scripts_connected_pending(m));
 }
 
-// Whether a host has a task to run now: a history event owed its page, a
-// script ready, an image's, a media element's or a sheet's event owed, a
-// message posted, a timer due, or deferred engine cleanup. An idle callback is no
-// task owed: the shown page's turn runs one only when nothing else is
-// (script_turn).
-static bool scripts_owed(const yonder_scripts_t *host)
+// Whether a sheet `c` asked for is still out, its wait begun
+// (frame_sheets_asked), whatever the time. A sheet never asked for (a
+// frame with no box to lay out) holds nothing.
+static bool frame_sheets_out(const Page *c)
 {
-    const Page *p = page_of_host(host);
+    if (c->frame_sheets_due == 0)
+        return false;
+    for (int32_t e = 0; e < c->nsheets; e++)
+        if (c->sheets[e]->waiting)
+            return true;
+    return false;
+}
+
+// Whether a sheet `c` asked for is still coming within its wait: its load
+// waits for it, as its first layout does. Asked at or after the wait's end
+// (frame_sheets_due) it is never coming, which is what lets the schedule
+// offer that end with no time test of its own (frame_load_waits_on_sheets):
+// the pass a past end wakes releases the load.
+static bool frame_sheets_coming(const Page *c, uint64_t now)
+{
+    return now < c->frame_sheets_due && frame_sheets_out(c);
+}
+
+// Whether `c`'s parent's bounded wait for it has run out
+// (FRAME_HOLDS_WAIT).
+static bool frame_wait_over(const Page *c, uint64_t now)
+{
+    return c->parent->frames_wait_due != 0 && c->parent->frames_wait_due <= now;
+}
+
+// Whether `c`'s load step (FRAME_OWES_LOAD), which follows its
+// DOMContentLoaded, can run once that has been dispatched. WHAT A FRAME'S
+// LOAD WAITS FOR, each known by the end of its parse (frame_parse_over),
+// before this is asked:
+// - its DOMContentLoaded (FRAME_OWES_DOM_LOADED, asked first in a frame's
+//   owed steps), which waits for its `defer` scripts and its parser-made
+//   modules that are not `async`, all registered by its parse;
+// - the frames it holds (frames_loading), born at the latest there
+//   (frames_follow);
+// - the sheets it asked for, whatever their media, until they are in or
+//   SHEETS_WAIT_MS has passed (frame_sheets_coming), gathered at the
+//   latest there (frame_gather); while they are all that holds it, the
+//   loop's schedule offers their deadline (frame_load_waits_on_sheets).
+// Its pictures do not hold it, as they do not hold the root's
+// (DOM_D7.md § Booked), and an `async` script still out does not either
+// (DEBTS.md).
+static bool frame_load_ready(const Page *c, uint64_t now)
+{
+    return c->frames_loading == 0 && !frame_sheets_coming(c, now);
+}
+
+// Whether `c`'s load step is owed and nothing but its sheets' wait holds
+// it: its DOMContentLoaded dispatched, no frame of its own loading, a
+// sheet it asked for still out, whatever the time. The schedule offers
+// frame_sheets_due then, past or not (pictures_schedule), and the judge
+// (frame_load_ready) decides whether the wait is over: a judge at or
+// after that deadline never answers "held", so a past deadline is offered
+// until the pass it wakes, whose judge releases the load. While another
+// holder holds the load, nothing is offered for the sheets, past or not:
+// the pass that ends that holder closes with the schedule, which asks
+// again.
+static bool frame_load_waits_on_sheets(const Page *c)
+{
+    return (c->frame_events_owed & (FRAME_OWES_LOAD | FRAME_OWES_DOM_LOADED)) == FRAME_OWES_LOAD &&
+           c->frames_loading == 0 && frame_sheets_out(c);
+}
+
+// Whether something `c`'s turn owes (Page.frame_events_owed) can be done
+// now: its iframe's load, a hashchange, its parent's wait running out, its
+// DOMContentLoaded once its deferred scripts have all run, its load step.
+// A frame owed nothing costs one compare.
+static bool frame_owed_due(const Page *c, uint64_t now)
+{
+    uint8_t owed = c->frame_events_owed;
+    if (owed == 0)
+        return false;
+    if ((owed & (FRAME_OWES_ELEMENT_LOAD | FRAME_OWES_HASHCHANGE)) ||
+        ((owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now)))
+        return true;
+    if (owed & FRAME_OWES_DOM_LOADED)
+        return !yonder_scripts_deferring(yonder_frame_member(c->frame_host));
+    return (owed & FRAME_OWES_LOAD) && frame_load_ready(c, now);
+}
+
+// Whether a frame has a task due now: its stopped parse's script
+// (frame_stop_due), a ready script, a sheet's event, its timer or its
+// oldest message (yonder_frame_task_next: one check of its context, of its
+// member's ready scripts and of its owed ring, one compare here), what its
+// turn owes (frame_owed_due), or its view step (frame_view_due).
+static bool frame_task_due(const Page *c, uint64_t now)
+{
+    return (c->frame_host != NULL && yonder_frame_task_next(c->frame_host) <= now) || frame_stop_due(c) ||
+           frame_owed_due(c, now) || frame_view_due(c, now);
+}
+
+// A FRAME'S VIEW STEP, in its turn when one is owed (frame_view_owe): one
+// of its view's events (`resize` when its box's size in CSS pixels left
+// what its scripts were last told, `scroll`, a media list's `change`), as
+// the root's view step runs one in the root's turn. Paid when its binding
+// has none left, or the frame has no host to ask. True when an event ran.
+static bool frame_view_turn(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    s_frames_view_steps++;
+    if (c->frame_host != NULL && yonder_frame_view_step(c->frame_host, out)) {
+        *what = "view";
+        return true;
+    }
+    frame_view_paid(c);
+    return false;
+}
+
+// A frame's turn while its DOMContentLoaded is owed (stream_turn's end of
+// the parse, for a frame): its deferred scripts, a ready script and a
+// timer due by the time its parse ended run first, as its queued task, and
+// so does whatever falls due while a deferred script's source is out;
+// then DOMContentLoaded, dispatched at its document, which moves its
+// readiness to "interactive" and fires readystatechange as a root's does
+// (yonder_frame_dispatch_fire). A member ended with its root's retire
+// answers that none of them is left (member_end marks it dead), so its
+// DOMContentLoaded goes unheard at once. True when a task ran.
+static bool frame_loaded_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
+{
+    yonder_frame_t *f = c->frame_host;
+    yonder_scripts_t *m = yonder_frame_member(f);
+    if (yonder_scripts_deferring(m) || yonder_scripts_pending(m) || yonder_frame_timer_next(f) <= c->frame_ended_ms)
+        return frame_queued_task(f, now, what, out);
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_DOM_LOADED;
+    *what = "DOMContentLoaded";
+    if (c->way.doc == NULL)
+        return false;
+    os64_dom_event_t loaded = {.type = "DOMContentLoaded", .bubbles = true};
+    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_START);
+    bool ran = yonder_frame_dispatch_fire(f, c->way.doc->document, &loaded, out);
+    page_mark(m, OS64_DOM_TIMING_DOM_CONTENT_LOADED_END);
+    return ran;
+}
+
+// A frame's LOAD STEP (frame_load_ready): its window's `load`, which moves
+// its readiness to "complete" and fires readystatechange as a root's does,
+// with the member's timing marks; a frame with no member dispatches
+// nothing. Its iframe's `load` is owed next, as the parent's task. What
+// the step changes is changed before the dispatch, so a handler that
+// navigates or removes the frame finds it already loaded. Its count is
+// zero here (frame_load_ready), so no wait of its is on.
+static bool frame_load_task(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    c->frame_events_owed &= (uint8_t)~FRAME_OWES_LOAD;
+    frame_owe(c, FRAME_OWES_ELEMENT_LOAD);
+    c->load_begun = c->loaded = true;
+    c->frames_wait_set = 0;
+    *what = "load";
+    yonder_frame_t *f = c->frame_host;
+    yonder_scripts_t *m = yonder_frame_member(f);
+    bool ran = false;
+    if (yonder_scripts_alive(m) && c->way.doc != NULL) {
+        os64_dom_event_t loaded = {.type = "load"};
+        page_mark(m, OS64_DOM_TIMING_DOM_COMPLETE);
+        page_mark(m, OS64_DOM_TIMING_LOAD_START);
+        ran = yonder_frame_dispatch_fire(f, NULL, &loaded, out);
+        page_mark(m, OS64_DOM_TIMING_LOAD_END);
+    }
+    return ran;
+}
+
+// The realm a Page's own tasks run in: a root's host, a frame's member.
+static yonder_scripts_t *page_realm(const Page *p)
+{
+    return p->parent == NULL ? page_scripts((Page *)p) : yonder_frame_member(p->frame_host);
+}
+
+// `c`'s iframe hears one of the `load`s it is owed (FRAME_OWES_ELEMENT_LOAD,
+// the next of frame_element_loads), a task of its
+// parent's realm, and `c` leaves its parent's count (frame_count_leave)
+// before the dispatch, so a handler that removes or navigates it, adds a
+// frame or navigates the page holds nothing this step reads after. A frame
+// already loading again (a handler of its window's load set its address,
+// or its next document owes its load) stays in the count: its parent's
+// load waits for that load too, whose iframe load lets it go.
+static bool frame_element_load_task(Page *c, const char **what, os64_js_outcome_t *out)
+{
+    if (c->frame_element_loads <= 1) {
+        c->frame_element_loads = 0;
+        c->frame_events_owed &= (uint8_t)~FRAME_OWES_ELEMENT_LOAD;
+    } else {
+        c->frame_element_loads--;
+    }
+    *what = "load";
+    Page *p = c->parent;
+    const os64_html_node_t *element = c->frame;
+    if (c->load == NULL && (c->frame_events_owed & FRAME_OWES_DOCUMENT) == 0)
+        frame_count_leave(c, FRAME_LEAVES_LOADED);
+    // A frame whose iframe left the document is going (frames_match marks
+    // it at the next frames turn): its iframe hears nothing.
+    if (c->frame_going || page_root(p)->frames_departed || element == NULL || c->frame_doc == NULL ||
+        !frames_connected(c->frame_doc, element))
+        return false;
+    os64_dom_event_t loaded = {.type = "load"};
+    if (p->parent == NULL) {
+        // A root that cannot hear a `load` runs no task, as a frame's
+        // dispatch nobody hears runs none, so the turn passes on.
+        yonder_scripts_t *host = page_scripts(p);
+        if (!yonder_scripts_alive(host) || !yonder_scripts_listens(host, "load"))
+            return false;
+        yonder_scripts_dispatch(host, element, &loaded, NULL, out);
+        return true;
+    }
+    return yonder_frame_dispatch_fire(p->frame_host, element, &loaded, out);
+}
+
+// What `c`'s turn owes, the first that is due (frame_owed_due), after its
+// parent's wait has let it go, with every other frame that wait holds, if
+// that wait has run out (frames_wait_run_out, which runs no script): its
+// iframe's load; a hashchange (frame_hashchange_task); its DOMContentLoaded
+// and what runs before it (frame_loaded_task); its load step. With none of
+// those due, its queued task.
+static bool frame_owed_task(Page *c, uint64_t now, const char **what, os64_js_outcome_t *out)
+{
+    *what = "load";
+    if ((c->frame_events_owed & FRAME_HOLDS_WAIT) && frame_wait_over(c, now))
+        frames_wait_run_out(c->parent);
+    uint8_t owed = c->frame_events_owed;
+    if (owed & FRAME_OWES_ELEMENT_LOAD)
+        return frame_element_load_task(c, what, out);
+    if (owed & FRAME_OWES_HASHCHANGE)
+        return frame_hashchange_task(c, what, out);
+    if (owed & FRAME_OWES_DOM_LOADED)
+        return frame_loaded_task(c, now, what, out);
+    if ((owed & FRAME_OWES_LOAD) && frame_load_ready(c, now))
+        return frame_load_task(c, what, out);
+    return c->frame_host != NULL && frame_queued_task(c->frame_host, now, what, out);
+}
+
+// THE STEPS NOBODY HEARS (the frames' turn, for a root whose mark is up and
+// whose host is not alive: never made, freed, or retired): each frame's
+// owed steps, as its turn would take them (frame_owed_task), which with
+// no live host runs no script, since no frame of the tree is served. A
+// step moves when what the frame owes changes; one that changes nothing
+// ends the frame's steps for this round. A step that makes another Page's
+// due (a count reaching zero) is met by the next round of the walk, until
+// a round moves nothing; the rounds are bounded by the frames in the
+// tree. The mark stays up while anything is owed or any wait is on, which
+// costs this walk and one clock read a pass until then; a root heard
+// again takes its mark down and leaves its steps to the realms.
+static void frames_unheard_turn(Page *root)
+{
+    if (frames_heard(root)) {
+        root->frames_owed = false;
+        return;
+    }
     uint64_t now = yonder_now_ms();
+    bool left = false;
+    for (int32_t round = 0; round <= root->frames_count; round++) {
+        bool moved = false;
+        left = root->frames_wait_due != 0;
+        for (Page *c = (Page *)frames_next_in(root, root); c != NULL; c = (Page *)frames_next_in(root, c)) {
+            for (int32_t step = 0; step < 5 && frame_owed_due(c, now); step++) {
+                const char *what;
+                os64_js_outcome_t out;
+                uint8_t owed = c->frame_events_owed, loads = c->frame_element_loads;
+                (void)frame_owed_task(c, now, &what, &out);
+                if (c->frame_events_owed == owed && c->frame_element_loads == loads)
+                    break;
+                moved = true;
+            }
+            left = left || c->frame_events_owed != 0 || c->frames_wait_due != 0;
+        }
+        if (!moved)
+            break;
+    }
+    root->frames_owed = left;
+}
+
+// Whether a root's host has a task to run now: a history event owed its
+// page, a script ready, an image's, a media element's or a sheet's event
+// owed, a message posted, a timer due, or deferred engine cleanup. An
+// idle callback is no task owed: the shown page's turn runs one only when
+// nothing else is (script_turn).
+static bool root_owed(const yonder_scripts_t *host, const Page *p, uint64_t now)
+{
     return (p != NULL && p->nevents > 0 && yonder_scripts_alive(host)) || yonder_scripts_pending(host) ||
            yonder_scripts_images_pending(host) || yonder_scripts_media_pending(host) ||
            yonder_scripts_owed_pending(host) || yonder_scripts_finalization_pending(host) ||
            yonder_scripts_message_next(host) <= now || yonder_scripts_timer_next(host) <= now ||
            yonder_scripts_intersections_due(host);
+}
+
+// Whether a root or one of its frames has a task to run now (`p` the
+// root's Page, NULL for a host no page holds).
+static bool scripts_owed_at(const yonder_scripts_t *host, const Page *p, uint64_t now)
+{
+    if (root_owed(host, p, now))
+        return true;
+    for (const Page *c = p != NULL ? frames_next_in(p, p) : NULL; c != NULL; c = frames_next_in(p, c))
+        if (frame_task_due(c, now))
+            return true;
+    return false;
+}
+
+// scripts_owed_at for a host as page_of_host finds it, at the time now.
+static bool scripts_owed(const yonder_scripts_t *host)
+{
+    return scripts_owed_at(host, page_of_host(host), yonder_now_ms());
+}
+
+static bool frame_resume(Page *c, const char **what, os64_js_outcome_t *out);
+
+// A frame's turn: the script its parse waits for and the parse going on
+// (frame_resume), what its turn owes and is due now (frame_owed_due,
+// frame_owed_task: a load held by a sheet or a child frame is not due, so
+// it holds back nothing else), its view step's event when one is owed and
+// its binding has one (frame_view_turn), or else its one queued task; the
+// rotation's mark that it ran, and the realm the task ran in named
+// (task_said): its member's, or its parent's for its iframe's load. An
+// owed step that ran no script (an event nobody heard, a load step with no
+// member to hear it) leaves the next one due, which the same turn takes,
+// as realms_task hands a pass on: no script ran, so nothing the choice of
+// this frame read has changed. A view step with nothing to say runs no
+// script either, and hands on to the queued task the same way. An owed
+// step can make another Page's step due (its count reaching zero), which
+// the walk may have passed already: frame_count_leave rings for it
+// (s_frames_look). At most five steps a turn: that cap, not the owed bits,
+// bounds it, since a step whose deferred scripts are still to run goes on
+// owing the same bit.
+static bool realms_frame(Page *root, Page *frame, PassClock *clock, const char **what, os64_js_outcome_t *out)
+{
+    yonder_scripts_t *realm = NULL;
+    bool ran = false;
+    for (int32_t step = 0; !ran && step < 5; step++) {
+        bool stop = frame_stop_due(frame);
+        bool owed = !stop && frame_owed_due(frame, pass_ms(clock));
+        if (step > 0 && !owed)
+            return false;
+        realm = owed && (frame->frame_events_owed & FRAME_OWES_ELEMENT_LOAD) ? page_realm(frame->parent)
+                                                                              : yonder_frame_member(frame->frame_host);
+        ran = stop   ? frame_resume(frame, what, out)
+            : owed   ? frame_owed_task(frame, pass_ms(clock), what, out)
+                     : (frame_view_due(frame, pass_ms(clock)) && frame_view_turn(frame, what, out)) ||
+                           frame_queued_task(frame->frame_host, pass_ms(clock), what, out);
+        if (!owed)
+            break;
+    }
+    if (!ran)
+        return false;
+    s_task_realm = realm;
+    root->turn_last = frame->identity;
+    pass_after_task(clock);
+    return true;
+}
+
+// THE ROTATION (F7B3_RULINGS.md § 1): `root`'s frames in tree order,
+// offered the pass's task in two runs around the root's own turn: with
+// `after`, the frames after the realm that ran the last task
+// (`turn_last`), all of them when the root did; without, the frames up to
+// and including it, none when the root did. A last runner no longer among
+// them leaves every frame to the second run. Each frame with a task due
+// has its turn until one runs a task; true when one did. A root with no
+// frame is passed over without a look at the clock.
+static bool realms_frames(Page *root, bool after, PassClock *clock, const char **what, os64_js_outcome_t *out)
+{
+    if (root == NULL || root->first_child == NULL || (!after && root->turn_last == 0))
+        return false;
+    bool past = root->turn_last == 0;
+    for (Page *c = (Page *)frames_next_in(root, root); c != NULL; c = (Page *)frames_next_in(root, c)) {
+        if (past == after && frame_task_due(c, pass_ms(clock)) && realms_frame(root, c, clock, what, out))
+            return true;
+        if (c->identity == root->turn_last) {
+            if (!after)
+                return false;
+            past = true;
+        }
+    }
+    return false;
+}
+
+typedef enum { REALMS_NONE, REALMS_RAN, REALMS_SAID } realms_ran_t;
+
+// A ROOT AND ITS FRAMES, ONE TASK (F7B3_RULINGS.md §§ 1 and 3): the pass's
+// one ordinary task for the page on screen (script_turn), the page
+// arriving (stream_task) and the page waiting for its sheets (coming_turn),
+// `root` the root's Page (NULL for a host no page holds), offered in the
+// rotation's order: the frames after the last runner, the root, the frames
+// up to the last runner (realms_frames). A frame's turn is its queued
+// task; the root's is the sequence it always ran: cleanup, a history event
+// (which says itself: REALMS_SAID, its asks reaching the page on screen
+// when `shown`), and for the page on screen's turn (`view`) the view's
+// event, then ordinary_task.
+//
+// A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE. A realm whose
+// work was due can still run nothing (a frame whose due messages nobody
+// hears is only rid of them), so a turn that runs nothing hands the pass
+// to the next realm in the order, and so on until one runs a task or each
+// has had its turn. Going on is sound because a turn that runs nothing
+// runs no script: the tree, the order and the pass's reading of the clock
+// are what they were when the walk began, so the choice is still made
+// before any script runs. Each realm is offered the pass at most once, so
+// the walk ends. Stopping at the first realm found due instead would leave
+// the realms after it waiting for an unrelated wake, since nothing ran to
+// ring the bell. REALMS_RAN leaves `what` and `out` for the caller to say.
+static realms_ran_t realms_task(Page *root, yonder_scripts_t *host, bool view, bool shown, PassClock *clock,
+                                const char **what, os64_js_outcome_t *out)
+{
+    // Whether this turn ran one of the view's events; a history event's
+    // turn leaves the last turn's answer standing.
+    bool view_ran = s_view_ran;
+    if (view)
+        s_view_ran = false;
+    if (realms_frames(root, true, clock, what, out))
+        return REALMS_RAN;
+    task_age_t *ages = root != NULL ? root->task_ages : s_hostless_ages;
+    if (yonder_scripts_finalization_fire(host, false, out)) {
+        // Cleanup's turn, as if ordinary_task had chosen it: its next head
+        // is aged from now.
+        pass_after_task(clock);
+        task_age_ran(&ages[TS_CLEANUP], yonder_scripts_finalization_pending(host), pass_ms(clock));
+        *what = "cleanup";
+    } else if (root != NULL && page_event_run(root, shown)) {
+        // History events retain their order within the ordinary task
+        // sources.
+        s_view_ran = view_ran;
+        root->turn_last = 0;
+        pass_after_task(clock);
+        return REALMS_SAID;
+    } else if (view && yonder_scripts_view_due(host, pass_ms(clock)) && (s_view_ran = yonder_scripts_view_step(host, out))) {
+        // The rendering step's events (MODERN_WEB.md § Slice 1b): the
+        // view's resize and scroll, and the media lists' changes, one a
+        // turn, after the page's tasks, and the loop comes back for the
+        // next while one ran (s_view_ran). While the tasks keep coming (a
+        // message that posts another) they still run once a rendering
+        // opportunity (yonder_scripts_view_due), ahead of ordinary queued
+        // work.
+        *what = "view";
+        pass_after_task(clock);
+    } else if (!ordinary_task(host, ages, view, clock, what, out)) {
+        // The rest of the root's ordinary tasks, the young by their
+        // sources' order and the old by age (ordinary_task); with none,
+        // the frames up to the last runner.
+        return realms_frames(root, false, clock, what, out) ? REALMS_RAN : REALMS_NONE;
+    }
+    if (root != NULL)
+        root->turn_last = 0;
+    return REALMS_RAN;
+}
+
+static bool scripts_task(yonder_scripts_t *host, const os64_html_document_t *doc, bool shown)
+{
+    if (host == NULL || !yonder_scripts_alive(host))
+        return false;
+    int64_t began = task_begin(host);
+    PassClock clock = {0};
+    os64_js_outcome_t out;
+    const char *what = "script";
+    realms_ran_t r = realms_task(page_of_host(host), host, false, shown, &clock, &what, &out);
+    if (r != REALMS_RAN)
+        return r == REALMS_SAID;
+    task_said(host, true, what, &out, began);
+    asks_perform(host, doc, shown);
+    return true;
 }
 
 // The measured layout of the page whose document is `doc`, when that page
@@ -19110,9 +25733,12 @@ static bool read_checked(const os64_html_document_t *doc, const os64_html_node_t
 // is its page's document. The page on screen answers from its tree as it
 // stands when the read's need allows and only paint-only writes are pending
 // (N2: shown_pending); otherwise it has its pending rebuild and an owed
-// layout done now and published (script_current). A page not on screen is
-// measured beside itself (measured_layout). Any work is charged to the
-// asking script, and the box is read from the tree that results.
+// layout done now and published (script_current). A frame reads its own
+// tree, made current with the chain above it (frame_current), and one
+// with nothing laid out reads zeros. A page not
+// on screen is measured beside itself (measured_layout). Any work is
+// charged to the asking script, and the box is read from the tree that
+// results.
 static bool script_geometry(void *opaque, const os64_html_node_t *node,
                             os64_dom_geometry_t *out)
 {
@@ -19124,7 +25750,16 @@ static bool script_geometry(void *opaque, const os64_html_node_t *node,
     int32_t width = g.view.bounds.w > 0 ? g.view.bounds.w : 1;
     int32_t height = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
     bool ready = began >= 0;
-    if (doc != page_doc(&g.page)) {
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    FrameRead fr;
+    if (frame != NULL) {
+        if (ready)
+            frame_current(frame, width, height, out->need == OS64_DOM_NEED_ALL ? READ_RECTS : READ_SCROLL, &fr);
+        if (ready && fr.tree != NULL)
+            ready = yonder_geometry_snapshot(doc, fr.tree, node, fr.width, fr.height, fr.zoom, fr.scroll, out);
+        else if (ready)
+            os64_memset(out, 0, sizeof(*out));
+    } else if (doc != page_doc(&g.page)) {
         ready = ready && measured_for(doc, width, height);
         if (ready)
             ready = yonder_geometry_snapshot(doc, s_measured.tree, node, width, height, g.zoom,
@@ -19176,11 +25811,16 @@ static const os64_html_node_t *root_element(const os64_html_document_t *doc)
 // elementFromPoint's hit provider (RANGE.md § 8), whose opaque is its page's
 // document: the point, CSS pixels of the viewport, taken to device pixels
 // through the zoom; the layout made current as script_geometry makes it;
-// then the element the pointer would hit there (element_hit, an image map's
-// area included) for the page on screen, or the element holding the box
-// flow_hit finds for a page measured beside it; then that element's
-// flat-tree ancestors. Bare canvas inside the viewport is the root
-// element's, as a box the root's canvas is.
+// then the element the pointer would hit there, an image map's area
+// included (element_in), for the page on screen (element_hit) or a frame
+// (frame_current), whose viewport is its content box, or the element
+// holding the box flow_hit finds for a page measured beside it; then
+// that element's flat-tree ancestors. Bare canvas inside the viewport is
+// the root element's, as a box the root's canvas is. This is a script's
+// question about ONE document's viewport, and stops at that document: a
+// frame's element is the answer, never what is inside it. A person's
+// pointer asks another question, the window point taken down through the
+// frames to the document it lands in (page_hit_deep).
 static size_t script_hit(void *opaque, double x, double y, const os64_html_node_t **out, size_t cap,
                          os64_dom_geometry_stats_t *cost)
 {
@@ -19194,7 +25834,24 @@ static size_t script_hit(void *opaque, double x, double y, const os64_html_node_
     bool inside = began >= 0 && dx >= 0 && dy >= 0 && dx < width && dy < height;
     bool ready = false;
     const os64_html_node_t *hit = NULL;
-    if (inside && doc == page_doc(&g.page)) {
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    FrameRead fr;
+    if (frame != NULL) {
+        // A frame's viewport is its content box, at its root's zoom and its
+        // own scroll; one with nothing laid out has no point in it.
+        ready = began >= 0;
+        if (ready)
+            frame_current(frame, width, height, READ_HITS, &fr);
+        else
+            fr = (FrameRead){NULL, 0, 0, 0, {0, 0}, NULL};
+        double z = (fr.zoom != 0 ? fr.zoom : 1000) / 1000.0, fx = x * z, fy = y * z;
+        if (ready && fr.tree != NULL && fx >= 0 && fy >= 0 && fx < fr.width && fy < fr.height) {
+            int32_t at_x = (int32_t)fx + fr.scroll.x, at_y = (int32_t)fy + fr.scroll.y;
+            hit = element_in(frame, flow_hit(fr.tree, at_x, at_y, fr.scroll), at_x, at_y, NULL, NULL);
+        } else {
+            ready = false;
+        }
+    } else if (inside && doc == page_doc(&g.page)) {
         // A hit sees transforms, visibility and pointer-events, so styles
         // are made current whatever is pending; with the profile on, the
         // record counts those that met only paint-only writes.
@@ -19233,8 +25890,9 @@ static size_t script_hit(void *opaque, double x, double y, const os64_html_node_
 
 // A range's text rects (RANGE.md § 7), whose opaque is its page's document:
 // the layout made current as script_geometry makes it, then
-// yonder_text_rects over the page on screen at its scroll, or over a page
-// measured beside it.
+// yonder_text_rects over the page on screen at its scroll, a frame at the
+// frame's (none for one with nothing laid out), or a page measured beside
+// it.
 static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size_t from, size_t to,
                                 double *out, size_t cap, os64_dom_geometry_stats_t *cost)
 {
@@ -19245,8 +25903,14 @@ static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size
     int32_t width = g.view.bounds.w > 0 ? g.view.bounds.w : 1;
     int32_t height = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
     size_t count = 0;
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    FrameRead fr;
     if (began >= 0 && os64_html_owns_node(doc, node)) {
-        if (doc == page_doc(&g.page)) {
+        if (frame != NULL) {
+            frame_current(frame, width, height, READ_RECTS, &fr);
+            if (fr.tree != NULL)
+                count = yonder_text_rects(doc, fr.tree, node, from, to, fr.zoom, fr.scroll, out, cap);
+        } else if (doc == page_doc(&g.page)) {
             bool ready = script_current(width, height, READ_RECTS);
             if (ready)
                 count = yonder_text_rects(doc, g.page.tree, node, from, to, g.zoom, (flow_point_t){g.sx, g.sy},
@@ -19264,12 +25928,17 @@ static size_t script_text_rects(void *opaque, const os64_html_node_t *node, size
 
 // ── Intersection observations (INTERSECTION_OBSERVER.md) ────────────────
 
-// The batch's provider, whose opaque is its page's document: answered only
-// for the page on screen and only from the layout that is about to be
-// painted, never one made for it — the step is part of the rendering, not
-// a script's reach for geometry. False otherwise, and the step is tried
-// again at the next turn (intersections_turn). `answered` says whether
-// the last step's batch was, true when the step asked nothing.
+// The batch's provider, whose opaque is its page's document: answered for
+// the page on screen only from the layout that is about to be painted,
+// never one made for it — the step is part of the rendering, not a
+// script's reach for geometry. A frame's document (asked for a parent's
+// observer whose target is in the frame, with the implicit root, or
+// whose root is) answers the empty success: every
+// pair as one with no box, which is not intersecting, so the parent's
+// other observations are made in the same step. False
+// otherwise, and the step is tried again at the next turn
+// (intersections_turn). `answered` says whether the last step's batch
+// was, true when the step asked nothing.
 static bool s_intersections_answered;
 
 static bool script_intersections(void *opaque, os64_dom_intersection_t *items, size_t count,
@@ -19277,6 +25946,11 @@ static bool script_intersections(void *opaque, os64_dom_intersection_t *items, s
 {
     (void)cost;
     const os64_html_document_t *doc = opaque;
+    if (doc != NULL && doc != page_doc(&g.page) && frame_of_doc(doc) != NULL) {
+        for (size_t i = 0; i < count; i++)
+            items[i].boxed = false;
+        return true;
+    }
     if (doc == NULL || doc != page_doc(&g.page) || g.page.tree == NULL || page_rebuild_owed(&g.page))
         return false;
     uint32_t zoom = g.page.laid_zoom != 0 ? g.page.laid_zoom : g.zoom;
@@ -19348,10 +26022,18 @@ static bool intersections_turn(void)
 // screen's layout made current first — its rebuild, an owed relayout — as
 // a script's geometry read makes it (script_geometry), since a second
 // round must measure what the first round's callbacks changed. The work is
-// the step's task's.
+// the step's task's. A frame's document (a parent's observer on an element
+// in the frame asks it) answers the empty success: every target as one
+// with no box, which is 0 by 0, so the parent's other targets are
+// measured in the same step.
 static bool script_resizes(void *opaque, os64_dom_resize_t *items, size_t count, os64_dom_geometry_stats_t *cost)
 {
     const os64_html_document_t *doc = opaque;
+    if (doc != NULL && doc != page_doc(&g.page) && frame_of_doc(doc) != NULL) {
+        for (size_t i = 0; i < count; i++)
+            items[i].boxed = false;
+        return true;
+    }
     if (doc == NULL || doc != page_doc(&g.page))
         return false;
     flow_env_t env;
@@ -19452,21 +26134,65 @@ static uint64_t resizes_next(void)
 // the page keeps its own. One to an entry of another document fetches it
 // and moves the session when it arrives (session_go, g.traversing).
 
+#ifdef YONDER_PAGE_OF_DOC_CHECK
+// page_of_doc's answer found by walking every Page (PageWalk), which is
+// what the slot must agree with: the host build asks it beside every
+// answer.
+static Page *page_of_doc_walked(const os64_html_document_t *doc)
+{
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w)) {
+        if (p != &g.stream.page) {
+            if (page_doc(p) == doc)
+                return p;
+        } else if (g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc) {
+            return stream_page();
+        }
+    }
+    return NULL;
+}
+#endif
+
 // The page whose document `doc` is: on screen, held by stream_finish,
-// waiting for its sheets, or arriving. NULL for none.
+// waiting for its sheets, or arriving, or a frame of any of them. NULL for
+// none, and for a document no Page shows now (one a frame left, a
+// cluster's), and for a frame of a root in none of those roles (one a
+// page_move holds in a local). The roots in their roles are compared, as
+// the walk orders them; a frame is the one its document's embedder slot
+// names (page_doc_set), answered once a climb from it reaches a root in
+// its role (page_roots), so no frame is visited but its own ancestors.
 static Page *page_of_doc(const os64_html_document_t *doc)
 {
     if (doc == NULL)
         return NULL;
+    Page *p = NULL, *held = g.finishing.page;
     if (page_doc(&g.page) == doc)
-        return &g.page;
-    if (g.finishing.page != NULL && page_doc(g.finishing.page) == doc)
-        return g.finishing.page;
-    if (g.coming.active && page_doc(&g.coming.page) == doc)
-        return &g.coming.page;
-    if (g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc)
-        return stream_page();
-    return NULL;
+        p = &g.page;
+    else if (held != NULL && held != &g.page && held != &g.coming.page && held != &g.stream.page &&
+             page_doc(held) == doc)
+        p = held;
+    else if (g.coming.active && page_doc(&g.coming.page) == doc)
+        p = &g.coming.page;
+    else if (g.stream.active && g.stream.parser != NULL && os64_html_parser_document(g.stream.parser) == doc)
+        p = stream_page();
+    else if ((p = doc->embedder) != NULL) {
+        Page *roots[4], *root = page_root(p);
+        int32_t n = page_roots(roots), i = 0;
+        while (i < n && roots[i] != root)
+            i++;
+        if (i == n)
+            p = NULL;
+    }
+#ifdef YONDER_PAGE_OF_DOC_CHECK
+    uint64_t walks = s_page_walks;
+    Page *walked = page_of_doc_walked(doc);
+    s_page_walks = walks;
+    if (walked != p) {
+        os64_debug_log("yonder: page_of_doc's slot and its walk disagree");
+        __builtin_trap();
+    }
+#endif
+    return p;
 }
 
 // The arriving page's scripts are the stream's until stream_finish gives
@@ -19476,31 +26202,29 @@ static yonder_scripts_t *page_scripts(const Page *p)
     return p == &g.stream.page ? g.stream.scripts : p->scripts;
 }
 
+// The host of `p`'s document: a frame's member while its frame is
+// admitted, else the Page's own scripts (page_scripts). NULL for none.
+// THE DOOR from a Page to its host, a copy of a Page included (a
+// measurement's carries its page's scripts and frame host). A Page's serial
+// names its sheet table, not its host: a restage gives the Page a new
+// serial while the host keeps the one it was made with (a frame's member
+// its frame's at admission), so scripts_for(p->serial) misses the host of
+// any Page restaged since. scripts_for is for an answer routed by a host's
+// serial, where no Page is at hand.
+static yonder_scripts_t *page_host(const Page *p)
+{
+    return p->frame_host != NULL ? yonder_frame_member(p->frame_host) : page_scripts(p);
+}
+
 static Page *page_of_host(const yonder_scripts_t *host)
 {
     if (host == NULL)
         return NULL;
-    if (host == g.page.scripts)
-        return &g.page;
-    if (g.finishing.page != NULL && host == g.finishing.scripts)
-        return g.finishing.page;
-    if (g.coming.active && host == g.coming.page.scripts)
-        return &g.coming.page;
-    if (g.stream.active && host == g.stream.scripts)
-        return stream_page();
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (host == page_host(p))
+            return p == &g.stream.page ? stream_page() : p;
     return NULL;
-}
-
-// Where a page keeps its address: the head's while it streams, which
-// stream_page and the page's arrival read it from; the page's own after.
-static char *page_address(Page *p, size_t *cap)
-{
-    if (p == &g.stream.page) {
-        *cap = sizeof(g.stream.head.url);
-        return g.stream.head.url;
-    }
-    *cap = sizeof(p->way.url);
-    return p->way.url;
 }
 
 // Where a page not yet shown keeps the fragment its arrival scrolls to.
@@ -19541,7 +26265,7 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
     // more than it can hold has its newest let go: a script that traverses
     // in a loop is owed its events in order, not all of them. An event
     // with no memory for what it carries is let go the same way.
-    if (page_scripts(p) == NULL || p->nevents == PAGE_EVENTS_MAX)
+    if (page_scripts(p) == NULL || p->nevents >= PAGE_EVENTS_MAX)
         return;
     size_t cap;
     PageEvent e = {.hashchange = hashchange};
@@ -19560,6 +26284,24 @@ static void page_event_owe(Page *p, bool hashchange, const char *old_url)
         return;
     }
     p->events[p->nevents++] = e;
+}
+
+// A root's `load` is owed: the frames its wait counted have all left it
+// (frame_count_leave). It is a task among its history events, so a pass
+// with nothing owed asks nothing more for it (root_owed's `nevents`). Owed
+// once a wait, and the history may never take its slot. A frame born from
+// now on does not hold it (`load_begun`). A page with no live host (its
+// scripts off, or retired) has nobody to hear it: it is loaded at once.
+static void page_load_owe(Page *p)
+{
+    p->load_begun = true;
+    if (!yonder_scripts_alive(page_scripts(p))) {
+        p->loaded = true;
+        return;
+    }
+    if (p->nevents > PAGE_EVENTS_MAX)
+        return;
+    p->events[p->nevents++] = (PageEvent){.load = true};
 }
 
 // The links resolve against the address a page is at now (`<base href>`
@@ -20008,6 +26750,10 @@ static bool page_event_run(Page *p, bool shown)
         PageEvent e = p->events[0];
         os64_memmove(p->events, p->events + 1, (size_t)(p->nevents - 1) * sizeof(p->events[0]));
         p->nevents--;
+        if (e.load) {
+            page_load_fire(p, shown);
+            return true;
+        }
         const os64_html_document_t *doc = page_doc(p);
         os64_js_outcome_t out;
         int64_t began = task_begin(host);
@@ -20064,9 +26810,126 @@ static double css_px(int32_t device, uint32_t zoom)
     return (double)device * 1000.0 / (zoom != 0 ? zoom : 1000);
 }
 
+// Device pixels at `zoom` as whole CSS pixels, rounded; 0 stays 0.
+static int32_t css_whole(int32_t device, uint32_t zoom)
+{
+    zoom = zoom != 0 ? zoom : 1000;
+    int64_t css = ((int64_t)(device > 0 ? device : 0) * 1000 + zoom / 2) / zoom;
+    return css > INT32_MAX ? INT32_MAX : (int32_t)css;
+}
+
+// The box lookups a frame's view made because its parent's layout was not
+// the one its view was found in (frame_view_box; the host's cases read it).
+static uint64_t s_frames_view_lookups;
+
+// `c`'s view found 0 by 0 at `zoom` in no layout of its parent's: the next
+// view read looks its box up again.
+static void frame_view_none(Page *c, uint32_t zoom)
+{
+    frame_view_found(c, (os64_gui_rect_t){0, 0, 0, 0}, zoom);
+    c->frame_view_tree = c->frame_view_ticks = 0;
+}
+
+// FRAME `c`'s view box: its iframe's content box in its parent's CURRENT
+// layout (device pixels) and the zoom that layout is at, in
+// c->frame_view_w, _h and _zoom; false when it has none to give. The
+// parent is made current through the door a box read takes, up to the
+// parent and no further (the frame's own layout is not its view): the
+// root by its own rule (script_current on screen, measured_for off it),
+// then a parent frame by frame_current. A frame past the paint's depth has
+// a box of 0 by 0 and makes nothing current, as a box read there lays out
+// nothing above it (frame_current). A frame with no box in that layout or
+// an empty one, or below a parent frame that is boxless or still being
+// parsed (which frame_current reads as laid out at 0 by 0), has a box of 0
+// by 0 too; one whose parent could not be made
+// current (a root that could not be laid out or measured, a parent going
+// or refused) has none, which reads as 0 by 0 too. The box is looked up
+// only when the parent's layout is not the one it was last found in
+// (frame_view_tree, frame_view_ticks), so with nothing owed a view read
+// costs the door's compares and these.
+static bool frame_view_box(Page *c, int32_t width, int32_t height)
+{
+    Page *up = c->parent, *root = page_root(c);
+    const flow_tree_t *tree = NULL;
+    uint64_t given = 0;
+    uint32_t zoom = 0;
+    if (frame_depth(c) > FRAME_PAINT_DEPTH) {
+        frame_view_none(c, c->frame_view_zoom != 0 ? c->frame_view_zoom : g.zoom);
+        return true;
+    }
+    if (up == root && root == &g.page) {
+        if (!script_current(width, height, READ_RECTS))
+            return false;
+        tree = g.page.tree;
+        given = g.page.tree_given;
+        zoom = g.page.laid_zoom;
+    } else if (up == root) {
+        const os64_html_document_t *rd = root_doc(root);
+        if (rd == NULL || !measured_for(rd, width, height))
+            return false;
+        tree = s_measured.tree;
+        given = s_measured.tree_given;
+        zoom = s_measured.zoom;
+    } else {
+        FrameRead fr;
+        if (up->load != NULL && up->load->parser != NULL) {
+            frame_view_none(c, c->frame_view_zoom != 0 ? c->frame_view_zoom : g.zoom);
+            return true;
+        }
+        frame_current(up, width, height, READ_RECTS, &fr);
+        if (fr.tree == NULL || up->tree != fr.tree)
+            return false;
+        // A parent laid out at 0 by 0 (frame_current lays a frame out at its
+        // view): an early way out, since frame_view_found's clamp below a
+        // parent whose view is 0 by 0 gives the same 0 by 0.
+        if (fr.width <= 0 || fr.height <= 0) {
+            frame_view_none(c, fr.zoom);
+            return true;
+        }
+        tree = fr.tree;
+        given = up->tree_given;
+        zoom = fr.zoom;
+    }
+    if (tree == NULL || given == 0)
+        return false;
+    if (given == c->frame_view_tree && s_ticks_moved == c->frame_view_ticks && zoom == c->frame_view_zoom)
+        return true;
+    s_frames_view_lookups++;
+    const flow_box_t *b = flow_box_for(tree, c->frame);
+    os64_gui_rect_t box = b != NULL ? yonder_content_rect(b) : (os64_gui_rect_t){0, 0, 0, 0};
+    if (box.w <= 0 || box.h <= 0)
+        box = (os64_gui_rect_t){0, 0, 0, 0};
+    frame_view_found(c, box, zoom);
+    c->frame_view_tree = given;
+    c->frame_view_ticks = s_ticks_moved;
+    return true;
+}
+
+// FRAME `p`'s view (view_read): its box in its parent's current layout in
+// CSS pixels at that layout's zoom (frame_view_box), 0 by 0 when it has
+// none; its own scroll once it is laid out, else the scroll asked for.
+// `outerWidth`, `devicePixelRatio` and `screen` stay the window's
+// (view_read), as in other browsers. A size read before the frame's box
+// was known is corrected by one `resize`, since the frame's binding
+// compares what a script read before its first view step (told_by_reads).
+static void frame_view(Page *p, os64_dom_view_t *out)
+{
+    int32_t w = g.view.bounds.w > 0 ? g.view.bounds.w : 1, h = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
+    bool boxed = frame_view_box(p, w, h);
+    out->width = boxed ? css_whole(p->frame_view_w, p->frame_view_zoom) : 0;
+    out->height = boxed ? css_whole(p->frame_view_h, p->frame_view_zoom) : 0;
+    if (p->tree != NULL) {
+        out->scroll_x = css_px(p->frame_scroll.x, p->laid_zoom);
+        out->scroll_y = css_px(p->frame_scroll.y, p->laid_zoom);
+    } else if (p->scroll_asked) {
+        out->scroll_x = p->ask_x;
+        out->scroll_y = p->ask_y;
+    }
+}
+
 static void view_read(void *opaque, os64_dom_view_t *out)
 {
-    const Page *p = page_of_doc(opaque);
+    Page *p = page_of_doc(opaque);
     int32_t w = g.view.bounds.w > 0 ? g.view.bounds.w : 1, h = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
     garb_env_t css = css_view(w, h, g.zoom);
     os64_memset(out, 0, sizeof(*out));
@@ -20081,17 +26944,23 @@ static void view_read(void *opaque, os64_dom_view_t *out)
         uint32_t zoom = g.page.laid_zoom != 0 ? g.page.laid_zoom : g.zoom;
         out->scroll_x = css_px(g.sx, zoom);
         out->scroll_y = css_px(g.sy, zoom);
+    } else if (p != NULL && p->parent != NULL) {
+        frame_view(p, out);
+        s_frames_view_reads++;
     } else if (p != NULL && p->scroll_asked) {
         out->scroll_x = p->ask_x;
         out->scroll_y = p->ask_y;
     }
 }
 
-// The page whose document is `doc` laid out as it stands, at the view's
-// size, for a script: the page on screen's own layout made current (its
-// pending rebuild, an owed relayout), or a page not on screen measured
-// beside itself (measured_layout). The tree, and in `env` what it was laid
-// out with; NULL when no current layout could be made. What it cost goes
+// The page whose document is `doc` laid out as it stands, for a script:
+// the page on screen's own layout made current at the view's size (its
+// pending rebuild, an owed relayout), a frame in its own content box
+// (frame_current), or a page not on screen measured beside itself at the
+// view's size (measured_layout). The tree, and in `env` what it was laid
+// out with; NULL when no current layout could be made, a frame's with
+// nothing laid out among them, which its callers answer as their kind's
+// empty success (read_unlaid_answers). What it cost goes
 // in `layouts` and `elapsed_us`, as geometry's does.
 static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_env_t *env,
                                          uint64_t *layouts, uint64_t *elapsed_us)
@@ -20101,12 +26970,24 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
     uint64_t before = geometry_layout_total;
     int32_t width = g.view.bounds.w > 0 ? g.view.bounds.w : 1;
     int32_t height = g.view.bounds.h > 0 ? g.view.bounds.h : 1;
-    const Page *p = page_of_doc(doc);
+    Page *frame = doc != page_doc(&g.page) ? frame_of_doc(doc) : NULL;
+    const Page *p = frame != NULL ? frame : page_of_doc(doc);
     const flow_tree_t *tree = NULL;
     *env = s_env;
     env->timeline = NULL;
     env->ticks = false;
-    if (p == &g.page) {
+    FrameRead fr;
+    if (frame != NULL) {
+        frame_current(frame, width, height, READ_STYLES, &fr);
+        if (fr.tree != NULL) {
+            tree = fr.tree;
+            env->ctx = frame;
+            env->cascade = fr.cascade;
+            env->zoom = fr.zoom;
+            env->viewport_height = (int32_t)css_view(1, fr.height, fr.zoom != 0 ? fr.zoom : 1000).height;
+            env->scripting = frame->scripting;
+        }
+    } else if (p == &g.page) {
         // Its answers are read from the tree's styles, made current whatever
         // is pending; with the profile on, the record counts those that met
         // only paint-only writes (the cut of BRIEF_LAYOUT_NEEDS.md N2).
@@ -20136,11 +27017,36 @@ static const flow_tree_t *layout_current(const os64_html_document_t *doc, flow_e
     return tree;
 }
 
+// Whether a read of `doc` that layout_current found nothing laid out for
+// answers the empty success of its kind (zeros, no element, no rects, an
+// empty style, a point outside, a scroll that moves nothing) rather than
+// failing: true for a frame's document, whose reads never throw
+// (F9F_RULINGS.md, ruling 3). A root's failure is its provider's own, as
+// before (the page on screen's InvalidStateError).
+static bool read_unlaid_answers(const os64_html_document_t *doc)
+{
+    return doc != page_doc(&g.page) && frame_of_doc(doc) != NULL;
+}
+
 static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stats_t *cost)
 {
-    Page *p = page_of_doc(opaque);
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    Page *p = frame != NULL ? frame : page_of_doc(opaque);
     if (p == NULL)
         return false;
+    // A frame: made current, then its view scrolled, held inside its
+    // document (frame_scroll_set). One still being parsed is measured, not
+    // laid out, and stays where it is, as does one with nothing laid out
+    // (frame_current), quietly.
+    if (frame != NULL) {
+        flow_env_t env;
+        if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
+            return true;
+        double z = (frame->laid_zoom != 0 ? frame->laid_zoom : g.zoom) / 1000.0;
+        if (frame->tree != NULL)
+            (void)frame_scroll_set(frame, (flow_point_t){device_px(x * z), device_px(y * z)});
+        return true;
+    }
     // Before it is shown a page's scroll is only asked for: it is made
     // when the page is, and reads back as asked meanwhile.
     if (p != &g.page) {
@@ -20158,39 +27064,50 @@ static bool view_scroll(void *opaque, double x, double y, os64_dom_geometry_stat
 }
 
 // An element's own scroll (the view provider's scroll_element): the page
-// on screen's layout made current, the scroll container the element makes
-// moved to a place or, `by`, from where it stands in device pixels, held
-// to its range, and kept for the layouts after it, as a wheel's move is
-// (wheel_box). A page not yet shown has no box to move, and an element
-// that makes no container scrolls nothing; both answer true, as the
-// standard's steps end there quietly.
+// on screen's layout made current, or a frame's (frame_current), the
+// scroll container the element makes moved to a place or, `by`, from where
+// it stands in device pixels, held to its range, and kept for the layouts
+// after it, as a wheel's move is (wheel_box), its page's view marked (a
+// frame's through frames_mark). A page not yet shown has no box to move,
+// nor a frame still being parsed or one with nothing laid out
+// (frame_current), and an element that makes no container scrolls
+// nothing; each answers true, as the standard's steps end there quietly.
 static bool view_scroll_element(void *opaque, const os64_html_node_t *element, double x, double y, bool by,
                                 os64_dom_geometry_stats_t *cost)
 {
-    Page *p = page_of_doc(opaque);
+    Page *frame = opaque != page_doc(&g.page) ? frame_of_doc(opaque) : NULL;
+    Page *p = frame != NULL ? frame : page_of_doc(opaque);
     if (p == NULL)
         return false;
-    if (p != &g.page)
+    if (p != &g.page && frame == NULL)
         return true;
     flow_env_t env;
     if (layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us) == NULL)
-        return false;
-    int32_t i = flow_scroller_for(g.page.tree, element);
+        return read_unlaid_answers(opaque);
+    // A frame still being parsed is measured, not laid out: no box of its
+    // own moves.
+    if (p->tree == NULL)
+        return true;
+    int32_t i = flow_scroller_for(p->tree, element);
     if (i < 0)
         return true;
-    double z = (g.page.laid_zoom != 0 ? g.page.laid_zoom : g.zoom) / 1000.0;
-    flow_point_t was = flow_scroll_at(g.page.tree, i);
+    double z = (p->laid_zoom != 0 ? p->laid_zoom : g.zoom) / 1000.0;
+    flow_point_t was = flow_scroll_at(p->tree, i);
     // An axis asked as NaN stays where it is (dom.h).
     double from_x = by ? was.x : 0, from_y = by ? was.y : 0;
     flow_point_t to = {isnan(x) ? was.x : device_px(from_x + x * z), isnan(y) ? was.y : device_px(from_y + y * z)};
-    flow_point_t now = flow_scroll_set(g.page.tree, i, to);
+    flow_point_t now = flow_scroll_set(p->tree, i, to);
     // Kept whether or not it moved: the tree holds a position clamped to
     // what the box can scroll now, while the kept one is what was asked,
     // and a script's scroll to where the tree already is must replace an
     // older wish a later layout would otherwise bring back.
-    page_keep_box_scroll(&g.page, element, now);
+    page_keep_box_scroll(p, element, now);
     if (now.x != was.x || now.y != was.y) {
-        mark_whole(WHOLE_SCROLL, false);
+        s_scrolls_moved++;
+        if (p == &g.page)
+            mark_whole(WHOLE_SCROLL, false);
+        else
+            frames_mark(p, NULL);
         forms_place();
         pictures_schedule();
         hover(g.pointer_x, g.pointer_y);
@@ -20218,7 +27135,8 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
     if(!os64_html_owns_node(doc,node))return OS64_GEOMETRY_BAD_ARGUMENT;
     flow_env_t env;
     const flow_tree_t *tree=layout_current(doc,&env,&cost->layouts,&cost->elapsed_us);
-    if(!tree)return OS64_GEOMETRY_ENGINE_ERROR;
+    // A frame with nothing laid out has no fill to hold the point.
+    if(!tree)return read_unlaid_answers(doc)?OS64_GEOMETRY_OK:OS64_GEOMETRY_ENGINE_ERROR;
     svg_status_t status=yonder_svg_contains(doc,env.cascade,tree,node,env.zoom,
         memory,cancelled,cancel_context,x,y,inside);
     switch(status) {
@@ -20232,7 +27150,11 @@ static os64_geometry_status_t script_svg_hit(void *opaque,const os64_html_node_t
 
 // getComputedStyle's provider: the element's resolved style read from the
 // page's current layout (libflow's flow_computed), every property of
-// libgarb's table put. An element with no style puts nothing.
+// libgarb's table put. An element with no style puts nothing. A frame's
+// document with nothing laid out (a refused layout, a root that cannot be
+// measured: frame_current) answers the same, every property empty, since
+// a read in a frame never throws (F9F_RULINGS.md, ruling 3); the page on
+// screen's refusal is libdom's InvalidStateError.
 static bool script_computed(void *opaque, const os64_html_node_t *element, os64_dom_computed_t *out)
 {
     const os64_html_document_t *doc = opaque;
@@ -20243,7 +27165,7 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
     const flow_tree_t *tree = layout_current(doc, &env, &layouts, &elapsed_us);
     os64_dom_computed_cost(out, layouts, elapsed_us);
     if (tree == NULL)
-        return false;
+        return read_unlaid_answers(doc);
     const Page *p = page_of_doc(doc);
     // Only the page on screen's sheet table is its cascade's: a measured
     // page's url() is written as its sheet wrote it.
@@ -20280,7 +27202,9 @@ static bool script_computed(void *opaque, const os64_html_node_t *element, os64_
 // tree it made answers every element after it, since no script runs in
 // between (dom/text_style.h). An element pass 1 never styled is inside
 // `display: none`, or is a child layout does not render, so it is not
-// rendered.
+// rendered. With no current layout (a frame with nothing laid out, a page
+// that could not be laid out) the first call is refused, which libdom
+// answers as not rendered: innerText is the element's text.
 static const flow_tree_t *s_text_style_tree;
 
 static bool script_text_style(void *opaque, const os64_html_node_t *element, os64_dom_text_style_t *out)
@@ -20322,21 +27246,26 @@ static bool script_text_style(void *opaque, const os64_html_node_t *element, os6
 }
 
 // A page's CSS animations as its scripts see them (os64_dom_set_css_animations):
-// the timeline the page on screen shows, made current first when a script
-// asks (getAnimations, as a computed style read lays out); a page not on
-// screen shows none. The version is the trees shown, since a new tree is
-// what brings a new timeline.
+// the timeline the page on screen shows, or a frame's, the one its last
+// layout built, each made current first when a script asks (getAnimations,
+// as a computed style read lays out: layout_current, which makes a frame
+// current by frame_current); a root not on screen shows none. The version
+// is the trees shown, since a new tree is what brings a new timeline.
 static flow_timeline_t *css_animations_of(void *opaque, bool current)
 {
     const os64_html_document_t *doc = opaque;
-    if (page_of_doc(doc) != &g.page)
+    Page *p = page_of_doc(doc);
+    if (p == NULL || (p != &g.page && p->parent == NULL))
         return NULL;
     if (current) {
         flow_env_t env;
         uint64_t layouts = 0, elapsed_us = 0;
         (void)layout_current(doc, &env, &layouts, &elapsed_us);
+        p = page_of_doc(doc);
+        if (p == NULL)
+            return NULL;
     }
-    return g.page.timeline;
+    return p->timeline;
 }
 
 static int32_t css_animations_count(void *opaque, bool current)
@@ -20373,12 +27302,6 @@ static uint64_t css_animations_version(void *opaque)
     return s_trees_given;
 }
 
-// THE SHOWN PAGE'S TURN: at most one ordinary or cleanup task, then due
-// animation callbacks
-// and one rendering step. Each callback has its own microtask checkpoint.
-// Whether the turn just ran one of the view's events: more may be owed.
-static bool s_view_ran;
-
 // Whether source `k` of `host` has a task ready now, as far as the source
 // says; for the timed ones, ordinary_task reads the times instead.
 static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
@@ -20404,11 +27327,12 @@ static bool task_source_ready(yonder_scripts_t *host, TaskSource k, bool shown)
 // no older than their source's last run (task_age_stamped); the others are
 // aged here. Both are kept in `ages`. The view's events are never old: the
 // view's due events run ahead of every ordinary source at their own
-// cadence (script_turn). True when one ran; `what` names its source.
-static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, const char **what,
-                          os64_js_outcome_t *out)
+// cadence (script_turn). True when one ran; `what` names its source. The
+// time is the pass's (`clock`), read again after a task that ran.
+static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, PassClock *clock,
+                          const char **what, os64_js_outcome_t *out)
 {
-    uint64_t now = yonder_now_ms();
+    uint64_t now = pass_ms(clock);
     task_source_t src[TS_COUNT];
     for (int k = 0; k < TS_COUNT; k++)
         src[k] = task_age_observe(&ages[k], task_source_ready(host, (TaskSource)k, shown), now);
@@ -20435,19 +27359,127 @@ static bool ordinary_task(yonder_scripts_t *host, task_age_t *ages, bool shown, 
         case TS_SHEET: *what = "sheet"; ran = yonder_scripts_owed_fire(host, out); break;
         // The delivery task the last rendering step queued (intersections_turn).
         case TS_INTERSECTION: *what = "intersection-observer"; ran = yonder_scripts_intersections_fire(host, out); break;
-        case TS_QUEUED: ran = queued_task(host, what, out); break;
+        case TS_QUEUED: ran = queued_task(host, now, what, out); break;
         case TS_VIEW: *what = "view"; ran = s_view_ran = yonder_scripts_view_step(host, out); break;
         case TS_CLEANUP: *what = "cleanup"; ran = yonder_scripts_finalization_fire(host, true, out); break;
         default: break;
         }
         if (ran) {
-            task_age_ran(&ages[k], task_source_ready(host, k, shown), yonder_now_ms());
+            pass_after_task(clock);
+            task_age_ran(&ages[k], task_source_ready(host, k, shown), pass_ms(clock));
             return true;
         }
     }
     return false;
 }
 
+// THE FRAMES' PART OF A RENDERING STEP (F7B3_RULINGS.md § 2): in an open
+// frame of the display, each frame's in tree order, one a frame, stamped
+// with the display frame's time (`frame_us`): their Web Animations update
+// steps after the root's (`callbacks` false), then their animation frame
+// callbacks after the root's (`callbacks` true), as HTML runs each step
+// for every document before the next. Which frames are due is asked of
+// each frame once for both (yonder_frame_rendering_next), at the pass's
+// time (`clock`), when the update steps begin, and kept for the callbacks
+// (FramesRendering): asked again for them only when a script ran since, a
+// frame's step or the root's callbacks, which may have asked for a
+// frame's, or a frame Page was freed. A step's script can remove a frame,
+// navigate or close, so the frames to serve are taken before any runs (at
+// most FRAMES_SNAPSHOT of them; the rest wait for the next frame of the
+// display), and each is checked before its turn: its context active as
+// admitted and not removed, its host LIVE, its root the page on screen's
+// host and alive (yonder_frame_serves). A frame Page freed since the
+// snapshot (s_frames_freed) ends the phase, since an entry may name it.
+// The pass's time is read again after each step that ran. True when one
+// ran.
+#define FRAMES_SNAPSHOT 64
+
+// Frames' hosts to serve, in tree order.
+typedef struct {
+    yonder_frame_t *f[FRAMES_SNAPSHOT];
+    int n;
+} FramesDue;
+
+// What the frames' part found due for their callbacks in one open frame
+// of the display: the hosts (`callbacks`), whether they were asked
+// (`asked`), the frame Pages freed then (`freed`), and whether a script
+// has run since (`ran`).
+typedef struct {
+    FramesDue callbacks;
+    uint64_t freed;
+    bool asked, ran;
+} FramesRendering;
+
+// The frames due at `now`, each asked once: those whose update step is,
+// into `steps` (NULL: not wanted), and those whose callbacks are, into
+// `callbacks`.
+static void frames_rendering_due(uint64_t now, FramesDue *steps, FramesDue *callbacks)
+{
+    if (steps != NULL)
+        steps->n = 0;
+    callbacks->n = 0;
+    for (const Page *c = frames_next_in(&g.page, &g.page); c != NULL; c = frames_next_in(&g.page, c)) {
+        if (c->frame_host == NULL)
+            continue;
+        uint64_t step;
+        uint64_t asked = yonder_frame_rendering_next(c->frame_host, &step);
+        if (steps != NULL && step <= now && steps->n < FRAMES_SNAPSHOT)
+            steps->f[steps->n++] = c->frame_host;
+        if (asked <= now && callbacks->n < FRAMES_SNAPSHOT)
+            callbacks->f[callbacks->n++] = c->frame_host;
+    }
+}
+
+static bool frames_rendering_part(PassClock *clock, uint64_t frame_us, bool callbacks, FramesRendering *r)
+{
+    yonder_scripts_t *root = g.page.scripts;
+    FramesDue steps;
+    const FramesDue *serve = callbacks ? &r->callbacks : &steps;
+    if (!callbacks) {
+        frames_rendering_due(pass_ms(clock), &steps, &r->callbacks);
+        r->asked = true;
+        r->freed = s_frames_freed;
+    } else if (!r->asked || r->ran || r->freed != s_frames_freed) {
+        frames_rendering_due(pass_ms(clock), NULL, &r->callbacks);
+    }
+    uint64_t freed = s_frames_freed;
+    bool ran = false;
+    for (int i = 0; i < serve->n && s_frames_freed == freed; i++) {
+        yonder_frame_t *f = serve->f[i];
+        if (g.page.scripts != root || !yonder_frame_serves(f) || yonder_frame_root(f) != root)
+            continue;
+        os64_js_outcome_t out;
+        int64_t began = task_begin(root);
+        if (callbacks ? yonder_frame_animation_fire(f, pass_ms(clock), frame_us, &out)
+                      : yonder_frame_web_animations_update(f, pass_ms(clock), frame_us, &out)) {
+            pass_after_task(clock);
+            if (callbacks)
+                g.raf_painting = true;
+            ran = true;
+            s_task_realm = yonder_frame_member(f);
+            task_said(root, true, callbacks ? "animation-frame" : "web-animations", &out, began);
+        }
+    }
+    r->ran = r->ran || ran;
+    return ran;
+}
+
+static bool frames_web_animations(PassClock *clock, uint64_t frame_us, FramesRendering *r)
+{
+    return frames_rendering_part(clock, frame_us, false, r);
+}
+
+static bool frames_animation_frames(PassClock *clock, uint64_t frame_us, FramesRendering *r)
+{
+    return frames_rendering_part(clock, frame_us, true, r);
+}
+
+// THE SHOWN PAGE'S TURN: the pass's one ordinary task, the root's or one
+// of its frames' (realms_task), or an idle callback when none ran; then,
+// in an open frame of the display, the due Web Animations update steps,
+// the root's and then its frames', and the due animation callbacks in the
+// same order; then one rendering step. Each task and callback has its own
+// microtask checkpoint.
 static bool script_turn(void)
 {
     // A font-capacity retry may have released the old tree. Keep retrying
@@ -20467,29 +27499,13 @@ static bool script_turn(void)
     os64_js_outcome_t out;
     tr_call(YONDER_TR_TASK);
     int64_t began = task_begin(g.page.scripts);
-    bool ran = yonder_scripts_finalization_fire(g.page.scripts, false, &out);
-    if (ran)        // its next head aged from now, as ordinary_task would age it
-        task_age_ran(&g.page.task_ages[TS_CLEANUP], yonder_scripts_finalization_pending(g.page.scripts),
-                     yonder_now_ms());
-    // History precedes the other ordinary sources, preserving event order.
-    if (!ran && page_event_run(&g.page, true))
+    PassClock pass = {0}, *clock = &pass;
+    const char *what = "view";
+    realms_ran_t r = realms_task(&g.page, g.page.scripts, true, true, clock, &what, &out);
+    if (r == REALMS_SAID)
         return true;
-    // The rendering step's events (MODERN_WEB.md § Slice 1b): the view's
-    // resize and scroll, and the media lists' changes, one a turn, after
-    // the page's tasks, and the loop comes back for the next while one ran
-    // (s_view_ran). While the tasks keep coming (a message that posts
-    // another) they still run once a rendering opportunity
-    // (yonder_scripts_view_due), ahead of ordinary queued work. Cleanup
-    // selection still leaves the animation/rendering phase below available.
-    s_view_ran = false;
-    const char *what = ran ? "cleanup" : "view";
-    if (!ran) ran = yonder_scripts_view_due(g.page.scripts) &&
-                   (s_view_ran = yonder_scripts_view_step(g.page.scripts, &out));
-    // The rest of the page's ordinary tasks, the young by their sources'
-    // order and the old by age (ordinary_task).
-    if (!ran)
-        ran = ordinary_task(g.page.scripts, g.page.task_ages, true, &what, &out);
-    // And when the turn found nothing else, an idle callback (MODERN_WEB.md
+    bool ran = r == REALMS_RAN;
+    // And when no realm ran a task, an idle callback (MODERN_WEB.md
     // § P2b): the loop is idle. The loop comes back for the next while one
     // is due (main's bell), and the ticker wakes it for one that waits
     // (pictures_schedule). Tasks that keep coming leave none idle, which
@@ -20498,12 +27514,14 @@ static bool script_turn(void)
     // is the display's next blank (idle_render_due), and a callback that
     // asks for an animation frame ends it at that blank too; none starts in
     // an open frame whose work is due, which comes first.
-    if (!ran && !(s_frames.open && frame_work_due() <= yonder_now_ms())) {
-        uint64_t due = idle_render_due();
-        if (due > yonder_now_ms()) {
+    if (!ran && !(s_frames.open && frame_work_due() <= pass_ms(clock))) {
+        uint64_t due = idle_render_due(pass_ms(clock), pass_us(clock));
+        if (due > pass_ms(clock)) {
             what = "idle";
             ran = yonder_scripts_idle_before(g.page.scripts, due,
-                                             frame_plan_next_blank_us(&s_frames, yonder_now_us()) / 1000, &out);
+                                             frame_plan_next_blank_us(&s_frames, pass_us(clock)) / 1000, &out);
+            if (ran)
+                pass_after_task(clock);
         }
     }
     if (ran)
@@ -20511,30 +27529,39 @@ static bool script_turn(void)
     // The task may have changed the DOM; those changes and this batch share
     // the rebuild below. Only a failed rebuild from an earlier turn blocks
     // callbacks (the entry guard), not the task's fresh mutations.
-    uint64_t now = yonder_now_ms();
     // In an open frame of the display, at its time: HTML's "update
-    // animations and send events", then the frame callbacks. The time is
-    // read only for a frame: a sample is a time handed to the animations,
-    // which a later frame may never go back past (frame_plan_sample).
+    // animations and send events", then the frame callbacks. The frame's
+    // time is read only for a frame: a sample is a time handed to the
+    // animations, which a later frame may never go back past
+    // (frame_plan_sample). Whether each step is due is asked at the pass's
+    // time, read again after a step that ran script, so callbacks a step
+    // asked for are judged by a time from after it.
     tr_call(YONDER_TR_FRAMES);
     uint64_t frame_us = s_frames.open ? animation_time_us() : 0;
-    if (s_frames.open && !g.covered && !g.raf_painting &&
-        yonder_scripts_web_animations_next(g.page.scripts) <= now) {
+    bool framing = s_frames.open && !g.covered && !g.raf_painting;
+    if (framing && yonder_scripts_web_animations_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t step_began = task_begin(g.page.scripts);
-        if (yonder_scripts_web_animations_update(g.page.scripts, now, frame_us, &out)) {
+        if (yonder_scripts_web_animations_update(g.page.scripts, pass_ms(clock), frame_us, &out)) {
+            pass_after_task(clock);
             ran = true;
             task_said(g.page.scripts, true, "web-animations", &out, step_began);
         }
     }
-    if (s_frames.open && !g.covered && !g.raf_painting &&
-        yonder_scripts_animation_next(g.page.scripts) <= now) {
+    FramesRendering rendering = {0};
+    if (framing && frames_web_animations(clock, frame_us, &rendering))
+        ran = true;
+    if (framing && yonder_scripts_animation_next(g.page.scripts) <= pass_ms(clock)) {
         int64_t frame_began = task_begin(g.page.scripts);
-        if (yonder_scripts_animation_fire(g.page.scripts, now, frame_us, &out)) {
+        if (yonder_scripts_animation_fire(g.page.scripts, pass_ms(clock), frame_us, &out)) {
+            pass_after_task(clock);
             g.raf_painting = true;
             ran = true;
+            rendering.ran = true;
             task_said(g.page.scripts, true, "animation-frame", &out, frame_began);
         }
     }
+    if (framing && frames_animation_frames(clock, frame_us, &rendering))
+        ran = true;
     if (!ran) {
         tr_call(YONDER_TR_POINTER);
         return pointer_turn();
@@ -20559,25 +27586,36 @@ static bool script_turn(void)
 // A due CSS frame can refuse an idle grant without running a script task.
 // Once that frame paints, give runnable idle work another turn. Requiring
 // task or frame progress avoids polling when neither can make progress.
+// The question is asked after everything in the pass that can run script
+// or take time, at a time read then: what a task, a callback or a history
+// event's handler queued, and a timer that fell due during the paint, ring
+// the bell now. It is asked only after a turn that ran (`scripts_ready`)
+// or a painted frame; a pass with neither reads no clock.
 static bool script_followup(bool scripts_ready, bool painted_frame)
 {
-    if (scripts_ready && (scripts_owed(g.page.scripts) || s_view_ran))
-        return true;
     bool idle_ready = scripts_ready || (painted_frame && g.scripts_on &&
                       g.page.tree != NULL && !page_rebuild_owed(&g.page));
-    return idle_ready && yonder_scripts_idle_next(g.page.scripts) <= yonder_now_ms();
+    if (!idle_ready)
+        return false;
+    if (scripts_ready && s_view_ran)
+        return true;
+    uint64_t now = yonder_now_ms();
+    if (scripts_ready && scripts_owed_at(g.page.scripts, &g.page, now))
+        return true;
+    return yonder_scripts_idle_next(g.page.scripts) <= now;
 }
 
-// PAGE STORAGE'S TURN: each page's storage commits what is due when no task
-// has (a task's own end commits what is due then), and a store that could
-// not be kept is said on the status line, once.
+// PAGE STORAGE'S TURN: each page's storage, and its frames' (the page's
+// host answers for those whose storage a task touched), commits what
+// is due when no task has (a task's own end commits what is due then), and
+// a store that could not be kept is said on the status line, once.
 static void storage_turn(void)
 {
-    yonder_scripts_t *hosts[] = {g.page.scripts, g.stream.scripts, g.coming.active ? g.coming.page.scripts : NULL};
     uint64_t now = yonder_now_ms();
-    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
-        if (yonder_scripts_storage_due(hosts[i]) <= now)
-            yonder_scripts_storage_settle(hosts[i]);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        if (yonder_scripts_storage_due(page_scripts(p)) <= now)
+            yonder_scripts_storage_settle(page_scripts(p));
     const char *problem = yonder_storage_problem(s_storage);
     if (problem != NULL && !os64_streq(problem, s_storage_said)) {
         os64_strcopy(s_storage_said, sizeof(s_storage_said), problem);
@@ -20644,9 +27682,9 @@ static void storage_clear(char *line, size_t cap)
         return;
     }
     int64_t removed = yonder_storage_clear(s_storage);
-    yonder_scripts_t *hosts[] = {g.page.scripts, g.stream.scripts, g.coming.active ? g.coming.page.scripts : NULL};
-    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
-        yonder_scripts_storage_forget(hosts[i]);
+    PageWalk w;
+    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
+        yonder_scripts_storage_forget(page_scripts(p));
     s_storage_said[0] = '\0';
     if (removed < 0)
         os64_strcopy(line, cap, "Cleared this window's page storage; some stored files could not be removed.");
@@ -20654,6 +27692,8 @@ static void storage_clear(char *line, size_t cap)
         os64_snprintf(line, cap, "Cleared page storage: %ld stored site%s gone.", (long)removed,
                       removed == 1 ? "" : "s");
 }
+
+#include "frames_input.inc"
 
 // ── Input events ────────────────────────────────────────────────────────
 //
@@ -20673,40 +27713,117 @@ static bool scripts_live(void)
     return g.scripts_on && g.page.scripts != NULL && yonder_scripts_alive(g.page.scripts);
 }
 
-static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
-                        int32_t x, int32_t y, uint8_t was)
+// An input for document `p` of the tree: at `node`, or at its window for
+// IN_WFOCUS and IN_WBLUR; a frame's mouse event carries its point in the
+// frame (`at`), the root's the window's alone. A frame's mouse event whose
+// point could not be taken down to the frame (`at` NULL) is not queued: no
+// event is sent with a place that stands in for one nobody computed. A
+// control's input (widget_input) is queued with or without one.
+static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
+                           int32_t x, int32_t y, const HitLevel *at, uint8_t was)
 {
-    const os64_html_document_t *doc = page_doc(&g.page);
-    if (node == NULL || doc == NULL)
+    const os64_html_document_t *doc = page_doc(p);
+    bool window = kind == IN_WFOCUS || kind == IN_WBLUR;
+    bool mouse = kind == IN_MOUSEDOWN || kind == IN_MOUSEUP || kind == IN_CLICK || kind == IN_OVER ||
+                 kind == IN_OUT || kind == IN_MOVE;
+    if ((node == NULL && !window) || doc == NULL || (p != &g.page && at == NULL && mouse))
         return;
     // One pointer move waits at a time: a page that listens to mousemove is
     // told where the pointer is, not every sample on the way there.
     for (int32_t i = 0; kind == IN_MOVE && i < g.ninputs; i++)
-        if (g.inputs[i].kind == IN_MOVE && g.inputs[i].node == node) {
+        if (g.inputs[i].kind == IN_MOVE && g.inputs[i].node == node && g.inputs[i].page == p) {
             g.inputs[i].x = x;
             g.inputs[i].y = y;
+            if (at != NULL) {
+                g.inputs[i].view_x = at->view_x;
+                g.inputs[i].view_y = at->view_y;
+                g.inputs[i].doc_x = at->doc_x;
+                g.inputs[i].doc_y = at->doc_y;
+            }
             return;
         }
     if (g.ninputs == INPUTS_MAX)
         return;
-    os64_html_hold(doc, node);
+    if (node != NULL)
+        os64_html_hold(doc, node);
     if (related != NULL)
         os64_html_hold(doc, related);
     // A press is held from its mousedown until its mouseup; the mouseup and
     // its click are queued before the press is let go.
-    bool held = g.pressed_node != NULL && kind != IN_MOUSEUP && kind != IN_CLICK;
-    g.inputs[g.ninputs++] = (Input){kind, node, related, doc, x, y, was, held, s_event_tick};
+    bool pressed = p == &g.page ? g.pressed_node != NULL : s_press_page == p;
+    bool held = pressed && kind != IN_MOUSEUP && kind != IN_CLICK;
+    g.inputs[g.ninputs++] = (Input){kind, p, node, related, doc, x, y,
+                                    at != NULL ? at->view_x : 0, at != NULL ? at->view_y : 0,
+                                    at != NULL ? at->doc_x : 0, at != NULL ? at->doc_y : 0,
+                                    was, held, s_event_tick};
+}
+
+static void input_queue(InputKind kind, const os64_html_node_t *node, const os64_html_node_t *related,
+                        int32_t x, int32_t y, uint8_t was)
+{
+    input_queue_in(&g.page, kind, node, related, x, y, NULL, was);
+}
+
+// An input of a widget's control, for its own document: the root's at
+// window point (x, y); a frame's with that point taken down to the frame
+// (page_point_down) when the pointer activated it, and at the frame's 0,0
+// when a key did or the point cannot be taken down, as other browsers place
+// a click a key makes.
+static void widget_input(const FormWidget *fw, InputKind kind, const os64_html_node_t *related, int32_t x,
+                         int32_t y, uint8_t was)
+{
+    if (fw->page == &g.page) {
+        input_queue(kind, fw->node, related, x, y, was);
+        return;
+    }
+    HitLevel at = {fw->page, NULL, 0, 0, 0, 0};
+    if (s_pointer_activation && !page_point_down(fw->page, x, y, &at))
+        at = (HitLevel){fw->page, NULL, 0, 0, 0, 0};
+    input_queue_in(fw->page, kind, fw->node, related, x, y, &at, was);
+}
+
+// Whether the pointer at window point (x, y) reaches frame `c`'s control
+// `node`, whose box is `b`: the deep hit lands in `c`'s document, at the
+// control's box or a box inside the control. Something of the page round
+// the frame drawn over it, or of the frame's own document, answers false.
+static bool frame_control_reachable(const Page *c, const flow_box_t *b, const os64_html_node_t *node, int32_t x,
+                                    int32_t y)
+{
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    const HitLevel *l = &h.at[h.n - 1];
+    if (l->page != c || l->box == NULL)
+        return false;
+    if (l->box == b)
+        return true;
+    for (const os64_html_node_t *n = l->box->node; n != NULL; n = n->parent)
+        if (n == node)
+            return true;
+    return false;
+}
+
+// The element of `p`'s document under window point (x, y): the root's
+// (element_at), or a frame's when the deep hit lands in it; NULL otherwise.
+static const os64_html_node_t *element_deep(const PageHit *h, const os64_html_node_t **link);
+static const os64_html_node_t *element_at_in(const Page *p, int32_t x, int32_t y)
+{
+    if (p == &g.page)
+        return element_at(x, y, NULL);
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    return h.at[h.n - 1].page == p ? element_deep(&h, NULL) : NULL;
 }
 
 static void input_release(const Input *in)
 {
-    os64_html_release(in->doc, in->node);
+    if (in->node != NULL)
+        os64_html_release(in->doc, in->node);
     if (in->related != NULL)
         os64_html_release(in->doc, in->related);
 }
 
 // The page is being replaced: what waits for it, and what the pointer and
-// the focus were resting on in it, are let go.
+// the focus were resting on in it, are let go, its frames' too.
 static void inputs_drop(void)
 {
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
@@ -20715,13 +27832,14 @@ static void inputs_drop(void)
     for (int32_t i = 0; i < g.ninputs; i++)
         input_release(&g.inputs[i]);
     g.ninputs = 0;
+    hover_chain_clear(0);
+    (void)gesture_end();
+    press_let_go();
     if (g.hover_node != NULL)
         os64_html_release(g.pointer_doc, g.hover_node);
-    if (g.pressed_node != NULL)
-        os64_html_release(g.pointer_doc, g.pressed_node);
     if (g.focus_node != NULL)
         os64_html_release(g.focus_doc, g.focus_node);
-    g.hover_node = g.pressed_node = g.focus_node = NULL;
+    g.hover_node = g.focus_node = NULL;
     g.focus_seen = NULL;
 }
 
@@ -20729,28 +27847,28 @@ static void inputs_drop(void)
 // on the element holding it in the flat tree (what was laid out), so text
 // written straight into a shadow root answers its host and slotted text its
 // slot, as other browsers' hit tests answer.
-static const os64_html_node_t *element_of(const os64_html_node_t *node)
+static const os64_html_node_t *element_of(const os64_html_document_t *doc, const os64_html_node_t *node)
 {
     while (node != NULL && node->kind != OS64_HTML_ELEMENT)
-        node = os64_html_flat_parent(page_doc(&g.page), node);
+        node = os64_html_flat_parent(doc, node);
     return node;
 }
 
-// The element under a window position, and the link it is in, if any; and,
-// in `boxed`, the element whose box was hit, which differs from the answer
+// The element of `p`'s document under its document point (dx, dy), the
+// box `b` its tree's hit there, and the link it is in, if any; and, in
+// `boxed`, the element whose box was hit, which differs from the answer
 // over an image map: the answer is the region's `area`, the box the
-// picture's.
-static const os64_html_node_t *element_hit(int32_t x, int32_t y, const os64_html_node_t **link,
-                                           const os64_html_node_t **boxed)
+// picture's. A frame's element with a Page, laid out or not, is in no link:
+// what it shows is its document's (frame_page_at), so the source a stand-in
+// opens is not its.
+static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
+                                          const os64_html_node_t **link, const os64_html_node_t **boxed)
 {
-    os64_gui_rect_t v = g.view.bounds;
+    const os64_html_document_t *doc = page_doc(p);
     if (link != NULL)
         *link = NULL;
     if (boxed != NULL)
         *boxed = NULL;
-    if (g.page.tree == NULL || x < v.x || y < v.y || x >= v.x + v.w || y >= v.y + v.h)
-        return NULL;
-    const flow_box_t *b = page_hit(x - v.x + g.sx, y - v.y + g.sy, scroll_now());
     if (b == NULL)
         return NULL;
     // A box no node made (a line, an anonymous block) is its nearest
@@ -20760,33 +27878,33 @@ static const os64_html_node_t *element_hit(int32_t x, int32_t y, const os64_html
     while (owner != NULL && owner->node == NULL)
         owner = owner->parent;
     if (boxed != NULL)
-        *boxed = owner != NULL ? element_of(owner->node) : NULL;
+        *boxed = owner != NULL ? element_of(doc, owner->node) : NULL;
     // Where in the picture: the point taken into the box, through any
     // transform it is drawn through, and then into the content box the
     // painter draws the picture in. That is yonder_box_edge's, not the
     // box's `content`, which libflow leaves empty on an inline picture's
     // atom.
     flow_point_t at;
-    bool in = flow_box_point(b, scroll_now(), x - v.x + g.sx, y - v.y + g.sy, &at);
+    bool in = flow_box_point(b, page_scroll(p), dx, dy, &at);
     os64_gui_rect_t content = yonder_box_edge(b, b->rect, FLOW_EDGE_CONTENT);
     int64_t px = (int64_t)at.x - content.x, py = (int64_t)at.y - content.y;
     if (in && px >= 0 && py >= 0 && px < content.w && py < content.h) {
         double scale = 1000.0 / (g.zoom != 0 ? g.zoom : 1000);
-        const os64_html_node_t *area = yonder_image_map_hit(page_doc(&g.page), b->node, px*scale, py*scale);
+        const os64_html_node_t *area = yonder_image_map_hit(doc, b->node, px*scale, py*scale);
         if (area != NULL) {
             if (link != NULL && os64_html_attr(area, "href") != NULL) *link = area;
             return area;
         }
     }
-    const os64_html_node_t *element = owner != NULL ? element_of(owner->node) : NULL;
-    if (link != NULL) {
-        const os64_page_link_t *l = os64_page_link(flow_model(g.page.tree), b->link);
+    const os64_html_node_t *element = owner != NULL ? element_of(doc, owner->node) : NULL;
+    if (link != NULL && frame_page_at(p, b) == NULL) {
+        const os64_page_link_t *l = os64_page_link(flow_model(p->tree), b->link);
         *link = l != NULL ? l->node : NULL;
         // A box no node made carries no link of its own (a line's is none):
         // the link is the one the element it answers is in, so a click
         // beside a block link's text follows it.
         for (const os64_html_node_t *n = element; *link == NULL && b->node == NULL && n != NULL;
-             n = os64_html_flat_parent(page_doc(&g.page), n))
+             n = os64_html_flat_parent(doc, n))
             if (n->kind == OS64_HTML_ELEMENT && n->ns == OS64_HTML_NS_HTML &&
                 (n->tag == OS64_HTML_TAG_A || n->tag == OS64_HTML_TAG_AREA) && os64_html_attr(n, "href") != NULL)
                 *link = n;
@@ -20794,14 +27912,52 @@ static const os64_html_node_t *element_hit(int32_t x, int32_t y, const os64_html
     return element;
 }
 
+// The element of the page on screen's document under a window position
+// (element_in's answers), whatever frame shows there: a frame's element is
+// what the root's document has at a point inside the frame.
+static const os64_html_node_t *element_hit(int32_t x, int32_t y, const os64_html_node_t **link,
+                                           const os64_html_node_t **boxed)
+{
+    os64_gui_rect_t v = g.view.bounds;
+    if (g.page.tree == NULL || x < v.x || y < v.y || x >= v.x + v.w || y >= v.y + v.h) {
+        if (link != NULL)
+            *link = NULL;
+        if (boxed != NULL)
+            *boxed = NULL;
+        return NULL;
+    }
+    int32_t dx = x - v.x + g.sx, dy = y - v.y + g.sy;
+    return element_in(&g.page, page_hit(dx, dy, scroll_now()), dx, dy, link, boxed);
+}
+
 static const os64_html_node_t *element_at(int32_t x, int32_t y, const os64_html_node_t **link)
 {
     return element_hit(x, y, link, NULL);
 }
 
+// The element under the window point in the document a deep hit lands in
+// (its last level), with its link when `link` is not NULL.
+static const os64_html_node_t *element_deep(const PageHit *h, const os64_html_node_t **link)
+{
+    const HitLevel *l = &h->at[h->n - 1];
+    return element_in(l->page, l->box, l->doc_x, l->doc_y, link, NULL);
+}
+
+// What document `p` of the tree is told the pointer is over for a deep
+// hit: its own element when the point lands in it, the element of the frame
+// the point is in when it is in a frame of it, NULL when the point is
+// outside its viewport.
+static const os64_html_node_t *element_cut(const PageHit *h, const Page *p, const os64_html_node_t *inner)
+{
+    int32_t k = hit_level_of(h, p);
+    return k < 0 ? NULL : k == h->n - 1 ? inner : h->at[k + 1].page->frame;
+}
+
 // A mouse event of the primary button, the one yonder hands a page: a
 // press, a release and a click count one click (UIEvent's detail), and the
-// button is in `buttons` while it is held.
+// button is in `buttons` while it is held. A frame's client and page points
+// are its own viewport's and document's (a frame is laid out at its root's
+// zoom); the screen point is the window's.
 static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Input *in)
 {
     os64_dom_event_t ev = {.type = type, .bubbles = true, .cancelable = cancelable,
@@ -20811,11 +27967,12 @@ static os64_dom_event_t mouse_event(const char *type, bool cancelable, const Inp
     ev.detail = press ? 1 : 0;
     ev.buttons = in->held ? 1 : 0;
     uint32_t zoom = g.zoom != 0 ? g.zoom : 1000;
-    ev.client_x = clamp32(((int64_t)in->x - g.view.bounds.x)*1000/zoom);
-    ev.client_y = clamp32(((int64_t)in->y - g.view.bounds.y)*1000/zoom);
+    bool frame = in->page != &g.page;
+    ev.client_x = clamp32((frame ? (int64_t)in->view_x : (int64_t)in->x - g.view.bounds.x)*1000/zoom);
+    ev.client_y = clamp32((frame ? (int64_t)in->view_y : (int64_t)in->y - g.view.bounds.y)*1000/zoom);
     ev.page_coordinates = true;
-    ev.page_x = clamp32(((int64_t)in->x - g.view.bounds.x + g.sx)*1000/zoom);
-    ev.page_y = clamp32(((int64_t)in->y - g.view.bounds.y + g.sy)*1000/zoom);
+    ev.page_x = clamp32((frame ? (int64_t)in->doc_x : (int64_t)in->x - g.view.bounds.x + g.sx)*1000/zoom);
+    ev.page_y = clamp32((frame ? (int64_t)in->doc_y : (int64_t)in->y - g.view.bounds.y + g.sy)*1000/zoom);
     ev.screen_x = in->x;
     ev.screen_y = in->y;
     if (g.modern && os64_streq(type, "click")) {
@@ -20863,79 +28020,131 @@ static bool kind_event(const char *type, bool bubbles, bool cancelable, os64_dom
     return page_event(&ev, node);
 }
 
-// The form node a control belongs to, for its submit and reset events.
+// page_event for document `p` of the tree (`node` NULL: at its window). A
+// frame's is one task of the frame's, run through its frame host
+// (frame_door: `names` the press, key or control types an untouched frame
+// may be admitted by, 0 for any other input) and judged at the root as every
+// frame's task is (task_said with s_task_realm); its asks reach the page on
+// screen as a root task's do. True when a listener cancelled the default.
+// A frame gone for input (page_gone_for_input) hears nothing.
+static bool page_event_in(Page *p, const os64_dom_event_t *ev, const os64_html_node_t *node,
+                          os64_dom_handler_mask_t names)
+{
+    if (p == &g.page)
+        return page_event(ev, node);
+    yonder_scripts_t *root = g.page.scripts;
+    yonder_frame_t *f = scripts_live() && !page_gone_for_input(p) ? frame_door(p, names) : NULL;
+    if (f == NULL || (node != NULL && !os64_html_owns_node(page_doc(p), node)))
+        return false;
+    forms_flush();
+    os64_js_outcome_t out;
+    bool prevented = false;
+    int64_t began = task_begin(root);
+    if (yonder_frame_input_fire(f, node, ev, &prevented, &out)) {
+        s_task_realm = yonder_frame_member(f);
+        task_said(root, true, ev->type, &out, began);
+    }
+    if (script_rebuild())
+        asks_perform(root, page_doc(&g.page), true);
+    return prevented;
+}
+
+// The form node `p`'s control belongs to, for its submit and reset events.
+static const os64_html_node_t *control_form_in(const Page *p, int32_t control)
+{
+    const os64_page_control_t *c = os64_page_control(page_model(p), control);
+    const os64_page_form_t *f = c != NULL ? os64_page_form(page_model(p), c->form) : NULL;
+    return f != NULL ? f->node : NULL;
+}
+
 static const os64_html_node_t *control_form(int32_t control)
 {
-    const os64_page_control_t *c = os64_page_control(page_model(&g.page), control);
-    const os64_page_form_t *f = c != NULL ? os64_page_form(page_model(&g.page), c->form) : NULL;
-    return f != NULL ? f->node : NULL;
+    return control_form_in(&g.page, control);
 }
 
 // A person's submission from `control`: submit at its form, a SubmitEvent
 // whose submitter is the one libpage's submission takes (none when the form
 // submits itself). True when a listener cancelled it.
-static bool submit_event(int32_t control, os64_page_activation_t how)
+static bool submit_event_in(Page *p, int32_t control, os64_page_activation_t how)
 {
-    const os64_page_t *page = page_model(&g.page);
+    const os64_page_t *page = page_model(p);
     os64_page_what_t what = {how, control, 0, 0};
     int32_t submitter = -1;
     const os64_page_control_t *by =
         os64_page_submitter(page, what, &submitter) ? os64_page_control(page, submitter) : NULL;
-    return kind_event("submit", true, true, OS64_DOM_EVENT_SUBMIT, control_form(control),
-                      by != NULL ? by->node : NULL);
+    os64_dom_event_t ev = {.type = "submit", .bubbles = true, .cancelable = true, .kind = OS64_DOM_EVENT_SUBMIT,
+                           .related = by != NULL ? by->node : NULL};
+    return page_event_in(p, &ev, control_form_in(p, control), p == &g.page ? 0 : control_types());
 }
 
-// A person's submission from `control` (a button pressed, Enter in a
-// field), validated by the page's scripts before its submit event (HTML §
-// 4.10.21.3): false when it is invalid, and then the first problem whose
-// invalid event nobody cancelled is reported.
+static bool submit_event(int32_t control, os64_page_activation_t how)
+{
+    return submit_event_in(&g.page, control, how);
+}
+
+// A person's submission from `control` of document `p` of the tree (a
+// button pressed, Enter in a field), validated by the page's scripts before
+// its submit event (HTML § 4.10.21.3): false when it is invalid, and then
+// the first problem whose invalid event nobody cancelled is reported. A
+// frame's runs through its frame host (frame_door, which an oninvalid or
+// onsubmit attribute admits it by), as one task of the frame's judged at
+// the root.
 // Only a submission that will happen is validated, by the submitter libpage
 // would take. `*validated` says the scripts' task did it and finished, so
 // the model must not judge the submission again after its submit event;
-// without scripts, or with a task that failed, the model's validation in
-// form_send is the whole of it.
-static bool page_validates(int32_t control, os64_page_activation_t how, bool *validated)
+// without scripts, or with a task that failed, the model's validation
+// (form_send_as) is the whole of it.
+static bool page_validates_in(Page *p, int32_t control, os64_page_activation_t how, bool *validated)
 {
     yonder_scripts_t *host = g.page.scripts;
     *validated = false;
     if (!scripts_live())
         return true;
+    yonder_frame_t *f = p == &g.page ? NULL : frame_door(p, control_types());
+    if (p != &g.page && f == NULL)
+        return true;
     forms_flush();
-    const os64_page_t *page = page_model(&g.page);
+    const os64_page_t *page = page_model(p);
     os64_page_what_t what = {how, control, 0, 0};
     int32_t submitter = -1;
-    const os64_html_node_t *form = control_form(control);
+    const os64_html_node_t *form = control_form_in(p, control);
     if (form == NULL || !os64_page_submitter(page, what, &submitter))
         return true;
     const os64_page_control_t *by = os64_page_control(page, submitter);
-    const os64_html_document_t *doc = page_doc(&g.page);
+    const os64_html_node_t *by_node = by != NULL ? by->node : NULL;
     os64_js_outcome_t out;
     bool valid = true;
     int64_t began = task_begin(host);
-    if (yonder_scripts_form_validate(host, form, by != NULL ? by->node : NULL, &valid, &out)) {
+    bool ran = f != NULL ? yonder_frame_form_validate(f, form, by_node, &valid, &out)
+                         : yonder_scripts_form_validate(host, form, by_node, &valid, &out);
+    if (ran) {
         *validated = out.status == OS64_JS_OK;
+        if (f != NULL)
+            s_task_realm = yonder_frame_member(f);
         task_said(host, true, "invalid", &out, began);
         if (script_rebuild())
-            asks_perform(host, doc, true);
+            asks_perform(host, page_doc(&g.page), true);
     }
     return valid;
 }
 
-// A text control's value as its editor holds it, for `change`.
+// A text control's value as its editor holds it, for `change`: the control
+// of any document of the page on screen's tree.
 static bool editor_text(const os64_html_node_t *node, const char **text, size_t *len)
 {
-    int32_t control = os64_page_control_for(page_model(&g.page), node);
-    FormWidget *fw = control >= 0 ? form_widget(control) : NULL;
-    if (fw == NULL || (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))
+    FormWidget *fw = form_widget_of(node);
+    if (fw == NULL || os64_page_control_for(page_model(fw->page), node) < 0 ||
+        (fw->kind != FW_TEXT && fw->kind != FW_PASSWORD))
         return false;
     *text = fw->kind == FW_PASSWORD ? fw->secret : fw->text;
     *len = fw->kind == FW_PASSWORD ? fw->secret_len : os64_strlen(fw->text);
     return true;
 }
 
-// HTML's `change` for a text control: its value now differs from the one
-// it had when it got focus (or when `change` last fired).
-static void change_if_edited(const os64_html_node_t *node)
+// HTML's `change` for a text control of `p`'s document: its value now
+// differs from the one it had when it got focus (or when `change` last
+// fired).
+static void change_if_edited(Page *p, const os64_html_node_t *node)
 {
     const char *text;
     size_t len;
@@ -20944,33 +28153,49 @@ static void change_if_edited(const os64_html_node_t *node)
         return;
     g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
     os64_memcpy(g.focus_value, text, g.focus_len);
-    plain_event("change", true, false, node);
+    os64_dom_event_t ev = {.type = "change", .bubbles = true};
+    (void)page_event_in(p, &ev, node, control_types());
 }
 
 // The focus moved between libui's widgets: `blur` and `change` for the
 // element it left, `focus` for the one it reached (neither bubbles), each
-// naming the other as its relatedTarget; a form control's widget or a
-// player stands for its element (page_widget_node).
+// queued in its own document and naming the other as its relatedTarget
+// when both are of one document, none across two, as other browsers do; a
+// form control's widget or a player stands for its element
+// (page_widget_node_in). Between the two, the focused document moves
+// (focus_page_move) when a press asked it to (s_focus_want) or the focus
+// reached a control, to the control's: the order is the control's blur, the
+// window blur of the document left, the window focus of the one reached,
+// the control's focus. A control left in a document no longer on screen
+// (a going frame's) hears nothing.
 static void focus_follow(void)
 {
-    if (g.ui.focus == g.focus_seen)
+    bool moved = g.ui.focus != g.focus_seen;
+    if (!moved && s_focus_want == NULL)
         return;
     g.focus_seen = g.ui.focus;
-    const os64_html_node_t *reached = scripts_live() ? page_widget_node(g.ui.focus) : NULL;
-    const os64_html_node_t *left = g.focus_node;
+    Page *rp = NULL;
+    const os64_html_node_t *reached = moved && scripts_live() ? page_widget_node_in(g.ui.focus, &rp) : NULL;
+    const os64_html_node_t *left = moved ? g.focus_node : NULL;
     const os64_html_document_t *left_doc = g.focus_doc;
+    Page *lp = left != NULL ? shown_page_of_doc(left_doc) : NULL;
     if (left != NULL) {
         // Judged now, while the value it had at focus is still at hand.
         const char *text;
         size_t len;
-        if (editor_text(left, &text, &len) &&
+        if (lp != NULL && editor_text(left, &text, &len) &&
             (len != g.focus_len || os64_memcmp(text, g.focus_value, len) != 0))
-            input_queue(IN_CHANGE, left, NULL, 0, 0, false);
-        input_queue(IN_BLUR, left, reached, 0, 0, false);
+            input_queue_in(lp, IN_CHANGE, left, NULL, 0, 0, NULL, 0);
+        if (lp != NULL)
+            input_queue_in(lp, IN_BLUR, left, rp == lp ? reached : NULL, 0, 0, NULL, 0);
         g.focus_node = NULL;
     }
+    Page *want = reached != NULL ? rp : s_focus_want;
+    s_focus_want = NULL;
+    if (want != NULL)
+        focus_page_move(want);
     if (reached != NULL) {
-        g.focus_doc = page_doc(&g.page);
+        g.focus_doc = page_doc(rp);
         g.focus_node = reached;
         os64_html_hold(g.focus_doc, g.focus_node);
         const char *text;
@@ -20979,23 +28204,191 @@ static void focus_follow(void)
             text = "";
         g.focus_len = len < sizeof(g.focus_value) ? len : sizeof(g.focus_value) - 1;
         os64_memcpy(g.focus_value, text, g.focus_len);
-        input_queue(IN_FOCUS, reached, left, 0, 0, false);
+        input_queue_in(rp, IN_FOCUS, reached, lp == rp ? left : NULL, 0, 0, NULL, 0);
     }
     // Let go only now: the focus event held it as its relatedTarget.
     if (left != NULL)
         os64_html_release(left_doc, left);
 }
 
+// The focused document moved with no page scripts to tell (focus_follow
+// tells them when there are).
+static void focus_quiet(void)
+{
+    if (s_focus_want != NULL)
+        s_focus_page = s_focus_want == &g.page ? NULL : s_focus_want;
+    s_focus_want = NULL;
+}
+
+// A frame's input, dispatched in the frame's document (page_event_in), with
+// the default actions a frame has: a mousedown nobody cancelled takes the
+// focus for the frame's document (view_press_frames); none for a link, a
+// form's sender or a stand-in, which are recorded (frame_click_record,
+// frame_form_record). Its controls' widgets' inputs are the root's in the
+// frame's document and model: a cancelled tick put back, a reset button's
+// form reset, the events their edits, choices and focus send, and a
+// submission validated as the root's is (page_validates_in) before its
+// submit event, after which it goes through the root's door with the frame
+// as its document (form_send_as), which records what the model would send
+// and says why it would not. After each dispatch the
+// frame is asked whether it still stands for the input
+// (frame_input_still), and its control is found again by node.
+static void frame_input_run(const Input *in)
+{
+    static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
+    Page *p = in->page;
+    const uint64_t id = p->identity;
+    const os64_html_document_t *doc = in->doc;
+    switch (in->kind) {
+    case IN_INPUT: case IN_FOCUS: case IN_BLUR: {
+        bool focus = in->kind != IN_INPUT;
+        os64_dom_event_t ev = {.type = in->kind == IN_INPUT ? "input" : in->kind == IN_FOCUS ? "focus" : "blur",
+                               .bubbles = !focus, .kind = focus ? OS64_DOM_EVENT_FOCUS : OS64_DOM_EVENT_INPUT,
+                               .related = focus ? in->related : NULL};
+        (void)page_event_in(p, &ev, in->node, control_types());
+        break;
+    }
+    case IN_CHANGE: {
+        os64_dom_event_t ev = {.type = "change", .bubbles = true};
+        (void)page_event_in(p, &ev, in->node, control_types());
+        break;
+    }
+    case IN_CHECK: case IN_LIST: {
+        if (in->kind == IN_CHECK) {
+            os64_dom_event_t click = mouse_event("click", true, in);
+            if (page_event_in(p, &click, in->node, control_types())) {
+                if (!frame_input_still(p, id, doc))
+                    break;
+                // A cancelled click puts the box back in the frame's model,
+                // as found after the listeners ran.
+                os64_page_t *model = page_model(p);
+                int32_t control = os64_page_control_for(model, in->node);
+                if (os64_page_set_checked(model, control, (in->was & WAS_CHECKED) != 0) >= 0)
+                    (void)os64_page_node_set_indeterminate(os64_page_shared_state(model), in->node,
+                                                           (in->was & WAS_INDETERMINATE) != 0);
+                forms_sync_from_model(false);
+                break;
+            }
+            if (!frame_input_still(p, id, doc))
+                break;
+        }
+        os64_dom_event_t input = {.type = "input", .bubbles = true}, change = {.type = "change", .bubbles = true};
+        (void)page_event_in(p, &input, in->node, control_types());
+        if (frame_input_still(p, id, doc))
+            (void)page_event_in(p, &change, in->node, control_types());
+        break;
+    }
+    case IN_BUTTON: {
+        // The root's IN_BUTTON in the frame's document: the click at its
+        // target, then the button's reset, or its submission validated
+        // before its submit event.
+        os64_dom_event_t click = mouse_event("click", true, in);
+        if (page_event_in(p, &click, in->related != NULL ? in->related : in->node, control_types()) ||
+            !frame_input_still(p, id, doc))
+            break;
+        int32_t control = os64_page_control_for(page_model(p), in->node);
+        const os64_page_control_t *c = os64_page_control(page_model(p), control);
+        if (c == NULL || (!c->resets && (!c->submits || c->disabled)))
+            break;
+        bool resets = c->resets, validated = false;
+        if (!resets) {
+            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_CONTROL, &validated) ||
+                !frame_input_still(p, id, doc))
+                break;
+            // The invalid events' listeners may have rebuilt the model.
+            control = os64_page_control_for(page_model(p), in->node);
+            if (control < 0 || control_form_in(p, control) == NULL)
+                break;
+        }
+        os64_dom_event_t reset = {.type = "reset", .bubbles = true, .cancelable = true};
+        if ((resets ? page_event_in(p, &reset, control_form_in(p, control), control_types())
+                    : submit_event_in(p, control, OS64_PAGE_ACTIVATE_CONTROL)) ||
+            !frame_input_still(p, id, doc))
+            break;
+        // The listeners may have rebuilt the frame's model: found again.
+        control = os64_page_control_for(page_model(p), in->node);
+        c = os64_page_control(page_model(p), control);
+        if (c != NULL && resets)
+            form_reset(p, c->form);
+        else if (c != NULL)
+            form_send_as(p, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
+        break;
+    }
+    case IN_IMPLICIT: {
+        // Enter in a field: its change, then, when its form would submit
+        // (os64_page_submitter), its validation and its submit; what
+        // nobody cancelled goes through the door (form_send_as), which
+        // also says why a form that would not submit did not.
+        change_if_edited(p, in->node);
+        if (!frame_input_still(p, id, doc))
+            break;
+        int32_t control = os64_page_control_for(page_model(p), in->node), submitter = -1;
+        os64_page_what_t what = {OS64_PAGE_ACTIVATE_IMPLICIT, control, 0, 0};
+        bool validated = false;
+        if (os64_page_submitter(page_model(p), what, &submitter)) {
+            if (!page_validates_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated) ||
+                !frame_input_still(p, id, doc))
+                break;
+            control = os64_page_control_for(page_model(p), in->node);
+            if (control < 0 || submit_event_in(p, control, OS64_PAGE_ACTIVATE_IMPLICIT) ||
+                !frame_input_still(p, id, doc))
+                break;
+            control = os64_page_control_for(page_model(p), in->node);
+        }
+        if (control >= 0)
+            form_send_as(p, control, OS64_PAGE_ACTIVATE_IMPLICIT, NAV_GO, WAY_BY_PERSON, validated, false);
+        break;
+    }
+    case IN_MOUSEDOWN: case IN_MOUSEUP: case IN_MOVE: case IN_OVER: case IN_OUT: {
+        os64_dom_event_t ev = mouse_event(names[in->kind], in->kind != IN_MOVE, in);
+        ev.related = in->kind == IN_OVER || in->kind == IN_OUT ? in->related : NULL;
+        bool prevented = page_event_in(p, &ev, in->node, in->kind == IN_MOVE || in->kind == IN_OVER ||
+                                       in->kind == IN_OUT ? 0 : press_types());
+        if (in->kind == IN_MOUSEDOWN && !prevented && frame_input_still(p, id, doc))
+            s_focus_want = p;
+        break;
+    }
+    case IN_CLICK: {
+        os64_dom_event_t ev = mouse_event("click", true, in);
+        if (!page_event_in(p, &ev, in->node, press_types()) && frame_input_still(p, id, doc))
+            frame_click_record(p, in->node, false);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 // What waits, dispatched in order, each with its default action after it.
-// A page replaced meanwhile drops its own (inputs_drop); one that is still
-// on screen but changed is answered by node.
+// A page replaced meanwhile drops its own (inputs_drop, before the page is
+// cleared and g.page_serial moves), the one being run among them, so the
+// run ends there and reads nothing of it again; one that is still on screen
+// but changed is answered by node. A frame's waits in its own document
+// (frame_input_run); one input_scrub let go, one queued for a document the
+// frame no longer shows, and any input of a frame gone for input
+// (page_gone_for_input), its window's focus and blur included, are passed
+// over.
 static void inputs_run(void)
 {
     if (scripts_live())
         focus_follow();
+    else
+        focus_quiet();
+    const uint64_t serial = g.page_serial;
     for (int32_t i = 0; i < g.ninputs; i++) {
         Input in = g.inputs[i];
-        if (in.doc != page_doc(&g.page)) {
+        bool window = in.kind == IN_WFOCUS || in.kind == IN_WBLUR;
+        if (in.page != &g.page && in.page != NULL && !window) {
+            if (in.doc == page_doc(in.page) && !page_gone_for_input(in.page))
+                frame_input_run(&in);
+            if (g.page_serial != serial)
+                return;
+            input_release(&in);
+            if (scripts_live())
+                focus_follow();
+            continue;
+        }
+        if (in.page == NULL || in.doc != page_doc(in.page)) {
             input_release(&in);
             continue;
         }
@@ -21005,7 +28398,10 @@ static void inputs_run(void)
             static const char *const names[] = {"mousedown", "mouseup", "", "mouseover", "mouseout", "mousemove"};
             os64_dom_event_t ev = mouse_event(names[in.kind], in.kind != IN_MOVE, &in);
             ev.related = in.kind == IN_OVER || in.kind == IN_OUT ? in.related : NULL;
-            page_event(&ev, in.node);
+            // A mousedown nobody cancelled brings the focus back from a
+            // frame's document (view_press_frames).
+            if (!page_event(&ev, in.node) && in.kind == IN_MOUSEDOWN && s_focus_page != NULL)
+                s_focus_want = &g.page;
             break;
         }
         case IN_CLICK: {
@@ -21024,7 +28420,7 @@ static void inputs_run(void)
             if (link >= 0)
                 follow_link(link);
             else if (c != NULL && c->input == OS64_PAGE_INPUT_IMAGE && !c->disabled)
-                form_send(control, OS64_PAGE_ACTIVATE_CONTROL);
+                form_send(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL);
             break;
         }
         case IN_BUTTON: {
@@ -21042,7 +28438,7 @@ static void inputs_run(void)
                 break;
             bool validated = false;
             if (submits) {
-                if (!page_validates(control, OS64_PAGE_ACTIVATE_CONTROL, &validated))
+                if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, &validated))
                     break;
                 // The invalid events' listeners may have rebuilt the page.
                 control = os64_page_control_for(page_model(&g.page), in.node);
@@ -21057,21 +28453,21 @@ static void inputs_run(void)
             control = os64_page_control_for(page_model(&g.page), in.node);
             c = os64_page_control(page_model(&g.page), control);
             if (c != NULL && resets)
-                form_reset(c->form);
+                form_reset(&g.page, c->form);
             else if (c != NULL)
-                form_send_as(control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated);
+                form_send_as(&g.page, control, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, validated, false);
             break;
         }
         case IN_IMPLICIT: {
-            change_if_edited(in.node);
+            change_if_edited(&g.page, in.node);
             control = os64_page_control_for(page_model(&g.page), in.node);
             bool validated = false;
-            if (!page_validates(control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))
+            if (!page_validates_in(&g.page, control, OS64_PAGE_ACTIVATE_IMPLICIT, &validated))
                 break;
             control = os64_page_control_for(page_model(&g.page), in.node);
             if (!submit_event(control, OS64_PAGE_ACTIVATE_IMPLICIT))
-                form_send_as(os64_page_control_for(page_model(&g.page), in.node), OS64_PAGE_ACTIVATE_IMPLICIT, NAV_GO,
-                             WAY_BY_PERSON, validated);
+                form_send_as(&g.page, os64_page_control_for(page_model(&g.page), in.node), OS64_PAGE_ACTIVATE_IMPLICIT,
+                             NAV_GO, WAY_BY_PERSON, validated, false);
             break;
         }
         case IN_CHECK: {
@@ -21106,7 +28502,15 @@ static void inputs_run(void)
         case IN_CHANGE:
             plain_event("change", true, false, in.node);
             break;
+        case IN_WFOCUS: case IN_WBLUR: {
+            // A window's, any document's of the tree (focus_page_move).
+            os64_dom_event_t ev = {.type = in.kind == IN_WFOCUS ? "focus" : "blur", .kind = OS64_DOM_EVENT_FOCUS};
+            page_event_in(in.page, &ev, NULL, 0);
+            break;
         }
+        }
+        if (g.page_serial != serial)
+            return;
         input_release(&in);
         if (scripts_live())
             focus_follow();
@@ -21123,15 +28527,13 @@ static void input_lost(void)
     g.seq = g.key_seq = 0;
     g.cancelled_arrow_bursts = 0;
     g.pressed_link = -1;
-    if (g.pressed_node != NULL)
-        os64_html_release(g.pointer_doc, g.pressed_node);
-    g.pressed_node = NULL;
+    press_let_go();
     g.bar.pressed = BAR_ELSEWHERE;
 }
 
 // A key, before libui sees it: keydown, and keypress for a character, at
-// the control holding focus (the page's body when the view has it, or
-// nothing does). A cancelled one is not typed. A key typed into the
+// the control holding focus (the focused document's body when the view has
+// it, or nothing does). A cancelled one is not typed. A key typed into the
 // window's own controls — the address field, the bar — is no page's: a
 // page that takes single keys as shortcuts would take them from there.
 static bool key_event(const os64_gui_event_t *ev)
@@ -21179,14 +28581,21 @@ static bool key_event(const os64_gui_event_t *ev)
     bool printable = !arrow && a >= 0x20 && a != 0x7f;
     if (!arrow && !printable && a != '\r' && a != '\n' && a != '\b' && a != 0x7f && a != '\t')
         return false;
-    // A player's keys are its element's, as a native control's are in
-    // other browsers: the page hears them, may prevent them, and they are
-    // the person's activation, which a play asked by the key needs.
-    const os64_html_node_t *target = page_widget_node(g.ui.focus);
+    // A control's and a player's keys are its element's, in its own
+    // document, as a native control's are in other browsers: the page hears
+    // them, may prevent them, and they are the person's activation, which a
+    // play asked by the key needs. With the view holding focus they are the
+    // focused document's (focus_page), a frame's as much as the root's.
+    Page *p = NULL;
+    const os64_html_node_t *target = page_widget_node_in(g.ui.focus, &p);
     if (target == NULL && g.ui.focus != NULL && g.ui.focus != &g.view)
         return false;
-    if (target == NULL)
-        target = page_doc(&g.page)->body != NULL ? page_doc(&g.page)->body : page_doc(&g.page)->document;
+    if (target == NULL) {
+        p = focus_page();
+        target = page_doc(p)->body != NULL ? page_doc(p)->body : page_doc(p)->document;
+    }
+    if (down && p != &g.page)
+        frames_touch(p);
     char name[8];
     if (printable)
         name[os64_utf8_encode(a, name)] = '\0';
@@ -21200,11 +28609,11 @@ static bool key_event(const os64_gui_event_t *ev)
                             .alt = (ev->key.modifiers & OS64_GUI_MOD_ALT) != 0};
     if (ev->type == OS64_GUI_EVENT_KEY_UP) {
         key.type = "keyup";
-        page_event(&key, target);
+        page_event_in(p, &key, target, key_types());
         return false;
     }
     key.type = "keydown";
-    if (page_event(&key, target)) {
+    if (page_event_in(p, &key, target, key_types())) {
         g.cancelled_arrow_bursts |= burst_bit;
         return true;
     }
@@ -21215,11 +28624,12 @@ static bool key_event(const os64_gui_event_t *ev)
     key.type = "keypress";
     key.char_code = a;
     key.key_code = a;
-    return page_event(&key, target);
+    return page_event_in(p, &key, target, key_types());
 }
 
 // A page waiting for its sheets keeps running its async scripts and its
-// timers, one task a turn: it is the page arriving, not yet shown.
+// timers, and its frames' tasks, one task a turn (realms_task): it is the
+// page arriving, not yet shown.
 static bool coming_turn(void)
 {
     if (!g.coming.active || g.coming.page.scripts == NULL)
@@ -21243,19 +28653,32 @@ static void reaped(os64_work_id_t id, void *job, void *product)
     // Work came back: an `--exit-when-loaded` run's quiet starts again.
     s_exit_quiet_from = yonder_now_ms();
     if (*(const uint32_t *)job == YONDER_JOB_PICTURE) {
-        int32_t waiting = g.page.waiting;
+        // Its page is fed its next pictures; the page on screen when its
+        // page is gone. The page on screen's record waits for its own web
+        // fonts too.
+        Page *p = page_of_identity(((const yonder_picture_job_t *)job)->generation);
+        if (p == NULL)
+            p = &g.page;
+        int32_t waiting = p->waiting;
         picture_arrived(job, product);
         yonder_picture_release(job, product);
-        pictures_feed(&g.page);
-        if (waiting > 0 && g.page.waiting == 0 && s_web.waiting == 0)
-            diag_pictures_in(&g.page);
+        pictures_feed(p);
+        if (waiting > 0 && p->waiting == 0 && (p != &g.page || s_web.waiting == 0))
+            diag_pictures_in(p);
         return;
     }
     if (*(const uint32_t *)job == YONDER_JOB_FONT) {
+        // A frame's table's job (its serial is not 0) goes to that table,
+        // or nowhere (webfont_frame_reaped); the rest are the page on
+        // screen's.
+        if (((const yonder_webfont_job_t *)job)->table != 0) {
+            webfont_frame_reaped(job, product);
+            return;
+        }
         int32_t waiting = s_web.waiting;
         webfont_arrived(job, product);
         yonder_webfont_release(job, product);
-        webfonts_feed(false);
+        webfonts_feed(&g.page, &s_web, false);
         if (waiting > 0 && s_web.waiting == 0 && g.page.waiting == 0)
             diag_pictures_in(&g.page);
         return;
@@ -21284,6 +28707,11 @@ static void reaped(os64_work_id_t id, void *job, void *product)
     if (*(const uint32_t *)job == YONDER_JOB_BYTECODE) {
         s_bytecode_queued -= ((const yonder_bytecode_job_t *)job)->length;
         yonder_bytecode_keep_release(job, product);
+        return;
+    }
+    if (*(const uint32_t *)job == YONDER_JOB_FRAME) {
+        frames_load_reaped(id);
+        yonder_trip_release(job, product);
         return;
     }
     // A fetch is done. Everything it had to say went down the mailbox
@@ -21363,35 +28791,47 @@ static void media_page(os64_html_parser_t *parser, const char *url)
     os64_html_parser_feed(parser, kEnd, sizeof(kEnd) - 1);
 }
 
-// The parser for the page whose head has arrived. HTML takes the head's
-// charset; text is laid out by handing libhtml `<plaintext>` and then the
-// bytes — the standard's own element for "everything after this is text",
-// so libflow sees preformatted text and needs nothing new — in the
-// encoding libway's rule chooses from the head and the body's first bytes.
-// A picture's page and a sound's are yonder's own (image_page,
-// media_page), in UTF-8. Every navigation's page is first parsed here, so
-// this is where the page on screen departs (page_departs).
+// The parser for a body whose head has arrived, a page's or a frame's, with
+// the page's budgets. HTML takes the head's charset; text is laid out by
+// handing libhtml `<plaintext>` and then the bytes — the standard's own
+// element for "everything after this is text", so libflow sees
+// preformatted text and needs nothing new — in the encoding libway's rule
+// chooses from the head and the body's first bytes (`first`, `n`; the
+// answer in `*text_utf8`). A picture's and a sound's are read in UTF-8.
+// NULL on no memory.
+static os64_html_parser_t *body_parser(const way_head_t *head, bool scripting, const void *first, size_t n,
+                                       bool *text_utf8)
+{
+    os64_html_options_t opt = page_html_options();
+    opt.scripting = scripting;
+    if (head->body == WAY_BODY_HTML) {
+        opt.charset = head->charset[0] ? head->charset : NULL;
+    } else if (head->body == WAY_BODY_IMAGE || head->body == WAY_BODY_MEDIA) {
+        opt.charset = "utf-8";
+    } else {
+        *text_utf8 = way_text_utf8(head, first, n);
+        opt.charset = *text_utf8 ? "utf-8" : "windows-1252";
+    }
+    os64_html_parser_t *parser = os64_html_parser_new(&opt);
+    if (parser != NULL && head->body == WAY_BODY_TEXT) {
+        static const char kOpen[] = "<!doctype html><plaintext>";
+        os64_html_parser_feed(parser, kOpen, sizeof(kOpen) - 1);
+    }
+    return parser;
+}
+
+// The parser for the page whose head has arrived (body_parser). A
+// picture's page and a sound's are yonder's own (image_page, media_page).
+// Every navigation's page is first parsed here, so this is where the page
+// on screen departs (page_departs).
 static bool stream_parser(const void *first, size_t n)
 {
     page_departs();
-    os64_html_options_t opt = page_html_options();
-    opt.scripting = g.stream.scripting;
-    if (g.stream.head.body == WAY_BODY_HTML) {
-        opt.charset = g.stream.head.charset[0] ? g.stream.head.charset : NULL;
-    } else if (g.stream.head.body == WAY_BODY_IMAGE || g.stream.head.body == WAY_BODY_MEDIA) {
-        opt.charset = "utf-8";
-    } else {
-        g.stream.text_utf8 = way_text_utf8(&g.stream.head, first, n);
-        opt.charset = g.stream.text_utf8 ? "utf-8" : "windows-1252";
-    }
-    g.stream.parser = os64_html_parser_new(&opt);
+    g.stream.parser = body_parser(&g.stream.head, g.stream.scripting, first, n, &g.stream.text_utf8);
     if (g.stream.parser == NULL)
         return false;
     stream_mark(OS64_DOM_TIMING_DOM_LOADING);
-    if (g.stream.head.body == WAY_BODY_TEXT) {
-        static const char kOpen[] = "<!doctype html><plaintext>";
-        os64_html_parser_feed(g.stream.parser, kOpen, sizeof(kOpen) - 1);
-    } else if (g.stream.head.body == WAY_BODY_IMAGE) {
+    if (g.stream.head.body == WAY_BODY_IMAGE) {
         image_page(g.stream.parser, g.stream.head.url);
     } else if (g.stream.head.body == WAY_BODY_MEDIA) {
         media_page(g.stream.parser, g.stream.head.url);
@@ -21466,7 +28906,7 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
         yonder_scripts_activate(g.stream.scripts);
     fresh.scripts = g.stream.scripts;
     fresh.state = g.stream.state;
-    fresh.serial = g.stream.serial;
+    fresh.serial = fresh.identity = g.stream.serial;
     // The record is the page's from here: stream_drop below must not end it.
     fresh.diag = g.stream.diag;
     g.stream.diag = NULL;
@@ -21533,7 +28973,11 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
-    // owes, a scroll it asked for.
+    // owes, a scroll it asked for. So do its frames, and whether it arrived
+    // encrypted, which an about:blank frame admitted after this inherits
+    // (page_encrypted).
+    page_children_move(&fresh, found);
+    fresh.encrypted = found->encrypted;
     fresh.preloads = found->preloads;
     found->preloads = NULL;
     fresh.document = found->document;
@@ -21687,9 +29131,37 @@ static bool stream_streaming(void)
                                   : yonder_mail_streaming(g.stream.mail);
 }
 
-// The parser stopped at `script`: the page's host decides (scripts.h). Its
-// host is made at the first script that runs, with the control state the
-// model will adopt when the parse is over.
+// The arriving page's host, made at the first script that runs in it or in
+// one of its frames (frame_root_host), with the control state the model
+// will adopt when the parse is over. True when there is one; with no
+// memory for it the page is read without scripts (`scriptless`), its
+// record saying so.
+static bool stream_host_make(void)
+{
+    if (g.stream.scripts != NULL)
+        return true;
+    if (g.stream.scriptless || g.stream.parser == NULL)
+        return false;
+    os64_html_document_t *doc = os64_html_parser_document(g.stream.parser);
+    g.stream.state = os64_page_state_create(doc, 0);
+    g.stream.scripts = g.stream.state != NULL
+        ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
+                       g.stream.diag, g.stream.modern) : NULL;
+    if (g.stream.scripts == NULL) {
+        os64_page_state_free(g.stream.state);
+        g.stream.state = NULL;
+        g.stream.scriptless = true;
+        yonder_diag_failed(g.stream.diag, "scripts", "Out of memory for the page's scripts; it is read without them.");
+        status_rest("Out of memory for the page's scripts; it is read without them.");
+        return false;
+    }
+    sheets_tell(&g.stream.page);
+    stream_scripts_entry();
+    return true;
+}
+
+// The parser stopped at `script`: the page's host decides (scripts.h),
+// made at the first script that runs (stream_host_make).
 static yonder_stop_t stream_stop(os64_html_node_t *script)
 {
     // A module runs, and an import map registers, with the Modern Web
@@ -21704,23 +29176,8 @@ static yonder_stop_t stream_stop(os64_html_node_t *script)
     if (!g.stream.scripting || g.stream.scriptless || kind == OS64_DOM_SCRIPT_NONE ||
         (kind != OS64_DOM_SCRIPT_CLASSIC && !g.stream.modern))
         return YONDER_STOP_RESUME;
-    if (g.stream.scripts == NULL) {
-        os64_html_document_t *doc = os64_html_parser_document(g.stream.parser);
-        g.stream.state = os64_page_state_create(doc, 0);
-        g.stream.scripts = g.stream.state != NULL
-            ? scripts_host(doc, g.stream.state, g.stream.head.url, g.stream.head.encrypted, g.stream.serial,
-                           g.stream.diag, g.stream.modern) : NULL;
-        if (g.stream.scripts == NULL) {
-            os64_page_state_free(g.stream.state);
-            g.stream.state = NULL;
-            g.stream.scriptless = true;
-            yonder_diag_failed(g.stream.diag, "scripts", "Out of memory for the page's scripts; it is read without them.");
-            status_rest("Out of memory for the page's scripts; it is read without them.");
-            return YONDER_STOP_RESUME;
-        }
-        sheets_tell(&g.stream.page);
-        stream_scripts_entry();
-    }
+    if (!stream_host_make())
+        return YONDER_STOP_RESUME;
     return yonder_scripts_parser_stop(g.stream.scripts, script);
 }
 
@@ -21880,16 +29337,17 @@ static bool stream_sheets_hold(void)
     if (now < g.stream.sheets_due)
         return true;
     for (int32_t e = 0; e < p->nsheets; e++)
-        if (p->sheets[e].waiting) {
-            p->sheets[e].lapsed = true;
-            p->sheets[e].holds = false;
+        if (p->sheets[e]->waiting) {
+            p->sheets[e]->lapsed = true;
+            p->sheets[e]->holds = false;
         }
     p->sheets_waiting = 0;
     return false;
 }
 
-// One task of the arriving page's own: a ready script or a due timer. The
-// task may navigate, which drops this stream; false then.
+// One task of the arriving page's: a ready script or a due timer, its own
+// or one of its frames' (realms_task). The task may navigate, which drops
+// this stream; false then.
 static bool stream_task(void)
 {
     uint64_t serial = g.stream.serial;
@@ -21915,6 +29373,7 @@ static bool stream_turn(void)
     yonder_mail_t *mail = g.stream.mail;
     if (mail != NULL && !g.stream.has_head && yonder_mail_take_head(mail, &g.stream.head)) {
         g.stream.has_head = true;
+        g.stream.page.encrypted = g.stream.head.encrypted;
         // Before any of the page's scripts can ask: their host takes the
         // timing when it is made, at the parse.
         g.stream.timing.redirects = g.stream.head.redirects;
@@ -22174,6 +29633,7 @@ static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
             os64_work_pool_destroy(g.pool);
             g.pool = NULL;
             streamed_orphaned();
+            frames_orphaned();
             pictures_orphaned(&g.page);
             webfonts_orphaned();
             downloads_orphaned();
@@ -22355,16 +29815,15 @@ static void glass_group_close(void *ctx, uint8_t alpha)
 // met with what is being painted.
 #define TEXT_INK_REACH 8
 
-static void glass_text(void *ctx, const flow_box_t *b, int32_t x, int32_t baseline,
+static void glass_text(const Glass *gl, const Page *page, const flow_box_t *b, int32_t x, int32_t baseline,
                        os64_gui_rect_t clip, uint32_t colour)
 {
-    const Glass *gl = ctx;
     os64_gui_rect_t cut = glass_cut(gl, clip);
     if (cut.w <= 0 || cut.h <= 0)
         return;
     // The run's own box, grown by TEXT_INK_REACH for what a face draws past
     // it (an italic's overhang, a descender), is what it may ink.
-    os64_gui_rect_t run = flow_box_doc_rect(b, scroll_now()), inked;
+    os64_gui_rect_t run = flow_box_doc_rect(b, page_scroll(page)), inked;
     run = (os64_gui_rect_t){run.x + gl->dx - TEXT_INK_REACH, run.y + gl->dy - TEXT_INK_REACH,
                             run.w + 2 * TEXT_INK_REACH, run.h + 2 * TEXT_INK_REACH};
     if (os64_rect_intersect(run, cut, &inked))
@@ -22405,13 +29864,13 @@ static void svg_free(void *ctx, void *bytes, size_t size)
 }
 
 // Eight MiB of variants stays inside the shared 64 MiB geometry ledger.
-static yonder_svg_cache_t *svg_window_cache(void)
+static yonder_svg_cache_t *svg_window_cache(Page *p)
 {
-    if (!g.page.svg_cache) {
-        os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
-        g.page.svg_cache = yonder_svg_cache_create(&memory, 8u << 20, 32, 256u << 10);
+    if (!p->svg_cache) {
+        os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
+        p->svg_cache = yonder_svg_cache_create(&memory, 8u << 20, 32, 256u << 10);
     }
-    return g.page.svg_cache;
+    return p->svg_cache;
 }
 
 // SVG CSS work is serialized on the window, separate from the worker pool
@@ -22425,10 +29884,10 @@ _Static_assert(YONDER_SVG_CASCADE_BYTES + YONDER_SVG_READ_BYTES +
                "SVG window allowance must leave room for CSS scratch");
 // A repaint is not another omission. Keep the largest count seen in one
 // successful root/image render; this is not a page-wide subtree census.
-static void svg_partial_diagnostic(const yonder_svg_pixels_t *pixels, bool image)
+static void svg_partial_diagnostic(Page *p, const yonder_svg_pixels_t *pixels, bool image)
 {
     if (pixels->omitted_subtrees)
-        yonder_diag_missing_seen(g.page.diag, image ? "svg image" : "svg",
+        yonder_diag_missing_seen(frames_diag(p), image ? "svg image" : "svg",
             "unsupported drawing subtrees omitted (maximum per render)", pixels->omitted_subtrees);
 }
 // One window-side decode fits beside the pool's reduced reservation cap.
@@ -22575,31 +30034,32 @@ static void canvas_source_release(void *opaque,os64_dom_image_view_t *view)
     os64_free(loan);view->token=NULL;
 }
 
-static bool svg_picture_pixels(const Picture *pic, os64_gui_rect_t at, yonder_svg_pixels_t *out)
+// `p` is the Page the picture is of: its zoom, its SVG memory and cache.
+static bool svg_picture_pixels(Page *p, const Picture *pic, os64_gui_rect_t at, yonder_svg_pixels_t *out)
 {
     *out = (yonder_svg_pixels_t){0};
-    if (!g.page.modern || at.w <= 0 || at.h <= 0)
+    if (!p->modern || at.w <= 0 || at.h <= 0)
         return false;
-    uint32_t zoom = g.page.laid_zoom ? g.page.laid_zoom : 1000;
+    uint32_t zoom = p->laid_zoom ? p->laid_zoom : 1000;
     yonder_svg_image_view_t view = {
         .width = (double)at.w * 1000 / zoom, .height = (double)at.h * 1000 / zoom,
         .pixel_width = (uint32_t)at.w, .pixel_height = (uint32_t)at.h,
-        .dark = s_dark, .reduced_motion = s_reduce_motion, .cache = svg_window_cache()};
-    os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
+        .dark = s_dark, .reduced_motion = s_reduce_motion, .cache = svg_window_cache(p)};
+    os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
     svg_status_t status = yonder_svg_document_render(pic->svg, &view, &memory,
                                                      os64_freetype_geometry_v1(), out);
     if (status != SVG_OK)
-        yonder_diag_failed_seen(g.page.diag, "svg image",
+        yonder_diag_failed_seen(frames_diag(p), "svg image",
             status == SVG_UNSUPPORTED ? "SVG image uses an unsupported feature" :
             status == SVG_MALFORMED ? "SVG image contains malformed geometry" :
                                      "SVG image rendering failed or exceeded its limits");
     else
-        svg_partial_diagnostic(out, true);
+        svg_partial_diagnostic(p, out, true);
     return status == SVG_OK;
 }
-static void svg_picture_pixels_free(yonder_svg_pixels_t *out)
+static void svg_picture_pixels_free(Page *p, yonder_svg_pixels_t *out)
 {
-    os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
+    os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
     yonder_svg_pixels_free(&memory, out);
 }
 
@@ -22610,13 +30070,11 @@ static void svg_picture_pixels_free(yonder_svg_pixels_t *out)
 // attribute's natural size at the page zoom, from (ox, oy). A mask layer's
 // (YONDER_MASK_LAYER) is drawn as a sheet layer's is; one not yet arrived
 // draws nothing, so its coverage hides the box until it comes (MASKS.md
-// § 10, ruling 2).
-static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
-                           const os64_gui_rect_t *area, os64_gui_rect_t origin, int32_t ox,
-                           int32_t oy, os64_gui_rect_t clip)
+// § 10, ruling 2). `p` is the Page whose tree `b` is of.
+static bool glass_backdrop_of(const Glass *gl, Page *p, const flow_box_t *b, int32_t layer,
+                              const os64_gui_rect_t *area, os64_gui_rect_t origin, int32_t ox,
+                              int32_t oy, os64_gui_rect_t clip)
 {
-    const Glass *gl = ctx;
-    const Page *p = &g.page;
     int32_t k = -1;
     flow_layer_t l = {0};
     if (area == NULL) {
@@ -22651,7 +30109,7 @@ static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
     const uint32_t *px = picture_pixels(&p->pics[k], &w, &h);
     yonder_svg_pixels_t vector_pixels = {0};
     if (p->pics[k].kind == YONDER_PICTURE_SVG) {
-        if (!svg_picture_pixels(&p->pics[k], tile.at, &vector_pixels))
+        if (!svg_picture_pixels(p, &p->pics[k], tile.at, &vector_pixels))
             return true;
         px = vector_pixels.pixels;
         w = (uint32_t)vector_pixels.rect.w;
@@ -22666,8 +30124,17 @@ static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
     if (cut.w > 0 && cut.h > 0)
         yonder_tile_picture(gl->surf->pixels, gl->surf->pitch_px, cut, on, tile.at, tile.repeat_x,
                             tile.repeat_y, !b->style->pixelated, px, w, h);
-    svg_picture_pixels_free(&vector_pixels);
+    svg_picture_pixels_free(p, &vector_pixels);
     return true;
+}
+
+// The backdrop verb of the tables that only ask (yonder_canvas_owner's),
+// answering from the page on screen's model and pictures.
+static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
+                           const os64_gui_rect_t *area, os64_gui_rect_t origin, int32_t ox,
+                           int32_t oy, os64_gui_rect_t clip)
+{
+    return glass_backdrop_of(ctx, &g.page, b, layer, area, origin, ox, oy, clip);
 }
 
 // Draws the page's shown picture `k` in box `b` (content `c`) on glass
@@ -22675,7 +30142,7 @@ static bool glass_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
 // object-position, scaled and blended (scale.c), cut to the content box.
 // False when it could not be drawn (an SVG that would not rasterize); a
 // cut that misses the content box draws nothing and is true.
-static bool glass_picture(const Glass *gl, const Page *p, int32_t k, const flow_box_t *b, os64_gui_rect_t c,
+static bool glass_picture(const Glass *gl, Page *p, int32_t k, const flow_box_t *b, os64_gui_rect_t c,
                           os64_gui_rect_t cut)
 {
     uint32_t w, h;
@@ -22687,7 +30154,7 @@ static bool glass_picture(const Glass *gl, const Page *p, int32_t k, const flow_
         return true;
     yonder_svg_pixels_t vector_pixels = {0};
     if (p->pics[k].kind == YONDER_PICTURE_SVG) {
-        if (!svg_picture_pixels(&p->pics[k], at, &vector_pixels))
+        if (!svg_picture_pixels(p, &p->pics[k], at, &vector_pixels))
             return false;
         px = vector_pixels.pixels;
         w = (uint32_t)vector_pixels.rect.w;
@@ -22697,19 +30164,17 @@ static bool glass_picture(const Glass *gl, const Page *p, int32_t k, const flow_
     if (os64_rect_intersect(cut, box, &drawn))
         plane_note_over(gl, drawn);
     yonder_draw_picture(gl->surf->pixels, gl->surf->pitch_px, cut, box, !b->style->pixelated, px, w, h);
-    svg_picture_pixels_free(&vector_pixels);
+    svg_picture_pixels_free(p, &vector_pixels);
     return true;
 }
 
-// A picture that arrived is drawn in its box (glass_picture); one on its
-// way, or that will not come, keeps its frame.
-static void glass_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+// A picture of `p`'s that arrived is drawn in its box (glass_picture); one
+// on its way, or that will not come, keeps its frame.
+static void glass_image(const Glass *gl, Page *p, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
-    const Glass *gl = ctx;
     os64_gui_rect_t cut = glass_cut(gl, clip);
     if (cut.w <= 0 || cut.h <= 0)
         return;
-    const Page *p = &g.page;
     int32_t i = p->pic_of != NULL ? os64_page_image_for(page_model(p), b->node) : -1;
     if (i >= 0 && i < p->nimage_map && p->pic_of[i] >= 0 && p->pics[p->pic_of[i]].state == PIC_SHOWN &&
         glass_picture(gl, p, p->pic_of[i], b, c, cut))
@@ -22727,20 +30192,20 @@ static void glass_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
     glass_fill(&narrow, (os64_gui_rect_t){c.x + c.w - 1, c.y, 1, c.h}, 0xa0a0a0);
 }
 
-static FormWidget *form_widget(int32_t control);
-
 // A control whose widget is showing draws itself; one hidden (out of the
 // view, or covered), or with no widget, is drawn inert: a white well with a
-// sunken edge.
-static void glass_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+// sunken edge. The widgets are those of the page on screen's tree, so a
+// control of any other page's document has none.
+static void glass_control(const Glass *gl, const Page *p, const flow_box_t *b, os64_gui_rect_t c,
+                          os64_gui_rect_t clip)
 {
-    const FormWidget *fw = form_widget(os64_page_control_for(page_model(&g.page), b->node));
+    const FormWidget *fw = form_widget(p, os64_page_control_for(page_model(p), b->node));
     if (fw != NULL && !fw->w->hidden)
         return;
     // The stand-in is drawn whole, so it is cut like a run or a picture: a
     // control scrolled out of its box, or past an `overflow: hidden` edge,
     // is not drawn there.
-    Glass cut = *(const Glass *)ctx;
+    Glass cut = *gl;
     cut.clip = glass_cut(&cut, clip);    // a clip: the fills below note what they draw
     if (cut.clip.w <= 0 || cut.clip.h <= 0)
         return;
@@ -22772,10 +30237,10 @@ typedef struct {
 // The labels stand_in_label has laid out, for the bound cases.
 static uint64_t s_stand_in_labels;
 
-// What a stand-in's label says, into `text`.
-static void stand_in_text(const flow_box_t *b, char *text, size_t cap)
+// What a stand-in's label says, into `text`; `b` is of `p`'s tree.
+static void stand_in_text(const Page *p, const flow_box_t *b, char *text, size_t cap)
 {
-    const os64_page_link_t *l = os64_page_link(flow_model(g.page.tree), b->link);
+    const os64_page_link_t *l = os64_page_link(flow_model(p->tree), b->link);
     if (b->node != NULL && b->node->tag == OS64_HTML_TAG_CANVAS)
         os64_strcopy(text, cap, "Canvas: not supported");
     else if (l != NULL && l->href.url != NULL)
@@ -22784,12 +30249,12 @@ static void stand_in_text(const flow_box_t *b, char *text, size_t cap)
         os64_strcopy(text, cap, "Frame (it names no document)");
 }
 
-static StandInLabel stand_in_label(const flow_box_t *b)
+static StandInLabel stand_in_label(const Page *p, const flow_box_t *b)
 {
     s_stand_in_labels++;
     StandInLabel fl = {NULL, 0, 0};
     char text[STAND_IN_LABEL_MAX];
-    stand_in_text(b, text, sizeof(text));
+    stand_in_text(p, b, text, sizeof(text));
     const flow_family_list_t sans = {.generic = FLOW_GENERIC_SANS};
     os64_text_font_t *const *fonts;
     size_t nfonts;
@@ -22855,19 +30320,22 @@ static bool person_scrolls(flow_overflow_t o)
     return o == FLOW_OVERFLOW_AUTO || o == FLOW_OVERFLOW_SCROLL;
 }
 
-// Whether the pointer at the document point (x, y) reaches `box` or
-// something inside it.
-static bool reaches_box(const flow_box_t *box, int32_t x, int32_t y)
+// Whether the pointer at the point (x, y) of `p`'s document reaches `box`
+// or something inside it, in `p`'s tree alone: what its parents paint over
+// a frame is painted over its bars too.
+static bool reaches_box(const Page *p, const flow_box_t *box, int32_t x, int32_t y)
 {
-    const flow_box_t *h = page_hit(x, y, scroll_now());
+    const flow_box_t *h = p == &g.page ? page_hit(x, y, scroll_now()) : flow_hit(p->tree, x, y, page_scroll(p));
     while (h != NULL && h != box)
         h = h->parent;
     return h != NULL;
 }
 
 // One bar along an axis: `track` in document coordinates, the thumb where
-// `at` of `range` puts it, cut to `clip` — what clips the box, in document
-// coordinates, or the view when nothing does.
+// `at` of `range` puts it, `at` held to 0 to `range` so the thumb stays on
+// its track whatever the scroll was clamped against (a frame's, to the
+// size it was last laid out at), cut to `clip` — what clips the box, in
+// document coordinates, or the view when nothing does.
 static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, int32_t range,
                     bool show_track, os64_gui_rect_t clip)
 {
@@ -22887,7 +30355,7 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
     int64_t thumb = len * len / (len + range);
     if (thumb < BOX_BAR_THUMB_MIN)
         thumb = len < BOX_BAR_THUMB_MIN ? len : BOX_BAR_THUMB_MIN;
-    int64_t from = (len - thumb) * at / range;
+    int64_t from = (len - thumb) * (at < 0 ? 0 : at > range ? range : at) / range;
     os64_gui_rect_t r = track;
     if (across) {
         r.x = (int32_t)(track.x + from);
@@ -22899,9 +30367,12 @@ static void box_bar(Glass *gl, os64_gui_rect_t track, bool across, int32_t at, i
     glass_fill(&cut, r, BOX_BAR_THUMB);
 }
 
-static void box_bars(Glass *gl, os64_gui_rect_t view)
+// The bars of `p`'s scrolled boxes that meet `view`, in its document's
+// coordinates.
+static void box_bars(Glass *gl, os64_gui_rect_t view, const Page *p)
 {
-    flow_tree_t *t = g.page.tree;
+    flow_tree_t *t = p->tree;
+    flow_point_t scroll = page_scroll(p);
     for (int32_t i = 0; i < flow_nscrollers(t); i++) {
         const flow_box_t *b = flow_scroller(t, i);
         const flow_style_t *s = b->style;
@@ -22912,21 +30383,77 @@ static void box_bars(Glass *gl, os64_gui_rect_t view)
                     (range.y > 0 || s->overflow_y == FLOW_OVERFLOW_SCROLL);
         bool across = person_scrolls(s->overflow_x) &&
                       (range.x > 0 || s->overflow_x == FLOW_OVERFLOW_SCROLL);
-        os64_gui_rect_t r = flow_box_doc_rect(b, scroll_now()), meet;
+        os64_gui_rect_t r = flow_box_doc_rect(b, scroll), meet;
         if ((!down && !across) || !os64_rect_intersect(r, view, &meet))
             continue;
         os64_gui_rect_t pad = padding_of(b, r);
         if (pad.w < BOX_BAR * 2 || pad.h < BOX_BAR * 2)
             continue;
-        os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll_now()) : view;
+        os64_gui_rect_t clip = b->clipped ? flow_box_doc_clip(b, scroll) : view;
         int32_t corner = down && across ? BOX_BAR : 0;
         os64_gui_rect_t v = {pad.x + pad.w - BOX_BAR, pad.y, BOX_BAR, pad.h - corner};
         os64_gui_rect_t h = {pad.x, pad.y + pad.h - BOX_BAR, pad.w - corner, BOX_BAR};
-        if (down && reaches_box(b, v.x + v.w / 2, v.y + v.h / 2))
+        if (down && reaches_box(p, b, v.x + v.w / 2, v.y + v.h / 2))
             box_bar(gl, v, false, at.y, range.y, s->overflow_y == FLOW_OVERFLOW_SCROLL, clip);
-        if (across && reaches_box(b, h.x + h.w / 2, h.y + h.h / 2))
+        if (across && reaches_box(p, b, h.x + h.w / 2, h.y + h.h / 2))
             box_bar(gl, h, true, at.x, range.x, s->overflow_x == FLOW_OVERFLOW_SCROLL, clip);
     }
+}
+
+// Whether a person may scroll FRAME `c`'s view on one axis (the y, or the
+// x for `across`), as its Page keeps it (frame_person_decide).
+static bool frame_person_scrolls(const Page *c, bool across)
+{
+    return (c->frame_person & (across ? FRAME_PERSON_X : FRAME_PERSON_Y)) != 0;
+}
+
+// FRAME `c`'s own bars, its view `w` by `h`: one on each axis a person may
+// scroll (frame_person_scrolls) where its document reaches past its view,
+// as a box's `auto` bar, `*down` the one down its right edge and `*across`
+// the one along its foot; none in a view too small to hold two, or with no
+// tree.
+static void frame_bars_shown(const Page *c, int32_t w, int32_t h, bool *down, bool *across)
+{
+    *down = *across = false;
+    if (c->tree == NULL || w < BOX_BAR * 2 || h < BOX_BAR * 2)
+        return;
+    *down = flow_height(c->tree) - h > 0 && frame_person_scrolls(c, false);
+    *across = flow_width(c->tree) - w > 0 && frame_person_scrolls(c, true);
+}
+
+// What of frame `c`'s view, `*w` by `*h`, its own bars leave
+// (frame_bars_shown): the width less the bar down its edge, the height
+// less the one along its foot. The paint draws the bars there
+// (frame_bars), and a widget of the frame is clipped to the rest
+// (frame_controls_place).
+static void frame_view_unbarred(const Page *c, int32_t *w, int32_t *h)
+{
+    bool down, across;
+    frame_bars_shown(c, *w, *h, &down, &across);
+    *w -= down ? BOX_BAR : 0;
+    *h -= across ? BOX_BAR : 0;
+}
+
+// FRAME `c`'s bars: those of its scrolled boxes, then over them its own
+// (frame_bars_shown), over the inside of its view's far edges (its view `w`
+// by `h`, in its document's coordinates at its scroll).
+static void frame_bars(Glass *gl, os64_gui_rect_t view, const Page *c, int32_t w, int32_t h)
+{
+    box_bars(gl, view, c);
+    flow_point_t at = c->frame_scroll;
+    flow_point_t range = {flow_width(c->tree) - w, flow_height(c->tree) - h};
+    bool down, across;
+    frame_bars_shown(c, w, h, &down, &across);
+    if (!down && !across)
+        return;
+    int32_t corner = down && across ? BOX_BAR : 0;
+    os64_gui_rect_t whole = {at.x, at.y, w, h};
+    if (down)
+        box_bar(gl, (os64_gui_rect_t){at.x + w - BOX_BAR, at.y, BOX_BAR, h - corner}, false, at.y, range.y, false,
+                whole);
+    if (across)
+        box_bar(gl, (os64_gui_rect_t){at.x, at.y + h - BOX_BAR, w - corner, BOX_BAR}, true, at.x, range.x, false,
+                whole);
 }
 
 // The verbs a page is painted through: each drawn into every target being
@@ -23001,6 +30528,15 @@ typedef struct {
     // answered under: the open that follows it is that group's (paint.h).
     yonder_keep_key_t asked;
     uint64_t asked_face;
+    // The Page whose tree is painted through this pane, whose pictures,
+    // model and document the verbs read: the page on screen, or a frame's
+    // inside it (pane_frame). And the verbs it is painted with, which a
+    // frame's document is painted with too.
+    Page *page;
+    const yonder_verbs_t *verbs;
+    // How many frames deep `page` is painted inside the page on screen's
+    // paint (pane_frame, which stops at FRAME_PAINT_DEPTH).
+    int32_t frames_deep;
 } GlassPane;
 
 static void pane_fill(void *ctx, os64_gui_rect_t r, uint32_t colour)
@@ -23015,28 +30551,29 @@ static void pane_text(void *ctx, const flow_box_t *b, int32_t x, int32_t baselin
 {
     GlassPane *gp = ctx;
     for (int32_t k = 0; k < gp->n; k++)
-        glass_text(gp->now[k], b, x, baseline, clip, colour);
+        glass_text(gp->now[k], gp->page, b, x, baseline, clip, colour);
 }
 
 static void pane_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
+    Page *p = gp->page;
     if (flow_svg_root(b->node)) {
-        os64_geometry_memory_t memory = {&g.page, svg_allocate, svg_free};
+        os64_geometry_memory_t memory = {p, svg_allocate, svg_free};
         yonder_svg_pixels_t pixels;
         svg_status_t status =
-            yonder_svg_render(page_doc(&g.page), g.page.cascade, b, c, clip, g.page.laid_zoom,
+            yonder_svg_render(page_doc(p), p->cascade, b, c, clip, p->laid_zoom,
                               s_env.ink ^ 0xff000000u, &memory, os64_freetype_geometry_v1(),
-                              svg_window_cache(), &pixels);
+                              svg_window_cache(p), &pixels);
         if (status == SVG_OK) {
-            svg_partial_diagnostic(&pixels, false);
+            svg_partial_diagnostic(p, &pixels, false);
             if (pixels.pixels)
                 for (int32_t k = 0; k < gp->n; ++k)
                     glass_pixels(gp->now[k], pixels.rect, pixels.pixels);
             yonder_svg_pixels_free(&memory, &pixels);
         } else {
             yonder_diag_failed_seen(
-                g.page.diag, "svg",
+                frames_diag(p), "svg",
                 status == SVG_UNSUPPORTED ? "inline SVG uses an unsupported feature"
                 : status == SVG_MALFORMED ? "inline SVG has malformed viewport or transform data"
                                           : "inline SVG rendering failed or exceeded its limits");
@@ -23044,7 +30581,7 @@ static void pane_image(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_g
         return;
     }
     for (int32_t k = 0; k < gp->n; k++)
-        glass_image(gp->now[k], b, c, clip);
+        glass_image(gp->now[k], p, b, c, clip);
 }
 
 // A <video controls>' buffering mark shown (strip.h), painted in the middle
@@ -23229,22 +30766,31 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
 {
     GlassPane *gp = ctx;
     if (is_video_node(b->node)) {
+        // The videos, their planes and their posters are the page on
+        // screen's: a frame's video box shows its background and border
+        // alone (DEBTS.md, a video in a frame).
+        if (gp->page != &g.page)
+            return;
         pane_video(gp, b, c, clip);
         video_mark(gp, b, c, clip);
         return;
     }
+    // A frame's canvas is its member's (page_host), and what its draw keeps
+    // goes in the frame's paint cache, the one its paint is drawn from.
+    yonder_scripts_t *host = page_host(gp->page);
+    yonder_paint_cache_t *cache = gp->page->parent != NULL ? gp->page->frame_paint_cache : g.paint_cache;
     canvas_bitmap_t bitmap;
     s_canvas_last = (__typeof__(s_canvas_last)){0};
     uint64_t asked = cycles();
-    bool got = yonder_scripts_canvas_bitmap(g.page.scripts, b->node, &bitmap);
+    bool got = yonder_scripts_canvas_bitmap(host, b->node, &bitmap);
     s_canvas_last.got_cycles = cycles_since(asked);
     if (!got) return;
     s_canvas_last.bitmap_w = bitmap.width;
     s_canvas_last.bitmap_h = bitmap.height;
     draw2d_surface_t source = {(void *)bitmap.pixels, bitmap.width, bitmap.height,
         bitmap.stride, bitmap.capacity, DRAW2D_ARGB8_PREMULTIPLIED};
-    os64_gui_rect_t at = yonder_object_rect(b->style, c, zoomed_px(bitmap.width, g.page.laid_zoom),
-                                            zoomed_px(bitmap.height, g.page.laid_zoom));
+    os64_gui_rect_t at = yonder_object_rect(b->style, c, zoomed_px(bitmap.width, gp->page->laid_zoom),
+                                            zoomed_px(bitmap.height, gp->page->laid_zoom));
     // yonder_draw_surface's choice: a box the bitmap's own size is copied.
     s_canvas_last.smoothed = !b->style->pixelated && ((uint32_t)at.w != bitmap.width || (uint32_t)at.h != bitmap.height);
     bool consumed = gp->n > 0;
@@ -23262,19 +30808,19 @@ static void pane_canvas(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_
             plane_note_over(gl, walked);
         if (walks && s_canvas_last.targets++ == 0)
             s_canvas_last.drawn = walked;
-        consumed &= yonder_canvas_keep_draw(g.canvas_keeps, g.paint_cache, b->node, bitmap.revision,
+        consumed &= yonder_canvas_keep_draw(g.canvas_keeps, cache, b->node, bitmap.revision,
                                             gl->surf->pixels, gl->surf->pitch_px, cut, box,
                                             !b->style->pixelated, &source);
     }
     // A layer pass's draw is thrown away: the canvas's damage is the render's to take.
-    if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(g.page.scripts, b->node);
+    if (consumed && s_layer.video == NULL) yonder_scripts_canvas_painted(host, b->node);
 }
 
 static void pane_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
 {
     GlassPane *gp = ctx;
     for (int32_t k = 0; k < gp->n; k++)
-        glass_control(gp->now[k], b, c, clip);
+        glass_control(gp->now[k], gp->page, b, c, clip);
 }
 
 // Asked with no area, it draws nothing, so one target answers.
@@ -23285,7 +30831,7 @@ static bool pane_backdrop(void *ctx, const flow_box_t *b, int32_t layer,
     GlassPane *gp = ctx;
     bool any = false;
     for (int32_t k = 0; k < (area == NULL ? 1 : gp->n); k++)
-        any = glass_backdrop(gp->now[k], b, layer, area, origin, ox, oy, clip) || any;
+        any = glass_backdrop_of(gp->now[k], gp->page, b, layer, area, origin, ox, oy, clip) || any;
     return any;
 }
 
@@ -23357,10 +30903,10 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
     const StandInLabel *fl = &own;
     if (os64_rect_intersect(top, clip, &seen) && seen.w > 0 && seen.h > 0) {
         if (!canvas) {
-            own = stand_in_label(b);
+            own = stand_in_label(gp->page, b);
         } else {
             if (!gp->canvas_label_made) {
-                gp->canvas_label = stand_in_label(b);
+                gp->canvas_label = stand_in_label(gp->page, b);
                 gp->canvas_label_made = true;
             }
             fl = &gp->canvas_label;
@@ -23370,6 +30916,94 @@ static void pane_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os6
         glass_stand_in(gp->now[k], c, clip, ink, paper, !canvas, fl);
     if (own.run != NULL)
         os64_text_run_release(own.run);
+}
+
+// A frame's paper: transparent (a flow colour's top byte is how
+// transparent it is), so its parent shows wherever its document paints
+// nothing, as other browsers draw a frame whose root and body have no
+// background.
+#define FRAME_PAPER 0xff000000u
+// The most one frame's paint cache holds (paint.h's cache): a frame's view
+// is a part of the window's, so a fraction of the window's floor.
+#define FRAME_PAINT_CACHE_BUDGET (YONDER_PAINT_CACHE_FLOOR / 4)
+
+// A FRAME'S DOCUMENT in its box (paint.h's `frame`): the frame's Page's
+// tree painted onto the targets open now, its document's corner at the
+// content box's, cut to the content box and to what the parent is painting,
+// on FRAME_PAPER, with the parent's verbs, through a pane of its own whose
+// targets are the parent's moved by the content box's corner. So every
+// group, layer and laid matrix open round the frame box composes over the
+// frame's pixels as it does over a picture's, and a frame inside it is
+// painted the same way. The frame's view is where it is scrolled to
+// (page_scroll), and its pictures, model and paint cache are its own Page's;
+// its bars, and its scrolled boxes', are drawn over its paint into every
+// target, inside the same cut (frame_bars).
+// A Page with no tree yet draws nothing, as does one whose tree a read laid
+// out at no area (frame_boxless_current) and one deeper than
+// FRAME_PAINT_DEPTH, the bound on this verb's nesting: the Page links it
+// follows reach as deep as frames are born, and a script can build a frame
+// inside a frame deeper than any load reaches. False for a box with no
+// Page, a going Page's box among them (frames_child_of passes it over),
+// which the painter gives the stand-in. With frames off the verb tables carry no
+// frame verb, so every frame is one.
+static bool pane_frame(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+{
+    GlassPane *gp = ctx;
+    Page *child = frames_child_of(gp->page, b->node);
+    if (child == NULL)
+        return false;
+    // `room`: the frame's box cut by the clip the painter hands the verb,
+    // which holds what clips the box and the part being painted.
+    os64_gui_rect_t room;
+    if (child->tree == NULL || child->laid_width <= 0 || child->laid_height <= 0 || gp->n == 0 ||
+        gp->frames_deep >= FRAME_PAINT_DEPTH ||
+        !os64_rect_intersect(c, clip, &room) || room.w <= 0 || room.h <= 0)
+        return true;
+    if (child->frame_paint_cache == NULL && !child->frame_paint_cache_refused) {
+        child->frame_paint_cache = yonder_paint_cache_new(FRAME_PAINT_CACHE_BUDGET);
+        child->frame_paint_cache_refused = child->frame_paint_cache == NULL;
+    }
+    // The child's document is painted in its own coordinates: its view, the
+    // content box's size at its scroll, and the targets moved so that point
+    // lies on the content box's corner.
+    flow_point_t s = page_scroll(child);
+    Glass inner[2];
+    for (int32_t k = 0; k < gp->n; k++) {
+        const Glass *gl = gp->now[k];
+        os64_gui_rect_t box = {c.x + gl->dx, c.y + gl->dy, c.w, c.h};
+        inner[k] = *gl;
+        inner[k].dx = box.x - s.x;
+        inner[k].dy = box.y - s.y;
+        // On the glass, and cut to the glass's own part as every verb's
+        // drawing is.
+        inner[k].clip = glass_cut(gl, room);
+        // A backdrop inside the frame reads no further than the frame's
+        // box, the parent's pixels under it included (DEBTS.md, "A
+        // backdrop-filter inside a transparent frame").
+        if (!os64_rect_intersect(gl->whole, box, &inner[k].whole))
+            inner[k].whole = (os64_gui_rect_t){0, 0, 0, 0};
+    }
+    GlassPane pane = {{&inner[0], &inner[1]}, gp->n, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, child, NULL,
+                      gp->frames_deep + 1};
+    yonder_verbs_t verbs = *gp->verbs;
+    verbs.ctx = &pane;
+    pane.verbs = &verbs;
+    // The painter's counts of the paint in progress are the parent's: the
+    // frame's paint starts them afresh, so they are put back after it, the
+    // layers it drew plain added to the parent's.
+    int32_t groups_open = yonder_paint_groups_open;
+    uint32_t refused = yonder_paint_layers_refused;
+    os64_gui_rect_t view = {room.x - c.x + s.x, room.y - c.y + s.y, room.w, room.h};
+    yonder_paint(child->tree, view, (os64_gui_rect_t){s.x, s.y, c.w, c.h}, s, FRAME_PAPER,
+                 s_dark ? &kDark : NULL, child->frame_paint_cache, g.paint_scratch, &verbs);
+    yonder_paint_layers_refused += refused;
+    yonder_paint_groups_open = groups_open;
+    for (int32_t k = 0; k < gp->n; k++)
+        frame_bars(&inner[k], view, child, c.w, c.h);
+    s_frames_painted++;
+    if (pane.canvas_label.run != NULL)
+        os64_text_run_release(pane.canvas_label.run);
+    return true;
 }
 
 static void through_free(GlassThrough *t)
@@ -24139,7 +31773,9 @@ static const Video *video_cover(os64_gui_rect_t view, const flow_box_t **box, os
 // draw — culled beneath the cover — is looked up (which applies a pending
 // reset) and acknowledged, no script between. It cannot be seen where the
 // cover is, and a canvas the paint drew is the canvas verb's to acknowledge
-// (VIDEO.md § 5, the side effects).
+// (VIDEO.md § 5, the side effects). A frame's canvas too, through the
+// root's binding, which finds any member's canvas: a cluster's records are
+// one table (d_find).
 static void canvases_acknowledge(void)
 {
     for (int32_t i = 0; !s_marked_canvases_lost && !s_drawn_canvases_lost && i < s_nmarked_canvases; i++) {
@@ -24381,13 +32017,13 @@ static void damage_since_said(char *out, size_t cap)
 {
     size_t at = (size_t)os64_snprintf(out, cap,
         "%u rebuilds (%u nothing to paint, %u in parts, %u whole), %u made current with no layout, "
-        "%u ticks (%u marked nothing); parts marked by ticks %u, videos %u, canvases %u, others %u",
+        "%u ticks (%u marked nothing); parts marked by ticks %u, videos %u, canvases %u, frames %u, others %u",
         (unsigned)(s_damage_since.rebuilt_nothing + s_damage_since.rebuilt_parts + s_damage_since.rebuilt_whole),
         (unsigned)s_damage_since.rebuilt_nothing, (unsigned)s_damage_since.rebuilt_parts,
         (unsigned)s_damage_since.rebuilt_whole, (unsigned)s_damage_since.advanced, (unsigned)s_damage_since.ticks,
         (unsigned)s_damage_since.ticks_unmarked, (unsigned)s_damage_since.parts_tick,
         (unsigned)s_damage_since.parts_video, (unsigned)s_damage_since.parts_canvas,
-        (unsigned)s_damage_since.parts_other);
+        (unsigned)s_damage_since.parts_frame, (unsigned)s_damage_since.parts_other);
     bool any = false;
     for (int32_t i = 0; i < WHOLE_COUNT && at < cap; i++)
         if (s_damage_since.whole[i] != 0) {
@@ -24418,7 +32054,7 @@ static void damage_paint_again(Glass *gl, const yonder_verbs_t *v, os64_gui_rect
     gl->clip = win;
     yonder_paint(g.page.tree, view, whole, scroll_now(), PAGE_PAPER, s_dark ? &kDark : NULL, g.paint_cache,
                  g.paint_scratch, v);
-    box_bars(gl, view);
+    box_bars(gl, view, &g.page);
     gl->clip = was;
     int64_t differ = 0, at = -1;
     for (int32_t y = 0; y < win.h; y++) {
@@ -24497,7 +32133,7 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
         gl->clip = win;
         const yonder_dark_t *dark = s_dark ? &kDark : NULL;
         yonder_paint(g.page.tree, view, whole, scroll_now(), PAGE_PAPER, dark, g.paint_cache, g.paint_scratch, v);
-        box_bars(gl, view);
+        box_bars(gl, view, &g.page);
         gl->clip = was;
         int64_t first = -1, differ = 0;
         os64_gui_rect_t reach = {0, 0, 0, 0};
@@ -24575,7 +32211,8 @@ static void damage_check(Glass *gl, const yonder_verbs_t *v, os64_gui_rect_t bou
     yonder_diag_summary_fact(g.page.diag, "damage check", said);
 }
 
-// The view's verbs, timed, painting through `pane`.
+// The view's verbs, timed, painting through `pane`: all but the frame's,
+// which paints its document with these, so its time is theirs.
 static yonder_verbs_t view_verbs(GlassPane *pane)
 {
     return (yonder_verbs_t){pane,        timed_fill,    timed_text,       timed_image,
@@ -24584,7 +32221,7 @@ static yonder_verbs_t view_verbs(GlassPane *pane)
                             timed_through_close, timed_clip_open, timed_clip_fill, timed_clip_close,
                             g.page.modern ? timed_canvas : NULL,
                             timed_layer_open, timed_layer_close, timed_backdrop_filter,
-                            timed_layer_take};
+                            timed_layer_take, s_frames_switch ? pane_frame : NULL};
 }
 
 // `--damage-check`'s turn, once a render has painted every part it was
@@ -24605,13 +32242,14 @@ static void view_damage_check(os64_ui_widget_t *w, os64_draw_ctx_t *ctx)
     }
     GlassGroups groups = {.depth = 0};
     Glass gl = {&ctx->surf, w->bounds.x - g.sx, w->bounds.y - g.sy, w->bounds, &groups, w->bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
+    pane.verbs = &v;
     os64_gui_rect_t whole = {w->bounds.x - gl.dx, w->bounds.y - gl.dy, w->bounds.w, w->bounds.h};
     damage_check(&gl, &v, w->bounds, whole);
     if (pane.canvas_label.run != NULL)
         os64_text_run_release(pane.canvas_label.run);
-    yonder_scratch_paint_end(g.paint_scratch);
+    s_scratch_paints++;   // let go of what sat idle later (scratch_let_go)
 }
 
 // The verbs a layer pass paints with: the panes' own, not view_verbs' timed
@@ -24625,7 +32263,7 @@ static yonder_verbs_t layer_verbs(GlassPane *pane)
                             pane_through_close, pane_clip_open, pane_clip_fill, pane_clip_close,
                             g.page.modern ? pane_canvas : NULL,
                             pane_layer_open, pane_layer_close, pane_backdrop_filter,
-                            pane_layer_take};
+                            pane_layer_take, s_frames_switch ? pane_frame : NULL};
 }
 
 // `part` (window coordinates, inside `v`'s clip) filled with `paper` and
@@ -24641,8 +32279,9 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
     os64_draw_fill_rect(surf, part, paper);
     GlassGroups groups = {.depth = 0};
     Glass gl = {surf, g.view.bounds.x - g.sx, g.view.bounds.y - g.sy, {0, 0, 0, 0}, &groups, g.view.bounds};
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t verbs = layer_verbs(&pane);
+    pane.verbs = &verbs;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
     os64_gui_rect_t whole = {g.view.bounds.x - gl.dx, g.view.bounds.y - gl.dy, g.view.bounds.w, g.view.bounds.h};
     s_layer = (__typeof__(s_layer)){v, part, false};
@@ -24654,7 +32293,7 @@ static bool plane_layer_paint(const Video *v, os64_gui_rect_t part, uint32_t pap
         // Over everything the walk paints: the scroll boxes' bars, as
         // view_paint draws them, and then the widgets libui paints after
         // the view, each cut to the part.
-        box_bars(&gl, view);
+        box_bars(&gl, view, &g.page);
         os64_ui_paint_after(&g.ui, &g.view, part);
     }
     if (pane.canvas_label.run != NULL)
@@ -24674,8 +32313,9 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
         os64_draw_fill_rect(&ctx->surf, part, 0xff000000u | (s_dark ? kDark.paper : PAGE_PAPER));
         return;
     }
-    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0};
+    GlassPane pane = {{&gl, NULL}, 1, {NULL}, 0, NULL, {NULL, 0, 0}, false, {0}, 0, &g.page, NULL, 0};
     yonder_verbs_t v = view_verbs(&pane);
+    pane.verbs = &v;
     os64_gui_rect_t view = {part.x - gl.dx, part.y - gl.dy, part.w, part.h};
     cost_begin(PS_VIEW);
     yonder_paint_stage = cost_painter;
@@ -24705,10 +32345,11 @@ static void view_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx, const os64_ui_
     if (refused > 0 && g.page.diag != NULL)
         yonder_diag_missing_seen(g.page.diag, "css-value", "layer: drawn plain", refused);
     yonder_paint_stage = NULL;
-    box_bars(&gl, view);
+    box_bars(&gl, view, &g.page);
     if (pane.canvas_label.run != NULL)
         os64_text_run_release(pane.canvas_label.run);
-    yonder_scratch_paint_end(g.paint_scratch);
+    // What sat idle is let go after the paint's measure (scratch_let_go).
+    s_scratch_paints++;
     cost_end(PS_VIEW);
 }
 
@@ -25101,7 +32742,7 @@ static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
         os64_page_request_free(&request);
     } else if (verdict == OS64_PAGE_NAVIGATE) {
         g.chain = 0;
-        request_navigate(&request, NAV_GO, ask, g.page.way.url, by, g.page.diag);
+        request_navigate(&request, NAV_GO, ask, g.page.way.url, NULL, by, g.page.diag);
     } else {
         if (reason_refuses(request.reason))
             say_failed(g.page.diag, "link refused", os64_page_reason_name(request.reason));
@@ -25128,20 +32769,130 @@ static void picture_button_at(int32_t x, int32_t y)
         b != NULL ? os64_page_control(page_model(&g.page),
                                      os64_page_control_for(page_model(&g.page), b->node)) : NULL;
     if (c != NULL && c->input == OS64_PAGE_INPUT_IMAGE && !c->disabled)
-        form_send(os64_page_control_for(page_model(&g.page), b->node), OS64_PAGE_ACTIVATE_CONTROL);
+        form_send(&g.page, os64_page_control_for(page_model(&g.page), b->node), OS64_PAGE_ACTIVATE_CONTROL);
 }
 
-// A wheel over the page scrolls the innermost box under the pointer that
-// can still move that way, then the one outside it, as browsers chain a
-// scroll (CSS Overscroll 1 § 2). False when no box moved, and the page is
-// the wheel's.
-static bool wheel_box(int32_t x, int32_t y, int32_t dx, int32_t dy)
+// A press in the view of a page with frames, outside the Modern Web's input
+// (pointer_frames has its own): the document it lands in is touched. A
+// primary press is held in its own document (frame_press_hold, the root's
+// g.pressed_node) for the click its release may make, and takes the focus
+// for its document unless its mousedown is cancelled, the Modern Web's rule
+// and other browsers': with page scripts the document hears its mousedown
+// and the dispatch decides (frame_input_run, inputs_run); with none, or on
+// no element, nothing can cancel it and it asks now (focus_follow or
+// focus_quiet moves it).
+static void view_press_frames(const os64_gui_event_t *ev)
 {
-    os64_gui_rect_t v = g.view.bounds;
-    flow_tree_t *t = g.page.tree;
-    if (t == NULL || x < v.x || y < v.y || x >= v.x + v.w || y >= v.y + v.h)
+    PageHit h;
+    page_hit_deep(ev->mouse.x, ev->mouse.y, &h);
+    Page *inner = h.at[h.n - 1].page;
+    if (inner != &g.page)
+        frames_touch(inner);
+    if (ev->mouse.button != OS64_GUI_MOUSE_LEFT)
+        return;
+    const os64_html_node_t *at = element_deep(&h, NULL);
+    press_let_go();
+    frame_press_hold(inner != &g.page ? inner : NULL, at);
+    if (!scripts_live() || at == NULL)
+        s_focus_want = inner;
+    if (!scripts_live())
+        return;
+    if (inner == &g.page) {
+        g.pressed_node = at;
+        g.pointer_doc = page_doc(&g.page);
+        if (at != NULL)
+            os64_html_hold(g.pointer_doc, at);
+        input_queue(IN_MOUSEDOWN, at, NULL, ev->mouse.x, ev->mouse.y, false);
+    } else if (at != NULL) {
+        input_queue_in(inner, IN_MOUSEDOWN, at, NULL, ev->mouse.x, ev->mouse.y, &h.at[h.n - 1], 0);
+    }
+}
+
+// The release that ends view_press_frames' press. With page scripts it is
+// the pressed document's, its hit cut there (element_cut), so a press in a
+// frame never becomes a mouseup in the page round it, and a click when it
+// lands on the node pressed; a release outside that document's viewport is
+// at the node pressed. With no press, the document it lands in. A click in
+// a frame on a link, a form's sender or a stand-in does nothing
+// (frame_click_record), with or without page scripts, and a frame's element
+// opens no source: its frame shows it.
+static void view_release_frames(const os64_gui_event_t *ev)
+{
+    if (ev->mouse.button != OS64_GUI_MOUSE_LEFT)
+        return;
+    PageHit h;
+    page_hit_deep(ev->mouse.x, ev->mouse.y, &h);
+    Page *inner = h.at[h.n - 1].page;
+    const os64_html_node_t *link = NULL;
+    const os64_html_node_t *element = element_deep(&h, &link);
+    if (!scripts_live()) {
+        int32_t l = inner == &g.page && link != NULL ? os64_page_link_for(page_model(&g.page), link) : -1;
+        if (l >= 0 && l == g.pressed_link)
+            follow_link(l);
+        else if (inner != &g.page && element != NULL && inner == s_press_page && element == s_press_node)
+            frame_click_record(inner, element, false);
+        else if (inner == &g.page)
+            picture_button_at(ev->mouse.x, ev->mouse.y);
+        press_let_go();
+        return;
+    }
+    Page *target = s_press_page != NULL ? s_press_page : g.pressed_node != NULL ? &g.page : inner;
+    const os64_html_node_t *pressed = target == &g.page ? g.pressed_node : s_press_node;
+    const os64_html_node_t *at = element_cut(&h, target, element);
+    int32_t k = hit_level_of(&h, target);
+    HitLevel off;
+    const HitLevel *where = k >= 0 ? &h.at[k] : target != &g.page && page_point_down(target, ev->mouse.x, ev->mouse.y, &off)
+                                                 ? &off : NULL;
+    input_queue_in(target, IN_MOUSEUP, k < 0 ? pressed : at, NULL, ev->mouse.x, ev->mouse.y, where, 0);
+    if (at != NULL && at == pressed)
+        input_queue_in(target, IN_CLICK, at, target == inner ? link : NULL, ev->mouse.x, ev->mouse.y, where, 0);
+    press_let_go();
+}
+
+// Whether `box` or a box round it in its tree is drawn through a matrix
+// (libflow's flow_box_through: a flat transform that does more than move
+// it), so that where a point inside it lies takes the matrix's inverse. A
+// transform that only moves a box is no matrix: flow_box_doc_offset
+// carries its move.
+static bool box_through(const flow_box_t *box, flow_point_t scroll)
+{
+    double m[6];
+    for (const flow_box_t *b = box; b != NULL; b = b->parent)
+        if (flow_box_through(b, scroll, m, NULL, NULL))
+            return true;
+    return false;
+}
+
+// A wheel's notch at the point (x, y) of `p`'s document: a frame under it,
+// laid out, with the point inside its content box, takes it first; then
+// the innermost box of `p`'s under the point that can still move that way,
+// then the one outside it; then, for a frame, its own view on the axes a
+// person may scroll (frame_person_scrolls). That is browsers' scroll
+// chaining (CSS Overscroll 1 § 2), with every notch chained afresh where
+// they latch a gesture to the scroller it began on (DEBTS.md, "A wheel's
+// notches are chained one at a time"). A frame whose box, or a box round
+// it in `p`'s tree, is drawn through a matrix (box_through) is passed
+// over, the notch going to what holds it, as is a frame the paint does not
+// draw (`deep`, how many frames deep `p` is, at FRAME_PAINT_DEPTH). False
+// when nothing moved: the page on screen's view is its caller's to scroll.
+static bool wheel_in(Page *p, int32_t deep, int32_t x, int32_t y, int32_t dx, int32_t dy)
+{
+    flow_tree_t *t = p->tree;
+    if (t == NULL)
         return false;
-    const flow_box_t *b = page_hit(x - v.x + g.sx, y - v.y + g.sy, scroll_now());
+    flow_point_t scroll = page_scroll(p);
+    const flow_box_t *b = p == &g.page ? page_hit(x, y, scroll) : flow_hit(t, x, y, scroll);
+    Page *child = b != NULL && b->node != NULL && deep < FRAME_PAINT_DEPTH ? frames_child_of(p, b->node) : NULL;
+    if (child != NULL && child->tree != NULL && !box_through(b, scroll)) {
+        os64_gui_rect_t content = yonder_content_rect(b);
+        flow_point_t at = flow_box_doc_offset(b, scroll);
+        int64_t cx = (int64_t)x - content.x - at.x, cy = (int64_t)y - content.y - at.y;
+        if (cx >= 0 && cy >= 0 && cx < content.w && cy < content.h &&
+            wheel_in(child, deep + 1, (int32_t)(cx + child->frame_scroll.x), (int32_t)(cy + child->frame_scroll.y),
+                     dx, dy))
+            return true;
+    }
+    bool moved = false;
     int32_t i = b == NULL ? -1 : b->scroller >= 0 ? b->scroller : flow_box_scroller(b);
     for (; i >= 0; i = flow_box_scroller(flow_scroller(t, i))) {
         const flow_style_t *s = flow_scroller(t, i)->style;
@@ -25150,16 +32901,76 @@ static bool wheel_box(int32_t x, int32_t y, int32_t dx, int32_t dy)
                            was.y + (person_scrolls(s->overflow_y) ? dy : 0)};
         flow_point_t now = flow_scroll_set(t, i, to);
         if (now.x != was.x || now.y != was.y) {
+            s_scrolls_moved++;
             if (flow_scroller(t, i)->pseudo == 0)
-                page_keep_box_scroll(&g.page, flow_scroller(t, i)->node, now);
-            mark_whole(WHOLE_SCROLL, false);
-            forms_place();
-            pictures_schedule();
-            hover(g.pointer_x, g.pointer_y);
-            return true;
+                page_keep_box_scroll(p, flow_scroller(t, i)->node, now);
+            if (p == &g.page)
+                mark_whole(WHOLE_SCROLL, false);
+            else
+                frames_mark(p, NULL);
+            moved = true;
+            break;
         }
     }
-    return false;
+    if (!moved && p->parent != NULL) {
+        flow_point_t to = {p->frame_scroll.x + (frame_person_scrolls(p, true) ? dx : 0),
+                           p->frame_scroll.y + (frame_person_scrolls(p, false) ? dy : 0)};
+        moved = frame_scroll_set(p, to);
+        s_frames_scrolled += moved;
+    }
+    if (moved) {
+        forms_place();
+        pictures_schedule();
+        hover(g.pointer_x, g.pointer_y);
+    }
+    return moved;
+}
+
+// A scroll key with FRAME `c`'s document holding the focus: the frame's own
+// view moved, as the page on screen's is by the same key (a line, its view
+// less a line, its top, its foot), on the axes a person may scroll it
+// (frame_person_scrolls), held inside its document (frame_scroll_set).
+// Nothing chains out: the page round the frame stays where it is. A frame
+// not laid out has no view to move.
+static void frame_key_scroll(Page *c, Key key)
+{
+    if (c->tree == NULL)
+        return;
+    int32_t line = line_step();
+    int32_t page = c->laid_height - line < line ? line : c->laid_height - line;
+    flow_point_t at = c->frame_scroll, to = at;
+    switch (key) {
+    case KEY_UP: to.y -= line; break;
+    case KEY_DOWN: to.y += line; break;
+    case KEY_LEFT: to.x -= line; break;
+    case KEY_RIGHT: to.x += line; break;
+    case KEY_PGUP: to.y -= page; break;
+    case KEY_PGDN:
+    case KEY_SPACE: to.y += page; break;
+    case KEY_HOME: to = (flow_point_t){0, 0}; break;
+    case KEY_END: to.y = flow_height(c->tree); break;
+    default: return;
+    }
+    if (!frame_person_scrolls(c, true))
+        to.x = at.x;
+    if (!frame_person_scrolls(c, false))
+        to.y = at.y;
+    if (frame_scroll_set(c, to)) {
+        s_frames_scrolled++;
+        forms_place();
+        pictures_schedule();
+        hover(g.pointer_x, g.pointer_y);
+    }
+}
+
+// A wheel over the page at the window point (x, y) (wheel_in). False when
+// nothing moved, and the page's own view is the wheel's.
+static bool wheel_box(int32_t x, int32_t y, int32_t dx, int32_t dy)
+{
+    os64_gui_rect_t v = g.view.bounds;
+    if (g.page.tree == NULL || x < v.x || y < v.y || x >= v.x + v.w || y >= v.y + v.h)
+        return false;
+    return wheel_in(&g.page, 0, x - v.x + g.sx, y - v.y + g.sy, dx, dy);
 }
 
 static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_t *ev)
@@ -25188,10 +32999,15 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         os64_ui_set_focus(&g.ui, w);
         g.pressed_link = ev->mouse.button == OS64_GUI_MOUSE_LEFT
                              ? link_at(ev->mouse.x, ev->mouse.y) : -1;
+        // A page with frames: the press is the document's it lands in,
+        // which takes the focus (view_press_frames).
+        if (g.page.frames_count > 0 || s_focus_page != NULL) {
+            view_press_frames(ev);
+            return true;
+        }
         if (scripts_live() && ev->mouse.button == OS64_GUI_MOUSE_LEFT) {
             const os64_html_node_t *at = element_at(ev->mouse.x, ev->mouse.y, NULL);
-            if (g.pressed_node != NULL)
-                os64_html_release(g.pointer_doc, g.pressed_node);
+            press_let_go();
             g.pressed_node = at;
             g.pointer_doc = page_doc(&g.page);
             if (at != NULL)
@@ -25200,6 +33016,11 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         }
         return true;
     case OS64_GUI_EVENT_MOUSE_BUTTON_UP: {
+        if (g.page.frames_count > 0 || s_press_page != NULL) {
+            view_release_frames(ev);
+            g.pressed_link = -1;
+            return true;
+        }
         // With page scripts the press and the release are events, and a
         // click on the same element is one too; its default action, the
         // link or the picture button, follows the click (inputs_run).
@@ -25209,9 +33030,7 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
             input_queue(IN_MOUSEUP, at, NULL, ev->mouse.x, ev->mouse.y, false);
             if (at != NULL && at == g.pressed_node)
                 input_queue(IN_CLICK, at, link_node, ev->mouse.x, ev->mouse.y, false);
-            if (g.pressed_node != NULL)
-                os64_html_release(g.pointer_doc, g.pressed_node);
-            g.pressed_node = NULL;
+            press_let_go();
             g.pressed_link = -1;
             return true;
         }
@@ -25230,7 +33049,14 @@ static bool view_event(os64_ui_widget_t *w, os64_ui_t *ui, const os64_gui_event_
         // root's full screen shows the document, which they scroll).
         if (fs_layer())
             return view_key(ev) != KEY_NONE || g.seq != 0;
-        switch (view_key(ev)) {
+        // While a frame's document holds the focus they are its, and scroll
+        // the frame (frame_key_scroll), never the page round it.
+        Key key = view_key(ev);
+        if (focus_page() != &g.page && key != KEY_POSITIONING) {
+            frame_key_scroll(focus_page(), key);
+            return key != KEY_NONE || g.seq != 0;
+        }
+        switch (key) {
         case KEY_UP: scroll_to(g.sx, g.sy - line_step()); return true;
         case KEY_DOWN: scroll_to(g.sx, g.sy + line_step()); return true;
         case KEY_LEFT: scroll_to(g.sx - line_step(), g.sy); return true;
@@ -26263,6 +34089,64 @@ static const os64_ui_class_t kViewClass = {
 // move for a video's strip. Set by the event, taken by hover.
 static bool s_pointer_moved;
 
+// The classic input's hover in a page with frames: each document of the
+// deep hit is told what it is over, the root's own as g.hover_node and a
+// frame's on its hover chain level, a parent its frame's element while the
+// pointer is anywhere in the frame. The documents the pointer left hear
+// their mouseout first, the innermost first, at the pointer's place in each
+// (page_point_down; one it cannot be taken down to hears none), then each
+// document whose node
+// changed hears mouseout and mouseover, the outermost first, then the one
+// it is in hears mousemove when it listens for it. While a press in a frame
+// is held the moves tell nobody: the classic input follows no drag, and the
+// release is the pressed document's (view_release_frames).
+static void hover_frames(int32_t x, int32_t y)
+{
+    if (s_press_page != NULL)
+        return;
+    PageHit h;
+    page_hit_deep(x, y, &h);
+    const os64_html_node_t *inner = element_deep(&h, NULL);
+    for (int32_t j = s_nhover - 1; j >= 1; j--)
+        if (s_hover[j].page != NULL && (j >= h.n || s_hover[j].page != h.at[j].page)) {
+            HitLevel off;
+            if (s_hover[j].told != NULL && page_point_down(s_hover[j].page, x, y, &off))
+                input_queue_in(s_hover[j].page, IN_OUT, s_hover[j].told, NULL, x, y, &off, 0);
+            hover_level_clear(j);
+        }
+    const os64_html_node_t *over = element_cut(&h, &g.page, inner);
+    if (over != g.hover_node) {
+        if (g.hover_node != NULL) {
+            input_queue(IN_OUT, g.hover_node, over, x, y, false);
+            os64_html_release(g.pointer_doc, g.hover_node);
+        }
+        if (over != NULL) {
+            input_queue(IN_OVER, over, g.hover_node, x, y, false);
+            os64_html_hold(page_doc(&g.page), over);
+        }
+        g.hover_node = over;
+        g.pointer_doc = page_doc(&g.page);
+    }
+    for (int32_t k = 1; k < h.n; k++) {
+        Page *p = h.at[k].page;
+        const os64_html_node_t *now = k == h.n - 1 ? inner : h.at[k + 1].page->frame;
+        bool same = k < s_nhover && s_hover[k].page == p;
+        const os64_html_node_t *was = same ? s_hover[k].told : NULL;
+        if (same && was == now)
+            continue;
+        if (was != NULL)
+            input_queue_in(p, IN_OUT, was, now, x, y, &h.at[k], 0);
+        if (now != NULL)
+            input_queue_in(p, IN_OVER, now, was, x, y, &h.at[k], 0);
+        hover_level_set(k, p, now);
+    }
+    s_nhover = h.n;
+    s_hover[0] = (HoverLevel){&g.page, NULL};
+    Page *in = h.at[h.n - 1].page;
+    if (inner != NULL && yonder_scripts_listens(page_host(in), "mousemove"))
+        input_queue_in(in, IN_MOVE, inner, NULL, x, y, &h.at[h.n - 1], 0);
+}
+
 // Which link, if any, is under the pointer, said on the status line.
 static void hover(int32_t x, int32_t y)
 {
@@ -26271,8 +34155,11 @@ static void hover(int32_t x, int32_t y)
     strips_turn(s_pointer_moved);
     s_pointer_moved = false;
     // The element under the pointer, for mouseover and mouseout: hover
-    // tracks the node now, not only the link (DOM_D7.md § Input events).
-    if (scripts_live() && !g.modern) {
+    // tracks the node now, not only the link (DOM_D7.md § Input events),
+    // in each document of a page with frames (hover_frames).
+    if (scripts_live() && !g.modern && (g.page.frames_count > 0 || s_nhover > 1)) {
+        hover_frames(x, y);
+    } else if (scripts_live() && !g.modern) {
         const os64_html_node_t *over = element_at(x, y, NULL);
         if (over != g.hover_node) {
             if (g.hover_node != NULL) {
@@ -26587,6 +34474,7 @@ static void settings_use(const char *agent, bool scripts, uint32_t script_second
     inputs_drop();
     yonder_scripts_free(g.page.scripts);
     g.page.scripts = NULL;
+    s_frames_hosts_moved = true;    // what its frames still owe is done unheard
     stop_trip();
     if (g.page.tree != NULL)
         click_reload(NULL, NULL);
@@ -27589,6 +35477,11 @@ static void window_event_handle(const os64_gui_event_t *event)
     if (ev.type == OS64_GUI_EVENT_WINDOW_UNCOVERED) pointer_geometry_changed();
     if (ev.type == OS64_GUI_EVENT_MOUSE_MOVE) {
         s_pointer_moved = true;
+        // A press cannot outlive its buttons: a move saying none is down
+        // lets go of a frame's press a lost release left held, which would
+        // hold every document's hover still (hover_frames).
+        if (s_press_page != NULL && (ev.mouse.buttons & 7) == 0)
+            press_let_go();
         hover(ev.mouse.x, ev.mouse.y);
     }
     else if (ev.type == OS64_GUI_EVENT_POINTER_STATE)
@@ -27605,7 +35498,7 @@ static void window_event_handle(const os64_gui_event_t *event)
                              motion_use, g.modern, modern_use,
                              s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked,
                              cookies_use);
-    else if (!((s_pointer_draining || yonder_scripts_pointer_active(g.page.scripts)) && pointer_route(&ev)) &&
+    else if (!((s_pointer_draining || pointer_gesture_active()) && pointer_route(&ev)) &&
              !bar_event(&ev) && !zoom_event(&ev) && !address_event(&ev) && !key_event(&ev) &&
              !password_key(&ev) && !pointer_route(&ev))
         ui_dispatch(&ev);
@@ -27731,6 +35624,7 @@ int main(int argc, char **argv)
     s_reduce_motion = yonder_settings_saved_reduce_motion();
     s_shadow_dom = yonder_settings_saved_shadow_dom();
     s_ranges = yonder_settings_saved_ranges();
+    s_frames_switch = yonder_settings_saved_frames();
     s_web_audio = yonder_settings_saved_web_audio();
     s_planes = !s_planes_off_asked && yonder_settings_saved_planes();
     s_mse = s_mse_asked != 0 ? s_mse_asked > 0 : yonder_settings_saved_mse();
@@ -27943,7 +35837,7 @@ int main(int argc, char **argv)
     // only a turn that finds nothing arms it.
     g.running = true;
     frame_follow();
-    glass_paint();
+    (void)glass_paint();
     g.native = os64_ui_dispatcher_native();
     os64_ui_window_backend_t backend = g.native;
     backend.poll = window_poll;
@@ -28006,7 +35900,7 @@ int main(int argc, char **argv)
             looking = false;
             yonder_bar_settled(&g.bar);
             bar_show(true);
-            glass_paint();
+            (void)glass_paint();
             continue;
         }
         if (g.relayout_due) {
@@ -28023,6 +35917,7 @@ int main(int argc, char **argv)
         lt_step(YONDER_LT_STREAM);
         tr_call(YONDER_TR_STREAM);
         bool stream_more = stream_turn();
+        bool frames_more = frames_load_turn();
         lt_step(YONDER_LT_COMING);
         tr_call(YONDER_TR_COMING);
         bool coming_more = coming_turn();
@@ -28074,20 +35969,30 @@ int main(int argc, char **argv)
         before_paint();
         tr_call(YONDER_TR_INTERSECTIONS);
         observed = intersections_turn() || observed;
+        tr_call(YONDER_TR_IFRAMES);
+        frames_turn();
+        frames_resources();
+        tr_call(YONDER_TR_FRAME_LAYOUTS);
+        bool frames_owed = frames_lay_out();
+        forms_frames_turn();
         lt_step(YONDER_LT_PAINT);
         tr_call(YONDER_TR_PAINT);
-        glass_paint();
+        // The paint the display frame's animations share, measured, and the
+        // scratch let go outside the measure.
+        frame_paint_measured(glass_paint, cycles);
         bool painted_frame = frame_unpainted() || g.raf_painting;
         tr_call(YONDER_TR_MOTION_PAINTED);
         motion_painted();
         if (motion_pause_said()) {
             tr_call(YONDER_TR_PAINT);
-            glass_paint();
+            (void)glass_paint();
         }
         lt_step(YONDER_LT_CLOSE);
         tr_call(YONDER_TR_BELLS);
         if (stream_more)
             (void)os64_gui_event_ring(g.win, BELL_STREAM);
+        if (frames_load_bell(frames_more) || frames_owed)
+            (void)os64_gui_event_ring(g.win, BELL_FRAMES);
         if (s_bodies_asked)
             (void)os64_gui_event_ring(g.win, BELL_BODY);
         if (coming_more || observed || media_more || script_followup(scripts_ready, painted_frame))

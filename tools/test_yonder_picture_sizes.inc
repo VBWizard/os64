@@ -102,7 +102,7 @@ static yonder_picture_job_t *sizes_job(uint32_t cw, uint32_t ch)
     yonder_picture_job_t *job = os64_calloc(1, sizeof(*job));
     check(job != NULL, "sizes: job allocated");
     job->kind = YONDER_JOB_PICTURE;
-    job->generation = g.page_serial;
+    job->generation = g.page.identity;
     os64_strcopy(job->url, sizeof(job->url), "https://t.test/a.png");
     job->cover_w = cw;
     job->cover_h = ch;
@@ -163,9 +163,9 @@ static void sizes_worker_cases(void)
     yonder_picture_release(job, out);
     for (size_t i = 1; i <= allocations; i++) {
         job = sizes_job(100, 50); out = NULL;
-        fail_at = attempts + i;
+        cut_arm(&engine_cut, attempts + i);
         int64_t v = yonder_picture_run(job, NULL, NULL, &out);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         p = out;
         check(v != 1 || (p && p->width == 400 && (p->image.width == 100 || p->image.width == 400) &&
                          p->cost == (size_t)p->image.width * p->image.height * 4u),
@@ -325,8 +325,8 @@ static void sizes_page_cases(void)
     pictures_start(&g.page);
     check(sizes_run(), "sizes: whole first");
     sizes_layout(1000);
-    fail_at = attempts+1;
-    bool refused_run=sizes_run();fail_at=0;
+    cut_arm(&engine_cut, attempts+1);
+    bool refused_run=sizes_run();cut_disarm(&engine_cut);
     check(!refused_run && g.page.pics[0].image.width == 400 && g.page.pics[0].state == PIC_SHOWN &&
           sizes_held() == NULL, "sizes: a failed resample keeps the picture, and does not ask again at once");
     sizes_layout(1000);
@@ -422,9 +422,9 @@ static void sizes_page_cases(void)
     check(sizes_run(), "sizes: whole, again");
     check(page_lay_out(&g.page, 800, 600, 1000, &g.page), "sizes: laid out");
     size_t at = live;
-    fail_at = attempts + 1;          /* the resample's job, the walk's first ask */
+    cut_arm(&engine_cut, attempts + 1);          /* the resample's job, the walk's first ask */
     css_pictures(&g.page);
-    fail_at = 0;
+    cut_disarm(&engine_cut);
     check(g.page.pics[0].image.width == 400 && !g.page.pics[0].resampling && g.page.resample_owed == 0 &&
           sizes_held() == NULL && live == at, "sizes: a resample with no memory to ask is not asked, nothing held");
     sizes_layout(1000);
@@ -494,8 +494,8 @@ static void sizes_page_cases(void)
     pictures_start(&g.page);
     check(sizes_run(), "sizes: whole, for the refusal");
     sizes_layout(1000);
-    fail_at = attempts+1;
-    bool refused_again=sizes_run();fail_at=0;
+    cut_arm(&engine_cut, attempts+1);
+    bool refused_again=sizes_run();cut_disarm(&engine_cut);
     check(!refused_again && g.page.pics[0].refused_w == 100, "sizes: refused at 100 x 50");
     picture_http_failure = false;
     sizes_layout(1500);

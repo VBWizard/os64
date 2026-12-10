@@ -5,7 +5,7 @@
 [required]
 # P2b: structuredClone, the binding's structured serialize and deserialize.
 # Each fails with the switch off. What still fails: what this browser does
-# not have to clone (FileList, ImageData, ImageBitmap, MessagePort,
+# not have to clone (FileList, ImageData, ImageBitmap,
 # OffscreenCanvas, a transferable ReadableStream, WebAssembly's growable
 # SharedArrayBuffer), and a transferred length-tracking view, whose copy
 # tracks no length (the engine does not say which views track; DEBTS.md).
@@ -137,12 +137,18 @@ structured-clone.any.html	primitive string, lone high surrogate
 structured-clone.any.html	primitive string, lone low surrogate
 structured-clone.any.html	primitive true
 structured-clone.any.html	primitive undefined
+# F.18: a MessagePort transferred (IFRAME.md § As built (F.18)).
+structured-clone.any.html	A detached platform object cannot be transferred
+structured-clone.any.html	An object whose interface is deleted from the global object must still be received
+structured-clone.any.html	MessagePort
 [excluded]
 structured-clone-cross-realm-method.html	needs a frame (IFRAME.md, Tier 1)
 [passing]
 structured-clone.any.html	A detached ArrayBuffer cannot be transferred
+structured-clone.any.html	A detached platform object cannot be transferred
 structured-clone.any.html	A subclass instance will deserialize as its closest serializable superclass
 structured-clone.any.html	An object whose interface is deleted from the global must still deserialize
+structured-clone.any.html	An object whose interface is deleted from the global object must still be received
 structured-clone.any.html	Array Blob object, Blob NUL
 structured-clone.any.html	Array Blob object, Blob basic
 structured-clone.any.html	Array Blob object, Blob empty
@@ -185,6 +191,7 @@ structured-clone.any.html	EvalError object
 structured-clone.any.html	File basic
 structured-clone.any.html	Length-tracking DataView
 structured-clone.any.html	Length-tracking TypedArray
+structured-clone.any.html	MessagePort
 structured-clone.any.html	Number -0
 structured-clone.any.html	Number -9007199254740992
 structured-clone.any.html	Number -9007199254740994

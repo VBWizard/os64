@@ -528,6 +528,22 @@ static void global_miss(void *opaque, const char *name)
     }
 }
 
+int d_global_miss_heard(os64_dom_t *dom, JSContext *ctx, JSAtom name)
+{
+    if (dom->global_miss == NULL) return 0;
+    JSValue value = JS_AtomToValue(ctx, name);
+    if (JS_IsException(value)) return -1;
+    int result = 0;
+    if (JS_IsString(value)) {
+        const char *text = JS_ToCString(ctx, value);
+        if (text != NULL) global_miss(dom, text);
+        else result = -1;
+        JS_FreeCString(ctx, text);
+    }
+    JS_FreeValue(ctx, value);
+    return result;
+}
+
 void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const char *name),
                               void *opaque)
 {
@@ -885,7 +901,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     for (unsigned i = 0; i < sizeof(named_kinds)/sizeof(named_kinds[0]); i++)
         if (d_accessor(dom,ctx,dom->prototypes[named_kinds[i]]->value,
                        "name",classic,C_NAME,true) < 0) return -1;
-    JSValue constructor = JS_NewCFunctionData(ctx,classic,2,C_IMAGE,1,&dom->anchor->value);
+    JSValue constructor = JS_NewCFunctionDataOwnRealm(ctx,classic,2,C_IMAGE,1,&dom->anchor->value);
     if (JS_IsException(constructor)) return -1;
     if (!JS_SetConstructorBit(ctx,constructor,true) || JS_SetConstructor(ctx,constructor,image) < 0) {
         JS_FreeValue(ctx,constructor);return -1;
@@ -898,7 +914,7 @@ int d_classic_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (JS_IsException(function_prototype)) return -1;
     JSAtom legacy_name = JS_NewAtom(ctx,"arguments");
     if (legacy_name == JS_ATOM_NULL) { JS_FreeValue(ctx,function_prototype);return -1; }
-    JSValue legacy_getter = JS_NewCFunctionData(ctx,classic,0,C_LEGACY_ARGUMENTS,1,&dom->anchor->value);
+    JSValue legacy_getter = JS_NewCFunctionDataOwnRealm(ctx,classic,0,C_LEGACY_ARGUMENTS,1,&dom->anchor->value);
     int installed = JS_IsException(legacy_getter) ? -1 :
         JS_DefinePropertyGetSet(ctx,function_prototype,legacy_name,
             legacy_getter,JS_UNDEFINED,JS_PROP_CONFIGURABLE);

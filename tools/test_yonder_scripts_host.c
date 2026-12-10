@@ -20,13 +20,22 @@ static int64_t host_frame_request(int64_t handle, uint32_t flags)
 }
 #define os64_gui_frame_request host_frame_request
 #define main yonder_fixture_main
+/* Every page_of_doc answer, the embedder slot's, compared with a walk of
+ * every Page: a disagreement stops the run. */
+#define YONDER_PAGE_OF_DOC_CHECK
+/* The paint scratch's end of a paint, hosted (host_scratch_paint_end,
+ * below): a case may have it take time on the fixture's counter. */
+#define yonder_scratch_paint_end host_scratch_paint_end
 #include "../userland/apps/yonder/yonder.c"
+#undef yonder_scratch_paint_end
 #include "paint_cache.h"
 #include <png/png.h>
 #undef main
 #include "test_libflow_fonts.h"
 #include "../userland/libhtml/internal.h"
 #include "os64/conf.h"
+#include <sys/wait.h>
+#include <unistd.h>
 extern os64_image_status_t image_decode_gif(const uint8_t *,size_t,os64_image_t *);
 extern os64_image_status_t fixture_gif_sequence_decode(const uint8_t *,size_t,os64_image_sequence_t **);
 extern void fixture_gif_sequence_free(os64_image_sequence_t *);
@@ -403,7 +412,14 @@ int32_t os64_proc_read(uint64_t pid, os64_proc_info_t *out) {
  * the window's milliseconds are what a case sets. */
 static int64_t clock_us=10000000, clock_step, geometry_layout_delay;
 static bool geometry_refuse_layout;
-int64_t os64_micros(void) { return clock_us+=clock_step; }
+/* Layouts of this one document refused, the others laid out (a root that
+ * cannot be measured beside a frame that can), and how many were tried. */
+static const os64_html_document_t *geometry_refuse_doc;
+static uint64_t geometry_refused_doc_tries;
+/* A case's hook at every read of the clock: what script cannot do itself
+ * (frames_turns_cases frees a frame between two callbacks). */
+static void (*micros_hook)(void);
+int64_t os64_micros(void) { if (micros_hook != NULL) micros_hook(); return clock_us+=clock_step; }
 /* A sleep is a fetch job's writer waiting for its pipe's reader (the
  * window, fetch_pipe.h), which on this host runs on the same thread and
  * so could never answer: no case may reach one. */
@@ -466,16 +482,27 @@ void os64_ui_theme_current(os64_ui_theme_t *theme, uint64_t *installed) {
 }
 int64_t os64_ticks(os64_ticks_t *ticks) { *ticks=(os64_ticks_t){.ticks=100,.per_second=1000}; return 0; }
 static uint64_t now_ms=100;
-uint64_t yonder_now_ms(void) { return now_ms; }
+/* Every read of yonder's clock, for the cases that count a pass's. */
+static uint64_t now_reads;
+/* A case may have the clock move on `now_step` ms after each read, so
+ * that script crosses a millisecond while it runs. */
+static uint64_t now_step;
+uint64_t yonder_now_ms(void) { now_reads++; uint64_t t=now_ms; now_ms+=now_step; return t; }
 /* yonder's clock in microseconds is the same clock (ticker.h): the window's
  * milliseconds a case sets. */
-uint64_t yonder_now_us(void) { return now_ms*1000; }
+uint64_t yonder_now_us(void) { now_reads++; uint64_t t=now_ms*1000; now_ms+=now_step; return t; }
 /* A frame of the display, as the compositor answers the window's request:
  * the frame before closes, and this one opens at the window's time now
- * (frame_answered), for the case's next turn of frame work. */
+ * (frame_answered), for the case's next turn of frame work. The window
+ * painted since anything marked before it, and took the marks as a paint
+ * takes them (whole_take), so no mark made then forces or charges this
+ * frame's paint. */
 static void host_frame(void)
 {
     frame_close();
+    WholeBy painted_by;
+    os64_gui_rect_t painted_reach;
+    (void)whole_take(&painted_by,&painted_reach);
     s_frames.asked = true;
     uint64_t number = s_frames.number + 1, blank = yonder_now_us();
     os64_gui_event_t ev = {.type = OS64_GUI_EVENT_FRAME,
@@ -525,6 +552,11 @@ static unsigned request_cancels;
 static struct { os64_work_id_t id; yonder_webfont_job_t *job; } font_jobs[32];
 static int nfont_jobs;
 static unsigned font_cancels;
+/* A frame's trip too: held until a case runs it (frame_land), counted
+ * when the window cancels one. */
+static struct { os64_work_id_t id; yonder_trip_t *job; } frame_jobs[16];
+static int nframe_jobs;
+static unsigned frame_cancels, frame_submits;
 static bool font_refuse;            /* the pool will not take a font job */
 /* The next opens of a font refused for room, as a full budget does. */
 static int font_open_refusals;
@@ -569,6 +601,10 @@ void os64_work_cancel(os64_work_pool_t *pool, os64_work_id_t id) {
         yonder_fetch_release(request_jobs[i].job,NULL); request_jobs[i]=request_jobs[--nrequest_jobs];
         request_cancels++; return;
     }
+    for(int i=0;i<nframe_jobs;i++) if(frame_jobs[i].id==id) {
+        yonder_trip_release(frame_jobs[i].job,NULL); frame_jobs[i]=frame_jobs[--nframe_jobs];
+        frame_cancels++; return;
+    }
     pool_cancelled=id;
     if(id==pool_work_id && pool_work.job!=NULL) {
         pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
@@ -594,6 +630,12 @@ os64_work_id_t os64_work_submit(os64_work_pool_t *pool, const os64_work_t *work)
         request_jobs[nrequest_jobs].id=++pool_ids; request_jobs[nrequest_jobs].job=work->job;
         return request_jobs[nrequest_jobs++].id;
     }
+    if(*(const uint32_t *)work->job==YONDER_JOB_FRAME) {
+        if(nframe_jobs==16) return 0;
+        frame_submits++;
+        frame_jobs[nframe_jobs].id=++pool_ids; frame_jobs[nframe_jobs].job=work->job;
+        return frame_jobs[nframe_jobs++].id;
+    }
     if(*(const uint32_t *)work->job==YONDER_JOB_BYTECODE) {
         if(nbytecode_jobs==8) return 0;
         bytecode_jobs[nbytecode_jobs].id=++pool_ids; bytecode_jobs[nbytecode_jobs].job=work->job;
@@ -617,20 +659,11 @@ bool os64_work_reap(os64_work_pool_t *pool, os64_work_id_t *id, int64_t *verdict
 }
 int64_t os64_work_pool_error(os64_work_pool_t *pool) { (void)pool; return pool_error; }
 void os64_work_pool_destroy(os64_work_pool_t *pool) { (void)pool; }
-/* The trip's release, as trip.c spells it: the job's request, its mailbox
- * reference, the job. trip.c itself is not linked (its run is a fetch). */
-int64_t yonder_trip_run(void *job, bool (*cancelled)(void *), void *ctx, void **out) {
-    (void)job; (void)cancelled; (void)ctx; (void)out;
-    check(false,"unexpected worker execution"); return -1;
-}
-void yonder_trip_release(void *job, void *product) {
-    (void)product;
-    yonder_trip_t *trip=job;
-    if(trip==NULL) return;
-    os64_page_request_free(&trip->request);
-    yonder_mail_drop(trip->mail);
-    os64_free(trip);
-}
+/* trip.c is linked: a page's trip is played by the cases themselves (they
+ * post into its mail), and a frame's runs for real, libway's way_open
+ * against the fake libfetch, when a case lands it (frame_land). The sounds
+ * a page may be: a type the fake fetch can answer with. */
+const char *yonder_media_sounds(void) { return "audio/mpeg"; }
 /* THE MAILBOX, FAKED, single-threaded: the ring's own two-thread proof is
  * tools/test_yonder_stream_host.sh; here the test is the worker and posts
  * straight into what the window takes from, in order. */
@@ -1033,17 +1066,93 @@ static os64_font_status_t budget_face_open(os64_font_engine_t *engine,
 }
 flow_tree_t *__real_flow_layout(const os64_html_document_t *,const os64_page_t *,int32_t,
     const flow_env_t *);
-/* A tick refused as one whose lists find no room is (flow_motion_tick). */
+/* Work made slow on the counter and the clock alike, as a slow layout or
+ * tick is: each layout of `cost_doc`, or of every frame's document with
+ * `cost_frames`, and each tick of `cost_tree`, or of every tree with
+ * `cost_every_tick`, takes `cost_us` more, a million of the counter's
+ * ticks a microsecond (motion_rate_pin sets that rate). */
+static const os64_html_document_t *cost_doc;
+static const flow_tree_t *cost_tree;
+static bool cost_frames, cost_every_tick;
+static int64_t cost_us;
+#define COST_TICKS_PER_US 1000000ull
+static void cost_spend(PaintStage s) {
+    s_cost.now[s]+=(uint64_t)cost_us*COST_TICKS_PER_US;
+    clock_us+=cost_us;
+}
+/* With `layout_delay_counted`, a slow layout (geometry_layout_delay) is
+ * slow on the counter as well as the clock, at the rate last found,
+ * rounded up so that counter_us gives back the same microseconds. */
+static bool layout_delay_counted;
+static void layout_delay_spend(void) {
+    if(layout_delay_counted && geometry_layout_delay>0)
+        s_cost.now[PS_LAYOUTS]+=((uint64_t)geometry_layout_delay*s_counter_per_ms+999)/1000;
+}
+/* The window loop's paint, `us` long: on the clock, and on the counter as
+ * the loop measures it (motion_paint_counted), at the rate last found,
+ * rounded up as layout_delay_spend rounds; its parts first widened to the
+ * backdrops they reach, then forced whole or not as glass_paint takes it
+ * (backdrop_damage, whole_take). */
+static void host_paint(int64_t us) {
+    clock_us+=us;
+    backdrop_damage();
+    WholeBy by;
+    os64_gui_rect_t reach;
+    bool forced=whole_take(&by,&reach);
+    motion_paint_counted(((uint64_t)us*s_counter_per_ms+999)/1000,forced);
+}
+/* The glass as a paint leaves it: nothing marked, libui's list clean. The
+ * host renders nothing, so a case that reads the list from a clean start
+ * asks for one. */
+static void host_glass_clean(void) {
+    WholeBy by;
+    os64_gui_rect_t reach;
+    (void)whole_take(&by,&reach);
+    g.ui.any_dirty=false;
+}
+/* A tick refused as one whose lists find no room is (flow_motion_tick):
+ * every tree's with `tick_refuse`, `tick_refuse_tree`'s alone. */
 static bool tick_refuse;
+static const flow_tree_t *tick_refuse_tree;
 bool __real_flow_motion_tick(flow_tree_t *,uint64_t,flow_point_t,
     void (*)(void *,const flow_box_t *,os64_gui_rect_t),void *,bool *);
 bool __wrap_flow_motion_tick(flow_tree_t *tree,uint64_t now,flow_point_t scroll,
     void (*mark)(void *,const flow_box_t *,os64_gui_rect_t),void *ctx,bool *moved) {
-    if(tick_refuse) { if(moved!=NULL) *moved=false; return false; }
+    if(cost_every_tick || (cost_tree!=NULL && tree==cost_tree)) cost_spend(PS_TICKS);
+    if(tick_refuse || (tick_refuse_tree!=NULL && tree==tick_refuse_tree)) {
+        if(moved!=NULL) *moved=false;
+        return false;
+    }
     return __real_flow_motion_tick(tree,now,scroll,mark,ctx,moved);
+}
+/* What the frames' motion asks, counted: libflow's walks of a tree's
+ * animations for what is left to show (flow_motion_pending_in), and the
+ * frames asked when their rendering step is due
+ * (yonder_frame_rendering_next). */
+static uint64_t pending_walks, rendering_asks;
+bool __real_flow_motion_pending_in(const flow_tree_t *,bool);
+bool __wrap_flow_motion_pending_in(const flow_tree_t *tree,bool ticks) {
+    pending_walks++;
+    return __real_flow_motion_pending_in(tree,ticks);
+}
+uint64_t __real_yonder_frame_rendering_next(const yonder_frame_t *,uint64_t *);
+uint64_t __wrap_yonder_frame_rendering_next(const yonder_frame_t *frame,uint64_t *step) {
+    rendering_asks++;
+    return __real_yonder_frame_rendering_next(frame,step);
+}
+/* The frames root's retirement case: the bytes the document holds retired
+ * as the next layout begins, read once while armed, before that layout's
+ * old tree lets its pin go. */
+static bool retire_probe;
+static size_t retire_seen;
+static void retire_sample(const os64_html_document_t *doc) {
+    if(!retire_probe) return;
+    retire_seen=os64_html_retired_bytes(doc);
+    retire_probe=false;
 }
 flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env) {
+    retire_sample(doc);
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1051,8 +1160,11 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
+    if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
+    layout_delay_spend();
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
     return tree;
 }
@@ -1062,6 +1174,7 @@ flow_tree_t *__real_flow_layout_incremental(const os64_html_document_t *,const o
 flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env,const flow_tree_t *previous,const flow_reuse_inputs_t *inputs,flow_profile_t *profile,
     int64_t (*clock)(void *),void *clock_ctx) {
+    retire_sample(doc);
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1069,9 +1182,12 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
         return NULL;
     }
     if(geometry_refuse_layout) return NULL;
+    if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
+    if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
+    layout_delay_spend();
     if(budget_active && flow_incomplete(tree)) budget_partial_layouts++;
     return tree;
 }
@@ -1102,6 +1218,15 @@ static yonder_page_memory_t probe_page_memory;  /* the next probe_page's documen
 /* The window's agent's preset lines: not NULL, so a job handed none is told
  * from one handed the window's. */
 static const way_identity_t s_window_identity={.hints="sec-ch-ua: \"Window\";v=\"1\"\r\n",.language="en"};
+/* Read by probe_page for a scripted page: the page's address in place of
+ * the fixture's and a claimed record made before the host. And the frames
+ * start sweep's: whether the allocation it refuses, in the start a page's
+ * first script makes, was reached; `probe_start_cut` while the cut is armed
+ * for that start alone. */
+static const char *probe_url;
+static bool probe_diag;
+static bool probe_host_cut_reached;
+static bool probe_start_cut;
 static void probe_page(const char *html, bool scripts) {
     yonder_canvas_keeps_free(g.canvas_keeps);       /* made at a paint, as the window's close frees them */
     os64_memset(&g,0,sizeof(g));
@@ -1125,7 +1250,16 @@ static void probe_page(const char *html, bool scripts) {
     g.page.way.doc=parse_file((const uint8_t *)html,strlen(html),scripts);
     g.page.scripting=scripts;
     os64_strcopy(g.page.way.url,sizeof(g.page.way.url),"https://fixture.test/page");
-    g.page.way.model=os64_page_build(g.page.way.doc,g.page.way.url,NULL,NULL);
+    /* The host is made after the layout, whichever way the switch is set:
+     * the runtime comes at the first need (a script's turn below), and with
+     * the switch on the document and its state then join a cluster with the
+     * model and the tree's pin already borrowing them. */
+    if(scripts) {
+        if(probe_url) os64_strcopy(g.page.way.url,sizeof(g.page.way.url),probe_url);
+        if(probe_diag) g.page.diag=diag_new_claimed(g.page.way.url,1);
+        g.page.state=os64_page_state_create(g.page.way.doc,0);
+    }
+    g.page.way.model=os64_page_build(g.page.way.doc,g.page.way.url,NULL,g.page.state);
     check(g.page.way.model!=NULL,"fixture model builds");
     s_env.text=probe_text; s_env.fonts=probe_fonts; s_env.replaced_size=replaced_size;
     sheets_start(&g.page);
@@ -1137,7 +1271,7 @@ static void probe_page(const char *html, bool scripts) {
     if(scripts) {
         /* A finished document's inline scripts are queued as CONNECTED
          * scripts, in tree order: the shown page's ready list, one a turn. */
-        g.page.scripts=scripts_host(g.page.way.doc,os64_page_shared_state(g.page.way.model),
+        g.page.scripts=scripts_host(g.page.way.doc,g.page.state,
             g.page.way.url,false,++g.pages_made,g.page.diag,g.page.modern);
         for (os64_html_node_t *n=g.page.way.doc->document;n;n=(os64_html_node_t *)next_within(n,g.page.way.doc->document))
             if(os64_dom_script_kind(n)==OS64_DOM_SCRIPT_CLASSIC && os64_html_attr(n,"src")==NULL)
@@ -1166,7 +1300,7 @@ static bool attr_is(const os64_html_node_t *node, const char *name, const char *
     return a!=NULL && os64_streq(a->value,value);
 }
 static FormWidget *probe_field(const char *id) {
-    return form_widget(os64_page_control_for(page_model(&g.page),probe_id(id)));
+    return form_widget(&g.page,os64_page_control_for(page_model(&g.page),probe_id(id)));
 }
 static bool probe_text_is(const char *id, const char *text) {
     os64_html_node_t *n=probe_id(id);
@@ -1526,7 +1660,8 @@ static void script_lifecycle(void) {
 }
 static void native_refusals(void) {
     unsigned refused_model=0, refused_layout=0, survived=0;
-    for(size_t cut=1;cut<=160;cut++) {
+    // Until a cut no allocation of the rebuild meets: that rebuild completes.
+    for(size_t cut=1;;cut++) {
         probe_page("<style>h1{color:red}</style><h1 id=heading>old text</h1>"
             "<a id=old href=/old>old link</a><input id=field value=keep>",false);
         FormWidget *field=probe_field("field");
@@ -1536,9 +1671,9 @@ static void native_refusals(void) {
         os64_html_node_t *heading=probe_id("heading");
         const char *old_text=heading->first_child->text;
         check(os64_html_set_text(g.page.way.doc,heading->first_child,"new text",8)==OS64_HTML_OK,"native mutation succeeds");
-        fail_at=attempts+cut;
+        cut_arm(&engine_cut, attempts+cut);
         bool rebuilt=script_rebuild();
-        fail_at=0;
+        bool reached=cut_end(&engine_cut);
         if(!rebuilt) {
             check(g.page.tree==old_tree && os64_streq(old_text,"old text"),"failed rebuild retains usable pinned layout bytes");
             if(g.page.model_version!=os64_html_version(g.page.way.doc)) {
@@ -1553,6 +1688,7 @@ static void native_refusals(void) {
         } else survived++;
         check(probe_field("field")==field && field->u.field.cursor==2,"failure sweep preserves existing field identity/caret");
         probe_drop();
+        if(!reached) break;
     }
     check(refused_model>0 && refused_layout>0 && survived>0,"allocation sweep crosses model, layout and successful rebuild paths");
     printf("Yonder refusal cuts: model=%u layout=%u completed=%u\n",refused_model,refused_layout,survived);
@@ -1831,17 +1967,26 @@ static void tick_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A frame costs its page's own work on the counter and the paint as
+     * the loop measures it (host_paint): the counter's rate pinned as
+     * motion_cases pins it, a slow layout slow on the counter too. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kTickPage,false);
     relayout(true);
     check(motion_next()==YONDER_NEVER && tick_next()==100 && s_frames.asked,
         "ticks: what only painting reads is due for a tick, not a layout, and asks for a frame");
     int32_t field_was=g.nfw==1 ? g.fw[0]->w->bounds.x : -1;
-    uint64_t laid_began=g.motion_began;
+    uint64_t laid_began=g.page.motion.layout.began;
     g.ui.any_dirty=false;
     now_ms=600;
     frame_tick();
-    check(tick_x("t")==50 && g.ticked && g.tick_painting && g.tick_began==600 && g.motion_began==laid_began,
+    check(tick_x("t")==50 && g.page.motion.tick.had && g.page.motion.tick.painting &&
+          g.page.motion.tick.began==600 && g.page.motion.layout.began==laid_began,
         "ticks: a tick moves its element at its moment and lays nothing out");
     check(g.nfw==1 && g.fw[0]->w->bounds.x==field_was+50,
         "ticks: a control inside a frame that moved is placed again");
@@ -1849,28 +1994,30 @@ static void tick_cases(void) {
     os64_gui_rect_t d=g.ui.dirty, v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.x+d.w>=v.x+90 && d.w<v.w && d.y+d.h<=v.y+40,
         "ticks: a tick marks where its element was and is, cut to the view, and none of what is out of it");
-    clock_us+=3000; now_ms=603;
+    host_paint(3000); now_ms=603;
     motion_painted();
-    check(g.tick_us==3000 && g.tick_ended==603 && !g.tick_painting && tick_next()==606,
+    check(g.page.motion.tick.us==3000 && g.page.motion.tick.ended==603 && !g.page.motion.tick.painting &&
+          tick_next()==606,
         "ticks: a tick costs its arithmetic and its paint, and the next waits as long again after it ends");
     /* A frame answered at 616 whose tick runs at 619 ticks at 616: one
      * time a frame, the blank's, not the moment the work runs. */
     now_ms=616;
     host_frame(); now_ms=619; motion_tick(); frame_close();
-    check(g.tick_began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
-    clock_us+=30000; now_ms=646;
+    check(g.page.motion.tick.began==616,"ticks: a tick in a frame is sampled at the frame's time, not when it runs");
+    host_paint(30000); now_ms=646;
     motion_painted();
     check(tick_next()==676,"ticks: a costlier tick waits as long again after it ends");
     /* A tick not taken is a layout instead, which is that tick's frame. */
     tick_refuse=true; geometry_layout_delay=4000; now_ms=676;
-    uint64_t laid_was=g.motion_began, for_motion=s_cost.layouts_motion;
+    uint64_t laid_was=g.page.motion.layout.began, for_motion=s_cost.layouts_motion;
     frame_tick();
     tick_refuse=false; geometry_layout_delay=0;
     check(s_cost.layouts_motion==for_motion+1,
         "ticks: the record counts a tick's layout as one for animations");
-    clock_us+=2000; now_ms=678;
+    host_paint(2000); now_ms=678;
     motion_painted();
-    check(g.motion_began==laid_was && tick_x("t")==58 && g.tick_began==676 && g.tick_us==6000 &&
+    check(g.page.motion.layout.began==laid_was && tick_x("t")==58 && g.page.motion.tick.began==676 &&
+          g.page.motion.tick.us==6000 &&
           tick_next()==684,
         "ticks: a tick not taken lays the page out instead, which with its paint is the tick's frame");
     /* A whole view marked for any reason — a box's scroll among them —
@@ -1879,19 +2026,19 @@ static void tick_cases(void) {
     now_ms=685;
     os64_ui_mark_dirty(&g.ui,&g.view);
     before_paint();
-    check(tick_x("t")==59 && !g.tick_painting && g.tick_began==676,
+    check(tick_x("t")==59 && !g.page.motion.tick.painting && g.page.motion.tick.began==676,
         "ticks: a whole view marked to be painted shows the ticks at its time, and is no tick's frame");
     tick_refuse=true; now_ms=690;
     os64_ui_mark_dirty(&g.ui,&g.view);
     before_paint();
     tick_refuse=false;
-    check(g.tick_painting && g.tick_began==690 && tick_x("t")==59,
+    check(g.page.motion.tick.painting && g.page.motion.tick.began==690 && tick_x("t")==59,
         "ticks: one not taken lays out instead, as the tick's frame");
     motion_painted();
     g.page.diag=diag_new_claimed("http://t.test/",1);
     now_ms=710;
     frame_tick();
-    clock_us+=201000; now_ms=911;
+    host_paint(201000); now_ms=911;
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -1950,12 +2097,12 @@ static void tick_cases(void) {
     check(motion_next()==1000 && tick_next()==1000,"ticks: a page of both is due for both");
     now_ms=1100;
     frame_tick();
-    check(g.motion_began==1100 && !g.tick_painting && tick_x("t")==10,
+    check(g.page.motion.layout.began==1100 && !g.page.motion.tick.painting && tick_x("t")==10,
         "ticks: a layout due by then wins, and brings what ticks to its time");
     motion_painted();
     geometry_layout_delay=201000; now_ms=1200;
     frame_tick();
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     geometry_layout_delay=0;
     g.page.diag=diag_new_claimed("http://t.test/",2);
@@ -1968,14 +2115,14 @@ static void tick_cases(void) {
     g.ui.any_dirty=false;
     now_ms=1500;
     frame_tick();
-    check(tick_x("t")==50 && g.tick_began==1500,
+    check(tick_x("t")==50 && g.page.motion.tick.began==1500,
         "ticks: a page whose layouts cost too much keeps its ticking animations moving");
     check(!motion_pause_said() && strstr(g.status_text,"SOME ANIMATIONS PAUSED")!=NULL,
         "ticks: a pause said stays said while the other half's frame waits for its paint");
     d=g.ui.dirty; v=g.view.bounds;
     check(g.ui.any_dirty && d.x<=v.x && d.y<=v.y && d.x+d.w>=v.x+v.w && d.y+d.h>=v.y+v.h,
         "ticks: the canvas's owner repaints the whole view");
-    clock_us+=1000;
+    host_paint(1000);
     motion_painted();
     now_ms=1700;
     g.ui.any_dirty=false;
@@ -1999,7 +2146,7 @@ static void tick_cases(void) {
     }
     scroll_to(0,1);
     before_paint();
-    check(tick_x("t")==70 && g.tick_began==1500 && !g.tick_painting,
+    check(tick_x("t")==70 && g.page.motion.tick.began==1500 && !g.page.motion.tick.painting,
         "ticks: a scroll's paint shows the ticks at its time, and is no tick's frame");
     /* With the layouts stopped, a tick not taken stops the ticks, said
      * where it failed. */
@@ -2007,14 +2154,320 @@ static void tick_cases(void) {
     frame_tick();
     tick_refuse=false;
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(tick_next()==YONDER_NEVER && g.motion_began==1200 &&
+    check(tick_next()==YONDER_NEVER && g.page.motion.layout.began==1200 &&
           strstr(g.status_text,"No room to move the page's animations between layouts")!=NULL &&
           strstr(record,"No room to move the page's animations between layouts")!=NULL,
         "ticks: with the layouts stopped, a tick not taken stops the ticks and says so");
     yonder_diag_free(g.page.diag); g.page.diag=NULL;
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
     clock_step=0;
+}
+
+/* A FORCED WHOLE VIEW IS NO TICK'S COST, THE PAGE'S OWN (whole_forced): a
+ * paint over MOTION_COST_MS in a display frame where the page ticked, the
+ * page scrolled or laid out in it, is charged to no tick, and the page
+ * ticks on; the same paint of the tick's own parts stops it (tick_cases).
+ * The frames' are frames_motion_forced. */
+static void forced_root_scroll(void) { scroll_to(0,40); }
+static void forced_root_layout(void) { (void)relayout(true); }
+/* THE PAINT'S SCRATCH LET GO OUTSIDE ITS MEASURE (scratch_let_go): the
+ * window loop's measured paint (frame_paint_measured) on the fixture's
+ * counter, the real view_paint inside it taking `host_view_paint_us`, and
+ * each end of a paint for the scratch `host_scratch_end_us`, as a release
+ * that unmaps can on many CPUs. */
+static uint64_t host_counter_now;
+static int64_t host_view_paint_us, host_scratch_end_us;
+static unsigned host_scratch_ends;
+void yonder_scratch_paint_end(yonder_scratch_t *s);
+static uint64_t host_counter(void) { return host_counter_now; }
+static void host_counter_spend(int64_t us) {
+    host_counter_now+=((uint64_t)us*s_counter_per_ms+999)/1000;
+    clock_us+=us;
+}
+void host_scratch_paint_end(yonder_scratch_t *s) {
+    host_scratch_ends++;
+    host_counter_spend(host_scratch_end_us);
+    yonder_scratch_paint_end(s);
+}
+/* The window's paint, stood in for: the view painted whole by its real
+ * paint, forced whole or not as glass_paint takes it (whole_take). */
+static bool host_view_paint(void) {
+    os64_draw_ctx_t screen={0};
+    screen.surf.width=screen.surf.pitch_px=800; screen.surf.height=600;
+    screen.surf.pixels=os64_calloc(800u*600u,sizeof(uint32_t));
+    g.ui.dirty=g.view.bounds;
+    host_counter_spend(host_view_paint_us);
+    view_paint(&g.view,&screen,NULL);
+    os64_free(screen.surf.pixels);
+    WholeBy by;
+    os64_gui_rect_t reach;
+    return whole_take(&by,&reach);
+}
+static void tick_scratch_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    now_ms=100;
+    probe_page(kTickPage,false);
+    relayout(true);
+    /* After the probe, which starts the window afresh. */
+    g.paint_cache=yonder_paint_cache_new(32u<<20); g.paint_scratch=yonder_scratch_new();
+    s_scratch_paints=0;
+    /* A tick's paint of 2 ms, then a release past the rule. */
+    now_ms=600;
+    frame_tick();
+    bool ticked=g.page.motion.tick.painting;
+    unsigned ends=host_scratch_ends;
+    host_view_paint_us=2000; host_scratch_end_us=(int64_t)(MOTION_COST_MS+100)*1000;
+    frame_paint_measured(host_view_paint,host_counter);
+    now_ms=902;
+    motion_painted();
+    check(ticked && host_scratch_ends==ends+1 && s_scratch_paints==0 && ticks_run(&g.page) &&
+          tick_next()!=YONDER_NEVER && g.page.motion.tick.us<10000,
+          "ticks: the paint scratch let go after a tick's paint, past the rule, is charged to no tick");
+    if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    /* The mirror: the same paint's own time past the rule is charged. */
+    now_ms=1000;
+    frame_tick();
+    host_view_paint_us=(int64_t)(MOTION_COST_MS+50)*1000; host_scratch_end_us=0;
+    frame_paint_measured(host_view_paint,host_counter);
+    now_ms=1252;
+    motion_painted();
+    check(g.page.motion.tick.began==1000 && !ticks_run(&g.page) &&
+          g.page.motion.tick.us>=(uint64_t)(MOTION_COST_MS+50)*1000,
+          "ticks: a tick's paint past the rule is charged, its scratch let go after it or not");
+    probe_drop();
+    host_view_paint_us=host_scratch_end_us=0;
+    yonder_paint_cache_free(g.paint_cache); g.paint_cache=NULL;
+    yonder_scratch_free(g.paint_scratch); g.paint_scratch=NULL;
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
+}
+static void tick_forced_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    void (*const forced[])(void)={forced_root_scroll,forced_root_layout};
+    const WholeBy by[]={WHOLE_SCROLL,WHOLE_LAYOUT};
+    const char *const said[]={
+        "ticks: the page scrolled in a display frame it ticked in: the paint past the rule is charged to no tick",
+        "ticks: the page laid out in a display frame it ticked in: the paint past the rule is charged to no tick"};
+    for (int i=0;i<2;i++) {
+        now_ms=100;
+        probe_page(kTickPage,false);
+        relayout(true);
+        now_ms=600;
+        frame_tick();
+        bool ticked=g.page.motion.tick.painting;
+        uint64_t marked=s_damage_since.whole[by[i]];
+        forced[i]();
+        host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+        motion_painted();
+        check(ticked && s_damage_since.whole[by[i]]>marked && ticks_run(&g.page) && tick_next()!=YONDER_NEVER &&
+              g.page.motion.tick.us<10000,said[i]);
+        if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+        now_ms=900;
+        frame_tick();
+        host_paint(2000); now_ms=902;
+        motion_painted();
+        check(g.page.motion.tick.began==900 && ticks_run(&g.page),
+              i==0 ? "ticks: after the scroll, the page ticks at its next display frame"
+                   : "ticks: after the layout, the page ticks at its next display frame");
+        probe_drop();
+    }
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
+}
+/* A CHARGED WHOLE VIEW WINS, THE PAGE'S OWN (whole_take, backdrop_damage):
+ * a small ticking animation under a backdrop-filter as big as the view,
+ * whose tick's part the backdrop widens to the whole view at the paint,
+ * its paint past the rule: the tick stops; and with the page scrolled in
+ * the same display frame, a whole view forced beside the charged one, it
+ * stops all the same. A tick that hides a control, which libui marks
+ * without mark_whole, the page scrolled after it, stops too
+ * (motion_work_end); the mirror, the page scrolled before a tick of
+ * parts, is the scroll's, and the next display frame's parts, which
+ * nothing forced, are charged again (whole_take). A tick whose parts
+ * together cover the view,
+ * the page scrolled before it, is the scroll's too: their reach grew by
+ * no backdrop (backdrop_damage). Its paint past the rule at the
+ * next display frame, which nothing forced, stops the tick: the limit
+ * holds there. The frames' are frames_motion_charged. */
+static const char kGlassPage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes go{to{transform:translateX(100px)}}"
+    "#t{width:40px;height:20px;background:red;animation:go 1s linear infinite}"
+    "#glass{position:fixed;left:0;top:0;width:100%;height:100%;backdrop-filter:blur(2px)}"
+    "#tall{height:3000px}</style><div id=t></div><div id=glass></div><div id=tall></div>";
+/* A control an animation carries out of the view (forms_place hides it). */
+static const char kHidePage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes away{to{transform:translateY(-2000px)}}"
+    "#h{width:40px;height:20px;margin-top:100px;animation:away 1s linear infinite}"
+    "#tall{height:3000px}</style><div id=h><input id=in size=2></div><div id=tall></div>";
+/* Two fixed halves of the view whose colours tick: parts, none as big as
+ * the view, that cover it together wherever the page is scrolled. */
+static const char kHalvesPage[]="<!doctype html><style>body{margin:0}"
+    "@keyframes hue{to{background-color:blue}}"
+    "#top,#bottom{position:fixed;left:0;width:100%;height:50%;background:red;animation:hue 1s linear infinite}"
+    "#top{top:0}#bottom{top:50%}"
+    "#tall{height:3000px}</style><div id=top></div><div id=bottom></div><div id=tall></div>";
+static void tick_charged_cases(void) {
+    bool was_run=s_animations, was_reduce=s_reduce_motion;
+    s_animations=true; s_reduce_motion=false;
+    clock_step=0; geometry_layout_delay=0;
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    const char *const said[]={
+        "ticks: a tick under a backdrop as big as the view, its paint past the rule, stops",
+        "ticks: a tick under a backdrop as big as the view, scrolled in the same display frame, its paint past "
+        "the rule, stops: the charged whole view wins"};
+    for (int scrolled=0;scrolled<2;scrolled++) {
+        now_ms=100;
+        probe_page(kGlassPage,false);
+        relayout(true);
+        now_ms=600;
+        host_glass_clean();
+        frame_tick();
+        bool ticked=g.page.motion.tick.painting;
+        bool parts=!os64_ui_dirty_covers(&g.ui,g.view.bounds);
+        if (scrolled)
+            scroll_to(0,40);
+        host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+        motion_painted();
+        check(ticked && parts && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+              g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,said[scrolled]);
+        if (!ticked || !parts || ticks_run(&g.page))
+            printf("  ticked %d parts %d tick us %lu\n",(int)ticked,(int)parts,(unsigned long)g.page.motion.tick.us);
+        probe_drop();
+    }
+    /* A tick that hides a control, which libui marks by its parent, the
+     * window, and so no mark_whole: the view the work left whole charges
+     * the paint, with the page scrolled after it in the same display frame. */
+    now_ms=100;
+    probe_page(kHidePage,false);
+    relayout(true);
+    now_ms=600;
+    host_glass_clean();
+    bool shown=g.nfw==1 && !g.fw[0]->w->hidden;
+    /* The host lays out no window, so its root has no bounds and libui
+     * drops a mark of it; the window's root holds the view. */
+    os64_gui_rect_t root_was=g.root.bounds;
+    g.root.bounds=(os64_gui_rect_t){0,0,g.view.bounds.x+g.view.bounds.w,g.view.bounds.y+g.view.bounds.h};
+    frame_tick();
+    g.root.bounds=root_was;
+    bool hidden=g.nfw==1 && g.fw[0]->w->hidden;
+    scroll_to(0,40);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(shown && hidden && !ticks_run(&g.page) && g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: a tick that hides a control, scrolled after it in the same display frame, its paint past the "
+          "rule, stops");
+    if (!shown || !hidden || ticks_run(&g.page))
+        printf("  shown %d hidden %d tick us %lu\n",(int)shown,(int)hidden,(unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    /* The mirror: the page scrolled before its tick, whose parts stay
+     * parts: the view was whole when the work began, and the paint is the
+     * scroll's. */
+    now_ms=100;
+    probe_page(kTickPage,false);
+    relayout(true);
+    now_ms=600;
+    host_frame();
+    host_glass_clean();
+    scroll_to(0,40);
+    motion_tick();
+    frame_close();
+    bool ticked=g.page.motion.tick.painting;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(ticked && ticks_run(&g.page) && g.page.motion.tick.us<10000,
+          "ticks: the page scrolled before its tick in a display frame: the paint past the rule is charged to no "
+          "tick");
+    if (!ticks_run(&g.page)) printf("  tick us %lu\n",(unsigned long)g.page.motion.tick.us);
+    /* The scroll forced that paint alone: the next display frame's parts,
+     * which nothing forced, are charged their paint, and it stops the tick. */
+    now_ms=900;
+    host_frame();
+    host_glass_clean();
+    motion_tick();
+    frame_close();
+    ticked=g.page.motion.tick.began==900 && !os64_ui_dirty_covers(&g.ui,g.view.bounds);
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=1150;
+    motion_painted();
+    check(ticked && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: after the scrolled display frame, the next one's parts, nothing forced, their paint past the "
+          "rule: the tick stops");
+    if (!ticked || ticks_run(&g.page))
+        printf("  began %lu tick us %lu\n",(unsigned long)g.page.motion.tick.began,
+               (unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    /* A tick's parts that together cover the view, the page scrolled
+     * before them: none is a whole of its own, and their reach grew by no
+     * backdrop, so the paint is the scroll's. At the next display frame,
+     * which nothing forced, the same paint stops the tick. */
+    now_ms=100;
+    probe_page(kHalvesPage,false);
+    relayout(true);
+    now_ms=600;
+    host_frame();
+    host_glass_clean();
+    scroll_to(0,40);
+    uint32_t parts_was=s_damage_since.parts_tick, big_was=s_damage_since.whole[WHOLE_BIG_PART];
+    motion_tick();
+    frame_close();
+    os64_gui_rect_t reach_in;
+    bool covering=s_damage_since.parts_tick>=parts_was+2 && s_damage_since.whole[WHOLE_BIG_PART]==big_was &&
+             os64_rect_intersect(s_parts_reach,g.view.bounds,&reach_in) &&
+             reach_in.w==g.view.bounds.w && reach_in.h==g.view.bounds.h;
+    ticked=g.page.motion.tick.painting;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=850;
+    motion_painted();
+    check(covering && ticked && ticks_run(&g.page) && g.page.motion.tick.us<10000,
+          "ticks: a tick's parts covering the view together, the page scrolled before them: the paint past the "
+          "rule is the scroll's");
+    if (!covering || !ticked || !ticks_run(&g.page))
+        printf("  parts %u big %u ticked %d tick us %lu\n",s_damage_since.parts_tick-parts_was,
+               s_damage_since.whole[WHOLE_BIG_PART]-big_was,(int)ticked,(unsigned long)g.page.motion.tick.us);
+    now_ms=900;
+    host_frame();
+    host_glass_clean();
+    parts_was=s_damage_since.parts_tick;
+    motion_tick();
+    frame_close();
+    bool again=g.page.motion.tick.began==900 && s_damage_since.parts_tick>=parts_was+2 &&
+               s_damage_since.whole[WHOLE_BIG_PART]==big_was &&
+               os64_rect_intersect(s_parts_reach,g.view.bounds,&reach_in) &&
+               reach_in.w==g.view.bounds.w && reach_in.h==g.view.bounds.h;
+    host_paint((int64_t)(MOTION_COST_MS+50)*1000); now_ms=1150;
+    motion_painted();
+    check(again && !ticks_run(&g.page) && tick_next()==YONDER_NEVER &&
+          g.page.motion.tick.us>=(uint64_t)MOTION_COST_MS*1000,
+          "ticks: the same parts at the next display frame, nothing forced, their paint past the rule: the tick "
+          "stops");
+    if (!again || ticks_run(&g.page))
+        printf("  began %lu parts %u tick us %lu\n",(unsigned long)g.page.motion.tick.began,
+               s_damage_since.parts_tick-parts_was,(unsigned long)g.page.motion.tick.us);
+    probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    (void)counter_per_ms();
+    s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
 /* A LAYOUT REPAINTS WHAT IT CHANGED (YONDER_PERF.md § perf-4): a layout
@@ -2122,6 +2575,15 @@ static void motion_cases(void) {
     bool was_run=s_animations, was_reduce=s_reduce_motion;
     s_animations=true; s_reduce_motion=false;
     clock_step=0; geometry_layout_delay=0;
+    /* A page's own layout for its animations is timed on the counter
+     * (motion_own): a slow layout is slow on it too (layout_delay_spend),
+     * at a rate near a thousand million of its ticks a microsecond, at
+     * which the host's own cycles add nothing a microsecond can show. */
+    uint64_t was_cycles=s_started_cycles;
+    int64_t was_us=s_started_us;
+    s_started_us=clock_us-1000000;
+    s_started_cycles=os64_js_ledger_now()-1000000000000ull*1000;
+    layout_delay_counted=true;
     now_ms=100;
     probe_page(kMotionPage,false);
     check(g.page.timeline==NULL && motion_next()==YONDER_NEVER,
@@ -2137,7 +2599,8 @@ static void motion_cases(void) {
     now_ms=600; geometry_layout_delay=5000;
     g.laid_ms=37;
     frame_tick();
-    check(motion_x("a")==50 && g.motion_laid && g.motion_began==600 && g.motion_us==5000 &&
+    check(motion_x("a")==50 && g.page.motion.layout.had && g.page.motion.layout.began==600 &&
+          g.page.motion.layout.us==5000 &&
           os64_streq(status,g.status_text) && g.laid_ms==37,
         "motion: a tick lays the page out at its moment, quietly, and keeps what it cost apart");
     check(s_cost.layouts_motion==for_motion+1,
@@ -2158,20 +2621,21 @@ static void motion_cases(void) {
         "motion: a rest past the next blank wakes the loop a period before the blank that carries it (699.3 ms)");
     now_ms=650;
     frame_tick();
-    check(g.motion_began==616,"motion: a ring before an animation's layout is due lays nothing out");
+    check(g.page.motion.layout.began==616,"motion: a ring before an animation's layout is due lays nothing out");
     /* A frame's paint is part of its cost: a layout of 5 ms at 700 whose
-     * paint ends at 730, 30 ms of micros later, costs 35 ms and ends at
-     * 730, so the next waits until 800. */
+     * paint takes 30 ms and ends at 730 costs 35 ms and ends at 730, so
+     * the next waits until 800. */
     geometry_layout_delay=5000; now_ms=700;
     frame_tick();
-    clock_us+=30000; now_ms=730;
+    host_paint(30000); now_ms=730;
     motion_painted();
-    check(g.motion_began==700 && g.motion_us==35000 && g.motion_ended==730 && !g.motion_painting &&
+    check(g.page.motion.layout.began==700 && g.page.motion.layout.us==35000 &&
+          g.page.motion.layout.ended==730 && !g.page.motion.layout.painting &&
           motion_next()==800,
         "motion: a frame costs its layout and its paint, and ends when it is painted");
-    clock_us+=10000; now_ms=740;
+    host_paint(10000); now_ms=740;
     motion_painted();
-    check(g.motion_us==35000 && g.motion_ended==730,
+    check(g.page.motion.layout.us==35000 && g.page.motion.layout.ended==730,
         "motion: a paint with no frame before it costs nothing");
     g.covered=true;
     pictures_schedule();
@@ -2180,12 +2644,12 @@ static void motion_cases(void) {
     geometry_layout_delay=201000; now_ms=800;
     g.page.diag=diag_new_claimed("http://m.test/",1);
     frame_tick();
-    check(g.motion_began==800 && motion_next()==YONDER_NEVER,
+    check(g.page.motion.layout.began==800 && motion_next()==YONDER_NEVER,
         "motion: a page whose frame for an animation took more than MOTION_COST_MS lays out for none");
     say_laid_out(g.laid_ms);
     check(!motion_pause_said() && strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
         "motion: a frame is judged when its paint ends, not before, whatever says the line meanwhile");
-    clock_us+=30000;
+    host_paint(30000);
     motion_painted();
     bool said=motion_pause_said();
     char record[2048];
@@ -2226,7 +2690,7 @@ static void motion_cases(void) {
     geometry_refuse_layout=true;
     frame_tick();
     geometry_refuse_layout=false;
-    check(g.page.tree!=NULL && g.motion_us==UINT64_MAX && motion_next()==YONDER_NEVER,
+    check(g.page.tree!=NULL && g.page.motion.layout.us==UINT64_MAX && motion_next()==YONDER_NEVER,
         "motion: a layout for an animation that fails keeps the page and is its last");
     say_laid_out(g.laid_ms);
     check(strstr(g.status_text,"ANIMATIONS PAUSED")==NULL,
@@ -2409,11 +2873,14 @@ static void motion_cases(void) {
         "motion: while a script's change waits for its rebuild, nothing is due");
     now_ms=3100;
     frame_tick();
-    check(script_rebuild() && g.motion_us!=UINT64_MAX && motion_next()==YONDER_NEVER,
+    check(script_rebuild() && g.page.motion.layout.us!=UINT64_MAX && motion_next()==YONDER_NEVER,
         "motion: the rebuilt frame waits for paint");
     motion_painted();
     check(motion_next()==3100,"motion: after the rebuild paints, frames are due again");
     probe_drop();
+    s_started_cycles=was_cycles; s_started_us=was_us;
+    layout_delay_counted=false;
+    (void)counter_per_ms();
     s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
@@ -2697,9 +3164,9 @@ static void reclaim_browser_holders(void) {
     // widget refusal; the layout gate requires its matching document version.
     g.page.rendered_version=os64_html_version(page_doc(&g.page));
     check(page_lay_out(&g.page,800,600,g.zoom,NULL),"widget replacement layout builds");
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     forms_build();
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(g.nfw==2 && g.fw[0]==gone,"refused widget replacement retains the previous widget");
     // Release presentation/state owners before inspecting the retained widget:
     // neither an older nor a late model pin may mask its own node hold.
@@ -2791,13 +3258,13 @@ static void sheet_parse_census(void) {
     SheetParse *other=sheet_parse_new();
     const char css[]="div{margin:1px}";
     check(other!=NULL && garb_parse_sheet_text(css,strlen(css),&other->parsed)==GARB_OK,"a parse no table names");
-    ++g.page.sheets[0].source->refs;          // held by another table too: still the page's
+    ++g.page.sheets[0]->source->refs;          // held by another table too: still the page's
     census_fill(&g.page,&sheet,false);
     e=census_owner_named(&sheet,"sheets");
     check(e!=NULL && e->bytes==own && e->aside!=NULL && e->aside_count==1 &&
         e->aside_bytes==os64_arena_stats(other->parsed.arena).reserved_bytes && e->aside_bytes>0,
         "a parse no table of the page names is beside its own, and a shared one is its own");
-    sheet_parse_release(g.page.sheets[0].source);
+    sheet_parse_release(g.page.sheets[0]->source);
     sheet_parse_release(other);
     census_fill(&g.page,&sheet,false);
     e=census_owner_named(&sheet,"sheets");
@@ -2814,7 +3281,7 @@ static void stylesheet_reuse(void) {
             "<h1 id=heading>old</h1>",false);
         const char css[]="@import '/child.css'; h1{color:#123456}";
         for (int32_t i=0; i<g.page.nsheets; i++) {
-            Sheet *sheet=&g.page.sheets[i];
+            Sheet *sheet=g.page.sheets[i];
             bool child=strstr(sheet->url,"child.css")!=NULL;
             const char *text=child?"h1{font-weight:bold}":css;
             sheet->source=sheet_parse_new();
@@ -2823,24 +3290,24 @@ static void stylesheet_reuse(void) {
         }
         check(g.page.nsheets==4 && page_lay_out(&g.page,800,600,g.zoom,&g.page),"duplicate links and imports lay out");
         const void *arenas[4];
-        for(int i=0; i<4; i++) arenas[i]=g.page.sheets[i].source->parsed.arena;
+        for(int i=0; i<4; i++) arenas[i]=g.page.sheets[i]->source->parsed.arena;
         check(os64_html_set_text(g.page.way.doc,probe_id("heading")->first_child,"new",3)==OS64_HTML_OK,
             "linked sheet fixture text changes");
-        if(cut) fail_at=attempts+cut;
+        if(cut) cut_arm(&engine_cut, attempts+cut);
         bool complete=script_rebuild();
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!complete) {
             refused++;
-            check(g.page.sheets[0].source->parsed.arena==arenas[0] && g.page.sheets[0].ready,
+            check(g.page.sheets[0]->source->parsed.arena==arenas[0] && g.page.sheets[0]->ready,
                 "failed recascade keeps original linked parse");
             check(script_rebuild(),"linked parse survives failure and retry");
         }
         bool transferred=g.page.nsheets==4;
         for(int i=0; i<g.page.nsheets; i++) {
-            if(!g.page.sheets[i].source) { transferred=false; continue; }
+            if(!g.page.sheets[i]->source) { transferred=false; continue; }
             bool found=false;
-            for(int j=0; j<4; j++) found |= g.page.sheets[i].source->parsed.arena==arenas[j];
-            transferred &= found && g.page.sheets[i].ready && g.page.sheets[i].source->refs>0;
+            for(int j=0; j<4; j++) found |= g.page.sheets[i]->source->parsed.arena==arenas[j];
+            transferred &= found && g.page.sheets[i]->ready && g.page.sheets[i]->source->refs>0;
 
         }
         // An optional sheet metadata allocation can fail while geometry still
@@ -2849,7 +3316,7 @@ static void stylesheet_reuse(void) {
             check(g.page.nsheets<4,"sheet metadata refusal remains bounded");
         } else if(complete && !transferred) {
             bool omitted=false;
-            for(int i=0;i<g.page.nsheets;i++) omitted |= !g.page.sheets[i].ready;
+            for(int i=0;i<g.page.nsheets;i++) omitted |= !g.page.sheets[i]->ready;
             check(omitted,"refused import metadata may omit a sheet");
         } else {
             check(transferred,"ready duplicate parses and imports retain shared ownership");
@@ -2873,10 +3340,10 @@ static void bounded_resources(void) {
     probe_drop();
     probe_page("<script>var held=document.body;</script><script>document.body.id='later';</script>",true);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     check(scripts_host(g.page.way.doc,os64_page_shared_state(page_model(&g.page)),g.page.way.url,false,1,NULL,true)==NULL,
         "a script host the heap refuses publishes nothing");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     probe_drop();
     size_t count=4097, one=sizeof("<script></script>")-1;
     char *many=malloc(count*one+1);
@@ -3652,6 +4119,16 @@ static void input_activation(void) {
  * and libway is not asked. The page's own script defines what the link
  * calls, as a login dropdown's does. */
 static void javascript_page(const char *html, bool scripts) {
+    /* With the frames switch on, the host made with the page has the record
+     * from its start: the document is its cluster's, so no second host can
+     * be made for it. */
+    if(scripts && s_frames_switch) {
+        probe_diag=true;
+        probe_page(html,true);
+        probe_diag=false;
+        script_turn();
+        return;
+    }
     probe_page(html,scripts);
     g.page.diag=diag_new_claimed("https://fixture.test/page",1);
     if(!scripts) return;
@@ -5151,6 +5628,29 @@ static void loop_write_order(void) {
         "write: the written script's text lands before the text after it, the writer's later text behind");
     loop_drop();
 }
+/* The Window's name index (window_index.inc): built by the first script's
+ * lookup, then kept by what the parser appends and what a script writes;
+ * the build's cross-check holds every answer to a walk. Named access is
+ * the cluster binding's, so frames on alone. */
+static void loop_names_parsed(void) {
+    if (!s_frames_switch) return;
+    loop_page("<p id=out>start</p><script>var seen=[typeof later,typeof missing];</script>"
+        "<i id=later>later</i><script>document.write('<b id=written>written</b>');</script>"
+        "<script>seen.push(typeof later,typeof written,typeof missing);later.id='renamed';"
+        "seen.push(typeof later,typeof renamed);document.getElementById('out').textContent=seen.join(' ');</script>");
+    check(loop_settle() && g.page.tree!=NULL,"names: a page that reads names while it arrives");
+    check(probe_text_is("out","undefined undefined object object undefined undefined object"),
+        "names: what the parser appends and what a script writes answer by name, a renamed one by its new name");
+    loop_drop();
+    loop_page("<p id=out>start</p><script>var seen=[typeof dup];</script><u id=dup>1</u>"
+        "<script>seen.push(dup.textContent);</script><u id=dup>2</u>"
+        "<script>seen.push(dup.length,dup[1].textContent);dup[0].remove();seen.push(dup.textContent);"
+        "document.getElementById('out').textContent=seen.join(' ');</script>");
+    check(loop_settle() && g.page.tree!=NULL,"names: a page whose parser adds a second element of one name");
+    check(probe_text_is("out","undefined 1 2 2 2"),
+        "names: a name the parser adds is absent, then one element, then two, then the second alone");
+    loop_drop();
+}
 static void loop_write_src(void) {
     loop_page("<p id=out>start</p><script>document.write('<script src=\"written.js\"></scr'+'ipt>');</script>"
         "<p id=after>after</p>");
@@ -5227,8 +5727,72 @@ static void loop_write_teardown(void) {
         loop_drop();
     }
 }
+/* Two parsers open at once (LIBDOM.md § Documents of their own): while the
+ * page's parse waits for a script, a timer streams into a document a script
+ * made and moves the element it writes into the part of the page already
+ * parsed; the script it waited for writes a sheet, a measured box and a
+ * frame there and closes the stream; then the page's own parse goes
+ * on and ends. Both trees are right, and the page's model and layout see
+ * what was streamed into it. */
+static const char *box_width(void);
+static void loop_write_made(void) {
+    loop_page("<p id=out>-</p><div id=host></div><script>var d=document.implementation.createHTMLDocument('');"
+        "setTimeout(function(){d.write('<section id=m><p id=w1>one');"
+        "document.getElementById('host').appendChild(d.getElementById('m'))},10);</script>"
+        "<script src=\"slow.js\"></script><p id=after>after</p>");
+    check(loop_settle() && g.stream.stopped && nscript_jobs==1,"made write: the page waits for its script");
+    now_ms+=50;
+    const os64_html_node_t *w1=NULL;
+    check(loop_settle() && g.stream.stopped && (w1=stream_id("w1"))!=NULL && w1->parent!=NULL &&
+          w1->parent->parent==stream_id("host") && stream_id("after")==NULL,
+        "made write: a timer streams into the part of the page already parsed while the page waits");
+    check(script_land("/slow.js","d.write('<p id=w2>two</p><style>#box{width:300px}</style>"
+        "<div id=box style=\"height:10px\"></div><iframe id=f src=\"/poll\"></iframe>');"
+        "var b=document.getElementById('box');b.setAttribute('data-w',String(b.offsetWidth));d.close();"
+        "document.getElementById('out').textContent=d.readyState+' '+d.body.childNodes.length+' '+"
+        "(document.getElementById('after')===null)"),"made write: the page's script was out");
+    check(loop_settle() && g.page.tree!=NULL,"made write: the page's parse goes on and ends");
+    const os64_html_node_t *m=probe_id("m"),*w2=probe_id("w2"),*after=probe_id("after"),*host=probe_id("host");
+    check(m!=NULL && m->parent==host && w2!=NULL && w2->parent==m && probe_id("w1")!=NULL &&
+          probe_id("w1")->parent==m && after!=NULL && after->parent==host->parent,
+        "made write: the streamed nodes are where the stream left them, the page's own after its script");
+    check(probe_text_is("out","complete 0 true"),
+        "made write: the made document closed, its body empty, before the page's parse went on");
+    check(os64_streq(box_width(),"300"),"made write: a streamed sheet styles a streamed box the script measured");
+    const os64_page_t *model=page_model(&g.page);
+    int32_t link=model!=NULL && probe_id("f")!=NULL ? os64_page_link_for(model,probe_id("f")) : -1;
+    const os64_page_link_t *l=link>=0 ? os64_page_link(model,link) : NULL;
+    check(l!=NULL && l->href.url!=NULL && os64_streq(l->href.url,"http://fixture.test/poll"),
+        "made write: the streamed frame names its document as a parsed one does");
+    loop_drop();
+}
+/* A stream's scripts, run by the page: a written script never runs
+ * (LIBDOM.md § Documents of their own), so a page that streams one reads
+ * its code from `text`, gives it to a script it makes and puts that in the
+ * written one's place; the script it made runs, once, after the script
+ * that connected it. */
+static void loop_write_made_script(void) {
+    loop_page("<p id=out>-</p><p id=ran>-</p><div id=host></div><script>"
+        "var d=document.implementation.createHTMLDocument('');"
+        "d.write('<section id=m><script>window.streamed=(window.streamed||0)+1<\\/script><p id=w>w</p></section>');"
+        "d.close();var host=document.getElementById('host');host.appendChild(d.getElementById('m'));"
+        "var old=host.querySelector('script'),was=typeof streamed,code=old.text;"
+        "var made=document.createElement('script');made.text=code;old.replaceWith(made);"
+        "document.getElementById('out').textContent=was+' '+(code==='window.streamed=(window.streamed||0)+1')+' '+"
+        "(made.text===code);"
+        "setTimeout(function(){document.getElementById('ran').textContent=String(window.streamed)},0);</script>");
+    check(loop_settle() && g.page.tree!=NULL,"made script: the page that streamed a script is parsed");
+    check(probe_text_is("out","undefined true true"),
+        "made script: the written script did not run when it moved into the page, and its text is its code");
+    now_ms+=10;
+    check(loop_settle() && probe_text_is("ran","1"),"made script: a script given that text ran, once");
+    loop_drop();
+}
 static void loop_write_cases(void) {
     loop_write_order();
+    loop_write_made();
+    loop_write_made_script();
+    loop_names_parsed();
     loop_write_src();
     loop_write_refused();
     loop_write_cut();
@@ -5438,6 +6002,8 @@ static void loop_handler_runtime_at_click(void) {
      * that already has one costs a few KiB. */
     size_t before=live_bytes;
     input_click_at("h");
+    /* Either way the switch is set: with it on, the cluster the document and
+     * its state join then, after its layout and model, comes with it. */
     check(probe_text_is("h","clicked") && live_bytes>before+100*1024,
         "loop: the runtime is made by the click, the first event an attribute names");
     loop_drop();
@@ -5659,7 +6225,7 @@ static void loop_view_history_short(void) {
         loop_page(page);
         if(!loop_settle() || g.page.tree==NULL) { check(false,"history short: the page arrives"); loop_drop(); return; }
         size_t start=attempts;
-        if(cut) fail_at=attempts+cut;
+        if(cut) cut_arm(&engine_cut, attempts+cut);
         input_click_at("a");
         view_turns();
         if(!cut) check(g.way.depth==1 && g.way.ahead==1 && os64_streq(g.page.way.url,"http://fixture.test/one#r"),
@@ -5667,7 +6233,9 @@ static void loop_view_history_short(void) {
         moved+=g.way.depth>0;
         click_back(NULL,NULL);            // a person's traversal, under the same cut
         view_turns();
-        fail_at=0;
+        // The run that measured the count warmed what the later runs then
+        // find made: the sweep ends at the first cut no allocation meets.
+        bool reached=cut_end(&engine_cut) || !cut;
         if(!cut) count=attempts-start;
         if(!cut) check(g.way.depth==0 && os64_streq(g.page.way.url,"http://fixture.test/final"),
                        "history short: and Back to where the page arrived");
@@ -5688,6 +6256,7 @@ static void loop_view_history_short(void) {
         }
         check(agree,"history short: the page and the window agree on the entries and the address");
         loop_drop();
+        if(!reached) break;
     }
     check(count>0 && moved>0 && asked>retired,"history short: the sweep reaches the session's allocations");
 }
@@ -5980,9 +6549,9 @@ static void loop_view_refetch_short(void) {
         loop_settle();
         view_turns();
         size_t start=attempts;
-        if(cut && cut<=clicked) fail_at=attempts+cut;
+        if(cut && cut<=clicked) cut_arm(&engine_cut, attempts+cut);
         click_back(NULL,NULL);
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!cut) clicked=attempts-start;
         if(g.stream.active)
             post_arriving("<p id=out>-</p><script src=wait.js></script><script>document.getElementById('out')"
@@ -5992,15 +6561,17 @@ static void loop_view_refetch_short(void) {
         // and run (a compile that runs out of memory is an exception,
         // libjs patch 0010). Landing `wait.js` is the worker's, and is not.
         start=attempts;
-        if(cut>clicked) fail_at=attempts+(cut-clicked);
+        if(cut>clicked) cut_arm(&engine_cut, attempts+(cut-clicked));
         loop_settle();
-        size_t settled=attempts-start, left=fail_at>attempts ? fail_at-attempts : 0;
-        fail_at=0;
+        // A cut the settle did not reach is carried past `wait.js`, which
+        // is not cut: ended here uncounted, armed again below for the rest.
+        size_t armed=cut_armed_at(&engine_cut), settled=attempts-start, left=armed>attempts ? armed-attempts : 0;
+        (void)cut_end(&engine_cut);
         script_land("wait.js","0");
         start=attempts;
-        if(left) fail_at=attempts+left;
+        if(left) cut_arm(&engine_cut, attempts+left);
         loop_settle();
-        fail_at=0;
+        cut_disarm(&engine_cut);
         if(!cut) arrived=settled+(attempts-start);
         view_turns();
         // A page whose own script could not write its answer under the
@@ -6634,7 +7205,7 @@ static void loop_modern(void) {
 static void stream_motion(void) {
     stream_window();
     now_ms=5000;
-    g.motion_laid=true; g.motion_us=UINT64_MAX;
+    g.page.motion.layout.had=true; g.page.motion.layout.us=UINT64_MAX;
     start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     static const char page[]="<!doctype html><style>@keyframes slide{to{margin-left:100px}}"
         "#a{animation:slide 1s infinite}</style><div id=a>x</div>";
@@ -6643,7 +7214,7 @@ static void stream_motion(void) {
     stream_post_body((const uint8_t *)page,strlen(page),YONDER_STREAM_CHUNK);
     stream_post_verdict(true,OS64_FETCH_OK,"");
     while(stream_turn()) {}
-    check(g.page.tree!=NULL && g.page.timeline!=NULL && !g.motion_laid && motion_next()==5000,
+    check(g.page.tree!=NULL && g.page.timeline!=NULL && !g.page.motion.layout.had && motion_next()==5000,
         "motion: an arriving page starts its animations at the layout that shows it, judged by its own cost");
     stream_window_drop();
 }
@@ -7066,13 +7637,104 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
     selected.browser_jobs = fixture_browser_jobs;
     return __real_yonder_scripts_new(doc, state, &selected);
 }
+/* The frames switch's admission (frames_root_cases): the next N refused
+ * BAD_ARGUMENT, unconsumed, as the door refuses an origin it will not take.
+ * The two counts are the start's rows with no standalone twin, so the
+ * refusal sweep can show it reached each: an admission that consumed the
+ * document and state and made no binding, and a root context that consumed
+ * the binding and was discarded (the binding departed). */
+static int frames_refuse_admission;
+static unsigned frames_consumed_unbound, frames_consumed_discarded;
+os64_dom_admission_t __real_os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *,
+    os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
+    const way_origin_t *, const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
+os64_dom_admission_t __wrap_os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *cluster,
+    os64_js_realm_t *realm, os64_html_document_t *doc, os64_page_state_t *state, const os64_dom_options_t *options,
+    const way_origin_t *origin, const os64_dom_web_audio_provider_t *provider, const os64_dom_audio_live_t *live,
+    os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_admission > 0) {
+        frames_refuse_admission--;
+        outcome->status = OS64_JS_BAD_ARGUMENT;
+        return (os64_dom_admission_t){0};
+    }
+    os64_dom_admission_t a = __real_os64_dom_create_in_realm_with_origin_and_audio(cluster, realm, doc, state,
+                                                                                  options, origin, provider, live,
+                                                                                  outcome);
+    if (a.consumed && a.binding == NULL) frames_consumed_unbound++;
+    return a;
+}
+/* The next finishes of a departed binding refused, as a runtime that will
+ * not go quiet refuses one: the binding stays departed and unfinished,
+ * for the cluster's drain. */
+static int frames_refuse_finish;
+os64_js_status_t __real_os64_dom_depart_finish(os64_dom_t *, os64_js_outcome_t *);
+os64_js_status_t __wrap_os64_dom_depart_finish(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_finish > 0) {
+        frames_refuse_finish--;
+        outcome->status = OS64_JS_BUSY;
+        return OS64_JS_BUSY;
+    }
+    return __real_os64_dom_depart_finish(dom, outcome);
+}
+/* Each ask of a binding when its storage commits next, counted, so a case
+ * can say what the loop's storage turn costs. */
+static unsigned storage_due_asks;
+uint64_t __real_os64_dom_storage_due(const os64_dom_t *);
+uint64_t __wrap_os64_dom_storage_due(const os64_dom_t *dom)
+{
+    storage_due_asks++;
+    return __real_os64_dom_storage_due(dom);
+}
+/* The next replaces of a context's binding refused, as a busy context
+ * refuses one: nothing changes, and the candidate is the caller's. */
+static int frames_refuse_replace;
+os64_js_status_t __real_os64_dom_context_replace(os64_dom_context_t *, uint64_t, os64_dom_t *, os64_js_outcome_t *);
+os64_js_status_t __wrap_os64_dom_context_replace(os64_dom_context_t *context, uint64_t expected,
+                                                 os64_dom_t *candidate, os64_js_outcome_t *outcome)
+{
+    if (frames_refuse_replace > 0) {
+        frames_refuse_replace--;
+        outcome->status = OS64_JS_BUSY;
+        return OS64_JS_BUSY;
+    }
+    return __real_os64_dom_context_replace(context, expected, candidate, outcome);
+}
+os64_dom_context_result_t __real_os64_dom_context_create(os64_dom_cluster_t *, os64_dom_context_t *, os64_dom_t *,
+    const os64_html_node_t *, const char *, os64_js_outcome_t *);
+os64_dom_context_result_t __wrap_os64_dom_context_create(os64_dom_cluster_t *cluster, os64_dom_context_t *parent,
+    os64_dom_t *initial, const os64_html_node_t *frame_element, const char *name, os64_js_outcome_t *outcome)
+{
+    os64_dom_context_result_t r = __real_os64_dom_context_create(cluster, parent, initial, frame_element, name,
+                                                                 outcome);
+    if (r.consumed && r.context == NULL) frames_consumed_discarded++;
+    /* The start sweep cuts only the start: once the root context is made,
+     * the script it was made for runs uncut. */
+    if (probe_start_cut && r.context != NULL) {
+        probe_host_cut_reached = cut_end(&engine_cut);
+        probe_start_cut = false;
+    }
+    return r;
+}
 static os64_js_runtime_t *teardown_fixture_runtime;
+/* Runtimes made, so a case can count the ones a page made; and the next
+ * makes refused, as a runtime that cannot be made is. */
+static unsigned js_runtimes_made;
+static int js_create_refusals;
 os64_js_status_t __wrap_os64_js_create_with_teardown(const os64_js_config_t *config,
     os64_js_teardown_policy_t policy, const char *abi, os64_js_runtime_t **out,
     os64_js_outcome_t *outcome)
 {
+    if (js_create_refusals > 0) {
+        js_create_refusals--;
+        *out = NULL;
+        *outcome = (os64_js_outcome_t){.status = OS64_JS_HOST_FAILURE};
+        os64_strcopy(outcome->message, sizeof(outcome->message), "no runtime for the case");
+        return OS64_JS_HOST_FAILURE;
+    }
     os64_js_status_t result = __real_os64_js_create_with_teardown(config, policy, abi, out, outcome);
-    if (result == OS64_JS_OK) teardown_fixture_runtime = *out;
+    if (result == OS64_JS_OK) { teardown_fixture_runtime = *out; js_runtimes_made++; }
     return result;
 }
 
@@ -7114,6 +7776,15 @@ static void reporting_teardown(void)
     check(teardown_log_count == 1, "clean next-page retirement emits no additional reclaimed-leak log");
 }
 
+/* Whether a sheet whose address ends in `tail` is out. */
+static bool sheet_asked(const char *tail) {
+    for(int i=0;i<nsheet_jobs;i++) {
+        yonder_sheet_job_t *job=sheet_jobs[i].job;
+        size_t n=strlen(job->url), t=strlen(tail);
+        if(n>=t && strcmp(job->url+n-t,tail)==0) return true;
+    }
+    return false;
+}
 /* The worker's answer to the sheet job whose address ends with `tail`: the
  * sheet `css`, or NULL for a fetch that failed. False when no such job is
  * out. */
@@ -7179,7 +7850,7 @@ static void sheets_wait_cases(void) {
           os64_streq(box_width(),"300"),
         "sheets: the sheet lands, and the script measures the styled box");
     check(sheet_submits==submits+1,"sheets: one job for the sheet across the page's life, from the stop to the arrival");
-    check(g.page.nsheets==1 && g.page.sheets[0].ready && flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
+    check(g.page.nsheets==1 && g.page.sheets[0]->ready && flow_box_for(g.page.tree,probe_id("box"))->rect.w==300,
         "sheets: the arrived page has the sheet the stream sent for, in its cascade");
     loop_drop();
     /* A link in the first slice is sent for after that slice, with no
@@ -7264,7 +7935,7 @@ static void sheets_wait_cases(void) {
     check(loop_settle() && g.page.tree!=NULL && flow_box_for(g.page.tree,probe_id("box"))->rect.w==120,
         "sheets: a style a script adds applies and one it removes does not");
     int added=0;
-    for(int32_t e=0;e<g.page.nsheets;e++) added+=g.page.sheets[e].node!=NULL;
+    for(int32_t e=0;e<g.page.nsheets;e++) added+=g.page.sheets[e]->node!=NULL;
     check(added==2,"sheets: each style element has one entry, however many looks found it");
     loop_drop();
     /* Found out of document order, applied in it: the style a script puts
@@ -7274,6 +7945,59 @@ static void sheets_wait_cases(void) {
         "<div id=box style='height:10px'></div><script></script><p>tail</p>");
     check(loop_settle() && g.page.tree!=NULL && flow_box_for(g.page.tree,probe_id("box"))->rect.w==200,
         "sheets: the cascade takes the sheets in document order, not the order they were found");
+    loop_drop();
+    /* A table past one block of entries: the last sheet in the document
+     * is in the cascade of a page with more sheets than a block holds, and
+     * still is when a script puts as many again above it, which is what a
+     * page does that copies a template carrying its own style elements. */
+    {
+        static char many[64*1024];
+        int more=SHEETS_BLOCK+6;
+        size_t at=0;
+        for(int i=0;i<more;i++)
+            at+=(size_t)snprintf(many+at,sizeof(many)-at,"<style>.n%d{color:red}</style>",i);
+        snprintf(many+at,sizeof(many)-at,"<style id=last>#box{width:300px}</style>"
+            "<div id=box style='height:10px'></div><script>setTimeout(function(){"
+            "var last=document.getElementById('last');for(var i=0;i<%d;i++){var s=document.createElement('style');"
+            "s.textContent='.m'+i+'{color:blue}';last.parentNode.insertBefore(s,last);}},10);</script><p>tail</p>",more);
+        loop_page(many);
+        const flow_box_t *box=loop_settle() && g.page.tree!=NULL ? flow_box_for(g.page.tree,probe_id("box")) : NULL;
+        int ready=0;
+        for(int32_t e=0;e<g.page.nsheets;e++) ready+=g.page.sheets[e]->ready && g.page.sheets[e]->at==e;
+        check(box!=NULL && box->rect.w==300 && g.page.nsheets==more+1 && ready==more+1,
+            "sheets: a page with more sheets than a block of its table has every one in its cascade");
+        now_ms+=50; script_turn();
+        box=g.page.tree!=NULL ? flow_box_for(g.page.tree,probe_id("box")) : NULL;
+        ready=0;
+        for(int32_t e=0;e<g.page.nsheets;e++) ready+=g.page.sheets[e]->ready && g.page.sheets[e]->at==e;
+        check(box!=NULL && box->rect.w==300 && g.page.nsheets==2*more+1 && ready==2*more+1,
+            "sheets: as many again put above the last by a script leave it in the cascade");
+        loop_drop();
+    }
+    /* A url() in a sheet is resolved against that sheet's address, which
+     * is found by the entry the winning rule's cascade input is: here a
+     * linked sheet in a directory of its own, below an inline one. */
+    loop_page("<style>p{margin:0}</style><link rel=stylesheet href=dir/a.css>"
+        "<div id=box style='height:10px'></div><script></script><p>tail</p>");
+    {
+        /* The fake pool keeps one job: the picture's takes the trip's
+         * slot, so the trip's is held here and released at the end. */
+        void *trip=pool_work.job;
+        bool landed=loop_settle() && sheet_land("dir/a.css","#box{background:url(pic.gif)}") && loop_settle() &&
+            g.page.tree!=NULL;
+        if(landed) css_pictures(&g.page);
+        bool beside_sheet=false, beside_page=false;
+        for(int32_t k=0;k<g.page.npics;k++) {
+            beside_sheet=beside_sheet || os64_streq(g.page.pics[k].url,"http://fixture.test/dir/pic.gif");
+            beside_page=beside_page || os64_streq(g.page.pics[k].url,"http://fixture.test/pic.gif");
+        }
+        check(landed && g.page.nsheets==2 && beside_sheet && !beside_page,
+            "sheets: a url() in the second sheet is resolved against that sheet's address");
+        if(pool_work.job!=NULL && pool_work.job!=trip) {
+            pool_work.release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work));
+        }
+        if(trip!=NULL && pool_work.job!=trip) yonder_trip_release(trip,NULL);
+    }
     loop_drop();
     /* The end of the parse looks again: a style below the last script is
      * in the table DOMContentLoaded measures against. */
@@ -7685,21 +8409,21 @@ static void svg_cache_window_cases(void)
     bool old_dark=s_dark;
     s_dark=false;
     yonder_svg_pixels_t image={0};
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xffff0000,"SVG cache: image starts with its light media values");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     s_dark=true;
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xff0000ff,"SVG cache: image dark media gets fresh pixels");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     stats=yonder_svg_cache_stats(g.page.svg_cache);
     s_dark=false;
-    check(svg_picture_pixels(&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
+    check(svg_picture_pixels(&g.page,&g.page.pics[0],(os64_gui_rect_t){0,0,64,32},&image) &&
           image.pixels[16*64+32]==0xffff0000 &&
           yonder_svg_cache_stats(g.page.svg_cache).rasterizations==stats.rasterizations &&
           yonder_svg_cache_stats(g.page.svg_cache).raster.hits==stats.raster.hits+1,
           "SVG cache: restoring image media reuses the matching earlier variant");
-    svg_picture_pixels_free(&image);
+    svg_picture_pixels_free(&g.page,&image);
     s_dark=old_dark;
     probe_drop();
 }
@@ -7959,13 +8683,13 @@ static void stand_in_paint_cases(void)
     check((px[(size_t)300*800+0]&0xffffffu)!=0xffffffu,"stand-in: a canvas is outlined at its edge");
     const flow_box_t *box=flow_box_for(g.page.tree,probe_id("c"));
     char text[128]="";
-    if(box!=NULL) stand_in_text(box,text,sizeof(text));
+    if(box!=NULL) stand_in_text(&g.page,box,text,sizeof(text));
     check(os64_streq(text,"Canvas: not supported"),"stand-in: a canvas's label says it is not supported");
     os64_free(px); probe_drop();
 
     probe_page("<!doctype html><iframe id=f src=/poll></iframe>",true);
     box=flow_box_for(g.page.tree,probe_id("f")); text[0]='\0';
-    if(box!=NULL) stand_in_text(box,text,sizeof(text));
+    if(box!=NULL) stand_in_text(&g.page,box,text,sizeof(text));
     check(os64_streq(text,"Frame: https://fixture.test/poll"),"stand-in: a frame's label names its document");
     px=stand_in_shot();
     check((px[(size_t)100*800+150]&0xffffffu)==0xf0f0f0u,"stand-in: a frame keeps its panel");
@@ -8508,7 +9232,7 @@ static void diag_picture_case(void) {
     g.page.diag=diag_new_claimed("http://x.test/",1);
     for(int i=0;i<5;i++) g.page.pics[i].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=5;
-    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page_serial};
+    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
     yonder_picture_t gone={.status=OS64_IMAGE_UNKNOWN_FORMAT,.format="svg"};
     picture_arrived(&job,&gone);
     job.index=1;
@@ -8545,7 +9269,7 @@ static void diag_picture_case(void) {
     /* A picture of a page already gone takes nothing to zero: no write. */
     int writes=fake_writes;
     yonder_picture_job_t *stale=os64_calloc(1,sizeof(*stale));
-    *stale=job; stale->generation=g.page_serial-1;
+    *stale=job; stale->generation=g.page.identity-1;
     reaped(0,stale,NULL);
     check(fake_writes==writes,"diag: a picture that settles nothing writes nothing");
     bool all_failed=true;
@@ -8604,7 +9328,7 @@ static void diag_cookies_case(void) {
     g.page.diag=diag_new_claimed("http://x.test/",2);
     g.page.pics[0].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=1;
-    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page_serial};
+    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
     job.hooks.cookies_short=(way_cookies_short_t){2,"x.test"};
     yonder_picture_t missing={.status=OS64_IMAGE_NO_FILE,.why="HTTP 404"};
     picture_arrived(&job,&missing);
@@ -8624,7 +9348,7 @@ static void diag_picture_unshown_case(void) {
     g.page.pics[0].state=PIC_WAITING;
     g.page.waiting=g.page.in_flight=1;
     g.page.kept_bytes=PICTURES_KEPT_MAX;
-    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page_serial};
+    yonder_picture_job_t job={.kind=YONDER_JOB_PICTURE,.index=0,.generation=g.page.identity};
     yonder_picture_t big={.status=OS64_IMAGE_OK,.cost=1};
     picture_arrived(&job,&big);
     g.page.pics[1].state=PIC_QUEUED; g.page.next_pic=1; g.page.waiting=1;
@@ -8668,7 +9392,7 @@ static void diag_picture_workerless_case(void) {
     yonder_diag_missing(g.page.diag,"element","canvas",1);
     yonder_picture_job_t *last=os64_calloc(1,sizeof(*last));
     yonder_picture_t *whole=os64_calloc(1,sizeof(*whole));
-    last->kind=YONDER_JOB_PICTURE; last->index=0; last->generation=g.page_serial;
+    last->kind=YONDER_JOB_PICTURE; last->index=0; last->generation=g.page.identity;
     whole->status=OS64_IMAGE_OK;
     g.page.pics[0].moves=false;     /* sized: its arrival moves nothing */
     reaped(0,last,whole);
@@ -8889,23 +9613,25 @@ static void diag_fact_short_case(void) {
     yonder_diag_t *d=yonder_diag_new("http://fixture.test/",1,0);
     static char text[8192];
     yonder_diag_fact(d,"kept","first");
-    fail_at=attempts+1;
+    cut_arm(&engine_cut, attempts+1);
     yonder_diag_fact(d,"kept","second");
-    fail_at=0;
+    cut_disarm(&engine_cut);
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nkept: no memory to write this line\n")!=NULL,"diag: a value with no memory to keep is said to be gone");
     yonder_diag_fact(d,"kept","third");
     yonder_diag_render(d,text,sizeof(text));
     check(strstr(text,"\nkept: third\n")!=NULL,"diag: and the next value that fits is the line again");
     unsigned empty=0;
-    for(size_t cut=1;cut<=6;cut++) {
+    // Until a cut no allocation of the new fact meets, which writes it whole.
+    for(size_t cut=1;;cut++) {
         char key[16]; snprintf(key,sizeof(key),"new%u",(unsigned)cut);
-        fail_at=attempts+cut;
+        cut_arm(&engine_cut, attempts+cut);
         yonder_diag_fact(d,key,"value");
-        fail_at=0;
+        bool reached=cut_end(&engine_cut);
         yonder_diag_render(d,text,sizeof(text));
         char empty_line[32]; snprintf(empty_line,sizeof(empty_line),"\n%s: \n",key);
         empty+=strstr(text,empty_line)!=NULL;
+        if(!reached) break;
     }
     check(empty==0,"diag: a new fact short of memory is never an empty line");
     yonder_diag_free(d);
@@ -8998,7 +9724,7 @@ static void diag_style_case(void) {
     probe_page(html,false);
     free(html);
     g.page.diag=diag_new_claimed("http://big.test/",1);
-    const garb_parsed_t *sheet=g.page.nsheets==1 ? &g.page.sheets[0].source->parsed : NULL;
+    const garb_parsed_t *sheet=g.page.nsheets==1 ? &g.page.sheets[0]->source->parsed : NULL;
     size_t parsed=sheet!=NULL ? os64_arena_stats(sheet->arena).used_bytes : 0;
     bool whole=sheet!=NULL && !sheet->incomplete;
     for(int i=0;i<8 && whole;i++) {
@@ -9233,7 +9959,7 @@ static void diag_picture_moves_case(void) {
     g.pictures_moved=true;
     yonder_picture_job_t *job=os64_calloc(1,sizeof(*job));
     yonder_picture_t *got=os64_calloc(1,sizeof(*got));
-    job->kind=YONDER_JOB_PICTURE; job->index=0; job->generation=g.page_serial;
+    job->kind=YONDER_JOB_PICTURE; job->index=0; job->generation=g.page.identity;
     got->status=OS64_IMAGE_OK;
     reaped(0,job,got);
     char name[64]; yonder_diag_file_name(g.page.diag,name,sizeof(name));
@@ -9386,20 +10112,39 @@ static void diag_page_cases(void) {
     text=diag_file("/tmp/diag",name);
     check(!has(text,"MISSING element canvas"),"diag: supported canvases remain absent from missing elements at departure");
 
-    /* A frame's document is not loaded into it, and an embed makes no box:
-     * both are recorded. An object shows its fallback and is not. */
-    loop_page("<p>x</p><iframe src=/poll></iframe><iframe></iframe><embed src=a.swf>"
-        "<object data=b.swf>fallback</object>");
+    /* A frame that is a stand-in (frames off, and a sandboxed one whatever
+     * the switch) has its document offered as a link, and an embed makes
+     * no box: both are recorded. A frame showing its document in its box
+     * is not, and nor is an object, which shows its fallback. */
+    loop_page("<p>x</p><iframe src=/poll></iframe><iframe></iframe><iframe sandbox src=/poll></iframe>"
+        "<embed src=a.swf><object data=b.swf>fallback</object>");
     check(loop_settle() && g.page.tree!=NULL,"diag: a page with frames, an embed and an object arrives");
     yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
-    check(has(text,"MISSING element iframe (2)\n") && has(text,"MISSING element embed (1)\n") &&
-        !has(text,"MISSING element object"),
-        "diag: frames and embeds are recorded as drawn as nothing, an object with its fallback is not");
+    const char *stand_ins = s_frames_switch ? "MISSING element iframe (1)\n" : "MISSING element iframe (3)\n";
+    check(has(text,stand_ins) && has(text,"MISSING element embed (1)\n") && !has(text,"MISSING element object"),
+        s_frames_switch
+        ? "diag: frames on, a sandboxed frame, a stand-in, and an embed are recorded as drawn as nothing; "
+          "the frames showing their documents and an object with its fallback are not"
+        : "diag: frames off, every frame, a stand-in, and an embed are recorded as drawn as nothing; an "
+          "object with its fallback is not");
     check(!has(text,"unsupported"),"diag: a frame, whose stand-in takes a click to its document, is never unsupported");
     loop_drop();
     text=diag_file("/tmp/diag",name);
-    check(has(text,"MISSING element iframe (2)\n") && has(text,"MISSING element embed (1)\n"),
+    check(has(text,stand_ins) && has(text,"MISSING element embed (1)\n"),
         "diag: looking again at departure counts the frames and the embed once");
+
+    /* A page whose one wall would be its frame: with frames on the frame
+     * shows its document, and the page is clean, its badge with it. */
+    loop_page("<p>x</p><iframe src=/poll></iframe>");
+    check(loop_settle() && g.page.tree!=NULL,"diag: a page with one frame arrives");
+    yonder_diag_file_name(g.page.diag,name,sizeof(name)); text=diag_file("/tmp/diag",name);
+    if (s_frames_switch)
+        check(!has(text,"MISSING") && g.badge_text[0]=='\0' && g.badge.hidden,
+              "diag: frames on, a frame showing its document is no MISSING line, and the badge counts nothing");
+    else
+        check(has(text,"MISSING element iframe (1)\n") && !strcmp(g.badge_text,"MISSING 1"),
+              "diag: frames off, the frame's stand-in is a MISSING line, and the badge counts it");
+    loop_drop();
 
     /* With Modern Web off a canvas is the page's failure, one line however many
      * there are, a script's own among them; with scripts off it is its
@@ -9436,8 +10181,10 @@ static void diag_page_cases(void) {
 
     loop_modern_off=false;
 
-    /* An address that spells a token keeps it out of the plain lines. */
-    stream_window(); g.scripts_on=true;
+    /* An address that spells a token keeps it out of the plain lines. The
+     * task budget is the settings' (1 to 60 s), which a runtime made with
+     * the page (the frames switch) is made with. */
+    stream_window(); g.scripts_on=true; g.script_ms=5000;
     start_trip("http://fixture.test/FAILED/MISSING",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
     seq=yonder_diag_seq(g.stream.diag);
     {
@@ -9948,11 +10695,11 @@ static void diag_keep_cases(void) {
             snprintf(passed,sizeof(passed),"/tmp/kept/p.test-%04u.txt",1u);
             snprintf(taken,sizeof(taken),"/tmp/kept/p.test-%04u.txt",2u);
             yonder_diag_t *d=yonder_diag_new("http://p.test/",1,0);
-            if(how==0) fail_at=attempts+1;
+            if(how==0) cut_arm(&engine_cut, attempts+1);
             if(how==1) fake_fail_write_at=passed;
             if(how==2) fake_fail_close_at=passed;
             int64_t got=d!=NULL ? yonder_diag_claim(d,"/tmp/kept",false) : -9;
-            fail_at=0; fake_fail_write_at=fake_fail_close_at=NULL;
+            cut_disarm(&engine_cut); fake_fail_write_at=fake_fail_close_at=NULL;
             char what[160]; snprintf(what,sizeof(what),"claim: %s is no claim; its file goes and the next number is claimed",
                                      kHow[how]);
             check(got==0 && yonder_diag_seq(d)==2 && fake_text(passed)==NULL &&
@@ -10150,9 +10897,17 @@ static void web_page_scripted(const char *html, bool scripts) {
     g.page.diag=diag_new_claimed(g.page.way.url,1);
     check(g.page.diag!=NULL && page_lay_out(&g.page,800,600,g.zoom,&g.page),"web fonts: the page laid out on its record");
     g.pool=(os64_work_pool_t *)&pool_fake; pool_open=true;
-    webfonts_feed(true);
+    webfonts_feed(&g.page,&s_web,true);
 }
 static void web_page(const char *html) { web_page_scripted(html,false); }
+/* Stands in for a layout of the page in progress: its cascade, and the
+ * entry each of its inputs is as the page's table keeps it. */
+static void laying_as_page(void) {
+    static int32_t entry[SHEETS_BLOCK];
+    int32_t n=g.page.nsheets<SHEETS_BLOCK ? g.page.nsheets : SHEETS_BLOCK;
+    for(int32_t at=0; at<n; at++) entry[at]=g.page.sheets[at]->input_entry;
+    s_laying.cascade=g.page.cascade; s_laying.entry=entry; s_laying.entries=n;
+}
 static void web_drop(void) {
     webfonts_leave();
     pool_open=false; g.pool=NULL;
@@ -10193,7 +10948,11 @@ static void whole_view_cases(void) {
     mark_whole(WHOLE_SCRIPT,false);
     mark_whole(WHOLE_SCROLL,true);
     check(s_whole_by==WHOLE_SCRIPT && g.ui.any_dirty,"whole views: the first whole mark since the paint names it");
+    check(s_whole_forced && !s_whole_charged,"whole views: a whole mark by a script forces the paint");
+    s_whole_forced=false;
     cost_reset();
+    /* The paint says what covered the view: its mark, the parts that
+       reached across it, else libui's own marks. */
     paint_counted(&view,1,WHOLE_SCRIPT,(os64_gui_rect_t){0,0,0,0});
     paint_counted(&view,1,WHOLE_PARTS,view);
     paint_counted(&view,1,WHOLE_PARTS,small);
@@ -10317,7 +11076,7 @@ static void paint_cost_cases(void) {
     cost_reset();
     diag_paint(&g.page);
     yonder_diag_render(g.page.diag,rec,sizeof(rec));
-    check(strstr(rec,"\npaint: nothing painted in 0.0 s; 0 ticks, 0 schedules; too short a span to time; 0 layouts, 0 of them for animations, 0 of those repainting only what they changed; ")!=NULL &&
+    check(strstr(rec,"\npaint: nothing painted in 0.0 s; 0 ticks, 0 schedules; too short a span to time; 0 layouts, 0 of them for animations, 0 of those repainting only what they changed, 0 of them frames'; ")!=NULL &&
           strstr(rec,"paint stages")==NULL,
           "paint counts: nothing painted says so, and a span too short to time has no stages");
     check(lay_out_page(&g.page,800,600) && s_cost.layouts==1 && s_cost.total[PS_LAYOUTS]>0,
@@ -10340,7 +11099,7 @@ static void paint_cost_cases(void) {
     diag_paint(&g.page);
     yonder_diag_render(g.page.diag,rec,sizeof(rec));
     check(strstr(rec,"\npaint: 2 paints in 1000.0 s (1 whole views), 3.0 Mpx of the view; 4 ticks, 5 schedules; "
-                     "the main loop busy 75%; 3 layouts, 2 of them for animations, 1 of those repainting only what they changed; frames late at most 0 ms, 0 more than 30 ms; the display's frames: 0 asked for, 0 answered, 0 refreshes skipped; the longest wait 0 ms; no paint cache; no kept drawings; 0 script tasks: 0 scripts, 0 timers, 0 events; 0 canvas marks, 0 form control marks; 0 bells taken; the ticker not running; deadlines already past when handed to it: settle 0, "
+                     "the main loop busy 75%; 3 layouts, 2 of them for animations, 1 of those repainting only what they changed, 0 of them frames'; frames late at most 0 ms, 0 more than 30 ms; the display's frames: 0 asked for, 0 answered, 0 refreshes skipped; the longest wait 0 ms; no paint cache; no kept drawings; 0 script tasks: 0 scripts, 0 timers, 0 events; 0 canvas marks, 0 form control marks; 0 bells taken; the ticker not running; deadlines already past when handed to it: settle 0, "
                      "arrival 0, stream 0, timers 0, pictures 0, frames 0, downloads 0\n")!=NULL &&
           strstr(rec,", schedule (a call) 1.0 (0.0)")!=NULL &&
           strstr(rec,"paint stages: ms a paint (most): render 12.0 (13.0), view 10.0 (0.0)")!=NULL &&
@@ -11097,7 +11856,7 @@ static void webfont_cases(void) {
     {
         uint64_t shared=first_text_font();
         const char *why;
-        while(webfonts_add("https://fixture.test/filler",&why) >= 0) {
+        while(webfonts_add(&s_web,&g.page,"https://fixture.test/filler",&why) >= 0) {
             s_web.files[s_web.nfiles-1].state=WF_FAILED; s_web.waiting--;
         }
         os64_js_outcome_t out;
@@ -11213,9 +11972,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(0,&faces[0],px,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&s_web,0,&faces[0],999,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -11224,7 +11983,7 @@ static void webfont_cases(void) {
     web_page("<style>@font-face{font-family:Web;src:url(w.ttf)}p{font-family:Web}</style><p>hello");
     {
         const char *why;
-        int32_t late=webfonts_add("https://fixture.test/late.ttf",&why);
+        int32_t late=webfonts_add(&s_web,&g.page,"https://fixture.test/late.ttf",&why);
         os64_html_pin_t pins[512]; size_t n=0;
         while(n<512 && (pins[n]=os64_html_pin(g.page.way.doc))!=0) n++;
         s_web.moved=true;
@@ -11237,7 +11996,7 @@ static void webfont_cases(void) {
                       "<p id=t>hello</p><script>document.getElementById('t').textContent='changed'</script>",true);
     {
         const char *why;
-        int32_t late=webfonts_add("https://fixture.test/late.ttf",&why);
+        int32_t late=webfonts_add(&s_web,&g.page,"https://fixture.test/late.ttf",&why);
         os64_js_outcome_t out;
         check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK,"web fonts: a script changes the page");
         os64_page_t *model=os64_page_rebuild(page_model(&g.page));
@@ -11337,16 +12096,17 @@ static void webfont_cases(void) {
      * to be. */
     {
         unsigned short_said=0;
-        for(size_t cut=1;cut<=400;cut++) {
+        // Until a cut no allocation of the layout meets.
+        for(size_t cut=1;;cut++) {
             web_page("<style>@font-face{font-family:Web;src:url(w.ttf)}</style>"
                      "<p style='font-family:Aa'>a</p><p style='font-family:Bb'>b</p>");
             /* A fresh record, so the lines are this layout's alone. */
             yonder_diag_free(g.page.diag);
             g.page.diag=diag_new_claimed(g.page.way.url,1);
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             bool laid=lay_out_page(&g.page,800,600);
             diag_fonts(&g.page);
-            fail_at=0;
+            bool reached=cut_end(&engine_cut);
             static char rec[16384];
             yonder_diag_render(g.page.diag,rec,sizeof(rec));
             bool told=strstr(rec,"not kept")!=NULL;
@@ -11360,6 +12120,7 @@ static void webfont_cases(void) {
                   missing_told,
                   "web fonts: short of memory, the record never claims the cap and says what it lost");
             web_drop();
+            if(!reached) break;
         }
         check(short_said>0,"web fonts: the memory sweep reaches the families' own allocations");
     }
@@ -11374,11 +12135,12 @@ static void webfont_cases(void) {
         for(int i=1;i<40;i++) at+=(size_t)snprintf(page+at,sizeof(page)-at,",F%d",i);
         snprintf(page+at,sizeof(page)-at,"}</style><p>hello");
         unsigned silent=0, reached=0;
-        for(size_t cut=1;cut<=300;cut++) {
+        // Until a cut no allocation of the layout meets.
+        for(size_t cut=1;;cut++) {
             web_page(page);
-            fail_at=attempts+cut;
+            cut_arm(&engine_cut, attempts+cut);
             bool laid=lay_out_page(&g.page,800,600);
-            fail_at=0;
+            bool refused=cut_end(&engine_cut);
             diag_fonts(&g.page);
             static char rec[32768];
             yonder_diag_render(g.page.diag,rec,sizeof(rec));
@@ -11387,6 +12149,7 @@ static void webfont_cases(void) {
             reached+=strstr(rec,"families not kept: no memory for them")!=NULL;
             silent+=laid && strstr(rec,"\nfont family F39: ")==NULL && !told;
             web_drop();
+            if(!refused) break;
         }
         check(silent==0 && reached>0,"web fonts: a list's scratch short of memory is said on the record");
         /* Every lookup's scratch failing through one layout, which goes on
@@ -11426,9 +12189,9 @@ static void webfont_cases(void) {
     {
         WebFontFamilies t={0};
         webfonts_served(&t,"First",5,WF_SERVED_NONE,"Test Sans");
-        fail_at=attempts+1;
+        cut_arm(&engine_cut, attempts+1);
         webfonts_served(&t,"Gone",4,WF_SERVED_NONE,"Test Sans");
-        fail_at=0;
+        cut_disarm(&engine_cut);
         check(t.n==1 && t.short_of_memory && !t.full,
               "web fonts: a family with no memory to keep flags its table, and is not taken for the cap");
         webfonts_families_free(&t);
@@ -11698,7 +12461,7 @@ static void webfont_cases(void) {
         flow_family_name_t web={"Web",3};
         flow_family_list_t ask={.names=&web,.count=1,.generic=FLOW_GENERIC_SERIF};
         os64_text_font_t *const *list; size_t n; os64_font_face_info_t info;
-        s_laying.cascade=g.page.cascade; s_laying.entry=g.page.cascade_entry;
+        laying_as_page();
         int32_t files=s_web.nfiles; uint32_t handles=(uint32_t)s_web.nhandles;
         check(page_fonts(&other,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK &&
               s_web.nfiles==files && (uint32_t)s_web.nhandles==handles && strcmp(info.family,"Test Serif")==0,
@@ -11706,7 +12469,7 @@ static void webfont_cases(void) {
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK &&
               strcmp(info.family,"Test Sans")==0,
               "web fonts: the shown page draws its own face");
-        s_laying.cascade=NULL; s_laying.entry=NULL;
+        s_laying.cascade=NULL; s_laying.entry=NULL; s_laying.entries=0;
         os64_html_document_free(other.way.doc);
     }
     web_drop();
@@ -11844,7 +12607,7 @@ static void webfont_cases(void) {
         s_web.moved=true;
         pictures_settle();
         check(s_web.moved,"web fonts: a refused size asks for its one retry");
-        webfonts_feed(false);           /* an arrival's feed between: no second retry */
+        webfonts_feed(&g.page,&s_web,false); /* an arrival's feed between: no second retry */
         pictures_settle();
         check(!s_web.moved,"web fonts: refused again, the fallback stands");
         /* In the same geometry, another size refused for room is another
@@ -11852,9 +12615,9 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&s_web,0,&faces[0],77,&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
-            webfonts_feed(true);
+            webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
         }
         /* Another size is another first refusal: zoomed, it gets its own. */
@@ -11889,12 +12652,12 @@ static void webfont_cases(void) {
         flow_family_name_t names[]={{"test serif",10},{"Web",3}};
         flow_family_list_t ask={.names=names,.count=2,.generic=FLOW_GENERIC_SERIF};
         os64_text_font_t *const *list; size_t n; os64_font_face_info_t info, second;
-        s_laying.cascade=g.page.cascade; s_laying.entry=g.page.cascade_entry;
+        laying_as_page();
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK && n>=3 &&
               os64_text_font_info(list[1],&second)==OS64_FONT_OK && strcmp(info.family,"Test Serif")==0 &&
               strcmp(second.family,"Test Sans")==0,
               "web fonts: the system face, then the page face named after it, then the fallbacks");
-        s_laying.cascade=NULL; s_laying.entry=NULL;
+        s_laying.cascade=NULL; s_laying.entry=NULL; s_laying.entries=0;
     }
     yonder_diag_render(g.page.diag,record,sizeof(record));
     check(strstr(record,"MISSING font test")==NULL,"web fonts: a second system family named is not missing");
@@ -11910,10 +12673,10 @@ static void webfont_cases(void) {
         names[34]=(flow_family_name_t){"test sans",9};
         flow_family_list_t ask={.names=names,.count=35,.generic=FLOW_GENERIC_SERIF};
         os64_text_font_t *const *list; size_t n; os64_font_face_info_t info;
-        s_laying.cascade=g.page.cascade; s_laying.entry=g.page.cascade_entry;
+        laying_as_page();
         check(page_fonts(&g.page,&ask,false,false,16,&list,&n,&info)==OS64_FONT_OK && strcmp(info.family,"Test Sans")==0,
               "web fonts: a system family named past 32 names is found");
-        s_laying.cascade=NULL; s_laying.entry=NULL;
+        s_laying.cascade=NULL; s_laying.entry=NULL; s_laying.entries=0;
         web_drop();
     }
     /* A face in a linked sheet resolves against the sheet. */
@@ -11932,7 +12695,7 @@ static void webfont_cases(void) {
     /* Leaving the page cancels what is out; a file for a page gone is let go. */
     web_page("<style>@font-face{font-family:Web;src:url(web.ttf)}p{font-family:Web}</style><p>hello");
     yonder_webfont_job_t *stale=os64_calloc(1,sizeof(*stale));
-    *stale=*font_jobs[0].job; stale->generation=g.page_serial+1;
+    *stale=*font_jobs[0].job; stale->generation=g.page.identity+1;
     yonder_webfont_t *late=os64_calloc(1,sizeof(*late));
     reaped(0,stale,late);
     check(s_web.files[0].state==WF_WAITING && s_web.waiting==1,"web fonts: another page's file is let go");
@@ -12000,7 +12763,7 @@ static void webfont_cases(void) {
     os64_html_set_text(g.page.way.doc,probe_id("late")->first_child,"\xe4\xb8\xad",3);
     check(script_rebuild() && s_layout_resources.fonts>revision && !last_graft_profile.reused,
           "graft fonts: late text meeting a loadable face moves the revision and lays out whole");
-    webfonts_feed(true);
+    webfonts_feed(&g.page,&s_web,true);
     check(web_file("https://fixture.test/cjk.ttf")>=0 && nfont_jobs==1,"graft fonts: and the face is asked for");
     check(font_land("cjk.ttf","A",NULL),"graft fonts: the late face lands");
     pictures_settle();
@@ -12062,12 +12825,15 @@ static bool store_look(void *opaque, const char *key, size_t key_length, const c
     l->right=l->value!=NULL && value!=NULL && strlen(l->value)==value_length && !memcmp(l->value,value,value_length);
     return false;
 }
-static bool store_holds(const char *key, const char *value) {
-    int f=fake_file(STORE_FILE);
+static bool store_holds_in(const char *file, const char *key, const char *value) {
+    int f=fake_file(file);
     if(f<0) return false;
     StoreLook l={key,value,false,false};
     if(!os64_dom_storage_walk(fake_files[f].data,fake_files[f].len,store_look,&l)) return false;
     return value==NULL ? !l.found : l.found && l.right;
+}
+static bool store_holds(const char *key, const char *value) {
+    return store_holds_in(STORE_FILE,key,value);
 }
 static void storage_window_cases(void) {
     fake_reset();
@@ -12383,11 +13149,10 @@ static void storage_disk_cases(void) {
             yonder_storage_t *sw=yonder_storage_new("/tmp/profile");
             if(yonder_storage_commit(sw,area?S:L,origin,kOne,strlen(kOne),NULL)!=OS64_DOM_STORAGE_OK) { whole=false; break; }
             size_t before=live;
-            attempts=0; fail_at=cut;
+            attempts=0; cut_arm(&engine_cut, cut);
             os64_dom_storage_status_t status=yonder_storage_commit(sw,area?S:L,origin,kTwo,strlen(kTwo),NULL);
             int64_t loaded=yonder_storage_load(sw,area?S:L,origin,out,sizeof(out));
-            swept=attempts<cut;
-            fail_at=0;
+            swept=!cut_end(&engine_cut);
             const char *want=status==OS64_DOM_STORAGE_OK ? kTwo : kOne;
             if(status!=OS64_DOM_STORAGE_OK && status!=OS64_DOM_STORAGE_FAILED) whole=false;
             if(area==0 && (!store_holds("k",status==OS64_DOM_STORAGE_OK ? "2" : "1") || fake_temps()!=0)) whole=false;
@@ -12687,9 +13452,9 @@ static void cookie_file_cases(void) {
     jar=way_jar_new();
     k=yonder_cookies_new(jar,"/tmp/profile",YONDER_COOKIES_ON);
     cookie_file_seed("k.test\tFALSE\t/\tFALSE\t1800000000\tsid\tkept\nk.test\tFALSE\t/\tFALSE\t1800000000\tother\t2\n");
-    fail_at=attempts+2;                 /* the file's bytes, then the follow's line */
+    cut_arm(&engine_cut, attempts+2);                 /* the file's bytes, then the follow's line */
     yonder_cookies_look(k);
-    fail_at=0;
+    cut_disarm(&engine_cut);
     check(strstr(cookie_sent(jar),"other=2")==NULL,"cookie file: a follow short of memory takes nothing");
     yonder_cookies_look(k);
     check(strstr(cookie_sent(jar),"other=2")!=NULL,"cookie file: and the next look reads the file again");
@@ -13120,6 +13885,7 @@ static void clipped_control_cases(void) {
 #include "test_yonder_browser_jobs.inc"
 #include "test_yonder_document.inc"
 #include "test_yonder_load_events.inc"
+#include "test_yonder_page_tree.inc"
 
 /* The window's name: the page's title through fit_title. A control
  * character the page spells is a '?', never a byte the kernel would log
@@ -13644,9 +14410,9 @@ static void blob_picture_sweep(void)
         job->blob = os64_dom_blob_hold(blob);
         void *out = NULL;
         size_t before = attempts;
-        fail_at = cut == 0 ? 0 : attempts + cut;
+        cut_arm(&engine_cut, cut == 0 ? 0 : attempts + cut);
         int64_t r = yonder_picture_run(job, picture_cancel, NULL, &out);
-        fail_at = 0;
+        cut_disarm(&engine_cut);
         if (cut == 0) {
             allocations = attempts - before;
             check(r == 1 && out != NULL && ((yonder_picture_t *)out)->encoded != NULL,
@@ -13728,7 +14494,7 @@ static void style_preload_cases(void)
         check(g.page.nsheets == 0 && g.page.preloads->bytes == strlen(css),
               "style preload: retained no-store response has not applied CSS");
         script_turn();
-        check(g.page.nsheets == 1 && g.page.sheets[0].waiting && nsheet_jobs == 1 && nfake_requests == 1,
+        check(g.page.nsheets == 1 && g.page.sheets[0]->waiting && nsheet_jobs == 1 && nfake_requests == 1,
               "style preload: onload activation queues parsing without another fetch");
         check(style_worker_land("/s.css", false), "style preload: activation worker consumes retained bytes");
         script_turn();
@@ -13744,7 +14510,7 @@ static void style_preload_cases(void)
     loop_page("<link id=pre rel=preload as=style href=pending.css><img id=box width=1920 height=1080><script>0</script>");
     check(loop_settle() && g.page.preloads && nsheet_jobs == 1, "style preload: pending request exists");
     check(os64_html_set_attr(g.page.way.doc, probe_id("pre"), "rel", "stylesheet", 10) == OS64_HTML_OK &&
-          script_rebuild() && g.page.nsheets == 1 && g.page.sheets[0].waiting && nsheet_jobs == 1,
+          script_rebuild() && g.page.nsheets == 1 && g.page.sheets[0]->waiting && nsheet_jobs == 1,
           "style preload: a consumer joins an in-flight request across a stylesheet rebuild");
     check(style_worker_land("/pending.css", true) && nsheet_jobs == 1,
           "style preload: pending handoff queues its parse");
@@ -13783,7 +14549,7 @@ static void style_preload_cases(void)
         check(style_worker_land("/fail.css", false), "style preload: failure is handed to the activated consumer");
         script_turn();
         check(probe_text_is("out", failure == 2 ? "EE" : "LE") && nfake_requests == requests &&
-              g.page.nsheets == 1 && !g.page.sheets[0].ready,
+              g.page.nsheets == 1 && !g.page.sheets[0]->ready,
               "style preload: fetch load and CSS failure differ; failure handoff never refetches");
         check(os64_html_set_attr(g.page.way.doc, probe_id("out"), "title", "changed", 7) == OS64_HTML_OK &&
               script_rebuild() && nsheet_jobs == 0 && nfake_requests == requests,
@@ -14679,12 +15445,6450 @@ static void mse_switch_cases(void)
     s_mse = was;
 }
 
+/* The page's root in a cluster (IFRAME.md F.7.1), both ways: with the
+ * switch on the window is the root context's proxy and the page still
+ * navigates by its own links, forms and location; with it off there is no
+ * context. Both ways the runtime comes at the page's first need, after its
+ * layout. Then the frames switch's own rows: the origin, and every way the
+ * start a page's first script makes can fail, each freeing what it made. */
+static bool frames_record_has(const char *line) {
+    static char record[8192];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    return strstr(record,line)!=NULL;
+}
+static void frames_root_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[160];
+    /* The page twice, the heap counted after the first: the window keeps
+     * what a page's text and layout first use (main checks it all freed). */
+    size_t before = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) before = live;
+        probe_page("<p id=out>-</p><script>"
+            "document.getElementById('out').textContent=[window===globalThis,self===window,top===window,"
+            "parent===window,frames===window,length,frameElement===null,document.defaultView===window].join(',');"
+            "</script>",true);
+        script_turn();
+        snprintf(name,sizeof(name),"frames root (%s): the window reads as one object, a root with no frames",mode);
+        check(probe_text_is("out","true,true,true,true,true,0,true,true"),name);
+        snprintf(name,sizeof(name),"frames root (%s): a context exactly when the switch is on",mode);
+        check((yonder_scripts_context(g.page.scripts)!=NULL)==s_frames_switch,name);
+        probe_drop();
+    }
+    snprintf(name,sizeof(name),"frames root (%s): teardown frees every cluster and returns the heap",mode);
+    check(s_kept==NULL && live==before,name);
+
+    /* A page with scripts on and no script makes no runtime, whichever way
+     * the switch is set: its host waits for a first need that never comes. */
+    unsigned made = js_runtimes_made;
+    probe_page("<p id=out>plain</p><a href=/x>x</a>",true);
+    for (int i = 0; i < 4; i++) script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): a page with no script makes no runtime",mode);
+    check(js_runtimes_made == made && yonder_scripts_context(g.page.scripts) == NULL && s_kept == NULL,name);
+    probe_drop();
+
+    /* A page whose first need is its script's turn, after its layout, makes
+     * exactly one runtime, and with the switch on the root context then. */
+    const char *ran = "<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>";
+    made = js_runtimes_made;
+    probe_page(ran,true);
+    snprintf(name,sizeof(name),"frames root (%s): a page builds and lays out with no runtime",mode);
+    check(js_runtimes_made == made && yonder_scripts_context(g.page.scripts) == NULL,name);
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): its first need after layout makes exactly one runtime",mode);
+    check(js_runtimes_made == made + 1 && probe_text_is("out","ran") &&
+          (yonder_scripts_context(g.page.scripts) != NULL) == s_frames_switch,name);
+    probe_drop();
+
+    /* A `javascript:` address on a page with no script is the first need. */
+    made = js_runtimes_made;
+    probe_page("<p id=out>-</p>",true);
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): a javascript: address is the first need, and runs",mode);
+    check(js_runtimes_made == made &&
+          yonder_scripts_address(g.page.scripts,"javascript:void(document.getElementById('out').textContent='ran')",NULL) &&
+          script_turn() && probe_text_is("out","ran") && js_runtimes_made == made + 1 &&
+          (yonder_scripts_context(g.page.scripts) != NULL) == s_frames_switch,name);
+    probe_drop();
+    snprintf(name,sizeof(name),"frames root (%s): the address's cluster is freed with the page",mode);
+    check(s_kept == NULL,name);
+
+    /* Navigation away before any need: the departed host runs nothing and
+     * makes nothing, and the page's drop returns the heap. */
+    made = js_runtimes_made;
+    before = live;
+    probe_page(ran,true);
+    page_departs();
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): a page left before its first need makes no runtime",mode);
+    check(js_runtimes_made == made && probe_text_is("out","-") && yonder_scripts_context(g.page.scripts) == NULL,name);
+    probe_drop();
+    snprintf(name,sizeof(name),"frames root (%s): and its drop returns the heap",mode);
+    check(s_kept == NULL && live == before,name);
+
+    /* Scripts turned off and on: before the first need the host goes with
+     * no runtime made; after it, with its cluster, which the page's drop
+     * frees. */
+    for (int need = 0; need < 2; need++) {
+        made = js_runtimes_made;
+        probe_page(ran,true);
+        if (need) script_turn();
+        settings_use(YONDER_AGENT,false,5);
+        snprintf(name,sizeof(name),"frames root (%s): scripts off %s the first need frees the host",mode,need ? "after" : "before");
+        check(g.page.scripts == NULL && js_runtimes_made == made + (unsigned)need &&
+              probe_text_is("out", need ? "ran" : "-"),name);
+        settings_use(YONDER_AGENT,true,5);
+        script_turn();
+        snprintf(name,sizeof(name),"frames root (%s): on again %s it, nothing runs until the page is read again",mode,need ? "after" : "before");
+        check(g.scripts_on && js_runtimes_made == made + (unsigned)need,name);
+        probe_drop();
+        snprintf(name,sizeof(name),"frames root (%s): the page's drop frees every cluster (%s the need)",mode,need ? "after" : "before");
+        check(s_kept == NULL,name);
+    }
+
+    /* The retirement path after a late join: the first script gives the
+     * text a block of its own, which the layout after it pins; the second
+     * replaces that text and a node, and the pin holds the old block until
+     * the turn's next layout, whose old tree lets it go. */
+    probe_page("<p id=out>old text</p><p id=gone>gone</p>"
+        "<script>document.getElementById('out').firstChild.data='first text';</script>"
+        "<script>var o=document.getElementById('out');o.firstChild.data='second text';"
+        "var n=document.createElement('p');n.textContent='new';document.getElementById('gone').replaceWith(n);"
+        "</script>",true);
+    script_turn();
+    retire_seen = 0;
+    retire_probe = true;
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): text replaced under a pin is retired until the next layout",mode);
+    check(!retire_probe && retire_seen > 0 && probe_text_is("out","second text") && probe_id("gone") == NULL,name);
+    snprintf(name,sizeof(name),"frames root (%s): and that layout's old tree lets the blocks go",mode);
+    check(os64_html_retired_bytes(g.page.way.doc) == 0,name);
+    retire_probe = false;
+    probe_drop();
+
+    probe_page("<a id=go href=/gone>go</a>",true);
+    script_turn();
+    input_click_at("go");
+    snprintf(name,sizeof(name),"frames root (%s): a link the person clicks is followed",mode);
+    check(status_says("background workers"),name);
+    probe_drop();
+
+    probe_page("<form id=f action=/sent><button id=send>send</button></form>",true);
+    script_turn();
+    input_click_at("send");
+    snprintf(name,sizeof(name),"frames root (%s): a form the person submits is sent",mode);
+    check(status_says("background workers"),name);
+    probe_drop();
+
+    probe_page("<p id=out>-</p><script>location.href='/next';</script>",true);
+    script_turn();
+    snprintf(name,sizeof(name),"frames root (%s): the page's own location.href navigates",mode);
+    check(status_says("background workers"),name);
+    probe_drop();
+    snprintf(name,sizeof(name),"frames root (%s): every cluster is freed after pages that navigate",mode);
+    check(s_kept==NULL,name);
+    if (!s_frames_switch) return;
+
+    /* A file's page has no tuple origin: its binding's is an opaque token
+     * of its own cluster, which equals itself, so a message to '/' arrives
+     * (a standalone binding's opaque origin equals nothing). */
+    probe_url = "file:///tmp/page.html";
+    probe_page("<p id=out>-</p><script>"
+        "addEventListener('message',function(e){document.getElementById('out').textContent=e.origin+' '+(e.source===window)});"
+        "postMessage('x','/');</script>",true);
+    probe_url = NULL;
+    for (int i = 0; i < 4; i++) script_turn();
+    check(probe_text_is("out","null true"),"frames root: a file's page is an opaque origin that equals itself");
+    probe_drop();
+
+    /* The door refusing the tuple: asked again as an opaque origin, which
+     * a message the page sends itself carries, and the record says why. */
+    probe_diag = true;
+    frames_refuse_admission = 1;
+    probe_page("<p id=out>-</p><script>"
+        "addEventListener('message',function(e){document.getElementById('out').textContent=e.origin});"
+        "postMessage('x','*');</script>",true);
+    for (int i = 0; i < 4; i++) script_turn();
+    check(frames_refuse_admission == 0 && yonder_scripts_context(g.page.scripts) != NULL &&
+          probe_text_is("out","null") && frames_record_has("tuple-refused; read as opaque"),
+          "frames root: a tuple the door refuses is read as opaque, with one FAILED line");
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    /* Refused both ways: no binding, the page read without its scripts,
+     * its cluster gone at once since it never took the document. */
+    frames_refuse_admission = 2;
+    probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
+    script_turn();
+    check(frames_refuse_admission == 0 && yonder_scripts_context(g.page.scripts) == NULL && s_kept == NULL &&
+          probe_text_is("out","-") && !frames_record_has("tuple-refused") &&
+          frames_record_has("FAILED script https://fixture.test/page#inline-1: the runtime failed (this page runs without script)"),
+          "frames root: an admission refused both ways leaves the page its document, without scripts, and the record says so");
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag = false;
+    check(s_kept==NULL,"frames root: the origin rows free every cluster");
+
+    /* EVERY ALLOCATION OF THE START A PAGE'S FIRST SCRIPT MAKES, REFUSED IN
+     * TURN (the engine, the Kept entry, the cluster, the binding, the root
+     * context, and what each makes), after the layout, so the document and
+     * state join with the model and the tree's pin borrowing them: the page
+     * reads with or without its scripts, never in between, and its drop
+     * frees the cluster whichever row failed. */
+    unsigned rows = 0, without = 0;
+    frames_consumed_unbound = frames_consumed_discarded = 0;
+    /* Once uncut first: the window's text keeps the glyphs a page that ran
+     * its script lays out, which the heap count must not read as the cut's. */
+    probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
+    script_turn();
+    check(probe_text_is("out","ran"),"frames start: the page runs its script uncut");
+    probe_drop();
+    for (size_t cut = 1; cut <= 4000; cut++) {
+        before = live;
+        probe_page("<p id=out>-</p><script>document.getElementById('out').textContent='ran'</script>",true);
+        probe_start_cut = true;
+        probe_host_cut_reached = false;
+        cut_arm(&engine_cut, attempts + cut);
+        script_turn();
+        if (probe_start_cut) {
+            probe_host_cut_reached = cut_end(&engine_cut);
+            probe_start_cut = false;
+        }
+        bool reached = probe_host_cut_reached;
+        bool scripted = yonder_scripts_context(g.page.scripts) != NULL;
+        if (!scripted) without++;
+        snprintf(name,sizeof(name),"frames start refusal %zu: the page runs its script exactly when its context was made",cut);
+        check(probe_text_is("out", scripted ? "ran" : "-"), name);
+        probe_drop();
+        snprintf(name,sizeof(name),"frames start refusal %zu: its drop frees the cluster and returns the heap",cut);
+        check(s_kept==NULL && live==before, name);
+        if (!reached) break;
+        rows++;
+    }
+    printf("frames start: %u allocations refused in turn, %u left the page without scripts; "
+           "%u admissions consumed with no binding, %u root contexts consumed and discarded\n",
+           rows, without, frames_consumed_unbound, frames_consumed_discarded);
+    check(rows > 0 && without > 0, "frames start: the sweep reached the start's allocations");
+    check(frames_consumed_unbound > 0, "frames start: the sweep reached an admission consumed with no binding");
+    check(frames_consumed_discarded > 0, "frames start: the sweep reached a root context consumed and discarded");
+}
+
+/* A FRAME IS BORN AND DEPARTS (IFRAME.md F.7.4 and F.7.6; yonder.c § Frames):
+ * the lifecycle's rows with the switch on, and with it off a page with
+ * iframes that makes no Page for them. `code` runs as one task of the page
+ * on screen (a javascript: address, so no `%` in it), after the load steps
+ * its frames owe that run no script of theirs (frames_loads_drain): a
+ * person's address comes long after those, and the rotation would
+ * otherwise hand the turn to one of them. */
+static bool frames_load_owed(const Page *root) {
+    for (const Page *c=frames_next_in(root,root);c!=NULL;c=frames_next_in(root,c))
+        if ((c->frame_events_owed&FRAME_OWES_DOM_LOADED)==0 && frame_owed_due(c,now_ms)) return true;
+    return false;
+}
+/* The page on screen's turns until no frame of it owes a load step other
+ * than its DOMContentLoaded and what runs before it. */
+static void frames_loads_drain(void) {
+    for (int i=0;i<256 && frames_load_owed(&g.page);i++) (void)script_turn();
+}
+static bool frames_js(const char *code) {
+    char address[8192];
+    frames_loads_drain();
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    return yonder_scripts_address(g.page.scripts,address,NULL) && script_turn();
+}
+static int frames_children(const Page *p) {
+    int n=0;
+    for (const Page *c=p->first_child;c!=NULL;c=c->next_sibling) n++;
+    return n;
+}
+static Page *frames_of(Page *p, const char *id) {
+    for (Page *c=p->first_child;c!=NULL;c=c->next_sibling) {
+        const os64_html_attr_t *a=c->frame!=NULL ? os64_html_attr(c->frame,"id") : NULL;
+        if (a!=NULL && os64_streq(a->value,id) && !c->frame_going) return c;
+    }
+    return NULL;
+}
+static void frames_child_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[200];
+    size_t left_busy, left = yonder_scripts_frames_left(&left_busy);
+
+    /* Birth by the parser, scripts on and off; a page with no iframe walks
+     * nothing, and a turn with nothing placed walks nothing. */
+    for (int scripts = 0; scripts < 2; scripts++) {
+        /* The page once first, the heap counted after: the window keeps
+         * what a page's text and layout first use (frames_root_cases'). */
+        probe_page("<p id=out>-</p><iframe id=a></iframe><div><iframe id=b name=bee></iframe></div>",scripts==1);
+        frames_turn();
+        probe_drop();
+        uint64_t walks = s_frames_walks;
+        probe_page("<p id=out>-</p><p>none</p>",scripts==1);
+        frames_turn(); frames_turn();
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): a page with no iframe walks nothing and has no frame",
+                 mode,scripts?"on":"off");
+        check(s_frames_walks==walks && g.page.first_child==NULL && os64_html_iframe_placed(g.page.way.doc)==0,name);
+        probe_drop();
+        size_t before = live;
+        probe_page("<p id=out>-</p><iframe id=a></iframe><div><iframe id=b name=bee></iframe></div>",scripts==1);
+        frames_turn();
+        uint64_t walked = s_frames_walks;
+        frames_turn();
+        Page *a = frames_of(&g.page,"a"), *b = frames_of(&g.page,"b");
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): the parser's iframes are born, P, by the end of the pass",
+                 mode,scripts?"on":"off");
+        check(s_frames_switch ? frames_children(&g.page)==2 && a!=NULL && b!=NULL && a->way.doc!=NULL &&
+                                a->state!=NULL && a->frame_host==NULL && !a->frame_refused &&
+                                os64_streq(a->way.url,"about:blank") && a->parent==&g.page &&
+                                a->frame_doc==g.page.way.doc
+                              : g.page.first_child==NULL,name);
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): a turn with nothing placed walks nothing",
+                 mode,scripts?"on":"off");
+        check(s_frames_walks==walked,name);
+        probe_drop();
+        snprintf(name,sizeof(name),"frames child (%s, scripts %s): the page's drop frees its frames and returns the heap",
+                 mode,scripts?"on":"off");
+        check(live==before,name);
+    }
+    if (!s_frames_switch) {
+        probe_page("<p id=out>-</p><iframe id=a></iframe><script>"
+            "document.getElementById('out').textContent=String(document.getElementById('a').contentWindow)</script>",true);
+        script_turn(); frames_turn();
+        check(probe_text_is("out","null") && g.page.first_child==NULL,
+              "frames child (frames off): a touched iframe has no window and no Page");
+        probe_drop();
+        return;
+    }
+
+    /* A sandboxed or srcdoc iframe gets no Page, and no window when touched. */
+    probe_page("<p id=out>-</p><iframe id=sb sandbox></iframe><iframe id=sd srcdoc='<p>x</p>'></iframe>"
+               "<iframe id=ok></iframe>",true);
+    frames_turn();
+    check(frames_children(&g.page)==1 && frames_of(&g.page,"ok")!=NULL,
+          "frames child: a sandboxed or srcdoc iframe is born no Page");
+    check(frames_js("document.getElementById('out').textContent=[document.getElementById('sb').contentWindow===null,"
+                    "document.getElementById('sd').contentWindow===null].join(',')") &&
+          probe_text_is("out","true,true") && frames_children(&g.page)==1,
+          "frames child: and touched, it is refused a window");
+    probe_drop();
+
+    /* Birth by script and by a timer with no relayout, then the touch. */
+    probe_page("<p id=out>-</p><script>"
+        "var f=document.createElement('iframe');f.id='s';document.body.appendChild(f);"
+        "setTimeout(function(){var t=document.createElement('iframe');t.id='t';document.body.appendChild(t)},10)"
+        "</script>",true);
+    script_turn(); frames_turn();
+    check(frames_of(&g.page,"s")!=NULL && frames_of(&g.page,"s")->frame_host==NULL && frames_of(&g.page,"t")==NULL,
+          "frames child: an iframe a script appends is born by the end of its pass, untouched");
+    flow_tree_t *tree = g.page.tree;
+    os64_js_outcome_t fired;
+    now_ms = yonder_scripts_timer_next(g.page.scripts);
+    check(yonder_scripts_timer_fire(g.page.scripts,now_ms,&fired),"frames child: the timer fires");
+    frames_turn();
+    check(frames_of(&g.page,"t")!=NULL,"frames child: an iframe a timer appends is born by the end of its pass");
+    check(g.page.tree==tree,"frames child: with no relayout");
+    check(frames_js("var w=document.getElementById('s').contentWindow;"
+                    "document.getElementById('out').textContent=[w!==null,w.parent===window,w.document.URL,"
+                    "frames.length,frames[0]===w].join(',')") &&
+          probe_text_is("out","true,true,about:blank,2,true"),
+          "frames child: the touch makes its window, an about:blank document whose parent is the page");
+    Page *s = frames_of(&g.page,"s");
+    check(s!=NULL && s->frame_host!=NULL && s->frame_doc_cluster && !s->frame_refused &&
+          frames_of(&g.page,"t")->frame_host==NULL,
+          "frames child: the touched frame is admitted (L), the other stays born (P)");
+
+    /* Removal: seen by script at once, the Page there until the pass ends,
+     * then discarded, finished and freed. */
+    check(frames_js("var f=document.getElementById('s'),w=f.contentWindow;f.remove();"
+                    "document.getElementById('out').textContent=[w.closed,f.contentWindow===null,frames.length].join(',')") &&
+          probe_text_is("out","true,true,1"),
+          "frames child: a removal is seen by script at once");
+    s = NULL;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling)
+        if (c->frame_host!=NULL) s=c;
+    check(s!=NULL && yonder_frame_removed(s->frame_host),
+          "frames child: its Page waits for the end of the pass, its context read removed");
+    frames_turn();
+    check(frames_children(&g.page)==1 && frames_of(&g.page,"t")!=NULL && s_frames_going==0,
+          "frames child: the end of the pass discards, finishes and frees it");
+
+    /* Removed and put back in one task: a new frame, born again. */
+    check(frames_js("var f=document.getElementById('t'),w=f.contentWindow;f.remove();document.body.append(f);"
+                    "var n=f.contentWindow;document.getElementById('out').textContent=[n!==null,n!==w,w.closed].join(',')") &&
+          probe_text_is("out","true,true,true"),
+          "frames child: removed and put back in one task is a new window");
+    frames_turn();
+    Page *t = frames_of(&g.page,"t");
+    check(frames_children(&g.page)==1 && t!=NULL && t->frame_host!=NULL && !yonder_frame_removed(t->frame_host) &&
+          s_frames_going==0,
+          "frames child: the old frame departs at the end of the pass, the new one is its Page");
+
+    /* A frame in a frame, and the outer removed: both go. */
+    check(frames_js("var w=document.getElementById('t').contentWindow,d=w.document,i=d.createElement('iframe');"
+                    "i.id='inner';d.body.appendChild(i);var iw=i.contentWindow;"
+                    "document.getElementById('out').textContent=[iw!==null,iw.parent===w,iw.top===window].join(',')") &&
+          probe_text_is("out","true,true,true"),
+          "frames child: a frame's own iframe touched is a frame in a frame");
+    frames_turn();
+    t = frames_of(&g.page,"t");
+    check(t!=NULL && frames_of(t,"inner")!=NULL && frames_of(t,"inner")->frame_host!=NULL,
+          "frames child: the inner frame's Page is the outer's child");
+    check(frames_js("document.getElementById('t').remove()"),"frames child: the outer iframe removed");
+    frames_turn();
+    check(g.page.first_child==NULL && s_frames_going==0,"frames child: the outer frame and its own go together");
+    probe_drop();
+    check(yonder_scripts_frames_left(NULL)==left,"frames child: no root retired with a frame unfinished");
+
+    /* A touched iframe that gains `sandbox` departs at the next placement
+     * and is not born again, then or at any later placement. */
+    probe_page("<p id=out>-</p><iframe id=x></iframe>",true);
+    script_turn(); frames_turn();
+    check(frames_js("var x=document.getElementById('x');x.contentWindow;x.setAttribute('sandbox','');"
+                    "var p=document.createElement('iframe');p.id='p1';document.body.appendChild(p)") &&
+          frames_of(&g.page,"x")!=NULL && frames_of(&g.page,"x")->frame_host!=NULL,
+          "frames child: a touched iframe gains sandbox, and something is placed");
+    Page *xp = frames_of(&g.page,"x");
+    const os64_html_node_t *sandboxed = xp!=NULL ? xp->frame : NULL;
+    frames_turn();
+    bool x_page = false;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
+    check(!x_page && frames_children(&g.page)==1 && frames_of(&g.page,"p1")!=NULL && s_frames_going==0,
+          "frames child: it departs at the end of the pass and is not born again");
+    check(frames_js("var p=document.createElement('iframe');p.id='p2';document.body.appendChild(p)"),
+          "frames child: something placed again");
+    frames_turn();
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) x_page = x_page || c->frame==sandboxed;
+    check(!x_page && frames_children(&g.page)==2 && frames_of(&g.page,"p2")!=NULL,
+          "frames child: and the next placement births only what it placed");
+    probe_drop();
+
+    /* Going Pages freed by a teardown before their settle (page_clear's
+     * path) leave the going count: the turn has no Page left to settle. */
+    size_t going_live = live;
+    probe_page("<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe>",true);
+    script_turn(); frames_turn();
+    check(frames_js("var a=document.getElementById('a');a.contentWindow;a.remove();document.getElementById('b').remove()"),
+          "frames child: a touched frame and an untouched one removed");
+    frames_follow(&g.page);                     /* the turn's marking, without its settle */
+    check(s_frames_going==2,"frames child: both are marked going");
+    probe_drop();
+    check(s_frames_going==0 && live==going_live && s_kept==NULL,
+          "frames child: freed by the page's drop before their settle, they leave the going count");
+
+    /* The holder navigates, the setting changes, the window closes, each
+     * with a touched frame: its host ended by the root's retire. */
+    const char *touched = "<p id=out>-</p><iframe id=a></iframe>"
+        "<script>document.getElementById('out').textContent=String(document.getElementById('a').contentWindow!==null)</script>";
+    for (int how = 0; how < 3; how++) {
+        size_t before = live;
+        probe_page(touched,true);
+        script_turn(); frames_turn();
+        Page *a = frames_of(&g.page,"a");
+        bool admitted = probe_text_is("out","true") && a!=NULL && a->frame_host!=NULL;
+        if (how == 0) page_departs();
+        else if (how == 1) settings_use(YONDER_AGENT,false,5);
+        bool ended = a!=NULL && (how == 2 || (yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host)));
+        frames_turn();
+        probe_drop();
+        if (how == 1) settings_use(YONDER_AGENT,true,5);
+        snprintf(name,sizeof(name),"frames child: %s with a touched frame ends its host and returns the heap",
+                 how == 0 ? "the holder navigating" : how == 1 ? "scripts turned off" : "the window closing");
+        check(admitted && ended && live==before && s_kept==NULL,name);
+    }
+    check(yonder_scripts_frames_left(NULL)==left,"frames child: the teardown door left no frame unfinished");
+
+    /* The root retired by its budget while a frame's function is on the
+     * stack: the run has returned by the time the root retires, so neither
+     * of the frame's calls answers BUSY, but the overrun has failed the
+     * runtime, so neither can be made and the frame is the drain's (DEAD). */
+    size_t budget_live = live;
+    probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
+    script_turn();
+    yonder_scripts_set_execution_ms(g.page.scripts,50);
+    clock_step=1000;                     /* as loop_overrun's: the deadline ends it */
+    frames_js("var w=document.getElementById('a').contentWindow;w.Function('for(;;){}')()");
+    clock_step=0;
+    Page *a = frames_of(&g.page,"a");
+    size_t busy_after, left_after = yonder_scripts_frames_left(&busy_after);
+    check(a!=NULL && a->frame_host!=NULL && !yonder_scripts_alive(g.page.scripts) &&
+          yonder_frame_binding(a->frame_host)==NULL && yonder_frame_depart(a->frame_host) &&
+          left_after==left+1 && busy_after==left_busy,
+          "frames child: a root retired by its budget inside a frame's function leaves the frame to the drain, "
+          "the runtime failed and no call busy");
+    frames_turn();
+    probe_drop();
+    check(live==budget_live && s_kept==NULL,"frames child: and the page's drop returns the heap");
+    left = left_after;
+
+    /* A borrower: a frame's document joins the cluster with what borrows it
+     * standing (a later member of the HTML group, os64_html_group_add's
+     * renumbering), here a model, which pins it, and a hold. A frame's Page
+     * builds its model when its document is gathered (frame_model, which
+     * the frames' step calls); the case calls it itself. */
+    probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
+    script_turn(); frames_turn();
+    a = frames_of(&g.page,"a");
+    const os64_html_node_t *held = a!=NULL ? a->way.doc->document->first_child : NULL;
+    bool modelled = a!=NULL && frame_model(a);
+    if (held != NULL) os64_html_hold(a->way.doc,held);
+    check(modelled && frames_js("document.getElementById('out').textContent="
+                                "String(document.getElementById('a').contentWindow!==null)") &&
+          probe_text_is("out","true") && a->frame_host!=NULL && a->frame_doc_cluster,
+          "frames child: a document with its model and a hold standing is admitted with the hold standing");
+    if (held != NULL) os64_html_release(a->way.doc,held);
+    frames_turn();
+    probe_drop();
+    check(s_kept==NULL,"frames child: and the page's drop frees its cluster");
+
+    /* Every allocation of that admission refused in turn, the document
+     * borrowed by its model, its pin and a hold: refused before the join
+     * (the Page keeps its document) or after it (consumed, no window), and
+     * the root retired then frees the cluster with no borrower left standing
+     * and no fatal. The sweep must reach the admission's end, the cut no
+     * allocation meets, or its last allocations went unswept. */
+    unsigned child_rows = 0, child_consumed = 0;
+    bool child_ended = false;
+    for (size_t cut = 1; cut <= 8000; cut++) {
+        size_t cut_live = live;
+        probe_page("<p id=out>-</p><iframe id=a></iframe>",true);
+        script_turn(); frames_turn();
+        a = frames_of(&g.page,"a");
+        held = a!=NULL ? a->way.doc->document->first_child : NULL;
+        modelled = a!=NULL && frame_model(a);
+        if (held != NULL) os64_html_hold(a->way.doc,held);
+        cut_arm(&engine_cut, attempts + cut);
+        frames_js("document.getElementById('a').contentWindow");
+        bool reached = cut_end(&engine_cut);
+        bool consumed_failure = a!=NULL && a->frame_doc_cluster && a->frame_host==NULL;
+        if (consumed_failure && modelled) child_consumed++;
+        if (held != NULL) os64_html_release(a->way.doc,held);
+        frames_turn();
+        probe_drop();
+        snprintf(name,sizeof(name),"frames child refusal %zu: the root retired frees the cluster and returns the heap",cut);
+        check(modelled && s_kept==NULL && live==cut_live,name);
+        if (!reached) { child_ended = true; break; }
+        child_rows++;
+    }
+    printf("frames child: %u allocations of an admission refused in turn, %u consumed with the model standing\n",
+           child_rows, child_consumed);
+    check(child_rows > 0 && child_consumed > 0,
+          "frames child: the sweep reached an admission consumed and failed with the child's model standing");
+    check(child_ended,"frames child: the sweep reached the admission's end");
+
+    /* THE CAP: a page that makes, touches and removes a frame 70 times gets
+     * 64 windows (the root is the 65th realm, discarded ones count); the
+     * 65th is refused, says so once, and is not asked again. */
+    probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+    probe_page("<p id=out>-</p>",true);
+    probe_script_memory=0;
+    script_turn();
+    check(frames_js("var got=0;for(var i=0;i<70;i++){var f=document.createElement('iframe');"
+                    "document.body.appendChild(f);if(f.contentWindow!==null)got++;f.remove();}"
+                    "var last=document.createElement('iframe');last.id='last';document.body.appendChild(last);"
+                    "document.getElementById('out').textContent=[got,last.contentWindow===null,last.contentWindow===null].join(',')") &&
+          probe_text_is("out","64,true,true"),
+          "frames child: 70 frames made, touched and removed get 64 windows, and the next none");
+    frames_turn();
+    Page *last = frames_of(&g.page,"last");
+    check(frames_children(&g.page)==1 && last!=NULL && last->frame_refused && s_frames_going==0,
+          "frames child: the 64 departed Pages are freed, the refused one stays (R)");
+    probe_drop();
+
+    /* With a smaller script heap the engine's headroom is the wall: the
+     * departed frames' realms keep their memory, and the record says so. */
+    probe_diag = true;
+    probe_script_memory=(size_t)64<<20;
+    probe_page("<p id=out>-</p>",true);
+    probe_script_memory=0;
+    script_turn();
+    check(frames_js("var got=0;for(var i=0;i<70;i++){var f=document.createElement('iframe');"
+                    "document.body.appendChild(f);if(f.contentWindow!==null)got++;f.remove();}"
+                    "document.getElementById('out').textContent=String(got)") &&
+          atoi(probe_text_of("out"))>0 && atoi(probe_text_of("out"))<64 &&
+          frames_record_has("FAILED frame: not admitted: the page's script memory has no room for another window"),
+          "frames child: a 64 MiB script heap makes fewer windows, and the record says why");
+    printf("frames child: a 64 MiB script heap made %s windows (host)\n",probe_text_of("out"));
+    frames_turn();
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag = false;
+
+    /* The page arriving: a frame its script touched goes when the stream
+     * is dropped, after its root departs. */
+    size_t before = live;
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page("<p id=t>arriving</p><iframe id=f></iframe>"
+        "<script>var w=document.getElementById('f').contentWindow</script><p>after</p>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for(int i=0;i<50 && stream_turn();i++) {}
+    frames_turn();
+    Page *f = frames_of(&g.stream.page,"f");
+    check(g.stream.active && f!=NULL && f->frame_host!=NULL,
+          "frames child: a frame of the page arriving is born and touched while it arrives");
+    stream_drop();
+    loop_drop();
+    check(live==before && s_kept==NULL && yonder_scripts_frames_left(NULL)==left,
+          "frames child: the stream dropped departs its root before its frames go, and returns the heap");
+
+    /* What 40 untouched iframes cost to be born: a Page, an about:blank
+     * document and state each (a host's figure: a ratio, never the P5's). */
+    probe_page("<p id=out>-</p><script>for(var i=0;i<40;i++)document.body.appendChild(document.createElement('iframe'))"
+               "</script>",true);
+    script_turn();
+    size_t bytes = live_bytes;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    frames_turn();
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    printf("frames child: 40 untouched iframes born in %.3f ms (host), %zu bytes (%zu each)\n",
+           (double)(t1.tv_sec-t0.tv_sec)*1e3+(double)(t1.tv_nsec-t0.tv_nsec)/1e6,live_bytes-bytes,(live_bytes-bytes)/40);
+    check(frames_children(&g.page)==40,"frames child: 40 untouched iframes, 40 Pages");
+    probe_drop();
+}
+
+/* THE TURNS (IFRAME.md F.7.5, F7B3_RULINGS.md): a frame's timers,
+ * intervals, messages, queued tasks and animation frames run in the page's
+ * loop, one task a pass across the root and its LIVE frames in rotation,
+ * the frames' callbacks after the root's in an open frame of the display. */
+static const char *turns_page =
+    "<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe><script>"
+    "var log=[];function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+    "var A=document.getElementById('a').contentWindow,B=document.getElementById('b').contentWindow;</script>";
+/* The page above, its frames admitted (LIVE) and their loads heard. */
+static bool turns_open(void) {
+    probe_page(turns_page,true);
+    script_turn(); frames_turn(); frames_loads_drain();
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+    return a!=NULL && b!=NULL && a->frame_host!=NULL && b->frame_host!=NULL;
+}
+/* A pass of the loop that paints nothing: the shown page's turn, the
+ * frames' settle, the bell's question and the ticker's deadline. */
+static bool turns_pass(void) {
+    bool ready=script_turn();
+    frames_turn();
+    bool bell=script_followup(ready,false);
+    pictures_schedule();
+    return bell;
+}
+static bool turns_record_has(const char *line, int times) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    int n=0;
+    for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
+    return n==times;
+}
+/* The clock reads, allocations and host time of a pass, over `passes`
+ * passes; `script_reads` the reads of its script steps alone (the shown
+ * page's turn and the bell's question). */
+typedef struct { double reads, script_reads, allocations, ns; } turns_cost_t;
+static turns_cost_t turns_cost(int passes) {
+    turns_pass();
+    uint64_t reads=now_reads, script_reads=0; size_t made=attempts;
+    struct timespec t0,t1;
+    clock_gettime(CLOCK_MONOTONIC,&t0);
+    for (int i=0;i<passes;i++) {
+        uint64_t at=now_reads;
+        bool ready=script_turn();
+        script_reads+=now_reads-at;
+        frames_turn();
+        at=now_reads;
+        (void)script_followup(ready,false);
+        script_reads+=now_reads-at;
+        pictures_schedule();
+    }
+    clock_gettime(CLOCK_MONOTONIC,&t1);
+    double ns=(double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec);
+    return (turns_cost_t){(double)(now_reads-reads)/passes,(double)script_reads/passes,
+                          (double)(attempts-made)/passes,ns/passes};
+}
+/* micros_hook's: frame b departed and freed once frame a's callback ran. */
+static void turns_free_b(void) {
+    Page *b=frames_of(&g.page,"b");
+    if (b!=NULL && probe_text_is("out","a") && frames_depart(b)) page_child_free(b);
+}
+/* THE FOLLOWUP'S TIME (script_followup): whether work is owed is asked at
+ * a time read after everything in the pass that ran script or took time.
+ * Each case moves the clock while script runs (now_step) or while the
+ * pass paints, and the bell must ring for what was queued: nothing else
+ * wakes the loop for a message (pictures_schedule offers none), and a
+ * timer would wait the ticker's retry. */
+static bool followup_pass(bool painted) {
+    bool ready=script_turn();
+    now_step=0;
+    return script_followup(ready,painted);
+}
+static void followup_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[240];
+    /* An animation frame callback queues a task across a millisecond: a
+     * port's message, and a zero timer; the root's callback, and with the
+     * switch on a frame's. */
+    const char *arm[]={
+        "var ch=new MessageChannel();ch.port1.onmessage=function(){note('m')};"
+        "requestAnimationFrame(function(){ch.port2.postMessage(null)})",
+        "requestAnimationFrame(function(){setTimeout(function(){note('m')},0)})",
+        "var ch=new A.MessageChannel();ch.port1.onmessage=function(){note('m')};"
+        "A.requestAnimationFrame(function(){ch.port2.postMessage(null)})",
+        "A.requestAnimationFrame(function(){A.setTimeout(function(){note('m')},0)})"};
+    const char *what[]={"the root's animation frame posts a port's message",
+        "the root's animation frame arms a zero timer",
+        "a frame's animation frame posts a port's message",
+        "a frame's animation frame arms a zero timer"};
+    for (int k=0;k<(s_frames_switch?4:2);k++) {
+        probe_page(turns_page,true);
+        script_turn(); frames_turn();
+        check(frames_js(arm[k]),"followup: armed");
+        host_frame();
+        now_step=1;
+        bool bell=followup_pass(true);
+        snprintf(name,sizeof(name),"followup (%s): %s while the clock moves, and the bell rings for it",mode,what[k]);
+        check(bell,name);
+        frame_close();
+        for (int i=0;i<3 && !probe_text_is("out","m");i++) turns_pass();
+        snprintf(name,sizeof(name),"followup (%s): %s, which then runs",mode,what[k]);
+        check(probe_text_is("out","m"),name);
+        probe_drop();
+    }
+    /* A history event's handler queues a task across a millisecond. */
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    check(frames_js("var ch=new MessageChannel();ch.port1.onmessage=function(){note('m')};"
+                    "addEventListener('hashchange',function(){ch.port2.postMessage(null)})"),"followup: armed");
+    page_event_owe(&g.page,true,"about:blank#before");
+    now_step=1;
+    snprintf(name,sizeof(name),"followup (%s): a hashchange handler posts a port's message while the clock moves, "
+             "and the bell rings for it",mode);
+    check(followup_pass(false),name);
+    for (int i=0;i<3 && !probe_text_is("out","m");i++) turns_pass();
+    check(probe_text_is("out","m"),"followup: the hashchange handler's message runs");
+    probe_drop();
+    /* A timer falls due during the paint, after the pass's task. */
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    check(frames_js("onmessage=function(){note('task')};setTimeout(function(){note('timer')},5);postMessage(0,'*')"),
+          "followup: armed");
+    bool ready=script_turn();
+    now_ms+=5;      /* the paint */
+    snprintf(name,sizeof(name),"followup (%s): a timer that fell due during the paint after a task rings the bell",mode);
+    check(probe_text_is("out","task") && script_followup(ready,false),name);
+    probe_drop();
+    if (!s_frames_switch)
+        return;
+    /* In the frames' phase: the root's callback asks for a frame's across
+     * a millisecond, and the frame's batch runs in the same display frame,
+     * as it does when no millisecond is crossed. */
+    probe_page(turns_page,true);
+    script_turn(); frames_turn();
+    check(frames_js("requestAnimationFrame(function(){note('r');A.requestAnimationFrame(function(){note('a')})})"),
+          "followup: armed");
+    host_frame();
+    now_step=1;
+    (void)followup_pass(true);
+    check(probe_text_is("out","r|a"),
+          "followup: a frame's animation frame the root's callback asked for across a millisecond runs in the same frame");
+    frame_close();
+    probe_drop();
+}
+/* A PASS ENDS WITHOUT A TASK ONLY WHEN NO REALM HAS ONE DUE (realms_task):
+ * a realm whose due messages nobody hears runs nothing, and the pass goes
+ * on to the next realm in the order. Three frames, a, b and c. */
+static const char *handon_page =
+    "<p id=out>-</p><iframe id=a></iframe><iframe id=b></iframe><iframe id=c></iframe><script>"
+    "var log=[];function note(n){log.push(n);document.getElementById('out').textContent=log.join('|')}"
+    "var A=document.getElementById('a').contentWindow,B=document.getElementById('b').contentWindow,"
+    "C=document.getElementById('c').contentWindow;</script>";
+/* A message whose targetOrigin the frame's document does not have is
+ * dropped unheard at its task (libdom's target_matches). A listener
+ * anywhere in the frames' cluster counts as hearing a message whose
+ * origin matches (os64_dom_listens), so a mismatched origin is how a case
+ * makes a frame's due message one nobody hears. */
+#define ELSEWHERE "'https://elsewhere.test'"
+static bool handon_open(void) {
+    probe_page(handon_page,true);
+    script_turn(); frames_turn();
+    return frames_of(&g.page,"a")!=NULL && frames_of(&g.page,"c")!=NULL && frames_of(&g.page,"c")->frame_host!=NULL;
+}
+static void handon_cases(void) {
+    /* The review's case: a's message unheard (posted for another origin),
+     * b's heard, the root idle and the last to run (the arming task was
+     * the root's). */
+    check(handon_open(),"handon: a page with three frames");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.onmessage=function(){note('b')};B.postMessage('y','*')"),"handon: armed");
+    check(g.page.turn_last==0,"handon: the root ran last");
+    bool bell=turns_pass();
+    check(probe_text_is("out","b") && g.page.turn_last==frames_of(&g.page,"b")->identity,
+          "handon: a frame whose message nobody hears hands the pass to the next frame, whose message runs in it");
+    check(!bell && !scripts_owed_at(g.page.scripts,&g.page,now_ms),"handon: and nothing is left due");
+    probe_drop();
+    /* Three frames, the first two only dropping. */
+    check(handon_open(),"handon: three frames again");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.postMessage('y'," ELSEWHERE ");"
+                    "C.onmessage=function(){note('c')};C.postMessage('z','*')"),
+          "handon: armed");
+    (void)turns_pass();
+    check(probe_text_is("out","c"),"handon: two frames that only drop hand the pass to the third");
+    probe_drop();
+    /* The frame chosen drops and the root has a task: the root's runs, and
+     * the root is the last runner after it. */
+    check(handon_open(),"handon: a dropping frame and a root task");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");onmessage=function(){note('r')};postMessage('r','*')"),"handon: armed");
+    (void)turns_pass();
+    check(probe_text_is("out","r") && g.page.turn_last==0,
+          "handon: a frame that drops hands the pass to the root, whose task runs, and the root ran last");
+    probe_drop();
+    /* After the root: c ran last, so the order is the root, then a and b,
+     * and a drops. */
+    check(handon_open(),"handon: the frames up to the last runner");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.onmessage=function(){note('b')};B.postMessage('y','*')"),"handon: armed");
+    g.page.turn_last=frames_of(&g.page,"c")->identity;      /* c ran last */
+    (void)turns_pass();
+    check(probe_text_is("out","b"),"handon: past the root, a frame that drops hands the pass to the next frame up to the last runner");
+    probe_drop();
+    /* Every realm drops: the pass ends, nothing is due, no bell, and the
+     * loop does not come back. */
+    check(handon_open(),"handon: every realm drops");
+    check(frames_js("A.postMessage('x'," ELSEWHERE ");B.postMessage('y'," ELSEWHERE ");"
+                    "C.postMessage('z'," ELSEWHERE ");postMessage('q'," ELSEWHERE ")"),
+          "handon: armed");
+    int passes=0;
+    for (bool again=true;again && passes<10;passes++) again=turns_pass();
+    check(passes==1 && probe_text_is("out","-") && !scripts_owed_at(g.page.scripts,&g.page,now_ms),
+          "handon: when every realm only drops, one pass ends it, nothing is left due and no bell rings");
+    probe_drop();
+    /* A task in one realm queues one in a frame: the bell's question,
+     * asked after the pass, says it is owed. */
+    check(handon_open(),"handon: a root's task posts to a frame");
+    check(frames_js("B.onmessage=function(){note('b')};setTimeout(function(){note('r');B.postMessage('m','*')},0)"),
+          "handon: armed");
+    bell=turns_pass();
+    check(probe_text_is("out","r") && bell,"handon: a message a root's task posts to a frame rings the bell");
+    (void)turns_pass();
+    check(probe_text_is("out","r|b"),"handon: and runs in the next pass");
+    probe_drop();
+}
+static void frames_turns_cases(void) {
+    const char *mode = s_frames_switch ? "frames on" : "frames off";
+    char name[200];
+    double idle_reads=0;
+
+    /* THE COUNTS: an idle pass with 0, 1 and 40 frames admitted and idle,
+     * and a pass with one task. A host's figures: ratios, never the P5's. */
+    for (int frames = 0; frames <= 40; frames = frames == 0 ? 1 : frames == 1 ? 40 : 41) {
+        char html[640];
+        snprintf(html,sizeof(html),"<p id=out>-</p><script>for(var i=0;i<%d;i++){var f=document.createElement('iframe');"
+                 "document.body.appendChild(f);f.contentWindow}</script>",frames);
+        probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+        probe_page(html,true);
+        probe_script_memory=0;
+        script_turn(); frames_turn(); frames_loads_drain();
+        int live_frames=0;
+        for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) live_frames+=c->frame_host!=NULL;
+        turns_cost_t idle=turns_cost(2000);
+        if (frames==0) idle_reads=idle.script_reads;
+        snprintf(name,sizeof(name),"turns (%s): an idle pass with %d frames admitted: its script steps read the clock "
+                 "as often as with none, and it allocates nothing",mode,live_frames);
+        check(live_frames==(s_frames_switch?frames:0) && idle.script_reads==idle_reads && idle.allocations==0.0,name);
+        printf("turns (%s): an idle pass with %d frames admitted: %.2f clock reads (%.2f by its script steps), "
+               "%.2f allocations, %.0f ns (host)\n",mode,live_frames,idle.reads,idle.script_reads,idle.allocations,idle.ns);
+        if (frames == 40 || frames == 0) {
+            /* The bell's walk: a frame's look a compare and no clock. */
+            uint64_t reads=now_reads;
+            struct timespec t0,t1;
+            clock_gettime(CLOCK_MONOTONIC,&t0);
+            bool owed=false;
+            for (int i=0;i<10000;i++) owed=scripts_owed_at(g.page.scripts,&g.page,now_ms) || owed;
+            clock_gettime(CLOCK_MONOTONIC,&t1);
+            double ns=((double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec))/10000;
+            snprintf(name,sizeof(name),"turns (%s): the bell's question over %d idle frames reads no clock",mode,live_frames);
+            check(!owed && now_reads==reads,name);
+            printf("turns (%s): the bell's question over %d idle frames: %.0f ns (host)\n",mode,live_frames,ns);
+        }
+        probe_drop();
+    }
+    /* A pass with a task: the clock read at the pass's start, once after
+     * the task, and once by the followup after the paint; no more than
+     * the tree before F.7.5 read (11 a pass, 9 by its script steps). */
+    probe_page("<p id=out>-</p><script>var n=0;onmessage=function(){n++;postMessage(0,'*')};postMessage(0,'*')</script>",true);
+    script_turn(); script_turn();
+    turns_cost_t task=turns_cost(100);
+    printf("turns (%s): a pass running one message task: %.2f clock reads (%.2f by its script steps), "
+           "%.2f allocations (host)\n",mode,task.reads,task.script_reads,task.allocations);
+    snprintf(name,sizeof(name),"turns (%s): a pass with one task reads the clock no more than before F.7.5",mode);
+    check(task.reads<=11.0 && task.script_reads<=9.0,name);
+    probe_drop();
+    followup_cases();
+    /* A port a page posts itself through the window door arrives in the
+     * message's ports, what was queued for it follows it there, and a
+     * message over it carries a further port that works. */
+    probe_page("<p id=out>-</p><script>var log=[];function note(n){log.push(n);"
+               "document.getElementById('out').textContent=log.join('|')}"
+               "var c=new MessageChannel(),k=new MessageChannel();c.port1.postMessage('followed');"
+               "k.port1.onmessage=function(m){note(m.data)};"
+               "onmessage=function(e){e.ports[0].onmessage=function(m){"
+               "if(m.ports.length){m.ports[0].postMessage('over the carried port');return}"
+               "note(e.data+' '+m.data);c.port1.postMessage('carry',[k.port2])}};"
+               "postMessage('carried','*',[c.port2])</script>",true);
+    for (int i=0;i<6;i++) turns_pass();
+    snprintf(name,sizeof(name),"turns (%s): a port posted through the window door brings its message with it, "
+             "and carries a further port",mode);
+    check(probe_text_is("out","carried followed|over the carried port"),name);
+    if (!probe_text_is("out","carried followed|over the carried port")) printf("  saw %s\n",probe_text_of("out"));
+    probe_drop();
+    if (!s_frames_switch)
+        return;
+    handon_cases();
+
+    /* Sixteen frames each owing a view step not yet due: a pass judges
+     * every one by the pass's own reading (frame_view_due), so its script
+     * steps read the clock as often as with none owed, and no step runs. */
+    probe_page("<p id=out>-</p><script>for(var i=0;i<16;i++){var f=document.createElement('iframe');"
+               "document.body.appendChild(f);f.contentWindow}</script>",true);
+    script_turn(); frames_turn(); frames_loads_drain();
+    turns_cost_t unowed=turns_cost(200);
+    int owing=0;
+    for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+        os64_js_outcome_t vout;
+        if (c->frame_host==NULL) continue;
+        (void)yonder_frame_view_step(c->frame_host,&vout);
+        frame_view_owe(c);
+        owing+=c->frame_view_owed;
+    }
+    turns_cost_t owed16=turns_cost(200);
+    int still=0;
+    for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) still+=c->frame_view_owed;
+    printf("turns: sixteen frames owing a view step not yet due: %.2f clock reads by a pass's script steps "
+           "(%.2f with none owed)\n",owed16.script_reads,unowed.script_reads);
+    check(owing==16 && still==16 && owed16.script_reads==unowed.script_reads,
+          "turns: sixteen frames owing a view step not yet due add no clock read to a pass");
+    probe_drop();
+
+    /* Each of a frame's sources runs, in its own turn: a message and a
+     * queued task (a port's) at once, then its timer and interval beside
+     * the root's timer as they fall due, the rotation taking them root,
+     * a, b; the frame's animation frame in the display's next frame. */
+    check(turns_open(),"turns: a page with two frames admitted");
+    check(frames_js("A.onmessage=function(){note('a message')};A.postMessage('m','*');"
+                    "var ch=new A.MessageChannel();ch.port1.onmessage=function(){note('a port')};ch.port2.postMessage(1);"
+                    "A.setTimeout(function(){note('a timer')},10);"
+                    "var n=0,i=A.setInterval(function(){note('a interval');if(++n==2)A.clearInterval(i)},10);"
+                    "setTimeout(function(){note('root timer')},10);"
+                    "A.requestAnimationFrame(function(){note('a frame')})"),
+          "turns: a frame's timer, interval, message, port and animation frame armed by the page");
+    for (int i=0;i<4;i++) turns_pass();
+    printf("turns: at once: %s\n",probe_text_of("out"));
+    check(probe_text_is("out","a message|a port"),"turns: a frame's message and its port's task run, one a pass, in its turns");
+    now_ms+=10;
+    for (int i=0;i<6;i++) turns_pass();
+    printf("turns: at 10 ms: %s\n",probe_text_of("out"));
+    check(probe_text_is("out","a message|a port|root timer|a timer|a interval"),
+          "turns: the root's timer and the frame's timer and interval as they fall due, the rotation taking them");
+    now_ms+=10;
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","a message|a port|root timer|a timer|a interval|a interval"),
+          "turns: the frame's interval again, then cleared");
+    check(frame_work_due()<=now_ms,"turns: the frame's animation frame asks for the display's frame");
+    host_frame();
+    script_turn();
+    check(probe_text_is("out","a message|a port|root timer|a timer|a interval|a interval|a frame"),
+          "turns: and runs in it");
+    probe_drop();
+
+    /* A PORT BETWEEN WINDOWS: the page hands frame a a port; a's timer then
+     * posts the page a window message, and later a message over the port.
+     * Each lands on the idle page's queue from a's task, and the port's is
+     * heard within the passes the window's took. */
+    check(turns_open(),"turns: a port's page");
+    check(frames_js("var ch=new MessageChannel();ch.port1.onmessage=function(e){note('port '+e.data)};"
+                    "onmessage=function(e){note('window '+e.data)};"
+                    "A.onmessage=function(e){A.held=e.ports[0];A.held.start();note('a has it')};"
+                    "A.postMessage('take','*',[ch.port2]);"
+                    "A.setTimeout(function(){A.parent.postMessage('w','*')},10);"
+                    "A.setTimeout(function(){A.held.postMessage('p')},20)"),
+          "turns: the page sends frame a a port and arms a's two posts");
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","a has it"),"turns: frame a holds the port");
+    int window_passes=0, port_passes=0;
+    now_ms+=10;
+    for (int i=1;i<=6 && window_passes==0;i++) { turns_pass(); if (probe_text_is("out","a has it|window w")) window_passes=i; }
+    now_ms+=10;
+    for (int i=1;i<=6 && port_passes==0;i++) {
+        turns_pass();
+        if (probe_text_is("out","a has it|window w|port p")) port_passes=i;
+    }
+    printf("turns: frame a's window message heard in %d passes, its port message in %d\n",window_passes,port_passes);
+    check(window_passes>0 && port_passes>0 && port_passes<=window_passes,
+          "turns: a frame's message over a port wakes the idle page as its window message does");
+    probe_drop();
+
+    /* ROUND ROBIN: the root and both frames busy run root, a, b, root ...
+     * from the realm after the one that ran last (the arming task was the
+     * root's); a frame with nothing due is passed over without a turn. */
+    check(turns_open(),"turns: round robin's page");
+    check(frames_js("for(var i=0;i<3;i++){setTimeout(function(){note('r')},10);A.setTimeout(function(){note('a')},10);"
+                    "B.setTimeout(function(){note('b')},10)}"),"turns: three timers each, due together");
+    now_ms+=10;
+    for (int i=0;i<9;i++) turns_pass();
+    check(probe_text_is("out","a|b|r|a|b|r|a|b|r"),"turns: round robin from the realm after the last to run");
+    if (!probe_text_is("out","a|b|r|a|b|r|a|b|r")) printf("  saw %s\n",probe_text_of("out"));
+    probe_drop();
+    /* STARVATION: a root whose every message posts another, and a frame's
+     * three timers: the frame has every second pass; the idle frame b
+     * takes none. */
+    check(turns_open(),"turns: starvation's page");
+    check(frames_js("onmessage=function(){note('r');postMessage(0,'*')};postMessage(0,'*');"
+                    "for(var i=0;i<3;i++)A.setTimeout(function(){note('a')},0)"),"turns: a root that never stops");
+    now_ms+=1;
+    for (int i=0;i<8;i++) turns_pass();
+    check(probe_text_is("out","a|r|a|r|a|r|r|r"),"turns: a busy root and a frame alternate, an idle frame passed over");
+    if (!probe_text_is("out","a|r|a|r|a|r|r|r")) printf("  saw %s\n",probe_text_of("out"));
+    probe_drop();
+
+    /* A frame with no host (born and untouched, P; a refused one, R, is
+     * the same to the turns) takes no turn: the root's timers run one a
+     * pass as with no frame. */
+    probe_page("<p id=out>-</p><iframe id=p></iframe><script>var log=[];function note(n){log.push(n);"
+               "document.getElementById('out').textContent=log.join('|')}"
+               "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
+    script_turn(); frames_turn();
+    now_ms+=10;
+    check(frames_of(&g.page,"p")!=NULL && frames_of(&g.page,"p")->frame_host==NULL,"turns: a born frame (P)");
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","r|r|r") && g.page.turn_last==0,"turns: a frame with no host takes no turn");
+    probe_drop();
+
+    /* THE SLEEP: a frame's timer is the ticker's deadline; a removed
+     * frame's never shortens the wait. */
+    check(turns_open(),"turns: the sleep's page");
+    check(frames_js("A.setTimeout(function(){note('a')},500);setTimeout(function(){note('r')},900)"),"turns: timers armed");
+    turns_pass();
+    check(ticker_due==now_ms+500,"turns: a frame's timer is the ticker's deadline");
+    check(frames_js("document.getElementById('a').remove()"),"turns: the frame removed");
+    turns_pass();
+    check(ticker_due==now_ms+900,"turns: a removed frame's timer never shortens the wait");
+    now_ms+=900;
+    for (int i=0;i<3;i++) turns_pass();
+    check(probe_text_is("out","r"),"turns: and never runs");
+    probe_drop();
+
+    /* MESSAGES: queued at the target, drained in its turn; one posted to a
+     * removed frame never runs, and goes with the frame. Twice, the heap
+     * counted the second time: the window keeps what a page's first
+     * messages use (frames_child_cases' births). */
+    size_t before=live;
+    for (int round=0;round<2;round++) {
+        before=live;
+        check(turns_open(),"turns: the messages' page");
+        check(frames_js("A.onmessage=function(e){note('a '+e.data)};B.onmessage=function(e){note('b '+e.data)};"
+                        "A.postMessage(1,'*');B.postMessage(2,'*');A.postMessage(3,'*')"),"turns: messages posted to both frames");
+        for (int i=0;i<4;i++) turns_pass();
+        check(probe_text_is("out","a 1|b 2|a 3"),"turns: each frame's drained in its own turns");
+        check(frames_js("A.postMessage(4,'*');document.getElementById('a').remove()"),"turns: posted, then the frame removed");
+        for (int i=0;i<3;i++) turns_pass();
+        check(probe_text_is("out","a 1|b 2|a 3") && frames_of(&g.page,"a")==NULL,
+              "turns: a message to a removed frame never runs, and goes with it");
+        probe_drop();
+    }
+    check(live==before,"turns: the removed frame's message's memory returned");
+    before=live;
+    check(turns_open(),"turns: the queued message's page");
+    check(frames_js("B.onmessage=function(e){note('b '+e.data)};B.postMessage(5,'*')"),
+          "turns: a message left queued at the window's close");
+    probe_drop();
+    check(live==before,"turns: the queued message's memory returned");
+
+    /* THE ANIMATION-FRAME PHASE: the root's callback removes a later frame;
+     * a frame's removes itself (the next still runs); a frame's navigates
+     * the root; a frame's calls close(), which does nothing; a frame that
+     * asked is removed before the frame opens. */
+    for (int how=0;how<5;how++) {
+        before=live;
+        check(turns_open(),"turns: the animation frames' page");
+        const char *arm[]={
+            "requestAnimationFrame(function(){note('r');document.getElementById('b').remove()});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a');document.getElementById('a').remove()});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a');location.href='next.html'});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a');A.close();top.close()});"
+            "B.requestAnimationFrame(function(){note('b')})",
+            "A.requestAnimationFrame(function(){note('a')});document.getElementById('a').remove();"
+            "B.requestAnimationFrame(function(){note('b')})"};
+        const char *want[]={"r","a|b","a|b","a|b","b"};
+        const char *what[]={"the root's callback removes a later frame, whose callback never runs",
+            "a frame's callback removes its own frame, and the next frame's still runs",
+            "a frame's callback navigates the root, and the next frame's still runs",
+            "a frame's callback calls close(), which does nothing",
+            "a frame that asked and was removed before the frame opened is not called"};
+        check(frames_js(arm[how]),"turns: callbacks asked");
+        host_frame();
+        /* The root's callbacks, then the frames' (script_turn's order). */
+        os64_js_outcome_t out;
+        (void)yonder_scripts_animation_fire(g.page.scripts,now_ms,animation_time_us(),&out);
+        PassClock pass={0};
+        FramesRendering rendering={0};
+        (void)frames_animation_frames(&pass,animation_time_us(),&rendering);
+        snprintf(name,sizeof(name),"turns: %s",what[how]);
+        check(probe_text_is("out",want[how]),name);
+        if (!probe_text_is("out",want[how])) printf("  saw %s\n",probe_text_of("out"));
+        if (how==2) {
+            /* The navigation is the root's, owed for after the phase (the
+             * turn's asks_perform starts it). */
+            os64_dom_navigation_t ask;
+            check(yonder_scripts_take_navigation(g.page.scripts,&ask) && ask.kind==OS64_DOM_NAVIGATE_URL &&
+                  os64_streq(ask.url,"https://fixture.test/next.html"),
+                  "turns: the root's navigation waits for the phase's end");
+        }
+        frames_turn();
+        probe_drop();
+        check(live==before,"turns: the page's drop returns the heap");
+    }
+    /* The frees counter: a frame Page freed during the phase ends it, and
+     * the freed Page's entry is never read (ASan would say so). The free
+     * comes from the clock's hook at the first callback's audit line. */
+    check(turns_open(),"turns: the frees counter's page");
+    check(frames_js("A.requestAnimationFrame(function(){note('a')});B.requestAnimationFrame(function(){note('b')})"),
+          "turns: both frames ask");
+    host_frame();
+    s_script_audit=true; micros_hook=turns_free_b;
+    uint64_t freed=s_frames_freed;
+    PassClock pass={0};
+    FramesRendering rendering={0};
+    bool phase=frames_animation_frames(&pass,animation_time_us(),&rendering);
+    s_script_audit=false; micros_hook=NULL;
+    check(phase && probe_text_is("out","a") && s_frames_freed==freed+1 && frames_of(&g.page,"b")==NULL,
+          "turns: a frame Page freed after the first callback ends the phase before the next");
+    probe_drop();
+    /* An idle frame keeps no frame clock running. */
+    check(turns_open(),"turns: idle frames' page");
+    turns_pass();
+    uint64_t asks=s_cost.frame_asks;
+    for (int i=0;i<10;i++) { now_ms+=16; turns_pass(); }
+    check(frame_work_due()==YONDER_NEVER && s_cost.frame_asks==asks,
+          "turns: two idle frames ask for no frame of the display in ten passes");
+    probe_drop();
+
+    /* A FRAME'S TASK FAILS: its outcome is the root's. A throw is one
+     * FAILED line however often; an overrun and an exhausted heap retire
+     * the root, and no turn serves its frames after. */
+    probe_diag=true;
+    check(turns_open(),"turns: the throwing frame's page");
+    check(frames_js("var n=0,i=A.setInterval(A.Function('throw new Error(\"frame threw\")'),10);"
+                    "A.setTimeout(function(){note('a went on')},25)"),
+          "turns: a frame's interval that throws");
+    for (int i=0;i<3;i++) { now_ms+=10; turns_pass(); }
+    check(turns_record_has("frame threw",1) && turns_record_has("FAILED script about:blank#timer-1: Error: frame threw",1) &&
+          turns_record_has("(2)",1) && yonder_scripts_alive(g.page.scripts) && probe_text_is("out","a went on"),
+          "turns: a frame's throw is one FAILED line on the root's record, counted, the root and the frame going on");
+    if (!probe_text_is("out","a went on") || !turns_record_has("(2)",1)) {
+        static char record[16384];
+        yonder_diag_render(g.page.diag,record,sizeof(record));
+        printf("  record: %s\n  out: %s\n",record,probe_text_of("out"));
+    }
+    probe_drop();
+    yonder_diag_free(g.page.diag); g.page.diag=NULL;
+    probe_diag=false;
+    for (int how=0;how<2;how++) {
+        before=live;
+        if (how==1) probe_script_memory=(size_t)16<<20;
+        check(turns_open(),"turns: the failing frame's page");
+        probe_script_memory=0;
+        if (how==0) yonder_scripts_set_execution_ms(g.page.scripts,50);
+        check(frames_js(how==0 ? "A.setTimeout(A.Function('for(;;){}'),10);B.setTimeout(function(){note('b')},10)"
+                               : "A.setTimeout(A.Function('var k=[];for(;;)k.push(new Array(1<<20).fill(1))'),10);"
+                                 "B.setTimeout(function(){note('b')},10)"),
+              "turns: a frame's timer that never ends, or fills the heap");
+        now_ms+=10;
+        if (how==0) clock_step=1000;
+        turns_pass();
+        clock_step=0;
+        Page *b=frames_of(&g.page,"b");
+        snprintf(name,sizeof(name),"turns: a frame's task that %s retires the root, and no turn serves its frames after",
+                 how==0 ? "overruns its time" : "exhausts the heap");
+        check(!yonder_scripts_alive(g.page.scripts) && b!=NULL && !yonder_frame_serves(b->frame_host) &&
+              yonder_frame_timer_next(b->frame_host)==UINT64_MAX,name);
+        for (int i=0;i<3;i++) turns_pass();
+        check(probe_text_is("out","-"),"turns: the other frame's timer never runs");
+        probe_drop();
+        check(live==before && s_kept==NULL,"turns: the page's drop returns the heap");
+    }
+
+    /* TEARDOWN with a frame's timer pending, every order: the holder
+     * navigates, scripts turned off, the window closes; and the window
+     * closing with a frame's task on the stack is its root's retire
+     * (frames_child_cases' budget case). */
+    for (int how=0;how<3;how++) {
+        before=live;
+        check(turns_open(),"turns: teardown's page");
+        check(frames_js("A.setTimeout(function(){note('a')},100);A.requestAnimationFrame(function(){})"),
+              "turns: a frame's timer and animation frame pending");
+        if (how==0) page_departs();
+        else if (how==1) settings_use(YONDER_AGENT,false,5);
+        frames_turn();
+        probe_drop();
+        if (how==1) settings_use(YONDER_AGENT,true,5);
+        snprintf(name,sizeof(name),"turns: %s with a frame's timer pending returns the heap",
+                 how==0 ? "the holder navigating" : how==1 ? "scripts turned off" : "the window closing");
+        check(live==before && s_kept==NULL,name);
+    }
+
+    /* THE PAGE ARRIVING: an inline script arms a frame's timer, which
+     * fires before the stream ends. */
+    before=live;
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page("<p id=t>arriving</p><iframe id=f></iframe>"
+        "<script>document.getElementById('f').contentWindow.setTimeout(function(){"
+        "document.getElementById('t').textContent='fired'},10)</script>"
+        "<p>after</p>");
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+    for (int i=0;i<50 && stream_turn();i++) {}
+    frames_turn();
+    now_ms+=10;
+    for (int i=0;i<10;i++) { (void)stream_turn(); frames_turn(); }
+    const os64_html_node_t *t=probe_id_in(g.stream.parser!=NULL ? os64_html_parser_document(g.stream.parser) : NULL,"t");
+    check(g.stream.active && t!=NULL && t->first_child!=NULL && os64_streq(t->first_child->text,"fired"),"turns: a frame's timer armed while the page arrives fires before the stream ends");
+    stream_drop();
+    loop_drop();
+    check(live==before && s_kept==NULL,"turns: the stream dropped returns the heap");
+}
+
+/* A FRAME'S LOAD (F.7 PR C; yonder.c § A frame's load): the trip run for
+ * real when a case lands it, libway's way_open against the fake libfetch;
+ * the frame's queue, its commits and refusals, its supersessions and its
+ * teardowns at every state. No script runs in a frame's document and no
+ * `load` fires. */
+static bool frames_never_cancelled(void *ctx) { (void)ctx; return false; }
+static size_t frame_land_chain_most, frame_land_chain_least;    /* the chains the landed trips carried */
+/* The worker's part for the frame trip that asked for `url`: run, then
+ * reaped as the pool would. False when no such trip is out. */
+static bool frame_land(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) {
+        if (strcmp(frame_jobs[i].job->url,url)!=0) continue;
+        os64_work_id_t id=frame_jobs[i].id; yonder_trip_t *job=frame_jobs[i].job;
+        frame_jobs[i]=frame_jobs[--nframe_jobs];
+        if (job->frame->n>frame_land_chain_most) frame_land_chain_most=job->frame->n;
+        if (job->frame->n<frame_land_chain_least) frame_land_chain_least=job->frame->n;
+        void *got=NULL;
+        (void)yonder_trip_run(job,frames_never_cancelled,NULL,&got);
+        reaped(id,job,got);
+        return true;
+    }
+    return false;
+}
+/* The head alone of the frame trip that asked for `url`, a text/plain one,
+ * posted to its mailbox and no byte of its body: a text body's encoding
+ * waits for its first bytes. False when no such trip is out. */
+static bool frame_post_text_head(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) {
+        if (!os64_streq(frame_jobs[i].job->url,url)) continue;
+        way_head_t head;
+        memset(&head,0,sizeof(head));
+        head.status=200;
+        os64_strcopy(head.reason,sizeof(head.reason),"OK");
+        os64_strcopy(head.content_type,sizeof(head.content_type),"text/plain");
+        os64_strcopy(head.url,sizeof(head.url),url);
+        head.body=WAY_BODY_TEXT;
+        yonder_mail_post_head(frame_jobs[i].job->mail,&head);
+        return true;
+    }
+    return false;
+}
+/* Every trip out landed as it goes, the frames' turn taken (it births a
+ * loaded document's own frames) and the loads' turn, until nothing is out
+ * and no step runs; the passes whose loads' turn ran a step, counted in
+ * `*steps`, the passes in the answer. */
+static int frames_load_settle(int *steps) {
+    int passes=0, stepped_n=0;
+    for (int round=0;round<4000;round++) {
+        passes++;
+        frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        bool stepped=frames_load_turn();
+        stepped_n+=stepped;
+        if (!stepped && nframe_jobs==0 && s_frame_queued==0) break;
+    }
+    if (steps!=NULL) *steps=stepped_n;
+    return passes;
+}
+static void frames_load_page(const char *html, const char *url, bool scripts) {
+    probe_url=url; probe_diag=true;
+    probe_page(html,scripts);
+    probe_url=NULL; probe_diag=false;
+    if (!scripts) {
+        /* probe_page reads the address and the record for a scripted page
+         * alone. */
+        os64_strcopy(g.page.way.url,sizeof(g.page.way.url),url);
+        g.page.diag=diag_new_claimed(g.page.way.url,1);
+    }
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+}
+static void frames_load_drop(void) {
+    probe_drop();
+    check(nframe_jobs==0,"frames load: the page's drop leaves no trip out");
+    while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+}
+/* The unseen canvases' list (unseen_canvas_keep) is the program's and
+ * lives as long as it does: freed at the end for the heap's count. */
+static void unseen_canvases_release(void) {
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
+}
+static bool frames_requested(const char *url) {
+    for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
+    return false;
+}
+static int frames_request_of(const char *url) {
+    for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return i;
+    return -1;
+}
+static const char *frames_text_in(const Page *c, const char *id) {
+    const os64_html_node_t *n=c!=NULL ? probe_id_in(c->way.doc,id) : NULL;
+    return n!=NULL && n->first_child!=NULL && n->first_child->kind==OS64_HTML_TEXT ? n->first_child->text : "";
+}
+/* A body of about `bytes`, an element `x` saying `said` first. */
+static char *frames_long_body(const char *said, size_t bytes) {
+    char *b=malloc(bytes+64);
+    size_t n=(size_t)snprintf(b,bytes+64,"<p id=x>%s</p>",said);
+    while (n+16<bytes) n+=(size_t)snprintf(b+n,bytes+64-n,"<p>padding.</p>");
+    return b;
+}
+
+static void frames_load_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    char name[240];
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_turn();
+        check(!frames_load_turn() && nframe_jobs==0 && nfake_requests==0 && g.page.first_child==NULL,
+              "frames load (frames off): an iframe's src asks for nothing");
+        frames_load_drop();
+        return;
+    }
+    uint64_t questions=yonder_trip_frame_questions();
+
+    /* Served, scripts on and off: QUEUED at birth, asked by the loads' turn,
+     * about:blank until the head commits the frame, the final address's. */
+    for (int scripts=0;scripts<2;scripts++) {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",scripts==1);
+        frames_turn();
+        Page *a=frames_of(&g.page,"a");
+        snprintf(name,sizeof(name),"frames load (scripts %s): a frame with a src is QUEUED at its birth and asks for nothing yet",
+                 scripts?"on":"off");
+        check(a!=NULL && a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED && nframe_jobs==0 && s_frame_loads==1,name);
+        check(!frames_load_turn() && a->load->state==FRAME_LOAD_FETCHING && nframe_jobs==1 &&
+              os64_streq(frame_jobs[0].job->url,"https://fixture.test/f.html") &&
+              frame_jobs[0].job->kind==YONDER_JOB_FRAME && frame_jobs[0].job->frame!=NULL &&
+              frame_jobs[0].job->frame->n==1 && os64_streq(frame_jobs[0].job->referrer,"https://fixture.test/page") &&
+              frame_jobs[0].job->mail_bell==BELL_FRAMES,
+              "frames load: the loads' turn starts it, a frame trip with the chain, the parent as referrer, rung on BELL_FRAMES");
+        check(os64_streq(a->way.url,"about:blank"),"frames load: the frame shows about:blank until its head commits it");
+        int steps=0;
+        (void)frames_load_settle(&steps);
+        snprintf(name,sizeof(name),"frames load (scripts %s): the head commits the frame, its document the body's, of its origin",
+                 scripts?"on":"off");
+        check(a->load==NULL && s_frame_loads==0 && os64_streq(a->way.url,"https://fixture.test/f.html") &&
+              os64_streq(frames_text_in(a,"x"),"framed") && !a->frame_origin.opaque &&
+              os64_streq(a->frame_origin.host,"fixture.test") && a->state!=NULL,name);
+        char field[256];
+        int r=frames_request_of("https://fixture.test/f.html");
+        check(r>=0 && os64_streq(fake_field(r,"Sec-Fetch-Dest",field,sizeof(field)),"iframe") &&
+              os64_streq(fake_field(r,"Sec-Fetch-Site",field,sizeof(field)),"same-origin") &&
+              os64_streq(fake_field(r,"Sec-Fetch-Mode",field,sizeof(field)),"navigate"),
+              "frames load: the request says it is a frame's navigation, same-origin with its parent");
+        frames_load_drop();
+        snprintf(name,sizeof(name),"frames load (scripts %s): the page's drop returns the heap",scripts?"on":"off");
+        if (scripts==1) check(live==before,name);
+    }
+    check(yonder_trip_frame_questions()==questions,"frames load: a served frame asked nobody anything");
+
+    /* Origins, as script sees them once the frames have loaded. */
+    fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+    fake_answer(NULL,"https://a.test/other.html",200,html_type,"<p id=x>other</p>");
+    fake_answer(NULL,"https://fixture.test/r",302,"Location: https://a.test/landed\r\n","");
+    fake_answer(NULL,"https://a.test/landed",200,html_type,"<p id=x>landed</p>");
+    frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe><iframe id=o src=https://a.test/other.html></iframe>"
+                     "<iframe id=r src=r></iframe><iframe id=n></iframe><iframe id=b src=about:blank></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    Page *r=frames_of(&g.page,"r"), *o=frames_of(&g.page,"o"), *n=frames_of(&g.page,"n"), *bl=frames_of(&g.page,"b");
+    check(r!=NULL && os64_streq(r->way.url,"https://a.test/landed") && os64_streq(r->frame_origin.host,"a.test") &&
+          os64_streq(frames_text_in(r,"x"),"landed"),
+          "frames load: a redirected frame is of its final address's origin");
+    check(o!=NULL && os64_streq(o->frame_origin.host,"a.test") && n!=NULL && n->load==NULL &&
+          os64_streq(n->frame_origin.host,"fixture.test") && bl!=NULL && bl->load==NULL &&
+          os64_streq(bl->way.url,"about:blank") && os64_streq(bl->frame_origin.host,"fixture.test") &&
+          !frames_requested("about:blank"),
+          "frames load: a frame with no src or about:blank asks for nothing and keeps its parent's origin");
+    check(frames_js("var d=function(i){return document.getElementById(i)};"
+                    "document.getElementById('out').textContent=[d('s').contentDocument.getElementById('x').textContent,"
+                    "d('s').contentDocument.URL,d('o').contentDocument===null,d('o').contentWindow!==null,"
+                    "d('r').contentDocument===null,d('n').contentDocument!==null,d('b').contentDocument!==null].join(',')") &&
+          probe_text_is("out","same,https://fixture.test/same.html,true,true,true,true,true"),
+          "frames load: same-origin, its document is the parent's to read; another origin's is null behind a window");
+    /* The frame has no script, so its window is made by this read, after
+     * its load: it starts "complete" (frame_document_of gives `loaded`). */
+    check(frames_js("document.getElementById('out').textContent=document.getElementById('s').contentDocument.readyState") &&
+          probe_text_is("out","complete"),
+          "frames load: a same-origin frame's readyState reads complete after its load");
+    frames_load_drop();
+
+    /* A file under a local page is read here, no trip; under a web page it
+     * is refused before anything is read. */
+    unsigned frame_submits_before_local=frame_submits;
+    slurp_path="/pages/frame.html"; slurp_bytes="<p id=x>local</p>";
+    frames_load_page("<p id=out>-</p><iframe id=a src=frame.html></iframe>","file:///pages/root.html",true);
+    (void)frames_load_settle(NULL);
+    check(frame_submits_before_local==frame_submits && os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"local") &&
+          os64_streq(frames_of(&g.page,"a")->way.url,"file:///pages/frame.html"),
+          "frames load: a file under a local page is read here, with no trip");
+    frames_load_drop();
+    /* The file's encoding by the page's rule (parse_file): valid UTF-8 that
+     * is not plain ASCII is read as UTF-8, not windows-1252. */
+    slurp_bytes="<p id=x>caf\xc3\xa9</p>";
+    frames_load_page("<p id=out>-</p><iframe id=a src=frame.html></iframe>","file:///pages/root.html",true);
+    (void)frames_load_settle(NULL);
+    check(os64_streq(frames_text_in(frames_of(&g.page,"a"),"x"),"caf\xc3\xa9"),
+          "frames load: a UTF-8 file in a frame reads as UTF-8, as a local page does");
+    frames_load_drop();
+    slurp_bytes="<p id=x>local</p>";
+    frames_load_page("<p id=out>-</p><iframe id=a src=file:///pages/frame.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    snprintf(name,sizeof(name),"%s: file:///pages/frame.html",way_frame_verdict_name(WAY_FRAME_LOCAL_REFUSED));
+    check(probe_id_in(frames_of(&g.page,"a")->way.doc,"x")==NULL && frames_record_has(name),
+          "frames load: a file under a web page is refused before it is read");
+    frames_load_drop();
+    slurp_path=slurp_bytes=NULL;
+
+    /* Refused on the worker by the final head's framing: no byte of the
+     * body is the frame's, which shows an empty document of an opaque
+     * origin, and the record says which rule. */
+    const struct { const char *headers; way_frame_verdict_t verdict; } refusals[]={
+        {"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n",WAY_FRAME_XFO_DENY},
+        {"Content-Type: text/html\r\nContent-Security-Policy: frame-ancestors 'none'\r\n",WAY_FRAME_ANCESTORS},
+    };
+    for (size_t i=0;i<sizeof(refusals)/sizeof(refusals[0]);i++) {
+        fake_answer(NULL,"https://a.test/no.html",200,refusals[i].headers,"<p id=x>secret</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/no.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        Page *a=frames_of(&g.page,"a");
+        char said[160];
+        snprintf(said,sizeof(said),"%s: https://a.test/no.html",way_frame_verdict_name(refusals[i].verdict));
+        snprintf(name,sizeof(name),"frames load: a frame refused by %s shows an empty document of an opaque origin, "
+                 "the record says so",way_frame_verdict_name(refusals[i].verdict));
+        check(a!=NULL && a->load==NULL && os64_streq(a->way.url,"about:blank") && a->frame_origin.opaque &&
+              probe_id_in(a->way.doc,"x")==NULL && frames_record_has(said),name);
+        frames_load_drop();
+    }
+
+    /* Mixed content: refused before anything is asked, or at the hop. */
+    frames_load_page("<p id=out>-</p><iframe id=a src=http://a.test/x></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    snprintf(name,sizeof(name),"%s: http://a.test/x",way_frame_verdict_name(WAY_FRAME_MIXED));
+    check(nfake_requests==0 && frames_record_has(name) && frames_of(&g.page,"a")->frame_origin.opaque,
+          "frames load: an http frame on an https page is refused before anything is asked");
+    frames_load_drop();
+    fake_answer(NULL,"https://a.test/r",302,"Location: http://a.test/x\r\n","");
+    fake_answer(NULL,"http://a.test/x",200,html_type,"<p id=x>plain</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/r></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    check(!frames_requested("http://a.test/x") && frames_record_has(name) &&
+          frames_of(&g.page,"a")->frame_origin.opaque && yonder_trip_frame_questions()==questions,
+          "frames load: a hop to http under an https page is refused, asking nobody");
+    frames_load_drop();
+    /* The downgrade C1a could not case: an http page, its frame's https
+     * address redirecting to http, declined without a question. */
+    fake_answer(NULL,"https://a.test/r",302,"Location: http://a.test/x\r\n","");
+    fake_answer(NULL,"http://a.test/x",200,html_type,"<p id=x>plain</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/r></iframe>","http://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    check(!frames_requested("http://a.test/x") && frames_record_has("a frame does not follow a hop to unencrypted") &&
+          yonder_trip_frame_questions()==questions && frames_of(&g.page,"a")->frame_origin.opaque,
+          "frames load: a frame declines an https-to-http downgrade without asking (the face's confirm never called)");
+    frames_load_drop();
+
+    /* A 401 is a page: the frame shows its body, the record says so, and
+     * nobody is asked for a name and a password. A bad certificate is no
+     * page. A picture is shown in a frame as a page shows one: the
+     * document image_page writes, which asks for the picture. */
+    fake_answer(NULL,"https://a.test/locked",401,"Content-Type: text/html\r\nWWW-Authenticate: Basic realm=\"x\"\r\n",
+                "<p id=x>denied</p>")->reason="Unauthorized";
+    fake_answer_t *bad=fake_answer(NULL,"https://b.test/bad",200,html_type,"<p id=x>never</p>");
+    bad->fail=OS64_FETCH_TLS_FAILED; bad->fail_reason="the certificate is not trusted";
+    fake_answer(NULL,"https://fixture.test/pic.png",200,"Content-Type: image/png\r\n","\x89PNG");
+    fake_answer(NULL,"https://fixture.test/file.zip",200,"Content-Type: application/zip\r\n","PK");
+    frames_load_page("<p id=out>-</p><iframe id=l src=https://a.test/locked></iframe><iframe id=c src=https://b.test/bad></iframe>"
+                     "<iframe id=p src=pic.png></iframe><iframe id=z src=file.zip></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    Page *l=frames_of(&g.page,"l"), *c=frames_of(&g.page,"c"), *p=frames_of(&g.page,"p"), *z=frames_of(&g.page,"z");
+    check(z!=NULL && z->frame_origin.opaque && os64_streq(z->way.url,"about:blank") && !frames_record_has("save it") &&
+          frames_record_has("application/zip, not a page") && frames_record_has("https://fixture.test/file.zip"),
+          "frames load: a body that is no page fails the frame, never a save offer");
+    check(l!=NULL && os64_streq(frames_text_in(l,"x"),"denied") && frames_record_has("HTTP 401 Unauthorized: https://a.test/locked") &&
+          yonder_trip_frame_questions()==questions,
+          "frames load: a 401 shows its body in the frame, says so on the record, and asks nobody");
+    check(c!=NULL && c->frame_origin.opaque && probe_id_in(c->way.doc,"x")==NULL &&
+          frames_record_has("the certificate is not trusted") && frames_record_has("https://b.test/bad"),
+          "frames load: a bad certificate leaves the frame empty, its reason on the record");
+    check(p!=NULL && os64_streq(p->way.url,"https://fixture.test/pic.png") && p->load==NULL &&
+          !p->frame_origin.opaque && !frames_record_has("image: https://fixture.test/pic.png"),
+          "frames load: a picture in a frame commits its picture document, of the picture's origin, no MISSING line");
+    frames_resources();
+    const yonder_picture_job_t *pj=pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_PICTURE
+        ? pool_work.job : NULL;
+    check(p!=NULL && p->way.model!=NULL && os64_page_nimages(p->way.model)==1 &&
+          os64_streq(os64_page_image(p->way.model,0)->src.url,"https://fixture.test/pic.png") &&
+          pj!=NULL && pj->generation==p->identity && os64_streq(pj->url,"https://fixture.test/pic.png") &&
+          p->npics==1 && p->pics[0].state==PIC_WAITING && g.page.npics==0,
+          "frames load: and the frames' step asks for the picture under the frame's identity, not the page's");
+    frames_load_drop();
+    check(pool_work.job==NULL,"frames load: the page's drop cancels its frame's picture");
+
+    /* THE BOUNDS. A chain of frames each framing the next: the eighth
+     * deep is fetched, its leg's chain at the bound, the ninth refused
+     * before it asks; and a tree past 64 frames. The eighth is of another
+     * origin, so the refused ninth, which keeps its PARENT's, shows which
+     * one it kept. */
+    static char depth_urls[10][48], depth_bodies[10][96];
+    for (int d=1;d<=9;d++) {
+        snprintf(depth_urls[d],sizeof(depth_urls[d]),d>=8 ? "https://a.test/d%d" : "https://fixture.test/d%d",d);
+        snprintf(depth_bodies[d],sizeof(depth_bodies[d]),
+                 d==7 ? "<p id=x>%d</p><iframe id=k src=https://a.test/d%d></iframe>" : "<p id=x>%d</p><iframe id=k src=d%d></iframe>",
+                 d,d+1);
+        fake_answer(NULL,depth_urls[d],200,html_type,depth_bodies[d]);
+    }
+    frame_land_chain_most=0; frame_land_chain_least=SIZE_MAX;
+    frames_load_page("<p id=out>-</p><iframe id=k src=d1></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    int deepest=0;
+    Page *ninth=NULL;
+    for (Page *k=frames_of(&g.page,"k");k!=NULL;k=frames_of(k,"k")) { deepest++; ninth=k; }
+    snprintf(name,sizeof(name),"%s: https://a.test/d9",way_frame_verdict_name(WAY_FRAME_TOO_DEEP));
+    check(frames_requested("https://fixture.test/d1") && frames_requested("https://a.test/d8") &&
+          !frames_requested("https://a.test/d9") && frames_record_has(name) && deepest==9,
+          "frames load: a frame eight deep is fetched and the ninth is refused before it asks");
+    check(ninth!=NULL && ninth->load==NULL && !ninth->frame_origin.opaque && os64_streq(ninth->frame_origin.host,"a.test") &&
+          os64_streq(ninth->way.url,"about:blank"),
+          "frames load: the frame refused for its depth shows about:blank of its parent's origin, not an opaque one");
+    check(frame_land_chain_least==1 && frame_land_chain_most==WAY_FRAME_DEPTH_MAX,
+          "frames load: way_open's guard passes yonder's leg at depth 1 and at the depth bound");
+    frames_load_drop();
+    {
+        char big[65*48+64];
+        size_t at=(size_t)snprintf(big,sizeof(big),"<p id=out>-</p>");
+        for (int i=0;i<65;i++) at+=(size_t)snprintf(big+at,sizeof(big)-at,"<iframe src=f.html></iframe>");
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page(big,"https://fixture.test/page",false);
+        (void)frames_load_settle(NULL);
+        snprintf(name,sizeof(name),"%s: https://fixture.test/f.html",way_frame_verdict_name(WAY_FRAME_TOO_MANY));
+        Page *last=g.page.first_child;
+        while (last!=NULL && last->next_sibling!=NULL) last=last->next_sibling;
+        check(frames_children(&g.page)==65 && nfake_requests==64 && frames_record_has(name),
+              "frames load: a tree of 64 frames is full: the 65th is refused before it asks");
+        check(last!=NULL && last->load==NULL && os64_streq(last->way.url,"about:blank") && !last->frame_origin.opaque &&
+              os64_streq(last->frame_origin.host,"fixture.test"),
+              "frames load: the 65th shows about:blank of its parent's origin, not an opaque one");
+        frames_load_drop();
+    }
+
+    /* SUPERSEDED: a src set or removed mid-fetch cancels the trip; mid-parse
+     * the frame keeps what was read until the next commit. */
+    unsigned cancels=frame_cancels;
+    fake_answer(NULL,"https://fixture.test/one.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    check(frames_js("document.getElementById('a').src='two.html'"),"frames load: src set mid-fetch");
+    frames_turn();
+    Page *a=frames_of(&g.page,"a");
+    check(frame_cancels==cancels+1 && a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED &&
+          os64_streq(a->load->url,"https://fixture.test/two.html") && !os64_html_iframe_src_marked(a->frame),
+          "frames load: a src set mid-fetch cancels the trip and queues the new address, the mark cleared");
+    (void)frames_load_settle(NULL);
+    check(os64_streq(frames_text_in(a,"x"),"two") && !frames_requested("https://fixture.test/one.html"),
+          "frames load: and the new address is the frame's");
+    frames_load_drop();
+    cancels=frame_cancels;
+    frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    check(frames_js("document.getElementById('a').removeAttribute('src')"),"frames load: src removed mid-fetch");
+    frames_turn();
+    a=frames_of(&g.page,"a");
+    check(frame_cancels==cancels+1 && a->load==NULL && s_frame_loads==0 && os64_streq(a->way.url,"about:blank") &&
+          !a->frame_origin.opaque,
+          "frames load: a src removed mid-fetch cancels the trip; the frame stays about:blank of its parent's origin");
+    frames_load_drop();
+    char *one=frames_long_body("one",64*1024);
+    for (int how=0;how<2;how++) {
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,one);
+        fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        (void)frame_land("https://fixture.test/one.html");
+        check(frames_load_turn(),"frames load: one slice of a long body");
+        a=frames_of(&g.page,"a");
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_PARSING && os64_streq(a->way.url,"https://fixture.test/one.html") &&
+              os64_streq(frames_text_in(a,"x"),"one"),
+              "frames load: a slice in, the frame is committed and parsing");
+        check(frames_js(how==0 ? "document.getElementById('a').src='two.html'"
+                               : "document.getElementById('a').removeAttribute('src')"),"frames load: src changed mid-parse");
+        frames_turn();
+        if (how==0) {
+            check(a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED && os64_streq(a->way.url,"https://fixture.test/one.html") &&
+                  os64_streq(frames_text_in(a,"x"),"one"),
+                  "frames load: a src set mid-parse keeps what was read until the next commit");
+            (void)frames_load_settle(NULL);
+            check(os64_streq(frames_text_in(a,"x"),"two"),"frames load: whose commit replaces it");
+        } else {
+            check(a->load==NULL && os64_streq(a->way.url,"about:blank") && probe_id_in(a->way.doc,"x")==NULL &&
+                  os64_streq(a->frame_origin.host,"fixture.test"),
+                  "frames load: a src removed after a commit navigates to about:blank of the parent's origin");
+        }
+        frames_load_drop();
+    }
+
+    /* TOUCHED: before the commit, the window is made on about:blank and the
+     * commit gives it the new document; after, the window is made on it. */
+    fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+    fake_answer(NULL,"https://a.test/other.html",200,html_type,"<p id=x>other</p>");
+    frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe><iframe id=o src=https://a.test/other.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_turn();
+    check(frames_js("window.S=document.getElementById('s').contentWindow;window.O=document.getElementById('o').contentWindow;"
+                    "document.getElementById('out').textContent=S.document.URL"),"frames load: touched before the commit");
+    check(probe_text_is("out","about:blank") && frames_of(&g.page,"s")->frame_host!=NULL,
+          "frames load: a frame touched before its commit is admitted on about:blank");
+    (void)frames_load_settle(NULL);
+    check(frames_js("var s=document.getElementById('s'),o=document.getElementById('o');"
+                    "document.getElementById('out').textContent=[S===s.contentWindow,S.document.URL,"
+                    "S.document.getElementById('x').textContent,O===o.contentWindow,o.contentDocument===null].join(',')") &&
+          probe_text_is("out","true,https://fixture.test/same.html,same,true,true"),
+          "frames load: its commit keeps the window and gives it the new document, of the frame's own origin");
+    check(frames_of(&g.page,"s")->frame_doc_cluster,"frames load: and the committed document joined the cluster");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+    frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    check(frames_js("document.getElementById('out').textContent=document.getElementById('s').contentWindow.document."
+                    "getElementById('x').textContent") && probe_text_is("out","same"),
+          "frames load: a frame touched after its commit is admitted on its document");
+    frames_load_drop();
+
+    /* TEARDOWN at every state, the heap returned: an element removed
+     * mid-fetch and mid-parse, touched or not, and a root dropped with
+     * parsers open. */
+    for (int how=0;how<3;how++) {
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,one);
+        size_t before=live;
+        cancels=frame_cancels;
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        if (how==2) check(frames_js("window.W=document.getElementById('a').contentWindow"),"frames load: touched");
+        if (how>=1) { (void)frame_land("https://fixture.test/one.html"); (void)frames_load_turn(); }
+        a=frames_of(&g.page,"a");
+        bool joined=a->frame_doc_cluster;
+        check(frames_js("document.getElementById('a').remove()"),"frames load: removed");
+        for (int i=0;i<4;i++) frames_turn();
+        snprintf(name,sizeof(name),"frames load: a frame removed %s goes with its load",
+                 how==0 ? "mid-fetch" : how==1 ? "mid-parse" : "mid-parse, its document joined");
+        check(g.page.first_child==NULL && s_frame_loads==0 && s_frame_running_n==0 && (how!=0 || frame_cancels==cancels+1) &&
+              (how!=2 || joined),name);
+        frames_load_drop();
+        if (how>0) check(live==before,"frames load: and the drop returns the heap");
+    }
+    {
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,one);
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        size_t before=live;
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe><iframe id=b src=one.html></iframe>"
+                         "<iframe id=c src=f.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frames_js("window.W=document.getElementById('b').contentWindow"),"frames load: one touched");
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        /* The turn starts where the last page's left it: three steps
+         * reach both long bodies whichever slot is first. */
+        for (int i=0;i<3;i++) (void)frames_load_turn();
+        int parsing=0;
+        for (Page *k=g.page.first_child;k!=NULL;k=k->next_sibling) parsing+=k->load!=NULL && k->load->state==FRAME_LOAD_PARSING;
+        check(parsing==2 && frames_of(&g.page,"b")->frame_doc_cluster,"frames load: two parsers open, one document joined");
+        frames_load_drop();
+        check(s_frame_loads==0 && s_frame_running_n==0 && live==before,
+              "frames load: a root dropped with frames parsing ends every load and returns the heap");
+    }
+    free(one);
+
+    /* A FRAME IN A REDIRECTED PARENT: the parent's address is the final
+     * address of its load, which resolves the src and heads the chain. */
+    loop_asked="https://fixture.test/start"; loop_final="https://b.test/landing"; loop_encrypted=true;
+    loop_page("<iframe id=f src=f.html></iframe>");
+    loop_asked=loop_final=NULL; loop_encrypted=false;
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,"<p id=x>framed</p>");
+    (void)loop_settle();
+    frames_turn(); (void)frames_load_turn();
+    bool asked=nframe_jobs==1 && os64_streq(frame_jobs[0].job->url,"https://b.test/f.html") &&
+               os64_streq(frame_jobs[0].job->referrer,"https://b.test/landing");
+    (void)frames_load_settle(NULL);
+    Page *root=g.stream.active ? &g.stream.page : &g.page;
+    Page *f=frames_of(root,"f");
+    check(asked && f!=NULL && os64_streq(frames_text_in(f,"x"),"framed") && os64_streq(f->frame_origin.host,"b.test"),
+          "frames load: a frame in a redirected parent is resolved against, and judged under, the parent's final address");
+    loop_drop();
+    fake_fetch_reset();
+
+    /* THE PASSES: 4 and 40 frames, never more than FRAMES_AT_ONCE trips
+     * out, started in the order they were born; what a pass costs with none
+     * loading, with QUEUED ones and with FETCHING ones. */
+    static char many_urls[40][48];
+    for (int i=0;i<40;i++) snprintf(many_urls[i],sizeof(many_urls[i]),"https://fixture.test/m%d",i);
+    for (int count=4;count<=40;count+=36) {
+        for (int i=0;i<40;i++) fake_answer(NULL,many_urls[i],200,html_type,"<p id=x>m</p>");
+        char html[40*40+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<count;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=m%d></iframe>",i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        bool order=nframe_jobs==FRAMES_AT_ONCE;
+        for (int i=0;i<nframe_jobs && order;i++) order=os64_streq(frame_jobs[i].job->url,many_urls[i]);
+        int most=0, steps=0, passes=0;
+        for (int round=0;round<4000;round++) {
+            passes++;
+            if (nframe_jobs>most) most=nframe_jobs;
+            if (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+            bool stepped=frames_load_turn();
+            steps+=stepped;
+            if (!stepped && nframe_jobs==0 && s_frame_loads==0) break;
+        }
+        int done=0;
+        for (Page *k=g.page.first_child;k!=NULL;k=k->next_sibling) done+=os64_streq(frames_text_in(k,"x"),"m");
+        snprintf(name,sizeof(name),"frames load: %d frames load, at most %d at once, started in the order they were born",
+                 count,FRAMES_AT_ONCE);
+        check(order && most<=FRAMES_AT_ONCE && done==count,name);
+        printf("frames load: %d frames, each a small page landed at once: %d passes, %d of them a load's step\n",
+               count,passes,steps);
+        frames_load_drop();
+    }
+    {
+        frames_load_page("<p id=out>-</p><iframe src=m0></iframe><iframe src=m1></iframe><iframe src=m2></iframe>"
+                         "<iframe src=m3></iframe><iframe src=m4></iframe>","https://fixture.test/page",true);
+        size_t made=attempts; uint64_t reads=now_reads;
+        struct timespec t0,t1;
+        bool any=false;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<100000;i++) any=frames_load_turn() || any;
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double none_ns=((double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec))/100000;
+        check(!any && attempts==made && now_reads==reads && s_frame_loads==0,
+              "frames load: a pass with no frame loading steps nothing, allocates nothing and reads no clock");
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_running_n==FRAMES_AT_ONCE && s_frame_queued==1,"frames load: four FETCHING, one QUEUED");
+        made=attempts; reads=now_reads;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<100000;i++) any=frames_load_turn() || any;
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double idle_ns=((double)(t1.tv_sec-t0.tv_sec)*1e9+(double)(t1.tv_nsec-t0.tv_nsec))/100000;
+        check(!any && attempts==made && now_reads==reads,
+              "frames load: a pass with idle FETCHING and QUEUED frames steps nothing, allocates nothing and reads no clock");
+        printf("frames load: a pass's loads' turn: %.1f ns with none loading, %.1f ns with four FETCHING idle and one "
+               "QUEUED (host)\n",none_ns,idle_ns);
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_settle(NULL);
+        frames_load_drop();
+    }
+    check(yonder_trip_frame_questions()==questions,"frames load: no frame's load asked anybody anything");
+}
+
+/* A FRAME'S SUBRESOURCES (F.9.1; yonder.c § A frame's subresources): its
+ * sheets as its parse reveals them, its model and pictures once parsed,
+ * each under the frame's own serial and identity; an arrival marks the
+ * frame; a commit and a departure cancel what the old document had out; an
+ * idle pass is one compare. */
+static const yonder_picture_job_t *frames_picture_out(void) {
+    return pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_PICTURE ? pool_work.job : NULL;
+}
+static const yonder_sheet_job_t *frames_sheet_job(const char *tail) {
+    for (int i=0;i<nsheet_jobs;i++) {
+        const yonder_sheet_job_t *job=sheet_jobs[i].job;
+        size_t n=strlen(job->url), t=strlen(tail);
+        if (n>=t && strcmp(job->url+n-t,tail)==0) return job;
+    }
+    return NULL;
+}
+static bool frames_origin_is(const way_origin_t *o, const char *scheme, const char *host) {
+    return !o->opaque && os64_streq(o->scheme,scheme) && os64_streq(o->host,host);
+}
+static int frames_record_count(const char *line) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    int n=0;
+    for (const char *at=strstr(record,line);at!=NULL;at=strstr(at+1,line)) n++;
+    return n;
+}
+/* How many times the root's record says its first line holding `line`
+ * (the count a line ends with), or 0 if it says none. */
+static unsigned long frames_record_times(const char *line) {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    const char *at=strstr(record,line);
+    if (at==NULL) return 0;
+    const char *end=strchr(at,'\n');
+    const char *open=end!=NULL ? end : at+strlen(at);
+    while (open>at && *open!='(') open--;
+    return *open=='(' ? strtoul(open+1,NULL,10) : 0;
+}
+/* A FRAME'S SCRIPTS (C2b): the loads, the frames' settle and the shown
+ * page's turn, until none has work. */
+/* The earliest owed view step of a frame that is not yet due
+ * (frame_view_due), as the loop's deadline offers it, under the roots a
+ * case loads; UINT64_MAX for none. */
+static uint64_t frames_view_waits(void) {
+    uint64_t at=UINT64_MAX;
+    Page *roots[]={&g.page,g.coming.active ? &g.coming.page : NULL,g.stream.active ? &g.stream.page : NULL};
+    for (int i=0;i<3;i++) {
+        if (roots[i]==NULL) continue;
+        for (const Page *c=frames_next_in(roots[i],roots[i]);c!=NULL;c=frames_next_in(roots[i],c))
+            if (c->frame_view_owed && !frame_view_due(c,now_ms)) {
+                uint64_t due=yonder_scripts_view_due_at(yonder_frame_member(c->frame_host));
+                if (due<at) at=due;
+            }
+    }
+    return at;
+}
+/* The frames' turns, their loads and the root's turn, until a round runs
+ * nothing; a frame's view step owed but not yet due is waited for as the
+ * loop waits, the clock moved on to it. */
+static void frames_scripts_settle(void) {
+    for (int round=0;round<400;round++) {
+        frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        bool stepped=frames_load_turn();
+        bool ran=script_turn();
+        if (!stepped && !ran && nframe_jobs==0 && s_frame_queued==0) {
+            uint64_t due=frames_view_waits();
+            if (due==UINT64_MAX || due<=now_ms) break;
+            now_ms=due;
+        }
+    }
+}
+/* Landed requests' heads and bodies handed to their documents (the
+ * loop's bodies turn, true when it left a step owed) and the tasks they
+ * make run, until a turn after the tasks leaves nothing owed. */
+static void frames_answers_settle(void) {
+    for (int round=0;round<50;round++) {
+        bool owed=bodies_turn();
+        frames_scripts_settle();
+        if (!owed && !bodies_turn()) break;
+    }
+}
+static void frames_script_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        check(g.page.first_child==NULL && nfake_requests==0,"frame scripts (frames off): no frame, nothing runs");
+        frames_load_drop();
+        return;
+    }
+    /* The stop at an inline script: the frame's script runs in its own
+     * realm, at its place in the parse, and joins the page's cluster. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>document.getElementById('x').textContent=[window.parent!==window,"
+                "document.URL,!!document.getElementById('y'),typeof rootOnly].join(',')</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><script>var rootOnly=1</script><iframe id=a src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_host!=NULL && a->load==NULL &&
+          os64_streq(frames_text_in(a,"x"),"true,https://fixture.test/f.html,false,undefined") &&
+          os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: an inline script stops the frame's parse and runs in the frame's realm, at its place");
+    frames_load_drop();
+
+    /* A script the stopped script connects runs before the parse goes on
+     * (frame_resume), as the root's does. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var s=document.createElement('script');"
+                "s.textContent=\"x.textContent='connected,'+!!document.getElementById('y')\";"
+                "document.body.appendChild(s)</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"connected,false") &&
+          os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: a script the stopped script connects runs before the frame's parse goes on");
+    frames_load_drop();
+
+    /* A blocking src: asked for under the frame's address, the parse
+     * waiting for it; a cross-origin frame's script posts to the parent.
+     * Run twice: the second run returns the heap (the first may make what
+     * the program keeps once made). The document runs a chunk past the
+     * script, so the stopped load still has bytes in its mail. */
+    static char blocking[YONDER_STREAM_CHUNK+4096];
+    snprintf(blocking,sizeof(blocking),"<p id=x>-</p><script src=s.js></script><!-- %0*d --><p id=y>after</p>",
+             (int)YONDER_STREAM_CHUNK,0);
+    for (int run=0;run<2;run++) {
+    size_t before_run=live;
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,blocking);
+    frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data+' from '+e.origin}</script>"
+                     "<iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    bool asked=false;
+    for (int i=0;i<nscript_jobs;i++)
+        if (os64_streq(script_jobs[i].job->url,"https://a.test/s.js")) asked=true;
+    check(a!=NULL && a->load!=NULL && a->load->stopped && asked && probe_id_in(a->way.doc,"y")==NULL,
+          "frame scripts: a blocking src is asked for at the frame's address, and the parse waits for it");
+    check(frame_left(a->load) && !frames_load_turn() && a->load->stopped,
+          "frame scripts: a stopped load with bytes left takes no step of the loads' turn");
+    check(script_land("/s.js","var d;try{d=typeof parent.document}catch(e){d=e.name}"
+                      "document.getElementById('x').textContent=d;parent.postMessage('hi','*')"),
+          "frame scripts: the frame's script lands");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"y"),"after") &&
+          os64_streq(frames_text_in(a,"x"),"SecurityError") && probe_text_is("out","hi from https://a.test"),
+          "frame scripts: once it runs the parse goes on; it cannot read its parent's document, and its message "
+          "reaches the parent from the frame's origin");
+    frames_load_drop();
+    if (run==1) check(live==before_run,"frame scripts: a second run of a frame's scripts returns the heap");
+    }
+
+    /* A frame freed while it holds a script whose fetch failed and which
+     * its turn has not reported yet: its member gives the item back. */
+    {
+    size_t before_failed=live;
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,"<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped && script_land("/s.js",NULL),
+          "frame scripts: a frame's blocking src fails while its parse waits");
+    frames_load_drop();
+    check(live==before_failed,"frame scripts: a frame freed holding a failed script it has not reported returns the heap");
+    }
+
+    /* A frame's first script on a root already shown with no host of its
+     * own: none is made for it, and the frame parses scriptless. */
+    {
+    size_t before_hostless=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='ran'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",false);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(g.page.scripts==NULL && a!=NULL && a->load==NULL && a->frame_host==NULL &&
+          os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"after"),
+          "frame scripts: a root shown with no host gets none at its frame's first script, and the frame parses scriptless");
+    frames_load_drop();
+    check(live==before_hostless,"frame scripts: and the drop returns the heap");
+    }
+
+    /* A frame removed while its parse waits at a script's source: its load
+     * and its fetch go with it, and the drop returns the heap. */
+    {
+    size_t before_removed=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script src=s.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped,"frame scripts: the parse waits at its script's source");
+    check(frames_js("document.getElementById('a').remove()"),"frame scripts: the stopped frame's element is removed");
+    frames_scripts_settle();
+    check(frames_of(&g.page,"a")==NULL && s_frame_loads==0 && !script_land("/s.js","x.textContent='late'"),
+          "frame scripts: a frame removed while stopped at a script takes its load and its fetch with it");
+    frames_load_drop();
+    check(live==before_removed,"frame scripts: and the drop returns the heap");
+    }
+
+    /* A scripted frame navigated, the old binding's finish refused: the
+     * new document is the frame's, the old member waits for the root's
+     * retire (the drain cancels the old document's request through its
+     * providers), and the page's drop returns the heap. */
+    {
+    size_t before_unfinished=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='old';fetch('never.json')</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_host!=NULL && os64_streq(frames_text_in(a,"x"),"old"),
+          "frame scripts: the frame's first document ran its script");
+    check(frames_js("document.getElementById('a').src='g.html'"),"frame scripts: the scripted frame is navigated");
+    frames_refuse_finish=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(frames_refuse_finish==0 && a!=NULL && a->load==NULL && os64_streq(a->way.url,"https://fixture.test/g.html"),
+          "frame scripts: a navigation whose old binding's finish was refused still commits the new document");
+    frames_load_drop();
+    check(live==before_unfinished,
+          "frame scripts: the unfinished old binding's member waits for the root's retire, and the drop returns the heap");
+    }
+
+    /* A scripted frame navigated, the new binding refused its context and
+     * its finish refused too: the document is the frame's without a
+     * window, the candidate's member waits for the root's retire, and the
+     * page's drop returns the heap. */
+    {
+    size_t before_refused=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='old'</script>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>-</p><script>x.textContent='new'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').src='g.html'"),"frame scripts: the scripted frame is navigated again");
+    frames_refuse_replace=1;
+    frames_refuse_finish=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(frames_refuse_replace==0 && frames_refuse_finish==0 && a!=NULL && a->load==NULL &&
+          os64_streq(a->way.url,"https://fixture.test/g.html") && os64_streq(frames_text_in(a,"x"),"-"),
+          "frame scripts: a navigation refused its window commits the document, which runs no script");
+    frames_load_drop();
+    check(live==before_refused,
+          "frame scripts: the refused candidate's unfinished member waits for the root's retire, and the drop returns the heap");
+    }
+
+    /* A failure is on the root's record under the frame's address. */
+    fake_answer(NULL,"https://a.test/f.html",200,html_type,"<script>throw new Error('frame broke')</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_record_has("frame broke") && frames_record_has("https://a.test/f.html"),
+          "frame scripts: a frame's script that throws is a FAILED line on the root's record, under the frame's address");
+    frames_load_drop();
+
+    /* The windows run out at a first script: the frame parses the rest of
+     * its document without scripts, one FAILED line, its second script not
+     * asking again. */
+    probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='one'</script><script>x.textContent='two'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    probe_script_memory=0;
+    script_turn(); frames_turn();
+    check(frames_js("var got=0;for(var i=0;i<80;i++){var f=document.createElement('iframe');document.body.appendChild(f);"
+                    "if(f.contentWindow===null)break;got++;f.remove();}"
+                    "document.getElementById('out').textContent=String(got)") && atoi(probe_text_of("out"))>1,
+          "frame scripts: the cluster's windows spent before the frame's first script");
+    /* The spending loop's last frame was refused and said so; the frame's
+     * own refusal is the same line, said once more. */
+    unsigned long refusals=frames_record_times("not admitted");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && a->frame_host==NULL && a->frame_refused &&
+          os64_streq(frames_text_in(a,"x"),"-") && os64_streq(frames_text_in(a,"y"),"after") &&
+          frames_record_count("not admitted")==1 && frames_record_times("not admitted")==refusals+1,
+          "frame scripts: the windows run out at a first script: the frame parses scriptless, one line, nothing asked again");
+    frames_load_drop();
+
+    /* The root's host retired while every frame slot holds a parse waiting
+     * at a script's source and a fifth frame is queued: each stopped frame
+     * parses the rest of its document scriptless at the loads' turn, the
+     * queued one gets a slot and parses scriptless too, and then the loop
+     * is owed nothing. */
+    {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                    "<p id=x>-</p><script src=s.js></script><p id=y>after</p><script>x.textContent='ran'</script>");
+        char html[512];
+        int n=snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<FRAMES_AT_ONCE+1;i++)
+            n+=snprintf(html+n,sizeof(html)-(size_t)n,"<iframe id=f%d src=f.html></iframe>",i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_scripts_settle();
+        int stopped=0;
+        for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) stopped+=c->load!=NULL && c->load->stopped;
+        check(stopped==FRAMES_AT_ONCE && s_frame_queued==1,
+              "frame scripts: every slot's parse waits at a script's source, and one frame is queued");
+        yonder_scripts_set_execution_ms(g.page.scripts,50);
+        clock_step=1000;
+        (void)frames_js("for(;;){}");
+        clock_step=0;
+        check(!yonder_scripts_alive(g.page.scripts) && !scripts_owed(g.page.scripts),
+              "frame scripts: the root's host retired, a frame stopped at a script owes the loop no task");
+        frames_scripts_settle();
+        int done=0, ran=0;
+        for (Page *c=g.page.first_child;c!=NULL;c=c->next_sibling) {
+            done+=c->load==NULL && os64_streq(frames_text_in(c,"y"),"after");
+            ran+=!os64_streq(frames_text_in(c,"x"),"-");
+        }
+        check(done==FRAMES_AT_ONCE+1 && ran==0 && s_frame_loads==0 && s_frame_queued==0,
+              "frame scripts: each stopped parse and the queued one parse the rest scriptless");
+        check(!frames_load_turn() && !scripts_owed(g.page.scripts),
+              "frame scripts: and the pass after owes nothing");
+        frames_load_drop();
+    }
+
+    /* document.write from the script a frame's parse is stopped at goes
+     * into the frame's document at the script, and a script it writes runs
+     * there too; the page's document takes nothing. A timer's write, with
+     * no insertion point, throws as the page's does. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>document.write('<p id=w>written</p><script>x.textContent=\"nested\"<\\/script>')"
+                "</script><p id=y>after</p><script>setTimeout(function(){try{document.write('late')}"
+                "catch(e){document.getElementById('y').textContent=e.name}},0)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    now_ms+=1;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    const os64_html_node_t *w=a!=NULL ? probe_id_in(a->way.doc,"w") : NULL;
+    const os64_html_node_t *y=a!=NULL ? probe_id_in(a->way.doc,"y") : NULL;
+    check(a!=NULL && a->load==NULL && w!=NULL && y!=NULL && os64_streq(frames_text_in(a,"w"),"written") &&
+          os64_streq(frames_text_in(a,"x"),"nested") && probe_id_in(page_doc(&g.page),"w")==NULL,
+          "frame scripts: document.write during a frame's parse writes into the frame's document, and its script runs");
+    check(a!=NULL && os64_streq(frames_text_in(a,"y"),"InvalidStateError"),
+          "frame scripts: a frame's timer has no insertion point: its document.write throws");
+    }
+    frames_load_drop();
+
+    /* THE WRITER'S OWN PARSER, with others live: a frame writes while the
+     * page itself is still arriving, its parse stopped at a script whose
+     * source never comes; and while a cross-origin frame is parsing too.
+     * Only the writer's document gains the markup. */
+    {
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>document.write('<p id=w>written</p>')</script>");
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+    loop_page("<p id=out>-</p><iframe id=a src=f.html></iframe><script src=hold.js></script><p id=tail>t</p>");
+    (void)loop_settle();
+    frames_scripts_settle();
+    (void)loop_settle();
+    Page *root=g.stream.active ? &g.stream.page : &g.page;
+    a=frames_of(root,"a");
+    check(g.stream.active && g.stream.parser!=NULL && a!=NULL && a->load==NULL &&
+          os64_streq(frames_text_in(a,"w"),"written") &&
+          probe_id_in(os64_html_parser_document(g.stream.parser),"w")==NULL,
+          "frame scripts: a frame's write while its page still arrives goes into the frame's document, not the page's");
+    loop_drop();
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+    }
+    /* Each of two frames writes while the other's parse is stopped at a
+     * script, so whichever parser a walk of the running loads meets first,
+     * one write would find the other's. */
+    fake_answer(NULL,"https://b.test/b.html",200,html_type,"<p id=x>b</p><script src=bw.js></script><p id=y>after</p>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script src=aw.js></script><script src=ahold.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=b src=https://b.test/b.html></iframe><iframe id=a src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    {
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    bool both=a!=NULL && b!=NULL && a->load!=NULL && a->load->stopped && b->load!=NULL && b->load->stopped;
+    bool landed=script_land("/aw.js","document.write('<p id=w>a wrote</p>')");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    b=frames_of(&g.page,"b");
+    bool a_still=a!=NULL && a->load!=NULL && a->load->stopped && b!=NULL && b->load!=NULL && b->load->stopped;
+    landed=landed && script_land("/bw.js","document.write('<p id=wb>b wrote</p>')");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    b=frames_of(&g.page,"b");
+    check(both && a_still && landed && a!=NULL && b!=NULL && os64_streq(frames_text_in(a,"w"),"a wrote") &&
+          probe_id_in(a->way.doc,"wb")==NULL && os64_streq(frames_text_in(b,"wb"),"b wrote") &&
+          probe_id_in(b->way.doc,"w")==NULL,
+          "frame scripts: each of two frames parsing at once writes into its own document alone");
+    }
+    frames_load_drop();
+
+    /* A frame's document: "loading" while it is parsed; a timer due while
+     * its deferred script is out runs before its DOMContentLoaded; its
+     * deferred script runs after the parse, then readystatechange and
+     * DOMContentLoaded, reading "interactive", then readystatechange
+     * reading "complete" as its load begins. */
+    static const char deferred_frame[]=
+        "<p id=x>-</p><script>var heard=document.readyState+',';"
+        "document.addEventListener('DOMContentLoaded',function(){heard+='d'+document.readyState+','});"
+        "document.addEventListener('readystatechange',function(){heard+='r'+document.readyState+','});"
+        "setTimeout(function(){x.textContent=heard+document.readyState},5)</script>"
+        "<script defer src=d.js></script>";
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED),
+          "frame scripts: a frame's DOMContentLoaded waits for its deferred script");
+    now_ms+=10;
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED) && os64_streq(frames_text_in(a,"x"),"loading,loading"),
+          "frame scripts: a timer due after the parse runs while the deferred script is out, and DOMContentLoaded still waits");
+    check(script_land("/d.js","heard+='defer'+document.readyState+','"),"frame scripts: the frame's deferred script lands");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && !(a->frame_events_owed&FRAME_OWES_DOM_LOADED) &&
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
+          probe_text_is("out","loading,deferloading,rinteractive,dinteractive,rcomplete,"),
+          "frame scripts: a frame's deferred script runs, then readystatechange and DOMContentLoaded, reading interactive, "
+          "then complete");
+    frames_load_drop();
+
+    /* The page's own DOMContentLoaded, on the arriving path that fires it,
+     * waits for no frame: its frame's deferred script never lands. */
+    {
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,deferred_frame);
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+    loop_page("<p id=out>-</p><script>document.addEventListener('DOMContentLoaded',"
+              "function(){out.textContent='page'})</script><iframe id=a src=f.html></iframe>");
+    (void)loop_settle();
+    /* The frame's load landed and stepped, and its inline script run, so
+     * its parse ends and its DOMContentLoaded waits for d.js. */
+    frames_scripts_settle();
+    (void)loop_settle();
+    Page *root=g.stream.active ? &g.stream.page : &g.page;
+    a=frames_of(root,"a");
+    check(os64_streq(frames_text_in(root,"out"),"page") && a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED),
+          "frame scripts: the page's DOMContentLoaded waits for no frame's");
+    loop_drop();
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+    }
+
+    /* A frame whose window is made after its load has begun reads
+     * "complete", and is owed no DOMContentLoaded. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","complete"),
+          "frame scripts: a frame admitted after its load reads complete");
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && !(a->frame_events_owed&FRAME_OWES_DOM_LOADED),"frame scripts: a frame admitted after its parse is owed no DOMContentLoaded");
+    frames_load_drop();
+
+    /* A frame navigated to a text body, its head in and none of its bytes,
+     * still shows its parsed document, whose load waits for the sheet it
+     * asked for: a window made for it then reads "interactive", not
+     * "loading". */
+    {
+    char *sheeted=frames_long_body("one</p><link rel=stylesheet href=s.css><p>",64*1024);
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,sheeted);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    (void)frame_land("https://fixture.test/f.html");
+    for (int i=0;i<60;i++) { (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn(); }
+    a=frames_of(&g.page,"a");
+    bool waits=a!=NULL && a->load==NULL && !a->load_begun && a->nsheets==1 && a->sheets[0]->waiting;
+    bool set=frames_js("document.getElementById('a').src='t.txt'");
+    frames_turn();
+    (void)frames_load_turn();
+    bool headed=frame_post_text_head("https://fixture.test/t.txt");
+    (void)frames_load_turn();
+    a=frames_of(&g.page,"a");
+    check(waits && set && headed && a!=NULL && a->load!=NULL && a->load->has_head && a->load->parser==NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","interactive"),
+          "frame scripts: a window made while a text body's first bytes are awaited reads the shown document interactive");
+    frames_load_drop();
+    free(sheeted);
+    }
+
+    /* THE SUPERSEDE: a frame navigated while its parse waits for a
+     * script's source, an async one out beside it. The navigation cancels
+     * both fetches, so neither runs in either document, and the new
+     * document is the frame's. */
+    {
+        fake_answer(NULL,"https://a.test/f.html",200,html_type,
+                    "<p id=x>-</p><script async src=as.js></script><script src=s.js></script><p id=y>after</p>");
+        fake_answer(NULL,"https://a.test/g.html",200,html_type,"<p id=x>new</p>");
+        frames_load_page("<p id=out>-</p><script>onmessage=function(e){out.textContent=e.data}</script>"
+                         "<iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        a=frames_of(&g.page,"a");
+        check(a!=NULL && a->load!=NULL && a->load->stopped,"frame scripts: the parse waits for its script's source");
+        unsigned cancels=script_cancels;
+        bool set=frames_js("document.getElementById('a').src='https://a.test/g.html'");
+        frames_turn();
+        check(set && script_cancels==cancels+2,
+              "frame scripts: a frame's navigation cancels the scripts its document is fetching, the async one too");
+        const char *old="document.getElementById('x').textContent='old';parent.postMessage('old','*')";
+        check(!script_land("/s.js",old) && !script_land("/as.js",old),
+              "frame scripts: a superseded document's scripts have nothing out to land");
+        frames_scripts_settle();
+        a=frames_of(&g.page,"a");
+        check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"new") && probe_text_is("out","-"),
+              "frame scripts: a superseded parse's scripts run nowhere, and the new document is the frame's");
+        frames_load_drop();
+    }
+
+    /* A superseded document asks for no script more: its timer inserts a
+     * src script after the navigation is queued, before the commit, and
+     * nothing is fetched. */
+    {
+        fake_answer(NULL,"https://a.test/f.html",200,html_type,
+                    "<p id=x>-</p><script>setTimeout(function(){var s=document.createElement('script');"
+                    "s.src='late.js';document.body.appendChild(s);x.textContent='inserted'},50)</script>");
+        fake_answer(NULL,"https://a.test/g.html",200,html_type,"<p id=x>new</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=https://a.test/f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        bool set=frames_js("document.getElementById('a').src='https://a.test/g.html'");
+        frames_turn();
+        now_ms+=100;
+        for (int i=0;i<10;i++) (void)script_turn();
+        a=frames_of(&g.page,"a");
+        check(set && a!=NULL && a->load!=NULL && os64_streq(frames_text_in(a,"x"),"inserted") &&
+              !script_land("/late.js","parent.postMessage('late','*')"),
+              "frame scripts: a superseded document's inserted src script is fetched from nowhere");
+        frames_scripts_settle();
+        frames_load_drop();
+    }
+
+    /* A javascript: address loads nothing and so ends nothing: a frame's
+     * script sets its own src to one mid-parse, and the parse goes on to
+     * its end and its DOMContentLoaded. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('DOMContentLoaded',"
+                "function(){heard+='d'});frameElement.src='javascript:void 0'</script>"
+                "<script src=hold.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && a->load->stopped,
+          "frame scripts: a frame that set its src to javascript: still parses, waiting for its next script");
+    check(script_land("/hold.js","heard+='h'"),"frame scripts: that script lands");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"y"),"after") &&
+          frames_js("var w=document.getElementById('a');out.textContent=w.contentWindow.heard+' '+w.contentDocument.readyState") &&
+          probe_text_is("out","hd complete"),
+          "frame scripts: its parse ends, DOMContentLoaded fires once, and its load follows");
+    frames_load_drop();
+
+    /* What a document is owed goes with it. Navigated with its deferred
+     * script out, a parsed document hears no DOMContentLoaded and no
+     * readystatechange before the new one commits; navigated to about:blank
+     * while it is owed one, the blank document is dispatched none. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>new</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED);
+    bool set=frames_js("document.getElementById('a').src='g.html'");
+    frames_turn();
+    for (int i=0;i<10;i++) (void)script_turn();
+    a=frames_of(&g.page,"a");
+    check(owed && set && a!=NULL && a->load!=NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","loading,"),
+          "frame scripts: a document a navigation will replace hears no DOMContentLoaded it was owed");
+    }
+    frames_scripts_settle();
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,deferred_frame);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED);
+    bool set=frames_js("document.getElementById('a').src='about:blank'");
+    frames_turn();
+    now_ms+=10;
+    for (int i=0;i<10;i++) (void)script_turn();
+    a=frames_of(&g.page,"a");
+    /* The dispatch's own mark, read: a listener could be added only by a
+     * turn, and the first turn after the commit is the one that would
+     * dispatch. */
+    check(owed && set && a!=NULL && os64_streq(a->way.url,"about:blank") &&
+          frames_js("out.textContent=String(document.getElementById('a').contentWindow.performance.timing"
+                    ".domContentLoadedEventStart)") && probe_text_is("out","0"),
+          "frame scripts: a blank document that replaced one owed DOMContentLoaded is dispatched none");
+    }
+    frames_load_drop();
+
+    /* Before DOMContentLoaded: a timer due by the parse's end, and an async
+     * script ready at it. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';setTimeout(function(){heard+='t'},0);"
+                "document.addEventListener('DOMContentLoaded',function(){heard+='d'})</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","td"),
+          "frame scripts: a timer due by the parse's end runs before DOMContentLoaded");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('DOMContentLoaded',function(){heard+='d'})"
+                "</script><script async src=as.js></script><script src=b.js></script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(script_land("/as.js","heard+='a'") && script_land("/b.js","heard+='b'"),
+          "frame scripts: an async script and a blocking one land together");
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentWindow.heard") && probe_text_is("out","bad"),
+          "frame scripts: an async script ready at the parse's end runs before DOMContentLoaded");
+    frames_load_drop();
+
+    /* The root's runtime cannot be made at a frame's first script, on a
+     * page with no script of its own: the root's host retires and says so
+     * as a task's retire is said, and the frame parses scriptless. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent='ran'</script><p id=y>after</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    js_create_refusals=1;
+    frames_scripts_settle();
+    js_create_refusals=0;
+    a=frames_of(&g.page,"a");
+    {
+    static char record[16384];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"-") &&
+          os64_streq(frames_text_in(a,"y"),"after") && !yonder_scripts_alive(g.page.scripts),
+          "frame scripts: a root whose runtime cannot be made at a frame's first script retires, the frame scriptless");
+    check(strstr(record,"script https://fixture.test/f.html: no runtime for the case (this page runs without script)")!=NULL &&
+          strstr(g.status_text,"Script https://fixture.test/f.html: no runtime for the case (this page runs without script)")!=NULL,
+          "frame scripts: the retire is said on the record and the status line, as a task's is");
+    }
+    frames_load_drop();
+
+    /* A FRAME'S STORAGE IS SETTLED BY THE LOOP: a frame's second write,
+     * within a second of its first commit, waits; the page's host says
+     * when it is due (scripts.c Scripts.storage_owed), and the loop's
+     * storage turn commits it then, with no task of the frame's, so
+     * another document of the origin reads it. With nothing pending the
+     * turn asks the page's binding alone, as a frameless page's does. */
+    {
+    static const char frame_store[]="/tmp/profile/storage/https%3A%2F%2Ffixture.test";
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    now_ms=100;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>localStorage.setItem('a','1');"
+                "setTimeout(function(){localStorage.setItem('b','2')},50)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(store_holds_in(frame_store,"a","1"),"frame scripts: a frame's task's write is committed at its end");
+    now_ms+=60;
+    frames_scripts_settle();
+    uint64_t due=yonder_scripts_storage_due(g.page.scripts);
+    check(store_holds_in(frame_store,"b",NULL) && due!=UINT64_MAX && due>now_ms,
+          "frame scripts: a frame's second write within a second waits, and the page's host says when it is due");
+    now_ms=due;
+    storage_turn();
+    check(store_holds_in(frame_store,"b","2") && yonder_scripts_storage_due(g.page.scripts)==UINT64_MAX,
+          "frame scripts: the loop's storage turn commits it when due, with no task of the frame's");
+    unsigned asks=storage_due_asks;
+    (void)yonder_scripts_storage_due(g.page.scripts);
+    check(storage_due_asks==asks+1,"frame scripts: with nothing pending in a frame the turn asks the page's binding alone");
+    frames_load_drop();
+    probe_url="https://fixture.test/other";
+    probe_page("<p id=out>-</p><script>out.textContent=localStorage.getItem('b')</script>",true);
+    probe_url=NULL;
+    check(script_turn() && probe_text_is("out","2"),"frame scripts: another document of the origin reads the frame's write");
+    asks=storage_due_asks;
+    (void)yonder_scripts_storage_due(g.page.scripts);
+    check(storage_due_asks==asks+1,"frame scripts: a frameless page's storage turn asks its binding once");
+    probe_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+    fake_reset();
+    }
+
+    /* A FRAME'S STORAGE WRITTEN BY ANOTHER REALM'S TASK is the loop's too
+     * (scripts.c Scripts.storage_owed: listed at the touch): the page's
+     * task writes its frame's localStorage, and a frame's timer writes its
+     * sibling's; with no task of the written frame's, the first write is
+     * committed at the writing task's end and the second, inside the
+     * debounce, at its deadline, which another document of the origin
+     * then reads. */
+    {
+    static const char frame_store[]="/tmp/profile/storage/https%3A%2F%2Ffixture.test";
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    now_ms=100;
+    fake_answer(NULL,"https://fixture.test/a.html",200,html_type,"<p id=x>-</p><script>var k=1</script>");
+    fake_answer(NULL,"https://fixture.test/b.html",200,html_type,
+                "<script>var w=parent.document.getElementById('a').contentWindow;"
+                "setTimeout(function(){w.localStorage.setItem('s','1')},2500);"
+                "setTimeout(function(){w.localStorage.setItem('s2','2')},2550)</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=a.html></iframe><iframe id=b src=b.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.localStorage.setItem('r','1')") &&
+          store_holds_in(frame_store,"r","1"),
+          "frame scripts: the page's task writes its frame's storage, committed at the task's end");
+    now_ms+=50;
+    check(frames_js("document.getElementById('a').contentWindow.localStorage.setItem('r2','2')") &&
+          store_holds_in(frame_store,"r2",NULL),
+          "frame scripts: a second write inside the debounce waits");
+    uint64_t due=yonder_scripts_storage_due(g.page.scripts);
+    check(due!=UINT64_MAX && due>now_ms,"frame scripts: and the page's host says when it is due");
+    now_ms=due;
+    storage_turn();
+    check(store_holds_in(frame_store,"r2","2") && yonder_scripts_storage_due(g.page.scripts)==UINT64_MAX,
+          "frame scripts: the storage turn commits it then, with no task of the written frame's");
+    now_ms=100+2500;
+    frames_scripts_settle();
+    check(store_holds_in(frame_store,"s","1") && store_holds_in(frame_store,"s2",NULL),
+          "frame scripts: a frame's timer writes its sibling's storage, committed at the timer's end");
+    now_ms+=60;
+    frames_scripts_settle();
+    due=yonder_scripts_storage_due(g.page.scripts);
+    check(store_holds_in(frame_store,"s2",NULL) && due!=UINT64_MAX && due>now_ms,
+          "frame scripts: its second write inside the debounce waits, and is due");
+    now_ms=due;
+    storage_turn();
+    check(store_holds_in(frame_store,"s2","2"),"frame scripts: and the storage turn commits it then");
+    unsigned asks=storage_due_asks;
+    (void)yonder_scripts_storage_due(g.page.scripts);
+    check(storage_due_asks==asks+1,"frame scripts: with nothing pending the page's host asks once");
+    frames_load_drop();
+    probe_url="https://fixture.test/other";
+    probe_page("<p id=out>-</p><script>out.textContent=localStorage.getItem('r2')+localStorage.getItem('s2')</script>",true);
+    probe_url=NULL;
+    check(script_turn() && probe_text_is("out","22"),"frame scripts: another document of the origin reads both");
+    probe_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+    fake_reset();
+    }
+
+    /* An about:blank frame made after an https page has finished its parse
+     * inherits the page's encryption, which the page's arrival carried
+     * (stream_finish): its document.cookie writes and reads as an
+     * encrypted page's, so its Secure cookies are its to see and set. */
+    loop_asked="https://fixture.test/p"; loop_encrypted=true;
+    loop_page("<p id=out>-</p>");
+    check(loop_settle() && !g.stream.active && g.page.scripts!=NULL,"frame scripts: an https page arrives");
+    loop_asked=NULL; loop_encrypted=false;
+    check(frames_js("document.body.appendChild(document.createElement('iframe'))"),
+          "frame scripts: the page appends an about:blank frame after its parse");
+    frames_scripts_settle();
+    fake_cookie_encrypted=-1; fake_cookie_set[0]=0;
+    check(frames_js("var d=document.querySelector('iframe').contentDocument;d.cookie='s=1; Secure'") &&
+          os64_streq(fake_cookie_set,"s=1; Secure") && fake_cookie_encrypted==1,
+          "frame scripts: its Secure cookie is written as an encrypted page's");
+    fake_cookie_encrypted=-1;
+    check(frames_js("out.textContent=document.querySelector('iframe').contentDocument.cookie") &&
+          probe_text_is("out",fake_cookie_read) && fake_cookie_encrypted==1,
+          "frame scripts: and read as one");
+    loop_drop();
+
+    /* WHO A FRAME'S DOCUMENT ASKS AS (yonder.c script_requester): a script
+     * the page inserts into its about:blank frame asks as the page's
+     * origin, so its same-origin fetch of the page's own address goes out,
+     * same-origin, and its document.cookie is the page's address's; under
+     * an opaque page it stays opaque; a frame navigated cross-origin asks as
+     * its own. */
+    {
+    char field[64];
+    const yonder_fetch_job_t *asked=NULL;
+    fake_cookie_url[0]=0;
+    fake_answer(NULL,"https://fixture.test/page",200,html_type,"<p>again</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"fetch('https://fixture.test/page',{mode:'same-origin'});"
+                    "parent.document.getElementById('out').textContent=document.cookie\";"
+                    "(d.body||d.documentElement).appendChild(s)"),
+          "frame scripts: the page inserts a script into its about:blank frame");
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://fixture.test/page")) asked=request_jobs[i].job;
+    check(asked!=NULL && !asked->request.origin.opaque && os64_streq(asked->request.origin.host,"fixture.test"),
+          "frame scripts: an about:blank frame's fetch is made from the origin it inherited");
+    bool landed=request_land("fixture.test/page");
+    int sent=request_sent("fixture.test/page");
+    check(landed && sent>=0 && os64_streq(fake_field(sent,"Sec-Fetch-Site",field,sizeof(field)),"same-origin"),
+          "frame scripts: its same-origin fetch of the page's address goes out, same-origin");
+    check(probe_text_is("out",fake_cookie_read) && os64_streq(fake_cookie_url,"https://fixture.test/page"),
+          "frame scripts: its document.cookie is the address of the page it inherits from");
+    frames_scripts_settle();
+    frames_load_drop();
+
+    /* (The heap is counted from here: a landed request leaves what the
+     * fetch path keeps past its page, which is not this case's subject.) */
+    size_t before_asks=live;
+    asked=NULL;
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","data:text/html,opaque",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"fetch('https://fixture.test/x.json')\";(d.body||d.documentElement).appendChild(s)"),
+          "frame scripts: an opaque page inserts a script into its about:blank frame");
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://fixture.test/x.json")) asked=request_jobs[i].job;
+    check(asked!=NULL && asked->request.origin.opaque,
+          "frame scripts: an about:blank frame of an opaque page asks as an opaque origin");
+    frames_load_drop();
+    check(live==before_asks,"frame scripts: and the drop returns the heap, the inherited address with it");
+
+    asked=NULL;
+    fake_cookie_url[0]=0;
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><script>fetch('x.json');x.textContent=document.cookie</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    for (int i=0;i<nrequest_jobs;i++) if (os64_streq(request_jobs[i].job->url,"https://b.test/x.json")) asked=request_jobs[i].job;
+    check(asked!=NULL && !asked->request.origin.opaque && os64_streq(asked->request.origin.host,"b.test") &&
+          os64_streq(fake_cookie_url,"https://b.test/f.html"),
+          "frame scripts: a frame navigated cross-origin asks as its own origin and address");
+    frames_load_drop();
+    }
+
+    /* THE ORIGIN TABLE, fetch() and XMLHttpRequest: a cross-origin frame's
+     * request to its page's origin is a cross-origin request, sent with the
+     * frame's Origin and judged by CORS (an answer that does not allow the
+     * frame's origin fails; one that does is read); a same-origin frame's
+     * is a same-origin request. */
+    {
+    char field[64];
+    fake_answer(NULL,"https://fixture.test/data",200,"","secret");
+    fake_answer(NULL,"https://fixture.test/open",200,"Access-Control-Allow-Origin: https://b.test\r\n","open");
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><p id=y>-</p><script>"
+                "fetch('https://fixture.test/data').then(function(){x.textContent='read'},function(e){x.textContent=e.name});"
+                "fetch('https://fixture.test/open').then(function(r){return r.text()}).then(function(t){y.textContent=t})"
+                "</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(request_land("fixture.test/data") && request_land("fixture.test/open"),
+          "frame scripts: a cross-origin frame's fetches of its page's origin go out");
+    frames_answers_settle();
+    a=frames_of(&g.page,"a");
+    int sent=request_sent("fixture.test/data");
+    check(sent>=0 && os64_streq(fake_field(sent,"Origin",field,sizeof(field)),"https://b.test"),
+          "frame scripts: with the frame's Origin");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"TypeError"),
+          "frame scripts: an answer that does not allow the frame's origin is a TypeError in the frame");
+    check(a!=NULL && os64_streq(frames_text_in(a,"y"),"open"),
+          "frame scripts: one that allows it is read");
+    frames_load_drop();
+
+    fake_answer(NULL,"https://fixture.test/data",200,"","secret");
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var q=new XMLHttpRequest();q.open('GET','https://fixture.test/data');"
+                "q.onload=function(){x.textContent='load '+q.responseText};q.onerror=function(){x.textContent='error'};"
+                "q.send()</script>");
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var q=new XMLHttpRequest();q.open('GET','https://fixture.test/data');"
+                "q.onload=function(){x.textContent='load '+q.responseText};q.onerror=function(){x.textContent='error'};"
+                "q.send()</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe><iframe id=b src=f.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    while (request_land("fixture.test/data")) {}
+    frames_answers_settle();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    bool crossed=false, same=false;
+    for (int i=0;i<nfake_requests;i++) {
+        if (!os64_streq(fake_requests[i].url,"https://fixture.test/data")) continue;
+        const char *origin=fake_field(i,"Origin",field,sizeof(field));
+        if (os64_streq(origin,"https://b.test")) crossed=true;
+        else if (origin[0]=='\0') same=true;
+    }
+    check(crossed && a!=NULL && os64_streq(frames_text_in(a,"x"),"error"),
+          "frame scripts: a cross-origin frame's XMLHttpRequest to its page's origin names the frame's origin and fails CORS");
+    check(same && b!=NULL && os64_streq(frames_text_in(b,"x"),"load secret"),
+          "frame scripts: a same-origin frame's is a same-origin request, and reads the answer");
+    frames_load_drop();
+    }
+
+    /* Storage and cookies per origin: a same-origin frame's localStorage is
+     * its page's (it sets, reads back, and the page reads it), a
+     * cross-origin frame's is its own origin's, and a same-origin frame's
+     * document.cookie is its own address's. */
+    {
+    fake_reset();
+    s_storage=yonder_storage_new("/tmp/profile");
+    s_storage_said[0]='\0';
+    now_ms=100;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>localStorage.setItem('k','same');x.textContent=localStorage.getItem('k')</script>");
+    fake_answer(NULL,"https://b.test/g.html",200,html_type,
+                "<p id=x>-</p><script>x.textContent=String(localStorage.getItem('k'));localStorage.setItem('k','other')</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe><iframe id=b src=https://b.test/g.html></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"same"),
+          "frame scripts: a same-origin frame's localStorage.setItem then getItem reads its value");
+    check(frames_js("out.textContent=localStorage.getItem('k')") && probe_text_is("out","same"),
+          "frame scripts: and its page reads it, one origin's storage");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"null"),
+          "frame scripts: a cross-origin frame's storage is its own origin's");
+    fake_cookie_url[0]=0;
+    check(frames_js("document.getElementById('a').contentDocument.cookie='c=1'") &&
+          os64_streq(fake_cookie_url,"https://fixture.test/f.html"),
+          "frame scripts: a same-origin frame's document.cookie is its own address's");
+    frames_load_drop();
+    yonder_storage_free(s_storage);
+    s_storage=NULL;
+    fake_reset();
+    }
+
+    /* A frame's document.lastModified is its own response's, and its
+     * document.referrer the parent's address. */
+    fake_answer(NULL,"https://b.test/f.html",200,"Content-Type: text/html\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\n",
+                "<p id=x>-</p><p id=r>-</p><script>x.textContent=document.lastModified;"
+                "document.getElementById('r').textContent=document.referrer</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    /* The time of day is the zone's: the date is enough to tell it from
+     * the parent's, which is undated and so reads now. */
+    check(a!=NULL && strncmp(frames_text_in(a,"x"),"10/21/2015 ",11)==0,
+          "frame scripts: a frame's document.lastModified is its own response's");
+    check(a!=NULL && os64_streq(frames_text_in(a,"r"),"https://fixture.test/"),
+          "frame scripts: a cross-origin frame's document.referrer is its parent's origin, by the default policy");
+    frames_load_drop();
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.referrer") &&
+          probe_text_is("out","https://fixture.test/page"),
+          "frame scripts: the page reads a same-origin frame's document.referrer as its own address");
+    frames_load_drop();
+
+    /* Scripts off: the frame parses without them. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><script>x.textContent='ran'</script>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",false);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"-") && a->frame_host==NULL,
+          "frame scripts: with the page's scripts off, a frame's script does not run and nothing is admitted");
+    frames_load_drop();
+}
+
+/* A FRAME'S LOAD (C3a; IFRAME.md § A frame's load). The page arrives on
+ * the stream (loop_page), so its own `load` is the one arrive_now fires or
+ * waits with; `note` keeps a log in #out. */
+#define FLOAD_LOG "<p id=out>-</p><script>var log=[];function note(s){log.push(s);" \
+    "document.getElementById('out').textContent=log.join(',')}" \
+    "addEventListener('load',function(){note('page')});" \
+    "function hear(id){var e=document.getElementById(id);e.addEventListener('load',function(){note(id)});" \
+    "e.addEventListener('error',function(){note(id+' error')})}</script>"
+#define FRAME_NOTES(name) "<script>addEventListener('load',function(){parent.note('" name "')})</script>"
+static Page *load_root(void) { return g.stream.active ? &g.stream.page : &g.page; }
+static const char *load_log(void) { return frames_text_in(load_root(),"out"); }
+static void load_open(const char *html) {
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+    loop_page(html);
+}
+/* The page's stream, its frames' loads and every realm's tasks, until
+ * nothing moves. */
+static void fload_settle(void) {
+    for (int i=0;i<12;i++) { (void)loop_settle(); frames_scripts_settle(); }
+}
+static void load_drop(void) {
+    loop_drop();
+    pool_open=false; g.pool=NULL;
+    fake_fetch_reset();
+}
+/* THE TRIPWIRES (C3a's invariants): at every Page of the tree its count is
+ * the children it counts, never below zero (s_frames_count_broken), and
+ * zero when none of its children is loading (the count is true); and a
+ * deadline is held only while its wait is on (the count above zero, the
+ * deadline its conditions set) and is not past (a deadline exists only
+ * while its wait is on). */
+static bool load_count_true(const Page *root) {
+    if (s_frames_count_broken!=0) return false;
+    for (const Page *p=root;p!=NULL;p=p==root ? frames_next_in(root,root) : frames_next_in(root,p)) {
+        int32_t counted=0; bool loading=false;
+        for (const Page *c=p->first_child;c!=NULL;c=c->next_sibling) {
+            counted+=c->frame_counted;
+            loading|=!c->frame_going &&
+                     (c->load!=NULL || (c->frame_events_owed&(FRAME_OWES_DOCUMENT|FRAME_OWES_ELEMENT_LOAD))!=0);
+        }
+        if (p->frames_loading!=counted || p->frames_loading<0 || (!loading && p->frames_loading!=0)) return false;
+        if (p->frames_wait_due!=0 && (p->frames_loading==0 || p->frames_wait_due!=p->frames_wait_set ||
+                                      p->frames_wait_due<=now_ms)) return false;
+    }
+    return true;
+}
+/* A page whose first part `first` is in, its stream not yet ended: the
+ * pass can meet what that part holds before the rest comes
+ * (load_open_rest). */
+static void load_open_first(const char *first) {
+    pool_open=true; g.pool=(os64_work_pool_t *)&pool_fake;
+    stream_window();
+    g.scripts_on=true; g.script_ms=5000; now_ms=100;
+    g.modern=true;
+    start_trip("http://fixture.test/p",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    char *html=pad_page(first);
+    way_head_t h=stream_head("text/html","",false);
+    yonder_mail_post_head(g.stream.mail,&h);
+    stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
+    free(html);
+}
+static void load_open_rest(const char *rest) {
+    stream_post_body((const uint8_t *)rest,strlen(rest),YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+}
+/* Whether the record's frames line, in a reading taken by hand now, says
+ * `said`. */
+static bool load_record_says(const char *said) {
+    static char record[65536];
+    Page *root=load_root();
+    diag_observe(root,"when asked");
+    yonder_diag_render(root->diag,record,sizeof(record));
+    return strstr(record,said)!=NULL;
+}
+
+/* WHAT A FRAME'S WINDOW IS BORN WITH (F.19, scripts.c realm_birth): every
+ * realm a frame has finds the page's console and, on a modern page, Intl,
+ * each its own: the parser's frame (whose library binds console.log as it
+ * starts and whose load handler logs), the new realm after that frame
+ * navigates itself, and on a modern page an about:blank frame the page
+ * touches and one a script inserts (a classic page has no contentWindow to
+ * reach them by). Every frame's lines go where the page's do. A classic
+ * page's frames have a console and no Intl, as the page has. */
+#define F19_FRAME(name, then) "<p id=x>-</p><script>var log=console.log.bind(console);log('F19 " name " start');" \
+    "addEventListener('load',function(){log('F19 " name " load');document.getElementById('x').textContent=" \
+    "[typeof console.log,typeof Intl,typeof Intl=='object'?new Intl.NumberFormat('en-US').format(1234.5):'none']" \
+    ".join(' ');parent.note('" name "');" then "})</script>"
+static void frames_console_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    for (int modern=1;modern>=0;modern--) {
+        loop_modern_off=!modern;
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,F19_FRAME("f","location.href='g.html'"));
+        fake_answer(NULL,"http://fixture.test/g.html",200,html_type,F19_FRAME("g",""));
+        output_len=0;
+        load_open(FLOAD_LOG "<p id=got>-</p><iframe id=a src=f.html></iframe><iframe id=b></iframe>"
+            "<script>hear('a');function born(w){w.console.log('F19 touched');"
+            "return [typeof w.console.log,typeof w.Intl,w.console!==console,w.Intl!==Intl].join(' ')}"
+            "if(typeof Intl=='object')addEventListener('load',function(){var i=document.createElement('iframe');"
+            "document.body.appendChild(i);document.getElementById('got').textContent="
+            "born(document.getElementById('b').contentWindow)+' / '+born(i.contentWindow)})</script>");
+        fload_settle();
+        Page *a=frames_of(load_root(),"a");
+        char want[96], name[200];
+        snprintf(want,sizeof(want),"function %s",modern ? "object 1,234.5" : "undefined none");
+        snprintf(name,sizeof(name),"frame console (%s): the parser's frame binds console.log as it starts, "
+                 "and its load handler logs; after it navigates, the new realm does the same",
+                 modern ? "modern" : "classic");
+        check(a!=NULL && os64_streq(a->way.url,"http://fixture.test/g.html") && os64_streq(frames_text_in(a,"x"),want) &&
+              strstr(load_log(),"f")!=NULL && strstr(load_log(),"g")!=NULL,name);
+        output[output_len<sizeof(output) ? output_len : sizeof(output)-1]='\0';
+        snprintf(name,sizeof(name),"frame console (%s): every frame realm's lines go where the page's do",
+                 modern ? "modern" : "classic");
+        check(strstr(output,"F19 f start\nF19 f load\n") && strstr(output,"F19 g start\nF19 g load\n"),name);
+        if (modern) {
+            check(os64_streq(frames_text_in(load_root(),"got"),"function object true true / function object true true") &&
+                  strstr(output,"F19 touched\nF19 touched\n"),
+                  "frame console (modern): an about:blank frame and one a script inserts each have their own "
+                  "console and Intl, and write where the page's lines go");
+        }
+        load_drop();
+    }
+    loop_modern_off=false;
+}
+static void frames_load_event_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    const char *mode=s_frames_switch ? "frames on" : "frames off";
+    char name[240];
+
+    /* THE ROOT'S LOAD WITH NO FRAME STILL LOADING stays inline at its
+     * arrival, before the first task after it, frames on and off. */
+    load_open("<p id=out>-</p><script>var o=[];function n(s){o.push(s);document.getElementById('out').textContent=o.join(',')}"
+              "setTimeout(function(){n('timer')},50);addEventListener('load',function(){n('load')})</script>");
+    bool inline_load=loop_settle() && !g.stream.active && g.page.loaded && probe_text_is("out","load");    now_ms+=60;
+    fload_settle();
+    snprintf(name,sizeof(name),"frame load (%s): a page with no frame fires its load at its arrival, before the "
+             "first task after it",mode);
+    check(inline_load && probe_text_is("out","load,timer") && g.page.nevents==0,name);
+    load_drop();
+    if (!s_frames_switch) return;
+
+    /* THE ORDER: the frame's window, its iframe in the page, then the
+     * page; each once, and no error. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    Page *a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"f,a,page") && a!=NULL && a->loaded && !a->frame_counted && a->frame_events_owed==0,
+          "frame load: the frame's window load, its iframe's load, then the page's, each once");
+    check(load_count_true(load_root()) && load_root()->frames_loading==0 && load_root()->nevents==0,
+          "frame load: the count is zero after the frame's load");
+    check(load_record_says("frames: 1 loaded, 0 refused or failed, 0 loading"),
+          "frame load: the record's frames line, written by hand, says the frame loaded");
+    /* Navigated to about:blank after its load: a blank document committed
+     * loads at once, and its iframe hears a load again; the listener the
+     * old document's script added to its window is not called again. */
+    check(frames_js("document.getElementById('a').src='about:blank'"),"frame load: the loaded frame sent to about:blank");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"f,a,page,a") && a!=NULL && a->loaded &&
+          a->frame_events_owed==0 && !a->frame_counted && load_root()->frames_loading==0,
+          "frame load: a frame navigated to about:blank loads at once, and its iframe hears load again, uncounted");
+    load_drop();
+
+    /* A frame born once the page's load is owed (here, by its iframe's
+     * load handler, which runs after the last frame left the count) never
+     * joins: the page's load does not wait for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold.js></script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');document.getElementById('a')."
+              "addEventListener('load',function(){var b=document.createElement('iframe');b.id='b';b.src='g.html';"
+              "document.body.appendChild(b)})</script>");
+    fload_settle();
+    Page *born=frames_of(load_root(),"b");
+    check(os64_streq(load_log(),"f,a,page") && born!=NULL && born->load!=NULL && !born->frame_counted &&
+          load_root()->frames_loading==0 && load_count_true(load_root()),
+          "frame load: a frame born after the page's load was owed is not counted");
+    check(script_land("/hold.js",""),"frame load: the late frame's held script lands");
+    fload_settle();
+    load_drop();
+
+    /* BORN WHILE THE PAGE STREAMS: a frames' turn during the page's parse
+     * (here, stopped at a blocking script) makes its frame on the stream's
+     * Page and counts it there; the count goes with the frame when the page
+     * arrives, so the page's load still waits for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script><script src=blk.js></script>"
+              "<p>after</p>");
+    (void)loop_settle();
+    frames_turn();
+    Page *streamed=g.stream.active ? frames_of(&g.stream.page,"a") : NULL;
+    check(streamed!=NULL && streamed->frame_counted && g.stream.page.frames_loading==1,
+          "frame load: a frame made while the page streams is counted on the stream's page");
+    check(script_land("/blk.js",""),"frame load: the page's blocking script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"f,a,page") && load_count_true(load_root()),
+          "frame load: the page arrives with the count, and its load waits for the frame");
+    load_drop();
+
+    /* NESTED: a frame's load waits for its own frame's. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                FRAME_NOTES("f") "<iframe id=g src=g.html></iframe><script>document.getElementById('g')."
+                "addEventListener('load',function(){parent.note('g element')})</script>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<script>addEventListener('load',function(){parent.parent.note('g')})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check(os64_streq(load_log(),"g,g element,f,a,page") && load_count_true(load_root()),
+          "frame load: nested, the inner window, its iframe, the outer window, its iframe, then the page");
+    load_drop();
+
+    /* ABOUT:BLANK (Q1): an iframe with no src, or about:blank, hears one
+     * load, a task of the page's; one with a src none for its starting
+     * blank (the order case: "a" once). */
+    load_open(FLOAD_LOG "<iframe id=b></iframe><iframe id=c src=about:blank></iframe><script>hear('b');hear('c')</script>");
+    fload_settle();
+    for (int i=0;i<4;i++) (void)script_turn();
+    check(os64_streq(load_log(),"b,c,page") && load_count_true(load_root()),
+          "frame load: an iframe with no src and one at about:blank each hear one load, before the page's");
+    load_drop();
+
+    /* NEVER ERROR (Q2): a refused frame and a network failure each fire
+     * load, and no error listener is called. */
+    fake_answer(NULL,"http://a.test/no.html",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n","<p>no</p>");
+    load_open(FLOAD_LOG "<iframe id=r src=http://a.test/no.html></iframe><iframe id=n src=http://a.test/none.html></iframe>"
+              "<script>hear('r');hear('n')</script>");
+    fload_settle();
+    check((os64_streq(load_log(),"r,n,page") || os64_streq(load_log(),"n,r,page")) && load_count_true(load_root()),
+          "frame load: a refused frame and a failed one each fire load, never error, then the page's");
+    check(load_record_says("frames: 0 loaded, 2 refused or failed, 0 loading"),
+          "frame load: the record counts them refused or failed");
+    load_drop();
+
+    /* THE BOUND (Q3): a frame whose parse never ends holds the page's load
+     * FRAMES_WAIT_MS from the page's own conditions, no longer; the record
+     * says it held the wait, and the frame's own load and its iframe's
+     * still fire when it finishes, the page's not again. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<script src=hold.js></script>" FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    uint64_t due=load_root()->frames_wait_due;
+    check(os64_streq(load_log(),"-") && due!=0 && load_root()->frames_loading==1 && load_count_true(load_root()),
+          "frame load: a frame still loading holds the page's load, which waits under a deadline");
+    pictures_schedule();
+    check(ticker_due==due,"frame load: the wait's deadline is the ticker's, so the loop comes round at it");
+    now_ms=due-1;
+    fload_settle();
+    check(os64_streq(load_log(),"-"),"frame load: the page's load still waits a millisecond before its deadline");
+    now_ms=due;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"page") && a!=NULL && a->frame_held && load_root()->frames_loading==0 &&
+          load_count_true(load_root()),
+          "frame load: at the deadline the page's load fires, the frame let go of the count");
+    check(load_record_says("1 loading; the page's load stopped waiting for 1 after 10 s: http://fixture.test/f.html"),
+          "frame load: the record says which frame held the wait, and that the bound ran out");
+    check(script_land("/hold.js",""),"frame load: the frame's held script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"page,f,a") && load_count_true(load_root()),
+          "frame load: the late frame fires its own load and its iframe's, the page's not again");
+    load_drop();
+    /* A frame born while the wait is on is held by it too. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<script src=hold.js></script>" FRAME_NOTES("f"));
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold2.js></script>" FRAME_NOTES("g"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');setTimeout(function(){"
+              "var g=document.createElement('iframe');g.id='g';g.src='g.html';document.body.appendChild(g);hear('g')},5)</script>");
+    fload_settle();
+    due=load_root()->frames_wait_due;
+    now_ms+=10;
+    fload_settle();
+    Page *late=frames_of(load_root(),"g");
+    check(due!=0 && late!=NULL && late->frame_counted && (late->frame_events_owed&FRAME_HOLDS_WAIT) &&
+          load_root()->frames_loading==2 && os64_streq(load_log(),"-"),
+          "frame load: a frame born while the page's load waits joins the count, held by the wait");
+    now_ms=due;
+    fload_settle();
+    check(os64_streq(load_log(),"page") && load_root()->frames_loading==0 && load_count_true(load_root()),
+          "frame load: at the deadline the page's load fires, neither frame holding it");
+    check(script_land("/hold.js","") && script_land("/hold2.js",""),"frame load: both held scripts land");
+    fload_settle();
+    load_drop();
+    /* A frame whose parse is over but whose deferred script is out, when
+     * the wait runs out on it: its DOMContentLoaded still waits for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script defer src=d.js></script>" FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    due=load_root()->frames_wait_due;
+    now_ms=due;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(due!=0 && os64_streq(load_log(),"page") && a!=NULL && (a->frame_events_owed&FRAME_OWES_DOM_LOADED),
+          "frame load: the wait running out on a frame with a deferred script out leaves its DOMContentLoaded owed");
+    check(script_land("/d.js",""),"frame load: the deferred script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"page,f,a") && load_count_true(load_root()),
+          "frame load: then its DOMContentLoaded, its load and its iframe's");
+    load_drop();
+
+    /* THE EXITS (Add 2), the count zero after each. Its departure: a
+     * frame removed while it loads lets the page's load go. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<script src=hold.js></script>" FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frame_counted && frames_js("document.getElementById('a').remove()"),
+          "frame load exits: a loading frame removed");
+    frames_follow(load_root());
+    check(load_root()->first_child==a && a->frame_going && !a->frame_counted && load_root()->frames_loading==0,
+          "frame load exits: it leaves the count when it is marked going, before it is freed");
+    fload_settle();
+    check(os64_streq(load_log(),"page") && load_root()->frames_loading==0 && load_count_true(load_root()),
+          "frame load exits: its departure lets the page's load go, the count zero");
+    load_drop();
+    /* Its parent's departure: a frame whose own frame still loads leaves,
+     * and its frame with it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f") "<iframe id=g src=g.html></iframe>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold.js></script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frames_loading==1 && load_count_true(load_root()),
+          "frame load exits: a frame waits for its own loading frame, and the page for both");
+    check(frames_js("document.getElementById('a').remove()"),"frame load exits: the outer frame removed");
+    fload_settle();
+    check(os64_streq(load_log(),"page") && load_root()->frames_loading==0 && load_count_true(load_root()),
+          "frame load exits: the parent's departure takes its frame out of its count, and the page's load goes");
+    load_drop();
+    /* A frame QUEUED behind the loads' limit counts as loading. */
+    {
+        static char urls[FRAMES_AT_ONCE+1][48];
+        char html[sizeof(FLOAD_LOG)+(FRAMES_AT_ONCE+1)*48];
+        size_t at=(size_t)snprintf(html,sizeof(html),"%s",FLOAD_LOG);
+        for (int i=0;i<=FRAMES_AT_ONCE;i++) {
+            snprintf(urls[i],sizeof(urls[i]),"http://fixture.test/q%d.html",i);
+            fake_answer(NULL,urls[i],200,html_type,"<p>q</p>");
+            at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=q%d.html></iframe>",i);
+        }
+        load_open(html);
+        (void)loop_settle();
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_queued==1 && load_root()->frames_loading==FRAMES_AT_ONCE+1 && os64_streq(load_log(),"-"),
+              "frame load exits: a frame queued behind the loads' limit is counted, and holds the page's load");
+        fload_settle();
+        check(os64_streq(load_log(),"page") && load_count_true(load_root()),
+              "frame load exits: once every one has loaded the page's load fires, once");
+        load_drop();
+    }
+
+    /* RE-ENTRANCY (Add 4). A frame removed by its own window's load
+     * handler: its iframe hears nothing, the page loads once. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<script>addEventListener('load',function(){parent.note('f');frameElement.remove()})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check(os64_streq(load_log(),"f,page") && load_count_true(load_root()),
+          "frame load re-entry: a frame removed in its window's load handler; its iframe hears nothing, the page loads");
+    load_drop();
+    /* Removed by its iframe's load handler. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>var e=document.getElementById('a');"
+              "e.addEventListener('load',function(){note('a');e.remove()})</script>");
+    fload_settle();
+    check(os64_streq(load_log(),"f,a,page") && load_count_true(load_root()) && load_root()->first_child==NULL,
+          "frame load re-entry: a frame removed in its iframe's load handler; the page loads once");
+    load_drop();
+    /* Navigated by its own window's load handler: the new document loads
+     * and fires its own load, its iframe hearing each, and the page waits
+     * for the second. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<script>addEventListener('load',function(){parent.note('f');"
+                "if(!parent.again){parent.again=1;frameElement.src='f2.html'}})</script>");
+    fake_answer(NULL,"http://fixture.test/f2.html",200,html_type,FRAME_NOTES("f2"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check(os64_streq(load_log(),"f,a,f2,a,page") && load_count_true(load_root()),
+          "frame load re-entry: a frame navigated in its own load fires the new load too, and the page waits for it");
+    load_drop();
+    /* Navigated by the page's load handler, once the page has loaded: the
+     * frame loads again and its iframe hears it; the page does not move. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    fake_answer(NULL,"http://fixture.test/f2.html",200,html_type,FRAME_NOTES("f2"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');"
+              "addEventListener('load',function(){document.getElementById('a').src='f2.html'})</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"f,a,page,f2,a") && a!=NULL && !a->frame_counted && load_count_true(load_root()),
+          "frame load re-entry: a frame navigated after the page loaded loads again; the page's load does not fire again");
+    load_drop();
+    /* A frame added by the last iframe load handler does not hold the
+     * page's load, which was owed before it was born. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+    fake_answer(NULL,"http://fixture.test/f3.html",200,html_type,FRAME_NOTES("n"));
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>var e=document.getElementById('a');"
+              "e.addEventListener('load',function(){note('a');var n=document.createElement('iframe');n.id='n';"
+              "n.src='f3.html';document.body.appendChild(n)})</script>");
+    fload_settle();
+    Page *n=frames_of(load_root(),"n");
+    check(os64_streq(load_log(),"f,a,page,n") && n!=NULL && !n->frame_counted && load_count_true(load_root()),
+          "frame load re-entry: a frame added in an iframe's load handler does not hold the page's load");
+    load_drop();
+
+    /* A frame's load waits for the sheets it asked for, and for their wait
+     * no longer. */
+    for (int late=0;late<2;late++) {
+        char *body=frames_long_body("one</p><link rel=stylesheet href=s.css><p>",64*1024);
+        size_t cap=strlen(body)+128;
+        char *framed=malloc(cap);
+        snprintf(framed,cap,"%s" FRAME_NOTES("f"),body);
+        free(body);
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,framed);
+        frames_load_page("<p id=out>-</p><script>function note(s){out.textContent=s}</script>"
+                         "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        (void)frame_land("https://fixture.test/f.html");
+        for (int i=0;i<60;i++) { (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn(); }
+        a=frames_of(&g.page,"a");
+        check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting && probe_text_is("out","-") &&
+              (a->frame_events_owed&FRAME_OWES_LOAD),
+              "frame load: a frame whose parse is over waits for the sheet it asked for");
+        if (late) {
+            now_ms=a->frame_sheets_due;
+            frames_scripts_settle();
+            check(probe_text_is("out","f") && a->sheets[0]->waiting,
+                  "frame load: and loads at the sheets' deadline without it");
+        } else {
+            check(sheet_land("s.css","p{color:red}"),"frame load: the frame's sheet lands");
+            frames_scripts_settle();
+            check(probe_text_is("out","f"),"frame load: and the frame loads once its sheet is in");
+        }
+        frames_load_drop();
+        free(framed);
+    }
+
+    /* THE IDLE PASS (Add 1): frames loaded owe nothing, so their pass asks
+     * no more than a frameless page's: no clock read more, no allocation. */
+    {
+        probe_page("<p id=out>-</p><script>var k=1</script>",true);
+        script_turn(); frames_turn();
+        turns_cost_t none=turns_cost(500);
+        probe_drop();
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p>-</p><script>var k=1</script>");
+        frames_load_page("<p id=out>-</p><iframe src=f.html></iframe><iframe src=f.html></iframe><iframe></iframe>",
+                         "https://fixture.test/page",true);
+        frames_scripts_settle();
+        bool idle=true;
+        for (const Page *c=g.page.first_child;c!=NULL;c=c->next_sibling)
+            idle=idle && c->loaded && c->frame_events_owed==0 && c->load==NULL;
+        turns_cost_t loaded=turns_cost(500);
+        printf("frame load: an idle pass with three loaded frames: %.2f clock reads by its script steps (%.2f with "
+               "none), %.2f allocations\n",loaded.script_reads,none.script_reads,loaded.allocations);
+        check(idle && loaded.script_reads==none.script_reads && loaded.allocations==0.0,
+              "frame load: an idle pass with loaded frames asks no more than a frameless page's");
+        frames_load_drop();
+    }
+
+    /* AN IFRAME'S LOAD NOBODY CAN HEAR RUNS NO TASK: a root with no `load`
+     * listener hands the pass on, so its timers run one a pass as with no
+     * frame. */
+    probe_page("<p id=out>-</p><iframe id=p></iframe><script>var log=[];function note(n){log.push(n);"
+               "document.getElementById('out').textContent=log.join('|')}"
+               "for(var i=0;i<3;i++)setTimeout(function(){note('r')},10)</script>",true);
+    script_turn(); frames_turn();
+    now_ms+=10;
+    Page *p=frames_of(&g.page,"p");
+    bool owed=p!=NULL && (p->frame_events_owed&FRAME_OWES_ELEMENT_LOAD)!=0;
+    for (int i=0;i<3;i++) turns_pass();
+    check(owed && probe_text_is("out","r|r|r") && p->frame_events_owed==0,
+          "frame load: an iframe's load the root cannot hear takes no turn, its timers one a pass");
+    probe_drop();
+
+    /* THE DEPARTURE WRITE carries the frames line as the frames stood
+     * (page_clear takes it before they go), not as the empty tree after. */
+    {
+        __typeof__(s_diag) diag_was=s_diag;
+        snprintf(saved_diagnostics,sizeof(saved_diagnostics),"/tmp/diag/");
+        (void)diag_dir_open();
+        saved_diagnostics[0]='\0';
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,FRAME_NOTES("f"));
+        load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe>");
+        fload_settle();
+        char file[64];
+        yonder_diag_file_name(load_root()->diag,file,sizeof(file));
+        bool loaded=os64_streq(load_log(),"f,page");
+        load_drop();
+        const char *text=diag_file("/tmp/diag",file);
+        check(loaded && has(text,"\nwritten: when the page was left\n") &&
+              has(text,"\nframes: 1 loaded, 0 refused or failed, 0 loading\n"),
+              "frame load: the departure write's frames line says what the frames were when the page was left");
+        s_diag=diag_was;
+    }
+
+    /* THE COUNT IS THE TREE'S (fix round 1): an iframe ABOVE the page's
+     * first script, met by a pass before the rest of the page has come
+     * (and so before any host exists), is counted all the same: the page's
+     * load waits for it. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    load_open_first("<iframe id=a src=f.html></iframe>");
+    (void)loop_settle();
+    frames_turn();
+    Page *above=g.stream.active ? frames_of(&g.stream.page,"a") : NULL;
+    check(above!=NULL && g.stream.scripts==NULL && above->frame_counted && g.stream.page.frames_loading==1,
+          "frame load tree: an iframe met before the page has a host is counted");
+    load_open_rest(FLOAD_LOG "<script>hear('a')</script>");
+    (void)loop_settle();
+    check(!g.stream.active && os64_streq(load_log(),"-") && g.page.frames_loading==1 && g.page.frames_wait_due!=0,
+          "frame load tree: the page arrives with it counted, and its load waits");
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load tree: the frame's load, then the page's");
+    load_drop();
+    /* A <body onload> page with no script element (its host made at the
+     * stream's end): the same. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    load_open_first("<body onload=\"document.getElementById('out').textContent+='page'\"><p id=out></p>"
+                    "<iframe id=a src=f.html></iframe>");
+    (void)loop_settle();
+    frames_turn();
+    load_open_rest("<p>the rest</p>");
+    (void)loop_settle();
+    check(!g.stream.active && probe_text_of("out")[0]=='\0' && g.page.frames_loading==1,
+          "frame load tree: a body onload page with no script waits for a frame met before its host");
+    fload_settle();
+    check(probe_text_is("out","page") && load_count_true(load_root()),
+          "frame load tree: and fires once the frame has loaded");
+    load_drop();
+    /* A frame whose own first script comes after its iframe, under a root
+     * with no script: the frame's load waits for its frame, met by a pass
+     * before that script made any host. */
+    {
+        char *body=frames_long_body("p</p><iframe id=g src=g.html></iframe><p>",40*1024);
+        size_t cap=strlen(body)+256;
+        char *framed=malloc(cap);
+        snprintf(framed,cap,"%s<script>addEventListener('load',function(){"
+                 "parent.document.getElementById('out').textContent+='P'})</script>",body);
+        free(body);
+        fake_answer(NULL,"http://fixture.test/p.html",200,html_type,framed);
+        fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                    "<script src=hold.js></script><script>addEventListener('load',function(){"
+                    "parent.parent.document.getElementById('out').textContent+='g'})</script>");
+        load_open("<p id=out></p><iframe id=a src=p.html></iframe>");
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        check(a!=NULL && probe_text_of("out")[0]=='\0' && a->frames_loading==1 && load_count_true(load_root()),
+              "frame load tree: a frame waits for its frame, met before its first script");
+        check(script_land("/hold.js",""),"frame load tree: the inner frame's held script lands");
+        fload_settle();
+        check(probe_text_is("out","gP") && load_count_true(load_root()),
+              "frame load tree: the inner frame's load, then the outer's");
+        load_drop();
+        free(framed);
+    }
+
+    /* THE COUNT IS TRUE BEFORE IT IS JUDGED (Codex 3): a small scriptless
+     * frame holding an iframe is parsed whole in one step; its iframe is
+     * born and counted before its load step is judged, so neither its load
+     * nor the page's comes before the inner frame's. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,"<iframe id=g src=g.html></iframe>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<script src=hold.js></script><script>addEventListener('load',function(){parent.parent.note('g')})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frames_loading==1 && !a->load_begun && load_count_true(load_root()),
+          "frame load judged: a frame parsed whole waits for the iframe its document holds");
+    check(script_land("/hold.js",""),"frame load judged: the inner frame's held script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"g,a,page") && load_count_true(load_root()),
+          "frame load judged: the inner window's load, the outer iframe's, then the page's");
+    load_drop();
+    /* An iframe a frame's script writes at the end of its parse. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<p>p</p><script>document.write('<iframe id=g src=g.html></iframe>')</script>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<script src=hold.js></script><script>addEventListener('load',function(){parent.parent.note('g')})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->frames_loading==1 && load_count_true(load_root()),
+          "frame load judged: an iframe document.write puts at the end of a frame's parse is counted");
+    check(script_land("/hold.js",""),"frame load judged: the written frame's held script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"g,a,page") && load_count_true(load_root()),
+          "frame load judged: the written frame's load comes first");
+    load_drop();
+
+    /* EVERYTHING A FRAME'S LOAD WAITS FOR IS KNOWN BEFORE IT IS JUDGED
+     * (Codex round 2): a small scriptless frame naming a sheet is parsed
+     * whole in one step, before the frames' subresources step has run; its
+     * sheet is asked for at the end of its parse, and lands before the
+     * iframe's load and the page's. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,"<link rel=stylesheet href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(os64_streq(load_log(),"-") && a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting &&
+          sheet_out("s.css") && load_count_true(load_root()),
+          "frame load sheets: a frame parsed whole waits for the sheet it names, asked for at its parse's end");
+    check(sheet_land("s.css","p{color:red}"),"frame load sheets: the sheet lands");
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load sheets: then the iframe's load, then the page's");
+    load_drop();
+    /* The same with the sheet landing in the pass that ends the frame's
+     * parse, before any turn judges its load (a sheet a cache answers). */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,"<link rel=stylesheet href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    a=NULL;
+    for (int i=0;i<60;i++) {
+        (void)loop_settle(); frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_turn();
+        a=frames_of(load_root(),"a");
+        if (a!=NULL && a->load==NULL) break;
+    }
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting && os64_streq(load_log(),"-"),
+          "frame load sheets: the pass that ends the parse has asked for the sheet");
+    check(sheet_land("s.css","p{color:red}") && !a->sheets[0]->waiting,"frame load sheets: it lands in that pass");
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load sheets: and the iframe's load and the page's follow it");
+    load_drop();
+
+    /* A HOLDER WITH A DEADLINE OFFERS IT WHILE IT HOLDS (Codex round 2): a
+     * print sheet holds a frame's load and not its layout; the loop's next
+     * wake is the sheet's deadline, not the page's wait for the frame. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<link rel=stylesheet media=print href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->load==NULL && a->nsheets==1 && a->sheets[0]->waiting && a->sheets_waiting==0 &&
+          (a->frame_events_owed&FRAME_OWES_LOAD) && os64_streq(load_log(),"-"),
+          "frame load print sheet: a print sheet holds the frame's load and not its layout");
+    pictures_schedule();
+    check(ticker_due==a->frame_sheets_due && a->frame_sheets_due<load_root()->frames_wait_due,
+          "frame load print sheet: the loop's next wake is the sheet's deadline, before the page's wait");
+    now_ms=a->frame_sheets_due;
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && load_count_true(load_root()),
+          "frame load print sheet: at the deadline the iframe's load, then the page's");
+    load_drop();
+    /* THE SCHEDULE ASKS NO TIME (Codex round 3): the clock passes the
+     * sheet's deadline, exactly and one tick after, between the turn that
+     * judged the load held and the schedule; the schedule still offers the
+     * deadline, past, so the next wake is its retry, and the judge on that
+     * pass, at or after the deadline, releases the load. The idle pass
+     * after offers nothing. */
+    for (int late=0;late<2;late++) {
+        fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                    "<link rel=stylesheet media=print href=s.css><p>p</p>");
+        load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+        fload_settle();
+        a=frames_of(load_root(),"a");
+        check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0]->waiting && os64_streq(load_log(),"-"),
+              "frame load print sheet past: the frame's load is judged held");
+        now_ms=a->frame_sheets_due+(uint64_t)late;
+        uint64_t past_was=s_cost.past[PAST_TIMERS];
+        pictures_schedule();
+        check(s_cost.past[PAST_TIMERS]==past_was+1 && ticker_due==now_ms+DEADLINE_RETRY_MS && os64_streq(load_log(),"-"),
+              late ? "frame load print sheet past: a tick after the deadline, the schedule's next wake is its retry"
+                   : "frame load print sheet past: at the deadline, the schedule's next wake is its retry");
+        fload_settle();
+        check(os64_streq(load_log(),"a,page") && a->sheets[0]->waiting && load_count_true(load_root()),
+              "frame load print sheet past: the pass the retry wakes releases the load, the sheet still out");
+        past_was=s_cost.past[PAST_TIMERS];
+        pictures_schedule();
+        check(s_cost.past[PAST_TIMERS]==past_was,"frame load print sheet past: the idle pass after offers nothing past");
+        load_drop();
+    }
+    /* While a frame of its own holds the load too, the sheets' deadline is
+     * not offered, past or not: the frame's load ends that hold, and the
+     * pass it ends asks again. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<link rel=stylesheet media=print href=s.css><iframe id=g src=g.html></iframe>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<script src=hold.js></script><script>addEventListener('load',function(){parent.parent.note('g')})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0]->waiting && a->frames_loading==1 &&
+          os64_streq(load_log(),"-"),
+          "frame load print sheet held twice: the frame's load waits for its sheet and its own frame");
+    now_ms=a->frame_sheets_due+1;
+    {
+        uint64_t past_was=s_cost.past[PAST_TIMERS];
+        pictures_schedule();
+        check(s_cost.past[PAST_TIMERS]==past_was,
+              "frame load print sheet held twice: past the sheet's deadline, its frame still loading, nothing past is offered");
+    }
+    check(script_land("/hold.js",""),"frame load print sheet held twice: the inner frame's script lands");
+    fload_settle();
+    check(os64_streq(load_log(),"g,a,page") && load_count_true(load_root()),
+          "frame load print sheet held twice: the inner frame's load, then the frame's, then the page's");
+    load_drop();
+    /* A frame navigated after the page's load has no parent's wait: its
+     * print sheet's deadline is the only wake for its load, and once its
+     * load is done, an idle pass offers it no more. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p>");
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<link rel=stylesheet media=print href=s.css><p>p</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a');addEventListener('load',function(){"
+              "document.getElementById('a').src='p.html'})</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->sheets[0]->waiting &&
+          !a->frame_counted && load_root()->frames_wait_due==0 && os64_streq(load_log(),"a,page"),
+          "frame load print sheet: a frame navigated after the page's load waits for its print sheet");
+    pictures_schedule();
+    uint64_t print_due=a->frame_sheets_due;
+    check(ticker_due==print_due,"frame load print sheet: its deadline is the loop's next wake");
+    now_ms=print_due;
+    fload_settle();
+    check(os64_streq(load_log(),"a,page,a") && a->sheets[0]->waiting && load_count_true(load_root()),
+          "frame load print sheet: its load fires at the deadline, the sheet still out");
+    uint64_t past_was=s_cost.past[PAST_TIMERS];
+    pictures_schedule();
+    check(s_cost.past[PAST_TIMERS]==past_was && ticker_due!=print_due && ticker_due!=now_ms+DEADLINE_RETRY_MS,
+          "frame load print sheet: an idle pass after the deadline offers no wake for it, past or not");
+    load_drop();
+
+    /* WHAT IS OWED IS OWED ONCE PER EVENT (Codex 2): a frame's load done
+     * and, before its iframe hears it, a navigation refused at once (its
+     * own window's load sends it to an address no frame loads): the iframe
+     * hears two loads. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<script>addEventListener('load',function(){parent.note('f');"
+                "parent.document.getElementById('a').src='data:text/html,x'})</script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check((os64_streq(load_log(),"f,a,page,a") || os64_streq(load_log(),"f,a,a,page")) && load_count_true(load_root()),
+          "frame load owed: a load and a refusal before its delivery each give the iframe its own load");
+    load_drop();
+
+    /* A javascript: src at birth is the no-src case: one load, a task of
+     * the page's; set on a frame that has loaded, nothing and no load. */
+    load_open(FLOAD_LOG "<iframe id=j src=\"javascript:''\"></iframe><script>hear('j')</script>");
+    fload_settle();
+    Page *j=frames_of(load_root(),"j");
+    check(os64_streq(load_log(),"j,page") && j!=NULL && j->loaded && load_count_true(load_root()),
+          "frame load javascript: an iframe born with a javascript: src hears one load, before the page's");
+    check(frames_js("document.getElementById('j').src='javascript:1'"),"frame load javascript: set again");
+    fload_settle();
+    check(os64_streq(load_log(),"j,page") && load_count_true(load_root()),
+          "frame load javascript: a javascript: src on a loaded frame does nothing, and no load follows");
+    load_drop();
+
+    /* A DEADLINE EXISTS ONLY WHILE ITS WAIT IS ON (raw 3B): a frame whose
+     * DOMContentLoaded is held (its deferred script out) past its own
+     * wait's deadline lets its frame go then, and holds no deadline after. */
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,
+                "<iframe id=g src=g.html></iframe><script defer src=d.js></script>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,"<script src=hold.js></script>");
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    uint64_t inner_due=a!=NULL ? a->frames_wait_due : 0;
+    check(a!=NULL && inner_due!=0 && a->frames_loading==1 && (a->frame_events_owed&FRAME_OWES_DOM_LOADED),
+          "frame load deadline: a frame with a deferred script out waits for its frame under a deadline");
+    now_ms=inner_due>load_root()->frames_wait_due ? inner_due : load_root()->frames_wait_due;
+    fload_settle();
+    a=frames_of(load_root(),"a");
+    check(a!=NULL && a->frames_wait_due==0 && a->frames_loading==0 && load_count_true(load_root()),
+          "frame load deadline: its wait run out, it holds no deadline, its DOMContentLoaded still owed");
+    pictures_schedule();
+    check(ticker_due>now_ms+DEADLINE_RETRY_MS,"frame load deadline: and the ticker is not asked to come round again");
+    check(script_land("/d.js","") && script_land("/hold.js",""),"frame load deadline: both held scripts land");
+    fload_settle();
+    load_drop();
+    /* The page departs with a wait on (the person pressed Stop after
+     * following a link): nothing waits any more, and no deadline is left. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<script src=hold.js></script>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check(g.page.frames_wait_due!=0 && g.page.frames_loading==1,"frame load departed: the page waits for its frame");
+    page_departs();
+    frames_turn();
+    check(g.page.frames_wait_due==0 && g.page.frames_wait_set==0 && g.page.frames_loading==0 &&
+          load_count_true(&g.page),
+          "frame load departed: the departed page waits for nothing, and holds no deadline");
+    now_ms+=FRAMES_WAIT_MS*2;
+    pictures_schedule();
+    check(ticker_due>now_ms+DEADLINE_RETRY_MS,"frame load departed: the ticker is not asked to come round for it");
+    load_drop();
+
+    /* WHEN A COUNT REACHES ZERO SOMEBODY LOOKS AGAIN (raw 5): page -> P (no
+     * script) -> C (no script, a sheet that lands late). C's steps run no
+     * script; the one that empties P's count rings for the pass that takes
+     * P's own, and the page's load follows C's sheet, not a deadline. (C's
+     * document is long enough to be laid out while it is parsed, which is
+     * when its sheet is asked for: frame_sheets_coming.) */
+    char *look_body=frames_long_body("c</p><link rel=stylesheet href=s.css><p>",64*1024);
+    fake_answer(NULL,"http://fixture.test/p.html",200,html_type,"<iframe id=c src=c.html></iframe>");
+    fake_answer(NULL,"http://fixture.test/c.html",200,html_type,look_body);
+    load_open(FLOAD_LOG "<iframe id=a src=p.html></iframe><script>hear('a')</script>");
+    for (int i=0;i<60;i++) {
+        (void)loop_settle(); frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn();
+    }
+    a=frames_of(load_root(),"a");
+    Page *c=a!=NULL ? frames_of(a,"c") : NULL;
+    check(os64_streq(load_log(),"-") && c!=NULL && c->nsheets==1 && c->sheets[0]->waiting && a->frames_loading==1,
+          "frame load look: the inner frame waits for its sheet, the outer for it");
+    uint64_t before=now_ms;
+    check(sheet_land("s.css","p{color:red}"),"frame load look: the sheet lands");
+    bool rang=false;
+    for (int i=0;i<8 && a->frames_loading>0;i++) {
+        (void)frames_load_turn(); frames_resources(); (void)script_turn(); frames_turn();
+        rang=a->frames_loading==0 && frames_load_bell(false);
+    }
+    check(rang,"frame load look: the step that empties the outer frame's count rings for its turn");
+    fload_settle();
+    check(os64_streq(load_log(),"a,page") && now_ms==before && load_count_true(load_root()),
+          "frame load look: the page's load follows the sheet, with no deadline run out");
+    load_drop();
+    free(look_body);
+
+    /* SCRIPTS OFF (Codex 1): the tree's steps are done with nobody to hear
+     * them; the record says the frames loaded, and once they have an idle
+     * pass asks no more than a frameless page's: no wake, no clock read. */
+    {
+        probe_page("<p id=out>-</p>",false);
+        frames_turn();
+        turns_cost_t none=turns_cost(200);
+        uint64_t none_due=ticker_due;
+        probe_drop();
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p>f</p><iframe src=g.html></iframe>");
+        fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p>g</p>");
+        frames_load_page("<p id=out>-</p><iframe src=f.html></iframe><iframe src=f.html></iframe><iframe></iframe>",
+                         "https://fixture.test/page",false);
+        frames_scripts_settle();
+        bool loaded=g.page.scripts==NULL && !g.page.frames_owed;
+        for (const Page *k=frames_next_in(&g.page,&g.page);k!=NULL;k=frames_next_in(&g.page,k))
+            loaded=loaded && k->loaded && k->frame_events_owed==0 && k->load==NULL && k->frames_wait_due==0;
+        check(loaded && load_count_true(&g.page),"frame load scripts off: every frame loads, unheard, owing nothing");
+        check(load_record_says("frames: 5 loaded, 0 refused or failed, 0 loading"),
+              "frame load scripts off: the record says they loaded");
+        now_ms+=FRAMES_WAIT_MS*2;
+        turns_cost_t off=turns_cost(200);
+        printf("frame load: an idle pass, scripts off, five frames: %.2f clock reads (%.2f with none)\n",
+               off.reads,none.reads);
+        check(off.reads==none.reads && off.allocations==0.0 && ticker_due==none_due,
+              "frame load scripts off: after the bound an idle pass asks no wake and no clock read more");
+        frames_load_drop();
+    }
+    /* The page's host freed while its frame loads and its wait is on (the
+     * scripts setting turned off): what is left is done unheard, the page
+     * loaded and nothing waiting. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script src=hold.js></script><p>after</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check(g.page.frames_wait_due!=0 && g.page.frames_loading==1,"frame load host gone: the page waits for its frame");
+    yonder_scripts_free(g.page.scripts);
+    g.page.scripts=NULL;
+    s_frames_hosts_moved=true;
+    fload_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->loaded && g.page.loaded && g.page.frames_wait_due==0 && !g.page.frames_owed &&
+          load_count_true(&g.page),
+          "frame load host gone: the frame loads unheard, the page is loaded, nothing waits");
+    load_drop();
+    /* The same with the frame's load step already owed when the host goes
+     * (it waits for its sheet), so nothing new is owed after: the host's
+     * going is what puts up the page's mark (s_frames_hosts_moved). */
+    char *gone_body=frames_long_body("f</p><link rel=stylesheet href=s.css><p>",64*1024);
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,gone_body);
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    for (int i=0;i<60;i++) {
+        (void)loop_settle(); frames_turn();
+        while (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+        (void)frames_load_turn(); frames_resources(); frames_turn(); (void)script_turn();
+    }
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && a->nsheets==1 && a->sheets[0]->waiting &&
+          g.page.frames_loading==1,
+          "frame load host gone: a frame's load step waits for its sheet, the page for the frame");
+    yonder_scripts_free(g.page.scripts);
+    g.page.scripts=NULL;
+    s_frames_hosts_moved=true;
+    frames_turn();
+    check(sheet_land("s.css","p{color:red}"),"frame load host gone: the sheet lands");
+    fload_settle();
+    check(a->loaded && g.page.loaded && g.page.frames_wait_due==0 && !g.page.frames_owed && load_count_true(&g.page),
+          "frame load host gone: the step owed before the host went is done unheard, and the page is loaded");
+    load_drop();
+    free(gone_body);
+    /* The page's host retired by its budget while its wait is on: the
+     * same, the frame's deferred script still out and its member serving
+     * no more. */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
+                "<p>f</p><script defer src=d.js></script><script src=hold.js></script><p>after</p>");
+    load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
+    fload_settle();
+    check(g.page.frames_wait_due!=0 && g.page.frames_loading==1,"frame load host retired: the page waits for its frame");
+    yonder_scripts_set_execution_ms(g.page.scripts,50);
+    clock_step=1000;
+    (void)frames_js("for(;;){}");
+    clock_step=0;
+    check(g.page.scripts!=NULL && !yonder_scripts_alive(g.page.scripts),"frame load host retired: the runaway retires it");
+    fload_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->loaded && g.page.loaded && g.page.frames_wait_due==0 && !g.page.frames_owed &&
+          load_count_true(&g.page),
+          "frame load host retired: the frame loads unheard, the page is loaded, nothing waits");
+    load_drop();
+}
+
+/* A FRAME'S NAVIGATIONS (IFRAME.md § As built, F.7.22; yonder.c § THE
+ * NAVIGATION DOOR, scripts.c § The navigation policy). The page is
+ * https://fixture.test/page with three frames: a and c of its origin, b of
+ * https://b.test. b and c act on a message naming the act; b also on a
+ * click, its activation. */
+static yonder_trip_t *fnav_job(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) if (os64_streq(frame_jobs[i].job->url,url)) return frame_jobs[i].job;
+    return NULL;
+}
+/* The tasks and turns, the frames' loads started but none landed, until
+ * nothing moves: a navigation's job can be read before its answer. */
+static void fnav_rounds(void) {
+    for (int round=0;round<40;round++) {
+        frames_turn();
+        bool stepped=frames_load_turn();
+        bool ran=script_turn();
+        if (!stepped && !ran) break;
+    }
+}
+#define FNAV_A "<p id=x>-</p><p id=r>-</p><script>document.getElementById('r').textContent=document.referrer;" \
+    "addEventListener('hashchange',function(e){" \
+    "document.getElementById('x').textContent='hashchange '+location.hash+' '+e.oldURL})</script>"
+#define FNAV_B "<p id=x>-</p><script>function say(r){document.getElementById('x').textContent=r}" \
+    "onmessage=function(e){try{if(e.data=='sibling')parent.frames[0].location.href='https://fixture.test/a2.html';" \
+    "else if(e.data=='top')top.location.href='https://fixture.test/elsewhere';" \
+    "else if(e.data=='loop'){for(var i=0;i<3;i++)try{parent.frames[0].location.href='https://fixture.test/a2.html'}" \
+    "catch(x){}throw {name:'looped'}}say('ok')}catch(x){say(x.name)}};" \
+    "addEventListener('click',function(){top.location.href='https://fixture.test/elsewhere';say('clicked')})</script>"
+#define FNAV_C "<p id=x>-</p><script>onmessage=function(e){try{if(e.data=='a')" \
+    "parent.frames[0].location.href='https://fixture.test/a2.html';" \
+    "else parent.frames[1].location.href='https://b.test/b2.html';" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FNAV_PAGE "<p id=out>-</p><iframe id=a src=a.html></iframe><iframe id=b src=https://b.test/b.html></iframe>" \
+    "<iframe id=c src=c.html></iframe>"
+static void fnav_open(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    static const char *const as[]={"https://fixture.test/a.html","https://fixture.test/a2.html",
+        "https://fixture.test/a3.html","https://fixture.test/a4.html","https://fixture.test/a5.html"};
+    for (size_t i=0;i<sizeof(as)/sizeof(as[0]);i++) fake_answer(NULL,as[i],200,html_type,FNAV_A);
+    fake_answer(NULL,"https://b.test/b.html",200,html_type,FNAV_B);
+    fake_answer(NULL,"https://b.test/b2.html",200,html_type,FNAV_B);
+    fake_answer(NULL,"https://fixture.test/c.html",200,html_type,FNAV_C);
+    frames_load_page(FNAV_PAGE,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+static const char *const FNAV_FAMILIAR =
+    "FAILED navigation: refused: a document asked to navigate a frame neither of its origin nor under one of its origin";
+static const char *const FNAV_TOP =
+    "FAILED navigation: refused: a frame of another origin asked the page to navigate without the person's activation";
+static void frames_navigation_cases(void) {
+    if (!s_frames_switch) return;
+    fnav_open();
+    Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b"), *c=frames_of(&g.page,"c");
+    check(a!=NULL && b!=NULL && c!=NULL && a->frame_host!=NULL && b->frame_host!=NULL && c->frame_host!=NULL &&
+          a->load==NULL && b->load==NULL && c->load==NULL && nframe_jobs==0,
+          "frame navigation: the page's three frames have loaded, each with a window");
+
+    /* THE COUNTING CASE: passes nobody asked in walk nothing, read no
+     * clock and allocate nothing. */
+    uint64_t walks=s_frames_nav_walks, reads=now_reads;
+    size_t before=live;
+    for (int i=0;i<4;i++) frames_turn();
+    check(s_frames_nav_walks==walks && live==before && now_reads==reads && !yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation: frames' turns nobody asked in walk nothing, read no clock and allocate nothing");
+
+    /* THE PAGE NAVIGATES ITS OWN FRAME, after the asking task: in the call
+     * nothing moves, the mark is up; the frames' turn starts the load, the
+     * page's address its Referer and its origin the initiator. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a2.html'"),
+          "frame navigation: the page asks its frame a to go to a2.html");
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && yonder_scripts_navigations_owed(g.page.scripts) && fnav_job("https://fixture.test/a2.html")==NULL,
+          "frame navigation: nothing is performed in the asking task; the root's mark is up");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    yonder_trip_t *t=fnav_job("https://fixture.test/a2.html");
+    check(a!=NULL && t!=NULL && !yonder_scripts_navigations_owed(g.page.scripts) && s_frames_nav_walks==walks+1 &&
+          os64_streq(t->referrer,"https://fixture.test/page") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation: the frames' turn performs it, the page its Referer and its initiator, in one walk");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(a->way.url,"https://fixture.test/a2.html"),
+          "frame navigation: frame a shows a2.html");
+
+    /* THE LAST ASK WINS: two asks in one task, one navigation. */
+    check(frames_js("var l=document.getElementById('a').contentWindow.location;l.href='a3.html';l.href='a4.html'"),
+          "frame navigation: the page asks frame a twice in one task");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/a4.html")!=NULL && fnav_job("https://fixture.test/a3.html")==NULL,
+          "frame navigation: the second ask replaces the first; only it is performed");
+    frames_scripts_settle();
+
+    /* replace() in a frame navigates as assign does (DIVERGENCES: no
+     * history either way). */
+    check(frames_js("document.getElementById('a').contentWindow.location.replace('a5.html')"),
+          "frame navigation: the page asks frame a to replace itself with a5.html");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/a5.html")!=NULL,"frame navigation: replace() in a frame loads as assign does");
+    frames_scripts_settle();
+
+    /* A FRAME OF ANOTHER ORIGIN: its parent may navigate it. */
+    check(frames_js("document.getElementById('b').contentWindow.location.href='https://b.test/b2.html'"),
+          "frame navigation: the page asks the other origin's frame b to go to b2.html");
+    fnav_rounds();
+    t=fnav_job("https://b.test/b2.html");
+    check(t!=NULL && os64_streq(t->referrer,"https://fixture.test/page"),
+          "frame navigation: a page navigates a frame of another origin it holds");
+    frames_scripts_settle();
+
+    /* b MAY NOT NAVIGATE ITS SIBLING a: neither a nor anything above a is of
+     * b's origin. A SecurityError at the call; one counted line a kind. */
+    check(frames_js("frames[1].postMessage('sibling','*')"),"frame navigation: b is asked to navigate its sibling");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"SecurityError") && frames_record_times(FNAV_FAMILIAR)==1 &&
+          nframe_jobs==0,
+          "frame navigation: a frame of another origin asking for its sibling is a SecurityError, said once");
+    check(frames_js("frames[1].postMessage('loop','*')"),"frame navigation: b asks for its sibling three times more");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"looped") && frames_record_times(FNAV_FAMILIAR)==4 &&
+          frames_record_count(FNAV_FAMILIAR)==1,
+          "frame navigation: refusals in a loop are one line, counted");
+
+    /* c, OF THE PAGE'S ORIGIN, MAY NAVIGATE b: b's parent is of c's origin. */
+    check(frames_js("frames[2].postMessage('b','*')"),"frame navigation: c is asked to navigate b");
+    fnav_rounds();
+    c=frames_of(&g.page,"c");
+    t=fnav_job("https://b.test/b2.html");
+    check(c!=NULL && os64_streq(frames_text_in(c,"x"),"ok") && t!=NULL &&
+          os64_streq(t->referrer,"https://fixture.test/c.html") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation: a frame navigates its sibling under a document of its origin, its own address the Referer");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && b->frame_asker!=NULL && os64_streq(b->frame_asker,"https://fixture.test/c.html"),
+          "frame navigation: the document b shows keeps who asked for it, for its document.referrer");
+
+    /* b MAY NOT NAVIGATE THE PAGE without the person's activation. */
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation: b is asked to navigate the page");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && os64_streq(frames_text_in(b,"x"),"SecurityError") && frames_record_times(FNAV_TOP)==1 &&
+          !g.stream.active,
+          "frame navigation: a frame of another origin asking the page without activation is a SecurityError");
+
+    /* A HASH IN A FRAME: no load; its address moves and it hears hashchange. */
+    check(frames_js("document.getElementById('a').contentWindow.location.hash='here'"),
+          "frame navigation: the page moves frame a's fragment");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 && os64_streq(a->way.url,"https://fixture.test/a5.html#here") &&
+          os64_streq(frames_text_in(a,"x"),"hashchange #here https://fixture.test/a5.html") &&
+          (a->frame_events_owed&FRAME_OWES_HASHCHANGE)==0 && a->nevents==0,
+          "frame navigation: a fragment navigation in a frame loads nothing and fires its hashchange");
+
+    /* A RELOAD OF A FRAME: its own address again. */
+    check(frames_js("document.getElementById('a').contentWindow.location.reload()"),
+          "frame navigation: the page reloads frame a");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/a5.html#here")!=NULL,"frame navigation: a frame's reload loads its address");
+    /* javascript: with that load in hand: the load goes on. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 1'"),
+          "frame navigation: the page sends frame a, loading, to a javascript: address");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && fnav_job("https://fixture.test/a5.html#here")!=NULL,
+          "frame navigation: a javascript: address leaves a frame's load in hand going on");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL,"frame navigation: and the load ends");
+    /* A commit lets go of a hashchange still owed: the fragment moves while
+     * a load is in hand, and the load commits before any script turn takes
+     * the hashchange's task (frames_js would: its drain runs owed steps). */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a4.html'"),
+          "frame navigation: the page sends frame a to a4.html");
+    frames_scripts_settle();
+    check(frames_js("document.getElementById('a').contentWindow.location.href='a3.html'"),
+          "frame navigation: the page sends frame a on to a3.html");
+    frames_turn(); (void)frames_load_turn();
+    check(fnav_job("https://fixture.test/a3.html")!=NULL,"frame navigation: a3.html's load is in hand");
+    check(frames_js("document.getElementById('a').contentWindow.location.hash='gone'"),
+          "frame navigation: the page moves frame a's fragment while that load is in hand");
+    frames_turn();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load!=NULL && (a->frame_events_owed&FRAME_OWES_HASHCHANGE)!=0 && a->nevents==1,
+          "frame navigation: the frame owes its hashchange, its load still in hand");
+    check(frame_land("https://fixture.test/a3.html"),"frame navigation: a3.html answers");
+    (void)frames_load_turn();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/a3.html") &&
+          (a->frame_events_owed&FRAME_OWES_HASHCHANGE)==0 && a->nevents==0,
+          "frame navigation: the commit lets the owed hashchange go");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"x"),"-"),"frame navigation: and the new document hears none");
+
+    /* javascript: IN A FRAME runs nothing, and says so (DIVERGENCES). */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='javascript:void 0'"),
+          "frame navigation: the page sends frame a to a javascript: address");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && nframe_jobs==0 &&
+          frames_record_has("FAILED navigation: not run: a script asked a frame to go to a javascript: address"),
+          "frame navigation: a javascript: address in a frame runs nothing and is said on the record");
+
+    /* c SENDS ITS SIBLING a ON, both of the page's origin: the document a
+     * shows then reads c's address as its referrer. */
+    check(frames_js("frames[2].postMessage('a','*')"),"frame navigation: c is asked to navigate a");
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/a2.html") &&
+          os64_streq(frames_text_in(a,"r"),"https://fixture.test/c.html"),
+          "frame navigation: a document a frame sends its sibling to reads that frame's address as its referrer");
+
+    /* WITH THE PERSON'S ACTIVATION b may navigate the page: its task ends
+     * first, then the frames' turn sends the page from b's origin. */
+    b=frames_of(&g.page,"b");
+    os64_dom_event_t click={.kind=OS64_DOM_EVENT_MOUSE,.type="click",.bubbles=true,.cancelable=true};
+    os64_js_outcome_t out;
+    bool prevented=false;
+    check(b!=NULL && yonder_frame_input_fire(b->frame_host,b->way.doc->document,&click,&prevented,&out),
+          "frame navigation: a person clicks in b");
+    check(os64_streq(frames_text_in(b,"x"),"clicked") && !g.stream.active && yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation: the clicked frame's task ends before the page navigates");
+    frames_turn();
+    t=g.stream.active && pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP ? pool_work.job : NULL;
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") && os64_streq(t->metadata.origin.host,"b.test") &&
+          os64_streq(t->referrer,b->way.url),
+          "frame navigation: with activation a frame of another origin navigates the page, from its own address and origin");
+    if (g.stream.active) stream_drop();
+    if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+    frames_load_drop();
+}
+
+/* The page's own trip, when a navigation sent it: the pool's job. */
+static yonder_trip_t *fnav_trip(void) {
+    return g.stream.active && pool_work.job!=NULL && *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP
+        ? pool_work.job : NULL;
+}
+static void fnav_trip_drop(void) {
+    if (g.stream.active) stream_drop();
+    if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+}
+/* Tasks and frames' turns, one each a round, until the page's trip goes. */
+static yonder_trip_t *fnav_until_trip(void) {
+    for (int round=0;round<40 && fnav_trip()==NULL;round++) {
+        frames_turn();
+        (void)frames_load_turn();
+        (void)script_turn();
+    }
+    return fnav_trip();
+}
+#define FNAV_S "<p id=x>-</p><script>function go(){top.location.href='https://fixture.test/elsewhere'}" \
+    "onmessage=function(e){if(e.data=='self'){go();frameElement.remove()}" \
+    "else if(e.data=='replace')top.location.replace('page#x');else if(e.data=='assign')top.location.href='page#y'}</script>"
+
+static int frames_lay_all(void);
+/* THE DOOR'S ASKER (#867's first review round): a removed asker's
+ * navigation of the page is still performed, from its address and origin
+ * (Firefox 161 does so); replace() of the page's fragment from a frame
+ * pushes no entry; an about:blank frame's navigation of the page goes from
+ * the origin it inherited, never one rebuilt from "about:blank"; and an
+ * empty fragment in a frame is its document's top. */
+static void fnav_asker_load(const char *html) {
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/s.html",200,html_type,FNAV_S);
+    fake_answer(NULL,"https://fixture.test/t.html",200,html_type,FNAV_S);
+    fake_answer(NULL,"https://fixture.test/tall.html",200,html_type,"<div style='height:3000px'></div><p id=far>far</p>");
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+static void frames_navigation_asker_cases(void) {
+    if (!s_frames_switch) return;
+
+    /* The frame asks, then removes itself in the same task: the frames'
+     * turn performs the ask before it settles the removed frame. */
+    fnav_asker_load("<p id=out>-</p><iframe id=s src=s.html></iframe>");
+    check(frames_js("frames[0].postMessage('self','*')"),"frame navigation asker: the frame is told to ask and go");
+    yonder_trip_t *t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") &&
+          os64_streq(t->referrer,"https://fixture.test/s.html") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation asker: a frame that removes itself after asking still sends the page, from its address");
+    check(frames_of(&g.page,"s")==NULL,"frame navigation asker: and the removed frame is gone after the turn");
+    fnav_trip_drop();
+    frames_load_drop();
+
+    /* The parent has the frame ask, then removes it in the same task. */
+    fnav_asker_load("<p id=out>-</p><iframe id=t src=t.html></iframe>");
+    check(frames_js("frames[0].go();document.getElementById('t').remove()"),
+          "frame navigation asker: the parent has the frame ask, then removes it");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") &&
+          os64_streq(t->referrer,"https://fixture.test/t.html") && os64_streq(t->metadata.origin.host,"fixture.test"),
+          "frame navigation asker: a frame its parent removes after it asked still sends the page, from its address");
+    fnav_trip_drop();
+    frames_load_drop();
+
+    /* replace() of the page's fragment, from a frame: no entry. An
+     * assignment of one pushes one. */
+    fnav_asker_load("<p id=out>-</p><iframe id=s src=s.html></iframe>");
+    int32_t depth=g.way.depth;
+    check(frames_js("frames[0].postMessage('replace','*')"),"frame navigation asker: the frame replaces the page's fragment");
+    frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#x") && g.way.depth==depth && !g.stream.active,
+          "frame navigation asker: a frame's replace() of the page's fragment pushes no entry");
+    check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns the page a fragment");
+    frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth+1,
+          "frame navigation asker: a frame's assignment of the page's fragment pushes one");
+    frames_load_drop();
+    /* The page's address moved through the address field, which laid out
+     * its text; the field is in no tree here, so it is given as one. */
+    os64_ui_widget_t *ui_root=g.ui.root;
+    g.ui.root=&g.field.w;
+    (void)os64_ui_font_release(&g.ui);
+    g.ui.root=ui_root;
+
+    /* An about:blank frame of the page's origin sends the page: the
+     * request's initiator is that origin, which "about:blank" cannot
+     * rebuild. */
+    fnav_asker_load("<p id=out>-</p><iframe id=e></iframe>");
+    check(frames_js("var d=document.getElementById('e').contentDocument,s=d.createElement('script');"
+                    "s.textContent=\"top.location.href='https://fixture.test/elsewhere'\";d.body.appendChild(s)"),
+          "frame navigation asker: the page has its about:blank frame run a script that sends the page");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") && os64_streq(t->metadata.origin.scheme,"https") &&
+          os64_streq(t->metadata.origin.host,"fixture.test") && !os64_streq(t->referrer,"https://fixture.test/page"),
+          "frame navigation asker: an about:blank frame sends the page from the origin it inherited");
+    fnav_trip_drop();
+    frames_load_drop();
+
+    /* An empty fragment is the top of a frame's document: now, when it
+     * is laid out, and at its next layout when it waits for one. */
+    fnav_asker_load("<p id=out>-</p><iframe id=a src=tall.html style='width:300px;height:150px'></iframe>");
+    frames_resources();
+    (void)frames_lay_all();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree!=NULL && frame_scroll_set(a,(flow_point_t){0,500}) && a->frame_scroll.y==500,
+          "frame navigation asker: the frame is laid out and scrolled down");
+    /* The address resolves against the asking document's, the page's. */
+    check(frames_js("document.getElementById('a').contentWindow.location.href='tall.html#'"),
+          "frame navigation asker: the page sends the frame to its empty fragment");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(a->way.url,"https://fixture.test/tall.html#") && a->frame_scroll.y==0 &&
+          !a->frame_fragment_owed,
+          "frame navigation asker: an empty fragment scrolls a laid-out frame to its top");
+    check(frame_scroll_set(a,(flow_point_t){0,500}),"frame navigation asker: scrolled down again");
+    frame_tree_drop(a);
+    check(frames_js("document.getElementById('a').contentWindow.location.href='tall.html#'"),
+          "frame navigation asker: the page sends the frame to its empty fragment again, the frame waiting for its layout");
+    fnav_rounds();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree==NULL && a->frame_fragment_owed && a->frame_scroll.y==500,
+          "frame navigation asker: with no tree the scroll is owed");
+    s_frames_layout_owed=true;
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->frame_scroll.y==0 && !a->frame_fragment_owed,
+          "frame navigation asker: its next layout scrolls it to its top");
+    frames_load_drop();
+}
+
+/* THE ROOT'S TURN RUNS BETWEEN A SELF-RELOADING FRAME'S LOADS (ruling 4;
+ * DEBTS: nothing bounds the reloads), and an activation keeps a page not
+ * yet loaded from replacing its entry (C3a's DEBTS row, paid). */
+static void frames_navigation_fairness_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/r.html",200,html_type,"<script>onload=function(){location.reload()}</script>");
+    frames_load_page("<p id=out>0</p><script>var n=0;onmessage=function(){n++;document.getElementById('out')"
+                     ".textContent=n;postMessage(1,'*')};postMessage(1,'*')</script><iframe id=a src=r.html></iframe>",
+                     "https://fixture.test/page",true);
+    int loads=0, between=0;
+    char at_last[32]="";
+    for (int round=0;round<60 && loads<6;round++) {
+        frames_turn();
+        while (nframe_jobs>0) {
+            (void)frame_land(frame_jobs[0].job->url);
+            if (loads>0 && !os64_streq(at_last,frames_text_in(&g.page,"out"))) between++;
+            os64_strcopy(at_last,sizeof(at_last),frames_text_in(&g.page,"out"));
+            loads++;
+        }
+        (void)frames_load_turn();
+        (void)script_turn();
+    }
+    check(loads>=3 && between==loads-1,
+          "frame navigation: a frame that reloads at every load leaves the page's turn running between its loads");
+    frames_load_drop();
+
+    /* A frame of the page's origin sends the page away while the page's
+     * load waits for another frame, and no person asked: the page's entry
+     * is replaced (libdom's kind, from the snapshot's target_loaded). */
+    fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script src=hold.js></script>");
+    fake_answer(NULL,"http://fixture.test/g.html",200,html_type,
+                "<p>g</p><script>top.location.href='/elsewhere'</script>");
+    load_open("<p id=out>-</p><script>var x=1</script><iframe id=a src=f.html></iframe>"
+              "<iframe id=b src=g.html></iframe>");
+    fload_settle();
+    {
+        yonder_trip_t *t=g.stream.active && pool_work.job!=NULL &&
+            *(const uint32_t *)pool_work.job==YONDER_JOB_TRIP ? pool_work.job : NULL;
+        check(!g.page.loaded && t!=NULL && os64_streq(t->url,"http://fixture.test/elsewhere") &&
+              g.stream.kind==NAV_REFRESH,
+              "frame navigation: a frame's navigation of the page before the page has loaded replaces its entry");
+    }
+    load_drop();
+
+    /* A click's navigation while the page's load waits for a frame pushes;
+     * a script's with no activation replaces. */
+    for (int clicked=0;clicked<2;clicked++) {
+        fake_answer(NULL,"http://fixture.test/f.html",200,html_type,"<p>f</p><script src=hold.js></script>");
+        load_open("<p id=out>-</p><iframe id=a src=f.html></iframe>"
+                  "<script>addEventListener('click',function(){location.href='/next'})</script>");
+        fload_settle();
+        check(g.page.tree!=NULL && !g.page.loaded && g.page.frames_wait_due!=0,
+              "frame navigation activation: the page is shown, its load waiting for its frame");
+        if (clicked) {
+            os64_dom_event_t click={.kind=OS64_DOM_EVENT_MOUSE,.type="click",.bubbles=true,.cancelable=true};
+            os64_js_outcome_t out;
+            yonder_scripts_dispatch(g.page.scripts,NULL,&click,NULL,&out);
+            asks_perform(g.page.scripts,page_doc(&g.page),true);
+        } else {
+            (void)frames_js("location.href='/next'");
+        }
+        check(g.stream.active && g.stream.kind==(clicked ? NAV_GO : NAV_REFRESH),
+              clicked ? "frame navigation activation: a click's navigation before the page has loaded pushes"
+                      : "frame navigation activation: a script's navigation before the page has loaded replaces");
+        load_drop();
+    }
+}
+
+/* The Sec-Fetch-Site a picture's fetch writes from its job's metadata: the
+ * hop to its address, then libway's lines; "" when it writes none. */
+static const char *frames_site_sent(const yonder_picture_job_t *pj) {
+    static char lines[1024], site[32];
+    way_metadata_t m=pj->hooks.metadata;
+    way_origin_t to;
+    way_origin_of(pj->url,0,&to);
+    way_metadata_hop(&m,&to);
+    site[0]='\0';
+    if (!way_identity_lines(NULL,&m,&to,0,lines,sizeof(lines))) return site;
+    const char *at=strstr(lines,"Sec-Fetch-Site: ");
+    if (at!=NULL) {
+        at+=strlen("Sec-Fetch-Site: ");
+        size_t n=strcspn(at,"\r\n");
+        if (n<sizeof(site)) { memcpy(site,at,n); site[n]='\0'; }
+    }
+    return site;
+}
+/* The frame's picture answered by the pool with nothing: it failed. */
+static void frames_picture_fails(void) {
+    yonder_picture_job_t *job=pool_work.job;
+    os64_work_id_t id=pool_work_id;
+    memset(&pool_work,0,sizeof(pool_work));
+    reaped(id,job,NULL);
+}
+
+static void frames_resource_cases(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    char *body=frames_long_body("one</p><link rel=stylesheet href=s.css><p>",64*1024);
+    char *with_img=malloc(strlen(body)+32);
+    snprintf(with_img,strlen(body)+32,"%s<img src=a.png>",body);
+    free(body);
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        uint64_t walks=s_frames_gather_walks;
+        frames_turn(); (void)frames_load_turn(); frames_resources();
+        check(s_frames_gather_walks==walks && nsheet_jobs==0 && frames_picture_out()==NULL,
+              "frames resources (frames off): the step walks nothing and asks for nothing");
+        frames_load_drop();
+        free(with_img);
+        return;
+    }
+    char name[200];
+    size_t before=live;
+    for (int round=0;round<2;round++) {
+        unsigned submits=sheet_submits;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+        /* No box: a frame not displayed gathers all the same. */
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html style=display:none></iframe>",
+                         "https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        Page *a=frames_of(&g.page,"a");
+        (void)frame_land("https://fixture.test/f.html");
+        (void)frames_load_turn();
+        frames_resources();
+        const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
+        check(a!=NULL && a->load!=NULL && a->load->parser!=NULL && sj!=NULL && sheet_submits==submits+1 &&
+              os64_streq(sj->url,"https://fixture.test/s.css") && sj->page==a->serial &&
+              frames_origin_is(&sj->request.origin,"https","fixture.test") &&
+              frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test") &&
+              os64_streq(sj->hooks.referrer,"https://fixture.test/f.html") &&
+              a->way.model==NULL && frames_picture_out()==NULL && g.page.nsheets==0,
+              "frames resources: mid-parse, the sheet the parse has revealed is asked for under the frame's serial, "
+              "from its document; no model yet");
+        a->frame_owed=false;
+        check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0]->source!=NULL && a->frame_owed &&
+              g.page.nsheets==0,
+              "frames resources: the sheet's arrival is the frame's and marks it, not the page on screen");
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        const yonder_picture_job_t *pj=frames_picture_out();
+        check(a->load==NULL && a->way.model!=NULL && pj!=NULL && pj->generation==a->identity &&
+              os64_streq(pj->url,"https://fixture.test/a.png") &&
+              frames_origin_is(&pj->hooks.metadata.origin,"https","fixture.test") &&
+              os64_streq(pj->hooks.referrer,"https://fixture.test/f.html") &&
+              a->nsheets==1 && sheet_submits==submits+1 && g.page.npics==0,
+              "frames resources: parsed, its model is built and its picture asked for under its identity; "
+              "the parse's sheet is kept, not asked for again");
+        /* Idle: one compare, nothing walked, nothing allocated. */
+        uint64_t walks=s_frames_gather_walks;
+        size_t made=attempts;
+        for (int i=0;i<1000;i++) frames_resources();
+        check(s_frames_gather_walks==walks && attempts==made,
+              "frames resources: an idle pass walks no frame and allocates nothing");
+        a->frame_owed=false;
+        frames_picture_fails();
+        check(a->frame_owed && a->pics[0].state==PIC_FAILED && a->waiting==0,
+              "frames resources: the picture's arrival, failed, is the frame's and marks it");
+        frames_load_drop();
+        snprintf(name,sizeof(name),"frames resources (round %d): the page's drop returns the heap",round);
+        if (round==1) check(live==before,name);
+    }
+
+    /* A commit cancels what the old document had out: its sheet, its
+     * picture; the new document is gathered from nothing. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=s.css><img src=a.png><p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && frames_sheet_job("s.css")!=NULL && frames_picture_out()!=NULL,
+          "frames resources: a loaded frame has its sheet and its picture out");
+    check(frames_js("document.getElementById('a').src='two.html'"),"frames resources: src set");
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    check(os64_streq(frames_text_in(a,"x"),"two") && frames_sheet_job("s.css")==NULL && frames_picture_out()==NULL &&
+          a->nsheets==0 && a->npics==0 && a->way.model!=NULL && os64_page_nimages(a->way.model)==0,
+          "frames resources: its next document's commit cancels the old one's sheet and picture");
+    frames_load_drop();
+
+    /* A departure cancels them too. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=s.css><img src=a.png><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    check(frames_sheet_job("s.css")!=NULL && frames_picture_out()!=NULL,"frames resources: out before the removal");
+    check(frames_js("document.getElementById('a').remove()"),"frames resources: the iframe removed");
+    for (int i=0;i<8 && g.page.first_child!=NULL;i++) frames_turn();
+    check(g.page.first_child==NULL && frames_sheet_job("s.css")==NULL && frames_picture_out()==NULL,
+          "frames resources: a frame's departure cancels its sheet and its picture");
+    frames_load_drop();
+
+    /* Its page departing mid-parse: the load ends keeping what came, and
+     * the frame asks for nothing more, its picture included. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,with_img);
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_turn(); (void)frames_load_turn();
+    (void)frame_land("https://fixture.test/f.html");
+    (void)frames_load_turn();
+    page_departs();
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && frames_picture_out()==NULL && a->npics==0,
+          "frames resources: a frame of a departed page asks for no picture");
+    frames_load_drop();
+
+    /* An about:blank frame of its parent's origin: what a script writes
+     * into it is asked for from that origin, resolved against the
+     * parent's base, with no referrer (about:blank sends none). */
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    s_frames_owed=false;
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML="
+                    "'<link rel=stylesheet href=s.css><img src=pic.png>'") && s_frames_owed,
+          "frames resources: a script task moves the frames' mark");
+    frames_resources();
+    Page *n=frames_of(&g.page,"n");
+    const yonder_picture_job_t *pj=frames_picture_out();
+    const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
+    check(n!=NULL && os64_streq(n->way.url,"about:blank") && pj!=NULL && pj->generation==n->identity &&
+          os64_streq(pj->url,"https://fixture.test/dir/pic.png") &&
+          frames_origin_is(&pj->hooks.metadata.origin,"https","fixture.test") &&
+          sj!=NULL && os64_streq(sj->url,"https://fixture.test/dir/s.css") &&
+          frames_origin_is(&sj->request.origin,"https","fixture.test") &&
+          frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test"),
+          "frames resources: an about:blank frame's subresources are of its inherited origin, against its parent's base");
+    frames_load_drop();
+
+    /* A relative <base> in such a document is applied once: the sheet the
+     * model lists is resolved against it over the parent's base, and the
+     * gathering after the parse asks for that address, not one with the
+     * <base> applied twice. */
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML="
+                    "'<base href=assets/><link rel=stylesheet href=b.css>'"),
+          "frames resources: a script writes a relative base and a sheet into the frame");
+    frames_resources();
+    sj=frames_sheet_job("b.css");
+    check(sj!=NULL && os64_streq(sj->url,"https://fixture.test/dir/assets/b.css"),
+          "frames resources: a relative base in an about:blank frame is applied once to its sheet");
+    frames_load_drop();
+
+    /* What the picture's worker sends for Sec-Fetch-Site, from the job's
+     * own metadata through libway's header writer (the hop and the lines a
+     * fetch writes): this host's way_fetch_whole stands in above libway, so
+     * the fake network never sees a picture's request. A cross-origin
+     * frame's picture is judged from the FRAME's origin, an about:blank
+     * frame's from the origin it inherits. */
+    fake_answer(NULL,"https://b.test/f.html",200,html_type,"<img src=https://fixture.test/p.png><p id=x>b</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=https://b.test/f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    pj=frames_picture_out();
+    check(pj!=NULL && os64_streq(pj->url,"https://fixture.test/p.png") &&
+          os64_streq(frames_site_sent(pj),"cross-site"),
+          "frames resources: a cross-origin frame's picture of the page's origin is sent as cross-site, from the frame");
+    frames_load_drop();
+    frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+    frames_turn();
+    check(frames_js("document.getElementById('n').contentDocument.body.innerHTML='<img src=pic.png>'"),
+          "frames resources: a script writes a picture into an about:blank frame");
+    frames_resources();
+    pj=frames_picture_out();
+    check(pj!=NULL && os64_streq(pj->url,"https://fixture.test/dir/pic.png") &&
+          os64_streq(frames_site_sent(pj),"same-origin"),
+          "frames resources: an about:blank frame's picture is sent as same-origin, from the origin it inherits");
+    frames_load_drop();
+    free(with_img);
+}
+
+/* A FRAME'S LAYOUT (IFRAME.md § The Page tree, F.9.2; yonder.c § A frame's
+ * layout): its viewport its box's content box, its queries and units
+ * answered there, the budget, the boxes never laid out, the wait for its
+ * sheets, a nested frame, a commit, and the idle pass. */
+static unsigned frames_micros_reads;
+static void frames_micros_count(void) { frames_micros_reads++; }
+/* The frames' layouts, pass after pass, until none is left, each followed
+ * by the frames' controls' step as the loop follows it; the passes. */
+static int frames_lay_all(void) {
+    int passes=0;
+    while (passes<400) { passes++; bool owed=frames_lay_out(); forms_frames_turn(); if (!owed) break; }
+    return passes;
+}
+/* The budget, set through the counter's rate (counter_per_ms): a tick a
+ * millisecond, so eight ticks, which any layout's own time spends; or past
+ * reach. */
+static void frames_budget(bool none) {
+    clock_step=0;
+    s_started_cycles=os64_js_ledger_now()-(none ? 1000000000ull : 1000000000000ull);
+    s_started_us=clock_us-(none ? 1000000000000ll : 1);
+}
+static const flow_box_t *frames_box_in(const Page *c, const char *id) {
+    const os64_html_node_t *n=c!=NULL && c->tree!=NULL ? probe_id_in(c->way.doc,id) : NULL;
+    return n!=NULL ? flow_box_for(c->tree,n) : NULL;
+}
+static void frames_layout_round(bool measure);
+static int frames_record_count(const char *line);
+static void frames_layout_cases(void) {
+    uint64_t started_cycles=s_started_cycles;
+    int64_t started_us=s_started_us, step_was=clock_step;
+    /* The second round's heap is the one judged: the first warms the
+     * caches a layout of new content fills (faces, sizes). */
+    frames_layout_round(false);
+    size_t before=live;
+    if (s_frames_switch) {
+        frames_layout_round(true);
+        check(live==before,"frames layout: the pages' drops return the heap");
+    }
+    s_started_cycles=started_cycles; s_started_us=started_us; clock_step=step_was;
+}
+static void frames_layout_round(bool measure) {
+    const char *html_type="Content-Type: text/html\r\n";
+    if (!s_frames_switch) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        uint64_t walks=s_frames_layout_walks;
+        s_frames_layout_owed=true;
+        check(!frames_lay_out() && s_frames_layout_walks==walks && g.page.first_child==NULL,
+              "frames layout (frames off): the step walks nothing and lays nothing out");
+        frames_load_drop();
+        return;
+    }
+    frames_budget(false);
+
+    /* The viewport is the frame box's content box, in device pixels at the
+     * page's zoom; its media queries and `vh` answer the frame, not the
+     * window (800 wide). */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{height:99px} @media (max-width:400px){#x{height:10px}} #y{height:50vh}</style>"
+                "<div id=x></div><div id=y></div>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html "
+                     "style='width:300px;height:150px;border:5px solid;padding:10px'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    Page *a=frames_of(&g.page,"a");
+    uint64_t laid=s_frames_laid, layouts=s_cost.layouts, frame_layouts=s_cost.layouts_frames;
+    check(a!=NULL && a->tree==NULL && s_frames_layout_owed,"frames layout: gathered, the frame is owed its layout");
+    (void)frames_lay_all();
+    const flow_box_t *fb=a!=NULL ? flow_box_for(g.page.tree,a->frame) : NULL;
+    os64_gui_rect_t content=fb!=NULL ? yonder_content_rect(fb) : (os64_gui_rect_t){0};
+    check(a!=NULL && a->tree!=NULL && fb!=NULL && content.w==(int32_t)zoomed_px(300,g.page.laid_zoom) &&
+          content.h==(int32_t)zoomed_px(150,g.page.laid_zoom) && a->laid_width==content.w &&
+          a->laid_height==content.h && a->laid_zoom==g.page.laid_zoom,
+          "frames layout: laid out in its box's content box, border and padding off, at the page's zoom");
+    const flow_box_t *x=frames_box_in(a,"x"), *y=frames_box_in(a,"y");
+    check(x!=NULL && y!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom) &&
+          y->rect.h==(int32_t)zoomed_px(75,g.page.laid_zoom),
+          "frames layout: its media queries and vh answer the frame's viewport, not the window's");
+    check(s_frames_laid==laid+1 && s_cost.layouts==layouts+1 && s_cost.layouts_frames==frame_layouts+1,
+          "frames layout: one layout, counted in the record's layouts and apart as a frame's");
+
+    /* Idle: one compare, no walk, no clock, no allocation. Then a walk the
+     * page's own layout asks for, with nothing changed: compares and one box
+     * lookup, no layout, no clock. */
+    uint64_t walks=s_frames_layout_walks;
+    size_t made=attempts;
+    uint64_t now_was=now_reads;
+    micros_hook=frames_micros_count; frames_micros_reads=0;
+    for (int i=0;i<1000;i++) (void)frames_lay_out();
+    check(s_frames_layout_walks==walks && attempts==made && frames_micros_reads==0 && now_reads==now_was,
+          "frames layout: an idle pass walks no frame, reads no clock and allocates nothing");
+    laid=s_frames_laid;
+    s_frames_layout_owed=true;
+    (void)frames_lay_out();
+    check(s_frames_layout_walks==walks+1 && s_frames_laid==laid && frames_micros_reads==0 && now_reads==now_was &&
+          !s_frames_layout_owed,
+          "frames layout: a walk that finds nothing owed lays nothing out and reads no clock");
+    micros_hook=NULL;
+
+    /* A commit lets the old tree go with its document; the next is laid out
+     * from nothing. */
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=z>two</p>");
+    check(frames_js("document.getElementById('a').src='two.html'"),"frames layout: src set");
+    (void)frames_load_settle(NULL);
+    check(a->tree==NULL && a->laid_width==0,"frames layout: its next document's commit lets the old tree go");
+    frames_resources();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && frames_box_in(a,"z")!=NULL,"frames layout: the next document is laid out");
+    frames_load_drop();
+
+    /* A frame with no box, or an empty content box, is never laid out; it
+     * is once its box has area, and keeps its tree when the area goes. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:0;height:0;border:0'></iframe>"
+                     "<iframe id=b src=g.html style=display:none></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    laid=s_frames_laid;
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    Page *b=frames_of(&g.page,"b");
+    check(a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid,
+          "frames layout: an empty content box and no box at all are never laid out");
+    check(frames_js("document.getElementById('a').style.width='200px';"
+                    "document.getElementById('a').style.height='100px'"),"frames layout: the box given area");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->laid_width==(int32_t)zoomed_px(200,g.page.laid_zoom) && b->tree==NULL,
+          "frames layout: a box that gains area is laid out at it");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: the area taken away");
+    (void)script_rebuild();
+    laid=s_frames_laid;
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->laid_width==(int32_t)zoomed_px(200,g.page.laid_zoom) && s_frames_laid==laid,
+          "frames layout: a box that loses its area keeps the tree it has, not laid out again");
+    frames_load_drop();
+
+    /* Its first layout waits for its sheets, SHEETS_WAIT_MS at most: a
+     * sheet's arrival ends the wait; the deadline ends it without one, the
+     * ticker ringing for it. */
+    for (int round=0;round<2;round++) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        a=frames_of(&g.page,"a");
+        (void)frames_lay_all();
+        check(a!=NULL && a->tree==NULL && a->sheets_waiting>0 && a->frame_sheets_due!=0 &&
+              s_frames_sheets_due==a->frame_sheets_due && !s_frames_layout_owed,
+              "frames layout: the first layout waits for the sheets out, with a deadline for the ticker");
+        if (round==0) {
+            check(sheet_land("s.css","p{color:red}") && s_frames_layout_owed,"frames layout: the sheet lands and marks it");
+            (void)frames_lay_all();
+            check(a->tree!=NULL,"frames layout: the sheet's arrival ends the wait");
+        } else {
+            now_ms+=SHEETS_WAIT_MS;
+            pictures_schedule();
+            check(s_frames_layout_owed && s_frames_sheets_due==0,"frames layout: the deadline passed, the ticker marks the frames");
+            (void)frames_lay_all();
+            check(a->tree!=NULL && a->sheets_waiting==0 && a->nsheets==1 && a->sheets[0]->lapsed,
+                  "frames layout: past the deadline the frame is laid out without the sheet, which has lapsed");
+            (void)sheet_land("s.css","p{color:red}");
+        }
+        frames_load_drop();
+    }
+
+    /* Dark pages switched on during the first layout's wait judge its
+     * sheets again: the wait is for the dark sheet now, not the light. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=light.css media='(prefers-color-scheme: light)'>"
+                "<link rel=stylesheet href=dark.css media='(prefers-color-scheme: dark)'><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    (void)frames_lay_all();
+    check(a!=NULL && a->tree==NULL && a->sheets_waiting==1 && sheet_asked("light.css") && sheet_asked("dark.css"),
+          "frames layout: light, the first layout waits for the light sheet alone");
+    dark_use(true);
+    (void)frames_lay_all();
+    check(sheet_land("light.css","#x{height:10px;margin:0}"),"frames layout: the light sheet lands");
+    (void)frames_lay_all();
+    check(a->tree==NULL && a->sheets_waiting==1,"frames layout: dark switched on in the wait, it waits for the dark sheet");
+    check(sheet_land("dark.css","#x{height:20px;margin:0}"),"frames layout: the dark sheet lands");
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(a->tree!=NULL && x!=NULL && x->rect.h==(int32_t)zoomed_px(20,g.page.laid_zoom),
+          "frames layout: laid out with the dark sheet");
+    dark_use(false);
+    (void)frames_lay_all();
+    frames_load_drop();
+
+    /* A frame inside a frame is laid out in its box in its parent's tree,
+     * after its parent. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree!=NULL &&
+          b->laid_width==(int32_t)zoomed_px(100,g.page.laid_zoom) && b->laid_height==(int32_t)zoomed_px(50,g.page.laid_zoom),
+          "frames layout: a nested frame is laid out in its box in its parent frame's tree");
+    frames_load_drop();
+
+    /* What a layout reads besides its document and its box
+     * (laid_view_moved): dark pages switched on lay the frame out again in
+     * its unmoved box, and so does a control's value written with the
+     * document unchanged. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{height:10px} @media (prefers-color-scheme:dark){#x{height:20px}}</style>"
+                "<div id=x></div><input id=i>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames layout: light, the frame's rule");
+    dark_use(true);
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(20,g.page.laid_zoom),
+          "frames layout: dark pages switched on lay the frame out again, its box unmoved");
+    dark_use(false);
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(10,g.page.laid_zoom),"frames layout: and off again");
+    laid=s_frames_laid;
+    check(os64_page_set_text(page_model(a),0,"hi",2)==0,"frames layout: a control's value written in the frame");
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,
+          "frames layout: a control's value written, the document unchanged, lays the frame out again");
+    /* A frame with no box whose control's value moves has the walk judge it
+     * once, not at every task: the walk records what it passed it over at. */
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(os64_page_set_text(page_model(a),0,"again",5)==0,"frames layout: a control's value written in the hidden frame");
+    s_frames_owed=true;
+    frames_resources();
+    check(s_frames_layout_owed,"frames layout: the gathering asks the walk to judge it");
+    (void)frames_lay_out();
+    check(!s_frames_layout_owed && a->frame_boxless && laid_view_moved(a)!=NULL,
+          "frames layout: the walk passes it over, its tree unchanged");
+    {
+        int rearmed=0;
+        for (int i=0;i<5;i++) {
+            s_frames_owed=true;
+            frames_resources();
+            rearmed+=s_frames_layout_owed;
+            (void)frames_lay_out();
+        }
+        check(rearmed==0,"frames layout: nothing moved since it was judged, the gatherings that follow ask nothing");
+    }
+    laid=s_frames_laid;
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+1 && laid_view_moved(a)==NULL,"frames layout: given area, it is laid out with the value");
+    frames_load_drop();
+
+    /* A layout refused (an allocation failed): the frame is passed over
+     * until what it was tried at moves, the frame after it is laid out,
+     * and the record says so once; its box given another size, it is
+     * tried again. */
+    {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+        fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>two</p>");
+        bool found=false;
+        for (int cut=1;cut<600 && !found;cut++) {
+            frames_load_page("<p id=out>-</p>"
+                             "<iframe id=a src=f.html style='display:block;width:200px;height:100px;border:0'></iframe>"
+                             "<iframe id=b src=g.html style='display:block;width:200px;height:100px;border:0'></iframe>",
+                             "https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            a=frames_of(&g.page,"a");
+            b=frames_of(&g.page,"b");
+            frames_budget(true);
+            laid=s_frames_laid;
+            cut_arm(&engine_cut, attempts+cut);
+            (void)frames_lay_out();
+            cut_disarm(&engine_cut);
+            frames_budget(false);
+            if (a!=NULL && b!=NULL && a->tree==NULL && b->tree==NULL && s_frames_laid==laid) {
+                found=true;
+                laid=s_frames_laid;
+                int passes=frames_lay_all();
+                check(a->tree==NULL && b!=NULL && b->tree!=NULL && s_frames_laid==laid+1 && passes==1 &&
+                      !s_frames_layout_owed,
+                      "frames layout: a refused frame is passed over and the frame after it laid out");
+                s_frames_layout_owed=true;
+                (void)frames_lay_all();
+                check(a->tree==NULL && s_frames_laid==laid+1 &&
+                      frames_record_count("its layout was refused (no memory, or the cascade's ceiling)")==1,
+                      "frames layout: nothing it was tried at moved, it is not tried again; the record says it once");
+                check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: its box widened");
+                (void)script_rebuild();
+                (void)frames_lay_all();
+                check(a->tree!=NULL && !a->frame_judged.refused && a->laid_width==(int32_t)zoomed_px(300,g.page.laid_zoom),
+                      "frames layout: its box given another size, the refused frame is laid out");
+            }
+            frames_load_drop();
+        }
+        check(found,"frames layout: an allocation failure refuses a frame's layout");
+    }
+
+    /* No cascade outlives a sheet it names (under ASan). A frame with a box
+     * restages at its layout: a parent script removes its <link>, the
+     * gathering leaves the old table under the cascade and tree that name
+     * it, and the layout restages. A frame with no box restages at once,
+     * giving its tree and cascade up: a parent script adds a <link>, and
+     * the sheet is asked for in that pass; given area again, the frame is
+     * laid out with it. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    a=frames_of(&g.page,"a");
+    (void)sheet_land("s.css","#x{height:40px;margin:0}");
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),"frames layout: the frame styled by its sheet");
+    check(frames_js("document.getElementById('a').contentDocument.querySelector('link').remove()"),
+          "frames layout: a parent script removes the frame's link");
+    s_frames_owed=true;
+    frames_resources();
+    x=frames_box_in(a,"x");
+    check(a->frame_restage_owed && a->nsheets==1 && a->cascade!=NULL && x!=NULL && x->style!=NULL &&
+          x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),
+          "frames layout: with a box, the restage waits for the layout; the old table stays under its tree");
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(!a->frame_restage_owed && a->nsheets==0 && x!=NULL && x->rect.h!=(int32_t)zoomed_px(40,g.page.laid_zoom),
+          "frames layout: laid out again, restaged, without the sheet");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: its box made empty");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(frames_js("var d=document.getElementById('a').contentDocument,l=d.createElement('link');"
+                    "l.rel='stylesheet';l.href='t.css';d.head.appendChild(l)"),
+          "frames layout: a parent script links a sheet in the hidden frame");
+    s_frames_owed=true;
+    frames_resources();
+    check(!a->frame_restage_owed && a->tree==NULL && a->cascade==NULL && a->nsheets==1 && sheet_asked("t.css"),
+          "frames layout: with no box, it gives up its tree and cascade and restages at once; the sheet is asked for");
+    check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the hidden frame's sheet lands");
+    check(frames_js("document.getElementById('a').style.width='300px'"),"frames layout: the box given area again");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    x=frames_box_in(a,"x");
+    check(a->tree!=NULL && x!=NULL && x->rect.h==(int32_t)zoomed_px(30,g.page.laid_zoom),
+          "frames layout: given area, it is laid out with the sheet");
+    frames_load_drop();
+
+    /* A layout refused after it restaged (an allocation failed): the new
+     * table stays with the request it made, the old cascade and tree go
+     * with the old table, and the sheet's arrival lays the frame out. */
+    {
+        bool found=false;
+        for (int cut=1;cut<600 && !found;cut++) {
+            fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                        "<link rel=stylesheet href=s.css><p id=x>one</p>");
+            frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'>"
+                             "</iframe>","https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            a=frames_of(&g.page,"a");
+            (void)sheet_land("s.css","#x{height:40px;margin:0}");
+            (void)frames_lay_all();
+            (void)frames_js("var d=document.getElementById('a').contentDocument,l=d.createElement('link');"
+                            "l.rel='stylesheet';l.href='t.css';d.head.appendChild(l)");
+            s_frames_owed=true;
+            frames_resources();
+            if (a==NULL || a->tree==NULL || !a->frame_restage_owed) {
+                frames_load_drop();
+                break;
+            }
+            uint32_t parts=s_damage_since.parts_frame;
+            cut_arm(&engine_cut, attempts+cut);
+            (void)frames_lay_out();
+            cut_disarm(&engine_cut);
+            if (a->tree==NULL && a->frame_judged.refused && sheet_asked("t.css")) {
+                found=true;
+                check(!a->frame_restage_owed && a->cascade==NULL && a->nsheets==2,
+                      "frames layout: refused after its restage, it keeps the new table and gives its tree up");
+                check(s_damage_since.parts_frame>parts,
+                      "frames layout: the tree it gave up marks the frame's box");
+                check(sheet_land("t.css","#x{height:30px;margin:0}"),"frames layout: the restaged table's sheet lands");
+                (void)frames_lay_all();
+                x=frames_box_in(a,"x");
+                check(a->tree!=NULL && !a->frame_judged.refused && x!=NULL && x->rect.h==(int32_t)zoomed_px(30,g.page.laid_zoom),
+                      "frames layout: its arrival ends the pass-over, and the frame is laid out with it");
+            }
+            while (sheet_land("t.css",NULL)) {}
+            frames_load_drop();
+        }
+        check(found,"frames layout: an allocation failure refuses a frame's restaged layout");
+    }
+
+    /* A frame no layout is sure to reach restages at once (frame_stalled).
+     * Its parent frame's layout refused at a resize (an allocation failed):
+     * a script links a sheet in the laid-out child, and the gathering asks
+     * for it in that pass. Then, the parent off screen, a script changes
+     * the parent's document and links a sheet in the child: the child's
+     * restage waits for the parent's layout, which is refused, and the
+     * refusal restages the child in that walk. */
+    for (int off=0;off<2;off++) {
+        bool found=false;
+        const char *what=off ? "frames layout: the parent's refusal restages the child in the walk that refused it"
+                             : "frames layout: under a refused parent, the child's new sheet is asked for at once";
+        for (int cut=1;cut<600 && !found;cut++) {
+            fake_answer(NULL,"https://fixture.test/n.html",200,html_type,
+                        "<p id=y>n</p><iframe id=b src=c.html style='width:100px;height:50px;border:0'></iframe>");
+            fake_answer(NULL,"https://fixture.test/c.html",200,html_type,"<p id=x>c</p>");
+            frames_load_page(off ? "<div style=height:3000px></div><iframe id=a src=n.html "
+                                   "style='width:300px;height:150px;border:0'></iframe>"
+                                 : "<iframe id=a src=n.html style='width:300px;height:150px;border:0'></iframe>",
+                             "https://fixture.test/page",true);
+            (void)frames_load_settle(NULL);
+            frames_resources();
+            (void)frames_lay_all();
+            a=frames_of(&g.page,"a");
+            Page *b=a!=NULL ? frames_of(a,"b") : NULL;
+            if (b==NULL || a->tree==NULL || b->tree==NULL) {
+                check(false,what);
+                frames_load_drop();
+                break;
+            }
+            static const char link_b[]="var d=document.getElementById('a').contentDocument.getElementById('b')"
+                                       ".contentDocument,l=d.createElement('link');l.rel='stylesheet';"
+                                       "l.href='t.css';d.head.appendChild(l)";
+            if (off) {
+                (void)frames_js("document.getElementById('a').contentDocument.getElementById('y')"
+                                ".textContent='changed'");
+                (void)frames_js(link_b);
+                s_frames_owed=true;
+                frames_resources();
+                if (!b->frame_restage_owed || sheet_asked("t.css") || frame_on_screen(a)) {
+                    check(false,what);
+                    frames_load_drop();
+                    break;
+                }
+                cut_arm(&engine_cut, attempts+cut);
+                (void)frames_lay_out();
+                cut_disarm(&engine_cut);
+                if (a->frame_judged.refused) {
+                    found=true;
+                    check(!b->frame_restage_owed && b->tree==NULL && b->cascade==NULL && sheet_asked("t.css"),what);
+                }
+            } else {
+                (void)frames_js("document.getElementById('a').style.width='280px'");
+                (void)script_rebuild();
+                cut_arm(&engine_cut, attempts+cut);
+                (void)frames_lay_out();
+                cut_disarm(&engine_cut);
+                if (a->frame_judged.refused && a->tree!=NULL && b->tree!=NULL) {
+                    found=true;
+                    (void)frames_js(link_b);
+                    s_frames_owed=true;
+                    frames_resources();
+                    check(!b->frame_restage_owed && b->tree==NULL && b->cascade==NULL && sheet_asked("t.css"),what);
+                }
+            }
+            while (sheet_land("t.css",NULL)) {}
+            frames_load_drop();
+        }
+        check(found,off ? "frames layout: an allocation failure refuses an off-screen parent frame's layout"
+                        : "frames layout: an allocation failure refuses a parent frame's layout at a resize");
+    }
+
+    /* A frame found with no box or an empty one is looked at again only
+     * when its parent has a new tree: thirty hidden frames and one shown,
+     * the shown one's picture arrives, and the walk looks up one frame's
+     * box. */
+    {
+        char html[31*64+160];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<30;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=h.html style=display:none></iframe>");
+        snprintf(html+at,sizeof(html)-at,"<iframe id=v src=v.html style='width:200px;height:100px;border:0'></iframe>");
+        fake_answer(NULL,"https://fixture.test/h.html",200,html_type,"<p>h</p>");
+        fake_answer(NULL,"https://fixture.test/v.html",200,html_type,"<p>v</p>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        Page *v=frames_of(&g.page,"v");
+        uint64_t looked=s_frames_box_lookups;
+        laid=s_frames_laid;
+        check(v!=NULL && v->tree!=NULL && frames_children(&g.page)==31,"frames layout: thirty hidden frames, one laid out");
+        frame_owes(v);
+        (void)frames_lay_all();
+        check(s_frames_laid==laid+1 && s_frames_box_lookups==looked+1,
+              "frames layout: a shown frame's picture arrives, the walk looks up its box and no hidden frame's");
+        frames_load_drop();
+    }
+
+    /* Sixty-four frames waiting for their sheets under a parent laid out
+     * again each pass (an animation): one clock read a walk, and each
+     * frame's box looked up once in it. */
+    {
+        char html[64*96+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64;i++)
+            at+=(size_t)snprintf(html+at,sizeof(html)-at,
+                                 "<iframe src=w.html style='display:block;width:200px;height:100px;border:0'></iframe>");
+        fake_answer(NULL,"https://fixture.test/w.html",200,html_type,"<link rel=stylesheet href=s.css><p>w</p>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        uint64_t reads=now_reads, looked=s_frames_box_lookups, walks=s_frames_layout_walks;
+        laid=s_frames_laid;
+        for (int i=0;i<10;i++) { g.page.tree_given=++s_trees_given; s_frames_layout_owed=true; (void)frames_lay_out(); }
+        check(frames_children(&g.page)==64 && s_frames_layout_walks==walks+10 && now_reads==reads+10 &&
+              s_frames_box_lookups==looked+640 && s_frames_laid==laid,
+              "frames layout: 64 waiting frames, a new parent tree a pass: one clock read and 64 box lookups a walk");
+        frames_load_drop();
+    }
+
+    /* Which sheets a frame waits for is judged in its own viewport: in a
+     * 300px frame (the window 800) a (max-width:400px) sheet is waited for
+     * and a (min-width:600px) one is not. And the wait counts from when the
+     * sheets were asked for: a box gaining area past the deadline does not
+     * wait again. */
+    for (int k=0;k<2;k++) {
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                    k==0 ? "<link rel=stylesheet href=s.css media='(max-width:400px)'><p id=x>one</p>"
+                         : "<link rel=stylesheet href=s.css media='(min-width:600px)'><p id=x>one</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                         "https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        (void)frames_lay_all();
+        a=frames_of(&g.page,"a");
+        if (k==0)
+            check(a!=NULL && a->tree==NULL && a->sheets_waiting==1,
+                  "frames layout: a (max-width:400px) sheet is waited for in a 300px frame");
+        else
+            check(a!=NULL && a->tree!=NULL,"frames layout: a (min-width:600px) sheet is not waited for in a 300px frame");
+        (void)sheet_land("s.css","p{color:red}");
+        frames_load_drop();
+    }
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<link rel=stylesheet href=s.css><p id=x>one</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style=display:none></iframe>","https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->tree==NULL && a->frame_sheets_due!=0,"frames layout: a hidden frame's sheet asked for, its deadline set");
+    now_ms+=SHEETS_WAIT_MS;
+    check(frames_js("document.getElementById('a').style.cssText='display:block;width:300px;height:150px;border:0'"),
+          "frames layout: the box given area past the deadline");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    check(a->tree!=NULL && a->nsheets==1 && a->sheets[0]->lapsed,
+          "frames layout: a box gaining area past the deadline is laid out without waiting again");
+    (void)sheet_land("s.css","p{color:red}");
+    frames_load_drop();
+
+    /* A frame is not laid out while its parent frame owes a layout of its
+     * own: the parent's box emptied, the zoom changed, the parent (owed,
+     * boxless) is not laid out, nor the frame inside it against the
+     * parent's old tree. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    check(a!=NULL && b!=NULL && a->tree!=NULL && b->tree!=NULL,"frames layout: a frame inside a frame, both laid out");
+    check(frames_js("document.getElementById('a').style.width='0'"),"frames layout: the parent frame's box emptied");
+    (void)script_rebuild();
+    (void)frames_lay_all();
+    {
+        uint32_t zoom_was=g.zoom, laid_zoom=b->laid_zoom;
+        zoom_to(zoom_was==1000 ? 1250 : 1000);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(g.page.laid_zoom!=laid_zoom && a->laid_zoom==laid_zoom && b->laid_zoom==laid_zoom,
+              "frames layout: the parent frame owes a layout, the frame inside it is not laid out against its old tree");
+        zoom_to(zoom_was);
+        (void)relayout(true);
+        (void)frames_lay_all();
+    }
+    frames_load_drop();
+
+    /* The edges: a box empty in one axis is not laid out; a frame inside a
+     * frame with no tree is passed over; a frame with no linked sheet does
+     * not wait; a sheet that fails ends the wait. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<link rel=stylesheet href=s.css><iframe id=b src=g.html style='width:100px;height:50px;border:0'></iframe>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>inner</p>");
+    fake_answer(NULL,"https://fixture.test/h.html",200,html_type,"<p id=x>plain</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:300px;height:150px;border:0'></iframe>"
+                     "<iframe id=c src=h.html style='width:300px;height:0;border:0'></iframe>"
+                     "<iframe id=d src=h.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    b=a!=NULL ? frames_of(a,"b") : NULL;
+    {
+        Page *c=frames_of(&g.page,"c"), *d=frames_of(&g.page,"d");
+        check(c!=NULL && c->tree==NULL && c->frame_boxless,"frames layout: a box empty in one axis is not laid out");
+        check(d!=NULL && d->tree!=NULL && d->nsheets==0,"frames layout: a frame with no linked sheet does not wait");
+        check(a!=NULL && a->tree==NULL && a->sheets_waiting==1 && b!=NULL && b->tree==NULL,
+              "frames layout: a frame waiting for its sheet, and the frame inside it, which has no tree to look in, not laid out");
+        check(sheet_land("s.css",NULL),"frames layout: the sheet's fetch fails");
+        (void)frames_lay_all();
+        check(a->tree!=NULL && a->sheets_waiting==0 && b->tree!=NULL,
+              "frames layout: a sheet that fails ends the wait; the frame inside is laid out after it");
+    }
+    frames_load_drop();
+
+    /* Laid out again after: a commit lets the cascade go with the tree; a
+     * zoom; a window resize that changes its box; a parent script writing
+     * into its document. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html style='width:50%;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    (void)frames_lay_all();
+    a=frames_of(&g.page,"a");
+    {
+        uint32_t zoom_was=g.zoom;
+        laid=s_frames_laid;
+        zoom_to(zoom_was==1000 ? 1250 : 1000);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(a!=NULL && s_frames_laid==laid+1 && a->laid_zoom==g.page.laid_zoom,"frames layout: laid out again at a new zoom");
+        zoom_to(zoom_was);
+        (void)relayout(true);
+        (void)frames_lay_all();
+        int32_t w_was=a->laid_width, view_was=g.view.bounds.w;
+        g.view.bounds.w=view_was-200;
+        (void)relayout(true);
+        (void)frames_lay_all();
+        check(a->laid_width<w_was,"frames layout: laid out again when a window resize narrows its box");
+        g.view.bounds.w=view_was;
+        (void)relayout(true);
+        (void)frames_lay_all();
+        laid=s_frames_laid;
+        check(frames_js("document.getElementById('a').contentDocument.body.innerHTML='<p id=y>written</p>'"),
+              "frames layout: a parent script writes into the frame's document");
+        s_frames_owed=true;
+        frames_resources();
+        (void)frames_lay_all();
+        check(s_frames_laid==laid+1 && frames_box_in(a,"y")!=NULL,"frames layout: laid out again with what the script wrote");
+        check(frames_js("document.getElementById('a').src='two.html'"),"frames layout: src set");
+        (void)frames_load_settle(NULL);
+        check(a->tree==NULL && a->cascade==NULL && a->nbox_scrolls==0 && a->laid_zoom==0,
+              "frames layout: a commit lets the tree, the cascade and the scrolled boxes go");
+    }
+    frames_load_drop();
+
+    /* A frameless page costs the same with the switch on and off: its
+     * layout and the frames' steps read the same clocks and allocate the
+     * same. */
+    {
+        probe_page("<p id=x>no frames here</p><p>more</p>",true);
+        bool switch_was=s_frames_switch;
+        size_t made[2]; uint64_t reads[2]; unsigned micros[2];
+        micros_hook=frames_micros_count;
+        for (int round=0;round<3;round++) {
+            int k=round==0 ? 0 : round-1;
+            s_frames_switch=k==0;
+            size_t m=attempts; uint64_t r=now_reads; frames_micros_reads=0;
+            (void)relayout(true);
+            s_frames_owed=true; frames_resources();
+            (void)frames_lay_out();
+            made[k]=attempts-m; reads[k]=now_reads-r; micros[k]=frames_micros_reads;
+        }
+        micros_hook=NULL;
+        s_frames_switch=switch_was;
+        check(made[0]==made[1] && reads[0]==reads[1] && micros[0]==micros[1],
+              "frames layout: a frameless page's layout and frames' steps cost the same on and off");
+        probe_drop();
+    }
+
+    /* The counter's rate unknown (no time has passed since it was started):
+     * the budget counts as spent after each layout, one frame a pass. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>one</p>");
+    fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p id=x>two</p>");
+    frames_load_page("<p id=out>-</p><iframe src=f.html></iframe><iframe src=g.html></iframe>",
+                     "https://fixture.test/page",true);
+    (void)frames_load_settle(NULL);
+    frames_resources();
+    clock_step=0;
+    s_started_us=clock_us;
+    laid=s_frames_laid;
+    check(counter_per_ms()==0 && frames_lay_out() && s_frames_laid==laid+1,
+          "frames layout: with the counter's rate unknown, one frame a pass");
+    frames_budget(false);
+    (void)frames_lay_all();
+    check(s_frames_laid==laid+2,"frames layout: and the next pass the other");
+    frames_load_drop();
+
+    /* THE BUDGET: 40 frames, one a pass when every layout spends it, those
+     * on screen first; all in one pass when none does. */
+    static char urls[40][48];
+    for (int none=1;none>=0;none--) {
+        char html[40*120+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<40;i++) {
+            snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/m%d",i);
+            fake_answer(NULL,urls[i],200,html_type,"<p id=x>m</p>");
+            at+=(size_t)snprintf(html+at,sizeof(html)-at,
+                                 "<iframe id=f%d src=m%d style='display:block;width:200px;height:100px;border:0'></iframe>",i,i);
+        }
+        frames_load_page(html,"https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        frames_resources();
+        frames_budget(none);
+        g.sy=zoomed_px(3500,g.page.laid_zoom);
+        laid=s_frames_laid;
+        bool more=frames_lay_out();
+        if (none) {
+            /* f34 (from y 3418) is the first frame meeting a view from 3500. */
+            check(more && s_frames_laid==laid+1 && frames_of(&g.page,"f34")->tree!=NULL &&
+                  frame_on_screen(frames_of(&g.page,"f34")) && frames_of(&g.page,"f33")->tree==NULL &&
+                  !frame_on_screen(frames_of(&g.page,"f33")) && s_frames_layout_owed,
+                  "frames layout: one frame a pass when its layout spends the budget, the first on screen; the rest owed");
+            int passes=1+frames_lay_all();
+            check(passes==40 && s_frames_laid==laid+40,"frames layout: 40 frames in 40 passes on a spent budget");
+        } else {
+            check(!more && s_frames_laid==laid+40 && !s_frames_layout_owed,
+                  "frames layout: every owed frame in one pass while the budget lasts");
+        }
+        frames_load_drop();
+    }
+    frames_budget(false);
+
+    /* What a script-busy page's passes cost with 64 frames: every script
+     * task sets the gathering's mark, so each such pass walks the frames
+     * (frames_resources) and the layouts' walk does not run unless a frame's
+     * document changed. Host nanoseconds, a host number. */
+    {
+        char html[64*24+64];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe></iframe>");
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_turn();
+        frames_resources();
+        (void)frames_lay_all();
+        int n=frames_children(&g.page);
+        uint64_t layout_walks=s_frames_layout_walks;
+        struct timespec t0,t1;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<10000;i++) { s_frames_owed=true; frames_resources(); (void)frames_lay_out(); }
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double gather_ns=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/10000.0;
+        check(n==64 && s_frames_layout_walks==layout_walks,
+              "frames layout: a script-busy pass's gathering walk sets no layouts' walk when no frame changed");
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<10000;i++) { s_frames_layout_owed=true; (void)frames_lay_out(); }
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double layout_ns=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/10000.0;
+        /* The parent laid out again with the frames' boxes unmoved (an
+         * animation elsewhere on the page): each frame looks its box up. */
+        uint64_t laid=s_frames_laid;
+        clock_gettime(CLOCK_MONOTONIC,&t0);
+        for (int i=0;i<10000;i++) { g.page.tree_given=++s_trees_given; s_frames_layout_owed=true; (void)frames_lay_out(); }
+        clock_gettime(CLOCK_MONOTONIC,&t1);
+        double moved_ns=((t1.tv_sec-t0.tv_sec)*1e9+(t1.tv_nsec-t0.tv_nsec))/10000.0;
+        check(s_frames_laid==laid,"frames layout: a parent's new tree with the boxes unmoved lays no frame out");
+        if (measure)
+            printf("frames layout (host ns, %d frames): gathering walk %.0f, layouts' walk with nothing owed %.0f, "
+                   "with the parent's tree new and the boxes unmoved %.0f\n",n,gather_ns,layout_ns,moved_ns);
+        frames_load_drop();
+    }
+}
+#include "test_yonder_frames_paint.inc"
+#include "test_yonder_frames_scroll.inc"
+#include "test_yonder_frames_fonts.inc"
+#include "test_yonder_frames_geometry.inc"
+#include "test_yonder_frames_modules.inc"
+
+/* A FRAME'S LOAD, ITS RULES AT THE EDGES: the wake, the queue's order, a
+ * page departing, the pool breaking, and the ends a load meets at every
+ * state, each case failing if its rule is broken. */
+static bool frames_doc_text_has(const os64_html_document_t *doc, const char *needle) {
+    if (doc==NULL) return false;
+    for (os64_html_node_t *n=doc->document;n;n=(os64_html_node_t *)next_within(n,doc->document))
+        if (n->kind==OS64_HTML_TEXT && strstr(n->text,needle)!=NULL) return true;
+    return false;
+}
+static bool frames_job_for(const char *url) {
+    for (int i=0;i<nframe_jobs;i++) if (os64_streq(frame_jobs[i].job->url,url)) return true;
+    return false;
+}
+/* The worker's part for the trip of `url`, part way: an HTML head and the
+ * first `n` bytes of `body` posted, no verdict, the trip still out. */
+static bool frame_land_part(const char *url, const char *body, size_t n) {
+    for (int i=0;i<nframe_jobs;i++) {
+        if (!os64_streq(frame_jobs[i].job->url,url)) continue;
+        way_head_t head;
+        memset(&head,0,sizeof(head));
+        head.status=200;
+        os64_strcopy(head.reason,sizeof(head.reason),"OK");
+        os64_strcopy(head.content_type,sizeof(head.content_type),"text/html");
+        os64_strcopy(head.charset,sizeof(head.charset),"utf-8");
+        os64_strcopy(head.url,sizeof(head.url),url);
+        head.body=WAY_BODY_HTML;
+        yonder_mail_post_head(frame_jobs[i].job->mail,&head);
+        return yonder_mail_post(frame_jobs[i].job->mail,body,n,frames_never_cancelled,NULL);
+    }
+    return false;
+}
+/* The pool broken and destroyed, as the window meets it: every trip it
+ * held released, and nothing more may be submitted. */
+static void frames_pool_breaks(void) {
+    while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
+    pool_open=false; g.pool=NULL;
+}
+static void frames_load_rules_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    const char *hung="<p id=out>-</p><iframe id=h0 src=h0></iframe><iframe id=h1 src=h1></iframe>"
+                     "<iframe id=h2 src=h2></iframe><iframe id=h3 src=h3></iframe><iframe id=w src=w></iframe>";
+    char name[240];
+    unsigned cancels, submits;
+
+    /* THE WAKE (frames_load_turn § THE WAKE), the loop's order in a pass:
+     * the loads' turn, the scripts' turn, the frames' turn, the bells. A
+     * timer sets an idle page's iframe.src: the pass that queued it rings,
+     * and the next starts it, with no input. */
+    {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>framed</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a></iframe><script>setTimeout(function(){"
+                         "document.getElementById('a').src='f.html'},50)</script>","https://fixture.test/page",true);
+        /* The passes that take the no-src iframe's load and then the
+         * page's, whose count reaching zero rings (s_frames_look). */
+        for (int i=0;i<8;i++) { (void)script_turn(); frames_turn(); }
+        (void)frames_load_bell(frames_load_turn());
+        script_turn(); frames_turn();
+        bool more=frames_load_turn();
+        script_turn(); frames_turn();
+        bool idle_rang=frames_load_bell(more);
+        Page *a=frames_of(&g.page,"a");
+        check(a!=NULL && a->load==NULL && !idle_rang,"frames wake: an idle page's pass owes the loads nothing and rings nothing");
+        now_ms+=100;
+        more=frames_load_turn();
+        script_turn(); frames_turn();
+        bool rang=frames_load_bell(more);
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_QUEUED && nframe_jobs==0 && rang,
+              "frames wake: a timer's src QUEUES the frame after the loads' turn, and the pass's close rings BELL_FRAMES");
+        more=frames_load_turn();
+        check(nframe_jobs==1 && frames_job_for("https://fixture.test/f.html") && !frames_load_bell(more),
+              "frames wake: the next pass starts it, and owes nothing more (its mail rings for itself)");
+        (void)frames_load_settle(NULL);
+        check(os64_streq(frames_text_in(a,"x"),"framed"),"frames wake: and the frame loads with no input");
+        frames_load_drop();
+        check(live==before,"frames wake: the drop returns the heap");
+    }
+    /* Four frames hang and a fifth waits; script removes a hung one after
+     * the loads' turn ran: its slot frees, so the pass rings, and the next
+     * pass starts the fifth. */
+    {
+        frames_load_page(hung,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_running_n==4 && s_frame_queued==1 && !frames_load_bell(false),
+              "frames wake: four hung, one QUEUED, no slot free: a pass owes nothing");
+        bool more=frames_load_turn();
+        check(frames_js("document.getElementById('h1').remove()"),"frames wake: a hung frame removed");
+        for (int i=0;i<4;i++) frames_turn();
+        bool rang=frames_load_bell(more);
+        check(frames_of(&g.page,"h1")==NULL && s_frame_running_n==3 && s_frame_queued==1 && rang,
+              "frames wake: the freed slot, with a load waiting, rings BELL_FRAMES");
+        (void)frames_load_turn();
+        check(s_frame_running_n==4 && s_frame_queued==0 && frames_job_for("https://fixture.test/w"),
+              "frames wake: the next pass starts the waiting frame");
+        frames_load_drop();
+    }
+
+    /* THE QUEUE IS BIRTH ORDER: four running, A and B QUEUED, script
+     * prepends C; C was born last, so it starts last. */
+    {
+        static const char *const names[]={"m0","m1","m2","m3","qa","qb","qc"};
+        static char urls[7][48];
+        for (int i=0;i<7;i++) {
+            snprintf(urls[i],sizeof(urls[i]),"https://fixture.test/%s",names[i]);
+            fake_answer(NULL,urls[i],200,html_type,"<p id=x>m</p>");
+        }
+        frames_load_page("<p id=out>-</p><iframe src=m0></iframe><iframe src=m1></iframe><iframe src=m2></iframe>"
+                         "<iframe src=m3></iframe><iframe id=A src=qa></iframe><iframe id=B src=qb></iframe>",
+                         "https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frames_js("var c=document.createElement('iframe');c.id='C';c.src='qc';"
+                        "document.body.insertBefore(c,document.body.firstChild)"),"frames order: C prepended");
+        frames_turn();
+        check(s_frame_running_n==4 && s_frame_queued==3,"frames order: four running, A, B and C QUEUED");
+        char order[32]="";
+        for (int round=0;round<40 && s_frame_loads>0;round++) {
+            if (nframe_jobs>0) (void)frame_land(frame_jobs[0].job->url);
+            (void)frames_load_turn();
+            for (int i=0;i<nframe_jobs;i++) {
+                const char *u=frame_jobs[i].job->url;
+                if (strncmp(u,"https://fixture.test/q",22)==0 && strstr(order,u+21)==NULL) {
+                    strcat(order,u+21); strcat(order," ");
+                }
+            }
+        }
+        check(os64_streq(order,"qa qb qc "),"frames order: the QUEUED start in the order they were born: A, B, then C");
+        frames_load_drop();
+    }
+
+    /* TEARDOWN WHILE QUEUED, with the fifth frame waiting: its element
+     * removed, its src changed, and the root dropped. */
+    for (int how=0;how<3;how++) {
+        size_t before=live;
+        cancels=frame_cancels; submits=frame_submits;
+        frames_load_page(hung,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        if (how==0) {
+            check(frames_js("document.getElementById('w').remove()"),"frames queued: the waiting frame removed");
+            for (int i=0;i<4;i++) frames_turn();
+            check(frames_of(&g.page,"w")==NULL && s_frame_loads==4 && s_frame_queued==0 && s_frame_running_n==4 &&
+                  frame_cancels==cancels,"frames queued: a QUEUED frame removed leaves the queue, cancelling nothing");
+        } else if (how==1) {
+            check(frames_js("document.getElementById('w').src='w2'"),"frames queued: the waiting frame's src changed");
+            frames_turn();
+            Page *w=frames_of(&g.page,"w");
+            check(w!=NULL && w->load!=NULL && w->load->state==FRAME_LOAD_QUEUED &&
+                  os64_streq(w->load->url,"https://fixture.test/w2") && s_frame_loads==5 && s_frame_queued==1 &&
+                  s_frame_running_n==4 && frame_cancels==cancels && frame_submits==submits+4,
+                  "frames queued: a QUEUED frame's src changed keeps its one place in the queue, at the new address");
+        }
+        frames_load_drop();
+        snprintf(name,sizeof(name),"frames queued: %s, the root dropped: no load counted, the four trips cancelled, the heap back",
+                 how==0 ? "removed" : how==1 ? "src changed" : "nothing else");
+        check(s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0 && frame_cancels==cancels+4 && live==before,name);
+    }
+
+    /* THE POOL BREAKS (frames_orphaned) with one frame mid-body, three
+     * whose heads never came, and one QUEUED. */
+    {
+        char *longb=frames_long_body("one",64*1024);
+        size_t before=live;
+        frames_load_page("<p id=out>-</p><iframe id=a src=long></iframe><iframe id=b src=h1></iframe>"
+                         "<iframe id=c src=h2></iframe><iframe id=d src=h3></iframe><iframe id=e src=w></iframe>",
+                         "https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frame_land_part("https://fixture.test/long",longb,20000),"frames orphaned: part of a body posted");
+        (void)frames_load_turn();
+        Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_PARSING && os64_streq(frames_text_in(a,"x"),"one"),
+              "frames orphaned: one frame committed and parsing, its verdict not in");
+        frames_pool_breaks();
+        frames_orphaned();
+        check(a->load==NULL && os64_streq(a->way.url,"https://fixture.test/long") && os64_streq(frames_text_in(a,"x"),"one") &&
+              frames_record_has("failed (the background workers stopped): https://fixture.test/long"),
+              "frames orphaned: a frame mid-body keeps what was read, and the record says why the rest is not");
+        check(b->load==NULL && b->frame_origin.opaque && os64_streq(b->way.url,"about:blank") &&
+              frames_record_has("failed (the background workers stopped): https://fixture.test/h1") &&
+              s_frame_queued==1 && s_frame_running_n==0,
+              "frames orphaned: a frame with no head fails, and the QUEUED one still waits");
+        (void)frames_load_turn();
+        check(s_frame_loads==0 && frames_of(&g.page,"e")->load==NULL &&
+              frames_record_has("failed (the background workers stopped): https://fixture.test/w"),
+              "frames orphaned: the QUEUED one fails as it starts, nothing submitted");
+        frames_load_drop();
+        check(live==before,"frames orphaned: the drop returns the heap");
+        free(longb);
+    }
+
+    /* THE PAGE DEPARTS (page_departs) with four loading and six QUEUED:
+     * every load ends, and no frame of it navigates again, a birth's
+     * included. */
+    {
+        size_t before=live;
+        char html[1024];
+        size_t at=(size_t)snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<10;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe id=h%d src=h%d></iframe>",i,i);
+        frames_load_page(html,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(s_frame_running_n==4 && s_frame_queued==6,"frames depart: four loading, six QUEUED");
+        cancels=frame_cancels; submits=frame_submits;
+        page_departs();
+        check(s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0 && nframe_jobs==0 &&
+              frame_cancels==cancels+4 && g.page.frames_departed,
+              "frames depart: the page departing ends every load of its frames, cancelling the four trips");
+        Page *h5=frames_of(&g.page,"h5");
+        frame_navigate(h5);
+        for (int i=0;i<4;i++) frames_turn();
+        bool more=frames_load_turn();
+        check(h5->load==NULL && frame_submits==submits && s_frame_loads==0 && !frames_load_bell(more),
+              "frames depart: no frame of a departed page navigates again, and nothing is asked");
+        frames_load_drop();
+        check(live==before,"frames depart: the drop returns the heap");
+    }
+    /* Through the loop: the arriving page's parse begins (its verdict not
+     * in, so the first page stays on screen), and its frames start, none
+     * of the departed page's ahead of them. */
+    {
+        char html[1024];
+        size_t at=0;
+        for (int i=0;i<10;i++) at+=(size_t)snprintf(html+at,sizeof(html)-at,"<iframe src=o%d></iframe>",i);
+        loop_page(html);
+        check(loop_settle(),"frames depart: the first page loads");
+        frames_turn(); (void)frames_load_turn();
+        check(g.page.tree!=NULL && s_frame_running_n==4 && s_frame_queued==6,
+              "frames depart: the first page shown, four of its ten frames loading");
+        cancels=frame_cancels; submits=frame_submits;
+        check(frames_js("location.href='next.html'") && g.stream.active && s_frame_running_n==4,
+              "frames depart: a navigation asked for, the frames still loading");
+        way_head_t h=stream_head("text/html","",false);
+        os64_strcopy(h.url,sizeof(h.url),"http://fixture.test/next.html");
+        char *next=pad_page("<p>next</p><iframe src=n0></iframe><iframe src=n1></iframe><iframe src=n2></iframe>"
+                            "<iframe src=n3></iframe><iframe src=n4></iframe>");
+        yonder_mail_post_head(g.stream.mail,&h);
+        stream_post_body((const uint8_t *)next,strlen(next),YONDER_STREAM_CHUNK);
+        free(next);
+        (void)stream_turn();
+        check(g.stream.active && g.page.frames_departed && frame_cancels==cancels+4 && s_frame_loads==0,
+              "frames depart: the arriving page's parse ends the loads of the page still on screen");
+        for (int i=0;i<6;i++) { frames_turn(); (void)frames_load_turn(); (void)stream_turn(); }
+        bool theirs=nframe_jobs==4;
+        for (int i=0;i<nframe_jobs;i++) theirs=theirs && strncmp(frame_jobs[i].job->url,"http://fixture.test/n",21)==0;
+        check(g.page.frames_departed && theirs && frame_submits==submits+4,
+              "frames depart: the arriving page's frames start first, none of the first page's");
+        loop_drop();
+        check(nframe_jobs==0,"frames depart: the window's drop leaves no trip out");
+        while (nframe_jobs>0) { nframe_jobs--; yonder_trip_release(frame_jobs[nframe_jobs].job,NULL); }
+        fake_fetch_reset();
+    }
+
+    /* A GRANDCHILD'S LOAD ends with its parent frame's document: the parent
+     * superseded (its commit drops its frames) and removed. */
+    for (int how=0;how<2;how++) {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/p.html",200,html_type,"<p id=x>parent</p><iframe id=g src=g.html></iframe>");
+        fake_answer(NULL,"https://fixture.test/two.html",200,html_type,"<p id=x>two</p>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=p.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        (void)frame_land("https://fixture.test/p.html");
+        Page *a=frames_of(&g.page,"a");
+        for (int i=0;i<4 && a->load!=NULL;i++) (void)frames_load_turn();
+        frames_turn(); (void)frames_load_turn();
+        Page *gc=frames_of(a,"g");
+        check(a->load==NULL && gc!=NULL && gc->load!=NULL && gc->load->state==FRAME_LOAD_FETCHING && nframe_jobs==1,
+              "frames grandchild: a frame's own frame is fetching");
+        cancels=frame_cancels;
+        if (how==0) {
+            check(frames_js("document.getElementById('a').src='two.html'"),"frames grandchild: its parent superseded");
+            frames_turn(); (void)frames_load_turn();
+            (void)frame_land("https://fixture.test/two.html");
+            for (int i=0;i<4 && a->load!=NULL;i++) (void)frames_load_turn();
+            check(os64_streq(frames_text_in(a,"x"),"two") && frames_children(a)==0,
+                  "frames grandchild: the parent's commit drops its old document's frames");
+        } else {
+            check(frames_js("document.getElementById('a').remove()"),"frames grandchild: its parent removed");
+            for (int i=0;i<4;i++) frames_turn();
+            check(g.page.first_child==NULL,"frames grandchild: the parent goes");
+        }
+        snprintf(name,sizeof(name),"frames grandchild: its parent %s mid-load, its trip is cancelled and no load is counted",
+                 how==0 ? "superseded" : "removed");
+        check(nframe_jobs==0 && frame_cancels==cancels+1 && s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0,name);
+        frames_load_drop();
+        check(live==before,"frames grandchild: the drop returns the heap");
+    }
+
+    /* A REFUSED FRAME AND A FAILED ONE, same-origin, each touched before
+     * its end and not: script reads contentDocument null after. */
+    {
+        fake_answer(NULL,"https://fixture.test/no1",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n","<p id=x>no</p>");
+        fake_answer(NULL,"https://fixture.test/no2",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n","<p id=x>no</p>");
+        fake_answer_t *g1=fake_answer(NULL,"https://fixture.test/gone1",200,html_type,"<p id=x>never</p>");
+        g1->fail=OS64_FETCH_TLS_FAILED; g1->fail_reason="the certificate is not trusted";
+        fake_answer_t *g2=fake_answer(NULL,"https://fixture.test/gone2",200,html_type,"<p id=x>never</p>");
+        g2->fail=OS64_FETCH_TLS_FAILED; g2->fail_reason="the certificate is not trusted";
+        frames_load_page("<p id=out>-</p><iframe id=r1 src=no1></iframe><iframe id=r2 src=no2></iframe>"
+                         "<iframe id=f1 src=gone1></iframe><iframe id=f2 src=gone2></iframe>","https://fixture.test/page",true);
+        frames_turn();
+        check(frames_js("var d=function(i){return document.getElementById(i)};window.R=d('r1').contentWindow;"
+                        "window.F=d('f1').contentWindow;document.getElementById('out').textContent="
+                        "[d('r1').contentDocument!==null,d('f1').contentDocument!==null].join(',')") &&
+              probe_text_is("out","true,true"),
+              "frames ended: touched before its end, a frame's about:blank is its parent's to read");
+        (void)frames_load_settle(NULL);
+        check(frames_js("var d=function(i){return document.getElementById(i)};document.getElementById('out').textContent="
+                        "[d('r1').contentDocument===null,d('r2').contentDocument===null,d('f1').contentDocument===null,"
+                        "d('f2').contentDocument===null,R===d('r1').contentWindow].join(',')") &&
+              probe_text_is("out","true,true,true,true,true"),
+              "frames ended: refused or failed, touched before or after, its contentDocument reads null, the window the same");
+        frames_load_drop();
+    }
+
+    /* CUT MID-BODY after the commit, and a body bigger than the frame's
+     * parser takes: what was read stays, and the record says why. */
+    {
+        char *longb=frames_long_body("one",64*1024);
+        fake_answer(NULL,"https://fixture.test/cut.html",200,html_type,longb)->cut=24000;
+        frames_load_page("<p id=out>-</p><iframe id=a src=cut.html></iframe>","https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        Page *a=frames_of(&g.page,"a");
+        check(a->load==NULL && os64_streq(a->way.url,"https://fixture.test/cut.html") && os64_streq(frames_text_in(a,"x"),"one") &&
+              frames_record_count("): https://fixture.test/cut.html")==1 && frames_record_has("FAILED frame: failed ("),
+              "frames cut: a stream cut mid-body keeps what was read, and the record says so");
+        frames_load_drop();
+        fake_answer(NULL,"https://fixture.test/big.html",200,html_type,longb);
+        frames_load_page("<p id=out>-</p><iframe id=a src=big.html></iframe>","https://fixture.test/page",true);
+        page_memory_set((yonder_page_memory_t){.tree=(size_t)16<<10});     /* the frame's parser's alone */
+        (void)frames_load_settle(NULL);
+        page_memory_set((yonder_page_memory_t){0});
+        a=frames_of(&g.page,"a");
+        check(a->load==NULL && os64_streq(frames_text_in(a,"x"),"one") &&
+              frames_record_has("failed (bigger or deeper than this browser reads; what was read is shown): https://fixture.test/big.html"),
+              "frames cut: a body bigger than the parser takes keeps what was read, and the record says so");
+        frames_load_drop();
+        free(longb);
+    }
+
+    /* TEXT: a text/plain frame, and a body shorter than the sniff (judged
+     * at its end, frame_load_done). */
+    {
+        fake_answer(NULL,"https://fixture.test/t.txt",200,"Content-Type: text/plain\r\n","plain <b>words</b>");
+        fake_answer(NULL,"https://fixture.test/s.txt",200,"Content-Type: text/plain\r\n","hi");
+        frames_load_page("<p id=out>-</p><iframe id=t src=t.txt></iframe><iframe id=s src=s.txt></iframe>",
+                         "https://fixture.test/page",true);
+        (void)frames_load_settle(NULL);
+        Page *t=frames_of(&g.page,"t"), *s=frames_of(&g.page,"s");
+        check(t!=NULL && os64_streq(t->way.url,"https://fixture.test/t.txt") && frames_doc_text_has(t->way.doc,"plain <b>words</b>"),
+              "frames text: a text/plain frame shows its text as text");
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/s.txt") && frames_doc_text_has(s->way.doc,"hi"),
+              "frames text: a body shorter than the sniff is committed at its end and shown");
+        frames_load_drop();
+    }
+
+    /* A PICTURE is shown in its picture document at its final address, of
+     * that address's origin; A SOUND is not shown in a frame: a MISSING
+     * line, and an empty document of the final address's origin. Scripts
+     * on and off. */
+    for (int scripts=0;scripts<2;scripts++) {
+        fake_answer(NULL,"https://fixture.test/pr",302,"Location: https://a.test/pic.png\r\n","");
+        fake_answer(NULL,"https://a.test/pic.png",200,"Content-Type: image/png\r\n","\x89PNG");
+        fake_answer(NULL,"https://fixture.test/sr",302,"Location: https://b.test/s.mp3\r\n","");
+        fake_answer(NULL,"https://b.test/s.mp3",200,"Content-Type: audio/mpeg\r\n","ID3");
+        frames_load_page("<p id=out>-</p><iframe id=p src=pr></iframe><iframe id=s src=sr></iframe>",
+                         "https://fixture.test/page",scripts==1);
+        (void)frames_load_settle(NULL);
+        Page *p=frames_of(&g.page,"p"), *s=frames_of(&g.page,"s");
+        snprintf(name,sizeof(name),"frames media (scripts %s): a picture's document is at its final address, of its origin",
+                 scripts?"on":"off");
+        check(p!=NULL && p->load==NULL && os64_streq(p->way.url,"https://a.test/pic.png") && !p->frame_origin.opaque &&
+              os64_streq(p->frame_origin.host,"a.test") && !frames_record_has("image: https://a.test/pic.png"),name);
+        snprintf(name,sizeof(name),"frames media (scripts %s): a sound is MISSING, never a body that is no page, of its final origin",
+                 scripts?"on":"off");
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"about:blank") && !s->frame_origin.opaque &&
+              os64_streq(s->frame_origin.host,"b.test") && frames_record_has("media: https://b.test/s.mp3") &&
+              !frames_record_has("not a page"),name);
+        frames_load_drop();
+    }
+
+    /* THE COMMIT REFUSED A WINDOW: the frame's window on about:blank holds
+     * the last the cluster gives, so its commit's new binding is refused;
+     * it goes on windowless, showing its document, with one FAILED line,
+     * and the hook refuses at once after. Twice, the heap counted after the
+     * first: the window keeps what the first refusal uses. */
+    for (int pass=0;pass<2;pass++) {
+        size_t before=live;
+        probe_script_memory=(size_t)512<<20;       /* yonder's default script_memory_mb */
+        fake_answer(NULL,"https://fixture.test/same.html",200,html_type,"<p id=x>same</p>");
+        frames_load_page("<p id=out>-</p><iframe id=s src=same.html></iframe>","https://fixture.test/page",true);
+        probe_script_memory=0;
+        script_turn(); frames_turn();
+        check(frames_js("window.S=document.getElementById('s').contentWindow;var got=1;"
+                        "for(var i=0;i<80;i++){var f=document.createElement('iframe');document.body.appendChild(f);"
+                        "if(f.contentWindow===null)break;got++;f.remove();}"
+                        "document.getElementById('out').textContent=String(got)") && atoi(probe_text_of("out"))>1,
+              "frames windowless: the cluster's windows spent, one of them the frame's on about:blank");
+        (void)frames_load_settle(NULL);
+        Page *s=frames_of(&g.page,"s");
+        check(s!=NULL && s->load==NULL && os64_streq(s->way.url,"https://fixture.test/same.html") &&
+              os64_streq(frames_text_in(s,"x"),"same") && s->frame_windowless && s->frame_host==NULL &&
+              frames_record_count("not admitted")==1,
+              "frames windowless: a commit refused its window goes on without one, its document shown, one FAILED line");
+        check(frames_js("document.getElementById('out').textContent=String(document.getElementById('s').contentWindow===null)") &&
+              probe_text_is("out","true") && s->frame_host==NULL && frames_record_count("not admitted")==1,
+              "frames windowless: and the hook refuses it at once after, saying nothing more");
+        frames_load_drop();
+        if (pass==1) check(live==before,"frames windowless: the drop returns the heap");
+    }
+
+    /* SCRIPTS TURNED OFF in the middle of a joined frame's parse: the root
+     * host goes and the page reloads; the frame's load goes on or ends,
+     * and nothing is read after it is freed. */
+    {
+        char *longb=frames_long_body("one",64*1024);
+        fake_answer(NULL,"https://fixture.test/one.html",200,html_type,longb);
+        size_t before=live;
+        frames_load_page("<p id=out>-</p><iframe id=a src=one.html></iframe>","https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        check(frames_js("window.W=document.getElementById('a').contentWindow"),"frames scripts off: the frame touched");
+        (void)frame_land("https://fixture.test/one.html");
+        (void)frames_load_turn();
+        Page *a=frames_of(&g.page,"a");
+        check(a->load!=NULL && a->load->state==FRAME_LOAD_PARSING && a->frame_doc_cluster,
+              "frames scripts off: the frame parsing into a document the cluster holds");
+        settings_use(YONDER_AGENT,false,5);
+        for (int i=0;i<40;i++) { frames_turn(); (void)frames_load_turn(); }
+        check(s_frame_loads==0 && s_frame_running_n==0,"frames scripts off: the load comes to its end, no state left");
+        if (g.stream.active) stream_drop();
+        if (pool_work.job!=NULL) { yonder_trip_release(pool_work.job,NULL); memset(&pool_work,0,sizeof(pool_work)); }
+        frames_load_drop();
+        settings_use(YONDER_AGENT,true,5);
+        check(live==before,"frames scripts off: the drop returns the heap");
+        free(longb);
+    }
+
+    /* THE WINDOW CLOSING: its pool destroyed first, then the page departs
+     * with g.pool NULL, ending every load and cancelling nothing. */
+    {
+        size_t before=live;
+        frames_load_page(hung,"https://fixture.test/page",true);
+        frames_turn(); (void)frames_load_turn();
+        cancels=frame_cancels;
+        frames_pool_breaks();
+        page_departs();
+        check(s_frame_loads==0 && s_frame_queued==0 && s_frame_running_n==0 && frame_cancels==cancels,
+              "frames close: the page departing with the pool gone ends every load and cancels nothing");
+        frames_load_drop();
+        check(live==before,"frames close: the drop returns the heap");
+    }
+}
+
+/* A FRAME INSIDE AN ABOUT:BLANK FRAME (yonder.c page_base_address): its
+ * relative src resolves against the creator's document base, a `<base>` in
+ * the blank document itself winning, while the document's own address
+ * stays "about:blank" for the chain the address is judged against. */
+static const char *frames_base_make(const char *where, const char *id, const char *src) {
+    static char code[1024];
+    snprintf(code,sizeof(code),"var d=%s;var f=d.createElement('iframe');f.id='%s';%s%s%sd.body.appendChild(f)",
+             where,id,src!=NULL ? "f.src='" : "",src!=NULL ? src : "",src!=NULL ? "';" : "");
+    return code;
+}
+static void frames_load_base_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    const char *n_doc="document.getElementById('n').contentDocument";
+    const char *urls[WAY_FRAME_DEPTH_MAX];
+    way_origin_t origins[WAY_FRAME_DEPTH_MAX];
+    char base[OS64_FETCH_URL_MAX], url[OS64_FETCH_URL_MAX];
+
+    /* One blank level: the parent's sibling address; the chain names the
+     * blank document "about:blank". */
+    {
+        size_t before=live;
+        fake_answer(NULL,"https://fixture.test/dir/child.html",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"g","child.html")),"frames base: a frame with a relative src inserted in a blank frame");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *gc=n!=NULL ? frames_of(n,"g") : NULL;
+        size_t depth=gc!=NULL ? frame_chain(gc,urls,origins) : 0;
+        check(gc!=NULL && gc->load!=NULL && os64_streq(gc->load->url,"https://fixture.test/dir/child.html"),
+              "frames base: its relative src resolves against the creator's address, not about:blank");
+        check(depth==2 && os64_streq(urls[0],"about:blank") && os64_streq(urls[1],"https://fixture.test/dir/page") &&
+              os64_streq(n->way.url,"about:blank"),
+              "frames base: the chain it is judged against names the blank document about:blank");
+        (void)frames_load_settle(NULL);
+        check(frames_requested("https://fixture.test/dir/child.html") && os64_streq(frames_text_in(gc,"x"),"child"),
+              "frames base: and it loads that address");
+        frames_load_drop();
+        check(live==before,"frames base: the drop returns the heap");
+    }
+    /* Two blank levels deep. */
+    {
+        fake_answer(NULL,"https://fixture.test/dir/deep.html",200,html_type,"<p id=x>deep</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"m",NULL)),"frames base: a blank frame in a blank frame");
+        frames_turn();
+        check(frames_js(frames_base_make("document.getElementById('n').contentDocument.getElementById('m').contentDocument",
+                                         "g","deep.html")),
+              "frames base: a frame with a relative src two blank levels deep");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *m=n!=NULL ? frames_of(n,"m") : NULL, *gc=m!=NULL ? frames_of(m,"g") : NULL;
+        size_t depth=gc!=NULL ? frame_chain(gc,urls,origins) : 0;
+        check(gc!=NULL && gc->load!=NULL && os64_streq(gc->load->url,"https://fixture.test/dir/deep.html") && depth==3 &&
+              os64_streq(urls[0],"about:blank") && os64_streq(urls[1],"about:blank"),
+              "frames base: two blank levels deep it resolves against the first document that is not blank");
+        (void)frames_load_settle(NULL);
+        check(os64_streq(frames_text_in(gc,"x"),"deep"),"frames base: and loads it");
+        frames_load_drop();
+    }
+    /* A `<base href>` in the blank document itself wins; one in the
+     * creator's document moves what the blank one inherits. */
+    {
+        fake_answer(NULL,"https://a.test/elsewhere/x.html",200,html_type,"<p id=x>based</p>");
+        fake_answer(NULL,"https://fixture.test/based/y.html",200,html_type,"<p id=x>creator</p>");
+        frames_load_page("<head><base href='https://fixture.test/based/'></head><p id=out>-</p><iframe id=n></iframe>"
+                         "<iframe id=k></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("var d=document.getElementById('n').contentDocument;var b=d.createElement('base');"
+                        "b.href='https://a.test/elsewhere/';d.head.appendChild(b)") &&
+              frames_js(frames_base_make(n_doc,"g","x.html")) &&
+              frames_js(frames_base_make("document.getElementById('k').contentDocument","g","y.html")),
+              "frames base: a base in one blank frame, none in the other, a relative src in each");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *k=frames_of(&g.page,"k");
+        Page *gn=n!=NULL ? frames_of(n,"g") : NULL, *gk=k!=NULL ? frames_of(k,"g") : NULL;
+        check(gn!=NULL && gn->load!=NULL && os64_streq(gn->load->url,"https://a.test/elsewhere/x.html"),
+              "frames base: a <base href> in the blank document itself wins");
+        check(gk!=NULL && gk->load!=NULL && os64_streq(gk->load->url,"https://fixture.test/based/y.html"),
+              "frames base: with none, it inherits the creator's document base, the creator's <base> included");
+        (void)frames_load_settle(NULL);
+        frames_load_drop();
+    }
+    /* A refused frame's empty document is of an opaque origin and inherits
+     * nothing: no script can reach it to insert a frame (it is opaque to
+     * every other document), and a relative reference in it resolves to
+     * nothing, as its "about:blank" has no creator to take a base from. */
+    {
+        fake_answer(NULL,"https://fixture.test/no.html",200,"Content-Type: text/html\r\nX-Frame-Options: DENY\r\n",
+                    "<p id=x>no</p>");
+        frames_load_page("<p id=out>-</p><iframe id=r src=no.html></iframe>","https://fixture.test/dir/page",true);
+        (void)frames_load_settle(NULL);
+        Page *r=frames_of(&g.page,"r");
+        check(r!=NULL && r->frame_origin.opaque && !r->frame_inherits && page_base_address(r,base,sizeof(base)) &&
+              os64_streq(base,"about:blank") && !os64_page_resolve_in(r->way.doc,base,"x.html",url,sizeof(url)),
+              "frames base: a refused frame's opaque empty document inherits no base, so a relative reference resolves to nothing");
+        frames_load_drop();
+    }
+    /* The recursion check still judges the addresses: a relative src in a
+     * blank frame naming the page itself is refused before any fetch. */
+    {
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js(frames_base_make(n_doc,"g","page")),"frames base: a blank frame's frame naming the page");
+        frames_turn();
+        Page *n=frames_of(&g.page,"n"), *gc=n!=NULL ? frames_of(n,"g") : NULL;
+        check(gc!=NULL && gc->load==NULL && nframe_jobs==0 && !frames_requested("https://fixture.test/dir/page") &&
+              frames_record_has("FAILED frame: recursion: https://fixture.test/dir/page"),
+              "frames base: resolved against the creator, it is the page's own address, refused as recursion");
+        frames_load_drop();
+    }
+}
+
+/* THE MEMBER HOST (F7C2's note § 1; scripts.c, A FRAME'S MEMBER HOST): an
+ * admitted frame's tasks run through a host of its own document, whose
+ * runtime, budget, task count, record and outcome are the root's, and
+ * nothing new runs in a frame. The doors only a root is asked through
+ * (scripts.c member_refused) end this run when a member reaches one, so
+ * each is driven here beside a frame armed with that door's kind of work,
+ * which never runs. Each case answers what its drop left of the heap; it
+ * runs twice and is counted the second time, as the window keeps what a
+ * page's first frames and tasks use (frames_child_cases' births). */
+static bool frames_member_record_has(const char *line) {
+    if (frames_record_has(line)) return true;
+    static char record[8192];
+    yonder_diag_render(g.page.diag,record,sizeof(record));
+    printf("  record:\n%s\n",record);
+    return false;
+}
+/* The member and its counts. */
+static size_t frames_member_counts(void) {
+    size_t before=live;
+    {
+        check(turns_open(),"member: a page with two frames admitted");
+        Page *a=frames_of(&g.page,"a");
+        yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+        check(m!=NULL && m!=g.page.scripts && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"about:blank") &&
+              yonder_scripts_serial(m)==a->serial && a->serial!=g.page.serial &&
+              yonder_scripts_diag(m)==yonder_scripts_diag(g.page.scripts) &&
+              yonder_scripts_execution_ms(m)==yonder_scripts_execution_ms(g.page.scripts) &&
+              yonder_scripts_blobs(m)==yonder_scripts_blobs(g.page.scripts) &&
+              os64_streq(yonder_scripts_document_referrer(m),"https://fixture.test/page") &&
+              yonder_scripts_encrypted(m)==yonder_scripts_encrypted(g.page.scripts),
+              "member: an admitted frame has a host of its own document, the root's record, budget and blob store, "
+              "its frame Page's serial, its parent's address as referrer and its parent's encryption");
+        check(frames_js("A.setTimeout(function(){note('a')},0)"),"member: a frame's timer armed");
+        uint64_t tasks=yonder_scripts_tasks(g.page.scripts);
+        now_ms+=1;
+        turns_pass();
+        check(probe_text_is("out","a") && yonder_scripts_tasks(g.page.scripts)==tasks+1 && yonder_scripts_tasks(m)==tasks+1 &&
+              yonder_scripts_task_address(m)==NULL && yonder_scripts_task_us(m)==-1,
+              "member: the frame's timer runs through its member, counted once, at the root");
+        frames_turn();
+        probe_drop();
+    }
+    return live-before;
+}
+/* A navigation replaces the member; a frame's failures are named by the
+ * frame's address, and its runaway task retires the page's scripts. */
+static size_t frames_member_failures(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    {
+        fake_answer(NULL,"https://fixture.test/dir/child.html",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n src=child.html></iframe>","https://fixture.test/dir/page",true);
+        frames_turn();
+        check(frames_js("window.log=[];window.note=function(n){log.push(n);"
+                        "document.getElementById('out').textContent=log.join('|')};"
+                        "document.getElementById('n').contentWindow.document"),
+              "member: a frame touched before its commit");
+        Page *n=frames_of(&g.page,"n");
+        yonder_scripts_t *blank=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(blank!=NULL && os64_streq(yonder_scripts_url(blank),"about:blank"),"member: is admitted on about:blank");
+        (void)frames_load_settle(NULL);
+        n=frames_of(&g.page,"n");
+        yonder_scripts_t *m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(m!=NULL && yonder_scripts_alive(m) && os64_streq(yonder_scripts_url(m),"https://fixture.test/dir/child.html"),
+              "member: the commit's replace gives the frame a member of the new document");
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.setTimeout(function(){note('child '+N.document.getElementById('x').textContent)},0)"),
+              "member: the new document's timer armed");
+        now_ms+=1;
+        turns_pass();
+        check(probe_text_is("out","child child"),"member: and it runs through the new member");
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.onmessage=function(){throw new Error('member threw')};N.postMessage(1,'*')"),
+              "member: a frame's message that throws");
+        turns_pass(); turns_pass();
+        check(frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: Error: member threw"),
+              "member: is a FAILED line on the root's record naming the frame's address");
+        yonder_scripts_set_execution_ms(g.page.scripts,50);
+        check(frames_js("var N=document.getElementById('n').contentWindow;N.onmessage=N.Function('for(;;){}');"
+                        "N.postMessage(2,'*')"),"member: a frame's message that never ends");
+        clock_step=1000;
+        turns_pass();
+        clock_step=0;
+        n=frames_of(&g.page,"n");
+        m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(!yonder_scripts_alive(g.page.scripts) && (m==NULL || !yonder_scripts_alive(m)) &&
+              frames_member_record_has("FAILED script message event in https://fixture.test/dir/child.html: execution stopped after 0 s "
+                                       "(this page runs without script)"),
+              "member: retires the page's scripts, its member with them, the record naming the frame's address");
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* A frame's task names (yonder.c task_said): a frame at https://a.test/.
+ * Its animation frame's failure is filed under the frame's own name; a
+ * task name that only BEGINS with the frame's address (another script's,
+ * https://a.test/app.js) is not the frame's own, and its key says which
+ * frame it ran in. No task of a frame bears such a name while no item runs
+ * in a member, so that half is said through task_said directly. */
+static size_t frames_member_names(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    {
+        fake_answer(NULL,"https://a.test/",200,html_type,"<p id=x>child</p>");
+        frames_load_page("<p id=out>-</p><iframe id=n src=https://a.test/></iframe>","https://a.test/page",true);
+        (void)frames_load_settle(NULL);
+        check(frames_js("var N=document.getElementById('n').contentWindow;"
+                        "N.requestAnimationFrame(function(){throw new Error('frame threw')})"),
+              "member names: a frame's animation frame that throws");
+        Page *n=frames_of(&g.page,"n");
+        yonder_scripts_t *m=n!=NULL ? yonder_frame_member(n->frame_host) : NULL;
+        check(m!=NULL && os64_streq(yonder_scripts_url(m),"https://a.test/"),"member names: the frame's member is at https://a.test/");
+        for (int i=0;i<4;i++) { now_ms+=20; host_frame(); turns_pass(); }
+        check(frames_member_record_has("FAILED script https://a.test/#animation-frame: Error: frame threw"),
+              "member names: a frame's failed animation frame is filed under the frame's own name");
+        if (m!=NULL) {
+            os64_js_outcome_t out={0};
+            out.status=OS64_JS_EXCEPTION;
+            os64_strcopy(out.message,sizeof(out.message),"Error: named");
+            os64_strcopy(out.source_name,sizeof(out.source_name),"https://a.test/app.js");
+            int64_t began=task_begin(g.page.scripts);
+            s_task_realm=m;
+            task_said(g.page.scripts,true,"timer",&out,began);
+            check(frames_member_record_has("FAILED script https://a.test/app.js in https://a.test/: Error: named"),
+                  "member names: a name that only begins with the frame's address says the frame it ran in");
+        }
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* The root's per-task records start again for a frame's task: the root's
+ * last task was its `src` script https://a.test/app.js, which armed a timer
+ * on the frame whose callback (the parent's function) leaves a rejection
+ * unhandled; the root's binding reports it (the rejection is its realm's),
+ * and the line names the frame's timer, not app.js. */
+static size_t frames_member_root_records(void) {
+    size_t before=live;
+    {
+        frames_load_page("<p id=out>-</p><iframe id=n></iframe>","https://a.test/page",true);
+        check(frames_js("var s=document.createElement('script');s.src='https://a.test/app.js';document.body.appendChild(s)"),
+              "member root records: the root inserts a src script");
+        for (int i=0;i<4 && nscript_jobs==0;i++) turns_pass();
+        bool landed=script_land("/app.js","var N=document.getElementById('n').contentWindow;"
+                                          "N.setTimeout(function(){Promise.reject(new Error('late'))},0)");
+        script_turn();
+        const char *address=yonder_scripts_task_address(g.page.scripts);
+        check(landed && address!=NULL && os64_streq(address,"https://a.test/app.js"),
+              "member root records: the root's last task is its src script, which armed the frame's timer");
+        for (int i=0;i<4;i++) { now_ms+=20; turns_pass(); }
+        check(frames_member_record_has("FAILED script about:blank#timer-1: unhandled rejection: Error: late") &&
+              !frames_record_has("FAILED script https://a.test/app.js"),
+              "member root records: the failure the root's binding reports names the frame's timer, not the script that is not running");
+        frames_load_drop();
+    }
+    return live-before;
+}
+/* A member ended while its frame stays LIVE (yonder_scripts_depart on the
+ * member) serves nothing: its frame owes no task, so the loop is not woken
+ * for tasks every fire would refuse, and the other frame's run. Then the
+ * root host is freed while the other frame's member lives: the member,
+ * read through top() with no root, answers none. */
+static size_t frames_member_ended(void) {
+    size_t before=live;
+    {
+        check(turns_open(),"member ended: a page with two frames admitted");
+        Page *a=frames_of(&g.page,"a"), *b=frames_of(&g.page,"b");
+        yonder_scripts_t *ma=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+        yonder_scripts_t *mb=b!=NULL ? yonder_frame_member(b->frame_host) : NULL;
+        check(ma!=NULL && mb!=NULL && frames_js("A.setTimeout(function(){note('a')},0);B.setTimeout(function(){note('b')},0)") &&
+              yonder_frame_task_next(a->frame_host)!=UINT64_MAX,
+              "member ended: each frame's timer armed, frame a owes a task");
+        if (ma!=NULL && mb!=NULL) {
+            yonder_scripts_depart(ma);
+            check(!yonder_scripts_alive(ma) && yonder_scripts_alive(g.page.scripts) && !yonder_frame_serves(a->frame_host) &&
+                  yonder_frame_task_next(a->frame_host)==UINT64_MAX && yonder_frame_animation_next(a->frame_host)==UINT64_MAX,
+                  "member ended: its frame stays held but serves nothing and owes no task");
+            now_ms+=1;
+            turns_pass();
+            check(probe_text_is("out","b"),"member ended: the other frame's timer runs, the ended one's does not");
+            yonder_scripts_free(g.page.scripts);
+            g.page.scripts=NULL;
+            check(!yonder_scripts_alive(mb) && yonder_frame_root(b->frame_host)==NULL && !yonder_frame_serves(b->frame_host) &&
+                  yonder_scripts_heap_bytes(mb)==0 && yonder_scripts_blobs(mb)==NULL && yonder_scripts_ledger(mb)==NULL,
+                  "member ended: with its root freed, a member reads dead and its runtime's facts and blob store answer none");
+        }
+        probe_drop();
+    }
+    return live-before;
+}
+/* A refused navigation frees the member it made: frames are touched until
+ * the page's script memory has no room for another window, so a frame's
+ * navigation is refused at its binding, after its new member was made
+ * (yonder_frame_navigate); the drop's heap check is the proof. */
+static size_t frames_member_refused(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+#define MEMBER_NO_ROOM "FAILED frame: not admitted: the page's script memory has no room for another window " \
+                       "(yonder.conf's script_memory_mb)"
+    static char html[4096];
+    size_t before=live;
+    {
+        int at=snprintf(html,sizeof(html),"<p id=out>-</p>");
+        for (int i=0;i<64 && at<(int)sizeof(html);i++) at+=snprintf(html+at,sizeof(html)-at,"<iframe id=f%d></iframe>",i);
+        fake_answer(NULL,"https://fixture.test/dir/x.html",200,html_type,"<p id=x>x</p>");
+        frames_load_page(html,"https://fixture.test/dir/page",true);
+        check(frames_js("try{for(var i=0;i<frames.length;i++)frames[i].document}catch(e){}"),"member refused: frames touched");
+        frames_turn();
+        Page *f0=frames_of(&g.page,"f0");
+        yonder_scripts_t *was=f0!=NULL ? yonder_frame_member(f0->frame_host) : NULL;
+        check(was!=NULL && frames_member_record_has(MEMBER_NO_ROOM " (1)"),
+              "member refused: the page holds every window its script memory has room for");
+        check(frames_js("document.getElementById('f0').src='x.html'"),"member refused: a held frame navigated");
+        (void)frames_load_settle(NULL);
+        f0=frames_of(&g.page,"f0");
+        check(frames_member_record_has(MEMBER_NO_ROOM " (2)") && f0!=NULL && f0->frame_host==NULL,
+              "member refused: the navigation is refused and the frame's host goes, its members with it");
+        frames_load_drop();
+    }
+    return live-before;
+}
+#undef MEMBER_NO_ROOM
+/* THE ROOT'S DOORS: a frame armed with an idle callback, observers, a media
+ * list's listener, an animation, history listeners and a finalization
+ * registry; the root runs its loop through every door (idle callbacks, the
+ * view, intersections, resizes, Web Animations, history, cleanup, the
+ * census, the budget). The frame's work behind those doors is not served
+ * (the rows booked with F.7.5), and no door is asked of it; its animation
+ * is, by its own update step (frames_web_animations). */
+static size_t frames_member_doors(void) {
+    char code[1024];
+    size_t before=live;
+    {
+        check(turns_open(),"member: the doors' page");
+        static const char *const arms[]={
+            "A.requestIdleCallback(function(){note('a idle')})",
+            "new A.IntersectionObserver(function(){note('a io')}).observe(A.document.documentElement)",
+            "new A.ResizeObserver(function(){note('a ro')}).observe(A.document.documentElement)",
+            "A.matchMedia('(min-width: 1px)').addEventListener('change',function(){note('a mq')})",
+            "A.document.documentElement.animate([{opacity:0},{opacity:1}],10).onfinish=function(){note('a anim')}",
+            "A.addEventListener('popstate',function(){note('a pop')});A.addEventListener('hashchange',function(){note('a hash')})",
+            "new A.FinalizationRegistry(function(){note('a cleanup')}).register(new A.Object(),1)"};
+        for (size_t i=0;i<sizeof(arms)/sizeof(arms[0]);i++) {
+            snprintf(code,sizeof(code),"try{%s}catch(e){note('unarmed %u '+e)}",arms[i],(unsigned)i);
+            check(frames_js(code),"member: a frame's work armed");
+        }
+        check(frames_js("requestIdleCallback(function(){note('r idle')});"
+                        "addEventListener('hashchange',function(){note('r hash')})"),
+              "member: the root's idle callback and hashchange listener");
+        page_event_owe(&g.page,true,"about:blank#before");
+        check(probe_text_is("out","-"),"member: every kind armed in the frame");
+        if (!probe_text_is("out","-")) printf("  saw %s\n",probe_text_of("out"));
+        for (int i=0;i<12;i++) {
+            now_ms+=50;
+            g.view.bounds.w=i%2 ? 600 : 640;
+            host_frame();
+            turns_pass();
+        }
+        yonder_census_sheet_t sheet;
+        census_fill(&g.page,&sheet,true);
+        yonder_scripts_set_execution_ms(g.page.scripts,7000);
+        static const char *const unserved[]={"a idle","a io","a ro","a mq","a pop","a hash","a cleanup"};
+        bool none=true;
+        for (size_t i=0;i<sizeof(unserved)/sizeof(unserved[0]);i++)
+            none=none && strstr(probe_text_of("out"),unserved[i])==NULL;
+        check(strstr(probe_text_of("out"),"r idle")!=NULL && strstr(probe_text_of("out"),"r hash")!=NULL && none,
+              "member: the root's loop runs through its doors, the frame's work they serve is not served, and no door is asked of a member");
+        check(strstr(probe_text_of("out"),"a anim")!=NULL,
+              "member: the frame's Web Animations step is the frame's own, run in the root's display frames");
+        if (!none || strstr(probe_text_of("out"),"a anim")==NULL) printf("  saw %s\n",probe_text_of("out"));
+        frames_turn();
+        probe_drop();
+    }
+    return live-before;
+}
+/* THE TRIPWIRES THEMSELVES: each door asked of a member, in a child of this
+ * run, ends it with the page's fatal exit (the host's os64_exit answers 98
+ * for it), so a door whose refusal is lost is a failure here and not only a
+ * case that happens to pass. */
+static void frames_member_tripwires(void) {
+    static const char *const doors[]={"census","set_execution_ms","finalization_pending","finalization_fire",
+        "history_moved","history_event","idle_before","view_step","intersections_fire","resizes_step","free"};
+    check(turns_open(),"member tripwires: a page with two frames admitted");
+    Page *a=frames_of(&g.page,"a");
+    yonder_scripts_t *m=a!=NULL ? yonder_frame_member(a->frame_host) : NULL;
+    check(m!=NULL,"member tripwires: frame a's member");
+    for (size_t i=0;m!=NULL && i<sizeof(doors)/sizeof(doors[0]);i++) {
+        fflush(stdout); fflush(stderr);
+        pid_t child=fork();
+        if (child==0) {
+            if (freopen("/dev/null","w",stderr)==NULL) _exit(97);
+            os64_js_outcome_t out;
+            yonder_census_sheet_t sheet;
+            os64_dom_history_event_t event={0};
+            switch (i) {
+            case 0: yonder_scripts_census(m,&sheet,false); break;
+            case 1: yonder_scripts_set_execution_ms(m,1000); break;
+            case 2: (void)yonder_scripts_finalization_pending(m); break;
+            case 3: (void)yonder_scripts_finalization_fire(m,false,&out); break;
+            case 4: (void)yonder_scripts_history_moved(m,"about:blank#x",NULL,0); break;
+            case 5: (void)yonder_scripts_history_event(m,&event,&out); break;
+            case 6: (void)yonder_scripts_idle_before(m,UINT64_MAX,UINT64_MAX,&out); break;
+            case 7: (void)yonder_scripts_view_step(m,&out); break;
+            case 8: (void)yonder_scripts_intersections_fire(m,&out); break;
+            case 9: (void)yonder_scripts_resizes_step(m,&out); break;
+            case 10: yonder_scripts_free(m); break;
+            }
+            _exit(0);
+        }
+        int status=0;
+        char name[160];
+        snprintf(name,sizeof(name),"member tripwires: %s asked of a member ends the run",doors[i]);
+        check(child>0 && waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==98,name);
+    }
+    frames_turn();
+    probe_drop();
+}
+static void frames_member_cases(void) {
+    if (!s_frames_switch) return;
+    frames_member_tripwires();
+    static size_t (*const cases[])(void)={frames_member_counts,frames_member_failures,frames_member_names,
+        frames_member_root_records,frames_member_ended,frames_member_refused,frames_member_doors};
+    static const char *const names[]={"member: the counts' drop returns the heap",
+        "member: the failures' drop returns the heap","member: the names' drop returns the heap",
+        "member: the root records' drop returns the heap","member: the ended member's drop returns the heap",
+        "member: the refused navigation's drop returns the heap","member: the doors' drop returns the heap"};
+    for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        (void)cases[i]();
+        size_t left=cases[i]();
+        check(left==0,names[i]);
+        if (left!=0) printf("  left %zu\n",left);
+    }
+}
+/* THE NAVIGATIONS' REVIEW CASES (#867's cold read): activation is a
+ * document's and ends at a commit; the asks of one task are judged against
+ * the state it left (the page's request taken first and performed last,
+ * the frames' walked until none is left); a drop at the take is said; the
+ * activation's window and owner; nested frames; every way a frame of
+ * another origin can ask the page, each refused without activation. */
+#define FREV_EVIL "<p id=x>evil</p><script>top.location.href='https://fixture.test/elsewhere'</script>"
+#define FREV_HOLD "<iframe src=k1.html></iframe><iframe src=k2.html></iframe>"
+#define FREV_S "<p id=x>-</p><script>function go(u){top.location=u}" \
+    "function up(u){parent.location=u}function sib(n,u){parent.frames[n].location=u}" \
+    "onmessage=function(e){var d=e.data,f=parent.frames;try{" \
+    "if(d=='chain'){f[0].frames[0].location='k3.html';f[0].frames[1].location='k3.html';f[0].location='about:blank';" \
+    "f[1].frames[0].location='k3.html';f[1].frames[1].location='k3.html';f[1].location='about:blank';" \
+    "f[3].location='t2.html'}" \
+    "else if(d=='later'){top.location='next';f[3].location='t2.html'}" \
+    "else if(d=='earlier'){f[0].location='k3.html';top.location='next'}" \
+    "else if(d=='blank'){top.location='next';location='about:blank'}" \
+    "else if(d=='self-blank'){f[3].location='t2.html';location='about:blank'}" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FREV_E "<p id=x>-</p><script>var U='https://fixture.test/elsewhere';" \
+    "onmessage=function(e){var d=e.data;try{" \
+    "if(d=='location')top.location=U;else if(d=='href')top.location.href=U;" \
+    "else if(d=='replace')top.location.replace(U);else if(d=='parent')parent.location.href=U;" \
+    "else if(d=='window-top')window.top.location.href=U;" \
+    "else if(d=='borrowed-replace'){var r=top.location.replace;r.call(top.location,U)}" \
+    "else if(d=='borrowed-setter')Object.getOwnPropertyDescriptor(top.location,'href').set.call(top.location,U);" \
+    "else if(d=='reflect')Reflect.apply(top.location.replace,top.location,[U]);" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FREV_O "<p id=x>-</p><script>onmessage=function(e){try{" \
+    "if(e.data=='top')top.location.href='https://fixture.test/elsewhere';" \
+    "else parent.location.href='https://b.test/n2.html';" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+#define FREV_C "<p id=x>-</p><script>onmessage=function(){try{" \
+    "parent.frames[0].frames[0].frames[0].location.href='https://b.test/o2.html';" \
+    "document.getElementById('x').textContent='ok'}catch(x){document.getElementById('x').textContent=x.name}}</script>"
+static void frev_answers(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    static const char *const plain[]={"https://fixture.test/plain.html","https://fixture.test/k1.html",
+        "https://fixture.test/k2.html","https://fixture.test/k3.html","https://fixture.test/t.html",
+        "https://fixture.test/t2.html","https://b.test/n2.html"};
+    for (size_t i=0;i<sizeof(plain)/sizeof(plain[0]);i++) fake_answer(NULL,plain[i],200,html_type,"<p id=x>plain</p>");
+    fake_answer(NULL,"https://b.test/evil.html",200,html_type,FREV_EVIL);
+    fake_answer(NULL,"https://fixture.test/F.html",200,html_type,FREV_HOLD);
+    fake_answer(NULL,"https://fixture.test/F2.html",200,html_type,FREV_HOLD);
+    fake_answer(NULL,"https://fixture.test/S.html",200,html_type,FREV_S);
+    fake_answer(NULL,"https://b.test/e.html",200,html_type,FREV_E);
+    fake_answer(NULL,"https://fixture.test/m.html",200,html_type,"<iframe id=n src=https://b.test/n.html></iframe>");
+    fake_answer(NULL,"https://b.test/n.html",200,html_type,"<iframe id=o src=o.html></iframe>");
+    fake_answer(NULL,"https://b.test/o.html",200,html_type,FREV_O);
+    fake_answer(NULL,"https://b.test/o2.html",200,html_type,FREV_O);
+    fake_answer(NULL,"https://fixture.test/c.html",200,html_type,FREV_C);
+}
+static void frev_load(const char *html) {
+    frev_answers();
+    frames_load_page(html,"https://fixture.test/page",true);
+}
+/* The page's trip and every frame's load let go, the page dropped. */
+static void frev_drop(void) {
+    fnav_trip_drop();
+    frames_scripts_settle();
+    frames_load_drop();
+}
+static bool frev_refused_top(Page *p, const char *x, int times) {
+    return !g.stream.active && (x==NULL || (p!=NULL && os64_streq(frames_text_in(p,"x"),x))) &&
+           frames_record_times(FNAV_TOP)==(unsigned long)times;
+}
+#define FREV_SET "<p id=out>-</p><iframe id=f src=F.html></iframe><iframe id=f2 src=F2.html></iframe>" \
+    "<iframe id=s src=S.html></iframe><iframe id=t src=t.html></iframe>"
+#define FREV_DROPPED "FAILED navigation: dropped at its turn: the document it was to navigate has changed since the ask"
+/* A REQUEST OUTLIVES ITS SOURCE (#867's third review; dom/frames.h
+ * § NAVIGATION): once asked, only the target voids a request. The source
+ * s (S.html) asks a target, then in the same task the page does something
+ * to s. Each target is a different walk (the page's request is taken
+ * before the frames' walk and performed after it; a sibling's and a
+ * parent's are frames' requests; a child goes with its source), and each
+ * fate a different way the source's window moves (settled away, a blank
+ * committed at once by the follow, a load started by the follow, a
+ * refused address committing an empty document of an opaque origin at
+ * once). The take and the perform read nothing of the source but the
+ * record its ask made, so every fate of one target shares one path; the
+ * fates are each a case because each moves the window differently.
+ * document.open() replaces no document here (it answers the document over
+ * a running parser), so it is no fate. */
+#define FSRC_P "<iframe id=s src=S.html></iframe>"
+#define FSRC_Q "<iframe id=k src=k1.html></iframe><script>function down(u){frames[0].location=u}</script>"
+static void fsrc_load(const char *html) {
+    const char *html_type="Content-Type: text/html\r\n";
+    frev_answers();
+    fake_answer(NULL,"https://fixture.test/P.html",200,html_type,FSRC_P);
+    fake_answer(NULL,"https://fixture.test/Q.html",200,html_type,FSRC_Q);
+    frames_load_page(html,"https://fixture.test/page",true);
+    frames_scripts_settle();
+}
+/* The frame load asked for `url`, sent from S.html's address and origin,
+ * and nothing dropped at a take. */
+static bool fsrc_sent_from_s(const char *url) {
+    yonder_trip_t *j=fnav_job(url);
+    return j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") &&
+           !j->metadata.origin.opaque && os64_streq(j->metadata.origin.host,"fixture.test") &&
+           frames_record_times(FREV_DROPPED)==0;
+}
+static void frames_navigation_source_cases(void) {
+    static const char *const fates[]={"remove()","src='about:blank'","src='plain.html'","src='about:nothing'"};
+    static const char *const fate_names[]={"removed","emptied by its src","sent elsewhere by its src",
+        "replaced by a document of an opaque origin"};
+    char js[256],name[192];
+    for (size_t i=0;i<sizeof(fates)/sizeof(fates[0]);i++) {
+        /* The page: the source asks the top, then its window moves. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].go('next');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks the page, then the page moves s");
+        yonder_trip_t *t=fnav_until_trip();
+        snprintf(name,sizeof(name),"frame navigation source: the page, its asker %s, is still sent from it",fate_names[i]);
+        check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") &&
+              os64_streq(t->referrer,"https://fixture.test/S.html") &&
+              !t->metadata.origin.opaque && os64_streq(t->metadata.origin.host,"fixture.test"),name);
+        frev_drop();
+        /* A sibling: s asks t. */
+        fsrc_load(FREV_SET);
+        snprintf(js,sizeof(js),"frames[2].sib(3,'t2.html');document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its sibling, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a sibling, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+        /* A parent: s, in frame p, asks p. */
+        fsrc_load("<p id=out>-</p><iframe id=p src=P.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].frames[0].up('t2.html');frames[0].document.getElementById('s').%s",fates[i]);
+        check(frames_js(js),"frame navigation source: s asks its parent, then the page moves s");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a parent, its asker %s, is still sent from it",fate_names[i]);
+        check(fsrc_sent_from_s("https://fixture.test/t2.html"),name);
+        frev_drop();
+    }
+    /* A child: q asks its own frame, then the page removes or empties q.
+     * The target goes with its source, the one thing that voids it: no
+     * load, and no drop said, since the walk passes a going frame over. */
+    static const char *const q_fates[]={"remove()","src='about:blank'"};
+    for (size_t i=0;i<sizeof(q_fates)/sizeof(q_fates[0]);i++) {
+        fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+        snprintf(js,sizeof(js),"frames[0].down('k3.html');document.getElementById('q').%s",q_fates[i]);
+        check(frames_js(js),"frame navigation source: q asks its child, then the page moves q");
+        fnav_rounds();
+        snprintf(name,sizeof(name),"frame navigation source: a child that goes with its asker (%s) is not sent",
+                 fate_names[i]);
+        check(fnav_job("https://fixture.test/k3.html")==NULL && frames_record_times(FREV_DROPPED)==0,name);
+        frev_drop();
+    }
+    /* A child whose asker stays: sent from q's address, the control for
+     * the two above. */
+    fsrc_load("<p id=out>-</p><iframe id=q src=Q.html></iframe>");
+    check(frames_js("frames[0].down('k3.html')"),"frame navigation source: q asks its child and stays");
+    fnav_rounds();
+    yonder_trip_t *j=fnav_job("https://fixture.test/k3.html");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/Q.html"),
+          "frame navigation source: a child whose asker stays is sent from it");
+    frev_drop();
+}
+static void frames_navigation_review_cases(void) {
+    if (!s_frames_switch) return;
+    yonder_trip_t *t;
+
+    /* ACTIVATION IS A DOCUMENT'S. A person clicks a scriptless frame; its
+     * parent then sends it to another origin, whose first script asks the
+     * page to navigate: the click was on the document before, so it is
+     * refused. */
+    frev_load("<p id=out>-</p><iframe id=x src=plain.html></iframe>");
+    frames_scripts_settle();
+    Page *x=frames_of(&g.page,"x");
+    check(x!=NULL && x->frame_host==NULL && x->tree==NULL && os64_streq(x->way.url,"https://fixture.test/plain.html"),
+          "frame navigation review: a scriptless frame with no host");
+    frames_touch(x);
+    check(x->touched,"frame navigation review: a person touches it");
+    check(frames_js("document.getElementById('x').src='https://b.test/evil.html'"),
+          "frame navigation review: its parent sends it to another origin");
+    frames_scripts_settle();
+    x=frames_of(&g.page,"x");
+    check(x!=NULL && os64_streq(x->way.url,"https://b.test/evil.html") && frev_refused_top(x,NULL,1),
+          "frame navigation review: the new document's script may not navigate the page on the old one's touch");
+    frev_drop();
+
+    /* A touch on a frame still loading, before its document commits: that
+     * document has had no touch. */
+    frev_load("<p id=out>-</p><iframe id=y src=https://b.test/evil.html></iframe>");
+    frames_turn(); (void)frames_load_turn();
+    Page *y=frames_of(&g.page,"y");
+    check(y!=NULL && y->load!=NULL && fnav_job("https://b.test/evil.html")!=NULL,
+          "frame navigation review: a frame of another origin is loading");
+    frames_touch(y);
+    frames_scripts_settle();
+    y=frames_of(&g.page,"y");
+    check(y!=NULL && y->frame_host!=NULL && frev_refused_top(y,NULL,1),
+          "frame navigation review: a touch before its document commits does not let that document navigate the page");
+    /* The page holds the activation that touch gave it; the frame does not. */
+    check(yonder_scripts_activation_transient(g.page.scripts),
+          "frame navigation review: the touch reached the page above the frame");
+    frev_drop();
+
+    /* A touch AFTER the commit, before the document's first script: the
+     * person touched that document. */
+    frev_load("<p id=out>-</p><iframe id=z src=https://b.test/late.html></iframe>");
+    frames_turn(); (void)frames_load_turn();
+    /* Past the bytes the encoding's prescan holds back, and no script. */
+    char *first=frames_long_body("one",4096);
+    check(frame_land_part("https://b.test/late.html",first,strlen(first)),"frame navigation review: half a document posted");
+    free(first);
+    (void)frames_load_turn();
+    Page *z=frames_of(&g.page,"z");
+    check(z!=NULL && z->load!=NULL && z->load->state==FRAME_LOAD_PARSING && z->frame_host==NULL &&
+          os64_streq(z->way.url,"https://b.test/late.html") && os64_streq(frames_text_in(z,"x"),"one"),
+          "frame navigation review: its document committed and parsing, no script met");
+    frames_touch(z);
+    static const char rest[]="<script>top.location.href='https://fixture.test/elsewhere'</script><p>tail</p>";
+    yonder_trip_t *job=fnav_job("https://b.test/late.html");
+    check(job!=NULL && yonder_mail_post(job->mail,rest,sizeof(rest)-1,frames_never_cancelled,NULL),
+          "frame navigation review: the rest, a script asking the page to navigate, posted");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/elsewhere") && os64_streq(t->metadata.origin.host,"b.test") &&
+          os64_streq(t->referrer,"https://b.test/late.html"),
+          "frame navigation review: a touch after the commit lets that document's first script navigate the page");
+    fnav_trip_drop();
+    frames_pool_breaks();
+    frames_orphaned();
+    frames_load_drop();
+
+    /* The page's own new document starts with no activation. */
+    frev_load("<p id=out>-</p>");
+    yonder_scripts_activate(g.page.scripts);
+    frames_load_drop();
+    frev_load("<p id=out>-</p>");
+    check(!yonder_scripts_activation_transient(g.page.scripts),"frame navigation review: the page's new document has no activation");
+    frames_load_drop();
+
+    /* THE ACTIVATION'S WINDOW AND OWNER: older than five seconds is none;
+     * the page's activation is not the frame's. */
+    fnav_open();
+    now_ms+=10000;                          /* so six seconds ago is a time */
+    Page *b=frames_of(&g.page,"b");
+    yonder_scripts_activate_since(yonder_frame_member(b->frame_host),(int64_t)yonder_now_us()-6000000);
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation review: b, touched six seconds ago, asks the page");
+    frames_scripts_settle();
+    b=frames_of(&g.page,"b");
+    check(b!=NULL && frev_refused_top(b,"SecurityError",1),"frame navigation review: an activation older than five seconds is none");
+    yonder_scripts_activate(g.page.scripts);
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation review: the page is activated, b is not, b asks");
+    frames_scripts_settle();
+    check(frev_refused_top(b,"SecurityError",2),"frame navigation review: the page's activation is not the frame's");
+    yonder_scripts_activate_since(yonder_frame_member(b->frame_host),(int64_t)yonder_now_us()-4000000);
+    check(frames_js("frames[1].postMessage('top','*')"),"frame navigation review: b, touched four seconds ago, asks");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->metadata.origin.host,"b.test"),"frame navigation review: within five seconds it may");    fnav_trip_drop();
+    frames_load_drop();
+
+    /* EVERY WAY A FRAME OF ANOTHER ORIGIN CAN ASK THE PAGE is judged with
+     * the frame as the source, and refused without activation. */
+    frev_load("<p id=out>-</p><iframe id=e src=https://b.test/e.html></iframe>");
+    frames_scripts_settle();
+    static const char *const ways[]={"location","href","replace","parent","window-top","borrowed-replace",
+                                     "borrowed-setter","reflect"};
+    for (int i=0;i<(int)(sizeof(ways)/sizeof(ways[0]));i++) {
+        char js[80], name[160];
+        snprintf(js,sizeof(js),"frames[0].postMessage('%s','*')",ways[i]);
+        check(frames_js(js),"frame navigation review: the frame of another origin is told how to ask");
+        frames_scripts_settle();
+        Page *e=frames_of(&g.page,"e");
+        snprintf(name,sizeof(name),"frame navigation review: %s from a frame of another origin is refused, the frame its source",
+                 ways[i]);
+        check(e!=NULL && frev_refused_top(e,"SecurityError",i+1),name);
+    }
+    frev_drop();
+
+    /* NESTED FRAMES: a frame of the page's origin may navigate a frame two
+     * levels under a document of its origin; a frame three deep is found
+     * as the source of its asks. */
+    frev_load("<p id=out>-</p><iframe id=m src=m.html></iframe><iframe id=c src=c.html></iframe>");
+    frames_scripts_settle();
+    Page *m=frames_of(&g.page,"m"), *n=m!=NULL ? frames_of(m,"n") : NULL, *o=n!=NULL ? frames_of(n,"o") : NULL;
+    check(o!=NULL && o->frame_host!=NULL && os64_streq(o->way.url,"https://b.test/o.html"),
+          "frame navigation review: a frame three deep, of another origin, under one of its origin");
+    check(frames_js("frames[1].postMessage('deep','*')"),"frame navigation review: c asks the frame three deep to navigate");
+    fnav_rounds();
+    t=fnav_job("https://b.test/o2.html");
+    check(t!=NULL && os64_streq(t->referrer,"https://fixture.test/c.html"),
+          "frame navigation review: allowed by the document of its origin two above the target");
+    frames_scripts_settle();
+    check(frames_js("frames[0].frames[0].frames[0].postMessage('top','*')"),"frame navigation review: the frame three deep asks the page");
+    frames_scripts_settle();
+    o=frames_of(frames_of(frames_of(&g.page,"m"),"n"),"o");
+    check(o!=NULL && frev_refused_top(o,"SecurityError",1),
+          "frame navigation review: the frame three deep is the source, refused without activation");
+    check(frames_js("frames[0].frames[0].frames[0].postMessage('parent','*')"),"frame navigation review: and asks its parent");
+    fnav_rounds();
+    t=fnav_job("https://b.test/n2.html");
+    check(t!=NULL && os64_streq(t->referrer,"https://b.test/o2.html"),
+          "frame navigation review: a frame navigates its parent of its origin, its address the Referer");
+    frev_drop();
+
+    /* THE ASKS OF ONE TASK. Seven frames: a chain of navigations that
+     * commit at once shrinks the tree as the walk goes, and the last ask
+     * is still performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(g.page.frames_count==8,"frame navigation review: eight frames, two holding two each");
+    check(frames_js("frames[2].postMessage('chain','*')"),"frame navigation review: s asks a chain of navigations");
+    fnav_rounds();
+    check(fnav_job("https://fixture.test/t2.html")!=NULL && g.page.frames_count==4,
+          "frame navigation review: two frames emptied at once, and the last ask still performed");
+    frev_drop();
+    /* A frame's ask and the page's in one task, the frame after s in the
+     * tree, then before it: both performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('later','*')"),"frame navigation review: s asks the page and t, after it");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") && fnav_job("https://fixture.test/t2.html")!=NULL,
+          "frame navigation review: the page's ask and a later frame's, both performed");
+    frev_drop();
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('earlier','*')"),"frame navigation review: s asks f, before it, and the page");
+    t=fnav_until_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") && fnav_job("https://fixture.test/k3.html")!=NULL,
+          "frame navigation review: an earlier frame's ask and the page's, both performed");
+    frev_drop();
+    /* The page asked, then the asker empties itself at once: the page's
+     * request was taken first, from s's address. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('blank','*')"),"frame navigation review: s asks the page, then empties itself");
+    t=fnav_until_trip();
+    Page *s=frames_of(&g.page,"s");
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/next") && os64_streq(t->referrer,"https://fixture.test/S.html") &&
+          os64_streq(t->metadata.origin.host,"fixture.test") && s!=NULL && os64_streq(s->way.url,"about:blank"),
+          "frame navigation review: the page is still sent, from the asker's address and origin");
+    frev_drop();
+    /* A frame's ask whose asker empties itself first in the walk: A
+     * REQUEST OUTLIVES ITS SOURCE, so t is still sent, from s's address
+     * and origin as they were at the ask. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].postMessage('self-blank','*')"),"frame navigation review: s asks t, then empties itself");
+    fnav_rounds();
+    yonder_trip_t *j=fnav_job("https://fixture.test/t2.html");
+    s=frames_of(&g.page,"s");
+    check(j!=NULL && os64_streq(j->referrer,"https://fixture.test/S.html") && os64_streq(j->metadata.origin.host,"fixture.test") &&
+          s!=NULL && os64_streq(s->way.url,"about:blank") && frames_record_times(FREV_DROPPED)==0,
+          "frame navigation review: an asker that empties itself after asking its sibling still sends it");
+    frev_drop();
+
+    /* FOR ONE CONTEXT ONE NAVIGATION WAITS, THE LAST ASKED, whichever door
+     * (#867's second review). The page's own: s's function asks the top
+     * through the context's request, then the page asks for itself; the
+     * page's own ask, the later, is the one performed. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("frames[2].go('older');location.href='newer'"),
+          "frame navigation doors: a frame's function asks the page, then the page asks for itself");
+    fnav_rounds();
+    t=fnav_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/newer"),
+          "frame navigation doors: the page's own ask, the later, is performed and the frame's is let go");
+    frev_drop();
+    /* The other order: the page's own ask is let go at the frame's, so
+     * nothing starts after the task, and the frames' turn sends the page
+     * where the frame asked. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("location.href='older';frames[2].go('newer')"),
+          "frame navigation doors: the page asks for itself, then a frame's function asks the page");
+    check(fnav_trip()==NULL && yonder_scripts_navigations_owed(g.page.scripts),
+          "frame navigation doors: the page's own ask went at the frame's; nothing starts after the task");
+    fnav_rounds();
+    t=fnav_trip();
+    check(t!=NULL && os64_streq(t->url,"https://fixture.test/newer"),
+          "frame navigation doors: the frame's ask, the later, is performed");
+    frev_drop();
+    /* A frame's `src` and its `location` in one task, each order: the
+     * later is the frame's load. A `src` after the request lets the
+     * request go when the frames' turn follows it. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("var f=document.getElementById('t');f.contentWindow.location.href='t2.html';f.src='k3.html'"),
+          "frame navigation doors: the page asks frame t to go to t2.html, then sets its src to k3.html");
+    fnav_rounds();
+    Page *tf=frames_of(&g.page,"t");
+    check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/k3.html"),
+          "frame navigation doors: the src, the later, is the frame's load");
+    frev_drop();
+    /* A request after the `src` unmarks it at the ask, so the frames' turn
+     * follows nothing and performs the request. */
+    frev_load(FREV_SET);
+    frames_scripts_settle();
+    check(frames_js("var f=document.getElementById('t');f.src='k3.html';f.contentWindow.location.href='t2.html'"),
+          "frame navigation doors: the page sets frame t's src, then asks it to go to t2.html");
+    tf=frames_of(&g.page,"t");
+    check(tf!=NULL && !os64_html_iframe_src_marked(tf->frame),
+          "frame navigation doors: the request unmarked the src at its ask");
+    fnav_rounds();
+    tf=frames_of(&g.page,"t");
+    check(tf!=NULL && tf->load!=NULL && os64_streq(tf->load->url,"https://fixture.test/t2.html"),
+          "frame navigation doors: the request, the later, is the frame's load");
+    frev_drop();
+    frames_navigation_source_cases();
+}
+
+#include "test_yonder_frames_input.inc"
+#include "test_yonder_frames_motion.inc"
+
 int main(void)
 {
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
         .backend=flow_test_backend(),.memory_cap=8*1024*1024};
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"text context");
     check(os64_text_font_bitmap(probe_text,&probe_font)==OS64_FONT_OK,"bitmap face");
+    /* YONDER_FRAMES=on runs every case with yonder.conf's frames switch on
+     * (test_yonder_scripts_host.sh runs the binary both ways). */
+    s_frames_switch = getenv("YONDER_FRAMES") != NULL && os64_streq(getenv("YONDER_FRAMES"), "on");
+    if (getenv("YONDER_FRAMES_ONLY")) {
+        /* YONDER_FRAMES_ONLY=child runs the frames' births, departures,
+         * turns, loads, subresources, layouts, paints, web fonts, geometry
+         * and member hosts alone; =turns the turns alone; =load the loads,
+         * subresources, layouts, paints, web fonts and geometry alone;
+         * =layout the layouts alone; =paint the paints, damage and scrolls
+         * alone; =geometry what a frame's script reads and draws alone;
+         * =member the member hosts alone; =scripts a frame's scripts, its
+         * load, its modules and its navigations alone; =input the input a
+         * frame takes alone; =nav a frame's navigations alone; =modules a
+         * frame's modules and import maps alone; =motion a frame's
+         * animations alone; =fonts a frame's web fonts alone, and
+         * =fonts-cost what page_fonts and a text measure cost. */
+        const char *only = getenv("YONDER_FRAMES_ONLY");
+        if (os64_streq(only,"input")) {
+            frames_input_cases();
+        } else if (os64_streq(only,"modules")) {
+            frames_module_cases();
+        } else if (os64_streq(only,"nav")) {
+            frames_navigation_cases();
+            frames_navigation_fairness_cases();
+            frames_navigation_asker_cases();
+            frames_navigation_review_cases();
+        } else if (os64_streq(only,"motion")) {
+            frames_motion_cases();
+        } else if (os64_streq(only,"fonts")) {
+            frames_fonts_cases();
+        } else if (os64_streq(only,"fonts-cost")) {
+            frames_fonts_cost();
+        } else if (os64_streq(only,"layout")) {
+            frames_layout_cases();
+        } else if (os64_streq(only,"paint")) {
+            frames_paint_cases();
+            frames_scroll_cases();
+        } else if (os64_streq(only,"geometry")) {
+            frames_geometry_cases();
+        } else if (os64_streq(only,"member")) {
+            frames_member_cases();
+        } else if (os64_streq(only,"scripts")) {
+            frames_script_cases();
+            frames_module_cases();
+            frames_load_event_cases();
+            frames_console_cases();
+            frames_navigation_cases();
+            frames_navigation_fairness_cases();
+            frames_navigation_asker_cases();
+            frames_navigation_review_cases();
+        } else if (os64_streq(only,"load")) {
+            frames_load_cases();
+            frames_load_rules_cases();
+            frames_load_base_cases();
+            frames_resource_cases();
+            frames_layout_cases();
+            frames_paint_cases();
+            frames_scroll_cases();
+            frames_fonts_cases();
+            frames_geometry_cases();
+        } else {
+            if (!os64_streq(only,"child") && !os64_streq(only,"turns"))
+                frames_root_cases();
+            if (!os64_streq(only,"turns")) frames_child_cases();
+            frames_turns_cases();
+            if (!os64_streq(only,"turns")) {
+                frames_load_cases(); frames_load_rules_cases(); frames_load_base_cases(); frames_resource_cases();
+                frames_layout_cases(); frames_paint_cases(); frames_scroll_cases(); frames_fonts_cases();
+                frames_geometry_cases();
+                frames_member_cases();
+            }
+        }
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"frames: text released");
+        unseen_canvases_release();
+        check(live==0,"frames: heap empty");
+        printf("yonder frames (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("YONDER_WEB_AUDIO_ONLY")) {
         web_audio_page_cases();
         os64_text_font_release(probe_font);
@@ -14732,6 +21936,14 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"images: text released");
         check(live==0,"images: heap empty");
         printf("yonder images: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
+    }
+    if(getenv("YONDER_PAGE_TREE_ONLY")) {
+        page_tree_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"page tree: text released");
+        check(live==0,"page tree: heap empty");
+        printf("yonder page tree: %u checks, %u failures\n",checks,failures);
         return failures ? 1 : 0;
     }
     if(getenv("YONDER_POINTER_ONLY")) {
@@ -14905,6 +22117,9 @@ int main(void)
     motion_cases();
     motion_part_cases();
     tick_cases();
+    tick_forced_cases();
+    tick_charged_cases();
+    tick_scratch_cases();
     edit_and_kind_changes();
     field_selection_hook();
     field_selection_click();
@@ -14932,13 +22147,38 @@ int main(void)
     if(getenv("YONDER_NO_STREAM")==NULL) bytecode_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) module_bytecode_cases();
     if(getenv("YONDER_NO_STREAM")==NULL) exit_when_loaded_cases();
+    if(getenv("YONDER_NO_STREAM")==NULL) page_tree_cases();
     webfont_cases();
     paint_cost_cases();
     whole_view_cases();
     title_fit_cases();
+    frames_root_cases();
+    frames_child_cases();
+    frames_turns_cases();
+    frames_load_cases();
+    frames_load_rules_cases();
+    frames_load_base_cases();
+    frames_resource_cases();
+    frames_layout_cases();
+    frames_paint_cases();
+    frames_scroll_cases();
+    frames_fonts_cases();
+    frames_geometry_cases();
+    frames_member_cases();
+    frames_script_cases();
+    frames_module_cases();
+    frames_load_event_cases();
+    frames_console_cases();
+    frames_navigation_cases();
+    frames_navigation_fairness_cases();
+    frames_navigation_asker_cases();
+    frames_navigation_review_cases();
+    frames_input_cases();
+    frames_motion_cases();
     os64_text_font_release(probe_font);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"all layout text released");
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    unseen_canvases_release();
     check(live==0,"native and engine heap is empty");
 #ifdef OS64_JS_BYTECODE_ROUND_TRIP
     /* The round trip's build: every classic script went through its blob. */
@@ -14946,7 +22186,7 @@ int main(void)
            os64_js_round_trips,os64_js_round_trips_skipped);
     check(os64_js_round_trips>0,"round trip: classic scripts were run from their bytecode");
 #endif
-    printf("Yonder scripted-page host: %u checks, %u failed\n",checks,failures);
+    printf("Yonder scripted-page host (frames %s): %u checks, %u failed\n",s_frames_switch?"on":"off",checks,failures);
     return failures?1:0;
 }
 #endif
