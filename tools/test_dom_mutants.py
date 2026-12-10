@@ -509,6 +509,13 @@ mutants = [
      '                                                               D_BINDING_STARTED, &status);\n'
      '    if (parser != NULL && d_handlers_erase_ready(owner, ctx, document) < 0) {\n'
      '        os64_html_parser_abandon(parser);\n        d_free(owner, made);\n        return NULL;\n    }\n'),
+    # A script's text (elements.c): its own accessor, and its child text.
+    ('script-text-installed', 'base', 'elements',
+     'if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,',
+     'if (false && d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,'),
+    ('script-text-is-child-text', 'base', 'elements',
+     'return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);',
+     'return magic != E_TITLE_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);'),
 ]
 
 # Runtime output is bounded independently of compiler object sizes. Never read

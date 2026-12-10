@@ -314,6 +314,13 @@ static void dom_classic_method_cases(void)
         "a.setAttribute('referrerpolicy','ORIGIN');assert(a.referrerPolicy==='origin'&&a.coords===''&&a.charset===''&&a.rev===''&&a.shape==='','enumerated and obsolete');"
         "a.innerHTML='go <b>on</b>';assert(a.text==='go on','text is the descendants\\'');a.text='x<y';assert(a.firstChild.data==='x<y'&&a.childNodes.length===1,'and sets as textContent');"
         "throws('TypeError',()=>Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype,'text').get.call(document.createElement('title')));"
+        /* a script's text: its child text, set as textContent sets */
+        "const st=document.createElement('script');assert(st.text===''&&Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype,'text').set,'a script has text');"
+        "st.text='let x=1<2';assert(st.firstChild.data==='let x=1<2'&&st.childNodes.length===1&&st.textContent===st.text,'a script\\'s text sets as textContent');"
+        "st.appendChild(document.createElement('b')).textContent='no';st.appendChild(document.createTextNode(';y'));"
+        "assert(st.text==='let x=1<2;y'&&st.textContent==='let x=1<2no;y','a script\\'s text is its child text alone');"
+        "st.text=null;assert(st.text==='null'&&st.childNodes.length===1,'null is a string here');"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype,'text').get.call(document.createElement('title')));"
         /* dataset */
         "one.setAttribute('data-foo-bar','1');const d=one.dataset;assert(d===one.dataset&&d.fooBar==='1','dataset reads');"
         "d.someName='v';assert(one.getAttribute('data-some-name')==='v','dataset sets');"

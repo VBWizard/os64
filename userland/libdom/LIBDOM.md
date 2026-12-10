@@ -264,7 +264,11 @@ connect runs and a moved control keeps its form:
   script's `src` and a link's and an anchor's `href` (resolved against the
   document's base, and as written when it does not resolve), a script's
   `type`, `defer` and `noModule`, a link's `rel`, `media` and `type`, and
-  an anchor's `rel`.
+  an anchor's `rel`. A script's `text` is its child text, read and set as
+  a title's is: code set there before the script is connected is the code
+  the host is told to run (§ Script elements), and a page that streams a
+  script reads its code there to run it in a script of its own
+  (§ Documents of their own).
   Script, anchor and
   link elements have prototypes of their own for these. `hidden`, `lang`,
   `dir` and `title` are HTMLElement's, and `tabIndex` and `dataset`
@@ -871,7 +875,7 @@ How it differs, beyond the standard's own words:
 | A custom element the write makes | upgraded when the write's reactions run, not constructed as the parser makes it (DEBTS.md) | constructed synchronously |
 | `open()`'s removal of the children | one MutationObserver record a child | one record for the whole "replace all" |
 | `readystatechange` for `loading` at `open()` | not fired: the erase has just removed every listener that could hear it | fired |
-| A written `<script>` | never runs, then or after it moves into the page | the same in other browsers |
+| A written `<script>` | never runs, then or after it moves into the page; its `text` reads its code, for a page that runs it in a script of its own | the standard's answer and Firefox 161's; not captured for other browsers |
 | `<noscript>` written | markup, since scripting is off for a document with no window, as the standard says | Firefox 161 keeps its contents as raw text (DEBTS.md) |
 | Text told to listeners | a character at a time, as the page's own parse tells it (DEBTS.md has the cost) | |
 | Two parsers open at once (the page's and a made document's, or two made documents') | allowed: the guard is per document | allowed |
