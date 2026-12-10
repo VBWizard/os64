@@ -22,8 +22,9 @@ against the --canvas probe, test_dom_turn_checks.inc); and the Fullscreen
 API's rules (`fullscreen`, against the --fullscreen probe,
 test_dom_fullscreen.inc); and Media Source Extensions' rules (`mse`, against
 the --mse probe, test_dom_mse.inc, MSE_DOM.md); and posting between windows
-(`messages`, against the --frame-message probe, test_dom_frame_message.inc,
-IFRAME.md § postMessage).
+and a port moving (`messages`, against the --frame-message probe,
+test_dom_frame_message.inc and test_dom_port_transfer.inc, IFRAME.md
+§ postMessage).
 """
 import argparse
 import os
