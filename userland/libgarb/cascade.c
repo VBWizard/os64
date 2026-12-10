@@ -33,7 +33,7 @@
 
 // How deep @media, @supports and @layer may nest, and var() substitution
 // may recurse, before the rest is ignored and the cascade marked incomplete.
-#define NEST_MAX 16
+#define NEST_MAX GARB_NEST_MAX
 #define VAR_DEPTH_MAX 32
 // What one custom property's value may grow to once its own var()s are
 // replaced: the shape that makes `--a: var(--b) var(--b)` ten levels deep a
@@ -1178,6 +1178,17 @@ static bool face_style(const garb_decl_t *d, garb_face_style_t *out)
     return true;
 }
 
+// The descriptors add_face reads; a declaration of any other name is
+// passed over.
+bool garb_face_descriptor(const char *name, size_t len)
+{
+    static const char *const kRead[] = {"font-family", "src", "font-weight", "font-style", "unicode-range"};
+    for (size_t k = 0; k < sizeof(kRead) / sizeof(kRead[0]); k++)
+        if (ieq(name, len, kRead[k]))
+            return true;
+    return false;
+}
+
 // An @font-face rule, read whole and kept (garb_cascade_font_faces). Each
 // descriptor's last valid declaration is the one kept; one written wrong
 // is dropped, as a property's is. A face any allocation failed for is
@@ -1201,7 +1212,7 @@ static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t 
     garb_font_face_t face = {NULL, 0, NULL, 0, 400, 400, GARB_FACE_NORMAL, NULL, 0, sheet};
     for (int32_t i = 0; i < n; i++) {
         const garb_decl_t *d = &items[i].decl;
-        if (items[i].kind != GARB_ITEM_DECL)
+        if (items[i].kind != GARB_ITEM_DECL || !garb_face_descriptor(d->name, d->len))
             continue;
         if (ieq(d->name, d->len, "font-family")) {
             size_t len;
@@ -1413,19 +1424,14 @@ static bool keyframes_name(const garb_rule_t *r, const char **name, size_t *len)
 
 // A keyframe block's offsets: `from`, `to` or a percentage in [0%, 100%],
 // comma-separated, as fractions; 0 for a selector anything else is
-// written in, which drops the block.
-static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out)
+// written in, which drops the block. Walks the selector without
+// allocating, so the writer asks the same question (garb_rule_write).
+int32_t garb_key_offsets(const garb_value_t *v, int32_t nv, double *at_, int32_t cap)
 {
-    int32_t most = 1;
-    for (int32_t i = 0; i < r->nprelude; i++)
-        most += r->prelude[i].kind == GARB_COMMA;
-    double *at_ = alloc(c, (size_t)most * sizeof(double));
-    if (at_ == NULL)
-        return 0;
     int32_t n = 0;
     bool want = true;           // an offset next, not a comma
-    for (int32_t i = 0; i < r->nprelude; i++) {
-        const garb_value_t *t = &r->prelude[i];
+    for (int32_t i = 0; i < nv; i++) {
+        const garb_value_t *t = &v[i];
         if (t->kind == GARB_WHITESPACE)
             continue;
         if (!want) {
@@ -1434,30 +1440,44 @@ static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out
             want = true;
             continue;
         }
+        double offset;
         if (t->kind == GARB_IDENT && ieq(t->text, t->len, "from"))
-            at_[n] = 0;
+            offset = 0;
         else if (t->kind == GARB_IDENT && ieq(t->text, t->len, "to"))
-            at_[n] = 1;
+            offset = 1;
         else if (t->kind == GARB_PERCENTAGE && t->number >= 0 && t->number <= 100)
-            at_[n] = t->number / 100;
+            offset = t->number / 100;
         else
             return 0;
+        if (at_ != NULL && n < cap)
+            at_[n] = offset;
         n++;
         want = false;
     }
-    if (want)
-        return 0;               // empty, or ending in a comma
-    *out = at_;
+    return want ? 0 : n;        // empty, or ending in a comma
+}
+
+static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out)
+{
+    int32_t most = 1;
+    for (int32_t i = 0; i < r->nprelude; i++)
+        most += r->prelude[i].kind == GARB_COMMA;
+    double *at_ = alloc(c, (size_t)most * sizeof(double));
+    if (at_ == NULL)
+        return 0;
+    int32_t n = garb_key_offsets(r->prelude, r->nprelude, at_, most);
+    if (n > 0)
+        *out = at_;
     return n;
 }
 
 // Whether a keyframe drops a declaration of `name`: every longhand of
 // Animations 1 is dropped there but its timing function, which is the
 // keyframe's own easing (§ 3, § 3.1).
-static bool key_dropped(const garb_cascade_t *c, const garb_decl_t *d, bool *easing)
+bool garb_key_dropped(const garb_decl_t *d, bool modern_off, bool *easing)
 {
     garb_prop_t props[GARB_SETS_MAX];
-    int32_t n = prop_longhands(d->name, d->len, c->env.modern_off, props);
+    int32_t n = prop_longhands(d->name, d->len, modern_off, props);
     *easing = n == 1 && props[0] == GARB_ANIMATION_TIMING_FUNCTION;
     for (int32_t k = 0; k < n && !*easing; k++)
         if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_ANIMATION_FILL_MODE)
@@ -1508,7 +1528,7 @@ static void add_keyframes(garb_cascade_t *c, garb_parsed_t *owner, const garb_ru
             const garb_decl_t *d = &items[j].decl;
             bool is_easing;
             if (items[j].kind != GARB_ITEM_DECL || d->important || garb_decl_is_custom(d) ||
-                key_dropped(c, d, &is_easing))
+                garb_key_dropped(d, c->env.modern_off, &is_easing))
                 continue;
             Decl read;
             if (!read_decl(c, owner, d, &read))
@@ -1590,9 +1610,15 @@ static garb_rule_kind_t rule_kind(garb_parsed_t *owner, const garb_rule_t *r, os
     return GARB_RULE_NONE;
 }
 
+garb_rule_kind_t garb_rule_kind_sel(garb_parsed_t *owner, const garb_rule_t *r, garb_reading_t how,
+                                    garb_selectors_t **sel)
+{
+    return rule_kind(owner, r, how.quirks ? OS64_HTML_QUIRKS : OS64_HTML_NO_QUIRKS, how.modern_off, sel);
+}
+
 garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how)
 {
-    return rule_kind(owner, rule, how.quirks ? OS64_HTML_QUIRKS : OS64_HTML_NO_QUIRKS, how.modern_off, NULL);
+    return garb_rule_kind_sel(owner, rule, how, NULL);
 }
 
 // A sheet's rules, `items`, joined to the cascade. `owner` keeps what is
@@ -1697,8 +1723,9 @@ static bool declaration_tokens(const garb_value_t *v, int32_t n, bool top)
 }
 
 // Whether a custom property's value is a <declaration-value> (Syntax 3
-// § 8.2): declaration_tokens over its value.
-static bool declaration_value(const garb_decl_t *d)
+// § 8.2): declaration_tokens over its value. The cascade's own reading of
+// a custom property does not ask it (DEBTS.md).
+bool garb_declaration_value(const garb_decl_t *d)
 {
     return declaration_tokens(d->value, d->nvalue, true);
 }
@@ -1711,7 +1738,7 @@ static bool declaration_value(const garb_decl_t *d)
 static bool supports_declaration(garb_reading_t how, garb_parsed_t *owner, const garb_decl_t *d)
 {
     if (garb_decl_is_custom(d))
-        return declaration_value(d);
+        return garb_declaration_value(d);
     if (garb_decl_has_var(d)) {
         garb_prop_t props[GARB_SETS_MAX];
         return prop_longhands(d->name, d->len, how.modern_off, props) > 0;

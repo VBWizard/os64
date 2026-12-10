@@ -104,7 +104,7 @@ for source in userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c u
     userland/libhtml/{core,encoding,tokenizer,tree,dom,fragment,serialize,serialize_xml,shadow,range}.c userland/libxml/xml.c \
     userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range}.c \
     userland/libpage/upstream/ryu/ryu/d2s.c \
-    userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing}.c \
+    userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c \
     userland/libsvg/{core,path,geometry,bounds,hit,stroke,scene,paint,gradient,cache}.c \
     userland/libway/origin.c userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libos64/crc32.c; do
     object="$work/${source//\//_}.o"

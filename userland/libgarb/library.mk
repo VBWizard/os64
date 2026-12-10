@@ -4,7 +4,7 @@
 # cascade walks), libmath (the timing's floor and fmod) and libos64
 # (strings, arenas, the formatter).
 LIBGARB_SRCS := libgarb/tokenize.c libgarb/parse.c libgarb/decode.c libgarb/dump.c libgarb/select.c libgarb/values.c libgarb/props.c \
-                libgarb/media.c libgarb/cascade.c libgarb/timing.c
+                libgarb/media.c libgarb/cascade.c libgarb/timing.c libgarb/write.c
 LIBGARB_OBJS := $(patsubst %,$(OBJ)/pic/%.o,$(LIBGARB_SRCS))
 LIBGARB_SO := $(BIN)/libgarb.so
 # -O2, libhtml's reasoning: a 2026 page brings hundreds of kilobytes of CSS,
