@@ -1124,7 +1124,10 @@ embedded factory, whose traps check each value going in (a constructed sheet,
 else TypeError or NotAllowedError) and report each change. A change moves the
 document's version (`os64_html_touch` at the root, and at every root adopting
 a replaced sheet), since an adoption moves no node and the host restyles on
-the version; the host reads a root's sheets with `os64_dom_adopted`.
+the version; the host reads a root's sheets with `os64_dom_adopted`, each
+one's replaced text, or its rules' joined once a script changed them, NULL
+when they cannot be joined (the rules row; a replace starts again from the
+text).
 
 ## The CSS namespace
 
@@ -2255,12 +2258,33 @@ made once a document (`d_style_sheets`), over StyleSheetList's own
 prototype (`length`, `item()`, iterable, no names): the nodes libpage's
 rule says name a sheet (`os64_page_names_sheet`, the cascade's rule),
 each answered as its CSSStyleSheet (`d_sheet`), not the node. A sheet is
-made once a node and kept on its record; it answers `type`, `href`,
-`ownerNode`, `title`, `disabled`, `parentStyleSheet` and `ownerRule`,
-and nothing it holds. A link's and a style's `sheet` is that sheet while
-the node names one in a document, else null, and the sheet then has no
+made in the binding and realm of the node's record and kept on it until
+the element's sheet is made again (the rules row); it answers `type`,
+`href`, `ownerNode`, `title`, `disabled`, `parentStyleSheet` and
+`ownerRule`. A link's and a style's `sheet` is that sheet while the node
+names one in a document, else null, and the sheet then has no
 `ownerNode`; the style element is a kind of its own for it
 (HTMLStyleElement).
+
+**The rules row** (`rules.c`, naming CSSRule, CSSRuleList and one
+interface for each rule kind the cascade reads; SHEET_RULES.md § 5). A
+sheet's `cssRules` (and `rules`), `insertRule` and `deleteRule`. Its rules
+are made from its text the first time a script asks, each kept as the
+canonical text libgarb's writer gives it (`garb_rule_write`); no parse is
+kept. A style rule has `selectorText` and a `style`, a
+CSSStyleDeclaration whose store is the rule's declarations (style.c's
+`Store`), read with the mode the sheet was made in. Once a script inserts,
+deletes or edits a rule, the sheet is changed: the host reads its rules'
+texts joined (`os64_dom_sheet_text` for an element's,
+`os64_dom_adopted` for a constructed one's), or no text when the join
+cannot be made, never the text it had before, and each change touches
+the sheet's tree. A `style`'s sheet is made again (the old object Detached:
+no `ownerNode`, its rules kept) when its text, `media`, `title` or `type`
+changes or it leaves its tree; a link's only when it leaves. The
+document's mutation listener does it, registered at the binding's first
+sheet object, so a page that never reads `sheet` pays nothing; it moves
+pointers alone. A linked sheet's rules throw SecurityError (libdom has
+none of its text).
 
 **The validity row** (`validity.c`, naming ValidityState and oninvalid on
 window; MODERN_WEB.md § 0f's P4a). libpage judges a control

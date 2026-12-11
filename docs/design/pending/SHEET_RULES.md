@@ -118,7 +118,15 @@ written by `garb_write_values`'s rules but for a closing bracket that
 closed nothing in the source, which a rule's text writes as it stood
 (`garb_write_values` writes it `\)`, since its text may be put anywhere):
 the rule's text sets every value at the nesting the source had it at, so
-the bracket closes nothing there either. A custom
+the bracket closes nothing there either. A `}` is the exception inside a
+block the writer writes (a style rule's, a keyframe's, `@font-face`'s): a
+declaration whose value holds one outside every block of that value is
+left out. No sheet's parse makes one there, since the `}` closes the
+block, so no rule a sheet's parse gives loses anything; a rule made by
+hand from parsed values (libdom's `rule.style`, SR.2) can hold one, and
+written it would close the block and open another rule. A `)` or `]`
+stays as it stood (it closes nothing a `{` opened), and so does a `}` in
+a top-level prelude, where only a sheet's own parse puts one. A custom
 property whose value is not a `<declaration-value>` is left out too, as
 Syntax 3 says, where the cascade still reads one (DEBTS.md). A
 grouping rule's rules are written inside it in the capture's layout. Rules
@@ -153,7 +161,9 @@ On a sheet's record (`DValueMore`), beside `constructed`:
 A rule's wrapper is made the first time a script reaches it and kept while
 the rule is in the list, so `cssRules[0] === cssRules[0]`; the sheet marks
 its rules' wrappers and a wrapper marks its sheet. `cssRules[i]` and
-`length` cost no allocation and no parse after that.
+`length` cost no parse after that, and `length` and `item(i)` no
+allocation; an index read turns its key into engine strings, as every
+live list's does (DEBTS.md).
 
 `rule.style` is `style.c`'s declaration object over another store: today
 its store is the element's `style` attribute; it gains a second, a rule's
@@ -167,7 +177,7 @@ and the named properties serves both.
 | **None** | the element names no sheet, or is in no document | `sheet` is null | nothing |
 | **Unread** | a sheet object exists; no records | makes the records, goes to Read | the element's text |
 | **Read** | records made from the text; `changed` false | the list | the element's text |
-| **Changed** | a script inserted, deleted or edited a rule | the list | the sheet's joined text, by generation |
+| **Changed** | a script inserted, deleted or edited a rule | the list | the sheet's joined text, by generation, or no text when it cannot be joined |
 | **Detached** | the element left, or its sheet was made again | the list it had (empty if never read) | nothing of it |
 
 A constructed sheet has the same Unread, Read and Changed; its text is
@@ -183,7 +193,13 @@ handed out says `parentStyleSheet` null) and return it to Unread.
 | `rule.style` written | the rule's text is made again from its selector and the new declarations. Generation + 1, Changed, touch. A rule taken out is edited the same way and changes no sheet |
 | `rule.selectorText = s` | `s` parsed as a selector list; bad: nothing happens; good: as above |
 | the element's children or text change; its `media`, `title` or `type` is set; it is moved, removed or adopted | the element's sheet object is Detached (`ownerNode` null, records kept) and the element has no sheet object until one is asked for, which is then a new Unread one over the element's text. This replaces "made once and kept on the node's record" in `sheets.c` |
+| a `link`'s `href` or `rel` changes | nothing: a link's sheet object is Detached only when the link leaves its tree (DEBTS.md). A linked sheet's `cssRules`, `insertRule` and `deleteRule` throw SecurityError, as a cross-origin sheet's do: libdom has none of its text |
 | the realm dies | the records go with the binding's values |
+
+A sheet object is made in the binding and realm of the node's record, as
+the node's `style` is, so a frame's `style` read from its parent gives the
+frame's CSSStyleSheet; the binding whose document holds the node hears its
+changes.
 
 One departure from the capture, stated in the code where it is made: a
 sheet Detached before its rules were ever read reads as empty (Firefox
@@ -206,13 +222,31 @@ writes one rule. Nothing is joined, and the host parses nothing, until the
 host next styles: a page that inserts a thousand rules in one task costs a
 thousand small parses, one join and one sheet parse.
 
+The document's listener is registered at a binding's first sheet object,
+so a page that never reads `sheet` pays nothing for any of this: a
+`style`'s text change costs what a `div`'s does. Once registered, a record
+costs one load unless it names an element whose sheet object the binding
+holds, and a removal walks the removed nodes and each held sheet's
+element's ancestors (`rules.c`, `sheet_watch`). The listener allocates
+nothing and calls nothing in the engine.
+
 ## 6. The host (slice SR.3)
 
     bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node,
                              os64_dom_adopted_sheet_t *out);
 
 True when `node`'s current sheet is Changed: `out` is its joined text and
-generation, valid until the sheet's next change. yonder's sheet table asks
+generation, valid until the sheet's next change. A Changed sheet's text is
+its rules' joined or NONE, never the text it had before a script changed
+them: when the join cannot be made for want of memory, `out` has the key
+and generation with a NULL text, and the host leaves the sheet out, as one
+it has no memory for, and asks again at its next rebuild (no version moves
+for it); `os64_dom_adopted` writes such an adopted sheet the same way. Read
+back, the element's own text would restore a deleted rule. For a `style` whose
+`sheet` no script has read since its sheet was made it is false from one
+load of the node (`D_BINDING_SHEET`, the bit the listener reads), so
+asking for every `style` at every rebuild costs a page nothing more.
+yonder's sheet table asks
 it where it gathers a `style`'s text (`yonder.c`, the source's
 `inline_text`), and a source whose text is the sheet's is known by the
 generation as well as the text. `@import`s in a changed sheet are the

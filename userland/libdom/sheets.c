@@ -4,14 +4,15 @@
  * LinkStyle): `document.styleSheets`, a live StyleSheetList (collection.c,
  * D_QUERY_SHEETS) of the sheets the document names by libpage's rule
  * (os64_page_names_sheet, the one the cascade ranks by); each a
- * CSSStyleSheet, one a `style` or `link`, made once and kept on the node's
- * record; and a `style` or `link`'s `sheet`.
+ * CSSStyleSheet, a `style` or `link`'s kept on the node's record until its
+ * element's sheet is made again (rules.c Detaches it); and a `style` or
+ * `link`'s `sheet`.
  *
  * A sheet says what it is (type, href, ownerNode, title, disabled,
- * parentStyleSheet, ownerRule) and nothing of what it holds: no cssRules,
- * no media list, and `disabled` cannot be set. A page that loads late CSS
- * counts document.styleSheets to see its sheet arrive and finds it by its
- * ownerNode, and that is what this row is for. DEBTS.md lists the rest.
+ * parentStyleSheet, ownerRule) here; what it holds, its rules, is
+ * rules.c's. It has no media list, and `disabled` cannot be set. A page
+ * that loads late CSS counts document.styleSheets to see its sheet arrive
+ * and finds it by its ownerNode. DEBTS.md lists the rest.
  * With the shadow surface on, CSSStyleSheet also constructs: a constructed
  * sheet, its replace and replaceSync, and adoption are adopted.c's.
  *
@@ -35,6 +36,10 @@ static bool associated(const os64_html_node_t *node)
     return os64_page_names_sheet(node) && d_connected(node);
 }
 
+/* A new sheet object is made in the binding and realm of the node's record,
+ * as the node's style is, so a frame's sheet read from its parent is the
+ * frame's CSSStyleSheet; its rules are heard by the binding whose document
+ * holds the node now (rules.c's owned list). */
 JSValue d_sheet(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 {
     /* The node's record holds its sheet, so it needs one. */
@@ -42,22 +47,44 @@ JSValue d_sheet(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
     DValue *owner = d_wrap_record(dom, ctx, node, &held);
     if (owner == NULL) return JS_EXCEPTION;
     JSValue result = JS_EXCEPTION;
-    DValueMore *more = d_more_peek(owner)->sheet != NULL ? NULL : d_more(dom, ctx, owner);
     if (d_more_peek(owner)->sheet != NULL) {
         result = JS_DupValue(ctx, d_more_peek(owner)->sheet->value);
-    } else if (more != NULL) {
-        JSValue object = JS_NewObjectClass(ctx, (int)os64_js_class_id(&sheet_slot));
-        DValue *entry = d_retain(dom, ctx, object);
-        if (entry != NULL) {
-            entry->dom = dom;
+        JS_FreeValue(ctx, held);
+        return result;
+    }
+    os64_dom_t *home = owner->dom->sheet_prototype != NULL ? owner->dom : dom;
+    JSContext *home_ctx = ctx;
+    if (home != dom) {
+        os64_js_outcome_t outcome;
+        home_ctx = os64_js_realm_context(home->realm, OS64_JS_ABI_ID, &outcome);
+    }
+    os64_dom_t *hearer = d_owner(dom, node);
+    if (hearer == NULL) hearer = home;
+    DValueMore *more = home_ctx != NULL ? d_more(home, ctx, owner) : NULL;
+    struct DSheetRules *rules = more != NULL && d_sheet_owned_room(hearer) ? d_sheet_rules_make(home, node) : NULL;
+    if (home_ctx == NULL) {
+        JS_ThrowTypeError(ctx, "The sheet's realm is gone");
+    } else if (more != NULL && rules == NULL) {
+        d_error(ctx, "QuotaExceededError", "DOM sheet quota exceeded");
+    } else if (rules != NULL) {
+        JSValue object = JS_NewObjectClass(home_ctx, (int)os64_js_class_id(&sheet_slot));
+        DValue *entry = d_retain(home, ctx, object);
+        DValueMore *own = entry != NULL ? d_more(home, ctx, entry) : NULL;
+        if (own != NULL) {
+            own->rules = rules;
+            rules = NULL;
             entry->target = node;
-            os64_html_hold(dom->document, node);
+            os64_html_hold(home->document, node);
             d_view_keep(owner, entry);
             JS_SetOpaque(object, entry);
             more->sheet = entry;
+            d_sheet_own(hearer, entry, node);
             result = JS_DupValue(ctx, object);
+        } else if (entry != NULL) {
+            d_unretain(home, ctx, entry);
         }
     }
+    if (rules != NULL) d_free(home, rules);
     JS_FreeValue(ctx, held);
     return result;
 }
@@ -115,7 +142,7 @@ static JSValue sheet_member(JSContext *ctx, JSValueConst this_value, int argc, J
     switch (magic) {
     case S_TYPE: return JS_NewString(ctx, "text/css");
     case S_HREF: return href(dom, ctx, node);
-    case S_OWNER_NODE: return associated(node) ? d_wrap(dom, ctx, node) : JS_NULL;
+    case S_OWNER_NODE: return !d_sheet_detached(entry) && associated(node) ? d_wrap(dom, ctx, node) : JS_NULL;
     case S_TITLE: return title(ctx, node);
     case S_DISABLED: return JS_FALSE;
     default: return JS_NULL;    /* S_PARENT, S_OWNER_RULE: a top-level sheet's */
@@ -126,7 +153,7 @@ int d_sheets_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSClassID id = os64_js_class_id(&sheet_slot);
     static const JSClassDef definition = {.class_name = "CSSStyleSheet", .finalizer = d_view_class_finalize,
-                                          .gc_mark = d_view_class_mark};
+                                          .gc_mark = d_sheet_class_mark};
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0) return -1;
     if (d_sheet_list_install(dom, ctx, global) < 0) return -1;
     /* StyleSheet.prototype, with every member a sheet has here, and

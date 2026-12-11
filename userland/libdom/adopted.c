@@ -5,9 +5,11 @@
  *
  * A constructed sheet is a CSSStyleSheet with no owner node and a record
  * of its own (DSheetText): the text replace or replaceSync last gave it, a
- * generation that moves with each, and a key the host knows it by. libdom
- * keeps the text and nothing parsed: the host's cascade reads it, as it
- * reads a `style` element's.
+ * generation that moves with each and with each change of its rules, and a
+ * key the host knows it by. The host's cascade reads the text, as it reads
+ * a `style` element's; once a script has changed the sheet's rules
+ * (rules.c), it reads their texts joined instead (or no text, when they
+ * cannot be joined), and replace starts again from the text it is given.
  *
  * A root's adoptedStyleSheets — the document node's or a shadow root's — is
  * one array object for the root's life, a Proxy over a plain array that an
@@ -152,6 +154,13 @@ static JSValue replace_text(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
     text->text = copy;
     text->length = length;
     text->generation++;
+    d_sheet_rules_reset(dom, entry);
+    d_adopters_touch(dom, entry);
+    return JS_UNDEFINED;
+}
+
+void d_adopters_touch(os64_dom_t *dom, const DValue *entry)
+{
     size_t members = dom->cluster != NULL ? dom->cluster->count : 1;
     for (size_t i = 0; i < members; i++) {
         os64_dom_t *binding = dom->cluster != NULL ? dom->cluster->members[i] : dom;
@@ -159,7 +168,20 @@ static JSValue replace_text(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
             if (holds(a, entry))
                 (void)os64_html_touch(d_owner(dom, a->root)->document, (os64_html_node_t *)a->root);
     }
-    return JS_UNDEFINED;
+}
+
+const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation)
+{
+    const struct DSheetText *text = d_more_peek(entry)->constructed;
+    if (length != NULL) *length = text->length;
+    if (key != NULL) *key = text->key;
+    if (generation != NULL) *generation = text->generation;
+    return text->text != NULL ? text->text : "";
+}
+
+void d_sheet_text_changed(DValue *entry)
+{
+    d_more_peek(entry)->constructed->generation++;
 }
 
 /* replaceSync(text) and replace(text). replace answers a Promise of the
@@ -405,6 +427,9 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
         const struct DSheetText *text = d_more_peek(list->sheets[i])->constructed;
         out[i] = (os64_dom_adopted_sheet_t){text->key, text->generation, text->text != NULL ? text->text : "",
                                             text->length};
+        /* A sheet whose rules a script changed is read from its rules, or
+         * has no text when they cannot be joined: never replace's. */
+        (void)d_sheet_rules_joined(list->sheets[i], &out[i].text, &out[i].length);
     }
     return list->n;
 }

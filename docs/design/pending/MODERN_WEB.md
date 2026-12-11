@@ -4225,8 +4225,12 @@ the Next button among them, was ever wired. Chris ruled the slice
   null), and its sheet no `ownerNode`.
 - **LinkStyle's `sheet`** on a link and a style, which made the style
   element a kind of its own: HTMLStyleElement (the interfaces row).
-- What a sheet holds is not here: no `cssRules`, no `media` list, and
-  `disabled` cannot be set (DEBTS.md).
+- What a sheet holds was not here: no `cssRules`, no `media` list, and
+  `disabled` cannot be set (DEBTS.md). A sheet's rules came with
+  SHEET_RULES.md's SR.2 (2026-12-10: `cssRules`, `insertRule`,
+  `deleteRule`, CSSRule and its kinds, and a sheet made again at each
+  update of its element, which retired "made once and kept"); the `media`
+  list and the `disabled` setter are still owed.
 
 **Numbers.** WPT: `css/cssom` +34, all `[required]` (StyleSheet's
 properties, StyleSheetList, the document extensions, titles); and

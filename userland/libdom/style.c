@@ -2,9 +2,10 @@
 #include "garb/garb.h"
 #include "garb/values.h"
 
-/* Inline declarations stay in the style attribute, so verbs, CSS and script
- * observe the same source. Edits replace the declarations they cover
- * (covered) instead of accumulating a new declaration on each mouse move. */
+/* Inline declarations stay in the style attribute, and a style rule's in
+ * the rule's text (rules.c), so verbs, CSS and script observe the same
+ * source. Edits replace the declarations they cover (covered) instead of
+ * accumulating a new declaration on each mouse move. */
 #define STYLE_MAX ((size_t)65536)
 /* A member's magic is the index of the property name it stands for
  * (garb_prop_name_at), or one of these, which sit below D_SET past every
@@ -54,9 +55,57 @@ static size_t boundary(const char *s, size_t n, size_t at, char wanted)
     return n;
 }
 
-static int parse(os64_dom_t *dom, JSContext *ctx, const char *s, size_t n,
-                  garb_parsed_t *out)
+/* WHERE THE DECLARATIONS LIVE: an element's style attribute, or a style
+ * rule's declarations (rules.c), read again for every question and written
+ * back whole, so the text stays the one truth. */
+typedef struct {
+    os64_dom_t *dom;                    /* the binding the text is read and written through */
+    const os64_html_node_t *node;       /* the element, for an attribute's store */
+    struct DRule *rule;                 /* the rule, for a rule's store */
+    bool quirks;                        /* the reading's mode */
+} Store;
+
+static Store store_of_node(os64_dom_t *dom, const os64_html_node_t *node)
 {
+    dom = d_owner(dom,node);
+    return (Store){dom, node, NULL, dom->document->quirks == OS64_HTML_QUIRKS};
+}
+
+static Store store_of(os64_dom_t *dom, const DValue *entry)
+{
+    struct DRule *rule = d_more_peek(entry)->rule;
+    if (rule == NULL) return store_of_node(dom,entry->target);
+    /* A rule's store reads with the mode its sheet's rules were written in,
+     * its document's when the sheet was made, because that is the reading
+     * its text was made canonical for and the one the cascade reads it with. */
+    return (Store){entry->dom, NULL, rule, d_rule_quirks(rule)};
+}
+
+static const char *store_text(const Store *store, size_t *len)
+{
+    if (store->rule != NULL) {
+        const char *text;
+        d_rule_declarations(store->rule,&text,len);
+        return text;
+    }
+    const os64_html_attr_t *attr = os64_html_attr(store->node,"style");
+    const char *text = attr != NULL ? attr->value : "";
+    *len = os64_strlen(text);
+    return text;
+}
+
+/* The text becomes `text`: JS_UNDEFINED, or JS_EXCEPTION with it pending. */
+static JSValue store_set(const Store *store, JSContext *ctx, const char *text, size_t len)
+{
+    if (store->rule != NULL)
+        return d_rule_set_declarations(store->dom,ctx,store->rule,text,len) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+    int64_t status = d_set_attr(store->dom,store->node,"style",text,len,false);
+    return status != OS64_HTML_OK ? d_page_error(ctx,status) : JS_UNDEFINED;
+}
+
+static int parse(const Store *store, JSContext *ctx, const char *s, size_t n, garb_parsed_t *out)
+{
+    os64_dom_t *dom = store->dom;
     garb_status_t result = garb_parse_one_declaration(s,n,out);
     if (result == GARB_NO_MEMORY || result == GARB_TOO_BIG || out->incomplete) {
         d_error(ctx,"QuotaExceededError","Inline style parse quota exceeded");return -1;
@@ -65,7 +114,7 @@ static int parse(os64_dom_t *dom, JSContext *ctx, const char *s, size_t n,
     if (garb_decl_is_custom(&out->decl)) return 1;
     garb_set_t *sets = d_alloc(dom,sizeof(*sets)*GARB_NPROPS);
     if (sets == NULL) { d_error(ctx,"QuotaExceededError","Inline style value quota exceeded");return -1; }
-    garb_reading_t how = {.quirks = dom->document->quirks == OS64_HTML_QUIRKS, .modern_off = !dom->options.modern};
+    garb_reading_t how = {.quirks = store->quirks, .modern_off = !dom->options.modern};
     int count = garb_read_declaration(out,&out->decl,how,sets);
     d_free(dom,sets);
     if (out->incomplete) {
@@ -122,19 +171,17 @@ static bool covered(const Stands *decl, const Stands *target)
     return true;
 }
 
-static JSValue read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
-                     const char *name, bool priority)
+static JSValue read(const Store *store, JSContext *ctx, const char *name, bool priority)
 {
-    dom = d_owner(dom,node);
-    const os64_html_attr_t *attr = os64_html_attr(node,"style");
-    const char *text = attr != NULL ? attr->value : "";
-    size_t len = os64_strlen(text), first = 0, last = 0;
+    os64_dom_t *dom = store->dom;
+    size_t len, first = 0, last = 0;
+    const char *text = store_text(store,&len);
     bool found = false, important = false;
     if (len > STYLE_MAX) return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
     for (size_t at = 0; at < len;) {
         size_t end = boundary(text,len,at,';');
         garb_parsed_t parsed = {0};
-        int valid = parse(dom,ctx,text+at,end-at,&parsed);
+        int valid = parse(store,ctx,text+at,end-at,&parsed);
         if (valid < 0) { garb_free(&parsed);return JS_EXCEPTION; }
         if (valid && equal(parsed.decl.name,parsed.decl.len,name) && (!important || parsed.decl.important)) {
             size_t colon = boundary(text,end,at,':');
@@ -152,9 +199,10 @@ static JSValue read(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *nod
            JS_NewStringLen(ctx,found ? text+first : "",found ? last-first : 0);
 }
 
-static JSValue write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
-                      const char *name, const char *value, const char *priority)
+static JSValue write(const Store *store, JSContext *ctx, const char *name, const char *value,
+                     const char *priority)
 {
+    os64_dom_t *dom = store->dom;
     size_t name_len = os64_strlen(name), value_len = os64_strlen(value);
     if (name_len == 0 || name_len > 128) return JS_UNDEFINED;
     for (size_t i = 0; i < name_len; i++)
@@ -162,10 +210,8 @@ static JSValue write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
               (name[i]>='A' && name[i]<='Z') || (i && name[i]>='0' && name[i]<='9'))) return JS_UNDEFINED;
     bool important = equal(priority,os64_strlen(priority),"important");
     if (*priority && !important && value_len != 0) return JS_UNDEFINED;
-    dom = d_owner(dom,node);
-    const os64_html_attr_t *attr = os64_html_attr(node,"style");
-    const char *old = attr != NULL ? attr->value : "";
-    size_t old_len = os64_strlen(old);
+    size_t old_len;
+    const char *old = store_text(store,&old_len);
     if (old_len > STYLE_MAX || value_len > STYLE_MAX || old_len + value_len + name_len + 16 > STYLE_MAX)
         return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
     // The declarations the new one takes the place of (covered): any whose
@@ -181,7 +227,7 @@ static JSValue write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     for (size_t at = 0; at < old_len;) {
         size_t end = boundary(old,old_len,at,';');
         garb_parsed_t parsed = {0};
-        int valid = parse(dom,ctx,old+at,end-at,&parsed);
+        int valid = parse(store,ctx,old+at,end-at,&parsed);
         Stands decl;
         bool replace = false;
         if (valid > 0 && !stands_for(dom,ctx,parsed.decl.name,parsed.decl.len,&decl)) valid = -1;
@@ -198,7 +244,7 @@ static JSValue write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
         os64_memcpy(text+used,name,name_len);used += name_len;text[used++] = ':';
         os64_memcpy(text+used,value,value_len);used += value_len;
         garb_parsed_t parsed = {0};
-        int valid = parse(dom,ctx,text+start,used-start,&parsed);
+        int valid = parse(store,ctx,text+start,used-start,&parsed);
         bool embedded_priority = parsed.decl.important;
         garb_free(&parsed);
         if (valid <= 0 || embedded_priority) { d_free(dom,text);return valid < 0 ? JS_EXCEPTION : JS_UNDEFINED; }
@@ -207,16 +253,17 @@ static JSValue write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *no
     }
     text[used] = '\0';
     if (!budget(dom,ctx)) { d_free(dom,text);return JS_EXCEPTION; }
-    int64_t status = d_set_attr(dom,node,"style",text,used,false);
+    JSValue status = store_set(store,ctx,text,used);
     d_free(dom,text);
-    if (status != OS64_HTML_OK) return d_page_error(ctx,status);
+    if (JS_IsException(status)) return status;
     return budget(dom,ctx) ? JS_UNDEFINED : JS_EXCEPTION;
 }
 
 JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, const char *name,
                       const char *value)
 {
-    return write(dom,ctx,node,name,value,"");
+    Store store = store_of_node(dom,node);
+    return write(&store,ctx,name,value,"");
 }
 
 /* THE LIST (CSSOM § The CSSStyleDeclaration Interface: the declarations,
@@ -224,16 +271,15 @@ JSValue d_style_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
  * as written and any other as the longhands it stands for (`margin: 0` is
  * margin-top, -right, -bottom and -left), each name once, at the place it
  * first appears. A name whose longhands libgarb cannot list is left out.
- * The style attribute is read again for every question, as classList reads
- * its attribute, so the text stays the one truth. The entry `want` is put
- * in `*out` as a string (none for UINT32_MAX, or one past the end); the
- * answer is the list's length, or -1 with an exception pending. */
-static int64_t listed(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node, uint32_t want, JSValue *out)
+ * The store is read again for every question, as classList reads its
+ * attribute. The entry `want` is put in `*out` as a string (none for
+ * UINT32_MAX, or one past the end); the answer is the list's length, or -1
+ * with an exception pending. */
+static int64_t listed(const Store *store, JSContext *ctx, uint32_t want, JSValue *out)
 {
-    dom = d_owner(dom,node);
-    const os64_html_attr_t *attr = os64_html_attr(node,"style");
-    const char *text = attr != NULL ? attr->value : "";
-    size_t len = os64_strlen(text);
+    os64_dom_t *dom = store->dom;
+    size_t len;
+    const char *text = store_text(store,&len);
     if (len > STYLE_MAX) { d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");return -1; }
     // The custom names met so far, end to end in `names`: together no
     // longer than the text they came from.
@@ -252,7 +298,7 @@ static int64_t listed(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *n
     for (size_t at = 0; at < len && count >= 0;) {
         size_t end = boundary(text,len,at,';');
         garb_parsed_t parsed = {0};
-        int valid = parse(dom,ctx,text+at,end-at,&parsed);
+        int valid = parse(store,ctx,text+at,end-at,&parsed);
         Stands s;
         if (valid > 0 && !stands_for(dom,ctx,parsed.decl.name,parsed.decl.len,&s)) valid = -1;
         if (valid < 0) {
@@ -307,7 +353,8 @@ static int style_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValu
     DValue *entry = style_receiver(ctx,object);
     if (entry == NULL) return -1;
     JSValue value = JS_UNDEFINED;
-    int64_t count = listed(entry->dom,ctx,entry->target,index,&value);
+    Store store = store_of(entry->dom,entry);
+    int64_t count = listed(&store,ctx,index,&value);
     if (count < 0 || JS_IsException(value)) { JS_FreeValue(ctx,value);return -1; }
     if (index >= count) return 0;
     if (desc == NULL) { JS_FreeValue(ctx,value);return 1; }
@@ -323,7 +370,8 @@ static int style_own_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *len
     DValue *entry = style_receiver(ctx,object);
     if (entry == NULL) return -1;
     JSValue none = JS_UNDEFINED;
-    int64_t count = listed(entry->dom,ctx,entry->target,UINT32_MAX,&none);
+    Store store = store_of(entry->dom,entry);
+    int64_t count = listed(&store,ctx,UINT32_MAX,&none);
     return count < 0 ? -1 : d_index_names(ctx,(size_t)count,table,length);
 }
 
@@ -362,9 +410,10 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
     if (entry == NULL) return JS_ThrowTypeError(ctx,"Expected an inline style object");
     if (!budget(dom,ctx)) return JS_EXCEPTION;
     bool set = (magic & D_SET) != 0; magic &= ~D_SET;
-    const os64_html_node_t *node = entry->target;
-    // An inline style belongs to no rule.
-    if (magic == S_PARENT) return JS_NULL;
+    Store store = store_of(dom,entry);
+    dom = store.dom;
+    // An inline style belongs to no rule; a rule's style to its rule.
+    if (magic == S_PARENT) return store.rule != NULL ? d_rule_parent(ctx,store.rule) : JS_NULL;
     if (magic == S_LENGTH || magic == S_ITEM) {
         // item(index) is WebIDL's unsigned long: wrapped, as ToUint32
         // wraps, and the empty string past the end (CSSOM).
@@ -376,17 +425,15 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
             index = (uint32_t)given;
         }
         JSValue value = JS_UNDEFINED;
-        int64_t count = listed(dom,ctx,node,index,&value);
+        int64_t count = listed(&store,ctx,index,&value);
         if (count < 0) { JS_FreeValue(ctx,value);return JS_EXCEPTION; }
         if (magic == S_LENGTH) return JS_NewInt64(ctx,count);
         return JS_IsUndefined(value) ? JS_NewString(ctx,"") : value;
     }
     if (magic == S_TEXT) {
         if (!set) {
-            dom = d_owner(dom,node);
-    const os64_html_attr_t *attr = os64_html_attr(node,"style");
-            const char *text = attr != NULL ? attr->value : "";
-            size_t length = os64_strlen(text);
+            size_t length;
+            const char *text = store_text(&store,&length);
             if (length > STYLE_MAX) return d_error(ctx,"QuotaExceededError","Inline style text quota exceeded");
             JSValue value = JS_NewStringLen(ctx,text,length);
             if (!JS_IsException(value) && !budget(dom,ctx)) { JS_FreeValue(ctx,value);return JS_EXCEPTION; }
@@ -394,10 +441,10 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
         }
         DString value = {0};
         if (!d_string(dom,ctx,argc > 0 ? argv[0] : JS_UNDEFINED,&value)) return JS_EXCEPTION;
-        int64_t status = value.length > STYLE_MAX ? -OS64_PAGE_REASON_TOO_LONG :
-            d_set_attr(dom,node,"style",value.data,value.length,false);
+        JSValue status = value.length > STYLE_MAX ? d_page_error(ctx,-OS64_PAGE_REASON_TOO_LONG) :
+            store_set(&store,ctx,value.data,value.length);
         d_string_free(dom,&value);
-        if (status != OS64_HTML_OK) return d_page_error(ctx,status);
+        if (JS_IsException(status)) return status;
         return budget(dom,ctx) ? JS_UNDEFINED : JS_EXCEPTION;
     }
     DString name = {0}, value = {0}, priority = {0};
@@ -410,18 +457,18 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc,
     }
     JSValue result;
     if (magic == S_REMOVE) {
-        result = read(dom,ctx,node,property,false);
+        result = read(&store,ctx,property,false);
         if (!JS_IsException(result)) {
-            JSValue changed = write(dom,ctx,node,property,"","");
+            JSValue changed = write(&store,ctx,property,"","");
             if (JS_IsException(changed)) { JS_FreeValue(ctx,result);result = changed; }
         }
-    } else if (!set && magic != S_SET) result = read(dom,ctx,node,property,magic == S_PRIORITY);
+    } else if (!set && magic != S_SET) result = read(&store,ctx,property,magic == S_PRIORITY);
     else {
         int value_at = magic == S_SET ? 1 : 0;
         if (argc <= value_at) result = JS_ThrowTypeError(ctx,"Missing CSS property value");
         else if (!d_string(dom,ctx,argv[value_at],&value)) result = JS_EXCEPTION;
         else if (magic == S_SET && argc > 2 && !d_string(dom,ctx,argv[2],&priority)) result = JS_EXCEPTION;
-        else result = write(dom,ctx,node,property,value.data,priority.data != NULL ? priority.data : "");
+        else result = write(&store,ctx,property,value.data,priority.data != NULL ? priority.data : "");
     }
     d_string_free(dom,&name);d_string_free(dom,&value);d_string_free(dom,&priority);
     return result;

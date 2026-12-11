@@ -120,7 +120,11 @@ garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, g
 // but for a closing bracket with nothing open, which is written as it
 // stood, not as garb_write_values's identifier: the rule's text sets
 // every value at the nesting the source had it at, so it closes nothing
-// there either.
+// there either. A `}` is the exception inside a block the writer writes
+// (a style rule's, a keyframe's, @font-face's): a declaration whose value
+// holds one outside every block of that value is left out, since written
+// it would close the block. No sheet's parse makes one there (the `}`
+// closes the block); a rule made by hand from parsed values can.
 // `how` is the reading a cascade of the sheet's document makes (its
 // quirks, its modern_off): what the rule's text holds is what that
 // reading keeps, so a text written for one reading is not lossless to

@@ -10,7 +10,11 @@
 // source is written to close nothing; a declaration is left out only
 // where the cascade passes it over or a later one in the same rule, read
 // and not waiting on var(), overrides it on every longhand; and what a
-// cascade does not read is not written. The one departure: a custom
+// cascade does not read is not written. A declaration whose value holds a
+// `}` outside every block of it is left out too: no sheet's parse makes
+// one (there the `}` closes the block), and in a rule made by hand from
+// parsed values it could not be written without closing the block it
+// stands in. The one departure: a custom
 // property whose value is not a <declaration-value> is left out, as
 // Syntax 3 says, where the cascade's reading still keeps it (DEBTS.md).
 
@@ -585,9 +589,22 @@ typedef enum { LEFT_OUT, KEPT_HELD, KEPT_READ } Kept;
 // the cascade's reading: DEBTS.md); a keyframe's when it is also
 // neither important, custom nor an animation longhand (add_keyframes); a
 // face's when add_face reads its descriptor. A custom property is HELD
-// when it holds var(), as a property is.
+// when it holds var(), as a property is. In every block, one whose value
+// holds a `}` outside every block of the value is left out (the header
+// says why); a `)` or `]` there is written as it stood, since it closes
+// nothing a `{` opened.
+static bool closes_block(const garb_decl_t *d)
+{
+    for (int32_t i = 0; i < d->nvalue; i++)
+        if (d->value[i].kind == GARB_UNMATCHED && d->value[i].open == '}')
+            return true;
+    return false;
+}
+
 static Kept kept(Writer *w, const garb_decl_t *d, DeclsFor what)
 {
+    if (closes_block(d))
+        return LEFT_OUT;
     if (what == FOR_FACE)
         return garb_face_descriptor(d->name, d->len) ? KEPT_READ : LEFT_OUT;
     bool easing;
