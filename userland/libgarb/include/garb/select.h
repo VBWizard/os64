@@ -63,6 +63,19 @@ typedef enum {
 garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t *prelude,
                                        int32_t n, os64_html_quirks_t quirks, bool modern_off);
 
+// A parsed list as CSS text, as CSSOM writes a rule's selectorText, which
+// garb_selectors_parse reads back to a list that matches what this one
+// matches: selectors joined by `, `, combinators spaced (`a > b`), names
+// escaped where they need it, an attribute's value a string (`[a="x"]`),
+// a pseudo-class named in lowercase as libgarb knows it, a pseudo-element
+// as `::name` where it stood, An+B as Syntax 3 § 9.1 writes it (`2n+1`).
+// What the parse discarded is not written: the selectors a forgiving list
+// (:is, :where) dropped, and the `*|` of a type selector (`*|a` is `a`,
+// since no @namespace is read and so there is no default namespace). Like
+// snprintf: answers the whole length, writes what fits in `cap` and a
+// NUL. Allocates nothing.
+size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap);
+
 // Dependencies include nested functional selectors. `ancestors`: a :has()
 // in its rule's subject, whose match a change can turn on any ancestor of
 // the change (its argument looks down from the element it tests);

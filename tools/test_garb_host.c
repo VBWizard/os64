@@ -1232,6 +1232,12 @@ static int sweep_grown_lists(void)
     return failures;
 }
 
+// The page the sweep's cascades are read over (s_sweep_doc).
+static const char kSweepPage[] =
+    "<!doctype html><html><body class=panel><div id=main class='item x' data-state=open>"
+    "<div class=title style='color: red; --pad: 3px; margin: var(--pad)'>t</div>"
+    "<a href=/>link</a><div class=grid>g</div><p class=card>c</div>";
+
 static int sweep(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -1240,13 +1246,9 @@ static int sweep(const char *path)
     static char text[1 << 20];
     size_t len = fread(text, 1, sizeof(text), f);
     fclose(f);
-    static const char kPage[] =
-        "<!doctype html><html><body class=panel><div id=main class='item x' data-state=open>"
-        "<div class=title style='color: red; --pad: 3px; margin: var(--pad)'>t</div>"
-        "<a href=/>link</a><div class=grid>g</div><p class=card>c</div>";
     os64_html_options_t opt = os64_html_options_default();
     os64_html_parser_t *hp = os64_html_parser_new(&opt);
-    os64_html_parser_feed(hp, kPage, sizeof(kPage) - 1);
+    os64_html_parser_feed(hp, kSweepPage, sizeof(kSweepPage) - 1);
     s_sweep_doc = os64_html_parser_finish(hp);
     s_live_base = live;
     int failures = sweep_text(path, text, len);
@@ -2268,6 +2270,7 @@ static int media_depth(void)
 #include "test_garb_updates.inc"
 #include "test_garb_shadow.inc"
 #include "test_garb_oracle.inc"
+#include "test_garb_writers.inc"
 
 // CSS.supports's doors (garb_supports, garb_supports_property): the same
 // judgment as a sheet's @supports, in both of CSSOM's forms, the second
@@ -2371,6 +2374,8 @@ int main(int argc, char **argv)
         return timing();
     if (argc == 3 && strcmp(argv[1], "--sweep") == 0)
         return sweep(argv[2]);
+    if (argc == 2 && strcmp(argv[1], "--writers") == 0)
+        return writers();
     if (argc != 2) {
         fprintf(stderr, "usage: garb_driver MODE < records | --sweep FILE\n");
         return 2;
@@ -2403,6 +2408,14 @@ int main(int argc, char **argv)
             cascade(text, len, pabsent ? NULL : protocol, CASCADE_FACES);
         else if (strcmp(argv[1], "select") == 0)
             select_page(text, len, protocol);
+        else if (strcmp(argv[1], "roundtrip") == 0)
+            write_roundtrip(text, len);
+        else if (strcmp(argv[1], "rule-roundtrip") == 0)
+            write_rule_roundtrip(text, len);
+        else if (strcmp(argv[1], "anb-write") == 0)
+            write_an_plus_b_mode(text, len);
+        else if (strcmp(argv[1], "sheet-write") == 0)
+            write_sheet_mode(text, len, pabsent ? NULL : protocol, plen);
         else
             one(argv[1], text, len, pabsent ? NULL : protocol, eabsent ? NULL : environment);
         fflush(stdout);

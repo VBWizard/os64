@@ -127,4 +127,57 @@ void garb_format_double(char *b, size_t cap, double v);
 // spends it.
 bool p_push(Parse *p, void **list, int32_t *n, int32_t *cap, size_t size, const void *item);
 
+// ── Writing CSS text (write.c) ──────────────────────────────────────────
+//
+// Text goes into a caller's buffer with snprintf's contract: `len` counts
+// every byte asked for, the bytes that fit in `cap` less one are stored,
+// and garb_out_finish stores the NUL and answers `len`.
+typedef struct {
+    char *out;
+    size_t cap, len;
+} garb_out_t;
+
+void garb_out_bytes(garb_out_t *o, const char *s, size_t n);
+void garb_out_text(garb_out_t *o, const char *s);
+// CSSOM's serialize an identifier.
+void garb_out_ident(garb_out_t *o, const char *s, size_t n);
+// CSSOM's serialize a string: in double quotes.
+void garb_out_string(garb_out_t *o, const char *s, size_t n);
+void garb_out_int(garb_out_t *o, int64_t v);
+// Component values, as garb_write_values writes them, starting fresh: no
+// comment is owed to what `o` held before. `as_stood`: the caller's text
+// sets each value at the nesting the source had it at, so an unmatched
+// closer outside every block is written as it stood, not escaped as
+// garb_write_values escapes it for a text that may be put anywhere.
+void garb_out_values(garb_out_t *o, const garb_value_t *v, int32_t n, bool as_stood);
+size_t garb_out_finish(garb_out_t *o);
+
+// ── What the cascade reads, shared with the writer (cascade.c) ──────────
+
+#include "garb/cascade.h"
+
+// How deep grouping rules nest before the cascade reads no further (and
+// says it is incomplete); garb_rule_write refuses a rule nested deeper.
+#define GARB_NEST_MAX 16
+
+// garb_selectors_write, into `o`.
+void garb_out_selectors(garb_out_t *o, const garb_selectors_t *list);
+
+// garb_rule_kind, handing back a style rule's selector list in `*sel`
+// (NULL for any other kind) for a reader that keeps it.
+garb_rule_kind_t garb_rule_kind_sel(garb_parsed_t *owner, const garb_rule_t *r, garb_reading_t how,
+                                    garb_selectors_t **sel);
+// Whether a custom property's value is a <declaration-value> (Syntax 3
+// § 8.2).
+bool garb_declaration_value(const garb_decl_t *d);
+// A keyframe's selector: how many offsets it names, `from`, `to` or a
+// percentage in [0%, 100%] comma-separated; 0 when it is anything else.
+// The first `cap` are stored in `at` as fractions when `at` is not NULL.
+int32_t garb_key_offsets(const garb_value_t *v, int32_t n, double *at, int32_t cap);
+// Whether a keyframe drops a declaration: an Animations 1 longhand but its
+// timing function, which is the keyframe's easing (`*easing`).
+bool garb_key_dropped(const garb_decl_t *d, bool modern_off, bool *easing);
+// Whether @font-face's reader reads a descriptor of this name.
+bool garb_face_descriptor(const char *name, size_t len);
+
 #endif

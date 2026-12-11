@@ -33,6 +33,7 @@ typedef struct {
     const char *name;           // TYPE, ID, CLASS, ATTR: the name
     size_t len;
     bool no_ns;                 // `|E`, `[|a]`: in no namespace
+    uint8_t pname;              // PSEUDO: its name, an index into kPseudoClasses
     AOp op;
     const char *value;          // ATTR
     size_t vlen;
@@ -58,6 +59,9 @@ typedef struct {
     garb_pseudo_t pseudo;
     uint32_t a, b, c3;          // specificity
     Comb relative;              // :has()'s leading combinator; C_NONE elsewhere
+    // How many of the last compound's simple selectors stand before its
+    // pseudo-element (the user-action classes may stand after it).
+    int32_t pseudo_at;
 } Complex;
 
 struct List {
@@ -313,46 +317,73 @@ static List *one_compound(Cur *outer, const garb_value_t *v, int32_t n)
     return l != NULL && l->n == 1 && l->v[0].n == 1 ? l : NULL;
 }
 
+static const struct {
+    const char *name;
+    garb_pseudo_t which;
+} kPseudoElements[] = {
+    {"before", GARB_PSEUDO_BEFORE}, {"after", GARB_PSEUDO_AFTER},
+    {"first-line", GARB_PSEUDO_FIRST_LINE}, {"first-letter", GARB_PSEUDO_FIRST_LETTER},
+    {"marker", GARB_PSEUDO_MARKER}, {"placeholder", GARB_PSEUDO_PLACEHOLDER},
+    {"selection", GARB_PSEUDO_SELECTION}, {"backdrop", GARB_PSEUDO_BACKDROP},
+};
+
 static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out)
 {
-    static const struct { const char *name; garb_pseudo_t which; } kNames[] = {
-        {"before", GARB_PSEUDO_BEFORE}, {"after", GARB_PSEUDO_AFTER},
-        {"first-line", GARB_PSEUDO_FIRST_LINE}, {"first-letter", GARB_PSEUDO_FIRST_LETTER},
-        {"marker", GARB_PSEUDO_MARKER}, {"placeholder", GARB_PSEUDO_PLACEHOLDER},
-        {"selection", GARB_PSEUDO_SELECTION}, {"backdrop", GARB_PSEUDO_BACKDROP},
-    };
-    for (size_t k = 0; k < sizeof(kNames) / sizeof(kNames[0]); k++)
-        if (ascii_ieq(s, n, kNames[k].name)) {
-            *out = kNames[k].which;
+    for (size_t k = 0; k < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); k++)
+        if (ascii_ieq(s, n, kPseudoElements[k].name)) {
+            *out = kPseudoElements[k].which;
             return true;
         }
     return false;
 }
 
-static bool pseudo_class_named(const char *s, size_t n, PKind *out)
+// The pseudo-class names libgarb reads, plain (`:hover`) and functional
+// (`:not(…)`). Several names may share a kind, so a pseudo-class keeps its
+// name's index (Simple.pname), which is how garb_selectors_write names it.
+static const struct {
+    const char *name;
+    PKind kind;
+    bool function;
+} kPseudoClasses[] = {
+    {"root", P_ROOT, false}, {"first-child", P_FIRST_CHILD, false}, {"last-child", P_LAST_CHILD, false},
+    {"only-child", P_ONLY_CHILD, false}, {"first-of-type", P_FIRST_OF_TYPE, false},
+    {"last-of-type", P_LAST_OF_TYPE, false}, {"only-of-type", P_ONLY_OF_TYPE, false}, {"empty", P_EMPTY, false},
+    {"link", P_LINK, false}, {"any-link", P_ANY_LINK, false}, {"visited", P_NEVER, false},
+    {"hover", P_USER_ACTION, false}, {"active", P_USER_ACTION, false}, {"focus", P_USER_ACTION, false},
+    {"focus-within", P_USER_ACTION, false}, {"focus-visible", P_USER_ACTION, false},
+    {"target", P_NEVER, false}, {"indeterminate", P_NEVER, false},
+    {"enabled", P_ENABLED, false},
+    {"disabled", P_DISABLED, false}, {"checked", P_CHECKED, false}, {"required", P_REQUIRED, false},
+    {"optional", P_OPTIONAL, false}, {"read-only", P_READ_ONLY, false}, {"read-write", P_READ_WRITE, false},
+    {"defined", P_DEFINED, false}, {"scope", P_SCOPE, false}, {"host", P_HOST, false},
+    // The Fullscreen API's element, and the prefixed name Chrome and
+    // Safari still answer to (pages written for them use it).
+    {"fullscreen", P_FULLSCREEN, false}, {"-webkit-full-screen", P_FULLSCREEN, false},
+    {"not", P_NOT, true}, {"is", P_IS, true}, {"where", P_WHERE, true}, {"matches", P_IS, true},
+    {"any", P_IS, true}, {"host", P_HOST, true}, {"has", P_HAS, true}, {"nth-child", P_NTH_CHILD, true},
+    {"nth-last-child", P_NTH_LAST_CHILD, true}, {"nth-of-type", P_NTH_OF_TYPE, true},
+    {"nth-last-of-type", P_NTH_LAST_OF_TYPE, true}, {"lang", P_LANG, true}, {"dir", P_DIR, true},
+};
+_Static_assert(sizeof(kPseudoClasses) / sizeof(kPseudoClasses[0]) <= 256, "Simple.pname is a byte");
+
+// The index of a pseudo-class's name among the plain or the functional
+// ones; -1 when libgarb does not read it.
+static int pseudo_class_index(const char *s, size_t n, bool function)
 {
-    static const struct { const char *name; PKind kind; } kNames[] = {
-        {"root", P_ROOT}, {"first-child", P_FIRST_CHILD}, {"last-child", P_LAST_CHILD},
-        {"only-child", P_ONLY_CHILD}, {"first-of-type", P_FIRST_OF_TYPE},
-        {"last-of-type", P_LAST_OF_TYPE}, {"only-of-type", P_ONLY_OF_TYPE}, {"empty", P_EMPTY},
-        {"link", P_LINK}, {"any-link", P_ANY_LINK}, {"visited", P_NEVER},
-        {"hover", P_USER_ACTION}, {"active", P_USER_ACTION}, {"focus", P_USER_ACTION},
-        {"focus-within", P_USER_ACTION}, {"focus-visible", P_USER_ACTION},
-        {"target", P_NEVER}, {"indeterminate", P_NEVER},
-        {"enabled", P_ENABLED},
-        {"disabled", P_DISABLED}, {"checked", P_CHECKED}, {"required", P_REQUIRED},
-        {"optional", P_OPTIONAL}, {"read-only", P_READ_ONLY}, {"read-write", P_READ_WRITE},
-        {"defined", P_DEFINED}, {"scope", P_SCOPE}, {"host", P_HOST},
-        // The Fullscreen API's element, and the prefixed name Chrome and
-        // Safari still answer to (pages written for them use it).
-        {"fullscreen", P_FULLSCREEN}, {"-webkit-full-screen", P_FULLSCREEN},
-    };
-    for (size_t k = 0; k < sizeof(kNames) / sizeof(kNames[0]); k++)
-        if (ascii_ieq(s, n, kNames[k].name)) {
-            *out = kNames[k].kind;
-            return true;
-        }
-    return false;
+    for (size_t k = 0; k < sizeof(kPseudoClasses) / sizeof(kPseudoClasses[0]); k++)
+        if (kPseudoClasses[k].function == function && ascii_ieq(s, n, kPseudoClasses[k].name))
+            return (int)k;
+    return -1;
+}
+
+static bool pseudo_class_named(const char *s, size_t n, Simple *out)
+{
+    int k = pseudo_class_index(s, n, false);
+    if (k < 0)
+        return false;
+    out->pseudo = kPseudoClasses[k].kind;
+    out->pname = (uint8_t)k;
+    return true;
 }
 
 // `[ … ]`, its contents.
@@ -433,6 +464,10 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
     s->kind = S_PSEUDO;
     const char *name = f->text;
     size_t len = f->len;
+    int k = pseudo_class_index(name, len, true);
+    if (k < 0)
+        return false;
+    s->pname = (uint8_t)k;
     if (ascii_ieq(name, len, "not") || ascii_ieq(name, len, "is") ||
         ascii_ieq(name, len, "where") || ascii_ieq(name, len, "matches") ||
         ascii_ieq(name, len, "any")) {
@@ -480,8 +515,9 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
     return false;
 }
 
-// One compound selector. False when none was there or it is invalid.
-static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
+// One compound selector. False when none was there or it is invalid. A
+// pseudo-element sets `*pseudo`, and `*pseudo_at` to where it stands.
+static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t *pseudo_at)
 {
     const garb_value_t *t = peek(c, 0);
     // The type selector, with its namespace prefix if any.
@@ -567,6 +603,7 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
                 if (w == NULL || w->kind != GARB_IDENT || *pseudo != GARB_PSEUDO_NONE ||
                     !pseudo_element_named(w->text, w->len, pseudo))
                     return false;
+                *pseudo_at = cp->n;
                 c->i += 3;
                 any = true;
                 continue;
@@ -583,12 +620,13 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
                     if (*pseudo != GARB_PSEUDO_NONE)
                         return false;
                     *pseudo = legacy;
+                    *pseudo_at = cp->n;
                     c->i += 2;
                     any = true;
                     continue;
                 }
                 s.kind = S_PSEUDO;
-                if (!pseudo_class_named(u->text, u->len, &s.pseudo))
+                if (!pseudo_class_named(u->text, u->len, &s))
                     return false;
                 // After a pseudo-element only the user-action classes may
                 // follow, and they never match here.
@@ -695,7 +733,7 @@ static bool parse_complex(Cur *c, bool relative, Complex *x)
     for (;;) {
         Compound cp = {0};
         cp.left = next;
-        if (!parse_compound(c, &cp, &x->pseudo))
+        if (!parse_compound(c, &cp, &x->pseudo, &x->pseudo_at))
             return false;
         if (!p_push(c->p, (void **)&x->c, &x->n, &x->cap, sizeof(cp), &cp))
             return false;
@@ -776,6 +814,168 @@ garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t 
 int32_t garb_selectors_count(const garb_selectors_t *list)
 {
     return list != NULL ? list->list.n : 0;
+}
+
+// ── Writing a list back (garb_selectors_write) ──────────────────────────
+
+static void write_list(garb_out_t *o, const List *l);
+
+static const char *combinator_text(Comb comb)
+{
+    switch (comb) {
+    case C_CHILD: return " > ";
+    case C_NEXT: return " + ";
+    case C_SUBSEQUENT: return " ~ ";
+    default: return " ";
+    }
+}
+
+// An+B as Syntax 3 § 9.1 writes it: `odd` is `2n+1`, `even` `2n`.
+static void write_an_plus_b(garb_out_t *o, int32_t a, int32_t b)
+{
+    if (a == 0) {
+        garb_out_int(o, b);
+        return;
+    }
+    if (a == 1)
+        garb_out_text(o, "n");
+    else if (a == -1)
+        garb_out_text(o, "-n");
+    else {
+        garb_out_int(o, a);
+        garb_out_text(o, "n");
+    }
+    if (b > 0) {
+        garb_out_text(o, "+");
+        garb_out_int(o, b);
+    } else if (b < 0) {
+        garb_out_int(o, b);
+    }
+}
+
+static void write_simple(garb_out_t *o, const Simple *s)
+{
+    static const char *const kOps[] = {"", "=", "~=", "|=", "^=", "$=", "*="};
+    switch (s->kind) {
+    case S_TYPE:
+    case S_UNIVERSAL:
+        // `|E` is in no namespace; `*|E` and `E` are the same selector here
+        // (no @namespace is read, so there is no default namespace).
+        if (s->no_ns)
+            garb_out_text(o, "|");
+        if (s->kind == S_TYPE)
+            garb_out_ident(o, s->name, s->len);
+        else
+            garb_out_text(o, "*");
+        return;
+    case S_ID:
+        garb_out_text(o, "#");
+        garb_out_ident(o, s->name, s->len);
+        return;
+    case S_CLASS:
+        garb_out_text(o, ".");
+        garb_out_ident(o, s->name, s->len);
+        return;
+    case S_ATTR:
+        // `[a]` and `[|a]` both name an attribute in no namespace; `[*|a]`
+        // names it in any, which matches what `[a]` does not (xlink:href).
+        garb_out_text(o, s->no_ns ? "[" : "[*|");
+        garb_out_ident(o, s->name, s->len);
+        if (s->op != A_EXISTS) {
+            garb_out_text(o, kOps[s->op]);
+            garb_out_string(o, s->value, s->vlen);
+            if (s->ci >= 0)
+                garb_out_text(o, s->ci ? " i" : " s");
+        }
+        garb_out_text(o, "]");
+        return;
+    case S_PSEUDO:
+        break;
+    }
+    if (s->pseudo == P_SLOTTED) {
+        garb_out_text(o, "::slotted(");
+        write_list(o, s->list);
+        garb_out_text(o, ")");
+        return;
+    }
+    garb_out_text(o, ":");
+    garb_out_text(o, kPseudoClasses[s->pname].name);
+    if (!kPseudoClasses[s->pname].function)
+        return;
+    garb_out_text(o, "(");
+    switch (s->pseudo) {
+    case P_NTH_CHILD:
+    case P_NTH_LAST_CHILD:
+    case P_NTH_OF_TYPE:
+    case P_NTH_LAST_OF_TYPE:
+        write_an_plus_b(o, s->a, s->b);
+        if (s->list != NULL) {
+            garb_out_text(o, " of ");
+            write_list(o, s->list);
+        }
+        break;
+    case P_LANG:
+    case P_DIR: {
+        int32_t a = 0, b = s->nargs;
+        while (a < b && s->args[a].kind == GARB_WHITESPACE)
+            a++;
+        while (b > a && s->args[b - 1].kind == GARB_WHITESPACE)
+            b--;
+        // Inside the parentheses written here, as they were in the source:
+        // an unmatched closer among them is written as it stood.
+        garb_out_values(o, s->args + a, b - a, true);
+        break;
+    }
+    default:
+        write_list(o, s->list);
+        break;
+    }
+    garb_out_text(o, ")");
+}
+
+static void write_complex(garb_out_t *o, const Complex *x)
+{
+    if (x->relative != C_NONE && x->relative != C_DESCENDANT) {
+        garb_out_text(o, combinator_text(x->relative) + 1);
+    }
+    for (int32_t k = 0; k < x->n; k++) {
+        const Compound *cp = &x->c[k];
+        if (k > 0)
+            garb_out_text(o, combinator_text(cp->left));
+        bool element = k == x->n - 1 && x->pseudo != GARB_PSEUDO_NONE && x->pseudo != GARB_PSEUDO_SLOTTED;
+        for (int32_t j = 0; j <= cp->n; j++) {
+            if (element && j == x->pseudo_at)
+                for (size_t e = 0; e < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); e++)
+                    if (kPseudoElements[e].which == x->pseudo) {
+                        garb_out_text(o, "::");
+                        garb_out_text(o, kPseudoElements[e].name);
+                    }
+            if (j < cp->n)
+                write_simple(o, &cp->s[j]);
+        }
+    }
+}
+
+static void write_list(garb_out_t *o, const List *l)
+{
+    for (int32_t i = 0; l != NULL && i < l->n; i++) {
+        if (i > 0)
+            garb_out_text(o, ", ");
+        write_complex(o, &l->v[i]);
+    }
+}
+
+void garb_out_selectors(garb_out_t *o, const garb_selectors_t *list)
+{
+    if (list != NULL)
+        write_list(o, &list->list);
+}
+
+size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap)
+{
+    garb_out_t o = {out, cap, 0};
+    garb_out_selectors(&o, list);
+    return garb_out_finish(&o);
 }
 
 static uint32_t cap1023(uint32_t v)

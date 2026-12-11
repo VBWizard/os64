@@ -68,6 +68,83 @@ typedef struct {
 // how many there are and writes at most `cap` of them.
 int32_t garb_sheet_imports(const garb_parsed_t *sheet, garb_import_t *out, int32_t cap);
 
+// Which rule `rule` is to the cascade: the test a cascade applies when it
+// reads a sheet's rules, the same code, so a list of a sheet's rules and the
+// cascade cannot disagree about what counts. A style rule has a block and a
+// selector list that parses; @media and @supports have a block; @layer has
+// one (a block) or none (a statement); @import has none and an address;
+// @font-face has a block and no prelude; @keyframes (and
+// @-webkit-keyframes) a block and a name. Anything else, and a style rule
+// whose selectors do not parse, is NONE. @charset is CHARSET whatever it
+// holds: the decoder read it, and no cascade reads it again.
+//
+// Deciding a style rule parses its selectors into `owner`'s arena (the
+// rule's parse, or a result of the caller's that outlives the answer); no
+// other kind allocates. SHORT: that parse ran out of memory, and `owner`
+// is marked incomplete.
+typedef enum {
+    GARB_RULE_NONE,
+    GARB_RULE_STYLE,
+    GARB_RULE_MEDIA,
+    GARB_RULE_SUPPORTS,
+    GARB_RULE_LAYER_BLOCK,
+    GARB_RULE_LAYER_STATEMENT,
+    GARB_RULE_IMPORT,
+    GARB_RULE_FONT_FACE,
+    GARB_RULE_KEYFRAMES,
+    GARB_RULE_CHARSET,
+    GARB_RULE_SHORT,
+} garb_rule_kind_t;
+garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how);
+
+// A rule as text that a cascade reads as it reads the rule, laid out as
+// CSSOM writes a rule's cssText (SHEET_RULES.md § 4): LOSSLESS TO THE
+// CASCADE, so a sheet can be read from its rules' texts in place of its
+// own. What a cascade passes over is left out: a declaration the cascade
+// drops (one it cannot read), a custom property whose value is not a
+// <declaration-value> (Syntax 3 makes it invalid; the cascade's own
+// reading of one is more lenient, DEBTS.md), one a later declaration of
+// the same name in the same rule overrides on every longhand, when that
+// later one is read and not held waiting on var() (a reader that cannot
+// replace it may fall back to the earlier, so both are kept; the one that
+// stays is where it stood; in a block of more than 1,024 declarations
+// none is left out for this, since finding them costs each declaration a
+// look at every later one, and a text holding one a later one overrides
+// is lossless), a rule a style rule holds (the cascade reads
+// a style rule's declarations alone), and a rule a grouping rule holds
+// whose kind is NONE, @import or @charset. In @font-face, every
+// declaration of a descriptor the cascade reads is written, since the
+// cascade keeps the last one it can read; in @keyframes the keyframes the
+// cascade keeps, `from` and `to` as `0%` and `100%`. Values, numbers
+// included, are written as the source wrote them (garb_write_values),
+// but for a closing bracket with nothing open, which is written as it
+// stood, not as garb_write_values's identifier: the rule's text sets
+// every value at the nesting the source had it at, so it closes nothing
+// there either.
+// `how` is the reading a cascade of the sheet's document makes (its
+// quirks, its modern_off): what the rule's text holds is what that
+// reading keeps, so a text written for one reading is not lossless to
+// another.
+//
+// Reading the rule's blocks, selectors and declarations ALLOCATES IN
+// `owner`'S ARENA, as a cascade's readers do: `owner` is the parse the rule
+// came from, or a result of the caller's that outlives the call. Each
+// call reads them again, so a caller that writes many rules pays for each
+// (a buffer kept and grown by the caller costs one call a rule, not two).
+// The writing itself allocates nothing. `owner->incomplete` is cleared for
+// the call and set again after it to what it was or what the call made
+// it, since a read reports running short only through that mark.
+//
+// GARB_OK: `*len` is the whole text's length, and `out` has what fits in
+// `cap` and a NUL (snprintf's contract); call again with more room when
+// `*len >= cap`. GARB_NO_MEMORY: a read came back short; `*len` is 0,
+// `out` is empty, `owner` is marked incomplete. GARB_INVALID: the rule's
+// kind is NONE. GARB_TOO_BIG: grouping rules nest deeper than the
+// cascade reads (and it says it is incomplete), so no text says what it
+// read.
+garb_status_t garb_rule_write(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how, char *out,
+                              size_t cap, size_t *len);
+
 // One sheet, in cascade order: a parse the caller owns (it must outlive
 // the cascade, which never writes to it), and the `media` its element
 // gave, or NULL. An imported sheet comes BEFORE the sheet importing it —

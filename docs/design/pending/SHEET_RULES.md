@@ -1,0 +1,238 @@
+# A style sheet's rules (SHEET_RULES.md, design state)
+
+Fable, 2026-12-10. Approved in outline by Chris the same day ("Lets do
+it"). This file ships as `docs/design/pending/SHEET_RULES.md` with the
+first slice's code. Values about other browsers are from the kit's
+`frames/captures/sheet-rules/RESULT.md` (Firefox 161), never from memory.
+
+## 1. Why
+
+libdom's CSSStyleSheet says what it is and nothing of what it holds
+(`sheets.c`; DEBTS "A style sheet says what it is, not what it holds"). Two
+things a search page does at load need what it holds, and each failure is
+an exception that takes a module's start with it:
+
+- **A sanitizer** makes a document (`createHTMLDocument`), puts a `style`
+  in its head, and does `sheet.insertRule(text, 0)`; if `cssRules.length`
+  is 1 and `cssRules[0] instanceof CSSStyleRule` it takes
+  `cssRules[0].cssText` as the safe form of the text. Nothing is painted.
+- **A late-CSS check** reads the last rule of a `style` it just appended:
+  `instanceof CSSStyleRule && selectorText === "sentinel"`.
+
+Two more uses on the same page need the page to FOLLOW a change:
+`sheet.insertRule(text, sheet.cssRules.length)` into a live sheet, and
+`rule.style[name] = value` on a rule just inserted.
+
+## 2. What is built, and what is not
+
+Built (three slices, § 7):
+
+- `CSSStyleSheet`: `cssRules`, `rules` (the same list), `insertRule`,
+  `deleteRule`, for a `style` element's sheet and a constructed sheet.
+- `CSSRuleList`: `length`, `item`, indices, iteration.
+- `CSSRule`: `cssText` (reads; a write does nothing), `type`,
+  `parentStyleSheet`, `parentRule`, the type constants.
+- `CSSStyleRule`: `selectorText` (reads and writes), `style`.
+- One interface for each at-rule the cascade reads (`@media`, `@supports`,
+  `@layer` block and statement, `@import`, `@font-face`, `@keyframes`), so
+  `instanceof` and `type` answer truthfully, with `cssText` and the parent
+  links and nothing else.
+- The page's cascade follows a sheet a script changed.
+
+Not built; each gets a DEBTS row with the slice that leaves it:
+
+- A linked sheet's rules. libdom has none of its text. Its `cssRules`,
+  `insertRule` and `deleteRule` throw SecurityError, which is what a page
+  already meets on every sheet from another origin.
+- The inside of a grouping rule (`cssRules`, `insertRule`, `media`,
+  `conditionText`), a keyframes rule's keyframes, an import's `href`.
+- Canonical values: `#F00` reads back as written, not `rgb(255, 0, 0)`;
+  `margin: 0` not `0px`; shorthands are not collapsed. This is libdom's
+  standing rule for an inline style (DEBTS "An inline style keeps its text
+  as written"), and a rule's declarations follow it.
+- `addRule`, `removeRule`, the `disabled` setter, `sheet.media`.
+- A rule kind the cascade does not read (`@container`, `@page`,
+  `@namespace`, `@property`) is not in the list and `insertRule` refuses it
+  with SyntaxError, as it refuses an at-rule no browser knows. The list
+  holds what the engine honours.
+
+## 3. The design in one paragraph
+
+A sheet's rules are TEXT, one canonical string a rule, held by libdom on
+the sheet's record; nothing parsed is kept. The strings are made the first
+time a script asks for the rules, by parsing the sheet's text with libgarb
+and writing each top-level rule back out. `insertRule` parses its argument
+as exactly one rule, refuses anything else, and stores what libgarb writes
+back, so a rule's text is always whole: every block, function, string and
+URL closed by the writer, whatever the input left open. That property is
+the sanitizer's whole reason for asking. A sheet a script has CHANGED hands
+the host its rules joined as one text, with a generation, and the host
+parses that in place of the element's own text: the same contract a
+constructed sheet already has (`adopted.c`, `os64_dom_adopted`).
+
+Rejected: keeping libgarb's parse alive per sheet and editing it in place
+(the parse is an arena of up to 96 MiB a sheet, built to be read once and
+freed; the cascade keys its kept read on a parse's serial); and holding
+source ranges into the element's text (a second kind of rule beside the
+inserted ones, and the unclosed last rule of a sheet would swallow
+whatever was joined after it).
+
+## 4. libgarb: three pure additions (slice SR.1)
+
+1. **`garb_write_values`**: component values to CSS text (CSS Syntax § 9):
+   identifiers and hashes escaped, strings double-quoted and escaped,
+   URLs as `url("…")`, every function and block closed, a run of white
+   space one space. A NUMBER IS WRITTEN AS IT WAS WRITTEN (the token keeps
+   its source): `garb_css_number` rounds to six significant digits, and a
+   rule's text is what the cascade reads next (§ 3), so `z-index:
+   2147483647` must come back as itself. The property the suite holds:
+   parsing what it wrote gives the values it was given.
+2. **`garb_selectors_write`** (select.c, where the parsed selector is):
+   a selector list as CSSOM writes it, by the table in the capture
+   (`a, b > c`, `A:hover`, `a[href="x"]`, `li:nth-child(2n+1)`,
+   `a:not(.b, .c)`, `.a\:b`, `#\31 23`).
+3. **`garb_rule_kind`**: which rule this is to the cascade (style, media,
+   supports, layer block, layer statement, import, font-face, keyframes,
+   charset, or not a rule the cascade reads), asked with the same reading
+   options the cascade uses, and from the same test the cascade applies, so
+   the list and the cascade cannot disagree about what counts.
+
+And one composed of them, **`garb_rule_write`**: a rule's canonical text.
+A style rule is `<selectors> { <declarations> }` (`a { }` when empty), a
+declaration `name: value;` with ` !important` before the semicolon, the
+name lowercased unless it is a custom property. A declaration libgarb
+would not read (`garb_read_declaration`, the test `style.c` applies) is
+left out; a later declaration of the same name replaces an earlier one
+when it is READ, sets every longhand the earlier one sets and is not
+less important (the cascade could never apply the earlier one). One HELD
+waiting on var() never replaces an earlier one: a reader that cannot
+replace its var() may fall back to the earlier (a keyframe's does), and
+keeping both is always lossless where leaving one out only ever tidies;
+a held earlier one under a read later one is left out. Finding the
+earlier ones costs each declaration a look at every later one, so a
+block of more than 1,024 declarations (`TIDY_MAX`, write.c) is written
+with every declaration it keeps and none left out: past the limit a
+rule's text may hold one a later one overrides, which is lossless, and
+no index by name is built to avoid it. Values are
+written by `garb_write_values`'s rules but for a closing bracket that
+closed nothing in the source, which a rule's text writes as it stood
+(`garb_write_values` writes it `\)`, since its text may be put anywhere):
+the rule's text sets every value at the nesting the source had it at, so
+the bracket closes nothing there either. A custom
+property whose value is not a `<declaration-value>` is left out too, as
+Syntax 3 says, where the cascade still reads one (DEBTS.md). A
+grouping rule's rules are written inside it in the capture's layout. Rules
+nested in a STYLE rule are left out: the cascade does not read them
+(GARB.md § Booked, CSS Nesting), and the writer follows the cascade.
+
+**The rule all four keep: the writer is LOSSLESS TO THE CASCADE.** A
+cascade reading what was written reads what it read from the original.
+SR.3 hands a changed sheet's written text to the cascade in place of the
+element's own, so anything the cascade honours and the writer drops or
+rounds is a page that changes when a script inserts one unrelated rule.
+The suite holds it over whole sheets, not only over single rules.
+
+Host suite beside the css-parsing-tests harness, with mutants, in the
+slice's own PR.
+
+## 5. libdom (slice SR.2)
+
+### 5.1 The records
+
+On a sheet's record (`DValueMore`), beside `constructed`:
+
+    DSheetRules { DRule **rule; size_t n, cap;      the list, in order
+                  uint64_t generation;               moves at each change
+                  bool changed;                      a script changed it
+                  char *joined; size_t joined_len;   the host's text, made
+                  uint64_t joined_generation; }      when asked, kept
+    DRule { kind; char *text; size_t len;            canonical, whole
+            DSheet *sheet;                           NULL once taken out
+            DValue *wrapper, *style; }               made when first asked
+
+A rule's wrapper is made the first time a script reaches it and kept while
+the rule is in the list, so `cssRules[0] === cssRules[0]`; the sheet marks
+its rules' wrappers and a wrapper marks its sheet. `cssRules[i]` and
+`length` cost no allocation and no parse after that.
+
+`rule.style` is `style.c`'s declaration object over another store: today
+its store is the element's `style` attribute; it gains a second, a rule's
+declaration text. One implementation of `setProperty`, `cssText`, `length`
+and the named properties serves both.
+
+### 5.2 A sheet's states
+
+| State | What holds | `cssRules` | The host parses |
+|---|---|---|---|
+| **None** | the element names no sheet, or is in no document | `sheet` is null | nothing |
+| **Unread** | a sheet object exists; no records | makes the records, goes to Read | the element's text |
+| **Read** | records made from the text; `changed` false | the list | the element's text |
+| **Changed** | a script inserted, deleted or edited a rule | the list | the sheet's joined text, by generation |
+| **Detached** | the element left, or its sheet was made again | the list it had (empty if never read) | nothing of it |
+
+A constructed sheet has the same Unread, Read and Changed; its text is
+`DSheetText`, and `replace` / `replaceSync` drop its records (each rule
+handed out says `parentStyleSheet` null) and return it to Unread.
+
+### 5.3 Events
+
+| Event | Effect |
+|---|---|
+| `insertRule(text, i)` | index checked (IndexSizeError), text parsed as one rule (SyntaxError: none, more than one, a bad selector, a kind not read), place checked (HierarchyRequestError: `@charset` anywhere; an `@import` after another kind; another kind before an `@import`; `@import` into a constructed sheet is SyntaxError). Then the record, generation + 1, Changed, the owner's root touched. Returns `i`. Nothing changes on a throw |
+| `deleteRule(i)` | IndexSizeError past the end. The record leaves the list: its `sheet` is NULL, its text stays, its wrapper owns it from then. Generation + 1, Changed, touch |
+| `rule.style` written | the rule's text is made again from its selector and the new declarations. Generation + 1, Changed, touch. A rule taken out is edited the same way and changes no sheet |
+| `rule.selectorText = s` | `s` parsed as a selector list; bad: nothing happens; good: as above |
+| the element's children or text change; its `media`, `title` or `type` is set; it is moved, removed or adopted | the element's sheet object is Detached (`ownerNode` null, records kept) and the element has no sheet object until one is asked for, which is then a new Unread one over the element's text. This replaces "made once and kept on the node's record" in `sheets.c` |
+| the realm dies | the records go with the binding's values |
+
+One departure from the capture, stated in the code where it is made: a
+sheet Detached before its rules were ever read reads as empty (Firefox
+still has its rules; libdom no longer has the text they would be made
+from). Writing a deleted rule's `style` works here and throws in Firefox.
+
+### 5.4 Touching the document
+
+A change to a sheet with an owner calls `os64_html_touch` at the owner's
+root, as an adoption does, since no node moved and the host restyles when
+the document's version does. `getComputedStyle` in the same task then
+reads the new rule, by the path a `style`'s text change already takes.
+
+### 5.5 Cost
+
+Reading `cssRules` the first time parses the sheet once and holds its
+rules' text: about the sheet's size again, charged to the binding's
+allocator, QuotaExceededError when that refuses. `insertRule` parses and
+writes one rule. Nothing is joined, and the host parses nothing, until the
+host next styles: a page that inserts a thousand rules in one task costs a
+thousand small parses, one join and one sheet parse.
+
+## 6. The host (slice SR.3)
+
+    bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node,
+                             os64_dom_adopted_sheet_t *out);
+
+True when `node`'s current sheet is Changed: `out` is its joined text and
+generation, valid until the sheet's next change. yonder's sheet table asks
+it where it gathers a `style`'s text (`yonder.c`, the source's
+`inline_text`), and a source whose text is the sheet's is known by the
+generation as well as the text. `@import`s in a changed sheet are the
+table's to fetch, as for any inline text. A made document's sheets belong
+to no page and are never asked for.
+
+Acceptance: `tools/pages/sheet-rules.html`, standing alone from a file,
+which runs the sanitizer's steps and the sentinel check, inserts a rule
+that colours a box, edits it through `rule.style`, deletes it, and says
+what it saw; its title carries the count. Read on a shot in QEMU before
+any install line.
+
+## 7. Slices
+
+| Slice | What | Proof |
+|---|---|---|
+| SR.1 | libgarb's writers and `garb_rule_kind` | host suite + its mutants |
+| SR.2 | libdom: the records, the interfaces, the sheet's life | DOM host cases (the capture's tables as cases), both profiles |
+| SR.3 | yonder reads a changed sheet; the acceptance page | QEMU, the page from a file, the shot read |
+
+SR.2 without SR.3 lets a script change a rule the page does not follow, so
+the two reach Chris together. Each is one PR, Codex reviews each, and each
+runs its own mutants once its review is clean.

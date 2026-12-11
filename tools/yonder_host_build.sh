@@ -67,7 +67,7 @@ for name in text.split("LIBSVG_SRCS := ", 1)[1].splitlines()[0].split():
         userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range,image_source}.c \
         userland/libpage/upstream/ryu/ryu/d2s.c \
         userland/libflow/{store,attrs,style,motion,dump,boxes,layout,flow,computed}.c \
-        userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing}.c \
+        userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing,write}.c \
         userland/libway/session.c userland/libway/origin.c userland/libway/jar.c userland/libway/cache.c \
         userland/libway/load.c userland/libway/frame_policy.c userland/apps/yonder/trip.c \
         userland/apps/yonder/fetch_job.c userland/apps/yonder/fetch_pipe.c userland/apps/yonder/fetch_ring.c \
