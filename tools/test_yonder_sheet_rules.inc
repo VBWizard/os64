@@ -118,7 +118,8 @@ static void sheet_rules_unchanged(void) {
 
 /* Rows 3, 5, 5a, 6: a rule change fires no `load` at the element; a change
  * of its text does, and so does a text change with a rule inserted in the
- * same task, and the element put back after a rule change. */
+ * same task, whether the sheet it replaces was read from its text or from
+ * its rules, and the element put back after a rule change. */
 static void sheet_rules_load(void) {
     loop_page("<p id=out>0</p><style id=s onload=\"var o=document.getElementById('out');"
               "o.textContent=String(+o.textContent+1)\">div{width:10px}</style><div id=a>a</div>");
@@ -136,8 +137,12 @@ static void sheet_rules_load(void) {
           "sheet rules (load): a text change and a rule inserted in one task fire load once");
     check(rules_js(RULES_S "S.insertRule('#a{width:70px}',2)") && load_settle() && rules_w("a")==70 &&
           probe_text_is("out","3"),"sheet rules (load): a rule inserted into the new sheet fires none");
+    check(rules_js("var s=document.getElementById('s');s.textContent='div{width:80px}';"
+                   "s.sheet.insertRule('#a{width:90px}',1)") && load_settle() &&
+          rules_w("a")==90 && probe_text_is("out","4"),
+          "sheet rules (load): a sheet read from its rules, made again and changed in one task, fires load");
     check(rules_js("var s=document.getElementById('s'),p=s.parentNode;p.removeChild(s);p.appendChild(s)") &&
-          load_settle() && rules_w("a")==50 && probe_text_is("out","4"),
+          load_settle() && rules_w("a")==80 && probe_text_is("out","5"),
           "sheet rules (load): put back after a rule change, a new sheet from its text, and load again");
     loop_drop();
 }
@@ -369,6 +374,39 @@ static void sheet_rules_frames(void) {
     frames_load_drop();
 }
 
+/* Row 13, the frame's parser having taken the `style` first: its parse
+ * waits for a script, the gathering made mid-parse reads the element's
+ * text, and the script then inserts a rule. The frame's first gathering
+ * finds the entry stale and reads it again from the sheet's rules. */
+static void sheet_rules_frame_parse_took(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<style>#x{height:10px;margin:0}</style><p id=x>x</p><script src=g.js></script><p id=y>y</p>");
+    frames_load_page("<div id=a>a</div><iframe id=a2 src=f.html style='width:300px;height:150px;border:0'></iframe>",
+                     "https://fixture.test/page",true);
+    frames_scripts_settle();
+    Page *c=frames_of(&g.page,"a2");
+    s_frames_owed=true;
+    frames_resources();
+    check(c!=NULL && c->load!=NULL && c->load->parser!=NULL && c->frame_gathered_at==0 && c->nsheets==1 &&
+          c->sheets[0]->inline_style && c->sheets[0]->rules_key==0,
+          "sheet rules (frame parse took): mid-parse, the frame's table reads the style's text");
+    check(script_land("/g.js","document.styleSheets[0].insertRule('#x{height:40px}',1)"),
+          "sheet rules (frame parse took): the script lands");
+    frames_scripts_settle();
+    (void)frames_load_settle(NULL);
+    s_frames_owed=true;
+    frames_resources();
+    (void)frames_lay_all();
+    c=frames_of(&g.page,"a2");
+    const flow_box_t *x=frames_box_in(c,"x");
+    check(c!=NULL && c->frame_gathered_at!=0 && c->nsheets==1 && c->sheets[0]->rules_key!=0 && x!=NULL &&
+          x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom),
+          "sheet rules (frame parse took): the first gathering reads the stale entry from its rules");
+    frames_load_drop();
+}
+
 static void sheet_rules_cases(void) {
     sheet_rules_follow();
     sheet_rules_two_sheets();
@@ -382,4 +420,5 @@ static void sheet_rules_cases(void) {
     sheet_rules_made_document();
     sheet_rules_shadow();
     sheet_rules_frames();
+    sheet_rules_frame_parse_took();
 }
