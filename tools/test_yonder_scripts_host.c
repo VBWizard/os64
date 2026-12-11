@@ -5849,9 +5849,9 @@ static void loop_inside(void) {
     check(loop_settle() && g.page.tree!=NULL && probe_text_is("out","after"),
         "inside throw: the outer script goes on after the verb");
     yonder_diag_render(g.page.diag,text,sizeof(text));
-    check(strstr(text,"\nscript http://fixture.test/final#inline-2: failed in 0 us inside the script that connected it\n")
-            !=NULL && strstr(text,"inner boom")!=NULL,
-        "inside throw: the record says the inner script failed, and with what");
+    check(strstr(text,"\nscript http://fixture.test/final#inline-2: failed in 0 us inside the script that connected it: "
+                      "Error: inner boom\n")!=NULL,
+        "inside throw: the inner script's own line says it failed, and with what");
     loop_drop();
 
     /* c12d: from a timer after load, the inner script opens the document,

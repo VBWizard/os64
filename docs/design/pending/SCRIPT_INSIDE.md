@@ -73,7 +73,10 @@ opens an item of `MODE_INSIDE` on the member's stack of open ones
 (`inside_top`, `inside_below`). `script_ran` closes the top one, which must
 be the script it names (else `broken`), and writes its record line under
 `yonder_scripts_record_key`'s key: `ran in N us inside the script that
-connected it`, `failed in N us inside ...`, or `did not run inside ...: why`.
+connected it`, `failed in N us inside ...: what it threw`, or `did not run
+inside ...: why`. The record's FAILED line for a throw names the task that
+connected the script, as it does for a listener's throw, so the script's own
+line is where the two are told apart.
 The item is no task: its time is inside the outer task's, which keeps its
 own line and its own count, so the totals count it once. `retire` and
 `member_end` close whatever is still open.

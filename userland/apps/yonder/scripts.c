@@ -900,7 +900,8 @@ static void script_ran(void *opaque, const os64_html_node_t *script, const os64_
     if (ran->status == OS64_JS_OK)
         os64_snprintf(value, sizeof(value), "ran in %ld us inside the script that connected it", (long)us);
     else if (ran->status == OS64_JS_EXCEPTION || sticky(ran->status))
-        os64_snprintf(value, sizeof(value), "failed in %ld us inside the script that connected it", (long)us);
+        os64_snprintf(value, sizeof(value), "failed in %ld us inside the script that connected it: %s", (long)us,
+                      ran->message != NULL ? ran->message : "");
     else
         os64_snprintf(value, sizeof(value), "did not run inside the script that connected it: %s",
                       ran->message != NULL ? ran->message : "");
