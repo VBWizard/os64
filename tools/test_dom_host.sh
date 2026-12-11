@@ -42,7 +42,7 @@ localized() {
 }
 for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
     storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
-    browsing crypto subtle subtle_core report document frames clone message idle animation webanimation pointer options selection importmap controls elements tables \
+    browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \
     forms validity compare custom observer streams \
     sheets rules point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
     test -f "userland/libdom/$name.c" || { echo "libdom implementation pending: $name.c" >&2; exit 1; }
@@ -137,7 +137,7 @@ objects+=("$work/frames-door.o")
 # allocator name is distinct because these DSOs share one host executable.
 for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
     storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
-    browsing crypto subtle subtle_core report document frames clone message idle animation webanimation pointer options selection importmap controls elements tables \
+    browsing crypto subtle subtle_core report document frames clone clone_pack message idle animation webanimation pointer options selection importmap controls elements tables \
     forms validity compare custom observer streams \
     sheets rules point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
     object="$work/dom-$name.o"
