@@ -18,8 +18,8 @@
 /* Function-data magic is signed 16-bit; member policy occupies positive bits. */
 #define D_WINDOW_MEMBER 0x4000
 #define D_WINDOW_CROSS 0x2000
-/* The intrinsics the structured clone holds (clone.c's H_COUNT). */
-#define D_CLONE_HELD 34
+/* The intrinsics the structured clone holds (clone.h's H_COUNT). */
+#define D_CLONE_HELD 35
 #include <canvas/canvas.h>
 #include <dom/canvas.h>
 #include <dom/media.h>
