@@ -19,7 +19,8 @@ typedef struct {
 #define INSIDE_TOLD 256
 static struct {
     os64_dom_t *depart;            /* alert('depart') departs this binding */
-    bool run_all;                   /* answer RUN for every script, as a host should not */
+    os64_js_runtime_t *cancel;      /* alert('cancel') cancels this runtime, as a host may at any time */
+    bool run_all;                  /* answer RUN for every script, as a host should not */
     size_t connected, ran, broken;
     InsideTold told[INSIDE_TOLD];   /* the first INSIDE_TOLD a fixture is told */
     InsideTold last;
@@ -66,6 +67,7 @@ static void inside_alert(void *opaque, const char *text, size_t length)
         os64_js_outcome_t out;
         (void)os64_dom_depart(inside.depart, &out);
     }
+    if (inside.cancel != NULL && length == 6 && !memcmp(text, "cancel", 6)) os64_js_cancel(inside.cancel);
 }
 
 static const char inside_html[] =
@@ -467,6 +469,46 @@ static void inside_sticky_cases(bool settings)
     fixture_free(&f);
 }
 
+/* A host's cancel that lands after the engine last looked (inside the
+ * alert below), so the inner script ends as if nothing happened and the
+ * settings call reports the cancel with no exception pending. run_inside
+ * throws one and makes it uncatchable: the outer script's catch and
+ * finally do not run, nor anything after the verb. Settings only: without
+ * them the inner run has no outcome to report, and the outer script stops
+ * where the engine next looks. The outer's log is read straight from its
+ * context, since the runtime refuses its doors after a sticky failure;
+ * strings and += make no call that could stop it sooner. */
+static void inside_cancel_cases(void)
+{
+    DomFixture f = inside_fixture(true);
+    if (!fixture_ready(&f)) return;
+    inside.cancel = f.runtime;
+    os64_js_outcome_t out;
+    JSContext *ctx = os64_js_context(f.runtime, OS64_JS_ABI_ID, &out);
+    const char *source = INSIDE_PRELUDE
+        "globalThis.log='';"
+        "try{document.body.append(S(`alert('cancel');log+='inner;'`,'x9'));log+='after verb;'}"
+        "catch(e){log+='caught;'}finally{log+='finally;'}log+='after;'";
+    os64_js_status_t status = os64_js_run(f.runtime, source, strlen(source), "inside-cancel.js", &out);
+    inside.cancel = NULL;
+    check(status == OS64_JS_CANCELLED, "inside cancel: the outer script ends cancelled");
+    char log[64] = "?";
+    if (ctx != NULL) {
+        JSValue global = JS_GetGlobalObject(ctx);
+        JSValue value = JS_GetPropertyStr(ctx, global, "log");
+        const char *text = JS_IsString(value) ? JS_ToCString(ctx, value) : NULL;
+        if (text != NULL) snprintf(log, sizeof(log), "%s", text);
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, value);
+        JS_FreeValue(ctx, global);
+    }
+    check(!strcmp(log, "inner;"),
+          "inside cancel: neither the catch, the finally nor any later outer statement runs");
+    check(inside.ran == 1 && inside.told[0].status == OS64_JS_CANCELLED,
+          "inside cancel: the host is told the cancel, for the inner script");
+    fixture_free(&f);
+}
+
 /* The binding stops delivering inside the run (the inner script makes the
  * host depart it): its state is set back, the host is told nothing, and
  * the scripts after it are not marked. */
@@ -544,6 +586,25 @@ static void inside_realm_cases(bool settings)
             "inside realms: and the other way");
         check(inside.ran == 3 && inside.told[0].status == OS64_JS_OK && inside.told[1].status == OS64_JS_OK &&
               inside.told[2].status == OS64_JS_OK, "inside realms: each run told to its owner's host, OK");
+        /* A script of A's verb that an earlier one moved into B while it
+         * was empty (connected there, it was neither marked nor run) and
+         * then gave text: when A's verb reaches it, it runs in B, as B's
+         * currentScript, and what it throws is B's error event. */
+        inside_realm_run(realms[0],
+            "globalThis.errs=[];B.errs=[];addEventListener('error',()=>errs.push('A'));"
+            "B.addEventListener('error',e=>B.errs.push(B.document.currentScript.id+' '+e.message));"
+            "const fr=document.createDocumentFragment();"
+            "fr.append(S(`const e=document.getElementById('e13'),f=document.getElementById('f13');"
+            "B.document.body.append(e,f);e.text='globalThis.w4=document.currentScript.id';"
+            "f.text='throw new Error(\"f13\")'`),S('','e13'),S('','f13'));"
+            "document.body.append(fr);"
+            "assert(B.w4==='e13'&&globalThis.w4===undefined,'moved empty into B, then given text: runs in B');"
+            "assert(B.errs.length===1&&B.errs[0].indexOf('f13 ')===0&&B.errs[0].indexOf('f13',4)>0&&errs.length===0,"
+            "'its throw is B\\'s error event: '+B.errs.join()+' / '+errs.join());",
+            "inside realms: a script an earlier one moved runs in the realm it was moved to");
+        check(inside.ran == 6 && inside.told[3].status == OS64_JS_OK && inside.told[4].status == OS64_JS_OK &&
+              inside.told[5].status == OS64_JS_EXCEPTION && strstr(inside.told[5].message, "f13") != NULL,
+              "inside realms: the moved scripts are told to the host after the one that moved them");
     }
     os64_dom_cluster_drain(cluster);
     os64_js_destroy(runtime);
@@ -559,4 +620,5 @@ static void dom_script_inside_cases(void)
         inside_departed_cases(settings);
         inside_realm_cases(settings);
     }
+    inside_cancel_cases();
 }
