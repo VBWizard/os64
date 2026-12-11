@@ -1933,27 +1933,206 @@ size_t d_script_collect(const os64_html_node_t *node,
     return count;
 }
 
+/* HTML's "prepare the script element" returns at its step 5, before the
+ * mark, for a script with no `src` whose text is empty, whatever its kind:
+ * it waits unmarked, and runs if it is connected again with text. */
+static bool script_empty(const os64_html_node_t *script, bool src)
+{
+    if (src) return false;
+    for (const os64_html_node_t *n = script->first_child; n != NULL; n = n->next)
+        if (n->kind == OS64_HTML_TEXT && n->text_len != 0) return false;
+    return true;
+}
+
+static const char kNoTurn[] = "an inline script a verb connected was to run with no turn open";
+
+typedef struct {
+    const char *source, *name;
+    size_t length;
+} InsideRun;
+
+static JSValue inside_body(JSContext *ctx, void *opaque)
+{
+    const InsideRun *call = opaque;
+    return JS_Eval(ctx, call->source, call->length, call->name, JS_EVAL_TYPE_GLOBAL);
+}
+
+static bool inside_sticky(os64_js_status_t status)
+{
+    return status == OS64_JS_LIMIT || status == OS64_JS_CANCELLED || status == OS64_JS_HOST_FAILURE ||
+        status == OS64_JS_FAILED_RUNTIME;
+}
+
+/* The host is told how the run ended while the binding still delivers; a
+ * binding that stopped delivering tells it nothing, and the host closes
+ * what it opened for the run when it ends the document. */
+static void inside_told(os64_dom_t *owner, const os64_html_node_t *script, os64_js_status_t status,
+                        const char *message)
+{
+    if (owner->options.script_ran == NULL || !d_provider_enter(owner)) return;
+    os64_dom_script_ran_t ran = {status, message};
+    owner->options.script_ran(owner->options.host_opaque, script, &ran);
+    d_provider_leave(owner);
+}
+
+/* THE INNER RUN (docs/design/pending/SCRIPT_INSIDE.md): a classic script
+ * with no `src` the host answered RUN for, run now, inside the verb that
+ * connected it, as HTML's "prepare the script element" runs one "immediately".
+ * It is evaluated in the realm of the document it was connected to (with
+ * the cluster's settings, ENTRY is that realm), under the page's script
+ * name, inside the turn already open: no task, no microtask checkpoint and
+ * no deadline of its own, so the outer script's budget bounds it and its
+ * jobs wait for the outer's checkpoint. document.currentScript is the
+ * script while it runs and what it was before afterwards. What it throws
+ * is the window's error event at once (d_report_named, while currentScript
+ * is still the script); a sticky failure is left pending, uncatchable, so
+ * the verb throws it and the outer script ends with it, and answers -1.
+ * The binding's own state is set back whatever happened to the document:
+ * no call into the host or the page is made for that, and the binding is
+ * not freed while a call is open (os64_dom_depart_finish asks quiescence).
+ * The host hears of the end only while the binding still delivers. */
+static int run_inside(os64_dom_t *owner, const os64_html_node_t *script)
+{
+    if (!os64_js_turn_open(owner->runtime)) {
+        if (owner->options.broken != NULL && d_provider_enter(owner)) {
+            owner->options.broken(owner->options.host_opaque, kNoTurn);
+            d_provider_leave(owner);
+        }
+        inside_told(owner, script, OS64_JS_BUSY, "no turn was open to run it");
+        return 0;
+    }
+    JSContext *ctx = os64_js_query_realm_context(&owner->query, owner->realm);
+    if (ctx == NULL) {
+        inside_told(owner, script, OS64_JS_REALM_RETIRED, "its document's realm is unavailable");
+        return 0;
+    }
+    /* JS_Eval reads text that ends in a NUL, which a text node's does not:
+     * the children are copied into one block. The copy is not charged to
+     * the binding: it lives for this run alone, the text it copies is the
+     * document's and counted there, and the host bounded its length before
+     * it answered RUN, so a script as long as the host runs is not refused
+     * for the binding's own budget. */
+    size_t length = 0;
+    for (const os64_html_node_t *n = script->first_child; n != NULL; n = n->next)
+        if (n->kind == OS64_HTML_TEXT) {
+            if (n->text_len > SIZE_MAX - 1 - length) length = SIZE_MAX - 1;
+            else length += n->text_len;
+        }
+    char *source = length < SIZE_MAX - 1 ? os64_malloc(length + 1) : NULL;
+    if (source == NULL) {
+        inside_told(owner, script, OS64_JS_ADMISSION_REFUSED, "no memory for its text");
+        return 0;
+    }
+    size_t at = 0;
+    for (const os64_html_node_t *n = script->first_child; n != NULL; n = n->next)
+        if (n->kind == OS64_HTML_TEXT) {
+            os64_memcpy(source + at, n->text, n->text_len);
+            at += n->text_len;
+        }
+    source[length] = '\0';
+    char name[32];
+    (void)d_script_page_name(name, sizeof(name));
+
+    DScripts before = d_script_enter(owner, D_SCRIPT_PAGE);
+    owner->running_script = D_SCRIPT_PAGE;
+    const os64_html_node_t *previous = owner->current_script;
+    if (previous != NULL) os64_html_hold(owner->document, previous);
+    os64_dom_set_current_script(owner, script);
+
+    InsideRun call = {source, name, length};
+    JSValue value = JS_UNDEFINED;
+    os64_js_status_t status = OS64_JS_OK;
+    const char *message = "";
+    char text[OS64_JS_MESSAGE_CAP + 1];
+    int result = 0;
+    if (d_settings(owner, handler)) {
+        os64_js_outcome_t out;
+        status = os64_js_realm_with_settings(owner->realm, NULL, OS64_JS_ABI_ID, inside_body, &call, &value, &out);
+        if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION && inside_sticky(status)) {
+            if (!JS_IsException(value)) {
+                JS_FreeValue(ctx, value);
+                value = JS_ThrowInternalError(ctx, "the script was stopped");
+            }
+            JS_SetUncatchableException(ctx, true);
+        } else if (status != OS64_JS_OK && status != OS64_JS_EXCEPTION) {
+            /* Refused before it ran (a realm retired or failed): nothing
+             * ran and nothing is pending. */
+            message = "its realm refused to run it";
+        }
+    } else {
+        value = inside_body(ctx, &call);
+    }
+    os64_free(source);
+    if (JS_IsException(value)) {
+        if (inside_sticky(status) || !d_exception_catchable(ctx)) {
+            /* Left pending as the engine made it, so nothing can catch it. */
+            if (!inside_sticky(status)) status = os64_js_query_budget(&owner->query);
+            if (!inside_sticky(status)) status = OS64_JS_FAILED_RUNTIME;
+            message = "the script was stopped";
+            result = -1;
+        } else {
+            JSValue error = JS_GetException(ctx);
+            d_error_text(owner, ctx, error, text, sizeof(text));
+            status = OS64_JS_EXCEPTION;
+            message = text;
+            d_report_named(owner, ctx, error, D_SCRIPT_PAGE, "inline script");
+            JS_FreeValue(ctx, error);
+        }
+    } else {
+        JS_FreeValue(ctx, value);
+    }
+
+    if (previous != NULL && !os64_html_owns_node(owner->document, previous))
+        os64_dom_set_current_script(owner, NULL);
+    else
+        os64_dom_set_current_script(owner, previous);
+    if (previous != NULL) os64_html_release(owner->document, previous);
+    d_script_leave(owner, &before, false);
+    inside_told(owner, script, status, message);
+    return result;
+}
+
 /* Connecting an unstarted executable script to an active window document
- * marks it started and notifies the host, which runs or registers it.
- * Connected to a document with no window, it is marked started and runs
- * nowhere, then or after it is moved into the page (HTML's
- * "prepare the script element": scripting is disabled for it). */
-void d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count)
+ * marks it started and notifies the host, which takes it (to fetch,
+ * register or queue) or answers RUN for a classic one with no `src`, which
+ * runs here, before the next script of the verb is looked at (run_inside).
+ * A script run here can change the tree: each later script is asked about
+ * as it stands when its turn comes, so one an earlier script took out of
+ * the window's tree is not marked and does not run, and one it moved and
+ * ran in its own verb is already marked. Connected to a document with no
+ * window, a script is marked started and runs nowhere, then or after it is
+ * moved into the page (HTML's "prepare the script element": scripting is
+ * disabled for it). A script with no `src` and no text is neither marked
+ * nor told (script_empty). */
+int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
         const os64_html_node_t *script = scripts[i];
-        if (os64_dom_script_kind(script) == OS64_DOM_SCRIPT_NONE) continue;
+        os64_dom_script_kind_t kind = os64_dom_script_kind(script);
+        if (kind == OS64_DOM_SCRIPT_NONE) continue;
+        bool src = os64_html_attr(script, "src") != NULL;
+        if (script_empty(script, src)) continue;
         os64_dom_t *owner = d_owner(dom, script);
         if (d_in_window_tree(owner, script)) {
+            os64_dom_script_answer_t answer = OS64_DOM_SCRIPT_TAKEN;
             if (owner->options.script_connected != NULL && d_provider_enter(owner)) {
                 if (d_script_mark(owner, script) == 1)
-                    owner->options.script_connected(owner->options.host_opaque, script);
+                    answer = owner->options.script_connected(owner->options.host_opaque, script);
                 d_provider_leave(owner);
             }
+            /* The borrow ends before the run: the inner script is the
+             * page's own code, and storage, fetch and a script's end are
+             * refused to a binding inside one. */
+            if (answer != OS64_DOM_SCRIPT_RUN) continue;
+            if (kind != OS64_DOM_SCRIPT_CLASSIC || src)
+                inside_told(owner, script, OS64_JS_BAD_ARGUMENT, "only a classic script with no src runs inside a verb");
+            else if (run_inside(owner, script) < 0)
+                return -1;
         } else if (d_connected(script)) {
             (void)d_script_mark(dom, script);
         }
     }
+    return 0;
 }
 
 

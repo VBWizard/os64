@@ -230,12 +230,14 @@ static void cancel(DEvent *event)
     if (event->cancelable) event->canceled = true;
 }
 
-static void first_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
+/* The task's outcome for the first exception the binding caught itself,
+ * `source` naming what threw it ("event handler", "inline script"). */
+static void first_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error, const char *source)
 {
     os64_js_outcome_t *out = &dom->report;
     out->status = OS64_JS_EXCEPTION;
     os64_strcopy(out->message, sizeof(out->message), "JavaScript exception; diagnostic unavailable");
-    os64_strcopy(out->source_name, sizeof(out->source_name), "event handler");
+    os64_strcopy(out->source_name, sizeof(out->source_name), source);
     /* Read as an event's message is (report.c's d_error_text), so writing
      * it down runs none of the page's code: no getter, no toString. */
     char text[OS64_JS_MESSAGE_CAP + 1];
@@ -246,7 +248,8 @@ static void first_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
 
 /* An exception the binding caught itself: the first is kept for the task's
  * outcome (os64_dom_take_report), and each is the window's error event
- * (d_report_error), the page's (d_report) or `script`'s (d_report_as). */
+ * (d_report_error), the page's (d_report) or `script`'s (d_report_as, and
+ * d_report_named when what threw is not an event handler). */
 void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
 {
     d_report_as(dom, ctx, error, D_SCRIPT_PAGE);
@@ -254,8 +257,13 @@ void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error)
 
 void d_report_as(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script)
 {
+    d_report_named(dom, ctx, error, script, "event handler");
+}
+
+void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, const char *source)
+{
     if (!d_delivery_active(dom)) return;
-    if (dom->report.status == OS64_JS_OK) first_report(dom, ctx, error);
+    if (dom->report.status == OS64_JS_OK) first_report(dom, ctx, error, source);
     d_report_error(dom, ctx, error, script);
 }
 

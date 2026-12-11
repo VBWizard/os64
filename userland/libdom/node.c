@@ -365,7 +365,10 @@ int64_t d_replace(os64_dom_t *dom, os64_html_node_t *parent, os64_html_node_t *n
  * D_REPLACE_CHILDREN puts it (or nothing, when NULL) in place of all
  * `parent`'s children, D_REMOVE takes it out. Scripts the move may connect
  * are found before it, while a fragment still holds its children, and
- * handed to the host after it. 0, or -1 with the exception thrown. */
+ * handed to the host after it, which may run one at once, inside the verb
+ * (d_script_connected). 0, or -1 with the exception thrown: the verb's own
+ * failure, or a sticky one a script run inside it left pending, which is
+ * kept as it is. */
 int d_tree_change(os64_dom_t *dom, JSContext *ctx, int op, const os64_html_node_t *parent,
             const os64_html_node_t *child, const os64_html_node_t *other)
 {
@@ -389,11 +392,11 @@ int d_tree_change(os64_dom_t *dom, JSContext *ctx, int op, const os64_html_node_
         op == D_REPLACE ? d_replace(dom, (os64_html_node_t *)parent, (os64_html_node_t *)child,
                                     (os64_html_node_t *)other) :
         d_insert(dom, (os64_html_node_t *)parent, (os64_html_node_t *)child, (os64_html_node_t *)other);
-    if (status >= 0) d_script_connected(dom, scripts, found);
+    int ran = status >= 0 ? d_script_connected(dom, scripts, found) : 0;
     for (size_t i = 0; i < found; i++) os64_html_release(dom->document, scripts[i]);
     if (scripts != few) d_free(dom, scripts);
     if (status < 0) { d_html_error(ctx, status); return -1; }
-    return 0;
+    return ran < 0 ? -1 : 0;
 }
 
 /* A node's nodeType (DOM § 4.4) by libhtml's kind, a CDATA section's being

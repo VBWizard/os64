@@ -3583,9 +3583,9 @@ Integrity at all (DEBTS.md).
 
 **Decisions** (web semantics, mine to make):
 
-1. **A connected map registers after the verb**, as yonder runs every
-   connected inline script, not inside it: no script runs inside a verb
-   here. The stream change makes "after the verb" mean "before the next
+1. **A connected map registers after the verb**, where a connected classic
+   inline script runs inside it (SCRIPT_INSIDE.md): a map goes through the
+   queue. The stream change makes "after the verb" mean "before the next
    markup", which is the part a page can see.
 2. **A module compiled before a map registered resolves again at its
    run.** Its unresolved imports are not in its graph; when it runs, the

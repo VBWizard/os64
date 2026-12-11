@@ -25,7 +25,11 @@ typedef enum {
     MODE_BLOCKING,      // parser-inserted, neither defer nor async: the parse waits
     MODE_DEFER,         // parser-inserted `defer src`: after the parse, in order
     MODE_ASYNC,         // `async src`, or a connected `src`: as it lands
-    MODE_INLINE,        // a connected inline script: ready at once
+    // A connected inline script the ring runs: an import map, or a classic
+    // script refused (too long) and failed in its turn, since a refusal
+    // cannot be reported inside the verb (connected).
+    MODE_INLINE,
+    MODE_INSIDE,        // a connected classic inline script libdom runs inside the verb: never queued
     MODE_ADDRESS        // a `javascript:` link's code: ready at once, no node
 } Mode;
 
@@ -67,6 +71,10 @@ typedef struct {
     // normalized against; freed with the host.
     bool importmap;
     char *base;
+    // MODE_INSIDE, while libdom runs it: when connected answered RUN, and
+    // the item opened before it (Scripts.inside_top), or -1.
+    int64_t began;
+    int32_t inside_below;
 } Item;
 
 // A sheet's `load` or `error`, owed to its element (yonder_scripts_owe).
@@ -131,6 +139,10 @@ struct yonder_scripts {
     Item *items;
     uint32_t count, cap;
     int32_t blocking;               // the item the parse is stopped at, or -1
+    // The newest MODE_INSIDE item libdom is running, or -1: runs nest (a
+    // script run inside a verb connects another), so the open ones are a
+    // stack through Item.inside_below, and script_ran closes its top.
+    int32_t inside_top;
     // READY items in the order they became ready (HTML runs an async
     // script "as soon as possible", which is the order it landed in).
     uint32_t *ready;
@@ -554,7 +566,8 @@ static void storage_listed_settle(yonder_scripts_t *s)
 }
 
 // A MEMBER ENDS: its items released (their fetches cancelled, their nodes
-// let go), its owed events' nodes released, its module map ended (its
+// let go, an inner run's that libdom never closed among them), its owed
+// events' nodes released, its module map ended (its
 // fetches cancelled and the map refusing, with no call into the engine,
 // since this may run with script on the stack), and nothing of it runs
 // again (dead). The map's handles go when it is dropped: once its binding
@@ -570,6 +583,7 @@ static void member_end(yonder_scripts_t *m)
     storage_unlist(m);
     m->dead = true;
     m->blocking = -1;
+    m->inside_top = -1;
     for (uint32_t i = 0; i < m->count; i++)
         if (m->items[i].state == STATE_FETCHING || m->items[i].state == STATE_READY)
             release_item(m, &m->items[i]);
@@ -674,7 +688,8 @@ static void children_end(yonder_scripts_t *s)
 }
 
 // Everything the runtime touched goes, in DOM.md's order: its frames
-// (children_end), the lists (no queued task may reach a dead runtime), the
+// (children_end), the lists (no queued task may reach a dead runtime; an
+// inner run's item libdom never closed goes with them), the
 // binding's registries, the engine, the binding's records. Holds on nodes
 // outlive the engine. A member owns no runtime: its retire is its own end
 // (member_end), and a task's sticky outcome in a frame retires the root
@@ -688,6 +703,7 @@ static void retire(yonder_scripts_t *s)
     children_end(s);
     s->dead = true;
     s->blocking = -1;
+    s->inside_top = -1;
     for (uint32_t i = 0; i < s->count; i++)
         if (s->items[i].state == STATE_FETCHING || s->items[i].state == STATE_READY)
             release_item(s, &s->items[i]);
@@ -812,9 +828,86 @@ static void judged(yonder_scripts_t *s, const os64_js_outcome_t *out)
         retire(root);
 }
 
-static void connected(void *opaque, const os64_html_node_t *script)
+static void inline_name(yonder_scripts_t *s, Item *it);
+static void broken(void *opaque, const char *sentence);
+static bool nomodule(yonder_scripts_t *s, const os64_html_node_t *script);
+static Item *item_new(yonder_scripts_t *s, const os64_html_node_t *script, Mode mode);
+static void fail_item(yonder_scripts_t *s, Item *it, const char *why);
+
+// A script a verb connected (libdom's options.script_connected). A classic
+// inline script is answered RUN, and libdom runs it inside the verb
+// (SCRIPT_INSIDE.md): its item is opened here, on top of the member's open
+// ones (inside_top), and closed by script_ran. One too long to run keeps
+// MODE_INLINE and is failed on the ring, in its turn, since nothing may
+// enter JS here. Everything else is the queue's (yonder_scripts_connected).
+static os64_dom_script_answer_t connected(void *opaque, const os64_html_node_t *script)
 {
-    yonder_scripts_connected(opaque, script);
+    yonder_scripts_t *s = opaque;
+    if (s == NULL || s->dead || os64_dom_script_kind(script) != OS64_DOM_SCRIPT_CLASSIC ||
+        os64_html_attr(script, "src") != NULL) {
+        yonder_scripts_connected(s, script);
+        return OS64_DOM_SCRIPT_TAKEN;
+    }
+    if (nomodule(s, script))
+        return OS64_DOM_SCRIPT_TAKEN;
+    // At most the source a runtime is created with (ensure_runtime), as
+    // inline_source counts it; libdom copies the text for the run.
+    size_t length = 0;
+    bool fits = true;
+    for (const os64_html_node_t *n = script->first_child; n != NULL && fits; n = n->next)
+        if (n->kind == OS64_HTML_TEXT) {
+            fits = n->text_len <= SCRIPT_SOURCE_MAX - length;
+            length += fits ? n->text_len : 0;
+        }
+    Item *it = item_new(s, script, fits ? MODE_INSIDE : MODE_INLINE);
+    if (it == NULL)
+        return OS64_DOM_SCRIPT_TAKEN;
+    inline_name(s, it);
+    if (!fits) {
+        fail_item(s, it, "the inline script is longer than a script may be");
+        return OS64_DOM_SCRIPT_TAKEN;
+    }
+    it->began = os64_micros();
+    it->inside_below = s->inside_top;
+    s->inside_top = (int32_t)(it - s->items);
+    return OS64_DOM_SCRIPT_RUN;
+}
+
+static const char kInsideOrder[] = "an inline script run inside a verb ended out of the order it began in";
+
+// How a script run inside a verb ended (libdom's options.script_ran): the
+// top open item closed, its time and outcome a fact under the record's key
+// (yonder_scripts_record_key), and released. It is no task: the task that
+// connected it holds its time and its count, and an exception it threw is
+// reported through the binding as a listener's is, so nothing here reaches
+// task_said's totals, the timeline or judged. A dead
+// member released its items at its end; a closing that is not the top's
+// is a broken rule, and the stack is left as it was.
+static void script_ran(void *opaque, const os64_html_node_t *script, const os64_dom_script_ran_t *ran)
+{
+    yonder_scripts_t *s = opaque;
+    if (s == NULL || s->dead)
+        return;
+    int32_t at = s->inside_top;
+    if (at < 0 || s->items[at].node != script || s->items[at].mode != MODE_INSIDE) {
+        broken(s, kInsideOrder);
+        return;
+    }
+    Item *it = &s->items[at];
+    s->inside_top = it->inside_below;
+    int64_t us = os64_micros() - it->began;
+    char value[OS64_JS_MESSAGE_CAP + 96];
+    if (ran->status == OS64_JS_OK)
+        os64_snprintf(value, sizeof(value), "ran in %ld us inside the script that connected it", (long)us);
+    else if (ran->status == OS64_JS_EXCEPTION || sticky(ran->status))
+        os64_snprintf(value, sizeof(value), "failed in %ld us inside the script that connected it", (long)us);
+    else
+        os64_snprintf(value, sizeof(value), "did not run inside the script that connected it: %s",
+                      ran->message != NULL ? ran->message : "");
+    char key[2 * OS64_DOM_URL_MAX + 16];
+    yonder_scripts_record_key(it->name, NULL, s != top(s) ? s->url : NULL, key, sizeof(key));
+    yonder_diag_fact(s->options.diag, key, value);
+    release_item(s, it);
 }
 
 static void activate(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what)
@@ -846,8 +939,9 @@ static void global_missed(void *opaque, const char *name)
     yonder_diag_missing(s->options.diag, "global", name, 1);
 }
 
-// A rule the binding keeps, found broken (libdom's attribute backstop): the
-// page's record says which, as a page failure, since no one script did it.
+// A rule found broken, the binding's (libdom's options.broken) or the order
+// of the inner runs (script_ran): the page's record says which, as a page
+// failure, since no one script did it.
 static void broken(void *opaque, const char *sentence)
 {
     yonder_scripts_t *s = opaque;
@@ -1193,6 +1287,7 @@ static void binding_options(yonder_scripts_t *s, os64_dom_options_t *options)
     options->url = s->url;
     options->now_ms = now_ms;
     options->script_connected = connected;
+    options->script_ran = script_ran;
     options->activate = activate;
     options->write = write;
     options->now_us = now_us;
@@ -1424,6 +1519,7 @@ yonder_scripts_t *yonder_scripts_new(os64_html_document_t *doc, os64_page_state_
     s->url_cut = os64_strcopy(s->url, sizeof(s->url), options->url != NULL ? options->url : "about:blank") >=
                  sizeof(s->url);
     s->blocking = -1;
+    s->inside_top = -1;
     s->task_us = -1;
     if (options->timing != NULL) {
         s->timing = *options->timing;
@@ -1875,6 +1971,7 @@ static yonder_scripts_t *member_new(yonder_scripts_t *root, yonder_frame_t *f, o
     m->doc = doc;
     m->state = state;
     m->blocking = -1;
+    m->inside_top = -1;
     m->task_us = -1;
     m->activated_us = -1;
     timing_begun(&m->timing);
@@ -2412,12 +2509,19 @@ static void fail_item(yonder_scripts_t *s, Item *it, const char *why)
     it->state = STATE_FAILED;
 }
 
+// An inline script's name: the document's address and its number among
+// the member's inline scripts.
+static void inline_name(yonder_scripts_t *s, Item *it)
+{
+    os64_snprintf(it->name, sizeof(it->name), "%.*s#inline-%u", (int)(sizeof(it->name) - 24),
+                  s->url, ++s->inline_count);
+}
+
 // An inline script's source: its text children, copied now, as HTML takes
 // a script's source text when it is prepared.
 static bool inline_source(yonder_scripts_t *s, Item *it)
 {
-    os64_snprintf(it->name, sizeof(it->name), "%.*s#inline-%u", (int)(sizeof(it->name) - 24),
-                  s->url, ++s->inline_count);
+    inline_name(s, it);
     // At most the source a runtime is created with (ensure_runtime).
     size_t cap = SCRIPT_SOURCE_MAX, length = 0;
     for (const os64_html_node_t *n = it->node->first_child; n != NULL; n = n->next)
@@ -3167,7 +3271,8 @@ bool yonder_scripts_step(yonder_scripts_t *s, os64_js_outcome_t *out)
     return run_item(s, (uint32_t)(next_defer(s) - s->items), out);
 }
 
-// The ring position of the first ready connected inline script, or -1.
+// The ring position of the first ready MODE_INLINE script (an import map a
+// script connected, or a refused classic one), or -1.
 static int32_t connected_at(const yonder_scripts_t *s)
 {
     for (uint32_t i = 0; i < s->ready_count; i++)
@@ -4076,6 +4181,20 @@ void yonder_scripts_set_cookies(yonder_scripts_t *s, const os64_dom_cookies_t *c
 const char *yonder_scripts_url(const yonder_scripts_t *s)
 {
     return s != NULL ? s->url : NULL;
+}
+
+void yonder_scripts_record_key(const char *name, const char *address, const char *frame_url,
+                               char *out, size_t cap)
+{
+    size_t frame_len = frame_url != NULL ? os64_strlen(frame_url) : 0;
+    bool frames_own = frame_url != NULL && os64_strlen(name) >= frame_len &&
+                      os64_memcmp(name, frame_url, frame_len) == 0 && (name[frame_len] == '\0' || name[frame_len] == '#');
+    if (address != NULL)
+        os64_snprintf(out, cap, "script %s", address);
+    else if (frame_url != NULL && !frames_own)
+        os64_snprintf(out, cap, "script %s in %s", name, frame_url);
+    else
+        os64_snprintf(out, cap, "script %s", name);
 }
 
 bool yonder_scripts_requester(const yonder_scripts_t *s, way_origin_t *origin, const char **address)

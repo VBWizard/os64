@@ -5924,7 +5924,8 @@ static void frame_load_done(Page *c)
 }
 
 // THE FRAME'S TURN AT A STOPPED PARSE (stream_turn's, for a frame): a
-// script its stop connected runs first, one a turn, then the script the
+// script its stop connected and libdom did not run inside the verb (an
+// import map, a refused script) runs first, one a turn, then the script the
 // parse waits for, as a task each, and then the parse goes on, as the
 // parser carrying on and not as a task (frame_goes_on); a script the next
 // stop waits for waits for a later turn. A task can end or replace the
@@ -23797,16 +23798,8 @@ static void task_said(yonder_scripts_t *host, bool was_alive, const char *what,
     // a fragment (`#timer-1`, `#animation-frame`): a script's address that
     // merely begins with the frame's is another script's.
     const char *frame_url = realm != host ? yonder_scripts_url(realm) : NULL;
-    size_t frame_len = frame_url != NULL ? os64_strlen(frame_url) : 0;
-    bool frames_own = frame_url != NULL && os64_strlen(name) >= frame_len &&
-                      os64_memcmp(name, frame_url, frame_len) == 0 && (name[frame_len] == '\0' || name[frame_len] == '#');
     char key[2 * OS64_DOM_URL_MAX + 16];
-    if (address != NULL)
-        os64_snprintf(key, sizeof(key), "script %s", address);
-    else if (frame_url != NULL && !frames_own)
-        os64_snprintf(key, sizeof(key), "script %s in %s", name, frame_url);
-    else
-        os64_snprintf(key, sizeof(key), "script %s", name);
+    yonder_scripts_record_key(name, address, frame_url, key, sizeof(key));
     // How long the engine took over it, compiling included, when the task
     // evaluated a script: `ran in 1520 us`, and `ran in 80 us from its
     // bytecode` when the compile was its kept bytecode's read instead
@@ -29320,8 +29313,9 @@ static void stream_cut_short(void)
     stream_finish(OS64_FETCH_OK, NULL);
 }
 
-// A script a verb connected with no `src`, as its own task: a browser runs
-// it inside the verb, so it runs before the parse goes on. False when none
+// A script a verb connected with no `src` that libdom did not run inside
+// the verb (an import map, or a classic script too long to run, failed in
+// its place), as its own task, before the parse goes on. False when none
 // ran, or when it navigated and dropped this stream.
 static bool stream_connected(void)
 {
@@ -29444,7 +29438,8 @@ static bool stream_task(void)
 }
 
 // ONE TURN OF THE ARRIVING PAGE (DOM_D7.md § The stream's turn): a script
-// a verb connected with no `src` (a browser runs it inside the verb), else
+// a verb connected with no `src` that libdom did not run inside the verb
+// (stream_connected), else
 // the script the parse is stopped at when its source is in hand, else one slice
 // of parsing, else, when the parse is waiting (a `src` out, a deferred
 // fetch out, or the mailbox empty), a ready script or a due timer. The
@@ -29513,10 +29508,11 @@ static bool stream_turn(void)
                     return false;
             }
             g.stream.ran = true;
-            // What it connected without a `src` runs first, on the turns
-            // after this one (stream_connected, above), as a browser runs
-            // it inside the verb: an import map a script connects is
-            // registered before the markup after that script is parsed.
+            // A classic inline script it connected ran inside the verb
+            // that connected it. What else it connected without a `src`
+            // runs first, on the turns after this one (stream_connected,
+            // above): an import map a script connects is registered before
+            // the markup after that script is parsed.
             if (yonder_scripts_connected_pending(host))
                 return true;
         }

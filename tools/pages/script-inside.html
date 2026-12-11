@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>script-inside</title>
+<style>
+body { font: 16px sans-serif; margin: 16px; }
+pre { font: 13px monospace; margin-top: 12px; }
+#flag { width: 300px; height: 28px; background-color: #bbb; }
+</style>
+
+<h3>A script a script connects runs inside the verb</h3>
+<p>A script that makes an inline script and puts it into the page sees what
+that script did as soon as the call returns, in other browsers and here. The
+bar below ends <b>green</b> when every step passed; the title counts them,
+and the last few wait for a timer. The two steps about a script that an
+earlier one removes or moves ask for HTML's answer, which Chrome gives;
+Firefox 161 fails both.</p>
+<div id="flag"></div>
+<div id="host"></div>
+<pre id="out"></pre>
+
+<script id="parser9">
+var out = document.getElementById('out');
+// Every step, so a page that stops early never reads N/N.
+var STEPS = 24;
+var passed = 0, run = 0;
+function say(line) { out.textContent += line + '\n'; }
+function step(name, saw, want) {
+  run++;
+  var good = saw === want;
+  if (good) passed++;
+  say((good ? 'pass ' : 'FAIL ') + run + ' ' + name + (good ? '' : ': saw ' + JSON.stringify(saw) + ', want ' + JSON.stringify(want)));
+  document.title = 'script-inside ' + passed + '/' + STEPS;
+  document.getElementById('flag').style.backgroundColor = passed === STEPS ? 'green' : run > passed ? 'red' : '#bbb';
+}
+function S(text, id) { var s = document.createElement('script'); if (id) s.id = id; s.text = text; return s; }
+var host = document.getElementById('host');
+
+// While the parser waits on this script: a write from a script it
+// connects lands where the parser is.
+document.body.appendChild(S("document.write('<p id=w9 hidden>w</p>')", 'i9'));
+window.current9 = document.currentScript && document.currentScript.id;
+</script>
+<p id="after9" hidden>a</p>
+
+<script>
+step('a write from the inner script, at the insertion point',
+     [document.getElementById('i9').nextElementSibling && document.getElementById('i9').nextElementSibling.id,
+      document.getElementById('w9').nextElementSibling.id].join(' '), 'w9 after9');
+step('currentScript is the parser\'s script again after the verb', window.current9, 'parser9');
+
+// Every verb: the script has run when it returns.
+var n = 0;
+function v() { n++; return S('window.r' + n + ' = 1'); }
+function ran() { return window['r' + n] === 1; }
+function fresh() { host.textContent = ''; var a = document.createElement('i'); host.appendChild(a); return a; }
+document.head.appendChild(v());
+step('appendChild', ran(), true);
+var a = fresh(); host.insertBefore(v(), a);
+step('insertBefore', ran(), true);
+a = fresh(); host.replaceChild(v(), a);
+step('replaceChild', ran(), true);
+a = fresh(); a.replaceWith(v());
+step('replaceWith', ran(), true);
+a = fresh(); a.after(v());
+step('after', ran(), true);
+a = fresh(); a.before(v());
+step('before', ran(), true);
+host.prepend(v());
+step('prepend', ran(), true);
+host.append(v());
+step('append', ran(), true);
+host.insertAdjacentElement('beforeend', v());
+step('insertAdjacentElement', ran(), true);
+host.replaceChildren(v());
+step('replaceChildren', ran(), true);
+
+// Order: the inner script, then the code after the verb, then the jobs
+// in the order they were queued.
+window.log = [];
+Promise.resolve().then(function () { log.push('outer job'); });
+document.body.appendChild(S("log.push('inner'); Promise.resolve().then(function () { log.push('inner job'); });"));
+log.push('after verb');
+step('nothing waits for a microtask', log.join(), 'inner,after verb');
+Promise.resolve().then(function () {}).then(function () {
+  step('the jobs run after, in the order they were queued', log.join(), 'inner,after verb,outer job,inner job');
+});
+
+// currentScript, two deep, put back.
+window.seen = [];
+document.body.appendChild(S("seen.push(document.currentScript.id);" +
+  "document.body.appendChild(S('seen.push(document.currentScript.id)', 'two'));" +
+  "seen.push(document.currentScript.id);", 'one'));
+step('currentScript inside, two deep, and put back', seen.join(), 'one,two,one');
+
+// An inner script that throws: the error event, at once; the verb does
+// not throw.
+window.events = [];
+function listen(e) { events.push(e.lineno + ' ' + (document.currentScript && document.currentScript.id)); }
+addEventListener('error', listen);
+var threw = false;
+try { document.body.appendChild(S("throw new Error('boom')", 'thrower')); } catch (e) { threw = true; }
+removeEventListener('error', listen);
+step('a throw inside is the error event before the verb returns, line 1, while it is current',
+     events.join() + ' ' + threw, '1 thrower false');
+
+// A script that removes a later script of the same verb: that one does
+// not run (HTML's answer and Chrome's; Firefox 161 runs it).
+window.order = [];
+var f = document.createDocumentFragment();
+f.append(S("order.push('a'); document.getElementById('b5a').remove();"), S("order.push('b')", 'b5a'));
+document.body.appendChild(f);
+step('a script removed by an earlier one of the same verb does not run', order.join(), 'a');
+
+// A script that moves a later one: that one runs inside the moving verb
+// (HTML's order and Chrome's; Firefox 161 runs it after).
+order = [];
+f = document.createDocumentFragment();
+f.append(S("order.push('a'); document.head.appendChild(document.getElementById('b5d')); order.push('a after');"),
+         S("order.push('b')", 'b5d'));
+document.body.appendChild(f);
+step('a script moved by an earlier one runs inside its verb', order.join(), 'a,b,a after');
+
+// innerHTML's scripts never run, moved or not.
+window.ih = 0;
+host.innerHTML = '<script>ih = 1<\/script>';
+document.body.appendChild(host.firstChild);
+step('innerHTML\'s script never runs', window.ih, 0);
+
+// An empty script is not marked: given text later and connected again,
+// it runs.
+var empty = document.createElement('script');
+document.body.appendChild(empty);
+empty.remove();
+empty.text = 'window.later = 1';
+document.body.appendChild(empty);
+step('an empty script runs when connected again with text', window.later, 1);
+
+// The sign-in pattern: connect, await a settled promise, read the global.
+(async function () {
+  document.head.appendChild(S('window.helper = { ready: true }'));
+  await Promise.resolve();
+  step('the sign-in pattern reads the helper', !!(window.helper && window.helper.ready), true);
+})();
+
+// From a timer, a listener and a job.
+setTimeout(function () {
+  document.body.appendChild(S('window.fromTimer = 1'));
+  step('from a timer', window.fromTimer, 1);
+  host.addEventListener('x', function () { document.body.appendChild(S('window.fromListener = 1')); });
+  host.dispatchEvent(new Event('x'));
+  step('from a listener', window.fromListener, 1);
+  Promise.resolve().then(function () {
+    document.body.appendChild(S('window.fromJob = 1'));
+    step('from a job', window.fromJob, 1);
+  });
+}, 10);
+</script>
