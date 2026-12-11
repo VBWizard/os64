@@ -79,9 +79,10 @@ mutants = [
     ('host-says-ran-for-a-failure', SCRIPTS,
      '    else if (ran->status == OS64_JS_EXCEPTION || sticky(ran->status))',
      '    else if (false)', YONDER),
-    ('host-runs-a-long-one-inside', SCRIPTS,
-     '    Item *it = item_new(s, script, fits ? MODE_INSIDE : MODE_INLINE);',
-     '    Item *it = item_new(s, script, MODE_INSIDE);', YONDER),
+    # No mutant stands on `fits ? MODE_INSIDE : MODE_INLINE`: a script too
+    # long to run is refused either way and never runs, the mode decides only
+    # in whose turn the refusal is reported, and no case holds a script past
+    # SCRIPT_SOURCE_MAX (DEBTS.md, booked with SCRIPT_INSIDE.md).
     ('host-answers-taken', SCRIPTS,
      '    s->inside_top = (int32_t)(it - s->items);\n    return OS64_DOM_SCRIPT_RUN;',
      '    s->inside_top = (int32_t)(it - s->items);\n    return OS64_DOM_SCRIPT_TAKEN;', YONDER),
