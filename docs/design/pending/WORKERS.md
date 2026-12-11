@@ -394,20 +394,34 @@ an `EventTarget` with `postMessage(message, transfer)`,
 thread has started queues in the inbox like any other, and the worker
 hears it after its script's first run, as the standard orders.
 
-**The packed clone** (clone.c): `d_clone_pack(rt, clone) → bytes` and
-`d_clone_unpack(rt, bytes, length) → DClone`. The item array is written
-as a header and items; a primitive `value` becomes a tagged scalar
-(undefined, null, bool, int32, float64, a BigInt's sign and digits, a
-string's UTF-16 units — the writer keeps lone surrogates and so must the
-pack); a `key` atom becomes its string; a `DData`'s bytes, type, name,
-message and `modified` are copied; an error's `stack` string is a string.
-Unpack rebuilds the items in the receiving runtime (atoms interned there,
+**The packed clone** is BUILT (`userland/libdom/clone_pack.c`, by
+WINDOW_OPEN.md's WO.1, which needed it first; its § WO.1, as built is the
+record): `d_clone_pack(ctx, clone, &length) → bytes`, freed with
+`d_clone_pack_free` from any thread, and `d_clone_unpack(dom, ctx, bytes,
+length, &refusal) → DClone`. A context and not a runtime, because this
+engine reads and makes strings and atoms only through one; unpack takes
+the binding because a BigInt beyond 64 bits is made through its held
+`BigInt`. The item array is written as a header and items; a primitive
+`value` becomes a tagged scalar (undefined, null, bool, int32, float64, a
+BigInt in 8 bytes or as decimal text, a string as the engine's own UTF-8,
+which keeps lone surrogates); a `key` atom becomes its index when it is
+one and its text otherwise; a `DData`'s bytes, type, name, message and
+`modified` are copied; an error's `stack` string is a string. Unpack
+rebuilds the items in the receiving runtime (atoms interned there,
 strings made there) and `d_clone_read` is unchanged. A pack is charged
-to no engine (libdom's own allocation, freed by the reader); its size is
-the record's. A packed clone the reader refuses (a bad header, a
-truncated record: no page can make one, only a bug) is a `messageerror`
-at the receiving side, which is where HTML's deserialization failure
-goes anyway.
+to no engine (one buffer of libos64's heap). It is much denser than the
+record it makes: the receiver's cost is the record's, about 150 bytes an
+item, which is why a pack holds at most 2^20 items and 2^20 digits of
+long BigInts. A worker meets those bounds too, as a `DataCloneError` at
+the sender where `structuredClone` would copy (DEBTS.md). The unpacker
+trusts no byte, and its NULL means one of two things a receiver tells
+apart: a refusal (a rule named, a `messageerror`), or the receiving
+engine's own failure (memory, the deadline), which is not one. A page can
+make a pack the reader refuses, though only by contrivance: a getter
+that shrinks a resizable buffer by more than 16 MiB mid-clone (DEBTS.md).
+A record unpacked whose `d_clone_read` throws a catchable error is a
+`messageerror` too, which is where HTML's deserialization failure goes
+anyway.
 
 **The blob URL store** (W0, url.c or a `blob_url.c`): `d_blob_url_create
 (store, blob) → "blob:<origin>/<uuid>"` copies the Blob's bytes and type

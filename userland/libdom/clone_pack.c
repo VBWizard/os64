@@ -59,7 +59,8 @@
  * (any thread may free it, with d_clone_pack_free), its first size taken
  * from the record so the common message is one allocation. Pack makes no
  * engine allocation but a temporary for each string the engine does not
- * hold as ASCII and for each long BigInt's text (DEBTS.md). An unpacked
+ * hold as one piece of ASCII (one with other characters, or a rope) and
+ * for each long BigInt's text (DEBTS.md). An unpacked
  * record is the receiving engine's, as clone.c's reader and d_clone_free
  * require. */
 
@@ -159,7 +160,7 @@ static int pack_le(DPacker *p, uint64_t value, size_t length)
 }
 
 /* A string as a text: the engine's own UTF-8, made without a copy for a
- * string it holds as ASCII. */
+ * string it holds as one piece of ASCII. */
 static int pack_text(DPacker *p, JSValueConst string)
 {
     size_t length;
