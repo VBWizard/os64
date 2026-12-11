@@ -65,13 +65,18 @@ typedef struct {
     uint8_t *bytes;            /* the harness's heap: no fixture's */
     size_t length;
     char refused[64];          /* what the write or the pack threw, or "" */
+    bool catchable;            /* whether what it threw was catchable */
     size_t pack_allocations;   /* the binding heap's attempts during the pack */
+    size_t pack_engine_points; /* the engine heap's attempts during the pack */
 } PackSent;
 
+typedef enum { PACK_CUT_NONE, PACK_CUT_BINDING, PACK_CUT_ENGINE } PackCut;
+
 /* globalThis.v written with the transfer list globalThis.t and packed in
- * `f`'s task; on success the list detached, as a link's sender does once
- * its pack is queued. */
-static PackSent pack_send(DomFixture *f)
+ * `f`'s task, the pack's `at`th allocation of the heap `cut` names refused;
+ * on success the list detached, as a link's sender does once its pack is
+ * queued. */
+static PackSent pack_send_cut(DomFixture *f, PackCut cut, size_t at)
 {
     PackSent sent = {0};
     JSContext *ctx = pack_task(f);
@@ -87,13 +92,20 @@ static PackSent pack_send(DomFixture *f)
     for (; count < length && count < 8; count++) list[count] = JS_GetPropertyUint32(ctx, list_value, count);
     DClone *clone = d_clone_write(f->binding, ctx, value, list, count);
     if (clone == NULL) {
+        sent.catchable = d_exception_catchable(ctx);
         pack_exception_name(ctx, sent.refused, sizeof(sent.refused));
     } else {
-        size_t before = dom_attempts;
+        size_t binding_before = dom_attempts, engine_before = attempts;
+        if (cut == PACK_CUT_BINDING) cut_arm(&binding_cut, dom_attempts + at);
+        if (cut == PACK_CUT_ENGINE) cut_arm(&engine_cut, attempts + at);
         uint8_t *bytes = d_clone_pack(ctx, clone, &sent.length);
-        sent.pack_allocations = dom_attempts - before;
+        cut_disarm(&binding_cut);
+        cut_disarm(&engine_cut);
+        sent.pack_allocations = dom_attempts - binding_before;
+        sent.pack_engine_points = attempts - engine_before;
         if (bytes == NULL) {
             check(sent.length == 0, "clone pack: a refused pack has no length");
+            sent.catchable = d_exception_catchable(ctx);
             pack_exception_name(ctx, sent.refused, sizeof(sent.refused));
         } else {
             sent.bytes = malloc(sent.length != 0 ? sent.length : 1);
@@ -109,6 +121,11 @@ static PackSent pack_send(DomFixture *f)
     JS_FreeValue(ctx, value);
     pack_task_end(f);
     return sent;
+}
+
+static PackSent pack_send(DomFixture *f)
+{
+    return pack_send_cut(f, PACK_CUT_NONE, 0);
 }
 
 /* `bytes` unpacked in `ctx`'s task. A refusal must leave no exception
@@ -299,6 +316,8 @@ static const PackCase kPackCases[] = {
     {"clone pack: one object twice, and cycles",
      "var o={},a={},b={a:a};a.b=b;o.self=o;return [o,o,a,b]", NULL, NULL,
      "ok(got[0]===got[1]&&got[0].self===got[0]&&got[2].b===got[3]&&got[3].a===got[2])", 0},
+    {"clone pack: a pack the corpus samples",
+     "return {s:'\\u00e9'.repeat(3000),n:[1,2,3]}", NULL, NULL, "ok(got.s==='\\u00e9'.repeat(3000)&&got.n[2]===3)", 0},
     {"clone pack: a hundred numbers are one allocation",
      "var a=[];for(var i=0;i<100;i++)a.push(i*1.5);return a", NULL, NULL, "ok(got.length===100&&got[99]===148.5)",
      PC_ONE_ALLOCATION},
@@ -337,7 +356,363 @@ static void pack_run(DomFixture *f, const char *prefix, const char *body, const 
     free(source);
 }
 
-/* The broken-pack corpus and the sweeps take what the round trips sent. */
+/* `bytes` probed (pack_probe) in a task of its own, so no deadline spans
+ * more than one probe. */
+static PackRefusal pack_probe_task(DomFixture *f, const uint8_t *bytes, size_t length, bool *threw)
+{
+    PackRefusal refusal = {D_UNPACK_NONE, 0};
+    *threw = false;
+    JSContext *ctx = pack_task(f);
+    check(ctx != NULL, "clone pack: the probe's task opens");
+    if (ctx == NULL) return refusal;
+    refusal = pack_probe(f, ctx, bytes, length, false, NULL, threw);
+    pack_task_end(f);
+    return refusal;
+}
+
+/* ── Forged packs: each rule at its bound and one past ──────────────── */
+
+/* Written by hand, byte by byte: a second writer of the form that shares
+ * no code with the first. */
+typedef struct {
+    const char *name;
+    const uint8_t *bytes;
+    size_t length;
+    int rule;                  /* PR_NONE: taken */
+    size_t at;
+    bool read_throws;          /* taken, and its read throws a catchable error */
+} PackForged;
+#define PF(name, literal, rule, at) {name, (const uint8_t *)(literal), sizeof(literal) - 1, rule, at, false}
+#define PF_THROWS(name, literal) {name, (const uint8_t *)(literal), sizeof(literal) - 1, PR_NONE, 0, true}
+/* "OCP1", no transfer slot, and one, two or three items. */
+#define ONE "OCP1\x00\x01"
+#define TWO "OCP1\x00\x02"
+#define THREE "OCP1\x00\x03"
+
+static const PackForged kPackForged[] = {
+    PF("empty", "", PR_SHORT, 0),
+    PF("the magic cut", "OCP", PR_SHORT, 0),
+    PF("another magic", "OCP2\x00\x01\x00", PR_HEADER, 0),
+    PF("no counts", "OCP1", PR_SHORT, 4),
+    PF("transfer slots past the sequence bound", "OCP1\x81\x80\x04\x01\x00", PR_BOUND, 4),
+    PF("transfer slots past the bytes", "OCP1\x03\x01\x00", PR_BOUND, 4),
+    PF("no items", "OCP1\x00\x00", PR_SHAPE, 5),
+    PF("items past the bytes", "OCP1\x00\x02\x00", PR_SHAPE, 5),
+    PF("items past the item bound", "OCP1\x00\x81\x80\x40", PR_BOUND, 5),
+    PF("a number spelled long", "OCP1\x80\x00\x01\x00", PR_VARINT, 4),
+    PF("a number of six bytes", "OCP1\x80\x80\x80\x80\x80\x00", PR_VARINT, 4),
+    PF("a number past 32 bits", "OCP1\xff\xff\xff\xff\x1f", PR_VARINT, 4),
+    PF("the largest number is read", "OCP1\xff\xff\xff\xff\x0f\x01\x00", PR_BOUND, 4),
+    PF("a number cut", "OCP1\x80", PR_SHORT, 5),
+    PF("undefined", ONE "\x00", PR_NONE, 0),
+    PF("null", ONE "\x01", PR_NONE, 0),
+    PF("false", ONE "\x02", PR_NONE, 0),
+    PF("true", ONE "\x03", PR_NONE, 0),
+    PF("an int32", ONE "\x04\xff\xff\xff\xff", PR_NONE, 0),
+    PF("an int32 cut", ONE "\x04\x01\x02\x03", PR_SHORT, 7),
+    PF("a double an int32 holds", ONE "\x05\x00\x00\x00\x00\x00\x00\xf0\x3f", PR_TAG, 6),
+    PF("a double", ONE "\x05\x00\x00\x00\x00\x00\x00\xe0\x3f", PR_NONE, 0),
+    PF("negative zero", ONE "\x05\x00\x00\x00\x00\x00\x00\x00\x80", PR_NONE, 0),
+    PF("a NaN with a payload", ONE "\x05\x01\x00\x00\x00\x00\x00\xf8\x7f", PR_NONE, 0),
+    PF("a BigInt in 64 bits", ONE "\x06\xff\xff\xff\xff\xff\xff\xff\x7f", PR_NONE, 0),
+    PF("a BigInt's text: zero", ONE "\x07\x01" "0", PR_TEXT, 7),
+    PF("a BigInt's text: minus zero", ONE "\x07\x02" "-0", PR_TEXT, 7),
+    PF("a BigInt's text: empty", ONE "\x07\x00", PR_TEXT, 7),
+    PF("a BigInt's text: a sign alone", ONE "\x07\x01" "-", PR_TEXT, 7),
+    PF("a BigInt's text: a leading zero", ONE "\x07\x15" "012345678901234567890", PR_TEXT, 7),
+    PF("a BigInt's text: not a digit", ONE "\x07\x14" "1234567890123456789a", PR_TEXT, 7),
+    PF("a BigInt's text: int64's largest", ONE "\x07\x13" "9223372036854775807", PR_TEXT, 7),
+    PF("a BigInt's text: int64's least", ONE "\x07\x14" "-9223372036854775808", PR_TEXT, 7),
+    PF("a BigInt's text: one past int64", ONE "\x07\x13" "9223372036854775808", PR_NONE, 0),
+    PF("a BigInt's text: one below int64", ONE "\x07\x14" "-9223372036854775809", PR_NONE, 0),
+    PF("a BigInt's text cut", ONE "\x07\x15" "12", PR_SHORT, 8),
+    PF("a string: an overlong pair", ONE "\x08\x02\xc0\x80", PR_TEXT, 7),
+    PF("a string: an overlong pair at its top", ONE "\x08\x02\xc1\xbf", PR_TEXT, 7),
+    PF("a string: an overlong three", ONE "\x08\x03\xe0\x9f\xbf", PR_TEXT, 7),
+    PF("a string: an overlong four", ONE "\x08\x04\xf0\x8f\xbf\xbf", PR_TEXT, 7),
+    PF("a string: past U+10FFFF", ONE "\x08\x04\xf4\x90\x80\x80", PR_TEXT, 7),
+    PF("a string: a lead past F4", ONE "\x08\x04\xf5\x80\x80\x80", PR_TEXT, 7),
+    PF("a string: a five-byte form", ONE "\x08\x05\xf8\x88\x80\x80\x80", PR_TEXT, 7),
+    PF("a string: a stray continuation", ONE "\x08\x01\x80", PR_TEXT, 7),
+    PF("a string: a sequence cut", ONE "\x08\x02" "a\xc3", PR_TEXT, 7),
+    PF("a string: three cut", ONE "\x08\x02\xe2\x82", PR_TEXT, 7),
+    PF("a string: four cut", ONE "\x08\x03\xf0\x9f\x98", PR_TEXT, 7),
+    PF("a string: a continuation missing", ONE "\x08\x02\xc3\x28", PR_TEXT, 7),
+    PF("a string: a pair as two surrogates", ONE "\x08\x06\xed\xa0\x80\xed\xb0\x80", PR_TEXT, 7),
+    PF("a string: a lone high surrogate", ONE "\x08\x03\xed\xa0\x80", PR_NONE, 0),
+    PF("a string: a lone low surrogate", ONE "\x08\x03\xed\xb0\x80", PR_NONE, 0),
+    PF("a string: two surrogates apart", ONE "\x08\x07\xed\xa0\x80x\xed\xb0\x80", PR_NONE, 0),
+    PF("a string: a low then a high", ONE "\x08\x06\xed\xb0\x80\xed\xa0\x80", PR_NONE, 0),
+    PF("a string: U+10FFFF", ONE "\x08\x04\xf4\x8f\xbf\xbf", PR_NONE, 0),
+    PF("a string: a NUL", ONE "\x08\x03" "a\x00" "b", PR_NONE, 0),
+    PF("a string: U+FFFF", ONE "\x08\x03\xef\xbf\xbf", PR_NONE, 0),
+    PF("a string past the end", ONE "\x08\x05" "ab", PR_SHORT, 8),
+    PF("a key: index 2^32-1", TWO "\x11\x01" "\x00\xff\xff\xff\xff\x0f" "\x00", PR_KEY, 8),
+    PF("a key: index 2^32-2", TWO "\x11\x01" "\x00\xfe\xff\xff\xff\x0f" "\x00", PR_NONE, 0),
+    PF("a key: an index as text", TWO "\x11\x01" "\x01\x01" "7" "\x00", PR_KEY, 8),
+    PF("a key: zero as text", TWO "\x11\x01" "\x01\x01" "0" "\x00", PR_KEY, 8),
+    PF("a key: 2^32-2 as text", TWO "\x11\x01" "\x01\x0a" "4294967294" "\x00", PR_KEY, 8),
+    PF("a key: 2^32-1 is a name", TWO "\x11\x01" "\x01\x0a" "4294967295" "\x00", PR_NONE, 0),
+    PF("a key: a leading zero is a name", TWO "\x11\x01" "\x01\x02" "01" "\x00", PR_NONE, 0),
+    PF("a key: a sign is a name", TWO "\x11\x01" "\x01\x02" "-1" "\x00", PR_NONE, 0),
+    PF("a key: empty", TWO "\x11\x01" "\x01\x00" "\x00", PR_NONE, 0),
+    PF("a key: a lone surrogate", TWO "\x11\x01" "\x01\x03\xed\xa0\x80" "\x00", PR_NONE, 0),
+    PF("a key of another form", TWO "\x11\x01" "\x02\x00" "\x00", PR_KEY, 8),
+    PF("a key's text not the engine's", TWO "\x11\x01" "\x01\x02\xc0\x80" "\x00", PR_TEXT, 9),
+    PF("a key cut", TWO "\x11\x01" "\x01", PR_SHORT, 9),
+    PF("a reference with nothing made", ONE "\x10\x00", PR_REFERENCE, 7),
+    PF("a reference to a transfer slot", "OCP1\x01\x01" "\x00\x00" "\x10\x00", PR_NONE, 0),
+    PF("an array holding itself", TWO "\x12\x01\x01" "\x00\x00\x10\x00", PR_NONE, 0),
+    PF("a reference to the next number", TWO "\x12\x01\x01" "\x00\x00\x10\x01", PR_REFERENCE, 12),
+    PF("a reference forward", THREE "\x12\x02\x02" "\x00\x00\x10\x01" "\x00\x01\x11\x00", PR_REFERENCE, 12),
+    PF("an object promising more than the items", TWO "\x11\x02" "\x00\x00\x00", PR_BOUND, 6),
+    PF("a map's entries are pairs", TWO "\x18\x01" "\x00", PR_BOUND, 6),
+    PF("a map of one entry", THREE "\x18\x01" "\x00\x01", PR_NONE, 0),
+    PF("a set", THREE "\x19\x02" "\x00\x01", PR_NONE, 0),
+    PF("a value incomplete at the last item", THREE "\x12\x02\x02" "\x00\x00\x11\x01" "\x01\x01" "k" "\x00",
+       PR_SHAPE, 17),
+    PF("an item after the value", TWO "\x00\x00", PR_SHAPE, 7),
+    PF("a byte after the value", ONE "\x00\x00", PR_SHAPE, 7),
+    PF("an item cut", TWO "\x11\x01" "\x01\x01" "k", PR_SHORT, 11),
+    PF("a wrapper of undefined", ONE "\x13\x00", PR_TAG, 7),
+    PF("a wrapper of null", ONE "\x13\x01", PR_TAG, 7),
+    PF("a wrapper of an unknown kind", ONE "\x13\x09", PR_TAG, 7),
+    PF("a wrapper of an object", ONE "\x13\x11\x00", PR_TAG, 7),
+    PF("a wrapper of false", ONE "\x13\x02", PR_NONE, 0),
+    PF("a wrapper of a string", ONE "\x13\x08\x00", PR_NONE, 0),
+    PF("a wrapper of a long BigInt", ONE "\x13\x07\x13" "9223372036854775808", PR_NONE, 0),
+    PF("a wrapper of a BigInt int64 holds as text", ONE "\x13\x07\x01" "5", PR_TEXT, 8),
+    PF("a date of a string", ONE "\x14\x08\x00", PR_TAG, 7),
+    PF("a date of a boolean", ONE "\x14\x02", PR_TAG, 7),
+    PF("a date of an int32", ONE "\x14\x04\x00\x00\x00\x00", PR_NONE, 0),
+    PF("a date of a double an int32 holds", ONE "\x14\x05\x00\x00\x00\x00\x00\x00\xf0\x3f", PR_TAG, 7),
+    PF("a RegExp of every flag but v", ONE "\x15\xbf\x01" "a", PR_NONE, 0),
+    PF_THROWS("a RegExp its constructor refuses", ONE "\x15\x00\x01" "("),
+    PF_THROWS("a RegExp of both u and v", ONE "\x15\x60\x01" "a"),
+    PF("a buffer of unknown flags", ONE "\x16\x02\x00", PR_TAG, 7),
+    PF("a buffer whose max is below its length", ONE "\x16\x01\x02\x01\xaa\xbb", PR_BOUND, 9),
+    PF("a buffer whose max is past the engine's", ONE "\x16\x01\x00\x80\x80\x80\x80\x08", PR_BOUND, 9),
+    PF("a buffer whose max is the engine's", ONE "\x16\x01\x00\xff\xff\xff\xff\x07", PR_NONE, 0),
+    PF("a buffer cut", ONE "\x16\x00\x03\xaa", PR_SHORT, 9),
+    PF("a view over its buffer", TWO "\x17\x02\x00\x02" "\x16\x00\x02\xaa\xbb", PR_NONE, 0),
+    PF("a view past a fixed buffer", TWO "\x17\x02\x00\x03" "\x16\x00\x02\xaa\xbb", PR_VIEW, 10),
+    PF("a view's offset off its element", TWO "\x17\x05\x02\x00" "\x16\x00\x04\x00\x00\x00\x00", PR_VIEW, 8),
+    PF("a view's offset past 2^31-1", TWO "\x17\x02\x80\x80\x80\x80\x08\x00" "\x16\x00\x00", PR_VIEW, 8),
+    PF("a view's span past 2^31-1", TWO "\x17\x0b\x00\x80\x80\x80\x80\x01" "\x16\x00\x00", PR_VIEW, 8),
+    PF("a view of kind 13", TWO "\x17\x0d\x00\x00" "\x16\x00\x00", PR_TAG, 7),
+    PF("a view of kind 255", TWO "\x17\xff\x00\x00" "\x16\x00\x00", PR_TAG, 7),
+    PF("a view reaching the pack's bound past a resizable buffer",
+       TWO "\x17\x02\x00\x80\x80\xfc\x07" "\x16\x01\x00\xff\xff\xff\xff\x07", PR_NONE, 0),
+    PF("a view reaching a byte further",
+       TWO "\x17\x02\x00\x81\x80\xfc\x07" "\x16\x01\x00\xff\xff\xff\xff\x07", PR_VIEW, 13),
+    PF("a view past a resizable buffer's max", TWO "\x17\x02\x00\x05" "\x16\x01\x00\x04", PR_VIEW, 10),
+    PF("a view over a number", TWO "\x17\x02\x00\x00" "\x00", PR_CHILD, 10),
+    PF("a view over a map", TWO "\x17\x02\x00\x00" "\x18\x00", PR_CHILD, 10),
+    PF("a view over a reference to a map",
+       "OCP1\x00\x04" "\x12\x02\x02" "\x00\x00\x18\x00" "\x00\x01\x17\x02\x00\x00" "\x10\x01", PR_CHILD, 19),
+    PF("a view over a reference to a view",
+       "OCP1\x00\x05" "\x12\x02\x02" "\x00\x00\x17\x02\x00\x00" "\x16\x00\x00" "\x00\x01\x17\x02\x00\x00" "\x10\x02",
+       PR_CHILD, 24),
+    PF("a view over a transfer slot", "OCP1\x01\x02" "\x00\x02\xaa\xbb" "\x17\x02\x00\x02" "\x10\x00", PR_NONE, 0),
+    PF("a view with no child", ONE "\x17\x02\x00\x00", PR_BOUND, 6),
+    PF("ImageData of width 0", TWO "\x1d\x00\x01" "\x00", PR_BOUND, 7),
+    PF("ImageData of height 0", TWO "\x1d\x01\x00" "\x00", PR_BOUND, 7),
+    PF("ImageData over a Uint8ClampedArray", THREE "\x1d\x01\x01" "\x17\x00\x00\x04" "\x16\x00\x04\x01\x02\x03\x04",
+       PR_NONE, 0),
+    PF("ImageData over a Float16Array",
+       THREE "\x1d\x01\x01" "\x17\x09\x00\x04" "\x16\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00", PR_NONE, 0),
+    PF("ImageData over a DataView", THREE "\x1d\x01\x01" "\x17\x0c\x00\x04" "\x16\x00\x04\x01\x02\x03\x04", PR_CHILD, 9),
+    PF("ImageData over an Int8Array", THREE "\x1d\x01\x01" "\x17\x01\x00\x04" "\x16\x00\x04\x01\x02\x03\x04", PR_CHILD,
+       9),
+    PF("ImageData over a number", TWO "\x1d\x01\x01" "\x00", PR_CHILD, 9),
+    PF("ImageData over a reference to its array",
+       "OCP1\x00\x05" "\x12\x02\x02" "\x00\x00\x17\x00\x00\x04" "\x16\x00\x04\x01\x02\x03\x04" "\x00\x01\x1d\x01\x01"
+       "\x10\x02", PR_NONE, 0),
+    PF("ImageData over a reference to a transfer slot", "OCP1\x01\x02" "\x00\x00" "\x1d\x01\x01" "\x10\x00", PR_CHILD,
+       11),
+    PF("an error of name 7", ONE "\x1a\x07\x00", PR_TAG, 7),
+    PF("an error of unknown flags", ONE "\x1a\x00\x08", PR_TAG, 7),
+    PF("an error with all it can hold", TWO "\x1a\x06\x07\x01" "m" "\x01" "s" "\x00", PR_NONE, 0),
+    PF("an error whose cause is missing", ONE "\x1a\x00\x04", PR_BOUND, 6),
+    PF("a blob of unknown flags", ONE "\x1b\x02", PR_TAG, 7),
+    PF("a blob whose type holds a NUL", ONE "\x1b\x00\x02" "a\x00" "\x00", PR_TEXT, 8),
+    PF("an empty blob", ONE "\x1b\x00\x00\x00", PR_NONE, 0),
+    PF("a file", ONE "\x1b\x01\x00\x01" "n" "\x05\x00\x00\x00\x00\x00\x00\x80" "\x01" "z", PR_NONE, 0),
+    PF("a blob's bytes cut", ONE "\x1b\x00\x00\x03" "zz", PR_SHORT, 10),
+    PF("a DOMException", ONE "\x1c\x01" "N" "\x01" "m", PR_NONE, 0),
+    PF("a DOMException's name holding a NUL", ONE "\x1c\x02" "N\x00" "\x00", PR_TEXT, 7),
+};
+#define PACK_FORGED (sizeof(kPackForged) / sizeof(kPackForged[0]))
+
+/* One forged pack, unpacked in `f`: refused by its rule at its byte, or
+ * taken, packed again to itself and read. */
+static void pack_forged_one(DomFixture *f, const char *name, const uint8_t *literal, size_t length, int rule,
+                            size_t at, bool read_throws)
+{
+    /* A copy of exactly its length, so a read past it is the sanitizer's. */
+    uint8_t *bytes = malloc(length != 0 ? length : 1);
+    if (bytes == NULL) abort();
+    if (length != 0) memcpy(bytes, literal, length);
+    bool threw;
+    PackRefusal refusal = pack_probe_task(f, bytes, length, &threw);
+    bool right = (int)refusal.rule == rule && (rule == PR_NONE ? threw == read_throws : refusal.at == at);
+    if (!right)
+        fprintf(stderr, "%s: %s at %zu%s, wanted %s at %zu\n", name,
+                (unsigned)refusal.rule <= PR_SHAPE ? kPackRules[refusal.rule] : "?", refusal.at,
+                threw ? " (its read threw)" : "", kPackRules[rule], at);
+    check(right, name);
+    free(bytes);
+}
+
+/* The forged packs too long or too many to spell as literals. */
+static void pack_forged_built(DomFixture *f)
+{
+    /* A pack one byte past the bound is refused before a byte is read. */
+    uint8_t *big = calloc(PACK_MAX + 1, 1);
+    if (big == NULL) abort();
+    memcpy(big, ONE "\x00", 7);
+    pack_forged_one(f, "clone pack forged: one byte past the length bound", big, PACK_MAX + 1, PR_TOO_LONG, 0, false);
+    free(big);
+    /* 65,536 empty transfer slots, the sequence bound, and a value. */
+    size_t length = 4 + 3 + 1 + 65536 * 2 + 1;
+    uint8_t *slots = calloc(length, 1);
+    if (slots == NULL) abort();
+    memcpy(slots, "OCP1\x80\x80\x04\x01", 8);
+    pack_forged_one(f, "clone pack forged: transfer slots at the sequence bound", slots, length, PR_NONE, 0, false);
+    free(slots);
+    /* One BigInt of 310,689 digits, past the engine's parse. */
+    length = 4 + 2 + 1 + 3 + 310689;
+    uint8_t *digits = malloc(length);
+    if (digits == NULL) abort();
+    memcpy(digits, ONE "\x07\xa1\xfb\x12", 10);
+    memset(digits + 10, '9', 310689);
+    pack_forged_one(f, "clone pack forged: a BigInt's text past the engine's parse", digits, length, PR_TEXT, 7, false);
+    free(digits);
+    /* BigInts' digits at the pack's bound: in an array, 1,048 of 1,000
+     * digits and one of 576; one past it with one of 577. */
+    for (int past = 0; past < 2; past++) {
+        size_t last = past ? 577 : 576;
+        uint8_t *pack = malloc(16 + 1049 * (3 + 1 + 2 + 1000));
+        if (pack == NULL) abort();
+        memcpy(pack, "OCP1\x00\x9a\x08\x12\x99\x08\x99\x08", 12);   /* 1,050 items; an array of 1,049 */
+        size_t n = 12, last_at = 0;
+        for (size_t i = 0; i < 1049; i++) {
+            size_t d = i < 1048 ? 1000 : last;
+            pack[n++] = 0x00;                            /* an index key */
+            pack[n++] = (uint8_t)(i < 0x80 ? i : (i & 0x7f) | 0x80);
+            if (i >= 0x80) pack[n++] = (uint8_t)(i >> 7);
+            pack[n++] = 0x07;
+            if (i == 1048) last_at = n;
+            pack[n++] = (uint8_t)((d & 0x7f) | 0x80);
+            pack[n++] = (uint8_t)(d >> 7);
+            pack[n++] = '1';
+            memset(pack + n, '0', d - 1);
+            n += d - 1;
+        }
+        pack_forged_one(f, past ? "clone pack forged: BigInts' digits one past the pack's bound"
+                                : "clone pack forged: BigInts' digits at the pack's bound",
+                        pack, n, past ? PR_BOUND : PR_NONE, past ? last_at : 0, false);
+        free(pack);
+    }
+    /* Every kind byte the form does not name, as a value's. */
+    for (unsigned kind = 0; kind < 256; kind++) {
+        if (kind <= 0x08 || (kind >= 0x10 && kind <= 0x1d)) continue;
+        uint8_t pack[8];
+        memcpy(pack, ONE, 6);
+        pack[6] = (uint8_t)kind;
+        pack[7] = 0;
+        pack_forged_one(f, "clone pack forged: a kind the form does not name", pack, 8, PR_TAG, 6, false);
+    }
+}
+
+static void dom_clone_pack_forged_cases(void)
+{
+    DomFixture f = pack_fixture();
+    if (!fixture_ready(&f)) return;
+    for (size_t i = 0; i < PACK_FORGED; i++) {
+        const PackForged *p = &kPackForged[i];
+        char name[160];
+        snprintf(name, sizeof(name), "clone pack forged: %s", p->name);
+        pack_forged_one(&f, name, p->bytes, p->length, p->rule, p->at, p->read_throws);
+    }
+    pack_forged_built(&f);
+    fixture_free(&f);
+}
+
+/* ── The broken-pack corpus ──────────────────────────────────────────── */
+
+/* A fixed-seed generator: the corpus is the same every run. */
+static uint64_t s_pack_seed = 0x0c9a11ce5eedull;
+static uint32_t pack_random(void)
+{
+    s_pack_seed = s_pack_seed * 6364136223846793005ull + 1442695040888963407ull;
+    return (uint32_t)(s_pack_seed >> 33);
+}
+
+/* A pack up to PACK_CORPUS_FULL bytes is cut and changed at every byte; a
+ * larger one at PACK_CORPUS_SAMPLE positions, so the corpus's time stays
+ * bounded whatever the cases send. */
+#define PACK_CORPUS_FULL 4096
+#define PACK_CORPUS_SAMPLE 256
+
+typedef struct {
+    size_t probes, refused, taken, threw;
+} PackCorpusCount;
+
+static void pack_mutant(DomFixture *f, const uint8_t *bytes, size_t length, PackCorpusCount *count)
+{
+    bool threw;
+    PackRefusal refusal = pack_probe_task(f, bytes, length, &threw);
+    count->probes++;
+    if (refusal.rule != PR_NONE) count->refused++;
+    else if (threw) count->threw++;
+    else count->taken++;
+}
+
+/* Each prefix of a pack refused; each byte changed to each of eight values,
+ * and a fixed run of changes of several bytes at once, each refused or
+ * taken whole (pack_probe's checks). */
+static void pack_corpus(DomFixture *f, const char *name, const uint8_t *bytes, size_t length)
+{
+    bool full = length <= PACK_CORPUS_FULL;
+    size_t positions = full ? length : PACK_CORPUS_SAMPLE;
+    uint8_t *copy = malloc(length);
+    if (copy == NULL) abort();
+    PackCorpusCount count = {0};
+    for (size_t k = 0; k < positions; k++) {
+        size_t cut = full ? k : pack_random() % length;
+        uint8_t *prefix = malloc(cut != 0 ? cut : 1);
+        if (prefix == NULL) abort();
+        memcpy(prefix, bytes, cut);
+        bool threw;
+        PackRefusal refusal = pack_probe_task(f, prefix, cut, &threw);
+        check(refusal.rule != PR_NONE, "clone pack corpus: a pack cut short is refused");
+        free(prefix);
+    }
+    for (size_t k = 0; k < positions; k++) {
+        size_t at = full ? k : pack_random() % length;
+        uint8_t was = bytes[at];
+        const uint8_t values[8] = {0x00, 0x01, 0x7f, 0x80, 0xff, (uint8_t)(was + 1), (uint8_t)(was - 1),
+                                   (uint8_t)(was ^ 1)};
+        for (int j = 0; j < 8; j++) {
+            if (values[j] == was) continue;
+            memcpy(copy, bytes, length);
+            copy[at] = values[j];
+            pack_mutant(f, copy, length, &count);
+        }
+    }
+    for (int k = 0; k < 64; k++) {
+        memcpy(copy, bytes, length);
+        for (uint32_t n = 2 + pack_random() % 3; n > 0; n--) copy[pack_random() % length] = (uint8_t)pack_random();
+        pack_mutant(f, copy, length, &count);
+    }
+    free(copy);
+    printf("%s: %zu bytes, %zu changed: %zu refused, %zu taken, %zu taken whose read threw\n", name, length,
+           count.probes, count.refused, count.taken, count.threw);
+}
+
+/* ── The round trips ─────────────────────────────────────────────────── */
+
 static PackSent s_pack_sent[PACK_CASES];
 
 static void dom_clone_pack_round_trips(void)
@@ -372,6 +747,7 @@ static void dom_clone_pack_round_trips(void)
         if (s_pack_sent[i].bytes == NULL) continue;
         if (pack_receive(&b, c->name, s_pack_sent[i].bytes, s_pack_sent[i].length))
             pack_run(&b, "(function(got){", c->receiver, "})(globalThis.got);globalThis.got=undefined;", c->name);
+        if (!(c->flags & PC_BIG)) pack_corpus(&b, c->name, s_pack_sent[i].bytes, s_pack_sent[i].length);
     }
     fixture_free(&b);
 }
@@ -383,4 +759,106 @@ static void dom_clone_pack_cases(void)
         free(s_pack_sent[i].bytes);
         s_pack_sent[i] = (PackSent){0};
     }
+    dom_clone_pack_forged_cases();
+}
+
+/* ── The allocation sweeps ───────────────────────────────────────────── */
+
+/* Case `i` written in a sender of its own, its pack's `at`th allocation of
+ * the heap `cut` names refused. */
+static PackSent pack_sweep_send(size_t i, PackCut cut, size_t at)
+{
+    PackSent sent = {0};
+    DomFixture a = pack_fixture();
+    if (!fixture_ready(&a)) return sent;
+    pack_run(&a, "globalThis.t=[];globalThis.v=(function(){", kPackCases[i].sender, "})();", kPackCases[i].name);
+    sent = pack_send_cut(&a, cut, at);
+    fixture_free(&a);
+    return sent;
+}
+
+/* `bytes` unpacked in a receiver of its own, its `at`th engine allocation
+ * refused (0: none), which makes no record, names no rule and leaves the
+ * engine's exception pending, or makes the whole record; the attempts the
+ * unpack made. */
+static size_t pack_sweep_unpack(const uint8_t *bytes, size_t length, size_t at, const char *name)
+{
+    DomFixture b = pack_fixture();
+    if (!fixture_ready(&b)) return 0;
+    size_t points = 0;
+    JSContext *ctx = pack_task(&b);
+    check(ctx != NULL, name);
+    if (ctx != NULL) {
+        PackRefusal refusal;
+        size_t before = attempts;
+        if (at != 0) cut_arm(&engine_cut, attempts + at);
+        DClone *clone = d_clone_unpack(b.binding, ctx, bytes, length, &refusal);
+        cut_disarm(&engine_cut);
+        points = attempts - before;
+        /* The engine may survive a refusal it can do without (a string's
+         * buffer not shrunk); then the record is whole and packs to itself. */
+        bool right = clone == NULL ? at != 0 && refusal.rule == PR_NONE && JS_HasException(ctx)
+                                   : refusal.rule == PR_NONE && !JS_HasException(ctx);
+        if (clone != NULL && at != 0) {
+            size_t again_length;
+            uint8_t *again = d_clone_pack(ctx, clone, &again_length);
+            right = right && again != NULL && again_length == length && memcmp(again, bytes, length) == 0;
+            if (again != NULL) d_clone_pack_free(again);
+        }
+        if (!right)
+            fprintf(stderr, "%s: unpack with allocation %zu refused: %s, rule %s, %s\n", name, at,
+                    clone != NULL ? "made" : "not made", kPackRules[refusal.rule],
+                    JS_HasException(ctx) ? "an exception pending" : "nothing pending");
+        check(right, name);
+        if (clone != NULL) d_clone_free(JS_GetRuntime(ctx), clone);
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        pack_task_end(&b);
+    }
+    fixture_free(&b);
+    return points;
+}
+
+/* Each allocation a pack and an unpack make, refused in turn, for every
+ * case small enough for the corpus: the pack refused whole with an
+ * exception pending (a QuotaExceededError when its own buffer is refused,
+ * the engine's error when an engine allocation is), the unpack as
+ * pack_sweep_unpack says, and nothing leaked (fixture_free). */
+static void dom_clone_pack_sweep_cases(void)
+{
+    dom_warm_process("clone pack sweeps");
+    size_t refused = 0;
+    for (size_t i = 0; i < PACK_CASES; i++) {
+        const PackCase *c = &kPackCases[i];
+        if (c->refused != NULL || (c->flags & PC_BIG)) continue;
+        PackSent whole = pack_sweep_send(i, PACK_CUT_NONE, 0);
+        check(whole.bytes != NULL, c->name);
+        if (whole.bytes == NULL || whole.length > PACK_CORPUS_FULL) {
+            free(whole.bytes);
+            continue;
+        }
+        for (PackCut heap = PACK_CUT_BINDING; heap <= PACK_CUT_ENGINE; heap++) {
+            size_t points = heap == PACK_CUT_BINDING ? whole.pack_allocations : whole.pack_engine_points;
+            for (size_t at = 1; at <= points; at++) {
+                PackSent cut = pack_sweep_send(i, heap, at);
+                bool right = cut.bytes == NULL &&
+                             (heap == PACK_CUT_ENGINE || strcmp(cut.refused, "QuotaExceededError") == 0);
+                if (!right)
+                    fprintf(stderr, "%s: pack with %s allocation %zu refused: %s\n", c->name,
+                            heap == PACK_CUT_BINDING ? "binding" : "engine", at,
+                            cut.bytes != NULL ? "made" : cut.refused);
+                check(right, c->name);
+                free(cut.bytes);
+                refused++;
+                dom_sweeps++;
+            }
+        }
+        size_t points = pack_sweep_unpack(whole.bytes, whole.length, 0, c->name);
+        for (size_t at = 1; at <= points; at++) {
+            pack_sweep_unpack(whole.bytes, whole.length, at, c->name);
+            refused++;
+            dom_sweeps++;
+        }
+        free(whole.bytes);
+    }
+    printf("clone pack sweeps: %zu allocations refused\n", refused);
 }

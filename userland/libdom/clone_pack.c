@@ -521,8 +521,10 @@ static int take_key(DUnpacker *u, DItem *item)
 
 /* A BigInt's decimal text: canonical (no leading zero, no "-0"), beyond
  * int64 (which has its own spelling), within the parse ceiling and the
- * pack's digits; made by BigInt itself, held since setup. A catchable
- * throw from it (which checked text should never meet) is a refusal. */
+ * pack's digits; made by BigInt itself, held since setup. Text so checked
+ * parses, so what BigInt throws is the engine's own failure (memory, the
+ * deadline), never a refusal: outside a budgeted call no test here could
+ * tell an out-of-memory error from a catchable one. */
 static int take_bigint_text(DUnpacker *u, JSValue *value)
 {
     const uint8_t *field = u->at, *text;
@@ -541,10 +543,8 @@ static int take_bigint_text(DUnpacker *u, JSValue *value)
     *value = JS_Call(u->ctx, u->dom->clone_held[H_BIGINT]->value, JS_UNDEFINED, 1, (JSValueConst *)&string);
     JS_FreeValue(u->ctx, string);
     if (!JS_IsException(*value)) return 0;
-    if (!d_exception_catchable(u->ctx)) return -1;
-    JS_FreeValue(u->ctx, JS_GetException(u->ctx));
     *value = JS_UNDEFINED;
-    return refuse(u, D_UNPACK_TEXT, field);
+    return -1;
 }
 
 /* A primitive of wire kind `kind` (0x00 to 0x08), its payload read. */

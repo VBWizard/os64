@@ -814,7 +814,7 @@ int main(int argc, char **argv)
     if(argc==2&&!strcmp(argv[1],"--media")){dom_media_cases();printf("DOM media probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--mse")){dom_mse_cases();dom_mse_frame_cases();printf("DOM MSE probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--fullscreen")){dom_fullscreen_cases();dom_fullscreen_host_cases();dom_fullscreen_frame_cases();printf("DOM fullscreen probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--own-realm")){dom_own_realm_cases();printf("DOM own-realm probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}    if(argc==2&&!strcmp(argv[1],"--walker")){dom_walker_cases();printf("DOM walker probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--performance")){dom_performance_cases();dom_performance_observer_cases();printf("DOM performance probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--p2b")){dom_p2b_cases();dom_p2b_sweep_cases();printf("DOM P2b probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
-    if(argc==2&&!strcmp(argv[1],"--clone-pack")){dom_clone_pack_cases();printf("DOM clone pack probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
+    if(argc==2&&!strcmp(argv[1],"--clone-pack")){dom_clone_pack_cases();dom_clone_pack_sweep_cases();printf("DOM clone pack probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--observer")){dom_observer_cases();printf("DOM observer probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--custom")){dom_custom_cases();printf("DOM custom probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
     if(argc==2&&!strcmp(argv[1],"--events")){dom_event_cases();printf("DOM events probe: %u checks, %u failed\n",checks,failures);return failures?1:0;}
@@ -1012,6 +1012,7 @@ int main(int argc, char **argv)
         if(dom_part("sheet-rules-sweeps")){dom_sheet_rules_sweeps();}
         if(dom_part("report-sweeps")){dom_report_sweep_cases();}
         if(dom_part("p2b-sweeps")){dom_p2b_sweep_cases();}
+        if(dom_part("clone-pack-sweeps")){dom_clone_pack_sweep_cases();}
         if(dom_part("importmap-sweeps")){dom_import_map_sweep_cases();}
         if(dom_part("allocation-sweeps")){dom_allocation_cases();}
         if(dom_part("allocation-full-sweeps-0")){dom_allocation_full_cases(0,4);}
