@@ -13,7 +13,8 @@ that script did as soon as the call returns, in other browsers and here. The
 bar below ends <b>green</b> when every step passed; the title counts them,
 and the last few wait for a timer. The two steps about a script that an
 earlier one removes or moves ask for HTML's answer, which Chrome gives;
-Firefox 161 fails both.</p>
+Firefox 161 fails both. One step throws on purpose, so the console, or
+yonder's record, shows that one error.</p>
 <div id="flag"></div>
 <div id="host"></div>
 <pre id="out"></pre>
@@ -93,7 +94,8 @@ document.body.appendChild(S("seen.push(document.currentScript.id);" +
 step('currentScript inside, two deep, and put back', seen.join(), 'one,two,one');
 
 // An inner script that throws: the error event, at once; the verb does
-// not throw.
+// not throw. The throw is the page's one failure in a browser's console,
+// and in yonder's record.
 window.events = [];
 function listen(e) { events.push(e.lineno + ' ' + (document.currentScript && document.currentScript.id)); }
 addEventListener('error', listen);
