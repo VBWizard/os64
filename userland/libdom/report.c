@@ -13,8 +13,8 @@
  *
  * WHEN. An exception the binding caught itself while a script was running
  * (a nested dispatch's listener, a handler that failed to compile,
- * reportError) has its error event at once, as HTML's "report an
- * exception" does. One the wrapper caught has it at the task's next turn
+ * reportError, an inline script the binding ran inside a verb) has its
+ * error event at once, as HTML's "report an exception" does. One the wrapper caught has it at the task's next turn
  * between calls: after the listener or timer callback that threw and
  * before its checkpoint, or after the checkpoint whose job threw. A script
  * the host ran itself is the exception to that order: the wrapper opens no
@@ -577,6 +577,11 @@ bool os64_dom_script_name(os64_dom_t *dom, const char *address, char *out, size_
     }
     dom->running_script = script;
     return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", script) < cap;
+}
+
+bool d_script_page_name(char *out, size_t cap)
+{
+    return (size_t)os64_snprintf(out, cap, D_SCRIPT_PREFIX "%u", D_SCRIPT_PAGE) < cap;
 }
 
 /* THE SCRIPT HOST'S HOOKS, called inside the wrapper's guard: each keeps

@@ -255,10 +255,11 @@ static void cluster_pointer(os64_dom_t *dom, os64_html_document_t *document, con
 }
 
 static unsigned cluster_started;
-static void cluster_script_connected(void *opaque, const os64_html_node_t *node)
+static os64_dom_script_answer_t cluster_script_connected(void *opaque, const os64_html_node_t *node)
 {
     (void)opaque; (void)node;
     cluster_started++;
+    return OS64_DOM_SCRIPT_TAKEN;
 }
 
 static void dom_cluster_cases(void)

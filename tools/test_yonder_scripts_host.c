@@ -5769,8 +5769,8 @@ static void loop_write_made(void) {
 /* A stream's scripts, run by the page: a written script never runs
  * (LIBDOM.md § Documents of their own), so a page that streams one reads
  * its code from `text`, gives it to a script it makes and puts that in the
- * written one's place; the script it made runs, once, after the script
- * that connected it. */
+ * written one's place; the script it made runs, once, inside the verb
+ * that connected it (SCRIPT_INSIDE.md). */
 static void loop_write_made_script(void) {
     loop_page("<p id=out>-</p><p id=ran>-</p><div id=host></div><script>"
         "var d=document.implementation.createHTMLDocument('');"
@@ -5786,6 +5786,86 @@ static void loop_write_made_script(void) {
         "made script: the written script did not run when it moved into the page, and its text is its code");
     now_ms+=10;
     check(loop_settle() && probe_text_is("ran","1"),"made script: a script given that text ran, once");
+    loop_drop();
+}
+/* A CLASSIC INLINE SCRIPT A VERB CONNECTS RUNS INSIDE THE VERB
+ * (SCRIPT_INSIDE.md), through the window, its parser and its record. */
+static void loop_inside(void) {
+    /* The sign-in pattern: a page connects a script that sets a global,
+     * awaits a promise already settled and reads it. */
+    loop_page("<p id=now>-</p><p id=out>-</p><script>var s=document.createElement('script');"
+        "s.text='window.helper={ready:1}';document.head.appendChild(s);"
+        "document.getElementById('now').textContent=String(window.helper&&window.helper.ready);"
+        "(async function(){await Promise.resolve();"
+        "document.getElementById('out').textContent=typeof window.helper})()</script>");
+    check(loop_settle() && g.page.tree!=NULL && probe_text_is("now","1") && probe_text_is("out","object"),
+        "inside: the sign-in pattern reads the global its connected script set, at once and after an await");
+    loop_drop();
+
+    /* c9: the inner script writes while the outer is the parser's pending
+     * script, and the write lands at the parser's insertion point; the
+     * outer's currentScript is its own after. */
+    loop_page("<p id=before9>b</p><script id=p9>var i=document.createElement('script');i.id='i9';"
+        "i.text=\"document.write('<p id=w9>w</p>')\";document.body.appendChild(i);"
+        "window.cur9=document.currentScript&&document.currentScript.id;</script><p id=after9>a</p><p id=out>-</p>"
+        "<script>var o=[];for(var e=document.body.firstElementChild;e;e=e.nextElementSibling)if(e.id)o.push(e.id);"
+        "document.getElementById('out').textContent=o.join(' ')+' / '+cur9</script>");
+    check(loop_settle() && g.page.tree!=NULL && probe_text_is("out","before9 p9 i9 w9 after9 out / p9"),
+        "inside c9: a write from the inner script lands at the insertion point, and currentScript is put back");
+    loop_drop();
+
+    /* The record: the inner script's own line, its time inside the outer's
+     * (each forced layout moves the harness's clock 2500 us), and one task
+     * counted, not two. */
+    geometry_layout_delay=2500;
+    cost_reset();
+    loop_page("<p id=out>x</p><script>var w=document.body.offsetWidth;var s=document.createElement('script');"
+        "s.text=\"document.getElementById('out').style.width='5px';document.body.offsetWidth\";"
+        "document.body.appendChild(s);</script>");
+    check(loop_settle() && g.page.tree!=NULL,"inside record: the page arrives");
+    geometry_layout_delay=0;
+    char text[4096]; yonder_diag_render(g.page.diag,text,sizeof(text));
+    check(strstr(text,"\nscript http://fixture.test/final#inline-1: ran in 5000 us\n")!=NULL &&
+        strstr(text,"\nscript http://fixture.test/final#inline-2: ran in 2500 us inside the script that connected it\n")
+            !=NULL,
+        "inside record: the inner script's line says it ran inside, and its time is inside the outer's");
+    loop_drop();
+    /* The shown page's tasks are counted by kind (s_cost): a timer that
+     * connects a script is one task, and the script it ran inside none. */
+    loop_page("<p id=out>-</p><script>setTimeout(function(){var s=document.createElement('script');"
+        "s.text=\"document.getElementById('out').textContent='inner'\";document.body.appendChild(s)},10)</script>");
+    check(loop_settle() && g.page.tree!=NULL,"inside count: the page arrives");
+    now_ms+=20;
+    cost_reset();
+    script_turn();
+    check(probe_text_is("out","inner") && s_cost.timers==1 && s_cost.scripts==0 && s_cost.events==0,
+        "inside count: the timer is one task, and the script it ran inside is none");
+    loop_drop();
+
+    /* An inner script that throws: its line says so, and the verb and the
+     * outer script go on. */
+    loop_page("<p id=out>-</p><script>var s=document.createElement('script');s.text=\"throw new Error('inner boom')\";"
+        "document.body.appendChild(s);document.getElementById('out').textContent='after'</script>");
+    check(loop_settle() && g.page.tree!=NULL && probe_text_is("out","after"),
+        "inside throw: the outer script goes on after the verb");
+    yonder_diag_render(g.page.diag,text,sizeof(text));
+    check(strstr(text,"\nscript http://fixture.test/final#inline-2: failed in 0 us inside the script that connected it: "
+                      "Error: inner boom\n")!=NULL,
+        "inside throw: the inner script's own line says it failed, and with what");
+    loop_drop();
+
+    /* c12d: from a timer after load, the inner script opens the document,
+     * which this browser does not do after the parse: it throws there, the
+     * verb returns its node and the outer goes on. */
+    loop_page("<p id=out>-</p><script>setTimeout(function(){var s=document.createElement('script');"
+        "s.text=\"window.opened='no';document.open();window.opened='yes'\";"
+        "var back=document.body.appendChild(s);"
+        "document.getElementById('out').textContent=window.opened+' '+(back===s)+' '+s.isConnected},10)</script>");
+    check(loop_settle() && g.page.tree!=NULL,"inside c12d: the page arrives");
+    now_ms+=20;
+    script_turn();
+    check(probe_text_is("out","no true true"),
+        "inside c12d: open after load throws in the inner script, and the outer goes on with its node");
     loop_drop();
 }
 static void loop_write_cases(void) {
@@ -7167,6 +7247,7 @@ static void loop_cases(void) {
     loop_limit();
     loop_local_file();
     loop_write_cases();
+    loop_inside();
     loop_modern();
 }
 /* THE MODERN SWITCH, in the window: a page takes the switch its navigation
@@ -8246,10 +8327,11 @@ static void join_every_kind_counts(void) {
         "join: the click listener ran");
     check(strcmp(g.status_rest,"before the click")==0 && strstr(g.status_text,"Script forced")==NULL,
         "status: with diagnostics off, a task that forced a layout says nothing and leaves the line");
-    check(audit_forced("script http://fixture.test/final#inline-1",1) &&
-          audit_forced("script http://fixture.test/final#inline-2",1) &&
+    check(audit_forced("script http://fixture.test/final#inline-1",2) &&
+          !audit_forced("script http://fixture.test/final#inline-2",1) &&
           audit_forced("script http://fixture.test/a.js",1),
-        "join: blocking, connected and ready scripts each count their own layout");
+        "join: blocking and ready scripts each count their own layout, and the inline script one connected "
+        "counts in the task of the script that connected it, inside which it ran");
     check(audit_forced("DOMContentLoaded",1) && audit_forced("load",1) && audit_forced("timer",1) &&
           audit_forced("pointer",1),
         "join: DOMContentLoaded, load, a timer and an event each count their own layout");
@@ -17371,6 +17453,40 @@ static void frames_answers_settle(void) {
         if (!owed && !bodies_turn()) break;
     }
 }
+/* A SCRIPT RUN INSIDE THE VERB, BETWEEN FRAMES (SCRIPT_INSIDE.md): it runs
+ * in the realm of the document it is connected to, whoever made it, and its
+ * record line is that frame's; a frame's inner script that removes its own
+ * frame finishes, and the page's script goes on. */
+static void frames_inside_cases(void) {
+    if (!s_frames_switch) return;      /* no frame has a document to connect to */
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,f=d.defaultView,in_d=d.body||d.documentElement;"
+                    "var s=document.createElement('script');s.text='window.w1=window===top?\"top\":\"frame\"';"
+                    "in_d.appendChild(s);"
+                    "var t=d.createElement('script');t.text='window.w2=window===top?\"top\":\"frame\"';"
+                    "document.body.appendChild(t);"
+                    "document.getElementById('out').textContent=[f.w1,window.w1,window.w2,f.w2].join(',')"),
+          "frames inside: the page connects a script of its own into its frame, and one of the frame's into itself");
+    check(probe_text_is("out","frame,,top,"),
+          "frames inside c13: each script ran in the realm of the document it was connected to, before the verb returned");
+    check(frames_record_has(" inside the script that connected it"),"frames inside: the record has the inner lines");
+    frames_scripts_settle();
+    frames_load_drop();
+
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    check(frames_js("var d=document.getElementById('a').contentDocument,s=d.createElement('script');"
+                    "s.text=\"parent.document.getElementById('a').remove();window.gone=1\";"
+                    "var back=(d.body||d.documentElement).appendChild(s);"
+                    "document.getElementById('out').textContent='after '+!document.getElementById('a')+' '+(back===s)"),
+          "frames inside: the page connects a script into its frame that removes the frame");
+    check(probe_text_is("out","after true true"),
+          "frames inside: the frame's script finished, the verb returned its node, and the page's script went on");
+    frames_scripts_settle();
+    check(frames_of(&g.page,"a")==NULL,"frames inside: the removed frame departs");
+    frames_load_drop();
+}
 static void frames_script_cases(void) {
     const char *html_type="Content-Type: text/html\r\n";
     if (!s_frames_switch) {
@@ -21933,6 +22049,7 @@ int main(void)
             frames_member_cases();
         } else if (os64_streq(only,"scripts")) {
             frames_script_cases();
+            frames_inside_cases();
             frames_module_cases();
             frames_load_event_cases();
             frames_console_cases();
@@ -21975,6 +22092,16 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"Web Audio: released text context");
         fprintf(stderr,"Yonder Web Audio: %u checks, %u failed\n",checks,failures);
         return failures != 0;
+    }
+    if (getenv("YONDER_INSIDE_ONLY")) {
+        /* A script a script connects, run inside the verb, alone
+         * (SCRIPT_INSIDE.md); with YONDER_FRAMES=on, its frame cases too. */
+        loop_inside();
+        frames_inside_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"inside: text released");
+        printf("Yonder inside (%s): %u checks, %u failures\n",s_frames_switch?"on":"off",checks,failures);
+        return failures ? 1 : 0;
     }
     if (getenv("YONDER_SHEET_RULES_ONLY")) {
         /* A `style`'s sheet following its rules alone
@@ -22258,6 +22385,7 @@ int main(void)
     frames_geometry_cases();
     frames_member_cases();
     frames_script_cases();
+    frames_inside_cases();
     frames_module_cases();
     frames_load_event_cases();
     frames_console_cases();

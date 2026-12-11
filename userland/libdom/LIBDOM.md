@@ -723,7 +723,12 @@ a script the host runs, a script innerHTML parses is born started, and a
 clone of a started script is started. When a verb connects a classic,
 module or import map script that has not started (an `appendChild` of a
 `createElement('script')`), the binding marks it and tells the host through
-`options.script_connected`;
+`options.script_connected`, whose answer is TAKEN (the host has it) or RUN.
+RUN, for a classic script with no `src`, runs it inside the verb, before
+the verb returns, in the realm of the document it was connected to, and
+tells the host how it ended through `options.script_ran`
+(docs/design/pending/SCRIPT_INSIDE.md). A script with no `src` and no text
+is neither marked nor told;
 moving a started script tells nobody, and one connected to a document of
 its own (§ Documents of their own) is marked and tells nobody. A host that
 sets no callback gets no notices and no marks.

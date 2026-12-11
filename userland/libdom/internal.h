@@ -1628,7 +1628,10 @@ void d_report(os64_dom_t *dom, JSContext *ctx, JSValueConst error);
 int d_script_mark(os64_dom_t *dom, const os64_html_node_t *node);
 int d_script_mark_tree(os64_dom_t *dom, const os64_html_node_t *root);
 int d_script_copy_marks(os64_dom_t *dom, const os64_html_node_t *from, const os64_html_node_t *to);
-void d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
+/* -1 with an exception pending when a script run inside the verb was
+ * stopped for good (a sticky failure); the scripts after it are neither
+ * marked nor run. 0 otherwise. */
+int d_script_connected(os64_dom_t *dom, const os64_html_node_t *const *scripts, size_t count);
 size_t d_script_collect(const os64_html_node_t *node,
                         const os64_html_node_t **out, size_t cap);
 /* TWO KINDS OF CONNECTED. d_connected is DOM's: the node's tree hangs from
@@ -2015,6 +2018,14 @@ void d_report_error(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_
  * itself is for failures that are the page's: a handler attribute that did
  * not compile, the binding's own refusal. */
 void d_report_as(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script);
+/* d_report_as with the task's outcome naming `source` as what threw (static
+ * text): d_report_as names an event handler, the inner run (window.c) an
+ * inline script. */
+void d_report_named(os64_dom_t *dom, JSContext *ctx, JSValueConst error, uint32_t script, const char *source);
+/* The page's own script name (`os64-script:0`), for a script the binding
+ * runs itself; os64_dom_script_name writes it too, but also makes it the
+ * running script. False when `cap` is too small. */
+bool d_script_page_name(char *out, size_t cap);
 /* The script a callback handed to the binding belongs to, asked as it is
  * handed over: the name it was compiled under when that is one of the
  * binding's (read through Function.prototype's own fileName getter), else

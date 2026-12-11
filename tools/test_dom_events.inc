@@ -9,11 +9,12 @@ static size_t connected_count;
 static const os64_html_node_t *activated_node;
 static os64_dom_activation_t activated_what;
 static size_t activations;
-static void event_connected(void *opaque, const os64_html_node_t *script)
+static os64_dom_script_answer_t event_connected(void *opaque, const os64_html_node_t *script)
 {
     check(opaque == &event_clock, "script notice receives the host's context");
     if (connected_count < 16) connected_scripts[connected_count] = script;
     connected_count++;
+    return OS64_DOM_SCRIPT_TAKEN;
 }
 static void event_activate(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what)
 {
@@ -662,10 +663,12 @@ static void dom_script_flag_cases(void)
     dom_script(&f, DOM_ASSERT
         "const host=document.getElementById('host');host.innerHTML='<script id=parsed>1<\\/script>';"
         "host.appendChild(document.getElementById('parsed'));"
-        "const made=document.createElement('script');made.id='made';const other=document.createElement('script');"
+        "const made=document.createElement('script');made.id='made';made.text='0';"
+        "const other=document.createElement('script');other.text='0';"
         "other.setAttribute('type','module');const frag=document.createDocumentFragment();frag.appendChild(other);"
         "const detached=document.createElement('div');detached.appendChild(made);"
-        "frag.appendChild(document.createElement('script'));host.appendChild(frag);host.appendChild(detached);"
+        "const plain=document.createElement('script');plain.text='0';"
+        "frag.appendChild(plain);host.appendChild(frag);host.appendChild(detached);"
         "host.appendChild(made);document.body.appendChild(document.getElementById('inline'));"
         "globalThis.copy=made.cloneNode(true);host.appendChild(copy);",
         "script-flags.js");
@@ -684,7 +687,8 @@ static void dom_script_flag_cases(void)
     dom_script(&f, DOM_ASSERT
         "host.insertAdjacentHTML('beforeend','<script id=adjacent>1<\\/script>');"
         "const loader=document.createElement('script');loader.id='loader';loader.src='/cdn/orchestrate.js';"
-        "document.head.append(loader);const after=document.createElement('script');after.id='after';host.after(after);",
+        "document.head.append(loader);const after=document.createElement('script');after.id='after';after.text='0';"
+        "host.after(after);",
         "script-mixins.js");
     /* type, defer and noModule reflect their attributes: a loader's
      * `type = 'module'` makes a module script. */

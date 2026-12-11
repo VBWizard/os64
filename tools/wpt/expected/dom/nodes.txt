@@ -3619,6 +3619,7 @@ MutationObserver-childList.html	childList Range.surroundContents: children remov
 MutationObserver-disconnect.html	disconnect discarded some mutations
 MutationObserver-disconnect.html	subtree mutations
 MutationObserver-document.html	parser insertion mutations
+MutationObserver-document.html	parser script insertion mutation
 MutationObserver-document.html	removal of parent during parsing
 MutationObserver-document.html	setup test
 MutationObserver-overlapping-registrations.html	An observer matching through multiple registrations receives one record with the requested old value
@@ -8357,8 +8358,23 @@ insert-adjacent.html	invalid caller object insertAdjacentText
 insert-adjacent.html	invalid object argument insertAdjacentElement
 insert-adjacent.html	invalid syntax for insertAdjacentElement
 insert-adjacent.html	invalid syntax for insertAdjacentText
+insertion-removing-steps/Node-append-form-and-script-from-fragment.html	When adding a script+form in a fragment and the form matches an associated element, the script that checks whether the button is associated to the form should run after inserting the form
+insertion-removing-steps/Node-appendChild-script-and-button-from-div.html	Script inserted before a form-associated button can observe the button's form, because by the time the script executes, the DOM insertion that associates the button with the form is already done
+insertion-removing-steps/Node-appendChild-script-and-custom-from-fragment.html	An earlier-inserted script can upgrade a later-inserted custom element, whose upgrading is synchronously observable to the script, since DOM insertion has been completed by the time it runs
+insertion-removing-steps/Node-appendChild-script-and-div-from-fragment.html	Earlier-inserted scripts can observe the parentNode of later-inserted nodes, because script runs after DOM insertion completes
+insertion-removing-steps/Node-appendChild-script-and-iframe.html	A script inserted atomically before an iframe (using a DocumentFragment) does not observe the iframe's contentWindow, since the 'script running' and 'iframe setup' both happen in order, after DOM insertion completes
+insertion-removing-steps/Node-appendChild-script-and-iframe.html	A script inserted atomically before an iframe (using a append() with multiple arguments) does not observe the iframe's contentWindow, since the 'script running' and 'iframe setup' both happen in order, after DOM insertion completes
+insertion-removing-steps/Node-appendChild-script-and-iframe.html	A script inserted atomically before an iframe (using a div) does not observe the iframe's contentWindow, since the 'script running' and 'iframe setup' both happen in order, after DOM insertion completes
+insertion-removing-steps/Node-appendChild-script-and-style.html	An earlier-inserted <script> synchronously observes a later-inserted <style> (via a DocumentFragment) being applied
+insertion-removing-steps/Node-appendChild-script-and-style.html	An earlier-inserted <script> synchronously observes a later-inserted <style> (via a div) being applied
+insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a DocumentFragment) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
+insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a append()) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
+insertion-removing-steps/Node-appendChild-script-and-style.html	Earlier-inserted <script> (via a div) synchronously observes a later-inserted <link rel=stylesheet>'s CSSStyleSheet creation
+insertion-removing-steps/Node-appendChild-script-with-mutation-observer-takeRecords.html	An inserted script should be able to observe its own mutation record with takeRecords
+insertion-removing-steps/Node-appendChild-text-and-script-in-style.html	All style rules appended to a <style> element are inserted and script-observable to scripts inserted in the `<style>` element, by the time scripts execute after DOM insertions.
 insertion-removing-steps/blur-event.window.html	<button> element does not fire blur/focusout events upon DOM removal
 insertion-removing-steps/blur-event.window.html	<input> element does not fire blur event upon DOM removal
+insertion-removing-steps/insertion-removing-steps-script.window.html	Script execution happens after all batched DOM insertions complete through post-connection steps
 insertion-removing-steps/later-script-removed-by-earlier-script.html	A later-inserted script removed by an earlier-inserted script in the same append() call should not run
 insertion-removing-steps/later-script-removed-by-earlier-script.html	A later-inserted script removed by an earlier-inserted script in the same document fragment should not run
 insertion-removing-steps/script-does-not-run-on-child-removal.window.html	Script execution is never triggered on child removals

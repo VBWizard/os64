@@ -89,6 +89,27 @@ typedef enum {
     OS64_DOM_ACTIVATE_REPORT
 } os64_dom_activation_t;
 
+/* The host's answer to a script a verb connected (options.script_connected).
+ * TAKEN: the host has it, to fetch, register, queue or refuse. RUN: a
+ * classic script with no `src`, which the binding runs at once, inside the
+ * verb (docs/design/pending/SCRIPT_INSIDE.md); RUN for any other script
+ * runs nothing, and script_ran says so with BAD_ARGUMENT. */
+typedef enum {
+    OS64_DOM_SCRIPT_TAKEN = 0,
+    OS64_DOM_SCRIPT_RUN
+} os64_dom_script_answer_t;
+
+/* How a script the binding ran inside a verb ended (options.script_ran):
+ * OK; EXCEPTION, which the binding has reported as the window's error
+ * event; or a sticky status (LIMIT, CANCELLED, HOST_FAILURE,
+ * FAILED_RUNTIME), which ends the script that connected it as well; any
+ * other status means the script did not run. `message` says what it threw,
+ * or why it did not run, and is "" when it ran: borrowed for the call. */
+typedef struct {
+    os64_js_status_t status;
+    const char *message;
+} os64_dom_script_ran_t;
+
 typedef struct {
     /* Covers binding-owned records, strings and live-query storage, including
      * staged allocations. Engine, document and control-state budgets remain
@@ -156,10 +177,24 @@ typedef struct {
      * host records them and acts after the task; it must not enter JS here.
      * script_connected: a verb connected a script element of a kind that
      * runs (os64_dom_script_kind: classic, module or import map) that had
-     * not started, which the binding has now marked started (NULL: nothing is
-     * marked and nothing is told). activate: an ask that reaches widgets.
-     * Both pass borrowed nodes; the host holds what it keeps. */
-    void (*script_connected)(void *opaque, const os64_html_node_t *script);
+     * not started and has a `src` or text, which the binding has now marked
+     * started (NULL: nothing is marked and nothing is told). HTML returns
+     * before that mark for a script with neither, which waits unmarked for
+     * a later connection. The answer is RUN for a classic script with no
+     * `src` the host wants run: the binding runs its text in the realm of
+     * the document it was connected to, inside the verb, under the open
+     * turn's budget, with document.currentScript set to it, and reports
+     * what it throws as the window's error event at once.
+     * script_ran: after each RUN, how the script ended, while the binding
+     * still delivers (a host whose binding stopped delivering mid-run hears
+     * nothing, and closes what it opened for the run when it ends). Runs
+     * nest (a script run inside a verb can connect another), so the calls
+     * pair as a stack: each script_ran is for the newest RUN not yet told.
+     * NULL is a host that keeps no record of them.
+     * activate: an ask that reaches widgets.
+     * All pass borrowed nodes; the host holds what it keeps. */
+    os64_dom_script_answer_t (*script_connected)(void *opaque, const os64_html_node_t *script);
+    void (*script_ran)(void *opaque, const os64_html_node_t *script, const os64_dom_script_ran_t *ran);
     void (*activate)(void *opaque, const os64_html_node_t *node, os64_dom_activation_t what);
     /* document.write's text, `length` bytes of UTF-8 borrowed for the call,
      * for the host to hand to its parser (os64_html_parser_write): it answers
@@ -184,8 +219,9 @@ typedef struct {
     uint32_t (*zoom)(void *opaque);
     /* A rule the binding keeps was found broken, `sentence` (static text)
      * naming it: an Attr's attribute left its element by a verb outside
-     * the binding (attr.c's backstop). On the owner thread, inside a
-     * script's task; the host records it and must not enter JS. NULL: no
+     * the binding (attr.c's backstop), or a script answered RUN met no
+     * open turn to run in, and did not run (window.c's run_inside). On the
+     * owner thread; the host records it and must not enter JS. NULL: no
      * one is told, and the binding carries on as the sentence says. */
     void (*broken)(void *opaque, const char *sentence);
     /* A limit of the page's cut short what a script wrote into a document
@@ -1193,8 +1229,10 @@ os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os
                                               const os64_html_node_t *node, const char *type);
 /* document.currentScript (HTML § Document.currentScript): the classic script
  * element the host is about to run, set before it runs and set back to
- * NULL after it and the microtask checkpoint that ends its run (a host
- * that runs a script inside another's run sets back the outer one). The binding holds the node while it is set. A node that
+ * NULL after it and the microtask checkpoint that ends its run. A script
+ * the binding runs inside a verb (options.script_connected) is set and set
+ * back by the binding, to whatever was current before it. The binding
+ * holds the node while it is set. A node that
  * is not of the binding's arena, or not an element, sets nothing. Owner
  * thread, outside JS callbacks. */
 void os64_dom_set_current_script(os64_dom_t *dom, const os64_html_node_t *script);

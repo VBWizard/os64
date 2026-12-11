@@ -2783,7 +2783,7 @@ passes, 9 of them required, none of it a change in what yonder does:
 | Directory | Page | The page's own failure | Lost (required) |
 |---|---|---|---|
 | `dom/nodes` | `Element-classlist.html` | `createElementNS` absent (P1-Db) | 283 (0) |
-| `dom/nodes` | `insertion-removing-steps/later-script-removed-by-earlier-script.html` | an inserted script runs after its insertion, not during it, so its own assertion fails | 2 (0) |
+| `dom/nodes` | `insertion-removing-steps/later-script-removed-by-earlier-script.html` | an inserted script ran after its insertion, not during it, so its own assertion failed (paid with SCRIPT_INSIDE.md, which runs it inside the verb: the page now ends without an error of its own) | 2 (0) |
 | `html/browsers/the-window-object` | `window-properties.https.html` | no frame (`contentWindow`) | 36 (0) |
 | `css/cssom` | `getComputedStyle-detached-subtree.html` | no frame (`contentDocument`) | 1 (1) |
 | `fetch/api/response` | `response-stream-disturbed-1.any.html` | a released reader's `closed` rejects unhandled (DEBTS; the binding cannot mark it handled) | 8 (8) |
@@ -3583,9 +3583,9 @@ Integrity at all (DEBTS.md).
 
 **Decisions** (web semantics, mine to make):
 
-1. **A connected map registers after the verb**, as yonder runs every
-   connected inline script, not inside it: no script runs inside a verb
-   here. The stream change makes "after the verb" mean "before the next
+1. **A connected map registers after the verb**, where a connected classic
+   inline script runs inside it (SCRIPT_INSIDE.md): a map goes through the
+   queue. The stream change makes "after the verb" mean "before the next
    markup", which is the part a page can see.
 2. **A module compiled before a map registered resolves again at its
    run.** Its unresolved imports are not in its graph; when it runs, the

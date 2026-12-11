@@ -243,7 +243,8 @@ parser with scripting on). When a verb CONNECTS a script element that is
 not already started and not from innerHTML (`appendChild` of a script
 made with `createElement`, the old web's dynamic loader), libdom tells
 the host through `options.script_connected(opaque, node)`, and the host
-queues it (below).
+queues it (below), or answers RUN for a classic inline one, which libdom
+runs inside the verb (SCRIPT_INSIDE.md).
 
 ## The loop, in yonder
 
@@ -262,7 +263,8 @@ holds instead, all as NODES with holds (never values):
 - `async[]`: `async` scripts and connected scripts with `src`, run as
   each arrives, in arrival order;
 - `ready[]`: scripts whose source is in hand and whose turn it is: an
-  inline connected script, an arrived async script, the next deferred
+  import map a script connected (or an inline one refused, to be reported
+  in its turn), an arrived async script, the next deferred
   script once the parse has ended — one is run per turn.
 
 The runtime and dom are created at the FIRST script that will run, which
@@ -681,7 +683,6 @@ Then the guest, on a scratch copy of the image, never Chris's, with
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| An inserted INLINE script runs at the next task, not synchronously inside `appendChild` | the standard runs it inside the verb; that is a nested evaluation libjs refuses by contract, and the old web's dynamic loader uses `src` | a page that depends on the synchronous run |
 | `load` does not wait for pictures | the old web's `onload` wants the tree; waiting on lazily fetched pictures would hold `load` for a scroll | a page whose `onload` reads a picture's size (D10 has the reader) |
 | `mousemove` and `keypress` repeat rate | one dispatch per GUI event, each a task; a page that listens to `mousemove` pays a task per pointer sample | a page whose drag is visibly slow |
 | `window.open`, `window.close`, `window.name` | tabs and popups are a different browser | a page that cannot be used without a popup |

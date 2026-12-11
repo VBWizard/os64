@@ -180,10 +180,11 @@ static void retirement_activate(void *opaque, const os64_html_node_t *node, os64
     (void)node;
     retirement_provider_touch(opaque, what == OS64_DOM_ACTIVATE_REPORT ? RP_REPORT : RP_ACTIVATE);
 }
-static void retirement_script(void *opaque, const os64_html_node_t *node)
+static os64_dom_script_answer_t retirement_script(void *opaque, const os64_html_node_t *node)
 {
     (void)node;
     retirement_provider_touch(opaque, RP_SCRIPT);
+    return OS64_DOM_SCRIPT_TAKEN;
 }
 static size_t retirement_cookie_get(void *opaque, char *out, size_t cap, bool *whole)
 {

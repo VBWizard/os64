@@ -11,9 +11,12 @@
 // script order needs: the parser-blocking script the parse is stopped at,
 // the `defer` scripts in document order (a parser-inserted module among
 // them), and the scripts READY to run — an `async` one whose source has
-// landed, one a script connected, a module whose whole graph is compiled
-// (its document's module map, modules.h). Every list holds NODES, each with a
-// hold; the engine values are libdom's.
+// landed, one a script connected that libdom did not run inside the verb,
+// a module whose whole graph is compiled (its document's module map,
+// modules.h). Every list holds NODES, each with a hold; the engine values
+// are libdom's. A classic inline script a verb connected is on none of
+// them: libdom runs it inside the verb, and the host keeps an item for its
+// record only while it runs.
 //
 // One task per call: a script, a timer or one event. The host reports each
 // task's outcome; a sticky one (a script that ran out its time, or memory)
@@ -589,17 +592,26 @@ bool yonder_scripts_pending(const yonder_scripts_t *scripts);
 // Whether a script of the page is still being fetched: a `src` script, or
 // a module script whose graph is not all in.
 bool yonder_scripts_fetching(const yonder_scripts_t *scripts);
-// A script a verb connected with no `src`, which a browser runs inside the
-// verb: so it runs before the parse goes on, ahead of any async script that
-// landed first. False when none waits.
+// A script a verb connected with no `src` that libdom did not run inside
+// the verb: an import map, or a classic script too long to run, which is
+// failed in its place. Run before the parse goes on, ahead of any async
+// script that landed first. False when none waits.
 bool yonder_scripts_step_connected(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 bool yonder_scripts_connected_pending(const yonder_scripts_t *scripts);
-// A connected script, as libdom reports one (and the finished-document
-// fixtures queue them): a classic inline one is ready at once, and so is
-// an import map, a `src` one is fetched, and a module is prepared as a
-// parser's would be, but runs when its graph is ready (never inside the
-// verb).
+// A connected script QUEUED (the finished-document fixtures queue a static
+// page's this way; libdom's notice queues every kind but a classic inline
+// script, which it runs inside the verb, SCRIPT_INSIDE.md): a classic
+// inline one is ready at once, and so is an import map, a `src` one is
+// fetched, and a module is prepared as a parser's would be, but runs when
+// its graph is ready.
 void yonder_scripts_connected(yonder_scripts_t *scripts, const os64_html_node_t *script);
+// The record's key for a script: `script <address>` for a `src` script's
+// whole address, else `script <name>`, with ` in <frame_url>` when a frame
+// ran it (frame_url non-NULL) and the name is not the frame's own address
+// or that and a fragment. A script run as a task and one run inside a verb
+// are keyed by it alike.
+void yonder_scripts_record_key(const char *name, const char *address, const char *frame_url,
+                               char *out, size_t cap);
 // The page's `<link rel=modulepreload>` elements (HTML § Link type
 // "modulepreload"): each one's module, with its imports, begun in the page's
 // module map, where a module script or an import finds it fetched once; it
