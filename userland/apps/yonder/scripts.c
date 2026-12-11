@@ -4286,6 +4286,12 @@ size_t yonder_scripts_adopted(const yonder_scripts_t *s, const os64_html_node_t 
     return s != NULL && s->dom != NULL ? os64_dom_adopted(s->dom, root, out, cap) : 0;
 }
 
+bool yonder_scripts_sheet_text(const yonder_scripts_t *s, const os64_html_node_t *node,
+                               os64_dom_adopted_sheet_t *out)
+{
+    return s != NULL && s->dom != NULL && os64_dom_sheet_text(s->dom, node, out);
+}
+
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *s)
 {
     if (s == NULL)

@@ -21882,6 +21882,7 @@ static void frames_navigation_review_cases(void) {
 
 #include "test_yonder_frames_input.inc"
 #include "test_yonder_frames_motion.inc"
+#include "test_yonder_sheet_rules.inc"
 
 int main(void)
 {
@@ -21974,6 +21975,16 @@ int main(void)
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"Web Audio: released text context");
         fprintf(stderr,"Yonder Web Audio: %u checks, %u failed\n",checks,failures);
         return failures != 0;
+    }
+    if (getenv("YONDER_SHEET_RULES_ONLY")) {
+        /* A `style`'s sheet following its rules alone
+         * (test_yonder_sheet_rules.inc). */
+        sheet_rules_cases();
+        os64_text_font_release(probe_font);
+        check(os64_text_destroy(probe_text)==OS64_FONT_OK,"sheet rules: text released");
+        check(live==0,"sheet rules: host heap empty");
+        printf("Yonder sheet rules: %u checks, %u failures\n",checks,failures);
+        return failures ? 1 : 0;
     }
     if (getenv("YONDER_BROWSER_JOBS_ONLY")) {
         browser_jobs_window_cases();
@@ -22182,6 +22193,7 @@ int main(void)
     shadow_style_cases();
     adopted_style_cases();
     adopted_refused_join_cases();
+    sheet_rules_cases();
     geometry_publish_cases();
     geometry_scroll_cases();
     geometry_fragment_cases();

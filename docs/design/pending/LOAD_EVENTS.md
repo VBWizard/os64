@@ -197,7 +197,7 @@ while the sheet table is being changed.
 `sheets_restage` and the script rebuild throw the sheet table away and
 build a new one from the refreshed model, and their reuse paths call
 `sheet_ready` again for the same elements: `sheet_inline`'s reuse branch
-by node, `sheet_fetch`'s by URL. A sheet whose fetch failed is not reused;
+by node (and by the text it parses), `sheet_fetch`'s by URL. A sheet whose fetch failed is not reused;
 it is fetched again and fails again. Owing at every `sheet_ready` would
 fire `load` once per rebuild on any page that rebuilds, which a
 script-heavy page does constantly.
@@ -210,10 +210,13 @@ address** (the address before redirects; the Sheet keeps it, since
 parse is reusable**: a failed sheet is fetched again and fails again, and
 the copy is what keeps its second failure silent (Fable's finding 3). A
 `style` element's Sheet has no address, and its `told` is copied by
-element when its text is the text the old Sheet parsed
-(`sheet_inline_matches`): HTML makes a `style` whose text changed a new
-sheet and fires `load` again, and so does this. The verdict sites owe
-only when `told` is false, and set it.
+element when it is the same SHEET: once a script has changed the sheet's
+rules, when libdom's key for it is the old Sheet's
+(`os64_dom_sheet_text`, SHEET_RULES.md § 6), since a rule change makes no
+new sheet and fires nothing; otherwise when its text is the text the old
+Sheet parsed (`sheet_inline_matches`). HTML makes a `style` whose text
+changed a new sheet and fires `load` again, and so does this. The verdict
+sites owe only when `told` is false, and set it.
 
 Keying on the address is also the standard's answer for a changed `href`:
 a new fetch is a new event. Keying on the element keeps two links with one

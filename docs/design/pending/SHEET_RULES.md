@@ -213,6 +213,20 @@ root, as an adoption does, since no node moved and the host restyles when
 the document's version does. `getComputedStyle` in the same task then
 reads the new rule, by the path a `style`'s text change already takes.
 
+A change touches a root only when it is one a host reads: the window's
+document node, or a shadow root whose host connects it to that document
+(`d_sheet_root_touch`, through `d_in_window_tree`, which asks libhtml's
+`os64_html_shadow_including_root`). A made document's sheets touch
+nothing: `createHTMLDocument`, `createDocument`, `new Document()`,
+`DOMParser` and a template's inert document all make their nodes in the
+window's own document object (`implementation.c`, `native_document`),
+whose one version a touch moves, so the touch bought the page a rebuild
+and nothing else; no host reads a made document's sheets. The same holds
+for a constructed sheet: one adopted only by a made document touches
+nothing, and one adopted by both the made document and the window's
+touches the window's document once. A made document's TREE changes still
+move the window's version (DEBTS.md).
+
 ### 5.5 Cost
 
 Reading `cssRules` the first time parses the sheet once and holds its
@@ -248,8 +262,8 @@ load of the node (`D_BINDING_SHEET`, the bit the listener reads), so
 asking for every `style` at every rebuild costs a page nothing more.
 yonder's sheet table asks
 it where it gathers a `style`'s text (`yonder.c`, the source's
-`inline_text`), and a source whose text is the sheet's is known by the
-generation as well as the text. `@import`s in a changed sheet are the
+`inline_text`), and an entry whose text is the sheet's is known by the
+key and generation as well as the text (§ 6.1). `@import`s in a changed sheet are the
 table's to fetch, as for any inline text. A made document's sheets belong
 to no page and are never asked for.
 
@@ -258,6 +272,49 @@ which runs the sanitizer's steps and the sentinel check, inserts a rule
 that colours a box, edits it through `rule.style`, deletes it, and says
 what it saw; its title carries the count. Read on a shot in QEMU before
 any install line.
+
+### 6.1 As built (SR.3)
+
+yonder asks through `yonder_scripts_sheet_text` (scripts.c), and its
+sheet table (`yonder.c`) follows the door's three answers:
+
+- **The pair is on the Sheet ENTRY**, not on the parse it shares: each
+  `style` entry keeps the key and generation it was made from
+  (`rules_key`, `rules_generation`). An entry whose joined text could not
+  be made has a pair and no parse, and its `told` still has to be carried
+  by the key, so the pair cannot live on a parse it does not have.
+- **`sheet_inline` shares a parse** the old table holds for the element by
+  the pair, then by the joined text (a script that changes a rule and
+  changes it back), then, for a sheet no script changed, by the children's
+  text as before. A NULL text is LEFT OUT: no parse, nothing owed, asked
+  again at the next rebuild.
+- **`told` is carried by the sheet**: by its key once a script changed its
+  rules (a rule change makes no new sheet and fires nothing), and by the
+  children's text otherwise (LOAD_EVENTS.md § 3.3). A text put back as it
+  was is the same sheet here, which other browsers fire `load` again for
+  (DEBTS.md).
+- **`sheets_stale`** asks whether any `style` entry no longer says what the
+  element's sheet says, by the pair or, for an entry read from its text,
+  by the children. `arrive_now` restages when it is true, and so does a
+  frame's first gathering. Its text half fixes a bug older than SR.3: a
+  `style`'s text set by a parser-inserted script after the stream had
+  taken the element was never read, since the stream's table moved to the
+  arriving page and nothing asked again.
+- **A changed sheet whose joined text is past `GARB_SHEET_MAX`** is a parse
+  refused, left out as one; a CSSOM change owes no event, so neither `load`
+  nor `error` follows for an element already told. libdom's own binding
+  budget (8 MiB) refuses the rules before their joined text can pass the
+  limit, but the budget yonder gives a page (its share of
+  `page_memory_mb`) does not, so a script reaches it; the host case runs
+  under that budget.
+- **A made document's sheet touches nothing** (§ 5.4), so a sanitizer's
+  rule steps move no version of the page's and make no rebuild. Its tree
+  steps still do (DEBTS.md).
+
+The cases are `tools/test_yonder_sheet_rules.inc`, one or more for each row
+of the lifecycle table, run with frames off and on
+(`YONDER_SHEET_RULES_ONLY=1` runs them alone);
+`tools/test_yonder_sheet_rules_mutants.py` breaks each rule.
 
 ## 7. Slices
 

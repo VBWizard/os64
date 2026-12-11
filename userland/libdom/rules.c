@@ -17,8 +17,10 @@
  * sheet is CHANGED: the host reads it from its rules' texts joined
  * (os64_dom_sheet_text, os64_dom_adopted) in place of the element's text,
  * or reads no text when they cannot be joined, never the text from before
- * the change; and every change touches the sheet's tree, since the host
- * restyles when the document's version moves.
+ * the change; and every change touches the sheet's tree when it is one a
+ * host reads, the window's document or a shadow tree connected to it,
+ * since the host restyles when the document's version moves. A made
+ * document's sheet touches nothing (sheet_touch).
  *
  * A `style` or `link` element's sheet object stands for its element's sheet
  * until that sheet is made again, which CSSOM does at every update of the
@@ -299,8 +301,11 @@ static uint64_t sheet_generation(const DValue *sheet, const struct DSheetRules *
 }
 
 /* The sheet's tree learns that what its sheets say changed: the root of
- * the element's tree (the document, a document of its own or a shadow
- * root), or every root adopting a constructed sheet. A Detached sheet is
+ * the element's tree (the document or a shadow root), or every root
+ * adopting a constructed sheet, each only when it is a root a host reads:
+ * the window's document, or a shadow root its host connects to it. A sheet
+ * in a made document touches nothing (d_sheet_root_touch), since no host
+ * reads one and its nodes share the window's version. A Detached sheet is
  * no tree's. A touch tells no listener (html.h), so no change here comes
  * back to sheet_watch. */
 static void sheet_touch(DValue *sheet, const struct DSheetRules *r)
@@ -312,8 +317,7 @@ static void sheet_touch(DValue *sheet, const struct DSheetRules *r)
     }
     const os64_html_node_t *root = sheet->target;
     while (root->parent != NULL) root = root->parent;
-    os64_dom_t *owner = d_owner(sheet->dom, sheet->target);
-    if (owner != NULL) (void)os64_html_touch(owner->document, (os64_html_node_t *)root);
+    d_sheet_root_touch(sheet->dom, root);
 }
 
 static void sheet_changed(DValue *sheet, struct DSheetRules *r)

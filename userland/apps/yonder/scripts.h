@@ -924,6 +924,12 @@ const os64_dom_timing_t *yonder_scripts_timing(const yonder_scripts_t *scripts);
 // host.
 size_t yonder_scripts_adopted(const yonder_scripts_t *scripts, const os64_html_node_t *root,
                               os64_dom_adopted_sheet_t *out, size_t cap);
+// What a `style` element's sheet says once a script changed its rules
+// (os64_dom_sheet_text): true with its key, generation and joined text, or
+// a NULL text when libdom could not join it; false while no script changed
+// them, and for no host.
+bool yonder_scripts_sheet_text(const yonder_scripts_t *scripts, const os64_html_node_t *node,
+                               os64_dom_adopted_sheet_t *out);
 // The page's storage (dom.h § Web storage): every task the host runs ends
 // with os64_dom_storage_settle, which commits what is due; `due` is when
 // the next commit is (UINT64_MAX for none, yonder_now_ms' clock), and
