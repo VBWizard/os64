@@ -5842,6 +5842,27 @@ static void loop_inside(void) {
         "inside count: the timer is one task, and the script it ran inside is none");
     loop_drop();
 
+    /* Two deep: the inner script connects one of its own. Each closes the
+     * top of the host's stack in turn, so each has its own line and no
+     * rule is broken; a third connected after both ran starts the stack
+     * afresh. */
+    loop_page("<p id=out>-</p><script>var a=document.createElement('script');"
+        "a.text=\"var b=document.createElement('script');b.text='window.deep=2';document.body.appendChild(b);"
+        "window.mid=window.deep\";document.body.appendChild(a);"
+        "var c=document.createElement('script');c.text='window.third=3';document.body.appendChild(c);"
+        "document.getElementById('out').textContent=window.mid+' '+window.deep+' '+window.third</script>");
+    check(loop_settle() && g.page.tree!=NULL && probe_text_is("out","2 2 3"),
+        "inside two deep: each inner script ran before its verb returned");
+    yonder_diag_render(g.page.diag,text,sizeof(text));
+    check(strstr(text,"\nscript http://fixture.test/final#inline-2: ran in 0 us inside the script that connected it\n")
+            !=NULL &&
+        strstr(text,"\nscript http://fixture.test/final#inline-3: ran in 0 us inside the script that connected it\n")
+            !=NULL &&
+        strstr(text,"\nscript http://fixture.test/final#inline-4: ran in 0 us inside the script that connected it\n")
+            !=NULL && strstr(text,"out of the order")==NULL,
+        "inside two deep: the inner and the innermost each have their own line, and the stack is empty after");
+    loop_drop();
+
     /* An inner script that throws: its line says so, and the verb and the
      * outer script go on. */
     loop_page("<p id=out>-</p><script>var s=document.createElement('script');s.text=\"throw new Error('inner boom')\";"
@@ -7805,6 +7826,9 @@ yonder_scripts_t *__wrap_yonder_scripts_new(os64_html_document_t *doc, os64_page
  * the binding and was discarded (the binding departed). */
 static int frames_refuse_admission;
 static unsigned frames_consumed_unbound, frames_consumed_discarded;
+/* The options the newest member binding was made with: its host's notices
+ * and their context, for a case that calls them as libdom would. */
+static os64_dom_options_t frames_bound_options;
 os64_dom_admission_t __real_os64_dom_create_in_realm_with_origin_and_audio(os64_dom_cluster_t *,
     os64_js_realm_t *, os64_html_document_t *, os64_page_state_t *, const os64_dom_options_t *,
     const way_origin_t *, const os64_dom_web_audio_provider_t *, const os64_dom_audio_live_t *, os64_js_outcome_t *);
@@ -7822,6 +7846,7 @@ os64_dom_admission_t __wrap_os64_dom_create_in_realm_with_origin_and_audio(os64_
                                                                                   options, origin, provider, live,
                                                                                   outcome);
     if (a.consumed && a.binding == NULL) frames_consumed_unbound++;
+    if (a.binding != NULL) frames_bound_options = *options;
     return a;
 }
 /* The next finishes of a departed binding refused, as a runtime that will
@@ -17485,6 +17510,30 @@ static void frames_inside_cases(void) {
           "frames inside: the frame's script finished, the verb returned its node, and the page's script went on");
     frames_scripts_settle();
     check(frames_of(&g.page,"a")==NULL,"frames inside: the removed frame departs");
+    frames_load_drop();
+
+    /* The host's own check of the order (scripts.c script_ran): a closing
+     * that is not its stack's top is a broken rule and closes nothing, and
+     * the top's own closing then closes it. libdom never closes out of
+     * order, so the case calls the host's two notices as libdom would,
+     * through the options the page's binding was made with. */
+    frames_load_page("<p id=out>-</p><script id=x>window.x=1</script>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    os64_dom_options_t o=frames_bound_options;
+    os64_html_node_t *x=probe_id("x"),*out=probe_id("out");
+    check(o.host_opaque==g.page.scripts && o.script_connected!=NULL && o.script_ran!=NULL && x!=NULL && out!=NULL,
+          "frames inside order: the page's binding's notices");
+    if (o.host_opaque==g.page.scripts && o.script_connected!=NULL && o.script_ran!=NULL && x!=NULL && out!=NULL) {
+        const os64_dom_script_ran_t ran={OS64_JS_OK,""};
+        check(o.script_connected(o.host_opaque,x)==OS64_DOM_SCRIPT_RUN,"frames inside order: the host opens a run");
+        o.script_ran(o.host_opaque,out,&ran);
+        check(frames_record_has("ended out of the order it began in") &&
+              !frames_record_has("#inline-2: ran in"),
+              "frames inside order: a closing that is not the top's is a broken rule, and closes nothing");
+        o.script_ran(o.host_opaque,x,&ran);
+        check(frames_record_has("#inline-2: ran in "),
+              "frames inside order: the top's own closing closes it");
+    }
     frames_load_drop();
 }
 static void frames_script_cases(void) {
