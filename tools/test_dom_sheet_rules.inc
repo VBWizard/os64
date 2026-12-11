@@ -708,11 +708,12 @@ static void dom_sheet_rules_cluster_cases(void)
         child_install_publish(&f, child, "C");
         realm_script(child.realm, RULES_ASSERT "globalThis.s=sheet('p{}');s.id='frame-sheet';s.sheet.cssRules;"
                      "globalThis.u=sheet('q{}');", "sheet-rules-cluster-frame");
-        /* A frame's sheet whose FIRST read is the parent's is still the
-         * frame's: its realm's CSSStyleSheet, its rules the frame's kinds,
-         * and the object the frame reads after. */
+        /* A frame's sheet whose FIRST read is through the parent's own
+         * `sheet` accessor is still the frame's: its realm's CSSStyleSheet,
+         * its rules the frame's kinds, and the object the frame reads after. */
         realm_script(f.parent, RULES_ASSERT
-            "var U=C.u.sheet;assert(Object.getPrototypeOf(U)===C.CSSStyleSheet.prototype&&"
+            "var U=Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype,'sheet').get.call(C.u);"
+            "assert(Object.getPrototypeOf(U)===C.CSSStyleSheet.prototype&&"
             "U.cssRules[0] instanceof C.CSSStyleRule,'a frame\\'s sheet first read from its parent');C.parentRead=U;",
             "sheet-rules-cluster-first-read");
         realm_script(child.realm, RULES_ASSERT "assert(u.sheet===parentRead,'the frame reads the same sheet');",
