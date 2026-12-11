@@ -489,6 +489,11 @@ static const WriterCase kWriterCases[] = {
     {"name lowered", "a{MARGIN-TOP:1PX}", "a { margin-top: 1PX; }", "a", GARB_RULE_STYLE},
     {"font-face every descriptor", "@font-face{font-weight:bold;font-weight:nonsense;src:url(a.woff);color:red}",
      "@font-face { font-weight: bold; font-weight: nonsense; src: url(\"a.woff\"); }", NULL, GARB_RULE_FONT_FACE},
+    // A face's descriptors are all written, two of one name that both read
+    // among them: the face's reader chooses among them, not the writer.
+    {"font-face a descriptor twice", "@font-face{font-family:p;src:url(a.woff);font-family:q;src:url(b.woff)}",
+     "@font-face { font-family: p; src: url(\"a.woff\"); font-family: q; src: url(\"b.woff\"); }", NULL,
+     GARB_RULE_FONT_FACE},
     {"font-face with a prelude", "@font-face x{font-family:q}", NULL, NULL, GARB_RULE_NONE},
     {"keyframes kept", "@keyframes k{from{opacity:0;animation-name:x;--c:1;color:red!important}50%,TO{opacity:.5}"
      "bad{opacity:1}120%{opacity:1}@media x{}}",
@@ -648,6 +653,9 @@ static const struct {
     {"}", "\\}"},
     {"a)b", "a/**/\\)/**/b"},
     {"(])", "(])"},
+    // An unmatched closer inside a block is written as it stood, not as an
+    // identifier, so nothing is written between it and what it follows.
+    {"(a])", "(a])"},
     {"[)]", "[)]"},
     {"(})", "(})"},
     {"f(])", "f(])"},
@@ -925,6 +933,19 @@ static void writer_statuses(void)
     st = garb_rule_write(&r, r.rule, kWriteReading, out, sizeof(out), &len);
     writer_expect("a rule of kind NONE", st == GARB_INVALID && len == 0 && out[0] == '\0', out, "GARB_INVALID, empty");
     garb_free(&r);
+    // A style rule whose selectors' read runs short, its owner's arena
+    // held below what it already holds, is SHORT and written as NO_MEMORY:
+    // the rule is one, and the room to read it was not there. A NONE here
+    // would tell a caller that the text is no rule at all.
+    (void)garb_parse_one_rule("a.b{color:red}", 14, &r);
+    r.arena_max = 1;
+    garb_rule_kind_t short_kind = garb_rule_kind(&r, r.rule, kWriteReading);
+    r.incomplete = false;
+    strcpy(out, "untouched");
+    st = garb_rule_write(&r, r.rule, kWriteReading, out, sizeof(out), &len);
+    writer_expect("a selector read cut short", short_kind == GARB_RULE_SHORT && st == GARB_NO_MEMORY && len == 0 &&
+                  out[0] == '\0' && r.incomplete, out, "GARB_RULE_SHORT; GARB_NO_MEMORY, empty, incomplete");
+    garb_free(&r);
     // Grouping rules as deep as the cascade reads, and one deeper.
     for (int depth = 16; depth <= 17; depth++) {
         char text[512] = "";
@@ -1026,7 +1047,9 @@ static void writer_tidy_limit(void)
 // selector list, a declaration's value, the writer's own flags): the
 // answer is the whole text, or NO_MEMORY with nothing written and the
 // owner marked, and nothing leaks. A grouping rule, whose rules' reads
-// run short inside it, and a style rule, whose own selectors' does.
+// run short inside it, and a style rule. No failure here falls inside a
+// style rule's own selector read, so writer_statuses cuts one short by
+// the arena's cap.
 static void writer_sweep(void)
 {
     static const char *const kRules[] = {
