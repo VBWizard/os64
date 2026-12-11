@@ -508,6 +508,9 @@ static const PackForged kPackForged[] = {
     PF("a view past a resizable buffer's max", TWO "\x17\x02\x00\x05" "\x16\x01\x00\x04", PR_VIEW, 10),
     PF("a view over a number", TWO "\x17\x02\x00\x00" "\x00", PR_CHILD, 10),
     PF("a view over a map", TWO "\x17\x02\x00\x00" "\x18\x00", PR_CHILD, 10),
+    PF("a view over a blob", TWO "\x17\x02\x00\x00" "\x1b\x00\x00\x00", PR_CHILD, 10),
+    PF("a view at 2^31 with no length", TWO "\x17\x02\x80\x80\x80\x80\x08\x00" "\x16\x01\x00\xff\xff\xff\xff\x07",
+       PR_VIEW, 8),
     PF("a view over a reference to a map",
        "OCP1\x00\x04" "\x12\x02\x02" "\x00\x00\x18\x00" "\x00\x01\x17\x02\x00\x00" "\x10\x01", PR_CHILD, 19),
     PF("a view over a reference to a view",
@@ -579,6 +582,13 @@ static void pack_forged_built(DomFixture *f)
     if (slots == NULL) abort();
     memcpy(slots, "OCP1\x80\x80\x04\x01", 8);
     pack_forged_one(f, "clone pack forged: transfer slots at the sequence bound", slots, length, PR_NONE, 0, false);
+    free(slots);
+    /* One slot more, with the bytes to hold it. */
+    length += 2;
+    slots = calloc(length, 1);
+    if (slots == NULL) abort();
+    memcpy(slots, "OCP1\x81\x80\x04\x01", 8);
+    pack_forged_one(f, "clone pack forged: transfer slots past the sequence bound", slots, length, PR_BOUND, 4, false);
     free(slots);
     /* One BigInt of 310,689 digits, past the engine's parse. */
     length = 4 + 2 + 1 + 3 + 310689;

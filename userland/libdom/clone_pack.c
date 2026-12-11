@@ -744,9 +744,10 @@ static int take_item(DUnpacker *u, DItem *item, uint64_t *children, uint64_t *en
         if (take_v32(u, &a) < 0 || take_v32(u, &b) < 0) return -1;
         uint64_t per = sub == D_VIEW_DATA_VIEW ? 1 : kElementBytes[sub];
         uint64_t span = (uint64_t)b * per;
-        /* A view lies over an ArrayBuffer, and a typed array's offset is a
-         * multiple of its element. */
-        if (a > INT32_MAX || span > INT32_MAX || a + span > INT32_MAX || a % per != 0)
+        /* A view lies within an ArrayBuffer's greatest length, and a typed
+         * array's offset is a multiple of its element. Neither term can
+         * overflow: each is a v32, the span at most eight times one. */
+        if (a + span > INT32_MAX || a % per != 0)
             return refuse(u, D_UNPACK_VIEW, offset_at);
         item->count = a;
         item->size = b;
