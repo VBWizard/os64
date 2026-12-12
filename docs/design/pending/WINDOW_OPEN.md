@@ -575,6 +575,21 @@ beyond 64 bits. Unpack allocates the record's items and a table of
 where each object is once, a stack of open containers grown by doubling,
 and then only what the record holds.
 
+**What unpack holds beyond the form.** clone.c's reader makes some
+objects without their page-facing constructors, so unpack holds what a
+constructor guarantees wherever something later relies on it: an
+ImageData's array is a `Uint8ClampedArray` of exactly 4 x width x height
+elements over a buffer that is not resizable; a Blob's or File's type has
+only bytes some Blob's type can hold, every one an HTTP quoted-string
+token code point (`d_blob_type_holdable`), so no CR or LF reaches the
+header lines XHR and FormData write a type into; and an array's own
+`length` is never a key, as defining it would coerce the value. The other
+kinds are made by the engine's own constructors (wrappers, `Date` with its
+time clip, `RegExp`, `Map`, `Set`), or reach no consumer that relies on
+more than the form gives (a File's name, which the multipart encoder
+escapes; its `lastModified`; a `DOMException`'s name, whose `code` is a
+lookup, and its message; an error's message and stack).
+
 **The proof** (`tools/test_dom_host.sh --clone-pack`,
 `tools/test_dom_clone_pack.inc`):
 
@@ -582,18 +597,20 @@ and then only what the record holds.
   unpacked, packed again byte for byte, read and checked by a script in a
   second runtime with a binding of its own; identity and cycles; every
   bound at its edge on both sides;
-- forged packs, one for each rule, each refused with its rule and offset;
+- forged packs, one for each rule, each refused with its rule and offset,
+  among them each constructor's fact above broken, beside the legitimate
+  values at its edge taken;
 - a corpus: every prefix of each pack refused, and each byte changed (eight
   values at each position of a pack of 4 KiB or less, a sample of a larger
   one, and multi-byte changes), every change refused or taken and, when
   taken, packing to the same bytes and read without a fault, under ASan
-  and UBSan. 23 packs give 57,281 changes;
+  and UBSan. 25 packs give 58,122 changes;
 - every allocation failed in turn, the binding's and the engine's, in
   pack and in unpack, with nothing leaked and a refused unpack never
   reported as a refusal;
 - `tools/test_clone_pack_mutants.py`, one mutant for each rule.
 
-`--clone-pack` runs in 8.8 s in the target profile and 26.9 s sanitized.
+`--clone-pack` runs in 10.6 s in the target profile and 23.6 s sanitized.
 
 **Booked** (DEBTS.md § Classic browser scripting): pack's engine temporary
 for a string that is not one piece of ASCII; views a getter left past

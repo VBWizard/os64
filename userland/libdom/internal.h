@@ -2351,13 +2351,13 @@ struct DKept *d_blob_kept(JSValueConst value);
 /* A new Blob of `bytes` and their type, both taken. */
 JSValue d_blob_new(os64_dom_t *dom, JSContext *ctx, DBytes *bytes);
 /* Whether `length` bytes are a type a Blob can hold: each one a MIME
- * type's (way_mime_quoted_byte). Every maker gives one: the constructors
- * and slice() keep printable ASCII lowercased, and a body's blob() and
- * XHR's response a serialized MIME type, whose parameter values keep their
- * case and may hold a tab and bytes past 0x7E. What it leaves out, the
- * other controls among them CR and LF, is what keeps a type that is
- * written into a request's header lines (XHR's Content-Type, a FormData
- * part's) on its one line. */
+ * type's (way_mime_quoted_byte). A Blob's type is either one normalized to
+ * printable ASCII (the constructors', slice()'s), or a MIME type a response or
+ * overrideMimeType() gave, whose parameter values keep their case and may
+ * hold a tab and bytes past 0x7E. What the rule leaves out, the other
+ * controls among them CR and LF, is what keeps a type that is written into
+ * a request's header lines (XHR's Content-Type, a FormData part's) on its
+ * one line. */
 bool d_blob_type_holdable(const char *type, size_t length);
 /* BYTES A PAGE KEEPS OUTSIDE THE ENGINE (kept.c; XHR_BYTES.md): a
  * response's body, or a Blob the page made; process memory charged to the

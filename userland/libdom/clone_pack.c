@@ -10,8 +10,11 @@
  * against a bound, a reference names only an object already made, and every
  * fact clone.c's reader assumes of a record it was handed is a rule here:
  * the numbers it indexes with, the keys it defines, the kinds it switches
- * on, the children a view and an ImageData are made over. A refusal names
- * its rule and the byte it broke at, and frees everything it built.
+ * on, the children a view and an ImageData are made over. So is each fact
+ * a page's own makers guarantee of an object the reader makes without
+ * them, where something later relies on it (an ImageData's array, a Blob's
+ * type). A refusal names its rule and the byte it broke at, and frees
+ * everything it built.
  *
  * THREE PROPERTIES HOLD THE FORM TOGETHER.
  * - Object numbers are not on the wire. Both ends number objects by the
@@ -507,7 +510,7 @@ static bool spells_index(const uint8_t *text, size_t length)
  * defines each on a container it has just made: an object with no own
  * property, or an array whose one own property is `length`. The engine's
  * define treats that one specially (JS_PROP_LENGTH), coercing the value
- * first, so an object child would run the receiver's own valueOf, and the
+ * first, so an object child would run the receiving page's valueOf, and the
  * writer never writes it: it is not enumerable. Every other key defines a
  * property of its own. */
 static int take_key(DUnpacker *u, DItem *item, bool array)
@@ -666,7 +669,8 @@ static bool image_array(const DItem *image, const DItem *array)
 /* The one child a view or an ImageData takes, checked: a view's is a
  * buffer, which its bytes must reach; an ImageData's an array it can hold
  * (image_array), over a buffer that is not resizable, as the constructor
- * refuses one (a shared one it cannot be given, and one never arrives). A
+ * refuses one (it refuses a shared one too, and a pack's buffers arrive as
+ * ArrayBuffers). A
  * view written inside its ImageData has its buffer checked when that
  * arrives; an array named by a reference is complete, its buffer the item
  * after it. */
