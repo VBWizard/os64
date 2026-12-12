@@ -2,8 +2,9 @@
 #define YONDER_LINKS_H
 
 // links.h: the links between a yonder window and the windows a script
-// opened from it, or the window that opened it (WINDOW_OPEN.md § 6 and
-// "WO.3a, as built"). Each link is a pair of pipes to another yonder
+// opened from it, or the window that opened it (WINDOW_OPEN.md § 6,
+// "WO.3a, as built" and, for the lanes a MessagePort crosses on, "WO.6,
+// as built"). Each link is a pair of pipes to another yonder
 // process, carrying owl's records (owl.h), with a reader and a writer
 // thread a link. No yonder or libdom header: the host suite drives it over
 // POSIX pipes and threads (tools/test_yonder_links_host.sh) and its
@@ -36,11 +37,12 @@
 #define LINKS_PROCESSES 8u          // windows asked, or started and not yet reaped, linked or not
 #define LINKS_RECEIVE_RECORDS 256u  // a reader holds at this many records the page is not done with
 #define LINKS_RECEIVE_BYTES (16u << 20)
-#define LINKS_SEND_BYTES (16u << 20) // a POST, NAVIGATE or FOCUS past this answers FULL
+#define LINKS_SEND_BYTES (16u << 20) // a POST, PORT, NAVIGATE or FOCUS past this answers FULL
 #define LINKS_HELLO_MS 10000u       // a child's whole HELLO, from STARTING
 #define LINKS_CLOSE_MS 3000u        // a child's end-of-file after CLOSE, or the page's turn kills it
 #define LINKS_DRAIN_MS 20u          // a retired link's writer finishes by itself in this, or the drain reads
 #define LINKS_TELL_MS 250u          // a link is told the jar's changes at most this often from the turn
+#define LINKS_LATER_MS 10u          // a PORT the page answered LATER is asked again this much later
 #define LINKS_JAR_MS 2000u          // an opened window's first load waits at most this for the opener's first JAR
 // The most changes one JAR carries, in bytes: the face's longest change
 // must fit in it, or a cursor could stall behind that change. A tell longer
@@ -72,9 +74,10 @@ typedef enum {
     LINKS_RULE_ROLE,                 // a HELLO with the wrong role
     LINKS_RULE_DIRECTION,            // CLOSE to an opener, CLOSING to an opened window
     LINKS_RULE_JAVASCRIPT,           // a NAVIGATE to a javascript: address
-    LINKS_RULE_NO_MEMORY,            // a record arrived with no memory to hold it
+    LINKS_RULE_NO_MEMORY,            // a record arrived, or a lane's close was owed, with no memory to hold it
     LINKS_RULE_POLICY,               // a NAVIGATE past the start carrying an opener policy
     LINKS_RULE_JAR,                  // a JAR whose changes break the jar's format
+    LINKS_RULE_LANE,                 // a pack introducing a lane against the lane's rules (links_break)
     LINKS_RULE_PAST_LAST,            // one past the link's own rules
 } links_rule_t;
 
@@ -147,6 +150,26 @@ typedef struct {
     void (*told)(void *opaque, uint64_t oldest);
 } links_jar_t;
 
+// A port's message on a lane, as the page hands it over (libdom's
+// os64_dom_port_record_t, which this stands for so this file needs no
+// libdom header): the pack is the link's once the call that carries it
+// answers LINKS_OK.
+typedef struct {
+    uint32_t lane;
+    uint8_t *pack;
+    size_t pack_length;
+} links_port_record_t;
+
+// What a PORT came to, as the page answers it (links_env_t's `port`).
+typedef enum {
+    LINKS_PORT_HEARD,      // a runtime held its lane: queued, relayed, or dropped by the lane's rules
+    LINKS_PORT_NO_LANE,    // no runtime of the window held its lane
+    LINKS_PORT_FULL,       // relayed onto a link that had no room: dropped
+    LINKS_PORT_BROKEN,     // its pack broke a lane's rule: the link breaks (LINKS_RULE_LANE)
+    LINKS_PORT_LOST,       // a lane it opened could not be closed back for want of memory: the link breaks (LINKS_RULE_NO_MEMORY)
+    LINKS_PORT_LATER,      // not now: it stays at the head, asked again LINKS_LATER_MS later
+} links_port_taken_t;
+
 // What the page gives the links. Every call but `ring` and `pack_free` is
 // made on the page's thread.
 typedef struct {
@@ -171,6 +194,18 @@ typedef struct {
     // CLOSE, at an opened window. The window leaves, calling links_leave:
     // the parent link ends once its writer has written what was queued.
     void (*leave)(void *opaque);
+    // A PORT the other window sent, from links_turn in its order among the
+    // link's records: queued at its port, not run (a port's message is a
+    // task of the page's queue), so the turn applies what follows it
+    // without waiting for a task. NULL: no runtime holds a lane.
+    links_port_taken_t (*port)(void *opaque, links_token_t link, const owl_port_t *port);
+    // A PORT_CLOSE the other window sent, likewise: true when a runtime of
+    // this window held the lane. NULL: none does.
+    bool (*port_closed)(void *opaque, links_token_t link, uint32_t lane);
+    // The link delivers nothing more (closed, severed, orphaned, broken):
+    // once a link, from the links_turn that first finds it so. The lanes
+    // on it end there, unsaid. NULL: nothing to tell.
+    void (*ended)(void *opaque, links_token_t link);
     // Deadlines in milliseconds; 0 takes LINKS_HELLO_MS and LINKS_CLOSE_MS.
     uint32_t hello_ms, close_ms;
     // The jar; NULL for a window whose links carry no cookies.
@@ -217,11 +252,14 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
 // ── The opened window ────────────────────────────────────────────────────
 
 // The records an opener wrote before this process ran, read from `in`
-// without waiting. `ok` false names why this is an ordinary window. It is
+// without waiting. `ok` false names why this is an ordinary window, and
+// `other_version` says when the why is a HELLO of another OWL_VERSION:
+// another build of yonder opened this window. It is
 // about 46 KiB: the caller gives it static storage, never a stack frame,
 // since a thread's stack is not sized for it.
 typedef struct {
     bool ok;
+    bool other_version;
     const char *why;
     owl_hello_t hello;            // spans into the buffers below
     bool has_state;
@@ -243,7 +281,9 @@ void links_start_read(int32_t in, links_start_t *start);
 // its outgoing pipe, OPEN with the start's STATE as its mirror, its first
 // record a HELLO back. NULL, with the ends closed, for a start that is not
 // `ok` or is unlinked (an unlinked window makes its table with links_make),
-// when out of memory, or when a thread or bell could not be made.
+// when out of memory, or when a thread or bell could not be made. A start
+// of `other_version` is answered with this build's HELLO before the ends
+// close, so an opener of another version can say why the link broke.
 links_t *links_make_opened(const links_env_t *env, const links_start_t *start, int32_t in, int32_t out,
                            int32_t copy);
 links_token_t links_parent(const links_t *t);
@@ -294,9 +334,30 @@ typedef enum {
 // reader takes it, and a JAR that breaks the jar's format breaks the link.
 // A JAR is applied when the turn reaches it, ahead of any MESSAGE behind it.
 //
-// A message: the pack is the link's once this answers LINKS_OK.
+// A message: the pack is the link's once this answers LINKS_OK, and so is
+// each of `follow`'s, a PORT queued behind it (the messages waiting on a
+// port the message carries, WINDOW_OPEN.md § WO.6, as built): the whole
+// is held to the bound together, and taken or refused whole.
 links_answer_t links_post(links_t *t, links_token_t link, const char *origin, const char *target, uint8_t *pack,
-                          size_t pack_length);
+                          size_t pack_length, const links_port_record_t *follow, size_t follow_count);
+// A lane for a port to cross on (WINDOW_OPEN.md § WO.6, as built): never
+// 0, never given twice on one link, its low bit this side's role
+// (OWL_ROLE_*). The counter is the link's, so a page's navigation, which
+// retires its runtime and not the link, never repeats one. A window not
+// yet started has none to give: answers LINKS_IS_CLOSED, `*lane` 0.
+links_answer_t links_lane(links_t *t, links_token_t link, uint32_t *lane);
+// A port's message on `lane`, and `follow` behind it, as links_post takes
+// its pack and its follow.
+links_answer_t links_port_post(links_t *t, links_token_t link, uint32_t lane, uint8_t *pack, size_t pack_length,
+                               const links_port_record_t *follow, size_t follow_count);
+// `lane` ended at this side. Held to no bound, as the record that ends a
+// side's writing is not: a lane left open holds the other window's port
+// until its document goes. FULL only when no node could be had.
+links_answer_t links_port_close(links_t *t, links_token_t link, uint32_t lane);
+// The page found a record of `link` against a rule only it can check (a
+// lane: LINKS_RULE_LANE): the link breaks as it would at a reader's rule,
+// delivering nothing from now on.
+void links_break(links_t *t, links_token_t link, uint32_t rule);
 // CLOSE, asked at `now_us` (os64_micros' clock, the page's own reading for
 // the pass): a child whose end-of-file has not reached the page the env's
 // close_ms later is killed at the first links_turn at or past that
@@ -359,14 +420,16 @@ void links_hold_supersede(links_t *t);
 // ── The page's turn ──────────────────────────────────────────────────────
 
 // Starts what is asked, takes what the threads handed over, applies the
-// records ahead of each link's first MESSAGE, ends links that ended, kills
-// a closing child past its deadline at `now_us` (the page's reading of
-// os64_micros for the pass) and joins threads that are done.
+// records ahead of each link's first MESSAGE (a PORT through the env's
+// `port`, which may hold it for a later turn), ends links that ended and
+// tells each once (`ended`), kills a closing child past its deadline at
+// `now_us` (the page's reading of os64_micros for the pass) and joins
+// threads that are done.
 void links_turn(links_t *t, uint64_t now_us);
 // The earliest deadline a links_turn must meet, on os64_micros' clock: a
 // closing child's, a link's next tell when the jar has changed since its
-// last, or the first load's hold. UINT64_MAX for none; the page sleeps no
-// longer.
+// last, a PORT the page answered LATER, or the first load's hold.
+// UINT64_MAX for none; the page sleeps no longer.
 uint64_t links_wake_us(const links_t *t);
 
 // The MESSAGE at the head of a slot's records, if one is there.
@@ -417,6 +480,10 @@ typedef struct {
     // JARs refused as breaking the format. Counts only: never a cookie.
     uint64_t jar_told_changes, jar_told_records, jar_heard_changes, jar_heard_records;
     uint64_t jar_same, jar_dropped, jar_refused;
+    // Lanes this side gave; PORT_CLOSEs told and heard; PORTs queued and
+    // taken; PORTs and PORT_CLOSEs for a lane no runtime held; relays
+    // dropped at FULL; PORTs the page answered LATER, each time.
+    uint64_t lanes_opened, lanes_closed, port_out, port_in, port_no_lane, port_full, port_later;
     links_end_t end;
     uint32_t rule;
     int64_t pid;
@@ -434,6 +501,9 @@ typedef struct {
     uint64_t severed_by_policy;  // links links_policy_sever severed
     // How the first load's hold ended (links_hold).
     uint64_t hold_end, hold_ended, hold_late, hold_superseded;
+    // Links broken by a HELLO of another OWL_VERSION: another build of
+    // yonder at the other end.
+    uint64_t other_version;
     uint32_t live;           // processes not yet reaped
 } links_counts_t;
 

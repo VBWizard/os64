@@ -15,7 +15,12 @@ constructor holds one (its kind, its length and a fixed buffer, written
 inside it or named), the value's shape), the order objects are numbered
 in, and on the packing side each bound the sender refuses at, a
 value's one spelling, and the first size that makes a common message one
-allocation. The BigInts' digits bound is broken on each side.
+allocation. The BigInts' digits bound is broken on each side. A port's
+transfer slot: its lane written whole, read only by a pack with a link,
+held to the sender's bit, never 0 and never one already live, the lanes
+an unpack opened ended when it fails, and the scan without a runtime
+giving each lane in order, refusing a lane against the rule, and stepping
+over a buffer's slot as unpack does.
 
 The shape is test_dom_frames_door_mutants.py's: each mutant is applied to
 the tree's copy of its file, the suite is run, and the file is put back
@@ -238,9 +243,37 @@ mutants = [
     ('bigint-digits-past-the-bound-sent', PACK,
      '    else if ((p->digits += digits) > D_CLONE_PACK_BIG_DIGITS)\n',
      '    else if ((p->digits += digits) > D_CLONE_PACK_BIG_DIGITS + 1)\n'),
-    ('a-port-sent', PACK,
-     '    if (clone->ports != 0) {\n',
-     '    if (0 && clone->ports != 0) {\n'),
+    ('a-port-sent-with-no-lane', PACK,
+     '    if (clone->ports != 0 && lanes == NULL) {\n',
+     '    if (0 && clone->ports != 0 && lanes == NULL) {\n'),
+    # A port's slot (WINDOW_OPEN.md § WO.6): its lane written, read under
+    # the lane's rules, and scanned without a runtime as unpack reads it.
+    ('a-port-slot-loses-its-lane', PACK,
+     'return pack_byte(p, SLOT_PORT) < 0 ? -1 : pack_le(p, lane, 4);',
+     'return pack_byte(p, SLOT_PORT) < 0 ? -1 : pack_le(p, lane & ~1u, 4);'),
+    ('a-lane-of-either-side-taken', PACK,
+     '    return lane != 0 && (lane & 1u) == introducer;\n', '    return lane != 0 && introducer < 2;\n'),
+    ('lane-zero-taken', PACK,
+     '    return lane != 0 && (lane & 1u) == introducer;\n', '    return (lane & 1u) == introducer;\n'),
+    ('a-port-slot-read-with-no-link', PACK,
+     '    if (u->source == NULL || !lane_given((uint32_t)lane, u->source->introducer))\n',
+     '    if (u->source != NULL && !lane_given((uint32_t)lane, u->source->introducer))\n'),
+    ('a-lane-already-live-taken', PACK,
+     '    if (arrived > 0) return refuse(u, D_UNPACK_LANE, field);\n', ''),
+    ('a-port-id-reads-a-buffer', PACK,
+     'return JS_IsUndefined(u->out->transfers[id].port) ? &u->out->transfers[id] : NULL;',
+     'return &u->out->transfers[id];'),
+    ('an-unpack-that-fails-leaves-its-lanes', PACK,
+     '        if (u.opened != 0) {\n', '        if (0 && u.opened != 0) {\n'),
+    ('the-scan-gives-no-lane', PACK,
+     '            each(opaque, (uint32_t)lane);\n            continue;\n',
+     '            (void)each, (void)opaque;\n            continue;\n'),
+    ('the-scan-takes-any-lane', PACK,
+     'if (!lane_given((uint32_t)lane, introducer)) return OS64_DOM_PACK_LANES_RULE;',
+     'if (lane == 0 && introducer < 2) return OS64_DOM_PACK_LANES_RULE;'),
+    ('the-scan-misreads-a-resizable-buffer', PACK,
+     '((flags & BUFFER_RESIZABLE) && take_v32(&u, &max) < 0) || take(&u, span, &skipped) < 0)',
+     '((flags & BUFFER_RESIZABLE) && 0 && take_v32(&u, &max) < 0) || take(&u, span, &skipped) < 0)'),
     ('an-int32-sent-as-a-double', PACK,
      '        if (JS_VALUE_GET_TAG(normal) == JS_TAG_INT) return pack_int32(p, JS_VALUE_GET_INT(normal));\n',
      '        (void)normal;\n'),

@@ -16,8 +16,9 @@
  * a token, and libdom asks the host about it when a page reads.
  *
  * THREADS. libdom calls the provider on the page's thread, from inside a
- * member a script called or a frames.h call that ends a frame context,
- * under a provider loan: a provider must not call into libdom or enter the
+ * member a script called, a frames.h call that ends a frame context, or a
+ * host call below that tells a lane's records (a settle, a relay, a
+ * runtime retiring), under a provider loan: a provider must not call into libdom or enter the
  * engine (a call it makes refuses). The
  * host's calls into libdom below are made from its page loop with the
  * engine idle, as os64_dom_message_fire is, and refuse inside a task or a
@@ -47,12 +48,31 @@ typedef struct {
 } os64_dom_window_state_t;
 
 typedef enum {
-    OS64_DOM_LINK_POST,        /* a message: origin, target_origin, pack */
+    OS64_DOM_LINK_POST,        /* a message: origin, target_origin, pack, and `follow` */
     OS64_DOM_LINK_CLOSE,       /* w.close() on a child link */
     OS64_DOM_LINK_FOCUS,       /* w.focus() */
     OS64_DOM_LINK_NAVIGATE,    /* w.location = ..., href, replace(), assign() */
     OS64_DOM_LINK_DISOWN,      /* window.opener = null in the opened window */
+    OS64_DOM_LINK_LANE,        /* a new lane for a port to cross on: `*new_lane` */
+    OS64_DOM_LINK_PORT_POST,   /* a port's message on `lane`: pack, and `follow` */
+    OS64_DOM_LINK_PORT_CLOSE,  /* `lane` ended at this side */
 } os64_dom_link_verb_t;
+
+/* A MESSAGEPORT CROSSES A LINK ON A LANE (WINDOW_OPEN.md § WO.6, as built).
+ * A lane is a number the HOST gives, unique on its link for the link's
+ * life and never 0, whose low bit is the role of the side that asked for
+ * it (0 the opener, 1 the opened window), so the two sides never give the
+ * same one. A pack names the lane of each port it carries in its transfer
+ * slot; from then on what either end of the pair posts goes on that lane
+ * (PORT_POST), and the end that is closed, given up or whose document goes
+ * says so once (PORT_CLOSE). A port's message waiting for it when it
+ * crosses goes behind the record that names its lane, in the same ask:
+ * `follow`, each a PORT_POST of its own. */
+typedef struct {
+    uint32_t lane;
+    uint8_t *pack;
+    size_t pack_length;
+} os64_dom_port_record_t;
 
 typedef struct {
     os64_dom_link_verb_t verb;
@@ -60,19 +80,29 @@ typedef struct {
      * incumbent). Borrowed. */
     os64_dom_t *source;
     /* POST: both serialized, borrowed. The pack's ownership passes to the
-     * host when the answer is OK and stays libdom's otherwise. */
+     * host when the answer is OK and stays libdom's otherwise; so does
+     * each of `follow`'s, which the host queues behind the pack, the whole
+     * ask held to the link's bound together: all of it is taken, or none. */
     const char *origin, *target_origin;
     uint8_t *pack;
     size_t pack_length;
+    const os64_dom_port_record_t *follow;
+    size_t follow_count;
     /* NAVIGATE: absolute, resolved against the entry document. Borrowed. */
     const char *address;
     bool replace;
+    /* PORT_POST, PORT_CLOSE: the lane. LANE: where the host writes the new
+     * one, left 0 when it gives none (the link is not live, or has given
+     * every lane it has). */
+    uint32_t lane;
+    uint32_t *new_lane;
 } os64_dom_link_ask_t;
 
 typedef enum {
     OS64_DOM_LINK_OK,
     OS64_DOM_LINK_CLOSED,      /* the link is not live: nothing done */
-    OS64_DOM_LINK_FULL,        /* POST: the link's send queue would overflow */
+    OS64_DOM_LINK_FULL,        /* POST, PORT_POST: the link's send queue would overflow; PORT_CLOSE: no
+                                * memory to queue it, so it is asked again later */
 } os64_dom_link_answer_t;
 
 typedef struct {
@@ -129,6 +159,9 @@ typedef struct {
     const char *target_origin;   /* "*" or a serialized origin */
     const uint8_t *pack;
     size_t pack_length;
+    /* The low bit of every lane the sender gives: its role, 0 the opener,
+     * 1 the opened window. */
+    uint8_t introducer;
 } os64_dom_window_message_t;
 
 typedef enum {
@@ -144,6 +177,14 @@ typedef enum {
 typedef struct {
     uint32_t rule;   /* the unpack rule broken (libdom's clone pack rules), 0 when the read threw */
     size_t at;       /* the offset of the field that broke it */
+    /* The pack broke a lane's rule (a lane 0, of the wrong introducer, or
+     * one already live on the link): the peer is not one to keep talking
+     * to, and the host breaks the link. */
+    bool lane;
+    /* The pack was never unpacked (a drop before it, or a task that failed
+     * first): no lane it names was opened here, and the host closes each
+     * (os64_dom_pack_lanes) so the sender's ends do not wait for ever. */
+    bool unread;
 } os64_dom_arrival_refusal_t;
 
 os64_dom_arrival_t os64_dom_window_message(os64_dom_t *dom, os64_dom_link_t link,
@@ -153,6 +194,72 @@ os64_dom_arrival_t os64_dom_window_message(os64_dom_t *dom, os64_dom_link_t link
 
 /* A pack the host took with OS64_DOM_LINK_OK, freed from any thread. */
 void os64_dom_pack_free(uint8_t *pack);
+
+/* THE LANES (WINDOW_OPEN.md § WO.6, as built). Each runtime keeps the lanes
+ * its documents' ports hold: the cluster's, or a binding's of its own
+ * without one, reached through any of its bindings. The host's calls below
+ * are made from its page loop with the engine idle, as the message calls
+ * are; each answers nothing for a binding that is NULL. */
+
+/* At most this many lanes a link carries in one runtime: a post that would
+ * open more refuses with DataCloneError, and a lane arriving past it is
+ * closed and its port arrives with no partner. */
+#define OS64_DOM_LANES_MAX 64u
+
+typedef enum {
+    OS64_DOM_PORT_DELIVERED,   /* queued for the port, or for where it is going */
+    OS64_DOM_PORT_ERROR,       /* the bytes made no record: a messageerror is queued for the port */
+    OS64_DOM_PORT_RELAYED,     /* passed on along the lane its port is paired with, on another link */
+    OS64_DOM_PORT_DROPPED,     /* the lane closes here, its port's document is gone (and the port
+                                * is not in flight to another), there was no memory, or a relay
+                                * found its link full or the message carrying a port: nothing
+                                * queued */
+    OS64_DOM_PORT_NO_LANE,     /* no such lane in this runtime: the host asks the other, or counts it */
+    OS64_DOM_PORT_BROKEN,      /* the pack broke a lane's rule: the host breaks the link */
+    OS64_DOM_PORT_REFUSED,     /* inside a task or a provider loan, or a field NULL: nothing done */
+} os64_dom_port_arrival_t;
+
+/* A PORT_POST from `link` on `lane`, the pack borrowed for the call. A
+ * message for a lane known here is unpacked now (a port it carries opens
+ * its lane here) and queued at the port, which runs it as its own message
+ * as the page's queue reaches it. `full` is set when a relay found its
+ * link full. For REFUSED nothing was done, and the host asks again later.
+ * For any other answer but DELIVERED and RELAYED no lane the pack names was
+ * opened here, and once the host gives the record up it closes them
+ * (os64_dom_pack_lanes); for BROKEN it breaks the link instead. */
+os64_dom_port_arrival_t os64_dom_port_message(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane,
+                                              uint8_t introducer, const uint8_t *pack, size_t pack_length,
+                                              bool *full, os64_js_outcome_t *outcome);
+/* A PORT_CLOSE from `link`: the lane ends here, and nothing is said back.
+ * False for a lane this runtime does not hold. */
+bool os64_dom_port_closed(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane);
+/* The link delivers nothing more: every lane it carried in this runtime
+ * ends, and nothing is said on it. */
+void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link);
+/* How many lanes this runtime owes the link a PORT_CLOSE for: their ends
+ * were closed, given up or departed, which can happen in a collection,
+ * where no host may be called. A read of one number. */
+size_t os64_dom_lanes_owed(const os64_dom_t *dom);
+/* The PORT_CLOSEs owed, asked of `dom`'s provider now. A lane whose close
+ * the host answers FULL stays owed, and every one does while the provider
+ * cannot be entered (its document departed, its cluster poisoned or
+ * recovering): the drain or a later settle tells them. */
+void os64_dom_lanes_settle(os64_dom_t *dom);
+/* How many lanes of `link` this runtime holds, for the host's record. */
+size_t os64_dom_lanes_live(const os64_dom_t *dom, os64_dom_link_t link);
+
+/* The lanes a pack introduces, read from its bytes alone (no runtime): each
+ * given to `each` in transfer-list order. OS64_DOM_PACK_LANES_OK when the
+ * transfer slots read whole; _BROKEN when they did not (the lanes before
+ * the break were given); _RULE when a lane is 0 or does not carry
+ * `introducer`, which breaks the link. */
+typedef enum {
+    OS64_DOM_PACK_LANES_OK,
+    OS64_DOM_PACK_LANES_BROKEN,
+    OS64_DOM_PACK_LANES_RULE,
+} os64_dom_pack_lanes_t;
+os64_dom_pack_lanes_t os64_dom_pack_lanes(const uint8_t *pack, size_t pack_length, uint8_t introducer,
+                                          void (*each)(void *opaque, uint32_t lane), void *opaque);
 
 #pragma GCC visibility pop
 

@@ -134,6 +134,8 @@ static uint32_t m_max(unsigned type)
     case 5: return 4 + 512 + 4 + 512 + 4 + (16u << 20) - (64u << 10);
     case 6: case 7: case 8: return 0;
     case 9: return 1;
+    case 10: return 4 + (16u << 20) - (64u << 10);
+    case 11: return 4;
     }
     return 0;
 }
@@ -148,7 +150,7 @@ static MStream m_read(const uint8_t *s, size_t n)
         unsigned type = h[4];
         uint32_t length = (uint32_t)h[8] | (uint32_t)h[9] << 8 | (uint32_t)h[10] << 16 | (uint32_t)h[11] << 24;
         if (memcmp(h, "OWL1", 4) != 0) { m.broken = OWL_BAD_MAGIC; break; }
-        if (type < 1 || type > 9) { m.broken = OWL_UNKNOWN_TYPE; break; }
+        if (type < 1 || type > 11) { m.broken = OWL_UNKNOWN_TYPE; break; }
         if (h[5]) { m.broken = OWL_HEADER_FLAGS; break; }
         if (h[6] || h[7]) { m.broken = OWL_RESERVED; break; }
         if (length > m_max(type)) { m.broken = OWL_TOO_LONG; break; }
@@ -408,6 +410,34 @@ static void build_cases(void)
     m_free(&model); m_free(&jp);
     check(owl_put_sever(buffer, 12, 0) == 0, "sever: one byte short of room writes nothing");
 
+    // A PORT: the head owl writes (the lane), the pack laid after it.
+    size = owl_put_port_head(buffer, sizeof(buffer), 0x80000003u, sizeof(pack));
+    memcpy(buffer + size, pack, sizeof(pack));
+    m_u32(&payload, 0x80000003u); m_raw(&payload, pack, sizeof(pack));
+    m_record(&model, 10, &payload);
+    check(size == OWL_PORT_HEAD_BYTES && model.length == size + sizeof(pack) &&
+          memcmp(model.bytes, buffer, model.length) == 0, "port: the head and the pack are the model's record");
+    owl_port_t pb;
+    check(owl_parse_port(buffer + 12, (uint32_t)(model.length - 12), &pb) == OWL_OK && pb.lane == 0x80000003u &&
+          pb.pack.length == sizeof(pack) && memcmp(pb.pack.bytes, pack, sizeof(pack)) == 0,
+          "port: read back, NULs in the pack kept");
+    check(owl_put_port_head(buffer, sizeof(buffer), 0, sizeof(pack)) == 0, "port: lane 0 is not written");
+    check(owl_put_port_head(buffer, sizeof(buffer), 2, 0) == 0, "port: an empty pack is not written");
+    check(owl_put_port_head(buffer, sizeof(buffer), 2, OWL_PACK_MAX + 1) == 0 &&
+          owl_put_port_head(buffer, sizeof(buffer), 2, OWL_PACK_MAX) == OWL_PORT_HEAD_BYTES,
+          "port: a pack past its bound is not written, one at it is");
+    check(owl_put_port_head(buffer, OWL_PORT_HEAD_BYTES - 1, 2, 1) == 0, "port: one byte short of room writes nothing");
+    m_free(&model); m_free(&payload);
+    size = owl_put_port_close(buffer, sizeof(buffer), 5);
+    m_u32(&payload, 5);
+    m_record(&model, 11, &payload);
+    uint32_t lane;
+    check(size == 16 && model.length == size && memcmp(model.bytes, buffer, size) == 0 &&
+          owl_parse_port_close(buffer + 12, 4, &lane) == OWL_OK && lane == 5, "port close: laid out and read back");
+    check(owl_put_port_close(buffer, sizeof(buffer), 0) == 0, "port close: lane 0 is not written");
+    check(owl_put_port_close(buffer, 15, 5) == 0, "port close: one byte short of room writes nothing");
+    m_free(&model); m_free(&payload);
+
     free(name); free(address); free(origin); free(long_address); free(long_origin);
     check(OWL_START_MAX < 65536 && owl_payload_max(OWL_JAR) == OWL_JAR_MAX && owl_payload_max(0) == 0 &&
           owl_payload_max(OWL_SEVER) == 1 && owl_payload_max(OWL_MESSAGE) == m_max(5),
@@ -427,6 +457,8 @@ static owl_rule_t parse(unsigned type, const Bytes *p)
     owl_navigate_t n;
     owl_message_t m;
     owl_jar_t j;
+    owl_port_t port;
+    uint32_t lane;
     uint8_t why;
     switch (type) {
     case 1: return owl_parse_hello(p->bytes, (uint32_t)p->length, &h);
@@ -435,6 +467,8 @@ static owl_rule_t parse(unsigned type, const Bytes *p)
     case 4: return owl_parse_navigate(p->bytes, (uint32_t)p->length, &n);
     case 5: return owl_parse_message(p->bytes, (uint32_t)p->length, &m);
     case 9: return owl_parse_sever(p->bytes, (uint32_t)p->length, &why);
+    case 10: return owl_parse_port(p->bytes, (uint32_t)p->length, &port);
+    case 11: return owl_parse_port_close(p->bytes, (uint32_t)p->length, &lane);
     }
     return OWL_OK;
 }
@@ -572,6 +606,17 @@ static void payload_rule_cases(void)
     p = (Bytes){0}; expect(2, &p, OWL_SHORT, "jar: no bits");
     p = (Bytes){0}; expect(9, &p, OWL_SHORT, "sever: no why");
     p = (Bytes){0}; m_u8(&p, 0); m_u8(&p, 0); expect(9, &p, OWL_TRAILING, "sever: a byte after");
+
+    p = (Bytes){0}; m_u32(&p, 2); m_u8(&p, 0); expect(10, &p, OWL_OK, "port: a lane and a pack of one byte");
+    p = (Bytes){0}; m_u32(&p, 0); m_u8(&p, 0); expect(10, &p, OWL_BAD_VALUE, "port: lane 0");
+    p = (Bytes){0}; m_u32(&p, 3); expect(10, &p, OWL_EMPTY, "port: no pack");
+    p = (Bytes){0}; m_u8(&p, 2); m_u8(&p, 0); m_u8(&p, 0); expect(10, &p, OWL_SHORT, "port: a lane cut short");
+    p = (Bytes){0}; m_u32(&p, 0xffffffffu); m_raw(&p, "\0\0", 2);
+    expect(10, &p, OWL_OK, "port: the largest lane; its bit is the page's to check");
+    p = (Bytes){0}; m_u32(&p, 7); expect(11, &p, OWL_OK, "port close: a lane");
+    p = (Bytes){0}; m_u32(&p, 0); expect(11, &p, OWL_BAD_VALUE, "port close: lane 0");
+    p = (Bytes){0}; m_u8(&p, 7); expect(11, &p, OWL_SHORT, "port close: a lane cut short");
+    p = (Bytes){0}; m_u32(&p, 7); m_u8(&p, 0); expect(11, &p, OWL_TRAILING, "port close: a byte after");
     free(name); free(address); free(origin);
 }
 
@@ -604,7 +649,7 @@ static void header_cases(void)
         memcpy(x, h, 12);
         x[4] = (uint8_t)type;
         x[8] = 0;  // length 0: within every known type's maximum
-        bool known = type >= 1 && type <= 9;
+        bool known = type >= 1 && type <= 11;
         check(header_verdict(x) == (known ? OWL_OK : OWL_UNKNOWN_TYPE), "header: each type");
     }
     for (unsigned bit = 0; bit < 8; bit++) {
@@ -621,7 +666,7 @@ static void header_cases(void)
             check(header_verdict(x) == OWL_RESERVED, "header: each reserved bit");
         }
     // The order a reader meets them: magic, type, flags, reserved, length.
-    uint8_t all[12] = {'O', 'W', 'L', '2', 10, 1, 1, 0, 0xff, 0xff, 0xff, 0xff};
+    uint8_t all[12] = {'O', 'W', 'L', '2', 12, 1, 1, 0, 0xff, 0xff, 0xff, 0xff};
     check(header_verdict(all) == OWL_BAD_MAGIC, "header: magic first");
     all[3] = '1';
     check(header_verdict(all) == OWL_UNKNOWN_TYPE, "header: then the type");
@@ -631,7 +676,7 @@ static void header_cases(void)
     check(header_verdict(all) == OWL_RESERVED, "header: then the reserved bytes");
     all[6] = 0;
     check(header_verdict(all) == OWL_TOO_LONG, "header: then the length");
-    static const unsigned kTypes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    static const unsigned kTypes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
     for (size_t i = 0; i < sizeof(kTypes) / sizeof(kTypes[0]); i++) {
         uint8_t x[12];
         Bytes at = {0}, past = {0};
@@ -672,6 +717,9 @@ static void stream_of_every_kind(Bytes *s)
     for (size_t i = 0; i < sizeof(changes); i++) changes[i] = (uint8_t)(i * 13);
     m_raw(s, buffer, owl_put_jar_head(buffer, sizeof(buffer), OWL_JAR_END, sizeof(changes)));
     m_raw(s, changes, sizeof(changes));
+    m_raw(s, buffer, owl_put_port_head(buffer, sizeof(buffer), 6, sizeof(pack)));
+    m_raw(s, pack, sizeof(pack));
+    m_raw(s, buffer, owl_put_port_close(buffer, sizeof(buffer), 6));
     m_raw(s, buffer, owl_put_sever(buffer, sizeof(buffer), 0));
     m_raw(s, buffer, owl_put_empty(buffer, sizeof(buffer), OWL_CLOSING));
 }
@@ -689,7 +737,7 @@ static void split_cases(void)
     Bytes s = {0};
     stream_of_every_kind(&s);
     MStream whole = m_read(s.bytes, s.length);
-    check(whole.count == 9 && whole.broken == OWL_OK && !whole.ended_mid, "split: the model reads nine records");
+    check(whole.count == 11 && whole.broken == OWL_OK && !whole.ended_mid, "split: the model reads eleven records");
     check(drive_matches(s.bytes, s.length, NULL, 0, &whole), "split: in one piece, as the model");
     for (size_t at = 0; at <= s.length; at++) {
         size_t cut[1] = {at};

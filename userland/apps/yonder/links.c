@@ -21,7 +21,7 @@ typedef struct LinkNode {
     uint32_t length;        // in: the payload's; out: the head's
     uint64_t queued_us;     // in: when the reader took it whole
     uint8_t *bytes;         // in: the payload; out: the head
-    uint8_t *pack;          // out: a MESSAGE's pack, the link's to free
+    uint8_t *pack;          // out: a MESSAGE's or a PORT's pack, the link's to free
     uint32_t pack_length;
     bool own_bytes;         // out: `bytes` is an allocation of its own
 } LinkNode;
@@ -106,7 +106,19 @@ typedef struct LinkSlot {
     uint64_t told_through, told_us;
     uint64_t jar_told_changes, jar_told_records, jar_heard_changes, jar_heard_records;
     uint64_t jar_same, jar_dropped, jar_refused;
+
+    // The lanes (the page's own). `lanes_given` is the counter a lane's
+    // number comes from; `ended_told`: env.ended has been called.
+    uint32_t lanes_given;
+    bool ended_told;
+    uint64_t lanes_closed, port_out, port_in, port_no_lane, port_full;
+    // The PORT at the head the page answered LATER is not asked again
+    // before `port_later_us` (0: none held); `port_later` counts LATERs.
+    uint64_t port_later_us, port_later;
 } LinkSlot;
+
+// A lane's number is (count << 1) | role, held in 32 bits.
+#define LANES_GIVEN_MAX 0x7FFFFFFFu
 
 typedef struct {
     int64_t pid;
@@ -149,7 +161,7 @@ _Static_assert(LINKS_JAR_CAP <= OWL_JAR_CHANGES_MAX, "a tell's bytes fit one JAR
 
 static const char *const kLinkRuleNames[] = {
     "hello not first", "hello again", "version", "role", "direction", "javascript", "no memory", "policy",
-    "jar changes",
+    "jar changes", "lane",
 };
 _Static_assert(sizeof(kLinkRuleNames) / sizeof(kLinkRuleNames[0]) == LINKS_RULE_PAST_LAST - LINKS_RULE_HELLO_NOT_FIRST,
                "a name for each of the link's own rules");
@@ -330,6 +342,9 @@ static void page_pop(LinkSlot *s)
 {
     LinkNode *n = s->page_head;
     bool was_half = s->page_records >= LINKS_RECEIVE_RECORDS / 2 || s->page_bytes >= LINKS_RECEIVE_BYTES / 2;
+    // A PORT held for LATER is the head: its deadline goes with it, taken
+    // or dropped, or the page would be woken for it ever after.
+    s->port_later_us = 0;
     s->page_head = n->next;
     if (!s->page_head) s->page_tail = NULL;
     s->page_records--;
@@ -383,6 +398,65 @@ static bool send_room(LinkSlot *s, uint64_t bytes)
     bool room = s->sq_bytes + bytes <= LINKS_SEND_BYTES;
     os64_lock_release(&s->lock);
     return room;
+}
+
+// A node had and not queued, back on the free list; its pack stays the
+// caller's.
+static void send_unneeded(LinkSlot *s, LinkNode *n)
+{
+    n->pack = NULL;
+    os64_lock_acquire(&s->lock);
+    n->next = s->free_nodes;
+    s->free_nodes = n;
+    os64_lock_release(&s->lock);
+}
+
+// The bytes `follow` adds behind a record, or UINT64_MAX when one is out
+// of owl's bounds.
+static uint64_t follow_bytes(const links_port_record_t *follow, size_t count)
+{
+    uint64_t bytes = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (follow[i].lane == 0 || follow[i].pack_length == 0 || follow[i].pack_length > OWL_PACK_MAX)
+            return UINT64_MAX;
+        bytes += OWL_PORT_HEAD_BYTES + follow[i].pack_length;
+    }
+    return bytes;
+}
+
+// `head` queued with a PORT for each of `follow` behind it, or none of
+// them: every node is had before any is queued, so a refusal takes no pack.
+static links_answer_t send_batch(LinkSlot *s, LinkNode *head, const links_port_record_t *follow, size_t count)
+{
+    LinkNode *nodes = NULL, **tail = &nodes;
+    for (size_t i = 0; i < count; i++) {
+        LinkNode *n = send_node(s);
+        if (!n) {
+            while (nodes) {
+                LinkNode *next = nodes->next;
+                send_unneeded(s, nodes);
+                nodes = next;
+            }
+            send_unneeded(s, head);
+            s->full++;
+            return LINKS_IS_FULL;
+        }
+        n->type = OWL_PORT;
+        n->length = (uint32_t)owl_put_port_head(n->bytes, SEND_INLINE, follow[i].lane, (uint32_t)follow[i].pack_length);
+        n->pack = follow[i].pack;
+        n->pack_length = (uint32_t)follow[i].pack_length;
+        *tail = n;
+        tail = &n->next;
+    }
+    send_append(s, head);
+    while (nodes) {
+        LinkNode *next = nodes->next;
+        nodes->next = NULL;
+        send_append(s, nodes);
+        nodes = next;
+    }
+    s->port_out += count;
+    return LINKS_OK;
 }
 
 // ── The jar ──────────────────────────────────────────────────────────────
@@ -950,6 +1024,16 @@ static uint32_t record_rule(Reading *r, const LinkNode *n)
         uint8_t why;
         return owl_parse_sever(n->bytes, n->length, &why);
     }
+    // A lane's own rules (whose bit it carries, whether it is live) are
+    // the page's: the reader reads no pack.
+    case OWL_PORT: {
+        owl_port_t port;
+        return owl_parse_port(n->bytes, n->length, &port);
+    }
+    case OWL_PORT_CLOSE: {
+        uint32_t lane;
+        return owl_parse_port_close(n->bytes, n->length, &lane);
+    }
     case OWL_CLOSE: return s->child ? LINKS_RULE_DIRECTION : LINKS_RULE_NONE;
     case OWL_CLOSING: return s->child ? LINKS_RULE_NONE : LINKS_RULE_DIRECTION;
     default: return LINKS_RULE_NONE;  // FOCUS
@@ -1210,8 +1294,11 @@ static const char *start_read(int32_t in, links_start_t *start)
             if (want == WANT_HELLO) {
                 if (e.type != OWL_HELLO || owl_parse_hello(e.payload, e.length, &start->hello) != OWL_OK)
                     return "no HELLO first";
-                if (start->hello.version != OWL_VERSION || start->hello.role != OWL_ROLE_OPENER)
-                    return "a HELLO this window does not speak";
+                if (start->hello.version != OWL_VERSION) {
+                    start->other_version = true;
+                    return "a HELLO of another version of yonder";
+                }
+                if (start->hello.role != OWL_ROLE_OPENER) return "a HELLO this window does not speak";
                 start->hello.name = keep(start->name, start->hello.name);
                 want = start->hello.bits & OWL_HELLO_NOOPENER ? WANT_NAVIGATE : WANT_STATE;
             } else if (want == WANT_STATE) {
@@ -1245,6 +1332,7 @@ void links_start_read(int32_t in, links_start_t *start)
     os64_memset(start, 0, sizeof(*start));
     start->why = start_read(in, start);
     start->ok = start->why == NULL;
+    if (start->ok) start->other_version = false;
 }
 
 static void close_ends(int32_t in, int32_t out, int32_t copy)
@@ -1257,8 +1345,17 @@ static void close_ends(int32_t in, int32_t out, int32_t copy)
 links_t *links_make_opened(const links_env_t *env, const links_start_t *start, int32_t in, int32_t out,
                            int32_t copy)
 {
-    // An unlinked window has no parent link to put these ends on.
+    // An unlinked window has no parent link to put these ends on. An opener
+    // of another version is answered with this build's HELLO, which it
+    // refuses by its version rule and can say so; the pipe is empty, so the
+    // write never waits.
     if (!start->ok || (start->hello.bits & OWL_HELLO_NOOPENER)) {
+        if (!start->ok && start->other_version && out >= 0) {
+            owl_hello_t back = {.version = OWL_VERSION, .role = OWL_ROLE_OPENED, .width = -1, .height = -1};
+            uint8_t hello[OWL_HEADER_BYTES + OWL_HELLO_MAX];
+            size_t length = owl_put_hello(hello, sizeof(hello), &back);
+            if (length) (void)write_all(out, hello, length);
+        }
         close_ends(in, out, copy);
         return NULL;
     }
@@ -1324,12 +1421,13 @@ void links_state(const links_t *t, links_token_t link, links_mirror_t *out)
 }
 
 links_answer_t links_post(links_t *t, links_token_t link, const char *origin, const char *target, uint8_t *pack,
-                          size_t pack_length)
+                          size_t pack_length, const links_port_record_t *follow, size_t follow_count)
 {
     LinkSlot *s = slot_of(t, link);
     if (!s || !live(s)) return LINKS_IS_CLOSED;
     owl_message_t m = {text_span(origin), text_span(target), {pack, (uint32_t)pack_length}};
-    if (pack_length > OWL_PACK_MAX) {
+    uint64_t behind = follow_bytes(follow, follow_count);
+    if (pack_length > OWL_PACK_MAX || behind == UINT64_MAX) {
         s->full++;
         return LINKS_IS_FULL;
     }
@@ -1337,7 +1435,7 @@ links_answer_t links_post(links_t *t, links_token_t link, const char *origin, co
     if (head == 0) return LINKS_IS_CLOSED;
     // The cookies set before the post reach the peer before it does.
     if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;
-    LinkNode *n = send_room(s, head + pack_length) ? send_node(s) : NULL;
+    LinkNode *n = send_room(s, head + pack_length + behind) ? send_node(s) : NULL;
     if (!n) {
         s->full++;
         return LINKS_IS_FULL;
@@ -1346,8 +1444,75 @@ links_answer_t links_post(links_t *t, links_token_t link, const char *origin, co
     n->length = (uint32_t)owl_put_message_head(n->bytes, SEND_INLINE, &m);
     n->pack = pack;
     n->pack_length = (uint32_t)pack_length;
-    send_append(s, n);
+    return send_batch(s, n, follow, follow_count);
+}
+
+links_answer_t links_lane(links_t *t, links_token_t link, uint32_t *lane)
+{
+    *lane = 0;
+    LinkSlot *s = slot_of(t, link);
+    // A window not started has no document a port could reach.
+    if (!s || !live(s) || s->state == LINKS_ASKING) return LINKS_IS_CLOSED;
+    if (s->lanes_given >= LANES_GIVEN_MAX) return LINKS_IS_FULL;
+    s->lanes_given++;
+    *lane = s->lanes_given << 1 | (s->child ? OWL_ROLE_OPENER : OWL_ROLE_OPENED);
     return LINKS_OK;
+}
+
+links_answer_t links_port_post(links_t *t, links_token_t link, uint32_t lane, uint8_t *pack, size_t pack_length,
+                               const links_port_record_t *follow, size_t follow_count)
+{
+    LinkSlot *s = slot_of(t, link);
+    if (!s || !live(s) || lane == 0) return LINKS_IS_CLOSED;
+    uint64_t behind = follow_bytes(follow, follow_count);
+    if (pack_length == 0 || pack_length > OWL_PACK_MAX || behind == UINT64_MAX) {
+        s->full++;
+        return LINKS_IS_FULL;
+    }
+    if (!jar_tell(s, TELL_HELD)) return LINKS_IS_FULL;
+    LinkNode *n = send_room(s, OWL_PORT_HEAD_BYTES + pack_length + behind) ? send_node(s) : NULL;
+    if (!n) {
+        s->full++;
+        return LINKS_IS_FULL;
+    }
+    n->type = OWL_PORT;
+    n->length = (uint32_t)owl_put_port_head(n->bytes, SEND_INLINE, lane, (uint32_t)pack_length);
+    n->pack = pack;
+    n->pack_length = (uint32_t)pack_length;
+    links_answer_t answer = send_batch(s, n, follow, follow_count);
+    if (answer == LINKS_OK) s->port_out++;
+    return answer;
+}
+
+links_answer_t links_port_close(links_t *t, links_token_t link, uint32_t lane)
+{
+    LinkSlot *s = slot_of(t, link);
+    if (!s || !live(s) || lane == 0) return LINKS_IS_CLOSED;
+    LinkNode *n = send_node(s);
+    if (!n) return LINKS_IS_FULL;
+    n->type = OWL_PORT_CLOSE;
+    n->length = (uint32_t)owl_put_port_close(n->bytes, SEND_INLINE, lane);
+    send_append(s, n);
+    s->lanes_closed++;
+    return LINKS_OK;
+}
+
+static void retire(LinkSlot *s);
+
+// The reader's report of a broken rule, made by the page: the link ends at
+// the turn as it would had the reader met the rule, and the reader, which
+// reads on until the peer's end-of-file, hands over nothing more.
+void links_break(links_t *t, links_token_t link, uint32_t rule)
+{
+    LinkSlot *s = slot_of(t, link);
+    if (!s || s->ended || s->state == LINKS_ASKING || !delivering(s)) return;
+    os64_lock_acquire(&s->lock);
+    s->stopped = true;
+    if (!s->rule) s->rule = rule;
+    os64_lock_release(&s->lock);
+    s->state = s->child ? LINKS_CLOSED : LINKS_ORPHANED;
+    retire(s);
+    page_ring(s);
 }
 
 // CLOSE is queued whatever the queue holds, and its deadline is the page's:
@@ -1627,6 +1792,38 @@ static void apply(LinkSlot *s)
             s->state = s->child ? LINKS_SEVERED : LINKS_ORPHANED;
             s->end = LINKS_END_SEVERED;
             break;
+        case OWL_PORT: {
+            // What makes the page answer LATER may last (a runtime in a
+            // task, or one that cannot begin one), so the head is asked
+            // again at a deadline links_wake_us gives the page, not at a
+            // bell: a ring would turn the page as fast as it can for as
+            // long as the answer lasts.
+            if (s->port_later_us != 0 && t->now_us < s->port_later_us) return;
+            owl_port_t port;
+            owl_parse_port(n->bytes, n->length, &port);
+            links_port_taken_t how = t->env.port ? t->env.port(t->env.opaque, token_of(s), &port) : LINKS_PORT_NO_LANE;
+            if (how == LINKS_PORT_LATER) {
+                s->port_later++;
+                s->port_later_us = t->now_us + (uint64_t)LINKS_LATER_MS * 1000;
+                return;
+            }
+            s->port_in++;
+            if (how == LINKS_PORT_NO_LANE) s->port_no_lane++;
+            else if (how == LINKS_PORT_FULL) s->port_full++;
+            if (how == LINKS_PORT_BROKEN || how == LINKS_PORT_LOST) {
+                page_pop(s);
+                links_break(t, token_of(s), how == LINKS_PORT_BROKEN ? LINKS_RULE_LANE : LINKS_RULE_NO_MEMORY);
+                return;
+            }
+            break;
+        }
+        case OWL_PORT_CLOSE: {
+            uint32_t lane;
+            owl_parse_port_close(n->bytes, n->length, &lane);
+            s->lanes_closed++;
+            if (!t->env.port_closed || !t->env.port_closed(t->env.opaque, token_of(s), lane)) s->port_no_lane++;
+            break;
+        }
         }
         page_pop(s);
     }
@@ -1661,6 +1858,7 @@ static void end_if_ended(LinkSlot *s)
     }
     s->end_rule = s->p_rule;
     if (s->p_rule == LINKS_RULE_JAR) s->jar_refused++;
+    if (s->p_rule == LINKS_RULE_VERSION) t->counts.other_version++;
     if (s->child) {
         if (s->state != LINKS_SEVERED) s->state = LINKS_CLOSED;
     } else {
@@ -1757,6 +1955,10 @@ void links_turn(links_t *t, uint64_t now_us)
         // ahead of everything the page asked for since the last turn.
         jar_pace(s, now_us);
         state_hand_off(s);
+        if (!s->ended_told && !delivering(s)) {
+            s->ended_told = true;
+            if (t->env.ended) t->env.ended(t->env.opaque, token_of(s));
+        }
         join_if_done(s);
     }
     jar_settle(t);
@@ -1772,6 +1974,7 @@ uint64_t links_wake_us(const links_t *t)
         if (close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;
         uint64_t tell_us = s->told_us + (uint64_t)LINKS_TELL_MS * 1000;
         if (jar_owed(s) && tell_us < wake) wake = tell_us;
+        if (s->port_later_us != 0 && s->port_later_us < wake) wake = s->port_later_us;
     }
     if (t->holding && t->hold_by_us < wake) wake = t->hold_by_us;
     return wake;
@@ -1910,6 +2113,13 @@ static void info_of(const LinkSlot *s, links_info_t *out)
     out->jar_same = s->jar_same;
     out->jar_dropped = s->jar_dropped;
     out->jar_refused = s->jar_refused;
+    out->lanes_opened = s->lanes_given;
+    out->lanes_closed = s->lanes_closed;
+    out->port_out = s->port_out;
+    out->port_in = s->port_in;
+    out->port_no_lane = s->port_no_lane;
+    out->port_full = s->port_full;
+    out->port_later = s->port_later;
     out->end = s->end;
     out->rule = s->end_rule;
     out->pid = s->row >= 0 && t->rows[s->row].used ? t->rows[s->row].pid : -1;

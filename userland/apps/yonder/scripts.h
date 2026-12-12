@@ -446,7 +446,7 @@ bool yonder_frame_message_fire(yonder_frame_t *frame, os64_js_outcome_t *out);
 // runs one in the frame's member.
 bool yonder_frame_window_message(yonder_frame_t *frame, os64_dom_link_t link,
                                  const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
-                                 os64_js_outcome_t *out);
+                                 os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
 bool yonder_frame_animation_fire(yonder_frame_t *frame, uint64_t now, uint64_t frame_us, os64_js_outcome_t *out);
 bool yonder_frame_web_animations_update(yonder_frame_t *frame, uint64_t now, uint64_t frame_us,
                                         os64_js_outcome_t *out);
@@ -760,12 +760,14 @@ bool yonder_scripts_message_fire(yonder_scripts_t *scripts, os64_js_outcome_t *o
 const char *yonder_scripts_message_kind(const yonder_scripts_t *scripts);
 // A message another window's link brought (os64_dom_window_message), run
 // now as one task of the host's document and judged as a message's task
-// is: true when a task ran, `*arrival` what the arrival came to. A host
-// with no binding answers NO_DOCUMENT; one whose engine is not idle,
-// REFUSED, which leaves the message for a later turn.
+// is: true when a task ran, `*arrival` what the arrival came to and
+// `*refusal` (when not NULL) why, as os64_dom_window_message fills it. A
+// host with no binding answers NO_DOCUMENT and leaves `*refusal` as it
+// was; one whose engine is not idle, REFUSED, which leaves the message for
+// a later turn.
 bool yonder_scripts_window_message(yonder_scripts_t *scripts, os64_dom_link_t link,
                                    const os64_dom_window_message_t *message, os64_dom_arrival_t *arrival,
-                                   os64_js_outcome_t *out);
+                                   os64_dom_arrival_refusal_t *refusal, os64_js_outcome_t *out);
 // The page's idle callbacks (os64_dom_idle_next/_run): when one may run,
 // on yonder_now_ms' clock (0: now; UINT64_MAX: none), and one run as one
 // task, which the binding refuses while the page has a task of its own

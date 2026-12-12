@@ -34336,10 +34336,133 @@ static const links_jar_t kLinksJar = {
     .tell = windows_jar_tell, .changes = way_jar_tell_changes, .apply = windows_jar_apply,
     .told = windows_jar_told};
 
+// THE LANES (WINDOW_OPEN.md § WO.6, as built): a MessagePort that crossed
+// a link is held in a runtime of this window, the page on screen's (its
+// frames share it) or the page loading beside it in the stream, and a
+// lane's record is offered to each in that order. libdom keeps the lanes;
+// the host carries their records and closes what no runtime unpacked.
+
+// The runtime a lane may be held in: `which` 0 the page on screen's, 1 the
+// stream's; NULL for none, and for the stream's when it is the same.
+static os64_dom_t *windows_lane_binding(int which)
+{
+    yonder_scripts_t *page = page_scripts(&g.page);
+    os64_dom_t *shown = yonder_scripts_alive(page) ? yonder_scripts_binding(page) : NULL;
+    if (which == 0)
+        return shown;
+    os64_dom_t *stream = yonder_scripts_alive(g.stream.scripts) ? yonder_scripts_binding(g.stream.scripts) : NULL;
+    return stream != shown ? stream : NULL;
+}
+
+// The low bit of every lane the window at the other end of `link` gives
+// (links_lane): 0 when it opened this one, 1 when this one opened it.
+static uint8_t windows_introducer(links_token_t link)
+{
+    return s_links != NULL && link == links_parent(s_links) ? 0 : 1;
+}
+
+typedef struct {
+    links_token_t link;
+    bool lost; // a close that no memory could hold
+} WindowsLaneClose;
+
+static void windows_lane_close(void *opaque, uint32_t lane)
+{
+    WindowsLaneClose *c = opaque;
+    if (links_port_close(s_links, c->link, lane) == LINKS_IS_FULL)
+        c->lost = true;
+}
+
+// A pack from `link` that no runtime unpacked: each lane it introduces is
+// closed back, so the ports at the other end do not wait for ever. The
+// rule the link breaks with, or LINKS_RULE_NONE: LINKS_RULE_LANE when a
+// lane breaks the lane's rule, LINKS_RULE_NO_MEMORY when a close cannot be
+// queued, since no runtime owes a lane it never opened and so nothing
+// would ever tell that close again.
+static uint32_t windows_pack_unread(links_token_t link, const uint8_t *pack, size_t length)
+{
+    WindowsLaneClose c = {link, false};
+    if (os64_dom_pack_lanes(pack, length, windows_introducer(link), windows_lane_close, &c) ==
+        OS64_DOM_PACK_LANES_RULE)
+        return LINKS_RULE_LANE;
+    return c.lost ? LINKS_RULE_NO_MEMORY : LINKS_RULE_NONE;
+}
+
+// A PORT from `link`, in the links' turn: queued at its port, relayed,
+// or dropped, by the runtime that holds its lane.
+static links_port_taken_t windows_port(void *opaque, links_token_t link, const owl_port_t *port)
+{
+    (void)opaque;
+    os64_dom_port_arrival_t a = OS64_DOM_PORT_NO_LANE;
+    bool full = false;
+    for (int i = 0; i < 2 && a == OS64_DOM_PORT_NO_LANE; i++) {
+        os64_dom_t *dom = windows_lane_binding(i);
+        if (dom != NULL)
+            a = os64_dom_port_message(dom, link, port->lane, windows_introducer(link), port->pack.bytes,
+                                      port->pack.length, &full, NULL);
+    }
+    switch (a) {
+    case OS64_DOM_PORT_DELIVERED:
+    case OS64_DOM_PORT_RELAYED: return LINKS_PORT_HEARD;
+    case OS64_DOM_PORT_BROKEN: return LINKS_PORT_BROKEN;
+    case OS64_DOM_PORT_REFUSED: return LINKS_PORT_LATER;
+    case OS64_DOM_PORT_ERROR:
+    case OS64_DOM_PORT_DROPPED:
+    case OS64_DOM_PORT_NO_LANE: break;
+    }
+    uint32_t rule = windows_pack_unread(link, port->pack.bytes, port->pack.length);
+    if (rule != LINKS_RULE_NONE)
+        return rule == LINKS_RULE_LANE ? LINKS_PORT_BROKEN : LINKS_PORT_LOST;
+    return a == OS64_DOM_PORT_NO_LANE ? LINKS_PORT_NO_LANE : full ? LINKS_PORT_FULL : LINKS_PORT_HEARD;
+}
+
+static bool windows_port_closed(void *opaque, links_token_t link, uint32_t lane)
+{
+    (void)opaque;
+    return os64_dom_port_closed(windows_lane_binding(0), link, lane) ||
+           os64_dom_port_closed(windows_lane_binding(1), link, lane);
+}
+
+static void windows_link_ended(void *opaque, links_token_t link)
+{
+    (void)opaque;
+    os64_dom_link_ended(windows_lane_binding(0), link);
+    os64_dom_link_ended(windows_lane_binding(1), link);
+}
+
+// The PORT_CLOSEs the runtimes owe, told; a close the link could not take
+// for want of memory stays owed, and is asked again LANES_RETRY_MS later
+// rather than at every pass.
+#define LANES_RETRY_MS 100u
+static uint64_t s_lanes_retry_ms;
+
+static size_t windows_lanes_owed(void)
+{
+    return os64_dom_lanes_owed(windows_lane_binding(0)) + os64_dom_lanes_owed(windows_lane_binding(1));
+}
+
+static void windows_lanes_settle(void)
+{
+    if (windows_lanes_owed() == 0)
+        return;
+    os64_dom_lanes_settle(windows_lane_binding(0));
+    os64_dom_lanes_settle(windows_lane_binding(1));
+    s_lanes_retry_ms = windows_lanes_owed() != 0 ? yonder_now_ms() + LANES_RETRY_MS : 0;
+}
+
 static const links_env_t kLinksEnv = {
     .spawn = windows_spawn, .kill = windows_kill, .reap = windows_reap, .reaped_other = windows_reaped_other,
     .ring = windows_ring, .pack_free = os64_dom_pack_free, .navigate = windows_navigate, .focus = windows_focus,
-    .leave = windows_close_taken, .jar = &kLinksJar};
+    .leave = windows_close_taken, .jar = &kLinksJar, .port = windows_port, .port_closed = windows_port_closed,
+    .ended = windows_link_ended};
+
+// A link broken by a HELLO of another OWL_VERSION, said on each side: the
+// two windows are different builds (the binary was replaced while the
+// opener ran), and only a restart gives both sides one.
+#define WINDOWS_OTHER_VERSION_OPENED \
+    "The window this page opened is another version of yonder, so they cannot talk; restart yonder."
+#define WINDOWS_OTHER_VERSION_OPENER \
+    "The window that opened this one is another version of yonder, so they cannot talk; restart yonder."
 
 // The table, made at its first need; NULL when out of memory.
 static links_t *windows_table(void)
@@ -34506,6 +34629,13 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
     return token;
 }
 
+// libdom's port records are the links' (links.h says why it has its own).
+_Static_assert(sizeof(os64_dom_port_record_t) == sizeof(links_port_record_t) &&
+                   offsetof(os64_dom_port_record_t, lane) == offsetof(links_port_record_t, lane) &&
+                   offsetof(os64_dom_port_record_t, pack) == offsetof(links_port_record_t, pack) &&
+                   offsetof(os64_dom_port_record_t, pack_length) == offsetof(links_port_record_t, pack_length),
+               "a port record is one layout on both sides");
+
 static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, const os64_dom_link_ask_t *ask)
 {
     (void)opaque;
@@ -34514,7 +34644,20 @@ static os64_dom_link_answer_t windows_link(void *opaque, os64_dom_link_t link, c
     links_answer_t a = LINKS_IS_CLOSED;
     switch (ask->verb) {
     case OS64_DOM_LINK_POST:
-        a = links_post(s_links, link, ask->origin, ask->target_origin, ask->pack, ask->pack_length);
+        a = links_post(s_links, link, ask->origin, ask->target_origin, ask->pack, ask->pack_length,
+                       (const links_port_record_t *)ask->follow, ask->follow_count);
+        break;
+    case OS64_DOM_LINK_LANE: {
+        uint32_t spare;
+        a = links_lane(s_links, link, ask->new_lane != NULL ? ask->new_lane : &spare);
+        break;
+    }
+    case OS64_DOM_LINK_PORT_POST:
+        a = links_port_post(s_links, link, ask->lane, ask->pack, ask->pack_length,
+                            (const links_port_record_t *)ask->follow, ask->follow_count);
+        break;
+    case OS64_DOM_LINK_PORT_CLOSE:
+        a = links_port_close(s_links, link, ask->lane);
         break;
     case OS64_DOM_LINK_CLOSE:
         a = links_close(s_links, link, yonder_now_us());
@@ -34686,14 +34829,19 @@ static links_arrival_t windows_arrival(os64_dom_arrival_t a)
 }
 
 // A head MESSAGE whose document is gone is no task: it is counted and
-// taken in the page's turn.
+// taken in the page's turn, and the lanes its pack introduces are closed
+// back (windows_pack_unread).
 static void windows_no_document(void)
 {
     for (uint32_t i = 0; i < LINKS_SLOTS; i++) {
         links_message_t m;
         yonder_frame_t *frame;
-        if (links_message_peek(s_links, i, &m) && windows_host(m.context, &frame) == NULL)
+        if (links_message_peek(s_links, i, &m) && windows_host(m.context, &frame) == NULL) {
+            uint32_t rule = windows_pack_unread(m.link, m.message.pack.bytes, m.message.pack.length);
             links_message_taken(s_links, i, LINKS_ARRIVAL_NO_DOCUMENT);
+            if (rule != LINKS_RULE_NONE)
+                links_break(s_links, m.link, rule);
+        }
     }
 }
 
@@ -34721,7 +34869,9 @@ static uint64_t windows_message_at(const void *context)
 // The earliest link MESSAGE filed under `context`, run as one task of the
 // document now there (`frame`'s member, or `host`): true when a task ran.
 // One the engine refused waits for a later turn; any other arrival is
-// taken and counted.
+// taken and counted. A pack never unpacked has its lanes closed back, and
+// one that broke a lane's rule, or whose close no memory could hold,
+// breaks the link (windows_pack_unread).
 static bool windows_message_fire(const void *context, yonder_scripts_t *host, yonder_frame_t *frame,
                                  os64_js_outcome_t *out)
 {
@@ -34732,19 +34882,31 @@ static bool windows_message_fire(const void *context, yonder_scripts_t *host, yo
         return false;
     span_text(m.message.origin, origin, sizeof(origin));
     span_text(m.message.target, target, sizeof(target));
-    os64_dom_window_message_t message = {origin, target, m.message.pack.bytes, m.message.pack.length};
+    os64_dom_window_message_t message = {origin, target, m.message.pack.bytes, m.message.pack.length,
+                                         windows_introducer(m.link)};
     os64_dom_arrival_t arrival = OS64_DOM_ARRIVAL_REFUSED;
-    bool ran = frame != NULL ? yonder_frame_window_message(frame, m.link, &message, &arrival, out)
-                             : yonder_scripts_window_message(host, m.link, &message, &arrival, out);
-    if (arrival != OS64_DOM_ARRIVAL_REFUSED)
-        links_message_taken(s_links, slot, windows_arrival(arrival));
+    os64_dom_arrival_refusal_t refusal = {0};
+    bool ran = frame != NULL ? yonder_frame_window_message(frame, m.link, &message, &arrival, &refusal, out)
+                             : yonder_scripts_window_message(host, m.link, &message, &arrival, &refusal, out);
+    if (arrival == OS64_DOM_ARRIVAL_REFUSED)
+        return ran;
+    uint32_t rule = refusal.lane ? LINKS_RULE_LANE : LINKS_RULE_NONE;
+    // NO_DOCUMENT here is a host that went between the peek and the task.
+    if (rule == LINKS_RULE_NONE && (refusal.unread || arrival == OS64_DOM_ARRIVAL_NO_DOCUMENT))
+        rule = windows_pack_unread(m.link, m.message.pack.bytes, m.message.pack.length);
+    links_message_taken(s_links, slot, windows_arrival(arrival));
+    if (rule != LINKS_RULE_NONE)
+        links_break(s_links, m.link, rule);
     return ran;
 }
 
+static uint64_t s_other_version_seen; // links_counts_t's other_version at the last turn: a rise is said once
+
 // The page's turn of its links: the document's STATE, the records the
-// threads handed over (the JARs among them applied to the jar), the
-// mirrors, the start's NAVIGATE once its hold ends, and the messages no
-// document will take.
+// threads handed over (the JARs among them applied to the jar, the PORTs
+// to their lanes), the PORT_CLOSEs the runtimes owe, the mirrors, the
+// start's NAVIGATE once its hold ends, and the messages no document will
+// take.
 static void windows_turn(void)
 {
     if (s_links == NULL)
@@ -34752,6 +34914,12 @@ static void windows_turn(void)
     windows_document();
     uint64_t now = yonder_now_us();
     links_turn(s_links, now);
+    links_counts_t counts;
+    links_counts(s_links, &counts);
+    if (counts.other_version > s_other_version_seen)
+        status_rest(WINDOWS_OTHER_VERSION_OPENED);
+    s_other_version_seen = counts.other_version;
+    windows_lanes_settle();
     windows_mirrors();
     // A navigation begun while the start was held (the opener's NAVIGATE,
     // made in this turn's links_turn, or the window's own: an address
@@ -34766,11 +34934,15 @@ static void windows_turn(void)
 }
 
 // When the links next need the page's turn: a closing child's deadline, a
-// tell the pace holds back, the start's hold.
+// tell the pace holds back, a PORT asked again, the start's hold, a
+// PORT_CLOSE owed (now, or at its retry).
 static uint64_t windows_due(void)
 {
     uint64_t us = links_wake_us(s_links);
-    return us == UINT64_MAX ? YONDER_NEVER : (us + 999) / 1000;
+    uint64_t due = us == UINT64_MAX ? YONDER_NEVER : (us + 999) / 1000;
+    if (s_links != NULL && windows_lanes_owed() != 0 && s_lanes_retry_ms < due)
+        due = s_lanes_retry_ms;
+    return due;
 }
 
 // An opened window's start (WINDOW_OPEN.md § 6): its parent link on the
@@ -34913,6 +35085,20 @@ static void diag_windows_link(Page *p, const char *key, const links_info_t *info
                                     (unsigned long)info->jar_heard_changes, (unsigned long)info->jar_heard_records,
                                     (unsigned long)info->jar_same, (unsigned long)info->jar_refused,
                                     (unsigned long)info->jar_dropped);
+    // The ports across it (§ WO.6): its lanes held in this window's
+    // runtimes now, those given and closed, the PORT records, and the
+    // times a PORT was answered LATER.
+    size_t live = last ? 0
+                       : os64_dom_lanes_live(windows_lane_binding(0), info->token) +
+                             os64_dom_lanes_live(windows_lane_binding(1), info->token);
+    if (at < sizeof(line))
+        at += (size_t)os64_snprintf(line + at, sizeof(line) - at,
+                                    "; lanes %lu live, %lu opened, %lu closed; port records out %lu, in %lu; for no lane %lu; "
+                                    "dropped full %lu; asked later %lu",
+                                    (unsigned long)live, (unsigned long)info->lanes_opened,
+                                    (unsigned long)info->lanes_closed, (unsigned long)info->port_out,
+                                    (unsigned long)info->port_in, (unsigned long)info->port_no_lane,
+                                    (unsigned long)info->port_full, (unsigned long)info->port_later);
     if (info->end != LINKS_END_NONE && at < sizeof(line))
         os64_snprintf(line + at, sizeof(line) - at, "; ended: %s%s%s", links_end_name(info->end),
                       info->end == LINKS_END_BROKEN ? ", " : "",
@@ -34922,9 +35108,14 @@ static void diag_windows_link(Page *p, const char *key, const links_info_t *info
 
 // THE RECORD'S `windows` BLOCK (WINDOW_OPEN.md § 8): the windows this one
 // opened and the one that opened it, by origin and count, rewritten at each
-// write of the record. A window with no link table has none.
+// write of the record. A window with no link table has none, but for one
+// line when another version of yonder opened it.
 static void diag_windows(Page *p)
 {
+    // Opened by another version of yonder: no link was made, and this is
+    // the record's word for why (the status line says it at the start).
+    if (s_links == NULL && s_opened && !s_start.ok && s_start.other_version)
+        yonder_diag_windows_fact(p->diag, "windows", "opened by another version of yonder; no link");
     if (s_links == NULL)
         return;
     links_counts_t c;
@@ -34932,11 +35123,11 @@ static void diag_windows(Page *p)
     char line[400];
     os64_snprintf(line, sizeof(line),
                   "%s, popups %s, live %u of %u; opened %lu, found %lu, unlinked %lu; policy switches %lu, "
-                  "severed by policy %lu",
+                  "severed by policy %lu; another version %lu",
                   links_parent(s_links) != LINKS_NO_TOKEN ? "opened by a script" : "an opener",
                   s_popups ? "allow" : "off", (unsigned)c.live, (unsigned)LINKS_PROCESSES, (unsigned long)c.opened,
                   (unsigned long)c.found, (unsigned long)c.unlinked, (unsigned long)s_coop_switches,
-                  (unsigned long)c.severed_by_policy);
+                  (unsigned long)c.severed_by_policy, (unsigned long)c.other_version);
     yonder_diag_windows_fact(p->diag, "windows", line);
     // The first load's wait for the opener's cookies, by how it ended (a
     // late one is a slow first sync; a superseded one was replaced by a
@@ -36879,7 +37070,9 @@ int main(int argc, char **argv)
     // could not be read: said last, so it is still there to read when the
     // window first shows, and in one line, so no refusal hides another.
     {
-        const char *refused[] = {diag_refused, modern_refused, profile_refused, favorites_error, cookies_refused,
+        const char *version = s_opened && !s_start.ok && s_start.other_version ? WINDOWS_OTHER_VERSION_OPENER : NULL;
+        const char *refused[] = {version,         diag_refused,    modern_refused,
+                                 profile_refused, favorites_error, cookies_refused,
                                  yonder_cookies_problem(s_cookies), s_popups_refused};
         char said[512] = "";
         for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)

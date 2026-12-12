@@ -35,13 +35,15 @@ uint32_t owl_payload_max(uint8_t type)
     case OWL_MESSAGE: return OWL_MESSAGE_MAX;
     case OWL_FOCUS: case OWL_CLOSE: case OWL_CLOSING: return 0;
     case OWL_SEVER: return 1;
+    case OWL_PORT: return OWL_PORT_MAX;
+    case OWL_PORT_CLOSE: return OWL_PORT_CLOSE_MAX;
     default: return 0;
     }
 }
 
 static bool owl_type_known(uint8_t type)
 {
-    return type >= OWL_HELLO && type <= OWL_SEVER;
+    return type >= OWL_HELLO && type <= OWL_PORT_CLOSE;
 }
 
 // ── Building ─────────────────────────────────────────────────────────────
@@ -190,6 +192,24 @@ size_t owl_put_message_head(uint8_t *buffer, size_t capacity, const owl_message_
     put_string(&w, m->origin);
     put_string(&w, m->target);
     put_u32(&w, m->pack.length);
+    return finish(&w, buffer);
+}
+
+size_t owl_put_port_head(uint8_t *buffer, size_t capacity, uint32_t lane, uint32_t pack_length)
+{
+    if (lane == 0 || pack_length == 0 || pack_length > OWL_PACK_MAX) return 0;
+    Writer w = {buffer, buffer + capacity, false};
+    put_header(&w, OWL_PORT, 4u + pack_length);
+    put_u32(&w, lane);
+    return finish(&w, buffer);
+}
+
+size_t owl_put_port_close(uint8_t *buffer, size_t capacity, uint32_t lane)
+{
+    if (lane == 0) return 0;
+    Writer w = {buffer, buffer + capacity, false};
+    put_header(&w, OWL_PORT_CLOSE, 4u);
+    put_u32(&w, lane);
     return finish(&w, buffer);
 }
 
@@ -448,5 +468,28 @@ owl_rule_t owl_parse_jar(const uint8_t *payload, uint32_t length, owl_jar_t *out
         out->changes = (owl_span_t){p.at, (uint32_t)(p.end - p.at)};
         p.at = p.end;
     }
+    return finished(&p);
+}
+
+owl_rule_t owl_parse_port(const uint8_t *payload, uint32_t length, owl_port_t *out)
+{
+    Parser p = {payload, payload + length, OWL_OK};
+    *out = (owl_port_t){0, {0, 0}};
+    out->lane = take_u32(&p);
+    fail(&p, out->lane == 0, OWL_BAD_VALUE);
+    // The pack is the rest, as bytes: the header's bound holds it.
+    if (p.rule == OWL_OK) {
+        fail(&p, p.at == p.end, OWL_EMPTY);
+        if (p.rule == OWL_OK) out->pack = (owl_span_t){p.at, (uint32_t)(p.end - p.at)};
+        p.at = p.end;
+    }
+    return finished(&p);
+}
+
+owl_rule_t owl_parse_port_close(const uint8_t *payload, uint32_t length, uint32_t *lane)
+{
+    Parser p = {payload, payload + length, OWL_OK};
+    *lane = take_u32(&p);
+    fail(&p, *lane == 0, OWL_BAD_VALUE);
     return finished(&p);
 }

@@ -9,7 +9,9 @@ main{margin:18px;}
 <main>
 <h1>The child</h1>
 <p>Opened by <code>window-open.html</code>. It says hello, waits for the
-answer, says it heard, and closes itself.</p>
+answer and the port that comes with it, answers on that port, says it
+heard with a port of its own, answers what comes on that one, and closes
+itself.</p>
 <ol id="out"></ol>
 <script>
 var out = document.getElementById('out');
@@ -24,7 +26,17 @@ if (window.opener === null) {
     window.addEventListener('message', function (e) {
         if (e.source !== window.opener || e.data !== 'back') return;
         line('heard back');
-        window.opener.postMessage('heard', '*');
+        if (e.ports[0]) {
+            e.ports[0].postMessage('on your port');
+            line('answered on the opener\'s port');
+        }
+        var mine = new MessageChannel();
+        mine.port1.onmessage = function (m) {
+            if (m.data !== 'on your port too') return;
+            line('the opener answered on this window\'s port');
+            mine.port1.postMessage('and back');
+        };
+        window.opener.postMessage('heard', '*', [mine.port2]);
         // Long enough for a person to see this window before it goes.
         setTimeout(function () { window.close(); }, 2000);
     });

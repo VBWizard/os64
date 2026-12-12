@@ -381,8 +381,8 @@ that did.
 
 **A message's journey.** `w.postMessage(value, targetOrigin, transfer)`:
 the value is cloned as any `postMessage` clones it (a failure throws
-there, in the caller); a transfer list holding a `MessagePort` throws
-`DataCloneError` (§ 9); the clone is packed (§ 7); a JAR record goes first
+there, in the caller); each `MessagePort` in the transfer list is given a
+lane of the link (§ WO.6, as built); the clone is packed (§ 7); a JAR record goes first
 if the sender's jar has changes this link has not heard (§ 8); the MESSAGE
 is queued behind it; and only then are the transfer list's buffers
 detached, so a post refused anywhere before (the pack's bounds, a full
@@ -403,9 +403,10 @@ says why a sign-in went nowhere.
 
 **The packed clone** is WORKERS.md's, built here because this needs it
 first (`userland/libdom/clone_pack.c`; § WO.1, as built):
-`d_clone_pack(ctx, clone, &length) → bytes`, freed with
-`d_clone_pack_free`, and `d_clone_unpack(dom, ctx, bytes, length,
-&refusal) → DClone`. They take a context and not a runtime because this
+`d_clone_pack(ctx, clone, lanes, &length) → bytes`, freed with
+`d_clone_pack_free`, and `d_clone_unpack(dom, ctx, bytes, length, ...,
+&refusal) → DClone` (a port's transfer slot carries its lane, and only
+a pack that crosses a link holds one: § WO.6, as built). They take a context and not a runtime because this
 engine reads a string, makes one and interns an atom only through a
 context, and unpack takes the binding because a BigInt beyond 64 bits is
 made through its held `BigInt`. A header and the items; a primitive as a
@@ -531,14 +532,19 @@ frame no page at all, so no sandboxed context calls `open`.
   they arrived (delivered,
   `messageerror`, origin mismatch, unheard, no document, failed). Never an
   address, a name, a message's contents or a cookie; cookies told and heard
-  are WO.4's counts. Read it first when a sign-in goes nowhere.
+  are WO.4's counts, a port's lanes and records WO.6's. Read it first when
+  a sign-in goes nowhere.
 
 ## 9. Not built, each a DEBTS.md row
 
 - Same-origin windows reaching each other's documents and functions (§ 2).
-- A `MessagePort` or any other transfer across a link: `DataCloneError`.
-  An `ArrayBuffer` in the transfer list is copied, and detached at the
-  sender, as a transfer is.
+- A port's lane relayed by a window outliving that window, and a relayed
+  message that carries a port (§ WO.6, as built).
+- A `MessagePort` whose waiting messages carry ports, sent to another
+  window: `DataCloneError` (§ WO.6, as built).
+- `MessagePort`'s `close` event.
+- An `ArrayBuffer` in a transfer list across a link is copied, and
+  detached at the sender, as a transfer is.
 - `sessionStorage` copied into the opened window, as the standard copies it.
 - A `storage` event in one window for a change made in another.
 - A link or form whose `target` names a window: it opens a new unlinked
@@ -823,7 +829,8 @@ the string kept from the last read while the serial stands.
 `d_window_post_message` converts them; the target origin parsed (`*`,
 `/`, or an absolute URL's origin; SyntaxError) and carried as `*`, a
 serialized origin, or `null` for one no document has; a `MessagePort` in
-the transfer list is DataCloneError before the value is read; a link not
+the transfer list is DataCloneError before the value is read (WO.6 gives
+it a lane instead: § WO.6, as built); a link not
 live answers `undefined` with nothing read; then write, pack, POST. OK:
 the transfer list's buffers are detached and the pack is the host's.
 CLOSED (a getter may close the link mid-write): the pack freed, nothing
@@ -1691,3 +1698,149 @@ severs, counted, with its queued MESSAGE never delivered. Mutants for
 links grow to 126 and
 for the jar's links to 73, each found once and built under `-Werror`, not
 run.
+
+## WO.6, as built (2026-12-12, Opus)
+
+**What it is.** A `MessagePort` in the transfer list of a post to another
+window, through the handle or on a port whose partner is in another
+window, crosses the link as a LANE: a number both windows agree on. At
+each end the lane is a FAR port, an ordinary `DPort` no script holds,
+entangled with the visible port on its side (`userland/libdom/lanes.inc`
+has the table; `message.c` the far port's post). What the visible port
+posts reaches the far port, which packs it and hands it to the host as a
+PORT record; a PORT that arrives is unpacked and queued at the far port's
+partner, the page's port, by the door a local post uses. A port that has
+arrived can be moved on to a frame of the window, or to another window
+(a relay), as any port can.
+
+**Lanes.** A lane is `count << 1 | role`: the count is the LINK's (yonder's
+`links_lane`, one counter a link slot, so a lane never repeats on a link
+across the runtimes a navigating page goes through), and the low bit is
+the role of the window that gave it (0 the opener, 1 the opened window),
+so the two sides never collide. A lane is never 0. At most
+`OS64_DOM_LANES_MAX` (64) lanes a link are open in one runtime: a post that
+would pass it is a DataCloneError with nothing reserved, and a receiver
+over it (the two counts differ while a PORT_CLOSE is in flight) closes
+that lane and lands the rest.
+
+**The wire** (`OWL_VERSION` 2): a pack's transfer slot may be a port, flag
+2 and its lane (clone_pack.c's header); `OWL_PORT` is a lane and a pack,
+bounded as a MESSAGE is; `OWL_PORT_CLOSE` is a lane. The reader thread
+holds both records to owl's size rules and a lane that is not 0, and
+reads no pack. Whether a pack's lanes carry the sender's bit and are not
+already live is checked on the page thread by the unpack; a pack that
+breaks either breaks the link (`LINKS_RULE_LANE`), as a malformed record
+does.
+
+**The post** (both doors take these steps when the target is far):
+
+| Step | What | A refusal | The transfer list after |
+|---|---|---|---|
+| convert, write, live | as a post in one window | as there | untouched |
+| reserve | a lane asked of the host for each port in the transfer list (a port whose waiting messages carry ports was refused before this step); a far port made for each, RESERVED | over the bound DataCloneError, memory QuotaExceededError, a link not live nothing; every reservation dropped, nothing said on the link | untouched |
+| pack | the message, and each waiting message as a PORT for its port's lane; one whose bytes made no record goes as one byte no unpack takes, so the other side queues the messageerror this side would have | as reserve | untouched |
+| tell | one ask: the POST or PORT_POST, with the waiting messages behind it, queued all or nothing under the send bound | FULL QuotaExceededError (DIVERGENCES § Classic browser scripting), CLOSED nothing; reservations dropped | untouched |
+| commit | each port shipped, its far port taking its partner; the waiting messages, sent, freed; SHIPPED | none | detached, shipped |
+
+A port whose waiting messages carry ports is refused with DataCloneError
+before anything is reserved (DEBTS.md), and a far port whose partner is
+another far port (a relay) passes a message on and drops one that carries
+a port, closing that port's lane; at FULL a relay drops and counts.
+
+**The lifecycle of a lane:**
+
+| State | Enters | Leaves |
+|---|---|---|
+| RESERVED | the post's reserve | the post taken: SHIPPED. Refused: dropped, nothing said |
+| SHIPPED | the commit | either end disentangled: CLOSE_OWED |
+| LANDING | the arriving record's unpack made the far port and a stand-in | the event made, the stand-in's partner moved to the event's port: LANDED. Either end disentangled: CLOSE_OWED |
+| LANDED | above | either end disentangled: CLOSE_OWED |
+| CLOSE_OWED | a store, never a host call, so a disentangle inside a collection is safe | the host's settle at its turn tells the PORT_CLOSE: ended; a settle that cannot enter the provider (the document departed, the cluster poisoned or recovering) leaves it owed for the drain or a later settle |
+
+Any state ends without a word when a PORT_CLOSE arrives or the link ends.
+An end is disentangled by `close()`, a record freed unread giving its
+port up, the port's document going (a top's drain, a frame's departure:
+a departed binding is never reused, so its lanes end then and not with
+the cluster), or the runtime retiring, which tells every close it owes
+before it goes. A port the document had shipped and not yet landed is
+not its own any more: a frame that sends an arrived port to its parent
+and departs before the parent's task leaves that lane open, and a PORT
+arriving meanwhile is read by the binding the host passed and kept on
+the port's own list, as a local post to a port in flight is. A record no
+runtime unpacked (no document, the target origin, nothing listening, a
+messageerror) has its lanes closed back by the host from a scan of the
+pack's slots that needs no engine (`os64_dom_pack_lanes`); a close back
+that no memory can hold breaks the link (`LINKS_RULE_NO_MEMORY`), since
+no runtime owes a lane it never opened and nothing would tell it again.
+
+**The strong hold.** The table holds each lane's far port, so a port
+whose `onmessage` was set on a local variable lives while the lane does:
+held by nothing but its far partner, the pair would be collected and the
+other window's replies lost, which is exactly the sign-in's shape. Other
+browsers keep such a port too while its other end can post to it, so it
+is no debt; `OS64_DOM_LANES_MAX` bounds what a page can pin this way
+until its document goes.
+
+**yonder.** A PORT is offered to the page on screen's top binding, then
+to the stream's page's (whose scripts run during its parse and can post
+through `opener` before it is shown); lanes are unique on a link, so one
+of them holds it. The env's `port` may answer that a record waits (the
+engine busy): links keeps it and the records behind it, and asks again
+10 ms later (`LINKS_LATER_MS`, a deadline the page's wait meets), never
+at a bell, since what makes the engine answer so may last.
+At each turn yonder settles the closes owed, retrying one refused for
+memory every 100 ms rather than every pass. A window with no link table
+reads nothing new. The record's line for each link gains `lanes N live,
+N opened, N closed; port records out N, in N; for no lane N; dropped full
+N; asked later N` (opened: lanes this side gave; closed: PORT_CLOSEs sent
+and taken; asked later: each time the page answered that a record waits,
+so a stuck one shows as a count that climbs).
+
+**Another version.** HELLO's version is 2. A window started by an opener
+of another version (an older yonder still running after an install)
+answers with its own HELLO and says on its status line that it was
+opened by another version of yonder, and to restart yonder; the opener,
+if it is this version or later, counts `another version` on its record's
+`windows:` line and says the same on its own status line. An older opener
+breaks the link with its own rule `version`. An older window started by
+this opener reads a HELLO it does not speak and writes nothing back, so
+the opener sees end-of-file and counts nothing.
+
+**Trying it.** The fixture server (`tools/window_open_serve.py`, on
+127.0.0.1) serves `http://a.test:8741/login-port.html?way=1` (the opener
+hands the sign-in window a port, the completion comes back on it) and
+`?way=2` (the window hands the opener a port, the opener answers on it,
+the completion comes back on it). Each prints eight lines, `the
+completion came on the port: pass` and `the request carried both
+cookies: pass` among them, or `FAIL: no completion on the port within
+15 s`. `/tests/pages/window-open.html` from `file:` sends its child a
+port and takes one back: `window.open: 7 of 7`. Restart yonder after
+installing this: a yonder already running is the previous version.
+
+**Proof.** QEMU (headless, the fixture on 127.0.0.1): `?way=1` and
+`?way=2` each eight lines with `/api sid=present js=present` on the
+server; the WO.4b sign-in (`login.html`) as before; `window-open.html`
+`7 of 7`, its records mirroring each other (the opener `lanes 0 live, 1
+opened, 2 closed; port records out 1, in 2`, the child `1 opened, 2
+closed; out 2, in 1`). With the PORT record not sent the page stopped at
+`a port went to the window` and the server saw no `/api`; put back and
+rebuilt, `?way=1` passed again, and on the final image (with a frame's
+departure ending its lanes) `?way=2` and `window-open.html` again. Host suites: owl 76,643, links 3,496,
+the clone pack probe 201,522 (203,481 sanitized), the window.open probe
+1,139 (6,597 sanitized), and the DOM suite in full, 703,502 checks
+(1,199,748 sanitized), each 0 failed. The window.open probe covers the post both ways, waiting
+messages behind a shipped port, a port inside a port's message, every
+refusal leaving the list as it was, the bound, the stream page standing
+in as a third runtime, a relay, a link ended with lanes live, a drained
+window's closes, a drain whose first port is finalized with the next
+(held only by its far partner, holding the next by an expando), a frame
+holding arrived ports and its departure closing them, a port the frame
+ships to its parent before departing hearing a PORT that arrived in
+between, a waiting message with no record crossing as a
+messageerror, a close owed when the document departs kept for the drain,
+and every allocation failed in turn; its fake link holds owl's pack
+bound, as yonder's links do. The links suite holds a PORT answered LATER
+to its deadline, with no bell, and breaks a link with
+`LINKS_RULE_NO_MEMORY` when the page answers that a close back was lost. Mutants written and checked to apply once
+and build under `-Werror`, not run: owl 93, links 156, clone pack 78,
+window.open 82.
