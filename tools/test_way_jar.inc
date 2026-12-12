@@ -1425,11 +1425,70 @@ static void cookie_link_memory(void)
     }
 }
 
+// THE RING AT EVERY RELEASE: a stamp made on a path that looks like a read
+// still rings the page. Each case tells first, so the change it makes is
+// the first since a tell, which owes exactly one ring.
+static void cookie_link_rings(void)
+{
+    int rings = 0;
+    uint64_t through;
+    way_jar_t *a = watched(&rings);
+    hear(a, "http://a.test/", false, "short=1; Max-Age=1", 100);
+    (void)way_jar_tell(a, 0, 0, s_wire, sizeof(s_wire), &through);
+    int before = rings;
+    sent(a, "http://a.test/", false, 105);
+    expect("link rings: an expiry a request's cookies purged is stamped and rings once",
+           rings == before + 1 && way_jar_tells(a) > through, NULL);
+    (void)way_jar_tell(a, through, 0, s_wire, sizeof(s_wire), &through);
+    hear(a, "http://a.test/", false, "short=2; Max-Age=1", 105);
+    (void)way_jar_tell(a, through, 0, s_wire, sizeof(s_wire), &through);
+    before = rings;
+    script_read(a, "http://a.test/", false, 110);
+    expect("link rings: and one a script's read purged", rings == before + 1 && way_jar_tells(a) > through, NULL);
+    way_jar_free(a);
+
+    // A hear refused (a plain-http cookie shadowing a secure one) after
+    // its purge stamped an expiry.
+    rings = 0;
+    a = watched(&rings);
+    hear(a, "https://a.test/", true, "sec=1; Secure", 100);
+    hear(a, "http://a.test/", false, "short=1; Max-Age=1", 100);
+    (void)way_jar_tell(a, 0, 0, s_wire, sizeof(s_wire), &through);
+    before = rings;
+    hear(a, "http://a.test/", false, "sec=2", 105);
+    expect("link rings: a refused hear's purge rings once", rings == before + 1 && way_jar_tells(a) > through, NULL);
+    expect("link rings: and the secure cookie stands", strcmp(sent(a, "https://a.test/", true, 105), "sec=1") == 0,
+           NULL);
+    way_jar_free(a);
+
+    // The file followed into a jar at its limit: the cookie the limit lets
+    // go under the overlay's two locks is stamped, and rings.
+    char url[64], line[64];
+    rings = 0;
+    a = watched(&rings);
+    for (int i = 0; i < WAY_COOKIES_PER_DOMAIN; i++) {
+        snprintf(url, sizeof(url), "http://d.test/p%d/x", i);
+        snprintf(line, sizeof(line), "c%d=v; Path=/p%d", i, i);
+        hear(a, url, false, line, 100);
+    }
+    (void)way_jar_tell(a, 0, 0, s_wire, sizeof(s_wire), &through);
+    way_jar_t *file = way_jar_new();
+    hear(file, "http://d.test/", false, "kept=1; Max-Age=3600", 101);
+    before = rings;
+    expect("link rings: the overlay lays the file's cookie in",
+           way_jar_overlay(a, file, way_jar_changes(file), 101) && way_jar_count(a) == WAY_COOKIES_PER_DOMAIN, NULL);
+    expect("link rings: the limit's removal under the overlay rings once",
+           rings == before + 1 && way_jar_tells(a) > through, NULL);
+    way_jar_free(file);
+    way_jar_free(a);
+}
+
 static void cookie_links(void)
 {
     cookie_link_round_trip();
     cookie_link_limits();
     cookie_link_review();
+    cookie_link_rings();
     cookie_link_ages();
     cookie_link_chain();
     cookie_link_chunks();

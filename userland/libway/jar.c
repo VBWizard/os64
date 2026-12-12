@@ -129,21 +129,39 @@ void way_jar_free(way_jar_t *jar)
     os64_free(jar);
 }
 
-// The jar's lock let go, and then the page rung when a change made under
-// it owes the ring: never under the lock, since the ring may take locks
-// of the face's own.
-static void jar_unlock(way_jar_t *jar)
+// THE RING IS DELIVERED AT EVERY RELEASE. A stamp owes the page its ring
+// (next_stamp), and a stamp can come from paths that look like reads (an
+// expiry purged as a request's cookies are chosen, a limit held while the
+// file is followed), so the jar's lock is let go through jar_unlock
+// everywhere, or, under two jars' locks, through ring_take before the
+// releases and ring_call after: the ring is never called under a lock,
+// since it may take locks of the face's own.
+typedef struct {
+    void (*ring)(void *);
+    void *ctx;
+} Ring;
+
+static Ring ring_take(way_jar_t *jar)
 {
-    void (*ring)(void *) = NULL;
-    void *ctx = NULL;
+    Ring r = {NULL, NULL};
     if (jar->ring_owed) {
         jar->ring_owed = false;
-        ring = jar->ring;
-        ctx = jar->ring_ctx;
+        r = (Ring){jar->ring, jar->ring_ctx};
     }
+    return r;
+}
+
+static void ring_call(Ring r)
+{
+    if (r.ring != NULL)
+        r.ring(r.ctx);
+}
+
+static void jar_unlock(way_jar_t *jar)
+{
+    Ring r = ring_take(jar);
     os64_lock_release(&jar->lock);
-    if (ring != NULL)
-        ring(ctx);
+    ring_call(r);
 }
 
 // ── Text ────────────────────────────────────────────────────────────────
@@ -906,7 +924,7 @@ static void hear(way_jar_t *jar, const os64_url_t *from, bool encrypted, const c
 
     os64_lock_acquire(&jar->lock);
     if (jar->refusing) {
-        os64_lock_release(&jar->lock);
+        jar_unlock(jar);
         return;
     }
     // §5.3 step 12 takes the expired first, so they go before any limit is
@@ -923,7 +941,7 @@ static void hear(way_jar_t *jar, const os64_url_t *from, bool encrypted, const c
         if (!encrypted && c->secure &&
             (domain_match(c->domain, domain) || domain_match(domain, c->domain)) &&
             path_match(h.path, os64_strlen(h.path), c->path)) {
-            os64_lock_release(&jar->lock);
+            jar_unlock(jar);
             return;
         }
         bool identity = os64_streq(c->domain, domain) && os64_streq(c->path, h.path);
@@ -931,7 +949,7 @@ static void hear(way_jar_t *jar, const os64_url_t *from, bool encrypted, const c
         // cookie of its name, domain and path, whichever host-only flag
         // either has: one set beside it would ride the same requests.
         if (identity && script && c->http_only) {
-            os64_lock_release(&jar->lock);
+            jar_unlock(jar);
             return;
         }
         if (identity && c->host_only == !h.have_domain)
@@ -1069,7 +1087,7 @@ static size_t cookies(way_jar_t *jar, const os64_url_t *to, bool encrypted, int6
     size_t used = 0;
     os64_lock_acquire(&jar->lock);
     if (jar->refusing) {
-        os64_lock_release(&jar->lock);
+        jar_unlock(jar);
         return 0;
     }
     purge_expired(jar, now);
@@ -1132,7 +1150,7 @@ static size_t cookies(way_jar_t *jar, const os64_url_t *to, bool encrypted, int6
         out[used] = '\0';
         next->used = jar->next_use++;       // §5.4 step 3: sent is used
     }
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     return used;
 }
 
@@ -1160,7 +1178,7 @@ int32_t way_jar_count(way_jar_t *jar)
         return 0;
     os64_lock_acquire(&jar->lock);
     int32_t n = jar->n;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     return n;
 }
 
@@ -1258,7 +1276,7 @@ char *way_jar_text(way_jar_t *jar, int64_t now, size_t *len)
     int32_t *idx = os64_malloc((size_t)(n > 0 ? n : 1) * 2 * sizeof(int32_t));
     char *text = os64_malloc(need);
     if (idx == NULL || text == NULL) {
-        os64_lock_release(&jar->lock);
+        jar_unlock(jar);
         os64_free(scratch);
         os64_free(idx);
         os64_free(text);
@@ -1273,7 +1291,7 @@ char *way_jar_text(way_jar_t *jar, int64_t now, size_t *len)
     os64_memcpy(text, kFileHead, at);
     for (int32_t i = 0; i < n; i++)
         at += spell_line(&jar->cookies[idx[i]], text + at, need - at);
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     os64_free(scratch);
     os64_free(idx);
     text[at] = '\0';
@@ -1594,8 +1612,11 @@ bool way_jar_overlay(way_jar_t *to, way_jar_t *from, uint64_t through, int64_t n
         }
     }
     enforce_every(to);
+    Ring ring_to = ring_take(to), ring_from = ring_take(from);
     os64_lock_release(&to->lock);
     os64_lock_release(&from->lock);
+    ring_call(ring_to);
+    ring_call(ring_from);
     os64_free(idx);
     return whole;
 }
@@ -1606,7 +1627,7 @@ uint64_t way_jar_changes(way_jar_t *jar)
         return 0;
     os64_lock_acquire(&jar->lock);
     uint64_t n = jar->changes;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     return n;
 }
 
@@ -1623,7 +1644,7 @@ void way_jar_saved(way_jar_t *jar, uint64_t through)
             gone_drop(jar, i);
         else
             i++;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
 }
 
 void way_jar_clear(way_jar_t *jar)
@@ -1647,7 +1668,7 @@ void way_jar_refuse(way_jar_t *jar, bool refuse)
         return;
     os64_lock_acquire(&jar->lock);
     jar->refusing = refuse;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
 }
 
 bool way_jar_refusing(way_jar_t *jar)
@@ -1656,7 +1677,7 @@ bool way_jar_refusing(way_jar_t *jar)
         return true;
     os64_lock_acquire(&jar->lock);
     bool refusing = jar->refusing;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     return refusing;
 }
 
@@ -1803,7 +1824,7 @@ bool way_jar_watch(way_jar_t *jar, bool whole, int64_t now, void (*ring)(void *)
         }
         if (kept < jar->ngone) {
             unwatch(jar);
-            os64_lock_release(&jar->lock);
+            jar_unlock(jar);
             os64_free(line);
             return false;
         }
@@ -1813,7 +1834,7 @@ bool way_jar_watch(way_jar_t *jar, bool whole, int64_t now, void (*ring)(void *)
     }
     jar->ring = ring;
     jar->ring_ctx = ctx;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     os64_free(line);
     return true;
 }
@@ -1827,7 +1848,7 @@ void way_jar_unwatch(way_jar_t *jar)
     os64_free(jar->tellings);
     jar->tellings = NULL;
     jar->tellcap = 0;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
 }
 
 uint64_t way_jar_tells(const way_jar_t *jar)
@@ -1845,7 +1866,7 @@ size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, 
     if (!jar->watching || jar->refusing) {
         if (jar->watching)
             *through = jar->tells;
-        os64_lock_release(&jar->lock);
+        jar_unlock(jar);
         return 0;
     }
     // Everything stamped after `after`, in stamp order, twice over: the
@@ -1855,7 +1876,7 @@ size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, 
         int32_t want = most * 2 > 32 ? most * 2 : 32;
         Telling *grown = os64_realloc(jar->tellings, (size_t)want * sizeof(Telling));
         if (grown == NULL) {
-            os64_lock_release(&jar->lock);
+            jar_unlock(jar);
             return 0;
         }
         jar->tellings = grown;
@@ -1899,7 +1920,7 @@ size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, 
                 at = write_set(at, c);
         }
     }
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
     return (size_t)(at - out);
 }
 
@@ -2136,7 +2157,7 @@ void way_jar_told(way_jar_t *jar, uint64_t oldest)
             told_drop(jar, i);
         else
             i++;
-    os64_lock_release(&jar->lock);
+    jar_unlock(jar);
 }
 
 // ── A hop's lines ───────────────────────────────────────────────────────

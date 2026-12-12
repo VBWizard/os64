@@ -73,6 +73,11 @@ mutants = [
     ('ring-never', '        jar->ring_owed = jar->ring != NULL;', '        jar->ring_owed = false;'),
     ('tell-keeps-the-ring-spent', '    jar->rung = false;\n    if (!jar->watching || jar->refusing) {', '    if (!jar->watching || jar->refusing) {'),
     ('watch-stamps-spend-the-ring', '        jar->rung = jar->ring_owed = false;\n    }\n    jar->ring = ring;', '    }\n    jar->ring = ring;'),
+    ('a-read-purge-keeps-its-ring', '    jar_unlock(jar);\n    return used;', '    os64_lock_release(&jar->lock);\n    return used;'),
+    ('a-refused-hear-keeps-its-ring',
+     'path_match(h.path, os64_strlen(h.path), c->path)) {\n            jar_unlock(jar);\n            return;',
+     'path_match(h.path, os64_strlen(h.path), c->path)) {\n            os64_lock_release(&jar->lock);\n            return;'),
+    ('the-overlay-keeps-its-ring', '    ring_call(ring_to);\n', '    (void)ring_to;\n'),
     # Telling.
     ('stamp-order-ignored', '    by_stamp(t, t + n, n);\n', '    (void)by_stamp;\n'),
     ('pieces-overrun-the-room', '        if (used + size > cap)', '        if (used > cap)'),
