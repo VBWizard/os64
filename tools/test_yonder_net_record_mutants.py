@@ -37,7 +37,7 @@ mutants = [
     # A message's place in its request.
     ('a-hop-is-no-redirect',
      '(hop > 0 || tap->last_redirected)',
-     '(tap->last_redirected)'),
+     '((void)hop, tap->last_redirected)'),
     ('a-redirect-handed-back-is-no-redirect',
      'tap->last_redirected = redirected || status == OS64_FETCH_REDIRECT_STOPPED;',
      'tap->last_redirected = redirected;'),
@@ -155,7 +155,7 @@ mutants = [
      "p[i] < 0x7F) ||"),
     ('a-tab-is-plain-in-the-index',
      "(p[i] == '\\t' && tab_ok)",
-     "(p[i] == '\\t')"),
+     "(p[i] == '\\t' && (tab_ok || true))"),
     ('a-head-splits-at-lf',
      "!(p[end] == '\\r' && end + 1 < n && p[end + 1] == '\\n')",
      "p[end] != '\\n'"),
