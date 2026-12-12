@@ -1023,9 +1023,8 @@ the decoded body's pieces, and how the hop ended, on the job's thread.
 began:
 
 ```
-message: 3
+message: 2
 asked by: fetch
-after: the preflight in message 2
 asked: 412 ms after the navigation began
 method: POST
 address: https://a.test/api
@@ -1036,7 +1035,7 @@ ended: 471 ms, answered whole
 > Host: a.test
 > Cookie: sid=...
 > Content-Type: application/json
-> body: 13 bytes, shown whole
+> body: 12 bytes, shown whole
 >| {"name":"x"}
 < status: 200 OK
 < Set-Cookie: sid=...; HttpOnly
@@ -1067,7 +1066,7 @@ next hop is the next message), `cancelled`, `ended early: <why>`,
 `index.txt` is `# yonder network record 1`, a line naming the columns,
 then one line a message kept, tab-separated: its number, who asked
 (`preflight ` before it for a preflight), the method, the address, the
-outcome in short (`200`, `302 redirected`, `failed: <why>`), the bytes
+outcome in short (`200`, `302 redirect`, `failed: <why>`), the bytes
 sent and the bytes answered; and a last line, `# kept <n> of <m>; not
 kept: ...`, counting what was not kept and why.
 
