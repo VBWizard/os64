@@ -48,13 +48,14 @@
 // The list's height, in rows; the dialog's rows are a line of words, the
 // list, field, cache row, zoom row, the page-script switch with the
 // script time limit beside it, the animations' two switches, the
-// modern switch with Clear page storage beside it, and the cookies' two
-// switches with Clear cookies beside them. Cache usage appears on
+// modern switch with Clear page storage beside it, the cookies' two
+// switches with Clear cookies beside them, and the windows' two switches.
+// Cache usage appears on
 // the dialog's status line; a body
 // must fit the helper's window, which is sized for this many rows and no
 // more.
 #define LIST_ROWS 6
-#define BODY_ROWS (LIST_ROWS + 8)
+#define BODY_ROWS (LIST_ROWS + 9)
 
 // Whole-percent zoom limits; yonder's keyboard steps lie between them.
 #define ZOOM_MIN 25
@@ -106,6 +107,11 @@ static struct {
     void (*clear_jar)(char *line, size_t cap);
     // Why the cookie file is not kept, NULL while it is (opening_say).
     const char *(*cookies_problem)(void);
+    // Windows a page asks for, on a row of their own: whether any open, and
+    // whether each is asked about (`popups = allow | ask | off`, the second
+    // switch meaning nothing while the first is off).
+    os64_ui_checkbox_t windows, ask;
+    void (*popups_use)(yonder_popups_t popups);
 } s;
 
 // Every typed agent ever applied, newest first (yonder_agent_keep).
@@ -207,22 +213,31 @@ bool yonder_settings_saved_mse(void)
     return os64_conf_get(CONF_NAME, CONF_MSE, value, sizeof(value)) == 0 && os64_streq_nocase(value, "on");
 }
 
-bool yonder_settings_saved_popups(const char **refused)
+static const char *popups_word(yonder_popups_t popups)
+{
+    return popups == YONDER_POPUPS_OFF ? "off" : popups == YONDER_POPUPS_ALLOW ? "allow" : "ask";
+}
+
+yonder_popups_t yonder_settings_saved_popups(const char **refused)
 {
     char value[8];
-    *refused = NULL;
+    if (refused != NULL)
+        *refused = NULL;
     int64_t rc = os64_conf_get(CONF_NAME, CONF_POPUPS, value, sizeof(value));
+    if (rc == OS64_CONF_NO_FILE || rc == OS64_CONF_NO_KEY)
+        return YONDER_POPUPS_ASK;
     if (rc == 0 && os64_streq_nocase(value, "allow"))
-        return true;
+        return YONDER_POPUPS_ALLOW;
+    if (rc == 0 && os64_streq_nocase(value, "off"))
+        return YONDER_POPUPS_OFF;
     if (rc == 0 && os64_streq_nocase(value, "ask"))
-        *refused = "yonder.conf's popups = ask is read as off; windows a page opens are refused.";
-    else if (rc == 0 && !os64_streq_nocase(value, "off"))
-        *refused = "yonder.conf's popups is not allow or off; windows a page opens are refused.";
-    else if (rc != 0 && rc != OS64_CONF_NO_FILE && rc != OS64_CONF_NO_KEY)
-        *refused = "yonder.conf's popups could not be read; windows a page opens are refused.";
-    if (*refused != NULL)
-        os64_debug_log(*refused);
-    return false;
+        return YONDER_POPUPS_ASK;
+    const char *said = rc == 0 ? "yonder.conf's popups is not allow, ask or off; each window a page asks for is asked about."
+                               : "yonder.conf's popups could not be read; each window a page asks for is asked about.";
+    os64_debug_log(said);
+    if (refused != NULL)
+        *refused = said;
+    return YONDER_POPUPS_ASK;
 }
 
 bool yonder_settings_saved_frames(void)
@@ -645,6 +660,19 @@ static bool arrange(os64_ui_settings_t *d, os64_gui_rect_t b, int32_t row, bool 
     place(&s.accept.w, (os64_gui_rect_t){b.x, cookies_y, accept_w, row}, staged);
     place(&s.outlive.w, (os64_gui_rect_t){b.x + accept_w + row, cookies_y, outlive_w, row}, staged);
     place(&s.clear_cookies, (os64_gui_rect_t){b.x + b.w - forget_w, cookies_y, forget_w, row}, staged);
+    // The windows' switches side by side.
+    int32_t windows_w = 0, ask_w = 0;
+    if (os64_ui_text_measure(&d->ui, OS64_FONT_ROLE_UI, s.windows.w.text, os64_strlen(s.windows.w.text),
+                             &windows_w) ||
+        os64_ui_text_measure(&d->ui, OS64_FONT_ROLE_UI, s.ask.w.text, os64_strlen(s.ask.w.text), &ask_w))
+        return false;
+    windows_w += 2 * row;
+    ask_w += 2 * row;
+    if (windows_w + row + ask_w > b.w)
+        return false;
+    int32_t windows_y = last + 6 * row;
+    place(&s.windows.w, (os64_gui_rect_t){b.x, windows_y, windows_w, row}, staged);
+    place(&s.ask.w, (os64_gui_rect_t){b.x + windows_w + row, windows_y, ask_w, row}, staged);
     return true;
 }
 
@@ -730,6 +758,10 @@ static void apply(os64_ui_settings_t *d, bool save)
                                     : s.outlive.checked ? YONDER_COOKIES_ON : YONDER_COOKIES_SESSION;
     if (s.cookies_use != NULL)
         s.cookies_use(cookies);
+    yonder_popups_t popups = !s.windows.checked ? YONDER_POPUPS_OFF
+                             : s.ask.checked    ? YONDER_POPUPS_ASK : YONDER_POPUPS_ALLOW;
+    if (s.popups_use != NULL)
+        s.popups_use(popups);
     const char *name = yonder_agent_name(agent);
     // A cache that cannot keep anything has no box to tick, and saves no
     // `cache = off` that would outlive whatever stopped it.
@@ -753,6 +785,7 @@ static void apply(os64_ui_settings_t *d, bool save)
                                           s.reduce.checked ? "reduce" : "no-preference") == 0 &&
                            os64_conf_set(CONF_NAME, CONF_MODERN, s.modern.checked ? "on" : "off") == 0 &&
                            os64_conf_set(CONF_NAME, CONF_COOKIES, yonder_cookies_mode_word(cookies)) == 0 &&
+                           os64_conf_set(CONF_NAME, CONF_POPUPS, popups_word(popups)) == 0 &&
                            (!s.usable || (os64_conf_set(CONF_NAME, CONF_CACHE,
                                                         keeping ? "on" : "off") == 0 &&
                                           os64_conf_set(CONF_NAME, CONF_CACHE_MB,
@@ -760,7 +793,7 @@ static void apply(os64_ui_settings_t *d, bool save)
     if (!saved)
         os64_strcopy(line, sizeof(line), "Applied here, but yonder.conf could not be written.");
     else
-        os64_snprintf(line, sizeof(line), "%s: zoom %d%%%s, asking as %s, %s, scripts %s (%u s)%s%s%s",
+        os64_snprintf(line, sizeof(line), "%s: zoom %d%%%s, asking as %s, %s, scripts %s (%u s)%s%s%s%s",
                       save ? "Saved" : "Applied", (int)(zoom / 10), s.dark.checked ? ", dark" : "",
                       name != NULL ? name : "the agent typed", keeping ? kept : "keeping nothing",
                       s.scripts.checked ? "on" : "off", (unsigned)seconds,
@@ -768,6 +801,9 @@ static void apply(os64_ui_settings_t *d, bool save)
                       cookies == YONDER_COOKIES_OFF       ? ", no cookies"
                       : cookies == YONDER_COOKIES_SESSION ? ", cookies until yonder closes"
                                                           : "",
+                      popups == YONDER_POPUPS_OFF     ? ", no new windows"
+                      : popups == YONDER_POPUPS_ALLOW ? ", windows opened unasked once a page is used"
+                                                      : "",
                       save ? ", here and in new windows." : ", here.");
     os64_ui_settings_report(d, line);
 }
@@ -779,7 +815,8 @@ void yonder_settings_open(int64_t parent, os64_ui_dispatcher_t *dispatcher, cons
                           void (*dark_use)(bool dark), bool run, bool reduce,
                           void (*motion_use)(bool run, bool reduce), bool modern,
                           void (*modern_use)(bool modern), yonder_cookies_mode_t cookies,
-                          void (*cookies_use)(yonder_cookies_mode_t mode))
+                          void (*cookies_use)(yonder_cookies_mode_t mode), yonder_popups_t popups,
+                          void (*popups_use)(yonder_popups_t popups))
 {
     // Open already: the helper brings it forward and keeps what was typed.
     if (!os64_ui_settings_open(&s.d, parent, "yonder Settings", BODY_ROWS, arrange, apply, NULL))
@@ -790,6 +827,7 @@ void yonder_settings_open(int64_t parent, os64_ui_dispatcher_t *dispatcher, cons
     s.motion_use = motion_use;
     s.modern_use = modern_use;
     s.cookies_use = cookies_use;
+    s.popups_use = popups_use;
     s.cache = cache;
     s.usable = false;
     os64_ui_label(&s.heading, "Identify as - pick what every site is told, or type another:");
@@ -825,11 +863,13 @@ void yonder_settings_open(int64_t parent, os64_ui_dispatcher_t *dispatcher, cons
     os64_ui_checkbox(&s.accept, "Accept cookies", cookies != YONDER_COOKIES_OFF, NULL, NULL);
     os64_ui_checkbox(&s.outlive, "Keep them when yonder closes", cookies == YONDER_COOKIES_ON, NULL, NULL);
     os64_ui_button(&s.clear_cookies, "Clear cookies", cookies_cleared, NULL);
+    os64_ui_checkbox(&s.windows, "Let pages open windows", popups != YONDER_POPUPS_OFF, NULL, NULL);
+    os64_ui_checkbox(&s.ask, "Ask before each one", popups == YONDER_POPUPS_ASK, NULL, NULL);
     os64_ui_widget_t *kids[] = {&s.heading, &s.list.w,     &s.field.w, &s.keep.w,  &s.size.w,
                                 &s.mb,      &s.empty,      &s.zoom_words, &s.zoom.w, &s.percent,
                                 &s.scripts.w, &s.limit_words, &s.limit.w, &s.limit_value,
                                 &s.dark.w, &s.run.w, &s.reduce.w, &s.modern.w, &s.clear,
-                                &s.accept.w, &s.outlive.w, &s.clear_cookies};
+                                &s.accept.w, &s.outlive.w, &s.clear_cookies, &s.windows.w, &s.ask.w};
     for (size_t i = 0; i < sizeof(kids) / sizeof(kids[0]); i++)
         os64_ui_add_child(&s.d.body, kids[i]);
     os64_ui_listbox_set(&s.d.ui, &s.list, yonder_agent_npresets(), selected);

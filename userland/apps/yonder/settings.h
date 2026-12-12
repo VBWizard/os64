@@ -69,11 +69,14 @@ typedef struct {
 } yonder_page_memory_t;
 yonder_page_memory_t yonder_page_memory_split(uint32_t mb);
 
+// The windows' switch, `popups` (yonder_settings_saved_popups).
+typedef enum { YONDER_POPUPS_OFF, YONDER_POPUPS_ALLOW, YONDER_POPUPS_ASK } yonder_popups_t;
+
 // Opens with the current choices, or focuses the existing dialog.
 // Callbacks receive a validated agent/script policy (the switch and the
 // time limit in seconds), zoom (thousandths, whole percentages from 25
-// to 500), dark pages, the animations' switches, the modern switch and the
-// cookies' mode on the window thread.
+// to 500), dark pages, the animations' switches, the modern switch, the
+// cookies' mode and the windows' switch on the window thread.
 void yonder_settings_open(int64_t parent, os64_ui_dispatcher_t *dispatcher, const char *agent,
                           void (*use)(const char *agent, bool scripts, uint32_t script_seconds),
                           way_cache_t *cache, bool scripts, uint32_t script_seconds, uint32_t zoom,
@@ -81,7 +84,8 @@ void yonder_settings_open(int64_t parent, os64_ui_dispatcher_t *dispatcher, cons
                           void (*dark_use)(bool dark), bool run, bool reduce,
                           void (*motion_use)(bool run, bool reduce), bool modern,
                           void (*modern_use)(bool modern), yonder_cookies_mode_t cookies,
-                          void (*cookies_use)(yonder_cookies_mode_t mode));
+                          void (*cookies_use)(yonder_cookies_mode_t mode), yonder_popups_t popups,
+                          void (*popups_use)(yonder_popups_t popups));
 // What the dialog's "Clear page storage" does, on the window thread: it
 // writes the sentence the dialog's status line then says. Set once, before
 // the dialog opens; with none, the button says there is nothing to clear.
@@ -139,12 +143,14 @@ bool yonder_settings_saved_mse(void);
 // `frames = on` (IFRAME.md § The Page tree); anything else, or no key,
 // leaves the page's binding standalone. Read at start.
 bool yonder_settings_saved_frames(void);
-// A key with no row in the dialog: a page's script may open windows
-// (window.open, WINDOW_OPEN.md) only with `popups = allow`, without case;
-// `off`, or no key, refuses them. Anything else is read as off, `*refused`
-// the status line's sentence for it: `ask` among them, which is not built.
-// Read at start.
-bool yonder_settings_saved_popups(const char **refused);
+// THE WINDOWS' SWITCH (WINDOW_OPEN.md § 4): `popups = allow | ask | off`,
+// without case. `ask` puts each window a page asks for to the person, but
+// for one their own press opens; `allow` asks only for a page they have
+// not used yet; `off` opens none, and a target=_blank link replaces the
+// page. Absent it is ask; a value that is none of the three, or a file
+// that cannot be read, is read as ask, and `*refused` (may be NULL) is the
+// status line's sentence for it; otherwise it is NULL.
+yonder_popups_t yonder_settings_saved_popups(const char **refused);
 bool yonder_settings_saved_web_audio(void);
 // yonder.conf's `ledger` developer key: where each page's script time goes,
 // written to its record beside the paint counts (`on`), and with a sampling

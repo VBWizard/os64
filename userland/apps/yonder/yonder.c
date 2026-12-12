@@ -86,6 +86,7 @@
 #include "download.h"
 #include "download_job.h"
 #include "links.h"
+#include "admit.h"
 
 // The largest file yonder reads: libhtml refuses by size beyond its own
 // budget anyway, and says so; this only keeps a stray path from reading a
@@ -253,6 +254,9 @@ static bool s_opened;
 // The window's links (the section WINDOWS A SCRIPT OPENS): NULL until the
 // first open, or an opened window's start.
 static links_t *s_links;
+// Links and forms with target=_blank read in place under `popups = off`,
+// for the record.
+static uint64_t s_blank_in_place;
 
 // WHAT YONDER SAYS OF ITSELF, a line on its own terminal (slot 1). An
 // opened window's slot 1 is its link to its opener, where a stray line
@@ -1630,6 +1634,8 @@ typedef struct Page {
 
 static yonder_scripts_t *page_scripts(const Page *p);
 static yonder_scripts_t *page_host(const Page *p);
+static void window_host_going(const yonder_scripts_t *host);
+static void window_question_raise(void);
 
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out)
 {
@@ -2016,6 +2022,7 @@ static void page_clear(Page *p)
     census_depart(p);
     // The host borrows the record (its miss hook), so the record goes after
     // it, while the tree and the cascade it looks at are still here.
+    window_host_going(p->scripts);
     yonder_scripts_free(p->scripts);
     p->scripts = NULL;
     preloads_free(p);
@@ -3691,7 +3698,7 @@ typedef enum {
 } NavKind;
 
 // Whose question the bar is showing.
-typedef enum { ASK_NONE = 0, ASK_WORKER, ASK_REQUEST } Asker;
+typedef enum { ASK_NONE = 0, ASK_WORKER, ASK_REQUEST, ASK_WINDOW } Asker;
 
 // A control's widget (YONDER.md § Y4), allocated individually so its
 // address and editor state survive a rebuilt model.
@@ -3877,6 +3884,14 @@ static struct {
     Asker asker;
     char qtext[WAY_SENTENCE_MAX];
     uint32_t asked;                 // numbers for questions asked on this thread
+    // A window a page asked for (WINDOW_OPEN.md § 4): the question's token
+    // in the link table, and the host of the top document whose mark a No
+    // sets. `window_owed`: asked by the page arriving, and raised when it
+    // is shown, with `window_text`.
+    links_token_t window_token;
+    yonder_scripts_t *window_host;
+    bool window_owed;
+    char window_text[WAY_SENTENCE_MAX];
     // The request a person is being asked about before it is sent, and
     // the address of the page that asked for it, its Referer when it goes
     // ("" for none): kept as it was when the page asked, which may be
@@ -11316,6 +11331,7 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     pictures_leave(&g.page);
     sheets_leave(&g.page);
     inputs_drop();
+    window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts);
     g.page.scripts = NULL;
     forms_drop();
@@ -11423,6 +11439,8 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
     badge_follow();
     refresh_if_declared();
     buttons_follow();
+    // A window its scripts asked for as it arrived is asked about now.
+    window_question_raise();
     mark_whole(WHOLE_WINDOW, false);
 }
 
@@ -11599,12 +11617,35 @@ static void buttons_follow(void)
 
 // ── The question bar ────────────────────────────────────────────────────
 //
-// A question from a worker (libfetch's downgrade hop, mid-fetch) and one
+// A question from a worker (libfetch's downgrade hop, mid-fetch), one
 // asked here before anything is sent (a form or a refresh leaving https)
-// are shown the same way. The bar is born DISARMED; the loop in main arms
-// it once the queue has been seen empty after it was painted (bar.h).
+// and a window a page asks for are shown the same way. The bar is born
+// DISARMED; the loop in main arms it once the queue has been seen empty
+// after it was painted (bar.h).
+//
+// A WINDOW'S QUESTION (WINDOW_OPEN.md § 4, the lifecycle in "WO.5, as
+// built") is held by its link in the table (links_answer), and never takes
+// the bar from another question: admission refuses an ask while any is up
+// or owed. A worker's or a request's question takes the bar from it, and
+// it is withdrawn, as is one whose top document goes (window_host_going)
+// or whose link goes unanswered (window_question_gone). A page not yet on
+// screen asks too, as it parses: its question is OWED, and raised when the
+// page is shown (arrive_now).
 
 static void layout(void);
+
+// The window's question ends: answered, or withdrawn with `say`
+// LINKS_SAY_WITHDRAW. A No marks the top document that asked.
+static void window_question_end(links_say_t say)
+{
+    links_token_t token = g.window_token;
+    yonder_scripts_t *host = g.window_host;
+    g.window_token = LINKS_NO_TOKEN;
+    g.window_host = NULL;
+    g.window_owed = false;
+    if (links_answer(s_links, token, say) == LINKS_ANSWER_CLOSED && say == LINKS_SAY_NO)
+        yonder_scripts_say_no(host);
+}
 
 static void bar_show(bool up)
 {
@@ -11623,16 +11664,18 @@ static void bar_forget(void)
 {
     if (g.asker == ASK_REQUEST)
         os64_page_request_free(&g.pending);
+    if (g.asker == ASK_WINDOW)
+        window_question_end(LINKS_SAY_WITHDRAW);
     g.asker = ASK_NONE;
     yonder_bar_lower(&g.bar);
     bar_show(false);
 }
 
 // A new question replaces one that is up: a worker's is answered No (its
-// page is being left), a request waiting on this thread is dropped. Its
-// number comes from whoever asks — the worker's mailbox, or this thread's
-// own count for a request — and `asker` says which, so the two counts never
-// have to agree.
+// page is being left), a request waiting on this thread is dropped, and a
+// window's, up or owed, is withdrawn. Its number comes from whoever asks —
+// the worker's mailbox, or this thread's own count for a request or a
+// window — and `asker` says which, so the two counts never have to agree.
 static void bar_ask(Asker asker, uint32_t number, const char *question)
 {
     fs_leave(true);     // yonder asks the person, in a hidden row (C.7)
@@ -11640,6 +11683,8 @@ static void bar_ask(Asker asker, uint32_t number, const char *question)
         yonder_mail_answer(g.stream.mail, g.bar.number, false);
     if (g.asker == ASK_REQUEST)
         os64_page_request_free(&g.pending);
+    if (asker != ASK_WINDOW && (g.asker == ASK_WINDOW || g.window_owed))
+        window_question_end(LINKS_SAY_WITHDRAW);
     g.asker = asker;
     os64_strcopy(g.qtext, sizeof(g.qtext), trim(question));
     yonder_bar_raise(&g.bar, number);
@@ -11659,7 +11704,9 @@ static void bar_answered(bool yes)
     g.asker = ASK_NONE;
     yonder_bar_lower(&g.bar);
     bar_show(false);
-    if (asker == ASK_WORKER && g.stream.mail != NULL) {
+    if (asker == ASK_WINDOW) {
+        window_question_end(yes ? LINKS_SAY_YES : LINKS_SAY_NO);
+    } else if (asker == ASK_WORKER && g.stream.mail != NULL) {
         yonder_mail_answer(g.stream.mail, number, yes);
     } else if (asker == ASK_REQUEST) {
         if (yes) {
@@ -11675,6 +11722,58 @@ static void bar_answered(bool yes)
             os64_page_request_free(&g.pending);
             status_rest(g.pending_refused);
         }
+    }
+}
+
+// A page asked, and the table holds its question under `token`: it goes up
+// now, or, asked by a page not yet on screen, waits for that page.
+static void window_question_ask(links_token_t token, yonder_scripts_t *host, bool shown, const char *words)
+{
+    g.window_token = token;
+    g.window_host = host;
+    if (shown) {
+        bar_ask(ASK_WINDOW, ++g.asked, words);
+        return;
+    }
+    g.window_owed = true;
+    os64_strcopy(g.window_text, sizeof(g.window_text), words);
+}
+
+// The page on screen is new: a question it owes goes up.
+static void window_question_raise(void)
+{
+    if (!g.window_owed || g.window_host != page_host(&g.page))
+        return;
+    g.window_owed = false;
+    bar_ask(ASK_WINDOW, ++g.asked, g.window_text);
+}
+
+// A top document's host is going, and the question it asked with it.
+static void window_host_going(const yonder_scripts_t *host)
+{
+    if (host == NULL || host != g.window_host)
+        return;
+    if (g.asker == ASK_WINDOW)
+        bar_forget();
+    else
+        window_question_end(LINKS_SAY_WITHDRAW);
+}
+
+// The table no longer holds the question (the page closed the window, the
+// asking frame or the page's policy ended the link, the window is
+// leaving): it comes down unanswered. One call a turn, and only while a
+// question is up or owed.
+static void window_question_gone(void)
+{
+    if (g.window_token == LINKS_NO_TOKEN || links_asking(s_links, g.window_token))
+        return;
+    g.window_token = LINKS_NO_TOKEN;
+    g.window_host = NULL;
+    g.window_owed = false;
+    if (g.asker == ASK_WINDOW) {
+        g.asker = ASK_NONE;
+        yonder_bar_lower(&g.bar);
+        bar_show(false);
     }
 }
 
@@ -11705,6 +11804,7 @@ static void stream_drop(void)
     sheets_free(&g.stream.page);
     page_session_free(&g.stream.page);
     measured_forget(doc);
+    window_host_going(g.stream.scripts);
     yonder_scripts_free(g.stream.scripts);
     preloads_free(&g.stream.page);
     // A load that never became a page writes its record here, with what it
@@ -34189,10 +34289,27 @@ static int64_t yonder_spawn_linked(char *const argv[], int32_t in, int32_t out, 
 // start, and every hook into the loop asks that first: a window that never
 // opens one gains the checks and nothing else.
 static const char *s_leaving;   // why the loop ended, defined with on_close
-// yonder.conf's `popups = allow`; the status line's sentence when the key
-// was there and refused.
-static bool s_popups;
+// yonder.conf's `popups` (Settings' windows row, popups_use); the status
+// line's sentence when the key was there and could not be taken.
+static links_popups_t s_popups = LINKS_POPUPS_ASK;
 static const char *s_popups_refused;
+_Static_assert((int)YONDER_POPUPS_OFF == (int)LINKS_POPUPS_OFF && (int)YONDER_POPUPS_ALLOW == (int)LINKS_POPUPS_ALLOW &&
+                   (int)YONDER_POPUPS_ASK == (int)LINKS_POPUPS_ASK,
+               "settings' popups are the table's");
+
+// Settings' windows row, for this window. Turned off, a question up or owed
+// is withdrawn; turned to allow or ask, it stays for the person to answer.
+static void popups_use(yonder_popups_t popups)
+{
+    s_popups = (links_popups_t)popups;
+    if (s_popups != LINKS_POPUPS_OFF || g.window_token == LINKS_NO_TOKEN)
+        return;
+    if (g.asker == ASK_WINDOW)
+        bar_forget();
+    else
+        window_question_end(LINKS_SAY_WITHDRAW);
+    status_rest("Windows are off: the window the page asked for was not opened.");
+}
 // An opened window's start records (links_start_t is about 46 KiB, so
 // static storage), and the name HELLO gave it, as a string for the root
 // context of each of its top documents.
@@ -34530,8 +34647,11 @@ static void span_text(owl_span_t span, char *out, size_t cap)
 static void windows_refused_said(const links_counts_t *before, const links_counts_t *after)
 {
     if (after->refused_popups > before->refused_popups)
-        status_rest(s_popups_refused != NULL ? s_popups_refused
-                                             : "A page asked to open a window; popups = allow in yonder.conf lets it.");
+        status_rest("A page asked to open a window; Settings has windows off.");
+    else if (after->refused_busy > before->refused_busy)
+        status_rest("A page asked for a window while a question was up; it was refused.");
+    else if (after->refused_after_no > before->refused_after_no)
+        status_rest("A window this page asked for was refused after a No; press its button to be asked again.");
     else if (after->refused_limit > before->refused_limit)
         status_rest("A page asked for more windows than eight; the ninth was refused.");
     else if (after->refused_name > before->refused_name)
@@ -34556,7 +34676,9 @@ static void windows_mirror_read(MirrorOrigin *o)
 // window.open, for a new window or a name the page's own frames do not
 // hold (dom/windows.h). The initiator snapshot, the referrer and the
 // person's activation are read now, the moment the script called; an
-// open that starts a window consumes the activation (WINDOW_OPEN.md § 4).
+// open that starts a window, or asks the person for one, consumes the
+// activation (WINDOW_OPEN.md § 4). A linked window asked about is a handle
+// at once, `closed` false until the answer.
 static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_context_t *context,
                                     const char *address, const char *name, size_t name_length,
                                     const os64_dom_window_features_t *features)
@@ -34573,6 +34695,7 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
     Page *root = p;
     while (root->parent != NULL)
         root = root->parent;
+    yonder_scripts_t *top = page_scripts(root);
     char origin[OWL_ORIGIN_MAX + 1];
     windows_origin_text(p, origin, sizeof(origin));
     const char *referrer = yonder_scripts_referrer(host);
@@ -34587,19 +34710,28 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
         features->noopener ? 0 : (uint8_t)(way_coop_initial(s_coop.coop, &creator, &top_origin) + 1);
     size_t have;
     links_open_ask_t ask = {
-        .context = context, .cluster = page_scripts(root), .popups = s_popups, .address = address,
+        .context = context, .cluster = top, .popups = s_popups, .address = address,
         .name = name, .name_length = name_length, .width = features->width, .height = features->height,
         .popup = features->popup, .noopener = features->noopener, .noreferrer = features->noreferrer,
         .cookies = (uint8_t)(s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked),
         .document_address = page_address(p, &have), .document_origin = origin,
         .from = features->noreferrer || referrer == NULL ? "" : referrer,
-        .activation = yonder_scripts_activation_transient(host), .opener_policy = opener_policy};
+        .activation = yonder_scripts_activation_transient(host), .touched = yonder_scripts_activated(top),
+        .said_no = yonder_scripts_said_no(top), .question_up = g.asker != ASK_NONE || g.window_owed,
+        .opener_policy = opener_policy};
     links_counts_t before, after;
     links_counts(s_links, &before);
     links_token_t token = LINKS_NO_TOKEN;
     links_open_answer_t answer = links_open(s_links, &ask, &token);
     links_counts(s_links, &after);
     switch (answer) {
+    case LINKS_ASKED:
+    case LINKS_ASKED_UNLINKED: {
+        char words[WAY_SENTENCE_MAX];
+        admit_words(words, sizeof(words), origin, address);
+        window_question_ask(token, top, root == &g.page, words);
+    }
+        // fall through
     case LINKS_OPENED:
     case LINKS_UNLINKED:
         (void)yonder_scripts_activation_consume(host, (int64_t)yonder_now_us());
@@ -34610,7 +34742,7 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
         windows_refused_said(&before, &after);
         return OS64_DOM_NO_LINK;
     }
-    if (answer == LINKS_UNLINKED)
+    if (answer == LINKS_UNLINKED || answer == LINKS_ASKED_UNLINKED)
         return OS64_DOM_NO_LINK;
     // The handle returned reads its mirror's origin at once, not at the
     // next turn. A new window's is its initial about:blank, whose origin is
@@ -34623,7 +34755,8 @@ static os64_dom_link_t windows_open(void *opaque, os64_dom_t *source, os64_dom_c
             s_mirrors[slot] = (MirrorOrigin){token, UINT64_MAX, {.opaque = true}};
         windows_mirror_read(&s_mirrors[slot]);
         way_origin_t own;
-        if (answer == LINKS_OPENED && s_mirrors[slot].serial != UINT64_MAX && yonder_scripts_origin(host, &own))
+        if ((answer == LINKS_OPENED || answer == LINKS_ASKED) && s_mirrors[slot].serial != UINT64_MAX &&
+            yonder_scripts_origin(host, &own))
             s_mirrors[slot].origin = own;
     }
     return token;
@@ -34901,6 +35034,7 @@ static bool windows_message_fire(const void *context, yonder_scripts_t *host, yo
 }
 
 static uint64_t s_other_version_seen; // links_counts_t's other_version at the last turn: a rise is said once
+static uint64_t s_spawn_failed_seen;  // and its spawn_failed
 
 // The page's turn of its links: the document's STATE, the records the
 // threads handed over (the JARs among them applied to the jar, the PORTs
@@ -34914,11 +35048,16 @@ static void windows_turn(void)
     windows_document();
     uint64_t now = yonder_now_us();
     links_turn(s_links, now);
+    window_question_gone();
     links_counts_t counts;
     links_counts(s_links, &counts);
     if (counts.other_version > s_other_version_seen)
         status_rest(WINDOWS_OTHER_VERSION_OPENED);
     s_other_version_seen = counts.other_version;
+    // A window that would not start, after a Yes among them.
+    if (counts.spawn_failed > s_spawn_failed_seen)
+        status_rest("A window could not be started.");
+    s_spawn_failed_seen = counts.spawn_failed;
     windows_lanes_settle();
     windows_mirrors();
     // A navigation begun while the start was held (the opener's NAVIGATE,
@@ -35125,10 +35264,19 @@ static void diag_windows(Page *p)
                   "%s, popups %s, live %u of %u; opened %lu, found %lu, unlinked %lu; policy switches %lu, "
                   "severed by policy %lu; another version %lu",
                   links_parent(s_links) != LINKS_NO_TOKEN ? "opened by a script" : "an opener",
-                  s_popups ? "allow" : "off", (unsigned)c.live, (unsigned)LINKS_PROCESSES, (unsigned long)c.opened,
+                  s_popups == LINKS_POPUPS_OFF ? "off" : s_popups == LINKS_POPUPS_ALLOW ? "allow" : "ask",
+                  (unsigned)c.live, (unsigned)LINKS_PROCESSES, (unsigned long)c.opened,
                   (unsigned long)c.found, (unsigned long)c.unlinked, (unsigned long)s_coop_switches,
                   (unsigned long)c.severed_by_policy, (unsigned long)c.other_version);
     yonder_diag_windows_fact(p->diag, "windows", line);
+    // The person's answers (WINDOW_OPEN.md § 4), and the asks refused.
+    os64_snprintf(line, sizeof(line),
+                  "asked %lu: yes %lu, no %lu, withdrawn %lu; refused: off %lu, a question up %lu, after a No %lu, "
+                  "the limit %lu; target=_blank read in place %lu",
+                  (unsigned long)c.asked, (unsigned long)c.answered_yes, (unsigned long)c.answered_no,
+                  (unsigned long)c.withdrawn, (unsigned long)c.refused_popups, (unsigned long)c.refused_busy,
+                  (unsigned long)c.refused_after_no, (unsigned long)c.refused_limit, (unsigned long)s_blank_in_place);
+    yonder_diag_windows_fact(p->diag, "questions", line);
     // The first load's wait for the opener's cookies, by how it ended (a
     // late one is a slow first sync; a superseded one was replaced by a
     // navigation begun while it waited), and the removals the jar let go
@@ -35690,6 +35838,7 @@ static void settings_use(const char *agent, bool scripts, uint32_t script_second
     // and never across a change of the mode its document was parsed in.
     census_depart(&g.page);
     inputs_drop();
+    window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts);
     g.page.scripts = NULL;
     s_frames_hosts_moved = true;    // what its frames still owe is done unheard
@@ -36715,7 +36864,7 @@ static void window_event_handle(const os64_gui_event_t *event)
                              zoom_use, s_dark, dark_use, s_animations, s_reduce_motion,
                              motion_use, g.modern, modern_use,
                              s_cookies != NULL ? yonder_cookies_mode(s_cookies) : s_cookies_asked,
-                             cookies_use);
+                             cookies_use, (yonder_popups_t)s_popups, popups_use);
     else if (!((s_pointer_draining || pointer_gesture_active()) && pointer_route(&ev)) &&
              !bar_event(&ev) && !zoom_event(&ev) && !address_event(&ev) && !key_event(&ev) &&
              !password_key(&ev) && !pointer_route(&ev))
@@ -36866,7 +37015,7 @@ int main(int argc, char **argv)
     s_shadow_dom = yonder_settings_saved_shadow_dom();
     s_ranges = yonder_settings_saved_ranges();
     s_frames_switch = yonder_settings_saved_frames();
-    s_popups = yonder_settings_saved_popups(&s_popups_refused);
+    s_popups = (links_popups_t)yonder_settings_saved_popups(&s_popups_refused);
     s_web_audio = yonder_settings_saved_web_audio();
     s_planes = !s_planes_off_asked && yonder_settings_saved_planes();
     s_mse = s_mse_asked != 0 ? s_mse_asked > 0 : yonder_settings_saved_mse();
@@ -37318,6 +37467,7 @@ int main(int argc, char **argv)
     if (g.stream.active)
         stream_drop();
     inputs_drop();
+    window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts);
     g.page.scripts = NULL;
     forms_drop();
