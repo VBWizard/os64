@@ -36,9 +36,9 @@
 #define LINKS_PROCESSES 8u          // windows asked, or started and not yet reaped, linked or not
 #define LINKS_RECEIVE_RECORDS 256u  // a reader holds at this many records the page is not done with
 #define LINKS_RECEIVE_BYTES (16u << 20)
-#define LINKS_SEND_BYTES (16u << 20) // a POST past this answers FULL
+#define LINKS_SEND_BYTES (16u << 20) // a POST, NAVIGATE or FOCUS past this answers FULL
 #define LINKS_HELLO_MS 10000u       // a child's whole HELLO, from STARTING
-#define LINKS_CLOSE_MS 3000u        // a child's end-of-file after CLOSE, or it is killed
+#define LINKS_CLOSE_MS 3000u        // a child's end-of-file after CLOSE, or the page's turn kills it
 #define LINKS_DRAIN_MS 20u          // a retired link's writer finishes by itself in this, or the drain reads
 
 // A link as libdom holds it: (generation << 4) | (slot + 1), never 0. A
@@ -214,12 +214,27 @@ typedef enum {
     LINKS_OK,
     LINKS_IS_CLOSED,
     LINKS_IS_FULL,
+    // A NAVIGATE to a `javascript:` address, which the peer would answer by
+    // breaking the link: nothing is sent and the link is as it was. The page
+    // reports a refused navigation, not a closed link.
+    LINKS_IS_JAVASCRIPT,
 } links_answer_t;
 
+// A record that is not the link's last (a POST, a NAVIGATE, a FOCUS) waits
+// behind what is queued only up to LINKS_SEND_BYTES, and answers FULL past
+// it or with no memory for it. The record that ends a side's writing
+// (CLOSE, SEVER, CLOSING or the end at leaving) is the slot's own and is
+// queued whatever the queue holds: a link has one, and a second asks for
+// nothing more.
+//
 // A message: the pack is the link's once this answers LINKS_OK.
 links_answer_t links_post(links_t *t, links_token_t link, const char *origin, const char *target, uint8_t *pack,
                           size_t pack_length);
-links_answer_t links_close(links_t *t, links_token_t link);
+// CLOSE, asked at `now_us` (os64_micros' clock, the page's own reading for
+// the pass): a child whose end-of-file has not reached the page the env's
+// close_ms later is killed at the first links_turn at or past that
+// deadline (links_wake_us).
+links_answer_t links_close(links_t *t, links_token_t link, uint64_t now_us);
 links_answer_t links_focus(links_t *t, links_token_t link);
 links_answer_t links_navigate(links_t *t, links_token_t link, const char *address, bool replace, const char *from,
                               const char *initiator, bool activation);
@@ -231,7 +246,9 @@ bool links_disowned(const links_t *t);
 // Copies; the STATE leaves at the next links_turn.
 void links_document(links_t *t, const char *address, const char *origin);
 
-// Sever the links filed under a context, or under a cluster.
+// Sever the links filed under a context, or under a cluster, that are still
+// delivering, a link closing at this side's CLOSE among them: each delivers
+// nothing more from then on.
 void links_context_ended(links_t *t, const void *context);
 void links_cluster_retired(links_t *t, const void *cluster);
 
@@ -239,8 +256,12 @@ void links_cluster_retired(links_t *t, const void *cluster);
 
 // Starts what is asked, takes what the threads handed over, applies the
 // records ahead of each link's first MESSAGE, ends links that ended, kills
-// what is owed and joins threads that are done.
-void links_turn(links_t *t);
+// a closing child past its deadline at `now_us` (the page's reading of
+// os64_micros for the pass) and joins threads that are done.
+void links_turn(links_t *t, uint64_t now_us);
+// The earliest deadline a links_turn must meet, on os64_micros' clock: a
+// closing child's. UINT64_MAX for none; the page sleeps no longer.
+uint64_t links_wake_us(const links_t *t);
 
 // The MESSAGE at the head of a slot's records, if one is there.
 typedef struct {
@@ -251,19 +272,25 @@ typedef struct {
 } links_message_t;
 
 bool links_message_peek(const links_t *t, uint32_t slot, links_message_t *out);
+// The head MESSAGE done with. What waited behind it (a record that acts,
+// or the link's end) is the next links_turn's, and the page's bell is rung
+// for it: the reader that queued it may never ring again.
 void links_message_taken(links_t *t, uint32_t slot, links_arrival_t arrival);
 
 // ── Children ─────────────────────────────────────────────────────────────
 
-// A pid os64_reap answered: true when it was a window's (its row is free).
+// A pid os64_reap answered: true when it was a window's. Its row is free,
+// and no link names it from then on, so a later window that takes the row
+// is never killed for a link that is not its own.
 bool links_reaped(links_t *t, int64_t pid);
 // A window has ended or been killed and its pid is not yet reaped.
 bool links_exit_owed(const links_t *t);
 
 // ── Leaving ──────────────────────────────────────────────────────────────
 
-// The window is going: CLOSING on the parent link, then each writer
-// finishes what it holds and closes its end.
+// The window is going: CLOSING on a linked parent link, then each writer
+// finishes what it holds and closes its end. A link whose last record is
+// on its way already (CLOSE, SEVER) ends after that one.
 void links_leave(links_t *t);
 // Every writer has finished. The page waits on its bell for this, bounded.
 bool links_flushed(links_t *t);
