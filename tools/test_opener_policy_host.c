@@ -378,6 +378,56 @@ static void capture_rows(void)
     expect("capture: the browsers differ in the 12 noopener-allow-popups cases", differ == 12, NULL);
 }
 
+// ── The second capture ──────────────────────────────────────────────────
+
+typedef struct {
+    const char *what;
+    bool first;         // from the initial blank of an opener with `from`, else a page with `from`
+    way_coop_t from, resp;
+    bool cross;
+    bool body;          // any of the body arrived after the head
+    bool chrome, firefox;
+} LaterRow;
+
+static const LaterRow kLater[] = {
+#include "test_opener_policy_capture_later.inc"
+};
+
+// Whether the link was cut. yonder takes the switch when the head is
+// taken, as Chrome does; Firefox 161 reads noopener-allow-popups as
+// unsafe-none and keeps the link when no byte of the body follows.
+static bool later_cut(const LaterRow *r, bool firefox)
+{
+    way_coop_t from = r->from, resp = r->resp;
+    if (firefox) {
+        if (!r->body)
+            return false;
+        from = from == C_NAP ? C_UN : from;
+        resp = resp == C_NAP ? C_UN : resp;
+    }
+    way_origin_t mine, other;
+    way_origin_of("http://127.0.0.1:8751/", 0, &mine);
+    way_origin_of("http://localhost:8752/", 0, &other);
+    way_coop_doc_t doc = {.coop = r->first ? way_coop_initial(from, &mine, &mine) : from, .origin = mine,
+                          .initial_blank = r->first};
+    return way_coop_switch(&doc, resp, r->cross ? &other : &mine);
+}
+
+static void capture_later_rows(void)
+{
+    size_t n = sizeof(kLater) / sizeof(kLater[0]), differ = 0;
+    expect("capture later: every case", n == 16, NULL);
+    for (size_t i = 0; i < n; i++) {
+        char name[160];
+        snprintf(name, sizeof(name), "capture later: Chrome 159, %s", kLater[i].what);
+        expect(name, later_cut(&kLater[i], false) == kLater[i].chrome, NULL);
+        snprintf(name, sizeof(name), "capture later: Firefox 161, %s", kLater[i].what);
+        expect(name, later_cut(&kLater[i], true) == kLater[i].firefox, NULL);
+        differ += kLater[i].chrome != kLater[i].firefox;
+    }
+    expect("capture later: the browsers differ in the two head-only rows and D3", differ == 3, NULL);
+}
+
 // ── Fuzz ────────────────────────────────────────────────────────────────
 
 static uint64_t rng = 0x9e3779b97f4a7c15u;
@@ -425,6 +475,7 @@ int main(int argc, char **argv)
     initial();
     check_rows();
     capture_rows();
+    capture_later_rows();
     fuzz(rounds);
     printf("opener policy: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
