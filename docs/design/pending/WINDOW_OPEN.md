@@ -1444,3 +1444,199 @@ mutant harnesses, `tools/test_opener_policy_mutants.py` (58) and
 once and each builds under `-Werror`; neither has been run, by the
 coordinator's ruling (the slice adds no threaded code). Each harness's
 docstring names the breaks no test could tell.
+
+## WO.4b, as built (2026-12-12, Opus)
+
+yonder wires WO.4a: linked windows tell each other their jar's changes,
+an opened window's first load waits for its opener's cookies, and a
+top-level head whose opener policy switches cuts the window's links.
+
+**owl** (`owl.h`). A JAR record (type 2) carries a bits byte and the
+changes as `way_jar_tell` wrote them, which owl never reads inside;
+`OWL_JAR_END` marks the record that completes an opener's first tell.
+HELLO's `OWL_HELLO_JAR` says that tell follows the start. SEVER's why
+gains `OWL_SEVER_POLICY`. The start's NAVIGATE carries `opener_policy`,
+0 for none or the way_coop_t of the new window's first, blank document
+plus one; a later NAVIGATE carrying one breaks the link
+(`LINKS_RULE_POLICY`).
+
+**links** (`links.h` § THE JAR'S CHANGES GO AHEAD, `links_jar_t`).
+
+- The face hands the table its jar as `links_env_t.jar`. The first link
+  watches it (`way_jar_watch`, refused while cookies are off, `whole`
+  when the window keeps no file: no file, or `cookies = session`), and
+  each link keeps a cursor, the stamp it has been told through.
+- A link is told at the page's turn at most once in `LINKS_TELL_MS`
+  (250 ms), and at once ahead of a POST, a NAVIGATE, and each record that
+  ends a side's writing (CLOSE, CLOSING, SEVER, the end of a leaving
+  window). A JAR is held to the send bound as a POST is: when one does not
+  fit, the cursor stays after the last JAR queued, so nothing is skipped,
+  and the POST or NAVIGATE behind it answers FULL. The JAR ahead of a
+  record that ends the writing is queued whatever the queue holds, as
+  that record is.
+- When the opener's jar has anything to tell, HELLO's JAR bit is set and
+  the link's first JAR after the start's records is a tell from stamp 0,
+  ended by a JAR marked END (an empty one when nothing was left).
+- The reader thread checks a JAR's changes whole as it takes the record
+  (`changes`, libway's pure `way_jar_tell_changes`); a JAR that breaks the
+  format breaks the link (`LINKS_RULE_JAR`, counted `refused`). The page's
+  turn applies it, ahead of any MESSAGE behind it. A change applied from
+  one link is told on to the others and never back.
+- `links_policy_sever` tells each link what it has not heard, then severs
+  it with `OWL_SEVER_POLICY`. `links_tell_all` tells every link whatever
+  the pace says, and answers how many links the jar is told over.
+- `links_hold`: an opened window whose HELLO set the JAR bit holds its
+  first NAVIGATE until the parent link's END is applied, the link ends, or
+  `LINKS_JAR_MS` (2 s) pass from the start, each answered once and counted
+  (`hold_end`, `hold_ended`, `hold_late`). `links_wake_us` offers the
+  deadline and a paced tell's, so the window sleeps no longer.
+
+**Which thread runs the new code.** The reader thread runs one new thing:
+the JAR case of its record check, which calls `way_jar_tell_changes` on
+the record's own bytes (a pure function of its arguments). The watch, the
+tells, the applies, the hold, the sever and the record all run on the
+page's thread, and no jar call is made with a link's lock held.
+
+**yonder.**
+
+- The jar adapter (`kLinksJar`) passes the window's jar to the links; its
+  clock is the wall's seconds, read at a watch and at each JAR applied.
+  `WAY_JAR_CHANGE_MAX <= LINKS_JAR_CAP` is asserted, so a cursor never
+  stalls behind a change too long to tell.
+- **The order around a save** (`cookies_turn`; WO.4a's (a'+)): the pass
+  applies what its links brought in `windows_turn`, early in the pass;
+  then, when the cookie file's write is due, `links_tell_all` tells every
+  link what it has not heard, and only then is the file written. A tell
+  the queue has no room for does not hold the write. At the end,
+  `windows_leave`'s last tells precede the last write.
+- **Clear cookies** is told to the linked windows (each cookie that went,
+  as a removal), and the status line says "Cleared this window's cookies
+  and its linked windows': N gone."
+- **The hold**: `windows_start` sets the first document's opener policy
+  from the start's NAVIGATE, makes the links, and holds the NAVIGATE when
+  `links_hold` says it waits; `windows_turn` performs it at the hold's
+  end. The loop turns, paints and takes input meanwhile.
+- **The opener policy** is checked once per top-level head, in
+  `coop_commit`, as the head is taken (stream_turn) and at `open_local`'s
+  head, which decides nothing (a file sends no policy). The new window's
+  first policy is `way_coop_initial` of this window's, asked with the
+  open (0 under `noopener`).
+- **The record**: each link's `jar told <changes>/<records>, heard
+  <changes>/<records>, same, refused, dropped`; the window's `policy
+  switches` and `severed by policy`; a `windows jar` fact with the hold's
+  endings and `removals forgotten` (`way_jar_forgotten`: removals a jar let
+  go untold at its limit or on no memory). Counts only: the host suites
+  search every recorded line for the test cookies.
+
+**The opener policy's lifecycle.** `s_coop` is the document on screen:
+what the next head is checked against and what a window this one opens
+starts from. The cut is decided when a head is taken; the document's
+policy moves when the old document departs.
+
+| state | event | what happens |
+|---|---|---|
+| a window starts | an ordinary start | `s_coop` = unsafe-none, opaque origin, initial blank |
+| an opened window starts | the start's NAVIGATE read | `s_coop` = its `opener_policy` less one (unsafe-none for 0), the initiator's origin, initial blank (the popup variant of the check) |
+| `s_coop` | a top-level head taken | `way_coop_switch` against `s_coop`. A switch, at once: every link told then severed (`OWL_SEVER_POLICY`), the window's name cleared, `policy switches` counted, whatever the body does after. Either way the head's policy, its origin and not-blank wait on the stream (`g.stream.coop`, owed) |
+| owed | the old page departs (`stream_parser`, where every navigation's page is first parsed: a fetched page, a text body, a picture's or sound's page, a file) | the owed policy becomes `s_coop` |
+| owed | the load ends with no page (`stream_failed`, `stream_drop`, Stop) | dropped with the stream: `s_coop` is as it was, and a window opened after starts from it |
+| owed | a second navigation before the departure | the new trip's stream starts with nothing owed, and its own head decides |
+| a held start | END applied / the link ends / 2 s | the NAVIGATE is performed, counted by its ending |
+| no hold | HELLO without the JAR bit, or no link | the NAVIGATE is performed at the start |
+
+**Every way a top-level document is made, and the check.**
+
+| way | where it commits | the check |
+|---|---|---|
+| a fetched page (HTML) | its head taken in stream_turn, the old page departing at once | at the head, with the head's policy |
+| a text body | the same head; the parser at its third byte or at the end | at the head, not the parse |
+| a picture or sound page | the same head | at the head, with that response's policy |
+| an HTTP error status shown as a page | the same path | at the head |
+| a load that fails | no page: the old page stays and the status line says why | none if no head came; a head that came was checked when taken (Chrome's rule) |
+| `about:blank` or `data:` at the top | refused by libfetch; no head, no page | none |
+| `blob:` at the top | refused by name | none |
+| `file:` | open_local's head, then the parser | at the head, unsafe-none with the file's opaque origin, deciding nothing |
+| a history step with no fetch | same-document only (a fragment, `pushState`); a cross-document step is a trip | none, or at the trip's head |
+| a reload, a form sent again | a trip | at the head |
+| `document.open` | the same document | none |
+| an opened window's start | its initial blank's policy from the start's NAVIGATE; its first load a trip | at that trip's head, the popup variant |
+| an opened window that never navigates | stays the initial blank | none |
+| a frame | never | the policy is the top level's alone |
+
+Pages never come from the cache (way_open is uncached), so every fetched
+top-level head carries its own policy lines.
+
+**The case the pacing leaves.** A change waits at most 250 ms for its
+tell, and goes at once ahead of a NAVIGATE, a MESSAGE, a CLOSING and a
+SEVER. So a window that navigates ITSELF within a quarter second of a
+change the other window made, with no record between them, makes its
+first request without that change; its next request has it. No page found
+needs more, and there is no DEBTS row for it.
+
+**Trying it.** The pages need two origins and real cookies, so they come
+from a server, not from file:. On the host, `tools/window_open_serve.py`
+(add `--https` for the https pages below); in the guest, `/home/hosts` naming
+`a.test`, `b.test` and `example.test` at 10.0.2.2, and `yonder.conf`
+with `scripts = on`, `popups = allow` and `cookies = on`. Then, in yonder:
+`http://a.test:8741/login.html` (every line `pass`, and the server's
+`/api sid=present js=present`), `login.html?p` (`p=new`),
+`three.html` (`k3=present`), and `coop.html?opener=same-origin` on
+`http://a.test:8741` (nothing cut). The https pages
+(`https://example.test:8743/coop.html?opener=<policy>` runs the sixteen
+cases and the server prints the tally, `&run=<name>` labelling it;
+`&pair=same-origin` opens a
+switched pair to look at, `&common` for the sign-in shape) need
+`tls.conf` naming a store that holds the fixture root, which belongs only
+in a test VM's own copy of `/home`.
+
+**The acceptance in QEMU** (WO4_DESIGN_STATE.md § 11's steps;
+`tools/window_open_serve.py --https`, the guest's `/home` holding `hosts`,
+a `tls.conf` naming a store of the public roots and the fixture root, and
+`yonder.conf` with scripts, frames, popups and cookies on):
+
+1. The sign-in: the server reads `/callback sets sid`, then `/api
+   sid=present js=present`; the opener shows every line `pass`,
+   `w.closed: true`, and takes typing after. The sign-in window's record
+   reads `jar told 2/2`; no record, the kernel log or the server's output
+   holds a cookie's name with its value. With the tell ahead of a POST
+   taken out by hand, the page FAILs: `sid=present js=absent`, the
+   response's cookie having crossed on the paced tell and the script's,
+   set just before the post, arriving after the message. Put back and
+   rebuilt.
+2. The same-length replacement: `/api p=new`, and the window opened
+   second held its first load until the opener's END (`first load held:
+   end 1`).
+3. The policy pairs: for each of the four opener policies, `matches
+   Chrome 159: 16 of 16` (64 of 64), each severed popup's record reading
+   `severed by policy 1` and its parent link `ended: severed`. A switched
+   pair: both windows open, the popup answering Tab and the opener
+   typing. The https
+   hops' `Sec-Fetch-Site`, `-Mode`, `-Dest` and `-User`, and the referer's
+   shape, match headless Chrome's on every request both made.
+4. The common case: linked, the popup's message heard, `w.closed` false,
+   then true when it closes.
+5. Plain http: `matches nothing cut: 16 of 16` for two opener policies,
+   `severed by policy 0`.
+6. `cookies = off`: `/api sid=absent js=absent`, the message and the close
+   as in step 1, both records `jar told 0/0, heard 0/0`, nothing held.
+7. Three windows: `/api3 k3=present`; the middle window's records read
+   `heard 1/1` from its child and `told 1/1` to its opener; what it told
+   the child is one record, the start's tell of the two cookies it heard
+   from its own opener, so nothing went back.
+
+No hold reached its 2 s deadline in any record of the run (33 ended by
+END).
+
+**Proof.** Host suites: libway 744, owl 41,138, opener policy 6,322 (3,000
+fuzz rounds; 40,322 at the default 20,000), links 3,217, fetch job 811,
+way_fetch 223, frame policy 453, scripts 26,116 with frames off and
+54,349 with them on, each 0 failed.
+The scripts suite's window cases cover the hold (the first script in the
+opened window reads the opener's cookie), a set then a post crossing, the
+order around a save through yonder's own turns, Clear cookies told, the
+policy's head and departure (a switch severs, clears the name and counts;
+a load that fails after its head leaves `s_coop`, so a window opened
+after starts from the old policy; a second navigation replaces what was
+owed), and a record holding no cookie. Mutants for links grow to 120 and
+for the jar's links to 73, each found once and built under `-Werror`, not
+run.
