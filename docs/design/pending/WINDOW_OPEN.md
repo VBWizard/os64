@@ -817,8 +817,8 @@ allocation refused in turn across an open, a post, a location read and an
 arrival. `tools/test_window_open_mutants.py`, one mutant for each rule,
 51 of them, each built under the suite's `-Werror`.
 
-`--window-open` makes 298 checks in about 1.3 s in the target profile and
-1,759 in about 37 s sanitized, where the sweep refuses 248 allocations.
+`--window-open` makes 306 checks in about 1 s in the target profile and
+1,767 in about 30 s sanitized, where the sweep refuses 248 allocations.
 
 **Booked** (DEBTS.md § Classic browser scripting): the mirror's other
 keys; `noreferrer` on an existing context; HTML's termination nesting
