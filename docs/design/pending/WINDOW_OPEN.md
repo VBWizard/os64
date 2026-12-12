@@ -1303,8 +1303,13 @@ hold of the first load, SEVER by policy).
   stamps at the last link's end.
 - Each change after that takes the next stamp, under the jar's lock:
   a cookie stored (`hear`, and an applied set), a site's removal, a
-  cookie let go past a limit, each cookie Clear lets go. An expiry passing
-  is not stamped: each jar purges by the same clock. Nor is what a jar
+  cookie let go past a limit (stamped ahead of the set that caused it,
+  `stored`), each cookie Clear lets go, and a cookie past its expiry whose
+  latest change a link may not have heard: stamped after `heard`, the
+  stamp every live link has heard through (`way_jar_told`'s, 0 until it is
+  first given). That link holds the version before, which its own clock
+  does not let go. The expiry of a cookie every link has heard is not
+  stamped: each jar purges it by the same clock. Nor is what a jar
   learns from the file, and a line taken from the file forgets a removal
   of that cookie still waiting to be told, since the line is the other
   window's newer word. A set and a removal of one cookie are never both
@@ -1314,13 +1319,14 @@ hold of the first load, SEVER by policy).
   RING (`way_jar_watch`'s `ring(ctx)`) is called at the first change after
   each tell, outside the lock, by the thread that made it: a page that
   sets `document.cookie` every frame rings once a tell, not once a set.
-- `way_jar_tell` writes the changes after a cursor, removals first and
-  then sets, each in stamp order, so a set that let a cookie go past a
-  limit arrives after that cookie's removal and the receiver lets go of
-  the same one. A change from link `skip` is left out (never told back).
-  What does not fit ends the bytes before it, `*through` short of the
-  latest; a change gone before its tell moves `*through` past it with no
-  bytes. `WAY_JAR_CHANGE_MAX` is the room one change can take.
+- `way_jar_tell` writes the changes after a cursor in stamp order. A
+  cookie a limit let go for a set is stamped ahead of the set, so however
+  a face cuts the changes into tells the removal arrives first and the
+  receiver lets go of the same cookie, not one of its own choosing. A
+  change from link `skip` is left out (never told back). What does not
+  fit ends the bytes before it, `*through` short of the latest; a change
+  a later one replaced moves `*through` past it with no bytes.
+  `WAY_JAR_CHANGE_MAX` is the room one change can take.
 - `way_jar_apply` validates the whole record before it changes anything:
   the op, the lengths against what a jar holds (a set's name and value
   together within `WAY_COOKIE_BYTES_MAX` and not both empty, a domain and
@@ -1328,18 +1334,24 @@ hold of the first load, SEVER by policy).
   libos64's URL fields, the path rooted and with no NUL, no control byte
   in a name, a value or a domain but a tab in the first two), the flags a
   removal or a set may carry, SameSite.
-  Bytes that break it are a broken peer, and are refused whole. Then each
-  set replaces its namesake keeping the receiver's age for it (RFC 6265
-  § 5.3 step 11), or is new with the age it was told; one equal to the
-  jar's cookie in every field counts `same`, and stamps nothing and rings
-  nothing; one already past its expiry is `dropped`. The receiver's own
-  limits hold after each set, and what they let go is `evicted`, and told
-  on. A jar refusing cookies drops every change.
+  Bytes that break it are a broken peer, and are refused whole. Then the
+  receiver's expired cookies go, as before a hear, so a limit never lets
+  a live cookie go in an expired one's place. Each set replaces its
+  namesake keeping the receiver's age for it (RFC 6265 § 5.3 step 11), or
+  is new with the age it was told; one equal to the jar's cookie in every
+  field counts `same`, and stamps nothing and rings nothing; one already
+  past its expiry is a removal of its namesake from that link, noted for
+  the file and told on, since the version the receiver and its other
+  links hold is older than the one that expired (`dropped` when there is
+  no namesake). The receiver's own limits hold after each set, and what
+  they let go is `evicted`, stamped ahead of the set and told on. A jar
+  refusing cookies drops every change.
 - **An applied change is numbered for the file** as the jar's own is,
   when the file keeps it. Without it the receiver's next following of a
   file the sender had not yet written took the old value back: the
   sign-in case ((a'') below).
-- `way_jar_told` forgets the removals every live link has heard. At
+- `way_jar_told` forgets the removals every live link has heard, and
+  keeps that stamp as `heard`. At
   `WAY_COOKIES_MAX` removals waiting, the oldest is forgotten, and the
   other window keeps that cookie until its own rules or the file let it
   go.
@@ -1420,11 +1432,15 @@ Chrome's answers equal `way_coop_switch`'s in all 64, Firefox's in all 64
 with `noopener-allow-popups` read as `unsafe-none`.
 
 **Proof.** `tools/test_way_host.sh` (the jar's links among libway's
-cases), 701 checks; `tools/test_opener_policy_host.sh 3000`, 6,288
+cases, with the four cases of the PR's first review: a set and its
+eviction cut into two tells, an applied set at a limit with an expired
+cookie held, an unheard replacement expiring before its tell, a set
+expired on the way relayed to a third window), 729 checks;
+`tools/test_opener_policy_host.sh 3000`, 6,288
 checks; `tools/test_way_fetch_host.sh`, 223 checks, among them the head's
 policy over a live loopback server, a redirect stopped and followed. Two
 mutant harnesses, `tools/test_opener_policy_mutants.py` (58) and
-`tools/test_way_jar_link_mutants.py` (62): each break's text is found
+`tools/test_way_jar_link_mutants.py` (68): each break's text is found
 once and each builds under `-Werror`; neither has been run, by the
 coordinator's ruling (the slice adds no threaded code). Each harness's
 docstring names the breaks no test could tell.

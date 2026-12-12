@@ -9,19 +9,26 @@ name is lowercase letters, digits and hyphens, the only names
 mutants_parallel.py's verdict line reads.
 
 What is broken: what is stamped (a set, a site's removal, a limit's
-eviction, Clear; not an expiry, nor a line of the file, which outranks a
-removal not yet told), the ring (once a tell, never for the watch's own
-stamps), the telling (stamp order, removals first, the room, the cursor
+eviction stamped ahead of its set, Clear, the expiry of a version a link
+may not have heard and not of one every link has; not a line of the file,
+which outranks a removal not yet told), the ring (once a tell, never for
+the watch's own stamps), the telling (stamp order, the room, the cursor
 through changes gone before their tell, `skip`, a jar not watched or
-refusing), the applying (`from` carried on, numbered for the file, a set
-that changes nothing, a replacement's age, a set expired on the way, the
-receiver's limits, a removal noted for the file), the record's format
-(each bound, read whole before anything changes), the watch's start, and
-forgetting what every link has heard.
+refusing), the applying (the expired purged first, `from` carried on,
+numbered for the file, a set that changes nothing, a replacement's age, a
+set expired on the way as a removal told on, the limits, a removal noted
+for the file), the record's format (each bound, read whole before
+anything changes), the watch's start, and forgetting what every link has
+heard.
 
 Not broken, because no test could tell: an empty path refused (its first
-byte is then the flags', never '/'), and a replacement there was no
-memory to store told as a removal (the cookie is gone either way).
+byte is then the flags', never '/'); a replacement there was no memory to
+store told as a removal (the cookie is gone either way); an unheard
+expiry's removal told back to the link the cookie came from (that link's
+own copy has expired too, so it lets the removal go by); `heard` reset at
+an unwatch (stamps given after it are past any `heard` from before); and
+an applied record's purge skipped by a jar refusing cookies (it sends
+none, and the expired go at its next hear).
 
 Each mutant is applied to the tree's copy of the file, the suite is run,
 and the file is put back from the bytes read before the change, checked
@@ -53,6 +60,9 @@ mutants = [
     ('site-removal-untold', '        if (same >= 0)\n            link_gone(jar, h.name, h.nlen, domain, h.path, !h.have_domain, 0);\n', ''),
     ('eviction-untold', '    if (!expired)\n        link_gone(', '    if (false)\n        link_gone('),
     ('expiry-told', '    if (!expired)\n        link_gone(', '    if (true)\n        link_gone('),
+    ('unheard-expiry-untold', '    else if (c->told > jar->heard)', '    else if (false && c->told > jar->heard)'),
+    ('heard-expiry-told', '    else if (c->told > jar->heard)', '    else if (c->told > 0)'),
+    ('heard-not-kept', '    jar->heard = oldest;\n', ''),
     ('clear-untold', '        link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, 0);\n        os64_free(c->name);',
      '        os64_free(c->name);'),
     ('a-line-keeps-a-removal', '        if (read && !mine)\n            told_forget(jar, &c);\n', ''),
@@ -65,19 +75,18 @@ mutants = [
     ('watch-stamps-spend-the-ring', '        jar->rung = jar->ring_owed = false;\n    }\n    jar->ring = ring;', '    }\n    jar->ring = ring;'),
     # Telling.
     ('stamp-order-ignored', '    by_stamp(t, t + n, n);\n', '    (void)by_stamp;\n'),
-    ('removals-after-sets', '            if (t[i].gone != (pass == 0))', '            if (t[i].gone != (pass == 1))'),
     ('pieces-overrun-the-room', '        if (used + size > cap)', '        if (used > cap)'),
     ('through-the-last-taken', '    *through = take == n ? jar->tells : upto;', '    *through = upto;'),
-    ('skip-ignored', '                if (skip == 0 || c->from != skip)\n                    at = write_set(at, c);',
-     '                at = write_set(at, c);'),
-    ('skip-zero-skips-this-jar', '                if (skip == 0 || c->from != skip)\n                    at = write_set(at, c);',
-     '                if (c->from != skip)\n                    at = write_set(at, c);'),
-    ('skip-gone-ignored', '                if (skip == 0 || g->from != skip)\n                    at = write_gone(at, g);',
-     '                at = write_gone(at, g);'),
+    ('skip-ignored', '            if (skip == 0 || c->from != skip)\n                at = write_set(at, c);',
+     '            at = write_set(at, c);'),
+    ('skip-zero-skips-this-jar', '            if (skip == 0 || c->from != skip)\n                at = write_set(at, c);',
+     '            if (c->from != skip)\n                at = write_set(at, c);'),
+    ('skip-gone-ignored', '            if (skip == 0 || g->from != skip)\n                at = write_gone(at, g);',
+     '            at = write_gone(at, g);'),
     ('refusing-jar-tells', '    if (!jar->watching || jar->refusing) {', '    if (!jar->watching) {'),
     ('refusing-jar-through-nothing', '        if (jar->watching)\n            *through = jar->tells;\n', ''),
     # Applying.
-    ('from-not-carried', '    link_set(jar, n, from);', '    link_set(jar, n, (uint8_t)(from & 0));'),
+    ('from-not-carried', '    counts->evicted += stored(jar, n, from);', '    counts->evicted += stored(jar, n, (uint8_t)(from & 0));'),
     ('gone-from-not-carried', '    link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, from);',
      '    link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, (uint8_t)(from & 0));'),
     ('removal-not-told-on', '    link_gone(jar, c->name, os64_strlen(c->name), c->domain, c->path, c->host_only, from);\n', '    (void)from;\n'),
@@ -93,11 +102,17 @@ mutants = [
     ('replacement-takes-the-told-age', '        created = o->created;\n        order = o->order;', '        order = o->order;'),
     ('new-made-now', '    int64_t created = e->created;', '    int64_t created = now;'),
     ('expired-set-kept', '    if (e->expiry <= now) {\n        if (same >= 0)', '    if (false && e->expiry <= now) {\n        if (same >= 0)'),
-    ('receiver-limits-not-held', '    enforce_limits(jar, n->domain);\n    counts->evicted', '    counts->evicted'),
-    ('evictions-uncounted', '    counts->evicted += before - jar->n;', '    (void)before;'),
+    ('expired-set-purged-untold', '        if (same >= 0)\n            removed(jar, same, from, counts);\n        else',
+     '        if (same >= 0)\n            let_go(jar, same, true);\n        else'),
+    ('limits-not-held', '    enforce_limits(jar, c->domain);\n    int32_t evicted', '    int32_t evicted'),
+    ('evictions-uncounted', '    counts->evicted += stored(jar, n, from);', '    (void)stored(jar, n, from);'),
+    ('eviction-stamped-after-its-set', '    enforce_limits(jar, c->domain);\n    int32_t evicted = before - jar->n;\n    c = cookie_of(jar, block);\n    if (c != NULL)\n        link_set(jar, c, from);',
+     '    link_set(jar, c, from);\n    enforce_limits(jar, c->domain);\n    int32_t evicted = before - jar->n;\n    (void)cookie_of(jar, block);'),
+    ('stored-cookie-not-found-again', '    c = cookie_of(jar, block);\n', '    (void)cookie_of(jar, block);\n'),
+    ('applied-set-no-purge', '    if (!jar->refusing)\n        purge_expired(jar, now);\n    for (size_t at', '    for (size_t at'),
     ('removal-not-noted-for-the-file', '    if (c->expiry != INT64_MAX || c->changed != 0)\n        gone_note(jar, c);\n    link_gone(',
      '    link_gone('),
-    ('removal-keeps-the-cookie', '    drop(jar, same);\n    counts->removed++;', '    counts->removed++;'),
+    ('removal-keeps-the-cookie', '    drop(jar, i);\n    counts->removed++;', '    counts->removed++;'),
     ('refusing-jar-applies', '        if (jar->refusing) {\n            counts->dropped++;', '        if (false) {\n            counts->dropped++;'),
     # The record's format.
     ('format-read-as-applied', '    for (size_t at = 0; at < length;)\n        if (!change_read(bytes, length, &at, &e))\n            return false;\n', ''),

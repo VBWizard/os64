@@ -179,9 +179,12 @@ void way_jar_clear(way_jar_t *jar);
 // What is told: a cookie stored (a replacement by the same value too, which
 // the other jar lets go by), a site's removal, a cookie let go past a
 // limit (the other jar, counting its own uses, would let go of another),
-// and each cookie Clear lets go. What is not: an expiry passing (each jar
-// purges by the same clock), and what a jar learns from the file (every
-// window follows the file itself).
+// stamped ahead of the set that caused it, each cookie Clear lets go, and
+// a cookie past its expiry whose latest change a link may not have heard
+// (that link holds the version before, which its clock does not let go).
+// What is not: the expiry of a cookie every link has heard (each jar
+// purges it by the same clock), and what a jar learns from the file
+// (every window follows the file itself).
 //
 // AN APPLIED CHANGE IS NUMBERED FOR THE FILE as the jar's own change is,
 // when the file keeps it, so the receiver's next following of a file the
@@ -222,26 +225,25 @@ void way_jar_unwatch(way_jar_t *jar);
 uint64_t way_jar_tells(const way_jar_t *jar);
 
 // The changes stamped after `after`, as bytes into `out`, at most `cap`,
-// those from link `skip` left out (0 leaves none out): the removals first,
-// so a set that let a cookie go past a limit arrives after that cookie's
-// removal and the other jar lets go of the same one, then the sets, each
-// in stamp order. `*through` is the stamp they cover through: what was
-// stamped after `after` up to it is in the bytes, was `skip`'s, or waits
-// no longer (a later change took its place, or the cookie expired before
-// its tell, which is untold). A change that does not fit ends the bytes
-// before it, `*through` short of way_jar_tells; one may not fit in a `cap`
-// under WAY_JAR_CHANGE_MAX. A jar
-// not watched tells nothing, `*through` at `after`; one refusing cookies
-// tells nothing, `*through` its latest stamp. Answers the length.
+// those from link `skip` left out (0 leaves none out), in stamp order: a
+// cookie a limit let go for a set is stamped ahead of the set, so however
+// the changes are cut into tells its removal arrives first and the other
+// jar lets go of the same one. `*through` is the stamp they cover through:
+// what was stamped after `after` up to it is in the bytes, was `skip`'s,
+// or waits no longer (a later change took its place). A change that does
+// not fit ends the bytes before it, `*through` short of way_jar_tells; one
+// may not fit in a `cap` under WAY_JAR_CHANGE_MAX. A jar not watched tells
+// nothing, `*through` at `after`; one refusing cookies tells nothing,
+// `*through` its latest stamp. Answers the length.
 size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, size_t cap,
                     uint64_t *through);
 
 // What one way_jar_apply did: cookies set or replaced, removed, the ones
 // that changed nothing (a set equal to the jar's cookie in every field,
 // a removal of one the jar does not hold), the ones dropped (by a jar
-// refusing cookies, past their expiry, or for want of memory, which
-// `short_of_memory` says), and cookies of this jar's own let go past a
-// limit after.
+// refusing cookies, a set past its expiry with no namesake here, or for
+// want of memory, which `short_of_memory` says), and cookies of this jar's
+// own let go past a limit after.
 typedef struct {
     int32_t set, removed, same, dropped, evicted;
     bool short_of_memory;
@@ -250,16 +252,20 @@ typedef struct {
 // Bytes way_jar_tell wrote, from link `from` (1 or more), laid over this
 // jar at `now`: each set in place of its namesake, keeping the namesake's
 // age, or new with the age it was told; each removal of the cookie it
-// names. What changes is stamped for the jar's other links; what changes
-// nothing is stamped for none and rings nothing. The jar's limits hold
-// after each set. False, with nothing changed, for bytes that break the
-// format (jar.c § Linked windows: a peer that writes them is a broken
-// build), or `from` 0. `counts` may be NULL.
+// names; a set already past its expiry, a removal of its namesake. The
+// jar's expired cookies go first, as before a hear. What changes is
+// stamped for the jar's other links; what changes nothing is stamped for
+// none and rings nothing. The jar's limits hold after each set, what they
+// let go stamped ahead of it. False, with nothing changed, for bytes that
+// break the format (jar.c § Linked windows: a peer that writes them is a
+// broken build), or `from` 0. `counts` may be NULL.
 bool way_jar_apply(way_jar_t *jar, const uint8_t *bytes, size_t length, uint8_t from, int64_t now,
                    way_jar_applied_t *counts);
 
 // Every live link has heard through `oldest`: the removals stamped at or
-// before it are forgotten.
+// before it are forgotten, and a cookie stamped at or before it expires
+// untold. Until it is first given, and after an unwatch, no stamp counts
+// as heard, so every stamped cookie's expiry is told.
 void way_jar_told(way_jar_t *jar, uint64_t oldest);
 
 // `cookies = off`: while `refuse` is true the jar hears no cookie and

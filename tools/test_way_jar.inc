@@ -894,24 +894,26 @@ static void cookie_link_round_trip(void)
     way_jar_free(other);
     way_jar_free(none);
 
-    // An expiry passing is not told: each jar purges by its own clock.
+    // The expiry of a cookie every link has heard is not told: each jar
+    // purges it by its own clock.
     hear(a, "http://a.test/", false, "e=1; Max-Age=5", 104);
     link_pass(a, 1, &cur, b, 1, 104);
+    way_jar_told(a, cur);
     hear(a, "http://a.test/", false, "f=1", 110);              // purges e in a
     c = link_pass(a, 1, &cur, b, 1, 110);
-    expect("link: an expiry passing is not told", c.removed == 0 && c.set == 1, NULL);
+    expect("link: an expiry every link heard is not told", c.removed == 0 && c.same == 0 && c.set == 1, NULL);
     jar_expect("link: the receiver's clock lets it go", b, "http://a.test/", false, 110, "s=session; f=1");
 
-    // A change gone before it was told leaves nothing to tell, and the
-    // cursor goes through its stamp.
+    // A cookie that expires before a link has heard it leaves a removal:
+    // that link may hold the version before, which its clock keeps.
     hear(a, "http://a.test/", false, "g=1; Max-Age=1", 130);
-    sent(a, "http://a.test/", false, 132);                     // purges g, untold
+    sent(a, "http://a.test/", false, 132);                     // purges g, told
     uint64_t through;
-    expect("link: a change gone before its tell leaves the cursor through it",
-           way_jar_tell(a, cur, 1, s_wire, sizeof(s_wire), &through) == 0 && through == way_jar_tells(a) &&
-               through > cur,
-           NULL);
-    cur = through;
+    size_t told = way_jar_tell(a, cur, 1, s_wire, sizeof(s_wire), &through);
+    expect("link: a cookie expired before its tell is told as a removal",
+           told > 0 && s_wire[0] == 1 && through == way_jar_tells(a) && through > cur, NULL);
+    c = link_pass(a, 1, &cur, b, 1, 132);
+    expect("link: which a receiver that never held it lets go by", c.same == 1 && c.removed == 0, NULL);
 
     // A set whose expiry passes on the way is dropped, as the receiver's
     // clock would.
@@ -967,6 +969,116 @@ static void cookie_link_limits(void)
     way_jar_free(full);
     way_jar_free(a);
     way_jar_free(b);
+}
+
+// Every change after `*cursor` told in tells of at most `cap` bytes, each
+// applied as it arrives; answers how many tells it took.
+static int link_in_pieces(way_jar_t *from, uint64_t *cursor, way_jar_t *to, size_t cap, int64_t now,
+                          way_jar_applied_t *sum)
+{
+    memset(sum, 0, sizeof(*sum));
+    int tells = 0;
+    while (*cursor < way_jar_tells(from) && tells < 100) {
+        uint64_t through;
+        size_t n = way_jar_tell(from, *cursor, 1, s_wire, cap, &through);
+        if (through == *cursor)
+            break;
+        way_jar_applied_t c;
+        way_jar_apply(to, s_wire, n, 1, now, &c);
+        sum->set += c.set;
+        sum->removed += c.removed;
+        sum->same += c.same;
+        sum->dropped += c.dropped;
+        sum->evicted += c.evicted;
+        *cursor = through;
+        tells++;
+    }
+    return tells;
+}
+
+// The cases PR #894's first review found.
+static void cookie_link_review(void)
+{
+    char url[64], line[64];
+
+    // A set and the removal a limit made for it, cut into two tells: the
+    // removal is stamped first, so it arrives first however the tells are
+    // cut, and both jars let go of the same cookie.
+    way_jar_t *a = watched(NULL), *b = watched(NULL);
+    for (int i = 0; i < WAY_COOKIES_PER_DOMAIN; i++) {
+        snprintf(url, sizeof(url), "http://d.test/p%d/x", i);
+        snprintf(line, sizeof(line), "c%d=v; Path=/p%d", i, i);
+        hear(a, url, false, line, 100);
+    }
+    uint64_t cur = 0;
+    link_pass(a, 1, &cur, b, 1, 100);
+    sent(b, "http://d.test/p0/", false, 101);                 // b's stalest is c1, a's c0
+    hear(a, "http://d.test/p180/x", false, "c180=v; Path=/p180", 102);
+    way_jar_applied_t sum;
+    int tells = link_in_pieces(a, &cur, b, 48, 102, &sum);
+    expect("link review: the removal and the set went in two tells", tells == 2, NULL);
+    expect("link review: the sender's choice let go, none of the receiver's own",
+           sum.removed == 1 && sum.set == 1 && sum.evicted == 0 && way_jar_count(b) == WAY_COOKIES_PER_DOMAIN,
+           NULL);
+    jar_expect("link review: c0 gone in both", b, "http://d.test/p0/", false, 103, "");
+    jar_expect("link review: the receiver keeps c1", b, "http://d.test/p1/", false, 103, "c1=v");
+    jar_expect("link review: and holds c180", b, "http://d.test/p180/", false, 103, "c180=v");
+    way_jar_free(a);
+    way_jar_free(b);
+
+    // A receiver at its limit with an expired cookie in it lets the
+    // expired one go, not a live one, before an applied set is counted.
+    way_jar_t *full = way_jar_new();
+    for (int i = 0; i < WAY_COOKIES_PER_DOMAIN - 1; i++) {
+        snprintf(line, sizeof(line), "o%d=v", i);
+        hear(full, "http://d.test/", false, line, 100);
+    }
+    hear(full, "http://d.test/", false, "z=1; Max-Age=1", 100);
+    way_jar_t *one = watched(NULL);
+    hear(one, "http://d.test/", false, "fresh=1", 105);
+    uint64_t from_zero = 0;
+    way_jar_applied_t c = link_pass(one, 0, &from_zero, full, 1, 105);
+    expect("link review: an expired cookie goes ahead of a live one",
+           c.set == 1 && c.evicted == 0 && way_jar_count(full) == WAY_COOKIES_PER_DOMAIN, NULL);
+    const char *held = sent(full, "http://d.test/", false, 105);
+    expect("link review: the stalest live cookie is kept", strncmp(held, "o0=v; ", 6) == 0, held);
+    way_jar_free(one);
+    way_jar_free(full);
+
+    // A replacement that expires before a link heard it: the link held the
+    // version before, and is told to let it go.
+    a = watched(NULL);
+    b = way_jar_new();
+    cur = 0;
+    hear(a, "http://a.test/", false, "login=old", 100);
+    link_pass(a, 1, &cur, b, 1, 100);
+    way_jar_told(a, cur);
+    hear(a, "http://a.test/", false, "login=short; Max-Age=1", 101);
+    sent(a, "http://a.test/", false, 103);                     // purged before its tell
+    c = link_pass(a, 1, &cur, b, 1, 103);
+    expect("link review: an unheard replacement's expiry is told", c.removed == 1, NULL);
+    jar_expect("link review: and the receiver holds no older version", b, "http://a.test/", false, 103, "");
+    way_jar_free(a);
+    way_jar_free(b);
+
+    // A set expired on the way is a removal of the namesake, which the
+    // relay tells on.
+    a = watched(NULL);
+    b = watched(NULL);
+    way_jar_t *cj = way_jar_new();
+    uint64_t ab = 0, bc = 0;
+    hear(a, "http://a.test/", false, "x=old", 100);
+    link_pass(a, 1, &ab, b, 1, 100);
+    link_pass(b, 2, &bc, cj, 1, 100);
+    hear(a, "http://a.test/", false, "x=short; Max-Age=2", 200);
+    c = link_pass(a, 1, &ab, b, 1, 205);
+    expect("link review: a set expired on the way removes the namesake", c.removed == 1 && c.dropped == 0, NULL);
+    c = link_pass(b, 2, &bc, cj, 1, 205);
+    expect("link review: and the relay tells it on", c.removed == 1, NULL);
+    jar_expect("link review: the far window holds no older version", cj, "http://a.test/", false, 205, "");
+    way_jar_free(a);
+    way_jar_free(b);
+    way_jar_free(cj);
 }
 
 // A replacement keeps the receiver's own age for the cookie, as a
@@ -1317,6 +1429,7 @@ static void cookie_links(void)
 {
     cookie_link_round_trip();
     cookie_link_limits();
+    cookie_link_review();
     cookie_link_ages();
     cookie_link_chain();
     cookie_link_chunks();
