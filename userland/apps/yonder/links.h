@@ -42,6 +42,7 @@
 #define LINKS_CLOSE_MS 3000u        // a child's end-of-file after CLOSE, or the page's turn kills it
 #define LINKS_DRAIN_MS 20u          // a retired link's writer finishes by itself in this, or the drain reads
 #define LINKS_TELL_MS 250u          // a link is told the jar's changes at most this often from the turn
+#define LINKS_LATER_MS 10u          // a PORT the page answered LATER is asked again this much later
 #define LINKS_JAR_MS 2000u          // an opened window's first load waits at most this for the opener's first JAR
 // The most changes one JAR carries, in bytes: the face's longest change
 // must fit in it, or a cursor could stall behind that change. A tell longer
@@ -165,7 +166,7 @@ typedef enum {
     LINKS_PORT_NO_LANE,    // no runtime of the window held its lane
     LINKS_PORT_FULL,       // relayed onto a link that had no room: dropped
     LINKS_PORT_BROKEN,     // its pack broke a lane's rule: the link breaks (LINKS_RULE_LANE)
-    LINKS_PORT_LATER,      // not now: it stays at the head, and the turn asks again
+    LINKS_PORT_LATER,      // not now: it stays at the head, asked again LINKS_LATER_MS later
 } links_port_taken_t;
 
 // What the page gives the links. Every call but `ring` and `pack_free` is
@@ -426,8 +427,8 @@ void links_hold_supersede(links_t *t);
 void links_turn(links_t *t, uint64_t now_us);
 // The earliest deadline a links_turn must meet, on os64_micros' clock: a
 // closing child's, a link's next tell when the jar has changed since its
-// last, or the first load's hold. UINT64_MAX for none; the page sleeps no
-// longer.
+// last, a PORT the page answered LATER, or the first load's hold.
+// UINT64_MAX for none; the page sleeps no longer.
 uint64_t links_wake_us(const links_t *t);
 
 // The MESSAGE at the head of a slot's records, if one is there.
@@ -480,8 +481,8 @@ typedef struct {
     uint64_t jar_same, jar_dropped, jar_refused;
     // Lanes this side gave; PORT_CLOSEs told and heard; PORTs queued and
     // taken; PORTs and PORT_CLOSEs for a lane no runtime held; relays
-    // dropped at FULL.
-    uint64_t lanes_opened, lanes_closed, port_out, port_in, port_no_lane, port_full;
+    // dropped at FULL; PORTs the page answered LATER, each time.
+    uint64_t lanes_opened, lanes_closed, port_out, port_in, port_no_lane, port_full, port_later;
     links_end_t end;
     uint32_t rule;
     int64_t pid;

@@ -3474,6 +3474,14 @@ static bool until_child_log(Page *p, void *arg)
     return w && w->page && until_log(w->page, arg);
 }
 
+// The opened window's page has answered its first LATER.
+static bool until_child_later(Page *p, void *arg)
+{
+    (void)arg;
+    Window *w = only_window(p);
+    return w && w->page && w->page->port_later == 2;
+}
+
 static bool until_child_ended(Page *p, void *arg)
 {
     (void)arg;
@@ -3536,11 +3544,33 @@ static void lanes_case(void)
     c->port_answer = LINKS_PORT_HEARD;
     // A PORT the page cannot take now stays at the head, and what follows
     // waits behind it.
+    // It is asked again at a deadline the page's wait meets, not at a bell.
     c->port_later = 3;
+    uint64_t frozen = (uint64_t)now_us();
+    c->clock_us = frozen;
     check(links_port_post(p.t, token, a, pack_of("later"), 5, NULL, 0) == LINKS_OK &&
           links_port_close(p.t, token, a) == LINKS_OK, "lanes: a PORT asked again, a PORT_CLOSE behind it");
+    check(pump(&p, until_child_later, NULL, false), "lanes: the page answers LATER");
+    // Both records are across before the bell is counted.
+    for (int i = 0; i < 25; i++) {
+        page_pass(&p);
+        windows_pass(&p, false);
+        nap_ms(2);
+    }
+    uint64_t due = frozen + (uint64_t)LINKS_LATER_MS * 1000;
+    check(c->port_later == 2 && links_wake_us(c->t) == due,
+          "lanes: not asked again before its deadline, which is the page's wake");
+    unsigned rings = __atomic_load_n(&c->rings, __ATOMIC_RELAXED);
+    c->clock_us = due;
+    page_pass(c);
+    check(c->port_later == 1 && __atomic_load_n(&c->rings, __ATOMIC_RELAXED) == rings &&
+          links_wake_us(c->t) == due + (uint64_t)LINKS_LATER_MS * 1000,
+          "lanes: asked again at the deadline, with no bell, and a new deadline");
+    c->clock_us = 0;
     check(pump(&p, until_child_log, "C2 ", false) && strstr(c->lane_log, "P2:later C2 ") != NULL && c->port_later == 0,
           "lanes: the PORT once the page takes it, then the close");
+    check(links_wake_us(c->t) == UINT64_MAX || links_wake_us(c->t) > (uint64_t)now_us(),
+          "lanes: a PORT taken leaves no deadline behind");
     c->close_known = false;
     check(links_port_close(p.t, token, 12) == LINKS_OK, "lanes: a PORT_CLOSE for no lane");
     check(pump(&p, until_child_log, "C12 ", false), "lanes: heard");
@@ -3549,7 +3579,8 @@ static void lanes_case(void)
     check(pi.lanes_opened == 2 && pi.lanes_closed == 2 && pi.port_out == 7 && pi.port_in == 1,
           "lanes: the opener's counts");
     check(ci.lanes_opened == 2 && ci.lanes_closed == 2 && ci.port_in == 7 && ci.port_out == 1 &&
-          ci.port_no_lane == 2 && ci.port_full == 1, "lanes: the opened window's counts");
+          ci.port_no_lane == 2 && ci.port_full == 1 && ci.port_later == 3 && pi.port_later == 0,
+          "lanes: the opened window's counts");
     // A follow is held to the send bound with its record: past it the whole
     // ask is refused and nothing queued; within it, all of it is taken.
     size_t half = OWL_PACK_MAX / 2;

@@ -34885,6 +34885,8 @@ static bool windows_message_fire(const void *context, yonder_scripts_t *host, yo
     return ran;
 }
 
+static uint64_t s_other_version_seen; // links_counts_t's other_version at the last turn: a rise is said once
+
 // The page's turn of its links: the document's STATE, the records the
 // threads handed over (the JARs among them applied to the jar, the PORTs
 // to their lanes), the PORT_CLOSEs the runtimes owe, the mirrors, the
@@ -34896,12 +34898,12 @@ static void windows_turn(void)
         return;
     windows_document();
     uint64_t now = yonder_now_us();
-    links_counts_t before, after;
-    links_counts(s_links, &before);
     links_turn(s_links, now);
-    links_counts(s_links, &after);
-    if (after.other_version > before.other_version)
+    links_counts_t counts;
+    links_counts(s_links, &counts);
+    if (counts.other_version > s_other_version_seen)
         status_rest(WINDOWS_OTHER_VERSION_OPENED);
+    s_other_version_seen = counts.other_version;
     windows_lanes_settle();
     windows_mirrors();
     // A navigation begun while the start was held (the opener's NAVIGATE,
@@ -34917,8 +34919,8 @@ static void windows_turn(void)
 }
 
 // When the links next need the page's turn: a closing child's deadline, a
-// tell the pace holds back, the start's hold, a PORT_CLOSE owed (now, or
-// at its retry).
+// tell the pace holds back, a PORT asked again, the start's hold, a
+// PORT_CLOSE owed (now, or at its retry).
 static uint64_t windows_due(void)
 {
     uint64_t us = links_wake_us(s_links);
@@ -35069,18 +35071,19 @@ static void diag_windows_link(Page *p, const char *key, const links_info_t *info
                                     (unsigned long)info->jar_same, (unsigned long)info->jar_refused,
                                     (unsigned long)info->jar_dropped);
     // The ports across it (§ WO.6): its lanes held in this window's
-    // runtimes now, those given and closed, and the PORT records.
+    // runtimes now, those given and closed, the PORT records, and the
+    // times a PORT was answered LATER.
     size_t live = last ? 0
                        : os64_dom_lanes_live(windows_lane_binding(0), info->token) +
                              os64_dom_lanes_live(windows_lane_binding(1), info->token);
     if (at < sizeof(line))
         at += (size_t)os64_snprintf(line + at, sizeof(line) - at,
                                     "; lanes %lu live, %lu opened, %lu closed; port records out %lu, in %lu; for no lane %lu; "
-                                    "dropped full %lu",
+                                    "dropped full %lu; asked later %lu",
                                     (unsigned long)live, (unsigned long)info->lanes_opened,
                                     (unsigned long)info->lanes_closed, (unsigned long)info->port_out,
                                     (unsigned long)info->port_in, (unsigned long)info->port_no_lane,
-                                    (unsigned long)info->port_full);
+                                    (unsigned long)info->port_full, (unsigned long)info->port_later);
     if (info->end != LINKS_END_NONE && at < sizeof(line))
         os64_snprintf(line + at, sizeof(line) - at, "; ended: %s%s%s", links_end_name(info->end),
                       info->end == LINKS_END_BROKEN ? ", " : "",

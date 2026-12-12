@@ -240,7 +240,9 @@ void os64_dom_link_ended(os64_dom_t *dom, os64_dom_link_t link);
  * where no host may be called. A read of one number. */
 size_t os64_dom_lanes_owed(const os64_dom_t *dom);
 /* The PORT_CLOSEs owed, asked of `dom`'s provider now. A lane whose close
- * the host answers FULL stays owed. */
+ * the host answers FULL stays owed, and every one does while the provider
+ * cannot be entered (its document departed, its cluster poisoned or
+ * recovering): the drain or a later settle tells them. */
 void os64_dom_lanes_settle(os64_dom_t *dom);
 /* How many lanes of `link` this runtime holds, for the host's record. */
 size_t os64_dom_lanes_live(const os64_dom_t *dom, os64_dom_link_t link);

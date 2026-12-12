@@ -1737,8 +1737,8 @@ does.
 | Step | What | A refusal | The transfer list after |
 |---|---|---|---|
 | convert, write, live | as a post in one window | as there | untouched |
-| reserve | a lane asked of the host for each port, and for each port a message waiting on it carries (a work list, no recursion); a far port made for each, RESERVED | over the bound DataCloneError, memory QuotaExceededError, a link not live nothing; every reservation dropped, nothing said on the link | untouched |
-| pack | the message, and each waiting message as a PORT for its port's lane | as reserve | untouched |
+| reserve | a lane asked of the host for each port in the transfer list (a port whose waiting messages carry ports was refused before this step); a far port made for each, RESERVED | over the bound DataCloneError, memory QuotaExceededError, a link not live nothing; every reservation dropped, nothing said on the link | untouched |
+| pack | the message, and each waiting message as a PORT for its port's lane; one whose bytes made no record goes as one byte no unpack takes, so the other side queues the messageerror this side would have | as reserve | untouched |
 | tell | one ask: the POST or PORT_POST, with the waiting messages behind it, queued all or nothing under the send bound | FULL QuotaExceededError (DIVERGENCES § Classic browser scripting), CLOSED nothing; reservations dropped | untouched |
 | commit | each port shipped, its far port taking its partner; the waiting messages, sent, freed; SHIPPED | none | detached, shipped |
 
@@ -1755,7 +1755,7 @@ a port, closing that port's lane; at FULL a relay drops and counts.
 | SHIPPED | the commit | either end disentangled: CLOSE_OWED |
 | LANDING | the arriving record's unpack made the far port and a stand-in | the event made, the stand-in's partner moved to the event's port: LANDED. Either end disentangled: CLOSE_OWED |
 | LANDED | above | either end disentangled: CLOSE_OWED |
-| CLOSE_OWED | a store, never a host call, so a disentangle inside a collection is safe | the host's settle at its turn tells the PORT_CLOSE: ended |
+| CLOSE_OWED | a store, never a host call, so a disentangle inside a collection is safe | the host's settle at its turn tells the PORT_CLOSE: ended; a settle that cannot enter the provider (the document departed, the cluster poisoned or recovering) leaves it owed for the drain or a later settle |
 
 Any state ends without a word when a PORT_CLOSE arrives or the link ends.
 An end is disentangled by `close()`, a record freed unread giving its
@@ -1779,12 +1779,16 @@ until its document goes.
 to the stream's page's (whose scripts run during its parse and can post
 through `opener` before it is shown); lanes are unique on a link, so one
 of them holds it. The env's `port` may answer that a record waits (the
-engine busy): links keeps it and the records behind it for a later turn.
+engine busy): links keeps it and the records behind it, and asks again
+10 ms later (`LINKS_LATER_MS`, a deadline the page's wait meets), never
+at a bell, since what makes the engine answer so may last.
 At each turn yonder settles the closes owed, retrying one refused for
 memory every 100 ms rather than every pass. A window with no link table
 reads nothing new. The record's line for each link gains `lanes N live,
 N opened, N closed; port records out N, in N; for no lane N; dropped full
-N` (opened: lanes this side gave; closed: PORT_CLOSEs sent and taken).
+N; asked later N` (opened: lanes this side gave; closed: PORT_CLOSEs sent
+and taken; asked later: each time the page answered that a record waits,
+so a stuck one shows as a count that climbs).
 
 **Another version.** HELLO's version is 2. A window started by an opener
 of another version (an older yonder still running after an install)
@@ -1815,14 +1819,18 @@ opened, 2 closed; port records out 1, in 2`, the child `1 opened, 2
 closed; out 2, in 1`). With the PORT record not sent the page stopped at
 `a port went to the window` and the server saw no `/api`; put back and
 rebuilt, `?way=1` passed again, and on the final image (with a frame's
-departure ending its lanes) `?way=2` and `window-open.html` again. Host suites: owl 76,643, links 3,471,
+departure ending its lanes) `?way=2` and `window-open.html` again. Host suites: owl 76,643, links 3,475,
 the clone pack probe 201,522 (203,481 sanitized), the window.open probe
-1,113 (6,571 sanitized), and the DOM suite in full, 703,476 checks
-(1,199,722 sanitized), each 0 failed. The window.open probe covers the post both ways, waiting
+1,122 (6,580 sanitized), and the DOM suite in full, 703,485 checks
+(1,199,731 sanitized), each 0 failed. The window.open probe covers the post both ways, waiting
 messages behind a shipped port, a port inside a port's message, every
 refusal leaving the list as it was, the bound, the stream page standing
 in as a third runtime, a relay, a link ended with lanes live, a drained
 window's closes, a frame holding arrived ports and its departure
-closing them, and every allocation failed in turn. Mutants written and
-checked to apply once and build under `-Werror`, not run: owl 93, links
-149, clone pack 78, window.open 78.
+closing them, a waiting message with no record crossing as a
+messageerror, a close owed when the document departs kept for the drain,
+and every allocation failed in turn; its fake link holds owl's pack
+bound, as yonder's links do. The links suite holds a PORT answered LATER
+to its deadline, with no bell. Mutants written and checked to apply once
+and build under `-Werror`, not run: owl 93, links 154, clone pack 78,
+window.open 80.

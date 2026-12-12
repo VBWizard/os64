@@ -112,6 +112,9 @@ typedef struct LinkSlot {
     uint32_t lanes_given;
     bool ended_told;
     uint64_t lanes_closed, port_out, port_in, port_no_lane, port_full;
+    // The PORT at the head the page answered LATER is not asked again
+    // before `port_later_us` (0: none held); `port_later` counts LATERs.
+    uint64_t port_later_us, port_later;
 } LinkSlot;
 
 // A lane's number is (count << 1) | role, held in 32 bits.
@@ -339,6 +342,9 @@ static void page_pop(LinkSlot *s)
 {
     LinkNode *n = s->page_head;
     bool was_half = s->page_records >= LINKS_RECEIVE_RECORDS / 2 || s->page_bytes >= LINKS_RECEIVE_BYTES / 2;
+    // A PORT held for LATER is the head: its deadline goes with it, taken
+    // or dropped, or the page would be woken for it ever after.
+    s->port_later_us = 0;
     s->page_head = n->next;
     if (!s->page_head) s->page_tail = NULL;
     s->page_records--;
@@ -1787,11 +1793,18 @@ static void apply(LinkSlot *s)
             s->end = LINKS_END_SEVERED;
             break;
         case OWL_PORT: {
+            // What makes the page answer LATER may last (a runtime in a
+            // task, or one that cannot begin one), so the head is asked
+            // again at a deadline links_wake_us gives the page, not at a
+            // bell: a ring would turn the page as fast as it can for as
+            // long as the answer lasts.
+            if (s->port_later_us != 0 && t->now_us < s->port_later_us) return;
             owl_port_t port;
             owl_parse_port(n->bytes, n->length, &port);
             links_port_taken_t how = t->env.port ? t->env.port(t->env.opaque, token_of(s), &port) : LINKS_PORT_NO_LANE;
             if (how == LINKS_PORT_LATER) {
-                t->env.ring(t->env.opaque);
+                s->port_later++;
+                s->port_later_us = t->now_us + (uint64_t)LINKS_LATER_MS * 1000;
                 return;
             }
             s->port_in++;
@@ -1961,6 +1974,7 @@ uint64_t links_wake_us(const links_t *t)
         if (close_owed(s) && s->close_by_us < wake) wake = s->close_by_us;
         uint64_t tell_us = s->told_us + (uint64_t)LINKS_TELL_MS * 1000;
         if (jar_owed(s) && tell_us < wake) wake = tell_us;
+        if (s->port_later_us != 0 && s->port_later_us < wake) wake = s->port_later_us;
     }
     if (t->holding && t->hold_by_us < wake) wake = t->hold_by_us;
     return wake;
@@ -2105,6 +2119,7 @@ static void info_of(const LinkSlot *s, links_info_t *out)
     out->port_in = s->port_in;
     out->port_no_lane = s->port_no_lane;
     out->port_full = s->port_full;
+    out->port_later = s->port_later;
     out->end = s->end;
     out->rule = s->end_rule;
     out->pid = s->row >= 0 && t->rows[s->row].used ? t->rows[s->row].pid : -1;

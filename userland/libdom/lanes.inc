@@ -129,9 +129,16 @@ static os64_dom_link_answer_t lanes_tell(os64_dom_t *dom, os64_dom_link_t link, 
 /* Each owed PORT_CLOSE told, and its lane ended. One the host answers
  * FULL stays owed, to be asked at the next settle, unless the runtime is
  * draining, when it ends all the same: nothing will ask again. Ending a
- * lane can owe another's close (a relay), which this settle tells too. */
+ * lane can owe another's close (a relay), which this settle tells too.
+ * A provider that cannot be entered (its document departed, its cluster
+ * poisoned or recovering) leaves every close owed rather than ending the
+ * lanes untold: the drain that follows a departure or a poisoning tells
+ * them, and a settle after the recovery does. A runtime with no provider
+ * has no link to tell, and its lanes end. */
 static void lanes_settle(DLanes *t, os64_dom_t *dom, bool draining)
 {
+    os64_dom_t *provider = lanes_provider(dom);
+    if (!draining && provider != NULL && !d_delivery_active(provider)) return;
     for (DLane *e = t->first; e != NULL; e = e->next) e->tried = false;
     while (t->owed != 0) {
         DLane *e = t->first;
@@ -199,9 +206,11 @@ typedef struct {
 } DWaitingPack;
 
 /* A waiting message packed as a PORT_POST of the lane its port takes. A
- * message whose bytes made no record (os64_dom_port_message) goes as no
- * bytes, which the other side's unpack refuses: a messageerror there, as
- * here. */
+ * message whose bytes made no record (os64_dom_port_message) goes as one
+ * byte, LANE_NO_RECORD: a PORT's pack is never empty (owl's rule). No
+ * unpack takes that byte and the slot scan finds no lane in it, so the
+ * other side queues a messageerror, as this side would have. */
+#define LANE_NO_RECORD 0u
 static bool waiting_pack(void *opaque, DMessage *message)
 {
     DWaitingPack *w = opaque;
@@ -210,10 +219,14 @@ static bool waiting_pack(void *opaque, DMessage *message)
     *record = (os64_dom_port_record_t){.lane = w->lane};
     if (message->clone != NULL) {
         record->pack = d_clone_pack(w->ctx, message->clone, NULL, &record->pack_length);
-        if (record->pack == NULL) {
-            w->failed = true;
-            return false;
-        }
+    } else if ((record->pack = os64_malloc(1)) != NULL) {
+        record->pack[0] = LANE_NO_RECORD;
+        record->pack_length = 1;
+    }
+    if (record->pack == NULL) {
+        if (message->clone == NULL) d_error(w->ctx, "QuotaExceededError", "DOM message quota exceeded");
+        w->failed = true;
+        return false;
     }
     w->made++;
     return true;
