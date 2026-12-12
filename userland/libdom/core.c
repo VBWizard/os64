@@ -1789,6 +1789,9 @@ static void binding_drain(os64_dom_t *dom)
     d_event_drain(dom);
     d_timer_drain(dom);
     d_message_drain(dom);
+    /* A binding in a cluster shares the cluster's lanes, which end with
+     * the cluster; its own end here, told on links that live on. */
+    if (dom->cluster == NULL) d_lanes_drain(&dom->lanes, dom);
     d_idle_drain(dom);
     d_animation_drain(dom);
     d_web_animations_drain(dom);
@@ -1836,6 +1839,7 @@ static void binding_free(os64_dom_t *dom)
      * after the engine's destruction; a binding freed before it keeps a
      * live handle from reaching freed memory. */
     d_handles_drain(&dom->handles);
+    d_lanes_free(&dom->lanes);
     for (DQuery *query = dom->queries; query != NULL;) {
         DQuery *next = query->next;
         d_query_free(dom, query);
@@ -1915,6 +1919,8 @@ void os64_dom_cluster_drain(os64_dom_cluster_t *cluster)
     d_context_release_frames(cluster, NULL);
     for (size_t i = 0; i < cluster->count; ++i)
         binding_drain(cluster->members[i]);
+    /* After every member's ports, so each pair a page kept owes its close. */
+    d_lanes_drain(&cluster->lanes, cluster->count != 0 ? cluster->members[0] : NULL);
     for (DBrowsingContext *context = cluster->contexts; context; context = context->registry_next)
         d_handles_drain(&context->handles);
 }
@@ -1930,6 +1936,7 @@ void os64_dom_cluster_free(os64_dom_cluster_t *cluster)
      * Keep all ledger descriptors until the native sweeps are finished. */
     for (size_t i = 0; i < cluster->count; ++i) binding_free(cluster->members[i]);
     for (size_t i = 0; i < cluster->count; ++i) os64_free(cluster->members[i]);
+    d_lanes_free(&cluster->lanes);
     d_navigation_authority_free(cluster);
     for (DBrowsingContext *context = cluster->contexts; context;) {
         DBrowsingContext *next = context->registry_next;

@@ -20,8 +20,9 @@ typedef DUnpackRefusal PackRefusal;
 #define PR_VIEW D_UNPACK_VIEW
 #define PR_CHILD D_UNPACK_CHILD
 #define PR_SHAPE D_UNPACK_SHAPE
+#define PR_LANE D_UNPACK_LANE
 static const char *const kPackRules[] = {"none", "too long", "header", "short", "varint", "bound", "tag", "text",
-                                         "key", "reference", "view", "child", "shape"};
+                                         "key", "reference", "view", "child", "shape", "lane"};
 #define PACK_MAX ((size_t)D_CLONE_PACK_MAX)
 /* The engine both fixtures run with: the cases at the bounds hold a 16 MiB
  * buffer, a million-item record or a 200,000-deep graph. */
@@ -98,7 +99,7 @@ static PackSent pack_send_cut(DomFixture *f, PackCut cut, size_t at)
         size_t binding_before = dom_attempts, engine_before = attempts;
         if (cut == PACK_CUT_BINDING) cut_arm(&binding_cut, dom_attempts + at);
         if (cut == PACK_CUT_ENGINE) cut_arm(&engine_cut, attempts + at);
-        uint8_t *bytes = d_clone_pack(ctx, clone, &sent.length);
+        uint8_t *bytes = d_clone_pack(ctx, clone, NULL, &sent.length);
         cut_disarm(&binding_cut);
         cut_disarm(&engine_cut);
         sent.pack_allocations = dom_attempts - binding_before;
@@ -138,9 +139,9 @@ static PackRefusal pack_probe(DomFixture *f, JSContext *ctx, const uint8_t *byte
     PackRefusal refusal = {D_UNPACK_NONE, 0};
     *threw = false;
     if (value != NULL) *value = JS_UNDEFINED;
-    DClone *clone = d_clone_unpack(f->binding, ctx, bytes, length, &refusal);
+    DClone *clone = d_clone_unpack(f->binding, ctx, bytes, length, NULL, &refusal);
     if (clone == NULL) {
-        check(refusal.rule > PR_NONE && refusal.rule <= PR_SHAPE && !JS_HasException(ctx),
+        check(refusal.rule > PR_NONE && refusal.rule <= PR_LANE && !JS_HasException(ctx),
               "clone pack: a refused pack names its rule and throws nothing");
         if (refusal.rule == PR_NONE) {
             char name[64];
@@ -151,7 +152,7 @@ static PackRefusal pack_probe(DomFixture *f, JSContext *ctx, const uint8_t *byte
     }
     check(refusal.rule == PR_NONE, "clone pack: a pack taken names no rule");
     size_t again_length;
-    uint8_t *again = d_clone_pack(ctx, clone, &again_length);
+    uint8_t *again = d_clone_pack(ctx, clone, NULL, &again_length);
     bool same = again != NULL && again_length == length && memcmp(again, bytes, length) == 0;
     if (!same) fprintf(stderr, "clone pack: a pack taken packs again to %zu bytes, not its own %zu\n",
                        again != NULL ? again_length : 0, length);
@@ -184,7 +185,7 @@ static bool pack_receive(DomFixture *f, const char *name, const uint8_t *bytes, 
     PackRefusal refusal = pack_probe(f, ctx, bytes, length, true, &copy, &threw);
     bool taken = refusal.rule == PR_NONE && !threw;
     if (!taken) fprintf(stderr, "clone pack %s: refused (%s at %zu) or threw on read\n", name,
-                        (unsigned)refusal.rule <= PR_SHAPE ? kPackRules[refusal.rule] : "?", refusal.at);
+                        (unsigned)refusal.rule <= PR_LANE ? kPackRules[refusal.rule] : "?", refusal.at);
     check(taken, name);
     JSValue global = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, global, "got", taken ? copy : JS_UNDEFINED);
@@ -517,6 +518,9 @@ static const PackForged kPackForged[] = {
        TWO "\x17\x02\x00\x81\x80\xfc\x07" "\x16\x01\x00\xff\xff\xff\xff\x07", PR_BOUND, 13),
     PF("a view past a resizable buffer's max", TWO "\x17\x02\x00\x05" "\x16\x01\x00\x04", PR_VIEW, 10),
     PF("a view over a number", TWO "\x17\x02\x00\x00" "\x00", PR_CHILD, 10),
+    PF("a port's slot in a pack that came by no link", "OCP1\x01\x01" "\x02\x02\x00\x00\x00" "\x00", PR_LANE, 6),
+    PF("a port's slot cut", "OCP1\x01\x01" "\x02\x02\x00", PR_SHORT, 7),
+    PF("a slot of flags 3", "OCP1\x01\x01" "\x03\x00\x00" "\x00", PR_TAG, 6),
     PF("a view over a map", TWO "\x17\x02\x00\x00" "\x18\x00", PR_CHILD, 10),
     PF("a view over a blob", TWO "\x17\x02\x00\x00" "\x1b\x00\x00\x00", PR_CHILD, 10),
     PF("a view at 2^31 with no length", TWO "\x17\x02\x80\x80\x80\x80\x08\x00" "\x16\x01\x00\xff\xff\xff\xff\x07",
@@ -610,7 +614,7 @@ static void pack_forged_one(DomFixture *f, const char *name, const uint8_t *lite
     bool right = (int)refusal.rule == rule && (rule == PR_NONE ? threw == read_throws : refusal.at == at);
     if (!right)
         fprintf(stderr, "%s: %s at %zu%s, wanted %s at %zu\n", name,
-                (unsigned)refusal.rule <= PR_SHAPE ? kPackRules[refusal.rule] : "?", refusal.at,
+                (unsigned)refusal.rule <= PR_LANE ? kPackRules[refusal.rule] : "?", refusal.at,
                 threw ? " (its read threw)" : "", kPackRules[rule], at);
     check(right, name);
     free(bytes);
@@ -765,10 +769,23 @@ typedef struct {
     size_t probes, refused, taken, threw;
 } PackCorpusCount;
 
+static void pack_lane_count(void *opaque, uint32_t lane)
+{
+    (void)lane;
+    (*(size_t *)opaque)++;
+}
+
 static void pack_mutant(DomFixture *f, const uint8_t *bytes, size_t length, PackCorpusCount *count)
 {
     bool threw;
     PackRefusal refusal = pack_probe_task(f, bytes, length, &threw);
+    /* The host's slot scan agrees with every pack the unpack took: its
+     * slots read whole, and none is a port's (none came by a link here). */
+    if (refusal.rule == PR_NONE) {
+        size_t lanes = 0;
+        check(d_clone_pack_lanes(bytes, length, 0, pack_lane_count, &lanes) == OS64_DOM_PACK_LANES_OK && lanes == 0,
+              "clone pack corpus: the slot scan reads a pack the unpack took");
+    }
     count->probes++;
     if (refusal.rule != PR_NONE) count->refused++;
     else if (threw) count->threw++;
@@ -858,6 +875,99 @@ static void dom_clone_pack_round_trips(void)
     fixture_free(&b);
 }
 
+/* ── Ports' slots: a pack that crosses a link (WO.6) ────────────────── */
+
+typedef struct {
+    uint32_t lanes[4];
+    size_t count;
+} PackLanes;
+
+static void pack_lane_keep(void *opaque, uint32_t lane)
+{
+    PackLanes *l = opaque;
+    if (l->count < 4) l->lanes[l->count] = lane;
+    l->count++;
+}
+
+/* One probe of `bytes` as a pack from link 1, the sender's bit 0: taken,
+ * the lanes it opened match the scan's; refused, the scan says the slots
+ * broke or the lane's rule did, or the refusal was the items'. Every lane
+ * it opened is ended before the next, so none is live twice. */
+static void pack_lane_probe(DomFixture *f, const uint8_t *bytes, size_t length, PackCorpusCount *count)
+{
+    JSContext *ctx = pack_task(f);
+    if (ctx == NULL) return;
+    DLaneSource source = {.link = 1, .introducer = 0};
+    PackRefusal refusal;
+    DClone *clone = d_clone_unpack(f->binding, ctx, bytes, length, &source, &refusal);
+    PackLanes scanned = {0};
+    os64_dom_pack_lanes_t scan = d_clone_pack_lanes(bytes, length, 0, pack_lane_keep, &scanned);
+    size_t live = os64_dom_lanes_live(f->binding, 1);
+    count->probes++;
+    if (clone != NULL) {
+        count->taken++;
+        check(scan == OS64_DOM_PACK_LANES_OK && scanned.count == live && d_clone_port_slots(clone) >= live,
+              "clone pack lanes: a pack taken opened the lanes the scan names");
+        d_clone_free(JS_GetRuntime(ctx), clone);
+    } else {
+        count->refused++;
+        check(live == 0, "clone pack lanes: a pack refused leaves no lane open");
+        if (refusal.rule == PR_LANE) check(scan != OS64_DOM_PACK_LANES_OK || scanned.count != 0,
+                                           "clone pack lanes: a lane's refusal is a pack with a lane");
+    }
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    pack_task_end(f);
+    d_lanes_drain(d_lanes(f->binding), NULL);
+}
+
+static void dom_clone_pack_lane_cases(void)
+{
+    DomFixture f = pack_fixture();
+    if (!fixture_ready(&f)) return;
+    /* Two ports' slots, lanes 2 and 4, and a value of undefined. */
+    static const uint8_t two[] = "OCP1\x02\x01" "\x02\x02\x00\x00\x00" "\x02\x04\x00\x00\x00" "\x00";
+    PackLanes scanned = {0};
+    check(d_clone_pack_lanes(two, sizeof(two) - 1, 0, pack_lane_keep, &scanned) == OS64_DOM_PACK_LANES_OK &&
+          scanned.count == 2 && scanned.lanes[0] == 2 && scanned.lanes[1] == 4,
+          "clone pack lanes: the scan names each lane in slot order");
+    check(d_clone_pack_lanes(two, sizeof(two) - 1, 1, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_RULE,
+          "clone pack lanes: a lane without the sender's bit breaks the rule");
+    static const uint8_t zero[] = "OCP1\x01\x01" "\x02\x00\x00\x00\x00" "\x00";
+    check(d_clone_pack_lanes(zero, sizeof(zero) - 1, 0, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_RULE,
+          "clone pack lanes: lane 0 breaks the rule");
+    check(d_clone_pack_lanes(two, 9, 0, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_BROKEN &&
+          d_clone_pack_lanes(NULL, 0, 0, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_BROKEN,
+          "clone pack lanes: slots cut short are broken");
+    JSContext *ctx = pack_task(&f);
+    if (ctx != NULL) {
+        DLaneSource source = {.link = 1, .introducer = 0};
+        PackRefusal refusal;
+        DClone *clone = d_clone_unpack(f.binding, ctx, two, sizeof(two) - 1, &source, &refusal);
+        check(clone != NULL && d_clone_port_slots(clone) == 2 && os64_dom_lanes_live(f.binding, 1) == 2,
+              "clone pack lanes: an unpack from a link opens each lane");
+        DClone *twice = d_clone_unpack(f.binding, ctx, two, sizeof(two) - 1, &source, &refusal);
+        check(twice == NULL && refusal.rule == PR_LANE && refusal.at == 6 && os64_dom_lanes_live(f.binding, 1) == 2,
+              "clone pack lanes: a lane live already is refused, and the lanes before it end unsaid");
+        if (clone != NULL) d_clone_free(JS_GetRuntime(ctx), clone);
+        check(os64_dom_lanes_live(f.binding, 1) == 0 && os64_dom_lanes_owed(f.binding) == 2,
+              "clone pack lanes: a record freed unread gives its ports up, each lane's close owed");
+        pack_task_end(&f);
+        d_lanes_drain(d_lanes(f.binding), NULL);
+    }
+    /* Every cut and change of the two-port pack, the scan beside the unpack. */
+    PackCorpusCount count = {0};
+    uint8_t copy[sizeof(two) - 1];
+    for (size_t cut = 0; cut < sizeof(copy); cut++) pack_lane_probe(&f, two, cut, &count);
+    for (size_t at = 0; at < sizeof(copy); at++)
+        for (unsigned v = 0; v < 256; v += 17) {
+            memcpy(copy, two, sizeof(copy));
+            copy[at] = (uint8_t)v;
+            pack_lane_probe(&f, copy, sizeof(copy), &count);
+        }
+    printf("clone pack lanes: %zu probes, %zu refused, %zu taken\n", count.probes, count.refused, count.taken);
+    fixture_free(&f);
+}
+
 static void dom_clone_pack_cases(void)
 {
     dom_clone_pack_round_trips();
@@ -866,6 +976,7 @@ static void dom_clone_pack_cases(void)
         s_pack_sent[i] = (PackSent){0};
     }
     dom_clone_pack_forged_cases();
+    dom_clone_pack_lane_cases();
 }
 
 /* ── The allocation sweeps ───────────────────────────────────────────── */
@@ -898,7 +1009,7 @@ static size_t pack_sweep_unpack(const uint8_t *bytes, size_t length, size_t at, 
         PackRefusal refusal;
         size_t before = attempts;
         if (at != 0) cut_arm(&engine_cut, attempts + at);
-        DClone *clone = d_clone_unpack(b.binding, ctx, bytes, length, &refusal);
+        DClone *clone = d_clone_unpack(b.binding, ctx, bytes, length, NULL, &refusal);
         cut_disarm(&engine_cut);
         points = attempts - before;
         /* The engine may survive a refusal it can do without (a string's
@@ -907,7 +1018,7 @@ static size_t pack_sweep_unpack(const uint8_t *bytes, size_t length, size_t at, 
                                    : refusal.rule == PR_NONE && !JS_HasException(ctx);
         if (clone != NULL && at != 0) {
             size_t again_length;
-            uint8_t *again = d_clone_pack(ctx, clone, &again_length);
+            uint8_t *again = d_clone_pack(ctx, clone, NULL, &again_length);
             right = right && again != NULL && again_length == length && memcmp(again, bytes, length) == 0;
             if (again != NULL) d_clone_pack_free(again);
         }

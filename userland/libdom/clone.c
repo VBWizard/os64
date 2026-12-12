@@ -159,6 +159,11 @@ JSValueConst d_clone_port(const DClone *clone, size_t slot)
                                                                             : JS_UNDEFINED;
 }
 
+void d_clone_unsend(DClone *clone, size_t slot)
+{
+    if (slot < d_clone_port_slots(clone)) clone->transfers[slot].sent = false;
+}
+
 void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark)
 {
     for (size_t i = 0; i < d_clone_port_slots(clone); i++) {

@@ -146,6 +146,18 @@ struct DMessage {
     const char *kind;
 };
 
+/* A post to another window (§ A PORT CROSSES A LINK): the ask, its verb,
+ * origins and lane filled in by the door, and who carries it, a handle's
+ * holder or the posting port's binding. */
+typedef struct {
+    DHandle *handle;
+    os64_dom_t *provider;
+    os64_dom_link_t link;
+    os64_dom_link_ask_t ask;
+} DFarPost;
+static int far_post(os64_dom_t *dom, JSContext *ctx, DFarPost *post, DClone *clone, const JSValue *transfer,
+                    size_t count);
+
 static uint64_t now_ms(const os64_dom_t *dom)
 {
     return d_host_now_ms(dom);
@@ -369,12 +381,12 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
 /* postMessage through a handle (window_open.inc): HTML's window post message
  * steps with the target window in another program. The arguments are
  * converted as d_window_post_message converts them; the message is written
- * and packed here and the pack handed to the host as the link's POST, and
- * the transfer list is detached only once the host has taken it, so a
- * refusal anywhere leaves it as it was. A MessagePort cannot cross a link
- * (DEBTS.md): one in the transfer list refuses before the value is read. A
- * drained handle, or a link not live, answers nothing; a link whose queue
- * is full refuses with QuotaExceededError. */
+ * here and posted by far_post's steps (§ A PORT CROSSES A LINK): its ports
+ * given lanes, packed, handed to the host as the link's POST, and the
+ * transfer list detached only once the host has taken it, so a refusal
+ * anywhere leaves it as it was. A drained handle, or a link not live,
+ * answers nothing; a link whose queue is full refuses with
+ * QuotaExceededError. */
 JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JSValueConst *argv)
 {
     if (argc < 1) return JS_ThrowTypeError(ctx, "postMessage needs a message");
@@ -412,39 +424,21 @@ JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JS
         (scratch.target == NULL || !way_origin_serialize(scratch.target, target_text, sizeof(target_text))))
         os64_strcopy(target_text, sizeof(target_text), "null");
     d_free(reader, scratch.target);
-    for (size_t i = 0; converted > 0 && i < count; i++)
-        if (d_port_state(transfer[i]) != 0) {
-            d_error(ctx, "DataCloneError", "A MessagePort cannot be sent to another window");
-            converted = -1;
-        }
     /* A link not live answers nothing, as a window whose document left does. */
     if (converted > 0 && !d_handle_live(h)) converted = 0;
     DClone *clone = converted > 0 ? d_clone_write(reader, ctx, argv[0], transfer, count) : NULL;
     if (converted > 0 && clone == NULL) converted = -1;
     /* Serialization can run getters that retire either binding. */
     if (converted > 0) converted = post_live(poster, reader, reader, ctx);
-    size_t length = 0;
-    uint8_t *pack = converted > 0 ? d_clone_pack(ctx, clone, &length) : NULL;
-    if (converted > 0 && pack == NULL) converted = -1;
     if (converted > 0) {
         way_origin_t origin;
         char origin_text_out[WAY_ORIGIN_TEXT_MAX];
         message_origin(poster, &origin);
         if (!way_origin_serialize(&origin, origin_text_out, sizeof(origin_text_out)))
             os64_strcopy(origin_text_out, sizeof(origin_text_out), "null");
-        os64_dom_link_ask_t ask = {.verb = OS64_DOM_LINK_POST, .origin = origin_text_out,
-                                   .target_origin = target_text, .pack = pack, .pack_length = length};
-        os64_dom_link_answer_t answer = d_handle_tell(h, &ask);
-        if (answer == OS64_DOM_LINK_OK) {
-            /* The host owns the pack now. */
-            d_clone_detach(ctx, clone, transfer, count);
-        } else {
-            d_clone_pack_free(pack);
-            if (answer == OS64_DOM_LINK_FULL) {
-                d_error(ctx, "QuotaExceededError", "The other window's messages are not being taken");
-                converted = -1;
-            }
-        }
+        DFarPost post = {.handle = h, .link = d_handle_link(h),
+                         .ask = {.verb = OS64_DOM_LINK_POST, .origin = origin_text_out, .target_origin = target_text}};
+        converted = far_post(reader, ctx, &post, clone, transfer, count);
     }
     d_clone_free(reader->engine, clone);
     d_sequence_free(ctx, transfer, count);
@@ -481,6 +475,10 @@ static JSValue message_make(os64_dom_t *dom, JSContext *ctx, void *arg)
     bool port = !JS_IsUndefined(message->port);
     const char *origin = port ? "" : message->origin;
     JSValueConst source = port ? JS_NULL : message->source;
+    /* A message that came down a lane as bytes no record could be made of
+     * (os64_dom_port_message) is a messageerror. */
+    if (message->clone == NULL)
+        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED);
     /* The ports the message carries arrive with the copy and are its
      * event's ports, entangled only once the event exists: a refusal
      * before then frees the record, which gives them up. */
@@ -585,7 +583,37 @@ typedef struct DPort {
     DMessage *pending, *pending_last;
     size_t pending_ports;
     struct DPort *previous, *next;      /* weak membership in dom->ports */
+    /* A FAR port (§ A PORT CROSSES A LINK): the stand-in for an end in
+     * another window, whose lane this is. It is never listed, never
+     * started and never queued on, and no script holds it; what reaches it
+     * goes down the lane. NULL for every other port, and for a far one
+     * once its lane has ended. */
+    DLane *far;
 } DPort;
+
+/* A lane's state (§ A PORT CROSSES A LINK has the table). */
+enum { L_RESERVED, L_SHIPPED, L_LANDING, L_LANDED, L_CLOSE_OWED };
+
+struct DLane {
+    DLane *next;
+    DLanes *table;
+    os64_dom_link_t link;
+    uint32_t lane;
+    uint8_t state;
+    bool tried;                 /* its PORT_CLOSE answered FULL at this settle */
+    /* The far port, held while the lane is live; JS_UNDEFINED for a lane
+     * closed as it arrived (past OS64_DOM_LANES_MAX). */
+    JSValue proxy;
+};
+
+/* Its PORT_CLOSE owed: a store, since a disentangle runs inside a
+ * collection, where the host may not be called. */
+static void lane_owe(DLane *entry)
+{
+    if (entry->state == L_CLOSE_OWED) return;
+    entry->state = L_CLOSE_OWED;
+    entry->table->owed++;
+}
 
 typedef struct {
     JSValue port1, port2;
@@ -658,12 +686,15 @@ static void port_unlist(DPort *p)
  * here, and the engine, which frees nothing at a count of zero while it
  * removes cycles (quickjs.c __JS_FreeValueRT, the
  * JS_GC_PHASE_REMOVE_CYCLES test), leaves it and what waits on it to the
- * next collection. */
+ * next collection. A pair with a far end owes its lane's PORT_CLOSE: the
+ * window at the other end loses this end. */
 static void port_disentangle(JSRuntime *rt, DPort *p)
 {
     DPort *other = port_of(p->partner);
     JSValue partner = p->partner;
     p->partner = JS_UNDEFINED;
+    if (p->far != NULL) lane_owe(p->far);
+    if (other != NULL && other->far != NULL) lane_owe(other->far);
     if (other != NULL) {
         JSValue back = other->partner;
         other->partner = JS_UNDEFINED;
@@ -769,6 +800,8 @@ void d_port_land(JSContext *ctx, JSValueConst sent, JSValueConst arrived)
         JSValue old = other->partner;
         other->partner = JS_DupValue(ctx, arrived);
         JS_FreeValue(ctx, old);
+        /* A port that came by a link has reached the page. */
+        if (other->far != NULL && other->far->state == L_LANDING) other->far->state = L_LANDED;
     }
     a->pending = s->pending;
     a->pending_last = s->pending_last;
@@ -805,6 +838,9 @@ void d_message_cancel(os64_dom_t *dom)
     messages_free(dom, work);
 }
 
+/* The page's ports leave its list; one whose partner is far is
+ * disentangled, so the window at the other end hears its PORT_CLOSE: its
+ * document is going, and nothing will be posted on it again. */
 void d_message_drain(os64_dom_t *dom)
 {
     d_message_cancel(dom);
@@ -812,6 +848,8 @@ void d_message_drain(os64_dom_t *dom)
         DPort *p = dom->ports;
         dom->ports = p->next;
         p->previous = p->next = NULL;
+        DPort *partner = port_of(p->partner);
+        if (partner != NULL && partner->far != NULL) port_disentangle(dom->engine, p);
     }
 }
 
@@ -837,6 +875,9 @@ static void port_finalizer(JSRuntime *rt, JSValue value)
     if (p == NULL) return;
     os64_dom_t *dom = p->dom;
     port_unlist(p);
+    /* A lane's table holds its far port until the lane ends, so only an
+     * engine freed with lanes undrained finalizes one still named. */
+    if (p->far != NULL) p->far->proxy = JS_UNDEFINED;
     DMessage *work = pending_take(p, NULL);
     JS_FreeValueRT(rt, p->partner);
     d_event_target_finalize(rt, &p->target);
@@ -879,6 +920,19 @@ static JSValue port_new(os64_dom_t *dom, JSContext *ctx)
 }
 
 enum { P_POST, P_START, P_CLOSE };
+
+/* A message reaches a port: the window's queue once it has started, its
+ * own list until then or while it is in flight. */
+static void port_deliver(JSContext *ctx, JSValueConst receiver, DPort *target, DMessage *message)
+{
+    if (target->started) {
+        message->port = JS_DupValue(ctx, receiver);
+        message_enqueue(target->dom, message);
+    } else pending_append(target, message);
+}
+
+static JSValue port_post_far(os64_dom_t *dom, JSContext *ctx, DPort *p, JSValueConst value, JSValue *transfer,
+                             size_t count);
 
 /* WebIDL's overload resolution between a sequence and a dictionary: an
  * object with an @@iterator is the sequence (an array, a Set, any
@@ -942,6 +996,10 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         } else if (same_object(transfer[i], p->partner)) doomed = true;
     }
     if (converted == 0 && !d_require_active(dom, ctx)) converted = -1;
+    /* A partner in another window: the message crosses its lane, by the
+     * steps a handle's post takes (§ A PORT CROSSES A LINK). */
+    DPort *partner = converted == 0 && !doomed ? port_of(p->partner) : NULL;
+    if (partner != NULL && partner->far != NULL) return port_post_far(dom, ctx, p, argv[0], transfer, count);
     /* The node first, so a quota refusal detaches nothing; then the message
      * written and the transfer list detached and shipped, which happens
      * even with no port to receive it, as the standard serializes it all
@@ -967,8 +1025,10 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
      * landed is the port it landed as. */
     JSValue receiver = p->partner;
     DPort *target = port_of(receiver);
+    /* A partner a getter sent to another window meanwhile is far now:
+     * the message is dropped, as one to a closed partner is. */
     live = live && message != NULL && !p->closed && !p->shipped && target != NULL && !target->closed &&
-           (target->shipped || d_delivery_active(target->dom));
+           target->far == NULL && (target->shipped || d_delivery_active(target->dom));
     if (clone == NULL || !live) {
         d_free(dom, message);
         if (clone != NULL) d_clone_free(dom->engine, clone);
@@ -976,10 +1036,7 @@ static JSValue port_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     }
     *message = (DMessage){.clone = clone, .source = JS_UNDEFINED, .port = JS_UNDEFINED, .target_kind = T_ANY,
                           .posted = posted};
-    if (target->started) {
-        message->port = JS_DupValue(ctx, receiver);
-        message_enqueue(target->dom, message);
-    } else pending_append(target, message);
+    port_deliver(ctx, receiver, target, message);
     return JS_UNDEFINED;
 }
 
@@ -1130,3 +1187,5 @@ int d_message_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     return d_event_handler(dom, ctx, global, D_EVENT_MESSAGE) < 0 ||
            d_event_handler(dom, ctx, global, D_EVENT_MESSAGEERROR) < 0 ? -1 : 0;
 }
+
+#include "lanes.inc"

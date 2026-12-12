@@ -9,12 +9,21 @@
 
 #define WO_WINDOWS 3
 #define WO_SLOTS 6
+/* The posts a link holds before it answers FULL, unless a case raises
+ * `cap`; a PORT_CLOSE is held to no bound, as links.c holds it. */
 #define WO_QUEUE 2
+#define WO_RECORDS 200
+
+/* What the fake link carries, each in order: a window's message, a port's
+ * message on a lane (PORT_POST), a lane's close. */
+enum { WO_MESSAGE, WO_PORT, WO_CLOSE };
 
 typedef struct {
+    uint8_t kind;
     uint8_t *pack;
     size_t length;
-    unsigned to;
+    unsigned to, from;
+    uint32_t lane;
     os64_dom_link_t token;
     char origin[WAY_ORIGIN_TEXT_MAX], target[WAY_ORIGIN_TEXT_MAX];
 } WoMessage;
@@ -23,6 +32,7 @@ typedef struct {
     bool used, closed, hello;
     uint8_t generation;
     unsigned opener, opened;
+    uint32_t lanes[2];         /* lanes given by each side: the opener's, the opened window's */
     char name[64];
 } WoLink;
 
@@ -37,8 +47,15 @@ typedef struct {
 typedef struct {
     WoWindow windows[WO_WINDOWS];
     WoLink links[WO_SLOTS];
-    WoMessage queue[WO_QUEUE];
-    unsigned queued;
+    WoMessage queue[WO_RECORDS];
+    unsigned queued, cap;
+    /* The lanes: `no_lane` makes the host give none; `close_full` answers
+     * a PORT_CLOSE FULL; `stream` (a window, or -1) is asked for a PORT
+     * the window it went to holds no lane for. */
+    bool no_lane, close_full;
+    int stream;
+    unsigned lane_asks, port_posts, port_closes, followed, closed_back, broken;
+    unsigned port_delivered, port_errors, port_relayed, port_dropped, port_no_lane, port_full, closes_for_no_lane;
     int open_to;
     unsigned opens, unlinked, closes, focuses, navigates, disowns, ended, close_selfs, posts;
     unsigned heard_messages, heard_errors;
@@ -99,28 +116,69 @@ static os64_dom_link_t wo_open(void *opaque, os64_dom_t *source, os64_dom_contex
     return OS64_DOM_NO_LINK;
 }
 
+/* The posts waiting, which `cap` bounds. */
+static unsigned wo_posts_waiting(void)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < wo.queued; i++) n += wo.queue[i].kind != WO_CLOSE;
+    return n;
+}
+
+static WoMessage *wo_record(unsigned k, WoLink *link, os64_dom_link_t token, uint8_t kind)
+{
+    if (wo.queued == WO_RECORDS) abort();
+    WoMessage *m = &wo.queue[wo.queued++];
+    *m = (WoMessage){.kind = kind, .token = token, .from = k, .to = k == link->opener ? link->opened : link->opener};
+    return m;
+}
+
+/* A side's role on a link: the low bit of every lane it gives. */
+static uint8_t wo_role(const WoLink *link, unsigned k) { return k == link->opener ? 0 : 1; }
+
 static os64_dom_link_answer_t wo_link_ask(void *opaque, os64_dom_link_t token, const os64_dom_link_ask_t *ask)
 {
     unsigned k = wo_window(opaque);
     WoLink *link = wo_link(token);
     if (!link || link->closed) return OS64_DOM_LINK_CLOSED;
     switch (ask->verb) {
-    case OS64_DOM_LINK_POST: {
-        if (wo.nested) {
+    case OS64_DOM_LINK_POST:
+    case OS64_DOM_LINK_PORT_POST: {
+        if (wo.nested && ask->verb == OS64_DOM_LINK_POST) {
             os64_js_outcome_t out;
             os64_dom_window_message_t m = {.origin = ask->origin, .target_origin = "*", .pack = ask->pack,
                                            .pack_length = ask->pack_length};
             wo.nested_arrival = os64_dom_window_message(wo.windows[k].dom, token, &m, NULL, &out);
         }
-        if (wo.queued == WO_QUEUE) return OS64_DOM_LINK_FULL;
-        WoMessage *m = &wo.queue[wo.queued++];
-        *m = (WoMessage){.pack = ask->pack, .length = ask->pack_length, .token = token,
-                         .to = k == link->opener ? link->opened : link->opener};
-        snprintf(m->origin, sizeof(m->origin), "%s", ask->origin);
-        snprintf(m->target, sizeof(m->target), "%s", ask->target_origin);
-        wo.posts++;
+        /* All of it, or none. */
+        if (wo_posts_waiting() + 1 + ask->follow_count > (wo.cap ? wo.cap : WO_QUEUE)) return OS64_DOM_LINK_FULL;
+        WoMessage *m = wo_record(k, link, token, ask->verb == OS64_DOM_LINK_POST ? WO_MESSAGE : WO_PORT);
+        m->pack = ask->pack;
+        m->length = ask->pack_length;
+        m->lane = ask->lane;
+        if (ask->verb == OS64_DOM_LINK_POST) {
+            snprintf(m->origin, sizeof(m->origin), "%s", ask->origin);
+            snprintf(m->target, sizeof(m->target), "%s", ask->target_origin);
+            wo.posts++;
+        } else wo.port_posts++;
+        for (size_t i = 0; i < ask->follow_count; i++) {
+            WoMessage *f = wo_record(k, link, token, WO_PORT);
+            f->pack = ask->follow[i].pack;
+            f->length = ask->follow[i].pack_length;
+            f->lane = ask->follow[i].lane;
+            wo.followed++;
+        }
         return OS64_DOM_LINK_OK;
     }
+    case OS64_DOM_LINK_LANE:
+        wo.lane_asks++;
+        if (wo.no_lane) return OS64_DOM_LINK_OK;
+        *ask->new_lane = ++link->lanes[wo_role(link, k)] << 1 | wo_role(link, k);
+        return OS64_DOM_LINK_OK;
+    case OS64_DOM_LINK_PORT_CLOSE:
+        if (wo.close_full) return OS64_DOM_LINK_FULL;
+        wo_record(k, link, token, WO_CLOSE)->lane = ask->lane;
+        wo.port_closes++;
+        return OS64_DOM_LINK_OK;
     case OS64_DOM_LINK_CLOSE:
         /* Counted from either side; only the opener's closes. */
         wo.closes++;
@@ -182,18 +240,133 @@ static void wo_provide(os64_dom_t *dom, unsigned k)
     os64_dom_set_windows(dom, &windows);
 }
 
-/* The first message waiting, taken by its window; the pack freed. */
-static os64_dom_arrival_t wo_deliver(os64_dom_arrival_refusal_t *refusal)
+/* The host's close of a lane it heard of and never opened: a PORT_CLOSE
+ * back to the window that named it. */
+typedef struct {
+    unsigned k;
+    WoLink *link;
+    os64_dom_link_t token;
+} WoBack;
+
+static void wo_close_back(void *opaque, uint32_t lane)
 {
+    WoBack *b = opaque;
+    wo_record(b->k, b->link, b->token, WO_CLOSE)->lane = lane;
+    wo.closed_back++;
+}
+
+static void wo_lane_count(void *opaque, uint32_t lane)
+{
+    (void)lane;
+    (*(unsigned *)opaque)++;
+}
+
+/* A pack that broke a lane's rule: the host breaks the link, and each
+ * side's lanes on it end unsaid. */
+static void wo_break(os64_dom_link_t token)
+{
+    WoLink *link = wo_link(token);
+    if (!link) return;
+    link->closed = true;
+    wo.broken++;
+    os64_dom_link_ended(wo.windows[link->opener].dom, token);
+    os64_dom_link_ended(wo.windows[link->opened].dom, token);
+}
+
+static void wo_unread(const WoMessage *m, bool lane_rule)
+{
+    WoLink *link = wo_link(m->token);
+    if (!link) return;
+    if (lane_rule) {
+        wo_break(m->token);
+        return;
+    }
+    WoBack back = {.k = m->to, .link = link, .token = m->token};
+    if (os64_dom_pack_lanes(m->pack, m->length, wo_role(link, m->from), wo_close_back, &back) ==
+        OS64_DOM_PACK_LANES_RULE)
+        wo_break(m->token);
+}
+
+/* The first record waiting, taken as yonder's turn takes it; the pack
+ * freed. A message's arrival is the answer; a PORT's answer is counted,
+ * and tried at `stream` when the window holds no such lane. */
+static os64_dom_arrival_t wo_step(os64_dom_arrival_refusal_t *refusal, os64_dom_port_arrival_t *port)
+{
+    os64_dom_arrival_refusal_t spare;
+    if (!refusal) refusal = &spare;
+    os64_dom_port_arrival_t spare_port;
+    if (!port) port = &spare_port;
     if (!wo.queued) return OS64_DOM_ARRIVAL_NO_DOCUMENT;
     WoMessage m = wo.queue[0];
     memmove(wo.queue, wo.queue + 1, (--wo.queued) * sizeof(wo.queue[0]));
-    os64_dom_window_message_t message = {.origin = m.origin, .target_origin = m.target, .pack = m.pack,
-                                         .pack_length = m.length};
+    WoLink *link = wo_link(m.token);
+    uint8_t introducer = link ? wo_role(link, m.from) : 0;
     os64_js_outcome_t out;
-    os64_dom_arrival_t arrival = os64_dom_window_message(wo.windows[m.to].dom, m.token, &message, refusal, &out);
+    os64_dom_arrival_t arrival = OS64_DOM_ARRIVAL_MESSAGE;
+    if (m.kind == WO_MESSAGE) {
+        os64_dom_window_message_t message = {.origin = m.origin, .target_origin = m.target, .pack = m.pack,
+                                             .pack_length = m.length, .introducer = introducer};
+        arrival = os64_dom_window_message(wo.windows[m.to].dom, m.token, &message, refusal, &out);
+        if (refusal->lane || refusal->unread) wo_unread(&m, refusal->lane);
+    } else if (m.kind == WO_PORT) {
+        bool full = false;
+        *port = os64_dom_port_message(wo.windows[m.to].dom, m.token, m.lane, introducer, m.pack, m.length, &full, &out);
+        if (*port == OS64_DOM_PORT_NO_LANE && wo.stream >= 0)
+            *port = os64_dom_port_message(wo.windows[wo.stream].dom, m.token, m.lane, introducer, m.pack, m.length,
+                                          &full, &out);
+        wo.port_full += full;
+        switch (*port) {
+        case OS64_DOM_PORT_DELIVERED: wo.port_delivered++; break;
+        case OS64_DOM_PORT_RELAYED: wo.port_relayed++; break;
+        case OS64_DOM_PORT_ERROR: wo.port_errors++; wo_unread(&m, false); break;
+        case OS64_DOM_PORT_NO_LANE: wo.port_no_lane++; wo_unread(&m, false); break;
+        case OS64_DOM_PORT_DROPPED: wo.port_dropped++; wo_unread(&m, false); break;
+        case OS64_DOM_PORT_BROKEN: wo_break(m.token); break;
+        case OS64_DOM_PORT_REFUSED: break;
+        }
+    } else {
+        bool held = os64_dom_port_closed(wo.windows[m.to].dom, m.token, m.lane);
+        if (!held && wo.stream >= 0) held = os64_dom_port_closed(wo.windows[wo.stream].dom, m.token, m.lane);
+        if (!held) wo.closes_for_no_lane++;
+    }
     os64_dom_pack_free(m.pack);
     return arrival;
+}
+
+/* The first message waiting, taken by its window; the pack freed. */
+static os64_dom_arrival_t wo_deliver(os64_dom_arrival_refusal_t *refusal)
+{
+    return wo_step(refusal, NULL);
+}
+
+/* Each window's owed closes asked for, as yonder's turn asks. */
+static void wo_settle(void)
+{
+    for (unsigned k = 0; k < WO_WINDOWS; k++)
+        if (wo.windows[k].dom && os64_dom_lanes_owed(wo.windows[k].dom)) os64_dom_lanes_settle(wo.windows[k].dom);
+}
+
+/* Each window's queued tasks run, as the page loop runs them. */
+static void wo_fire(void)
+{
+    for (unsigned k = 0; k < WO_WINDOWS; k++) {
+        if (!wo.windows[k].dom) continue;
+        os64_js_outcome_t out;
+        while (os64_dom_message_fire(wo.windows[k].dom, &out)) {}
+    }
+}
+
+/* Everything carried, settled and run until nothing moves. */
+static void wo_pump(void)
+{
+    for (unsigned turns = 0; turns < 1000; turns++) {
+        wo_settle();
+        wo_fire();
+        wo_settle();
+        if (!wo.queued) return;
+        while (wo.queued) wo_step(NULL, NULL);
+    }
+    check(false, "window ports: the pump came to rest");
 }
 
 static void wo_drop_queue(void)
@@ -217,12 +390,25 @@ static JSValue wo_hear(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     return JS_UNDEFINED;
 }
 
+/* lanes(k, slot): how many lanes window k's runtime holds on the link in
+ * `slot` (0 when absent). */
+static JSValue wo_lanes_live(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self;
+    int32_t k = 0, slot = 0;
+    if (argc > 0) JS_ToInt32(ctx, &k, argv[0]);
+    if (argc > 1) JS_ToInt32(ctx, &slot, argv[1]);
+    if (k < 0 || k >= WO_WINDOWS || slot < 0 || slot >= WO_SLOTS || !wo.windows[k].dom) return JS_NewFloat64(ctx, -1);
+    return JS_NewFloat64(ctx, (double)os64_dom_lanes_live(wo.windows[k].dom, wo_token((unsigned)slot)));
+}
+
 /* Three standalone windows, each its own runtime: an opener of a.test, a
  * window of b.test and one of a.test. */
 static bool wo_open_standalone(void)
 {
     memset(&wo, 0, sizeof(wo));
     wo.open_to = 1;
+    wo.stream = -1;
     static const char *const addresses[WO_WINDOWS] = {"https://a.test/opener", "https://b.test/opened",
                                                       "https://a.test/same"};
     for (unsigned k = 0; k < WO_WINDOWS; k++) {
@@ -239,6 +425,7 @@ static bool wo_open_standalone(void)
         JSValue global = JS_GetGlobalObject(ctx);
         JS_SetPropertyStr(ctx, global, "attempts", JS_NewCFunction(ctx, wo_attempts, "attempts", 0));
         JS_SetPropertyStr(ctx, global, "hear", JS_NewCFunction(ctx, wo_hear, "hear", 1));
+        JS_SetPropertyStr(ctx, global, "lanes", JS_NewCFunction(ctx, wo_lanes_live, "lanes", 0));
         JS_FreeValue(ctx, global);
     }
     return true;
@@ -454,10 +641,11 @@ static void wo_message_cases(void)
     wo_drop_queue();
     wo_run(0,
         "w.postMessage(b,'*',[b]);assert(b.byteLength===0,'a post the host took detaches');"
-        "const c=new MessageChannel();let read=false;"
+        "const c=new MessageChannel(),d=new MessageChannel();c.port2.postMessage(0,[d.port1]);let read=false;"
         "throws('DataCloneError',()=>w.postMessage({get x(){read=true}},'*',[c.port1]));"
-        "assert(!read,'refused before the value is read');",
+        "assert(read&&lanes(0)===0,'a port whose waiting message carries a port: refused before a lane is asked');",
         "window messages: transfers");
+    check(wo.lane_asks == 0, "window messages: no lane asked for a refused port");
     wo_run(1, "onmessage=e=>heard.push(e);", "window messages: listening again");
     check(wo_deliver(&refusal) == OS64_DOM_ARRIVAL_MESSAGE, "window messages: the buffer delivered");
     wo_run(1, "const e=heard.shift();assert(e.data instanceof ArrayBuffer&&e.data.byteLength===8,'its bytes');",
@@ -1004,6 +1192,337 @@ static void wo_frames_cases(void)
     check(dom_settled(), "window.open frames: teardown returns every allocation");
 }
 
+/* ── WO.6: a MessagePort across a link (lanes.inc) ─────────────────── */
+
+/* Window 0 opens window 1 and tells it; window 1 keeps what arrives: each
+ * message's data in `got`, each port under its message's data in `ports`,
+ * whose messages it keeps as [tag, data] (an 'unstarted' one by a listener
+ * alone), and a port inside a port's message under 'tag/data'. Window 0
+ * keeps what its ports hear in `heard`. */
+static void wo_port_setup(void)
+{
+    check(wo_open_standalone(), "window ports: three windows");
+    wo.cap = 100;
+    wo_run(0, "globalThis.heard=[];globalThis.w=open('/x');", "window ports: the opener");
+    os64_js_outcome_t out;
+    check(os64_dom_window_opened(wo.windows[1].dom, wo_token(0), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
+          "window ports: the opened window is told");
+    static const char keep[] =
+        "globalThis.got=[];globalThis.ports={};"
+        "onmessage=e=>{got.push(e.data);for(const p of e.ports){const tag=e.data;ports[tag]=p;"
+        "if(tag==='unstarted')p.addEventListener('message',m=>got.push([tag,m.data]));"
+        "else p.onmessage=m=>{got.push([tag,m.data,m.origin,m.source===null]);"
+        "for(const q of m.ports){const t=tag+'/'+m.data;ports[t]=q;q.onmessage=n=>got.push([t,n.data]);}};}};";
+    wo_run(1, keep, "window ports: the opened window keeps what arrives");
+    wo_run(2, keep, "window ports: the third window keeps what arrives");
+}
+
+static void wo_port_cases(void)
+{
+    os64_dom_arrival_refusal_t refusal;
+    os64_dom_port_arrival_t answer;
+    os64_js_outcome_t out;
+    wo_port_setup();
+    check(os64_dom_lanes_owed(wo.windows[0].dom) == 0 && os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0,
+          "window ports: a window with no port across a link holds no lane");
+    /* The opener hands the opened window a port; the answer comes back on it. */
+    wo_run(0,
+        "globalThis.c=new MessageChannel();"
+        "c.port1.onmessage=e=>heard.push([e.data,e.origin,e.source===null,e.ports.length]);"
+        "w.postMessage('take','*',[c.port2]);assert(lanes(0)===1,'one lane, reserved and shipped');",
+        "window ports: a port posted through the handle");
+    check(wo.queued == 1 && wo.queue[0].kind == WO_MESSAGE && wo.lane_asks == 1 && wo.links[0].lanes[0] == 1,
+          "window ports: one MESSAGE, one lane asked, the opener's (low bit 0)");
+    check(wo_step(&refusal, NULL) == OS64_DOM_ARRIVAL_MESSAGE && !refusal.unread && !refusal.lane,
+          "window ports: the message arrives, its pack read");
+    check(os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 1, "window ports: the lane opened at the other end");
+    wo_run(1, "assert(got[0]==='take'&&ports.take instanceof MessagePort,'the event carried the port');"
+              "ports.take.postMessage('back');",
+           "window ports: the opened window answers on the port");
+    check(wo.queued == 1 && wo.queue[0].kind == WO_PORT && wo.queue[0].lane == 2,
+          "window ports: the answer goes as a PORT on the lane");
+    wo_pump();
+    wo_run(0, "assert(JSON.stringify(heard.shift())==='[\"back\",\"\",true,0]','heard on the port: no origin, no source');"
+              "c.port1.postMessage('again');",
+           "window ports: the opener hears the answer on its port");
+    wo_pump();
+    wo_run(1, "assert(JSON.stringify(got.pop())==='[\"take\",\"again\",\"\",true]','the next one');",
+           "window ports: a post the other way");
+    check(wo.port_delivered == 2, "window ports: two PORTs delivered");
+    /* The opened window hands the opener a port. */
+    wo_run(0, "onmessage=e=>{globalThis.q=e.ports[0];q.postMessage('answer');};", "window ports: the opener listens");
+    wo_run(1, "globalThis.d=new MessageChannel();d.port1.onmessage=e=>got.push(['d',e.data]);"
+              "opener.postMessage('yours','*',[d.port2]);",
+           "window ports: the opened window posts a port to its opener");
+    check(wo.links[0].lanes[1] == 1 && wo.queue[0].kind == WO_MESSAGE, "window ports: a lane of the opened window's (low bit 1)");
+    wo_pump();
+    wo_run(1, "assert(JSON.stringify(got.pop())==='[\"d\",\"answer\"]','the opener answered on the port');",
+           "window ports: the answer on the opened window's port");
+    /* A port not started keeps what reaches it until it starts. */
+    wo_run(0, "globalThis.e=new MessageChannel();w.postMessage('unstarted','*',[e.port2]);", "window ports: an unstarted port");
+    wo_pump();
+    wo_run(0, "e.port1.postMessage(1);e.port1.postMessage(2);", "window ports: posts to it");
+    wo_pump();
+    wo_run(1, "assert(!got.some(x=>Array.isArray(x)&&x[0]==='unstarted'),'nothing before start');ports.unstarted.start();",
+           "window ports: start");
+    wo_pump();
+    wo_run(1, "const u=got.filter(x=>Array.isArray(x)&&x[0]==='unstarted').map(x=>x[1]);"
+              "assert(JSON.stringify(u)==='[1,2]','in order, once started');",
+           "window ports: what waited arrives in order");
+    /* What waits for a port when it crosses follows right behind it: on its
+     * own list (not started), or on the window's queue (started). */
+    unsigned followed = wo.followed;
+    wo_run(0,
+        "globalThis.f=new MessageChannel();f.port1.postMessage('w1');f.port1.postMessage('w2');"
+        "w.postMessage('f','*',[f.port2]);"
+        "globalThis.g=new MessageChannel();g.port2.onmessage=()=>heard.push('not here');"
+        "g.port1.postMessage('s1');g.port1.postMessage('s2');w.postMessage('g','*',[g.port2]);",
+        "window ports: ports with messages waiting");
+    check(wo.followed == followed + 4 && wo.queued == 6 && wo.queue[1].kind == WO_PORT && wo.queue[4].kind == WO_PORT,
+          "window ports: each waiting message follows its record in the same ask");
+    wo_pump();
+    wo_run(1, "const f=got.filter(x=>Array.isArray(x)&&(x[0]==='f'||x[0]==='g')).map(x=>x[1]);"
+              "assert(JSON.stringify(f)==='[\"w1\",\"w2\",\"s1\",\"s2\"]','both, in order: '+JSON.stringify(f));",
+           "window ports: what waited arrives behind the port");
+    wo_run(0, "assert(!heard.includes('not here'),'a shipped port hears nothing here');", "window ports: inert once sent");
+    /* A port inside a port's message. */
+    wo_run(0, "globalThis.h=new MessageChannel();h.port1.onmessage=e=>heard.push(['h',e.data]);"
+              "c.port1.postMessage('deep',[h.port2]);",
+           "window ports: a port in a port's message");
+    wo_pump();
+    wo_run(1, "ports['take/deep'].postMessage('up');", "window ports: the inner port answers");
+    wo_pump();
+    wo_run(0, "assert(JSON.stringify(heard.pop())==='[\"h\",\"up\"]','the inner port reached');",
+           "window ports: the inner port's answer");
+    /* The receiving end moved inside its window, a message on its way to it
+     * meanwhile: it follows the port where it lands. */
+    wo_run(1, "const m=new MessageChannel();"
+              "m.port2.onmessage=e=>{globalThis.moved=e.ports[0];moved.onmessage=x=>got.push(['moved',x.data]);};"
+              "m.port1.postMessage(null,[ports.take]);",
+           "window ports: the receiving end sent on locally");
+    wo_run(0, "c.port1.postMessage('follows');", "window ports: a post while it is in flight");
+    check(wo_step(NULL, &answer) == OS64_DOM_ARRIVAL_MESSAGE && answer == OS64_DOM_PORT_DELIVERED,
+          "window ports: delivered to the port in flight");
+    wo_pump();
+    wo_run(1, "assert(JSON.stringify(got.pop())==='[\"moved\",\"follows\"]','it followed');moved.postMessage('from moved');",
+           "window ports: the message followed the port");
+    wo_pump();
+    wo_run(0, "assert(JSON.stringify(heard.pop())==='[\"from moved\",\"\",true,0]','the moved end posts on the lane');",
+           "window ports: the moved end keeps its lane");
+    /* Refusals leave the transfer list as it was. */
+    wo.cap = 1;
+    wo_run(0,
+        "w.postMessage(0,'*');globalThis.r=new MessageChannel();globalThis.rl=[];r.port2.onmessage=e=>rl.push(e.data);"
+        "const before=lanes(0);"
+        "throws('QuotaExceededError',()=>w.postMessage('x','*',[r.port2]));"
+        "throws('QuotaExceededError',()=>c.port1.postMessage('full'));"
+        "assert(lanes(0)===before,'no lane kept');"
+        "r.port1.postMessage('local');",
+        "window ports: a full link");
+    wo.cap = 100;
+    wo_run(0, "throws('DataCloneError',()=>w.postMessage(()=>1,'*',[r.port2]));", "window ports: a value refused");
+    wo.no_lane = true;
+    wo_run(0, "assert(w.postMessage('x','*',[r.port2])===undefined,'no lane given: nothing posted');",
+           "window ports: the host gives no lane");
+    wo.no_lane = false;
+    wo.links[0].closed = true;
+    wo_run(0, "assert(w.postMessage('x','*',[r.port2])===undefined,'a closed link: nothing posted');"
+              "assert(c.port1.postMessage('y')===undefined,'nor on a lane');",
+           "window ports: a closed link");
+    wo.links[0].closed = false;
+    wo_pump();
+    wo_run(0, "assert(JSON.stringify(rl)==='[\"local\"]','the port was never detached');", "window ports: still local");
+    /* NOT LANDED: a record dropped before its pack is read closes its lanes. */
+    unsigned closed_back = wo.closed_back;
+    wo_run(0, "globalThis.n=new MessageChannel();w.postMessage('m','https://c.test',[n.port2]);",
+           "window ports: a port to another origin");
+    wo_pump();
+    check(wo.closed_back == closed_back + 1, "window ports: a dropped record's lane is closed by the host");
+    unsigned port_posts = wo.port_posts;
+    wo_run(0, "n.port1.postMessage('nobody');", "window ports: a post on a closed lane");
+    check(wo.port_posts == port_posts, "window ports: a lane the other side closed carries nothing");
+    /* A record whose read throws: its lane opened, then given up. */
+    static const uint8_t thrown[] = "OCP1\x01\x01\x02\xe8\x03\x00\x00\x15\x00\x01(";
+    os64_dom_window_message_t forged = {.origin = "https://a.test", .target_origin = "*", .pack = thrown,
+                                        .pack_length = sizeof(thrown) - 1};
+    unsigned port_closes = wo.port_closes;
+    check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &forged, &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
+          !refusal.unread && !refusal.lane, "window ports: a read that threw after the unpack");
+    wo_pump();
+    check(wo.port_closes == port_closes + 1 && wo.closes_for_no_lane >= 1,
+          "window ports: its lane's close is owed and told; the sender held no such lane");
+    /* A PORT or PORT_CLOSE for no lane is counted, never answered. */
+    check(os64_dom_port_message(wo.windows[1].dom, wo_token(0), 4444, 0, thrown, sizeof(thrown) - 1, NULL, &out) ==
+          OS64_DOM_PORT_NO_LANE && !os64_dom_port_closed(wo.windows[1].dom, wo_token(0), 4444),
+          "window ports: no such lane");
+    /* close() at one end reaches the other. */
+    port_posts = wo.port_posts;
+    wo_run(1, "d.port1.close();", "window ports: close");
+    wo_pump();
+    wo_run(0, "q.postMessage('after close');", "window ports: a post to a closed end");
+    check(wo.port_posts == port_posts, "window ports: the lane ended at both ends");
+    /* A third runtime on the link, the stream's page, holds a lane the shown
+     * one does not: an arriving PORT is asked of it next. */
+    wo_run(0, "globalThis.s=new MessageChannel();s.port1.onmessage=e=>heard.push(['s',e.data]);"
+              "w.postMessage('stream','*',[s.port2]);",
+           "window ports: a port for the arriving page");
+    check(wo.queued == 1, "window ports: one record");
+    wo.queue[0].to = 2;
+    wo.stream = 2;
+    check(os64_dom_window_opened(wo.windows[2].dom, wo_token(0), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
+          "window ports: the third window stands in for the arriving page");
+    wo_pump();
+    wo_run(0, "s.port1.postMessage('to the stream');", "window ports: a post to it");
+    check(wo_step(NULL, &answer) == OS64_DOM_ARRIVAL_MESSAGE && answer == OS64_DOM_PORT_DELIVERED,
+          "window ports: the shown window holds no such lane; the stream's does");
+    wo_pump();
+    wo_run(2, "assert(JSON.stringify(got.pop())==='[\"stream\",\"to the stream\",\"\",true]','heard');"
+              "ports.stream.postMessage('from the stream');",
+           "window ports: the stream's page hears and answers");
+    wo_pump();
+    wo_run(0, "assert(JSON.stringify(heard.pop())==='[\"s\",\"from the stream\"]','heard back');",
+           "window ports: the answer from the stream's page");
+    wo.stream = -1;
+    /* A lane's rules: one of the wrong side's bit, or one already live,
+     * breaks the link. */
+    static const uint8_t odd[] = "OCP1\x01\x01\x02\x03\x00\x00\x00\x00";
+    os64_dom_window_message_t wrong = {.origin = "https://a.test", .target_origin = "*", .pack = odd,
+                                       .pack_length = sizeof(odd) - 1};
+    check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &wrong, &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
+          refusal.lane, "window ports: a lane of the receiver's own bit breaks the link");
+    static const uint8_t again[] = "OCP1\x01\x01\x02\x02\x00\x00\x00\x00";
+    wrong.pack = again;
+    check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &wrong, &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
+          refusal.lane, "window ports: a lane already live breaks the link");
+    check(os64_dom_pack_lanes(odd, sizeof(odd) - 1, 0, wo_close_back, &(WoBack){0}) == OS64_DOM_PACK_LANES_RULE &&
+          os64_dom_pack_lanes(again, sizeof(again) - 1, 0, wo_lane_count, &(unsigned){0}) == OS64_DOM_PACK_LANES_OK,
+          "window ports: the slot scan reads the same rule");
+    /* The link ends: every lane on it ends unsaid. */
+    port_closes = wo.port_closes;
+    os64_dom_link_ended(wo.windows[0].dom, wo_token(0));
+    os64_dom_link_ended(wo.windows[1].dom, wo_token(0));
+    check(os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0 &&
+          os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 0 && os64_dom_lanes_owed(wo.windows[0].dom) == 0,
+          "window ports: a link ended holds no lane");
+    wo_pump();
+    check(wo.port_closes == port_closes, "window ports: and says nothing on it");
+    wo_close_standalone();
+    check(dom_settled(), "window ports: teardown returns every allocation");
+}
+
+/* A window's document going closes every lane it holds: each PORT_CLOSE
+ * told on the link, which lives on. */
+static void wo_port_departure_cases(void)
+{
+    wo_port_setup();
+    wo_run(0, "globalThis.a=new MessageChannel();globalThis.b=new MessageChannel();"
+              "w.postMessage('a','*',[a.port2]);w.postMessage('b','*',[b.port2]);",
+           "port departure: two ports");
+    wo_pump();
+    check(os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 2, "port departure: two lanes");
+    unsigned port_closes = wo.port_closes;
+    os64_dom_drain(wo.windows[1].dom);
+    check(wo.port_closes == port_closes + 2, "port departure: a drained window tells each lane's close");
+    while (wo.queued) wo_step(NULL, NULL);
+    check(os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0, "port departure: the other side's lanes end");
+    wo_close_standalone();
+    check(dom_settled(), "port departure: teardown returns every allocation");
+}
+
+/* A link carries at most OS64_DOM_LANES_MAX lanes in a runtime: a post
+ * past it is refused whole, and a lane arriving past it arrives closed. */
+static void wo_port_bound_cases(void)
+{
+    wo_port_setup();
+    wo_run(0, "const many=[];for(let i=0;i<64;i++)many.push(new MessageChannel().port2);"
+              "w.postMessage('many','*',many);assert(lanes(0)===64,'64 lanes');"
+              "const one=new MessageChannel();globalThis.ol=[];one.port2.onmessage=e=>ol.push(e.data);"
+              "throws('DataCloneError',()=>w.postMessage('one','*',[one.port2]));"
+              "assert(lanes(0)===64,'none reserved past the bound');one.port1.postMessage('kept');",
+           "port bound: 64 lanes, then refused");
+    wo_pump();
+    wo_run(0, "assert(JSON.stringify(ol)==='[\"kept\"]','the refused port is untouched');", "port bound: untouched");
+    check(os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 64, "port bound: 64 lanes arrived");
+    static const uint8_t past[] = "OCP1\x01\x01\x02\xe8\x03\x00\x00\x00";
+    os64_dom_window_message_t forged = {.origin = "https://a.test", .target_origin = "*", .pack = past,
+                                        .pack_length = sizeof(past) - 1};
+    os64_dom_arrival_refusal_t refusal;
+    os64_js_outcome_t out;
+    unsigned port_closes = wo.port_closes;
+    check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &forged, &refusal, &out) == OS64_DOM_ARRIVAL_MESSAGE,
+          "port bound: a lane past the bound still delivers its message");
+    wo_settle();
+    check(wo.port_closes == port_closes + 1 && os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 64,
+          "port bound: and its lane is closed at once");
+    wo_close_standalone();
+    check(dom_settled(), "port bound: teardown returns every allocation");
+}
+
+/* A port that crosses two links: the window between relays its messages,
+ * and drops one carrying a port, closing that port's lane. */
+static void wo_port_relay_cases(void)
+{
+    wo_port_setup();
+    wo_run(0, "globalThis.c=new MessageChannel();c.port1.onmessage=e=>heard.push(e.data);"
+              "w.postMessage('take','*',[c.port2]);",
+           "port relay: a port to window 1");
+    wo_pump();
+    wo.open_to = 2;
+    wo_run(1, "globalThis.w2=open('/same');", "port relay: window 1 opens window 2");
+    os64_js_outcome_t out;
+    check(os64_dom_window_opened(wo.windows[2].dom, wo_token(1), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
+          "port relay: window 2 is told");
+    wo_run(1, "w2.postMessage('relay','*',[ports.take]);", "port relay: window 1 sends the port on");
+    wo_pump();
+    wo_run(0, "c.port1.postMessage('through');", "port relay: window 0 posts");
+    wo_pump();
+    check(wo.port_relayed == 1, "port relay: window 1 relayed it");
+    wo_run(2, "assert(JSON.stringify(got.pop())==='[\"relay\",\"through\",\"\",true]','arrived');"
+              "ports.relay.postMessage('back through');",
+           "port relay: window 2 hears and answers");
+    wo_pump();
+    wo_run(0, "assert(heard.pop()==='back through','heard back');", "port relay: the answer relayed back");
+    unsigned closed_back = wo.closed_back;
+    wo_run(0, "c.port1.postMessage('carrying',[new MessageChannel().port2]);", "port relay: a port in a relayed message");
+    wo_pump();
+    check(wo.port_relayed == 2 && wo.port_dropped == 1 && wo.closed_back == closed_back + 1,
+          "port relay: a message carrying a port is dropped, its lane closed");
+    wo_close_standalone();
+    check(dom_settled(), "port relay: teardown returns every allocation");
+}
+
+/* An allocation refused anywhere in a port's crossing, its waiting
+ * message's, the echo back on the lane and the closes at teardown, in
+ * either heap: nothing leaks and nothing is left half paired. */
+static void wo_port_sweep_cases(void)
+{
+    size_t refused = 0;
+    for (int heap = 0; heap < 2; heap++)
+        for (size_t at = 1;; at++) {
+            wo_port_setup();
+            wo_run(1, "onmessage=e=>{for(const p of e.ports)p.onmessage=m=>p.postMessage(m.data);};",
+                   "port sweep: an echo");
+            wo_run(0, "globalThis.c=new MessageChannel();c.port1.onmessage=()=>{};c.port1.postMessage('waiting');",
+                   "port sweep: a channel with a message waiting");
+            Cut *cut = heap ? &engine_cut : &binding_cut;
+            cut_arm(cut, (heap ? attempts : dom_attempts) + at);
+            os64_js_outcome_t out;
+            const char *post = "try{w.postMessage('p','*',[c.port2]);}catch(e){}";
+            os64_js_run(wo.windows[0].fixture.runtime, post, strlen(post), "sweep", &out);
+            wo_pump();
+            const char *again = "try{c.port1.postMessage('x');c.port1.close();}catch(e){}";
+            os64_js_run(wo.windows[0].fixture.runtime, again, strlen(again), "sweep", &out);
+            wo_pump();
+            bool met = cut_end(cut);
+            wo_close_standalone();
+            check(dom_settled(), "port sweep: a refused allocation returns every other");
+            if (!met) break;
+            refused++;
+            dom_sweeps++;
+        }
+    printf("window.open port sweeps: %zu allocations refused\n", refused);
+}
+
 static void dom_window_open_cases(void)
 {
     wo_handles_cases();
@@ -1011,6 +1530,10 @@ static void dom_window_open_cases(void)
     wo_arrival_cut_cases();
     wo_location_cases();
     wo_opened_cases();
+    wo_port_cases();
+    wo_port_departure_cases();
+    wo_port_bound_cases();
+    wo_port_relay_cases();
     wo_frames_cases();
 }
 
@@ -1018,4 +1541,5 @@ static void dom_window_open_sweep_cases(void)
 {
     dom_warm_process("window.open sweeps");
     wo_sweep_cases();
+    wo_port_sweep_cases();
 }

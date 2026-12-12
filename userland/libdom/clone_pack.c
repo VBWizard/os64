@@ -36,6 +36,10 @@
  * as its 3), a ctext a v32 length and bytes with no NUL.
  *   "OCP1", v32 transfer slots, v32 items, the slots, the items.
  *   A slot and a buffer: flags (1 resizable), v32 length, [v32 max], bytes.
+ *   A slot may instead be a port: flags 2 and its lane, 4 bytes, never 0,
+ *   whose low bit is the sending side's (message.c § A PORT CROSSES A
+ *   LINK). Only a pack that crosses a link carries one: the lane is the
+ *   link's, and both pack and unpack refuse a port without one.
  *   An item: [key: 0 v32 index | 1 text], kind, payload, then its children.
  *   Kinds 0x00-0x08 undefined, null, false, true, int32, float64, BigInt in
  *   8 bytes, BigInt as decimal ctext, string text; 0x10 reference (v32 id),
@@ -83,6 +87,7 @@ enum {
 };
 enum { KEY_INDEX, KEY_TEXT };
 #define BUFFER_RESIZABLE 1
+#define SLOT_PORT 2
 #define ERROR_MESSAGE 1
 #define ERROR_STACK 2
 #define ERROR_CAUSE 4
@@ -251,6 +256,13 @@ static int pack_buffer(DPacker *p, const DData *data)
     return pack_bytes(p, data->bytes, data->length);
 }
 
+/* A transfer slot: a port's lane, or a buffer. */
+static int pack_slot(DPacker *p, const DData *data, uint32_t lane)
+{
+    if (!JS_IsUndefined(data->port)) return pack_byte(p, SLOT_PORT) < 0 ? -1 : pack_le(p, lane, 4);
+    return pack_buffer(p, data);
+}
+
 /* A key: an array index as its number (read off the atom, no string made),
  * any other name as its text. */
 static int pack_key(DPacker *p, JSAtom key)
@@ -304,13 +316,14 @@ static int pack_item(DPacker *p, const DItem *item)
     }
 }
 
-uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, size_t *length)
+uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length)
 {
     DPacker p = {.ctx = ctx};
     *length = 0;
-    /* A port is refused before anything is written: the caller has shipped
-     * none yet, so the record's free releases it untouched. */
-    if (clone->ports != 0) {
+    /* A port with no lane is refused before anything is written: the
+     * caller has shipped none yet, so the record's free releases it
+     * untouched. */
+    if (clone->ports != 0 && lanes == NULL) {
         pack_refuse(&p, "A MessagePort cannot be sent across this link");
         return NULL;
     }
@@ -332,7 +345,8 @@ uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, size_t *length)
     }
     int result = pack_bytes(&p, PACK_MAGIC, 4) < 0 || pack_v32(&p, clone->transfer_count) < 0 ||
                  pack_v32(&p, clone->count) < 0 ? -1 : 0;
-    for (size_t i = 0; result == 0 && i < clone->transfer_count; i++) result = pack_buffer(&p, &clone->transfers[i]);
+    for (size_t i = 0; result == 0 && i < clone->transfer_count; i++)
+        result = pack_slot(&p, &clone->transfers[i], lanes != NULL ? lanes[i] : 0);
     for (size_t i = 0; result == 0 && i < clone->count; i++) {
         const DItem *item = &clone->items[i];
         if (item->key != JS_ATOM_NULL) result = pack_key(&p, item->key);
@@ -374,6 +388,8 @@ typedef struct {
     size_t open_count, open_cap;
     uint64_t digits;           /* the long BigInts' digits so far */
     uint64_t grown;            /* the ends of the views past their buffers' bytes so far */
+    const DLaneSource *source; /* the link the pack came by; NULL for none */
+    size_t opened;             /* the port slots whose lanes this unpack opened */
 } DUnpacker;
 
 static int refuse(DUnpacker *u, DUnpackRule rule, const uint8_t *at)
@@ -620,6 +636,32 @@ static int take_buffer(DUnpacker *u, DData *data)
     return 0;
 }
 
+/* A port slot's lane: never 0, and of the sender's giving. */
+static bool lane_given(uint32_t lane, uint8_t introducer)
+{
+    return lane != 0 && (lane & 1u) == introducer;
+}
+
+/* A transfer slot's form into `slot`: a buffer's, or a port's, whose lane
+ * opens in the receiving runtime with the stand-in the record ships. */
+static int take_slot(DUnpacker *u, DData *slot)
+{
+    const uint8_t *field = u->at;
+    if (u->at == u->end || *u->at != SLOT_PORT) return take_buffer(u, slot);
+    u->at++;
+    uint64_t lane;
+    if (take_le(u, 4, &lane) < 0) return -1;
+    if (u->source == NULL || !lane_given((uint32_t)lane, u->source->introducer))
+        return refuse(u, D_UNPACK_LANE, field);
+    int arrived = d_lane_arrive(u->dom, u->ctx, u->source, (uint32_t)lane, &slot->port);
+    if (arrived > 0) return refuse(u, D_UNPACK_LANE, field);
+    if (arrived < 0) return -1;
+    slot->sent = true;
+    u->out->ports++;
+    u->opened++;
+    return 0;
+}
+
 static DData *data_make(DUnpacker *u, DItem *item)
 {
     item->data = js_mallocz(u->ctx, sizeof(*item->data));
@@ -641,7 +683,8 @@ static void number(DUnpacker *u, size_t index)
 /* The buffer an object number names, or NULL when it names something else. */
 static const DData *buffer_named(const DUnpacker *u, uint32_t id)
 {
-    if (id < u->out->transfer_count) return &u->out->transfers[id];
+    if (id < u->out->transfer_count)
+        return JS_IsUndefined(u->out->transfers[id].port) ? &u->out->transfers[id] : NULL;
     const DItem *item = &u->out->items[u->where[id - u->out->transfer_count]];
     return item->kind == K_BUFFER ? item->data : NULL;
 }
@@ -886,11 +929,28 @@ static int take_items(DUnpacker *u, uint32_t count)
     return u->open_count == 0 && u->at == u->end ? 0 : refuse(u, D_UNPACK_SHAPE, u->at);
 }
 
+/* The first `left` lanes a pack names, which its unpack opened in slot
+ * order, ended unsaid. */
+typedef struct {
+    os64_dom_t *dom;
+    os64_dom_link_t link;
+    size_t left;
+} DForget;
+
+static void forget_lane(void *opaque, uint32_t lane)
+{
+    DForget *f = opaque;
+    if (f->left == 0) return;
+    f->left--;
+    d_lane_forget(f->dom, f->link, lane);
+}
+
 DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
-                       DUnpackRefusal *refusal)
+                       const DLaneSource *source, DUnpackRefusal *refusal)
 {
     *refusal = (DUnpackRefusal){D_UNPACK_NONE, 0};
-    DUnpacker u = {.dom = dom, .ctx = ctx, .start = bytes, .at = bytes, .end = bytes + length, .refusal = refusal};
+    DUnpacker u = {.dom = dom, .ctx = ctx, .start = bytes, .at = bytes, .end = bytes + length, .refusal = refusal,
+                   .source = source};
     if (length > D_CLONE_PACK_MAX) {
         refuse(&u, D_UNPACK_TOO_LONG, bytes);
         return NULL;
@@ -932,7 +992,7 @@ DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, si
         slot->max = -1;
         slot->stack = slot->port = slot->arrived = JS_UNDEFINED;
         out->transfer_count = i + 1;
-        result = take_buffer(&u, slot);
+        result = take_slot(&u, slot);
     }
     u.objects = transfers;
     if (result == 0) result = take_items(&u, count);
@@ -940,8 +1000,48 @@ DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, si
     js_free(ctx, u.where);
     js_free(ctx, u.open);
     if (result < 0) {
+        /* No record: the lanes it opened end unsaid before its ports are
+         * given up, since the host closes every lane the pack names. */
+        if (u.opened != 0) {
+            DForget forget = {.dom = dom, .link = source->link, .left = u.opened};
+            d_clone_pack_lanes(bytes, length, source->introducer, forget_lane, &forget);
+        }
         d_clone_free(dom->engine, out);
         return NULL;
     }
     return out;
+}
+
+/* The transfer slots read as unpack reads them, without a runtime: each
+ * port's lane given in slot order, a buffer's bytes stepped over. Nothing
+ * past the slots is read, so a pack whose items are broken still names its
+ * lanes, which the host closes all the same. */
+os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, uint8_t introducer,
+                                         void (*each)(void *opaque, uint32_t lane), void *opaque)
+{
+    DUnpackRefusal ignored;
+    DUnpacker u = {.start = bytes, .at = bytes, .end = bytes + length, .refusal = &ignored};
+    const uint8_t *magic;
+    uint32_t transfers, count;
+    if (bytes == NULL || length > D_CLONE_PACK_MAX || take(&u, 4, &magic) < 0 ||
+        os64_memcmp(magic, PACK_MAGIC, 4) != 0 || take_v32(&u, &transfers) < 0 || transfers > D_SEQUENCE_MAX ||
+        take_v32(&u, &count) < 0)
+        return OS64_DOM_PACK_LANES_BROKEN;
+    for (uint32_t i = 0; i < transfers; i++) {
+        uint8_t flags;
+        if (take_byte(&u, &flags) < 0) return OS64_DOM_PACK_LANES_BROKEN;
+        if (flags == SLOT_PORT) {
+            uint64_t lane;
+            if (take_le(&u, 4, &lane) < 0) return OS64_DOM_PACK_LANES_BROKEN;
+            if (!lane_given((uint32_t)lane, introducer)) return OS64_DOM_PACK_LANES_RULE;
+            each(opaque, (uint32_t)lane);
+            continue;
+        }
+        uint32_t span, max;
+        const uint8_t *skipped;
+        if ((flags & ~BUFFER_RESIZABLE) != 0 || take_v32(&u, &span) < 0 ||
+            ((flags & BUFFER_RESIZABLE) && take_v32(&u, &max) < 0) || take(&u, span, &skipped) < 0)
+            return OS64_DOM_PACK_LANES_BROKEN;
+    }
+    return OS64_DOM_PACK_LANES_OK;
 }

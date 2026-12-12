@@ -37,6 +37,15 @@ typedef struct {
     struct os64_dom *dom;
 } DHandleList;
 
+/* The lanes a runtime's ports hold on its links (message.c § A PORT CROSSES
+ * A LINK): the cluster's, or a binding's own without one (d_lanes). `owed`
+ * counts the entries whose PORT_CLOSE the host has not yet been asked for. */
+typedef struct DLane DLane;
+typedef struct {
+    DLane *first;
+    size_t owed;
+} DLanes;
+
 /* Embedded consumers of libdom's document listener. Registration happens
  * during binding construction, or later from outside any callback (the
  * sheets' consumer registers with its binding's first owned sheet);
@@ -554,6 +563,8 @@ struct os64_dom_cluster {
     size_t bytes, kept_bytes, canvas_bytes, count;
     os64_dom_t *members[D_REALMS];
     DBrowsingContext *contexts;
+    /* Every member's lanes: a port may move between them. */
+    DLanes lanes;
     struct DLifetimeAdapter *lifetime;
     size_t context_count;
     struct DNavigationAuthority *navigation_authority;
@@ -1131,6 +1142,8 @@ struct os64_dom {
      * window.close() the provider was told of. */
     os64_dom_windows_t windows;
     DHandleList handles;
+    /* The binding's lanes when it has no cluster (d_lanes). */
+    DLanes lanes;
     os64_dom_link_t parent_link;
     uint32_t opened_flags;
     bool disowned, closing;
@@ -1214,13 +1227,17 @@ JSValue d_window_post_message(os64_dom_t *target, JSContext *ctx, int argc, JSVa
  * script holds it), made in `ctx`; `parent` names the opened window's
  * handle for its opener. d_handle_live: whether its link is live now.
  * d_handle_tell: a verb asked of the host for its link (CLOSED for a
- * drained handle). d_link_post: postMessage through a handle, `reader` the
- * method's binding. */
+ * drained handle). d_handle_link: its link's token (OS64_DOM_NO_LINK once
+ * drained). d_link_post: postMessage through a handle, `reader` the
+ * method's binding. d_windows_quiescent: the quiescence a host's call into
+ * dom/windows.h asks. */
 JSValue d_handle(os64_dom_t *holder, JSContext *ctx, os64_dom_link_t link, bool parent);
 void d_handles_drain(DHandleList *list);
 bool d_handle_live(DHandle *h);
 os64_dom_link_answer_t d_handle_tell(DHandle *h, const os64_dom_link_ask_t *ask);
+os64_dom_link_t d_handle_link(const DHandle *h);
 JSValue d_link_post(os64_dom_t *reader, JSContext *ctx, DHandle *h, int argc, JSValueConst *argv);
+os64_js_status_t d_windows_quiescent(os64_dom_t *dom, os64_js_outcome_t *outcome);
 /* window.open, the method's binding `dom`; and an opened window's own
  * opener, `opener = null`, close() and whether its BarProps read hidden. */
 JSValue d_window_open(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv);
@@ -2841,6 +2858,9 @@ void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark);
  * one this record has landed). */
 size_t d_clone_port_slots(const DClone *clone);
 JSValueConst d_clone_port(const DClone *clone, size_t slot);
+/* A port this record shipped has been handed on by its sender (to a lane,
+ * message.c § A PORT CROSSES A LINK): the record no longer gives it up. */
+void d_clone_unsend(DClone *clone, size_t slot);
 /* The record freed. A port this record shipped and never landed is given
  * up (d_port_give_up); one it did not ship (the post refused before it
  * committed) is released untouched. */
@@ -2876,6 +2896,8 @@ typedef enum {
     D_UNPACK_CHILD,            /* a view's child not a buffer, an ImageData's not an array its
                                 * constructor would hold (kind, length, a fixed buffer) */
     D_UNPACK_SHAPE,            /* the value incomplete, ended early, or followed by bytes */
+    D_UNPACK_LANE,             /* a port's lane 0, not of the sender's giving (its low bit), already
+                                * live on the link, or a port in a pack that came by no link */
 } DUnpackRule;
 typedef struct {
     DUnpackRule rule;
@@ -2884,22 +2906,38 @@ typedef struct {
 /* The record as bytes, `*length` of them, in one buffer of libos64's heap,
  * charged to no engine and freed with d_clone_pack_free from any thread; or
  * NULL with an exception pending in `ctx`: a DataCloneError for a record
- * past a bound or holding a MessagePort, a QuotaExceededError when the heap
- * refuses, or what the engine threw reading a string. Pack detaches and
+ * past a bound, or holding a MessagePort with `lanes` NULL, a
+ * QuotaExceededError when the heap refuses, or what the engine threw
+ * reading a string. `lanes` holds a lane for each transfer slot that is a
+ * port (indexed by slot; a buffer's is not read): the lane the caller
+ * reserved for that port on the link the pack crosses. Pack detaches and
  * ships nothing: a caller sending across a link writes, packs, queues the
  * pack, and only then calls d_clone_detach, so a refusal anywhere before
  * leaves the transfer list as it was. */
-uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, size_t *length);
+uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length);
 void d_clone_pack_free(uint8_t *bytes);
+/* Where a pack came from, for the ports it carries: the link, and the low
+ * bit of every lane the sender gives (dom/windows.h). */
+typedef struct {
+    os64_dom_link_t link;
+    uint8_t introducer;
+} DLaneSource;
 /* Bytes a pack, as a record of `dom`'s engine that d_clone_read takes; or
  * NULL with `refusal` naming the rule the bytes broke and no exception
  * pending, or NULL with D_UNPACK_NONE and the engine's exception pending
  * (memory, the deadline). The bytes are not trusted: any of them may be
  * anything. A record unpacked can still make d_clone_read throw a
  * catchable error (a RegExp's source its constructor refuses), which a
- * receiver treats as it treats a refusal. */
+ * receiver treats as it treats a refusal. Each port slot opens its lane in
+ * `dom`'s runtime (d_lane_arrive) as a port the record has shipped, which
+ * the read's port takes over at d_clone_land; `source` NULL refuses a port
+ * slot (D_UNPACK_LANE). */
 DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, size_t length,
-                       DUnpackRefusal *refusal);
+                       const DLaneSource *source, DUnpackRefusal *refusal);
+/* The lanes a pack's transfer slots name, from its bytes alone, each given
+ * to `each` in slot order (os64_dom_pack_lanes is the host's face of it). */
+os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, uint8_t introducer,
+                                         void (*each)(void *opaque, uint32_t lane), void *opaque);
 /* The port side of the clone (message.c), HTML § 9.4.4: whether a value is
  * a MessagePort (0 not one, 1 one, -1 one that is detached: closed or
  * shipped); its transfer steps, given a port that is not detached, which
@@ -2915,6 +2953,23 @@ void d_port_ship(JSContext *ctx, JSValueConst port);
 JSValue d_port_arrive(os64_dom_t *dom, JSContext *ctx);
 void d_port_land(JSContext *ctx, JSValueConst sent, JSValueConst arrived);
 void d_port_give_up(JSRuntime *rt, JSValueConst port);
+/* A port arriving on a link (message.c § A PORT CROSSES A LINK): `lane`
+ * opened in `dom`'s runtime, and `*stand_in` the port the record holds for
+ * it, shipped, whose partner is the lane's far end. 0, or 1 when the lane
+ * is live already (the link is to be broken), or -1 with an exception
+ * pending. A lane past OS64_DOM_LANES_MAX is closed at once, its stand-in
+ * entangled with nothing. */
+int d_lane_arrive(os64_dom_t *dom, JSContext *ctx, const DLaneSource *source, uint32_t lane, JSValue *stand_in);
+/* The lanes of the runtime `dom` is in. */
+DLanes *d_lanes(os64_dom_t *dom);
+/* Every lane ended before the runtime goes, each told PORT_CLOSE through
+ * `provider`'s host while there is one. */
+void d_lanes_drain(DLanes *lanes, os64_dom_t *provider);
+/* The table's entries freed after the engine, with no engine call. */
+void d_lanes_free(DLanes *lanes);
+/* A lane an unpack opened, ended without a word: its pack made no record,
+ * and the host closes every lane such a pack names. */
+void d_lane_forget(os64_dom_t *dom, os64_dom_link_t link, uint32_t lane);
 /* A new frozen array of `count` values, each duplicated (event.c): what
  * WebIDL's FrozenArray is. */
 JSValue d_frozen_array(JSContext *ctx, const JSValue *values, size_t count);
