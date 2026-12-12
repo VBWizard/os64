@@ -410,8 +410,15 @@ static bool jar_tell(LinkSlot *s, TellRoom room)
         uint64_t through = s->told_through;
         size_t n = 0;
         if (through < target) {
-            n = jar->tell(t->env.opaque, s->told_through, (uint8_t)(s->index + 1), t->scratch, LINKS_JAR_CAP,
-                          &through);
+            // A change is not told back to the link it came from, by the
+            // slot's number. The opener's first tell skips nothing: the
+            // window has told nothing yet, and what a slot's last occupant
+            // brought is marked with the same number. A change of the
+            // window's own echoed in a tell that goes in pieces applies
+            // as `same`. The window's parent link owes no END, so it skips
+            // what its opener told it.
+            uint8_t skip = s->jar_end_owed ? 0 : (uint8_t)(s->index + 1);
+            n = jar->tell(t->env.opaque, s->told_through, skip, t->scratch, LINKS_JAR_CAP, &through);
             // Nothing covered: the jar was short of memory to sort.
             if (through == s->told_through) {
                 s->full++;

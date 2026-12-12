@@ -3078,6 +3078,64 @@ static void jar_bit_case(void)
     page_end(&p);
 }
 
+typedef struct {
+    Page *page;
+    const char *text;
+} JarWant;
+
+static bool until_page_jar_has(Page *p, void *arg)
+{
+    (void)p;
+    const JarWant *w = arg;
+    return fake_has(w->page->jar, w->text);
+}
+
+// The running window in `p`'s table whose process is neither `a` nor `b`.
+static Window *window_besides(Page *p, int64_t a, int64_t b)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        Window *w = &p->windows[i];
+        if (w->used && !w->exited && w->page && w->pid != a && w->pid != b) return w;
+    }
+    return NULL;
+}
+
+// A slot reused while the jar stays watched: a cookie its last occupant
+// brought is marked with the slot's number, and the new window's first
+// tell carries it all the same.
+static void jar_reuse_case(void)
+{
+    Page a;
+    page_init(&a, "opener");
+    a.t = links_make(&a.env);
+    links_token_t tb, td, te;
+    links_open_ask_t ask = ask_for("https://b.test/", "");
+    check(links_open(a.t, &ask, &tb) == LINKS_OPENED && pump(&a, until_state, &tb, false), "jar reuse: b opens");
+    Window *wb = only_window(&a);
+    Page *b = wb->page;
+    int64_t pb = wb->pid;
+    check(links_open(a.t, &ask, &td) == LINKS_OPENED && pump(&a, until_state, &td, false), "jar reuse: d opens");
+    Window *wd = window_besides(&a, pb, -1);
+    check(wd != NULL, "jar reuse: d's page");
+    if (!wd) return;
+    Page *d = wd->page;
+    int64_t pd = wd->pid;
+    jar_set(b, "s=1");
+    JarWant opener_has = {&a, "s=1"}, d_has = {d, "s=1"};
+    check(pump(&a, until_page_jar_has, &opener_has, false) && pump(&a, until_page_jar_has, &d_has, false),
+          "jar reuse: b's cookie reaches the opener, and d through it");
+    check(close_now(&a, tb) == LINKS_OK && pump(&a, until_slot_free, &tb, false), "jar reuse: b closed");
+    check(a.jar->watching, "jar reuse: d keeps the jar watched");
+    check(links_open(a.t, &ask, &te) == LINKS_OPENED && (te & 15) == (tb & 15) && pump(&a, until_state, &te, false),
+          "jar reuse: e opens in b's slot");
+    Window *we = window_besides(&a, pb, pd);
+    check(we != NULL, "jar reuse: e's page");
+    if (!we) return;
+    JarWant e_has = {we->page, "s=1"};
+    check(pump(&a, until_page_jar_has, &e_has, false), "jar reuse: e's first tell carries b's cookie");
+    page_end(&a);
+}
+
 // A NAVIGATE from the opener, written to the opened window's pipe.
 static size_t put_navigate(uint8_t *out, size_t cap, const char *address)
 {
@@ -3336,6 +3394,7 @@ int main(void)
     jar_chain_case(), handles_closed("jar chain");
     jar_hold_cases(), handles_closed("jar hold");
     jar_bit_case(), handles_closed("jar bit");
+    jar_reuse_case(), handles_closed("jar reuse");
     jar_policy_cases(), handles_closed("jar policy");
     jar_off_case(), handles_closed("jar off");
     jar_longest_case(), handles_closed("jar longest");

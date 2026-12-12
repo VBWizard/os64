@@ -1485,7 +1485,13 @@ plus one; a later NAVIGATE carrying one breaks the link
   (`changes`, libway's pure `way_jar_tell_changes`); a JAR that breaks the
   format breaks the link (`LINKS_RULE_JAR`, counted `refused`). The page's
   turn applies it, ahead of any MESSAGE behind it. A change applied from
-  one link is told on to the others and never back.
+  one link is told on to the others and not back: the jar marks it with
+  the link's slot number, and a tell leaves out that number's changes.
+  The opener's first tell to a window leaves out nothing, since a slot
+  reused while the jar stays watched would otherwise skip what its last
+  occupant brought (a session cookie a sign-in set), and the new window
+  has told nothing yet; a change of the window's own echoed in a first
+  tell that goes in pieces applies there as `same`.
 - `links_policy_sever` tells each link what it has not heard, then severs
   it with `OWL_SEVER_POLICY`. `links_tell_all` tells every link whatever
   the pace says, and answers how many links the jar is told over.
