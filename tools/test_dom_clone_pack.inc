@@ -313,6 +313,9 @@ static const PackCase kPackCases[] = {
      "ok(Object.keys(got[0]).join()==='1,01,-0,\\u00e9,\\ud800,');"
      "ok(got[0]['01']===2&&got[0]['\\ud800']===5&&got[0]['']===6);"
      "ok(Object.getOwnPropertyDescriptor(got[1],'__proto__').value===7)", 0},
+    {"clone pack: an object's own length",
+     "return [{length:3},{length:{}}]", NULL, NULL,
+     "ok(got[0].length===3&&typeof got[1].length==='object'&&!Array.isArray(got[0]))", 0},
     {"clone pack: one object twice, and cycles",
      "var o={},a={},b={a:a};a.b=b;o.self=o;return [o,o,a,b]", NULL, NULL,
      "ok(got[0]===got[1]&&got[0].self===got[0]&&got[2].b===got[3]&&got[3].a===got[2])", 0},
@@ -457,6 +460,9 @@ static const PackForged kPackForged[] = {
     PF("a key: a sign is a name", TWO "\x11\x01" "\x01\x02" "-1" "\x00", PR_NONE, 0),
     PF("a key: empty", TWO "\x11\x01" "\x01\x00" "\x00", PR_NONE, 0),
     PF("a key: a lone surrogate", TWO "\x11\x01" "\x01\x03\xed\xa0\x80" "\x00", PR_NONE, 0),
+    PF("a key: an array's length, a number", TWO "\x12\x01\x01" "\x01\x06" "length" "\x04\x05\x00\x00\x00", PR_KEY, 9),
+    PF("a key: an array's length, an object", TWO "\x12\x01\x01" "\x01\x06" "length" "\x11\x00", PR_KEY, 9),
+    PF("a key: an object's length", TWO "\x11\x01" "\x01\x06" "length" "\x04\x05\x00\x00\x00", PR_NONE, 0),
     PF("a key of another form", TWO "\x11\x01" "\x02\x00" "\x00", PR_KEY, 8),
     PF("a key's text not the engine's", TWO "\x11\x01" "\x01\x02\xc0\x80" "\x00", PR_TEXT, 9),
     PF("a key cut", TWO "\x11\x01" "\x01", PR_SHORT, 9),

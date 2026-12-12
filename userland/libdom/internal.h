@@ -2805,7 +2805,7 @@ typedef enum {
                                 * D_CLONE_PACK_MAX together */
     D_UNPACK_TAG,              /* a kind, a flag or a number spelled otherwise */
     D_UNPACK_TEXT,             /* text that is not the engine's own, or a BigInt's that is not canonical */
-    D_UNPACK_KEY,              /* a key spelled otherwise */
+    D_UNPACK_KEY,              /* a key spelled otherwise, or an array's `length` */
     D_UNPACK_REFERENCE,        /* a reference to an object not yet made */
     D_UNPACK_VIEW,             /* a view past 2^31-1, off its element, or past a fixed
                                 * buffer's length or a resizable one's max */

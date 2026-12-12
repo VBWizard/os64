@@ -7,7 +7,7 @@ missing and gets written. A build failure is neither.
 What is broken: each rule the unpacker holds untrusted bytes to (the length
 bound, the header, a field cut short, a number's spelling, the counts'
 bounds, each kind's tags and flags, text that is not the engine's own, a
-key's spelling, a reference forward, a view its buffer cannot hold, the
+key's spelling and an array's `length` key, a reference forward, a view its buffer cannot hold, the
 ends of the views past their buffers' bytes summed, a view's and an
 ImageData's child, the value's shape), the order objects are
 numbered in, and on the packing side each bound the sender refuses at, a
@@ -66,14 +66,17 @@ mutants = [
      '        *children = kind == W_MAP ? 2 * (uint64_t)a : a;\n',
      '        *children = a;\n'),
     ('an-array-without-keys', PACK,
-     '(parent->kind == K_OBJECT || parent->kind == K_ARRAY) && take_key(u, item) < 0)',
-     'parent->kind == K_OBJECT && take_key(u, item) < 0)'),
+     '(parent->kind == K_OBJECT || parent->kind == K_ARRAY) &&\n',
+     'parent->kind == K_OBJECT &&\n'),
     ('an-index-key-of-2^32-1', PACK,
      '        if (index == UINT32_MAX) return refuse(u, D_UNPACK_KEY, field);\n',
      ''),
     ('an-index-key-as-text', PACK,
-     '        if (spells_index(text, length)) return refuse(u, D_UNPACK_KEY, field);\n',
-     ''),
+     '        if (spells_index(text, length) || (array &&',
+     '        if ((array &&'),
+    ('an-arrays-length-key', PACK,
+     '(array && length == 6 && os64_memcmp(text, "length", 6) == 0)',
+     '(!array && length == 6 && os64_memcmp(text, "length", 6) == 0)'),
     ('a-leading-zero-spells-an-index', PACK,
      " || (text[0] == '0' && length > 1))\n",
      ')\n'),

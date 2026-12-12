@@ -501,7 +501,14 @@ static bool spells_index(const uint8_t *text, size_t length)
     return value < UINT32_MAX;
 }
 
-static int take_key(DUnpacker *u, DItem *item)
+/* A key, for a child of an object (`array` false) or an array. The reader
+ * defines each on a container it has just made: an object with no own
+ * property, or an array whose one own property is `length`. The engine's
+ * define treats that one specially (JS_PROP_LENGTH), coercing the value
+ * first, so an object child would run the receiver's own valueOf, and the
+ * writer never writes it: it is not enumerable. Every other key defines a
+ * property of its own. */
+static int take_key(DUnpacker *u, DItem *item, bool array)
 {
     const uint8_t *field = u->at;
     uint8_t form;
@@ -515,7 +522,8 @@ static int take_key(DUnpacker *u, DItem *item)
         const uint8_t *text;
         uint32_t length;
         if (take_text(u, &text, &length) < 0) return -1;
-        if (spells_index(text, length)) return refuse(u, D_UNPACK_KEY, field);
+        if (spells_index(text, length) || (array && length == 6 && os64_memcmp(text, "length", 6) == 0))
+            return refuse(u, D_UNPACK_KEY, field);
         item->key = JS_NewAtomLen(u->ctx, (const char *)text, length);
     } else {
         return refuse(u, D_UNPACK_KEY, field);
@@ -827,7 +835,8 @@ static int take_items(DUnpacker *u, uint32_t count)
         DOpen *parent = u->open_count != 0 ? &u->open[u->open_count - 1] : NULL;
         DItem *item = &out->items[out->count++];
         *item = (DItem){.value = JS_UNDEFINED, .key = JS_ATOM_NULL};
-        if (parent != NULL && (parent->kind == K_OBJECT || parent->kind == K_ARRAY) && take_key(u, item) < 0)
+        if (parent != NULL && (parent->kind == K_OBJECT || parent->kind == K_ARRAY) &&
+            take_key(u, item, parent->kind == K_ARRAY) < 0)
             return -1;
         uint64_t children = 0, end = 0;
         const uint8_t *kind_at = u->at;
