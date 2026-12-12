@@ -222,7 +222,7 @@ links_t *links_make(const links_env_t *env);
 
 // The window's `popups` setting (WINDOW_OPEN.md § 4).
 typedef enum {
-    LINKS_POPUPS_OFF,    // every open refused (yonder reads a pressed target=_blank in place)
+    LINKS_POPUPS_OFF,    // every open refused (yonder follows a link or GET form aimed at _blank in place)
     LINKS_POPUPS_ALLOW,  // opened, but a top document not yet used is asked about
     LINKS_POPUPS_ASK,    // each window asked about, but for the person's own press
 } links_popups_t;
@@ -266,10 +266,11 @@ typedef enum {
 
 // Admission (WINDOW_OPEN.md § 4), in this order: a javascript: address is
 // refused; a name an open child holds is FOUND; `off` refuses; past the
-// limit, or a name too long, refuses; a person's own press starts; a top document the person
-// said No to is refused without transient activation; then an ask under
-// `ask`, or under `allow` from an untouched top document, is ASKED, or
-// refused while another question is up; anything else starts.
+// limit, or a name too long, refuses; a person's own press starts; a top
+// document the person said No to is refused without transient activation;
+// then an ask under `ask`, or under `allow` from an untouched top
+// document, is ASKED, or refused while another question is up; anything
+// else starts.
 links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_token_t *token);
 
 typedef enum {

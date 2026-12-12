@@ -93,27 +93,40 @@ The default is **ask**.
 
 **Admission comes first and is the same for every window a page asks
 for**, whatever kind of window it then gets: `window.open`, with or
-without `noopener`; a link or form with `target=_blank`; a script's
-`click()` on such a link. In order:
+without `noopener`; a link or a GET form aimed at `_blank` (by its own
+`target` or `formtarget`, or the document's `<base target>`); a script's
+`click()` or submission of either. In order (`links_open`):
 
-1. `off`: refused. The status line says the page tried to open a window,
-   and the record counts it.
-2. **The limit**: 8 live windows that this window's pages have opened,
-   linked or not, counted by process (an unlinked one until it is reaped).
-   A ninth is refused and counted.
-3. **One question at a time**: an ask while a question is up is refused
-   and counted.
-4. **Whether to ask.** A link the person pressed themselves is never asked
-   about under any setting but `off`: libdom already tells that press from
-   a script's (`user_activated`, the default action of a trusted click).
-   Otherwise: under `ask`, always. Under `allow`, only when nobody has
-   pressed a key or a button on this page (the host's sticky activation,
-   `yonder_scripts_activated`, which a page's frames share): that is the
-   window an advertisement opens.
+1. A `javascript:` address is refused, and an open that names an open
+   child link's name is that window (below).
+2. `off`: refused. The status line says the page tried to open a window,
+   and the record counts it. A link or a form aimed at `_blank` is followed
+   in this window instead, as it was before windows existed, and counted.
+3. **The limit**: 8 live windows that this window's pages have opened,
+   linked or not, counted by process (an unlinked one until it is reaped,
+   one held for an answer as a process to come). A ninth is refused and
+   counted.
+4. **Whether to ask.** A link or a form the person pressed or sent
+   themselves is never asked about under any setting but `off`: libdom
+   already tells that press from a script's (`user_activated`, the default
+   action of a trusted click). Otherwise: an ask with no activation after
+   the person answered No on this page is refused, and the status line
+   says a press asks again. Under `ask`, always. Under `allow`, only when
+   nobody has pressed a key or a button on this page (the host's sticky
+   activation, `yonder_scripts_activated`, which a page's frames share):
+   that is the window an advertisement opens.
+5. **One question at a time**: an ask that would be asked while a question
+   is up is refused and counted.
+
+An open that is asked about, or that starts a window, consumes the page's
+transient activation, so one press asks one question.
 
 The question bar asks "*origin of the asking context* wants to open a
-window at *host*. Open it?". **Yes** starts the window. **No**, or the
-asking context ending, closes the link.
+window at *host*. Open it?" (`admit_words`: "A page" for an opaque origin,
+no host for an address without one). **Yes** starts the window. **No**, or
+Esc, closes the link and marks the page; the asking context ending, a
+worker's or a request's question taking the bar, and Settings turning
+windows off withdraw it.
 
 **Then the kind of window.** A LINKED window: `open` returns a handle at
 once, before any answer. That is what a pipe buys: other browsers' blocked
@@ -122,18 +135,21 @@ page's button again; here the page waits on a window that is, as far as it
 can tell, slow to arrive, and a No reads as a window its person closed. An
 UNLINKED window, for `noopener`, `noreferrer` (which implies `noopener`
 and sends no referrer, HTML's window open steps, step 12),
-`rel=noopener`, and `target=_blank` (which implies it): `open` returns
-`null` whatever the answer, as the standard says, and the window that
-starts has no opener. It is started the same way as a linked one, its
-start records written into a pipe of which no end is kept (§ 6), so it is
-counted, asked about, and given the initiator and the cookies the same way.
+`rel=noopener`, and `target=_blank` without `rel=opener` (which implies
+it): `open` returns `null` whatever the answer, as the standard says, and
+the window that starts has no opener. It is started the same way as a
+linked one, its start records written into a pipe of which no end is kept
+(§ 6), so it is counted, asked about, and given the initiator and the
+cookies the same way. A link with `rel=opener` is linked, and no handle
+to it is held.
 
 An `open` that names an open child link's name navigates that window
 instead of making another, when the asking context is the one that opened
-it; that passes steps 1 and 4 and not 2.
+it; that passes steps 2 and 4 and not 3.
 
-A `target=_blank` link opening a new window is new behaviour (it replaces
-the page today).
+A `target=_blank` link or GET form opening a new window is new behaviour
+(it replaced the page before WO.5); a POST aimed at `_blank` is still sent
+in place (§ 9).
 
 ## 5. The pipe
 
@@ -296,7 +312,7 @@ and a mutant harness.
 
 | State | Enters | `w.closed` | A `postMessage` to it | Leaves |
 |---|---|---|---|---|
-| ASKING | admission asks | false | queued in the link | Yes: STARTING. No, CLOSE, or the asking context ends: the slot is free at once, nothing started |
+| ASKING | admitted: held for the person's answer when asked (`question`), else until the next turn | false | queued in the link; one carrying a port is refused (`links_lane` answers CLOSED) | not asked, or Yes: STARTING at the next turn. No, a withdrawn question, CLOSE, or the asking context ends: the slot is free at once, nothing started |
 | STARTING | the spawn succeeded | false | queued in the link | HELLO: OPEN. End-of-file or a broken link: CLOSED. No whole HELLO 10 s after STARTING: CLOSED, and the window killed |
 | OPEN | HELLO | false | written | CLOSING, end-of-file, a broken link: CLOSED. SEVER either way, or the opener's context ending: SEVERED |
 | SEVERED | above | true | dropped | its threads and queues retired: the slot is free |
@@ -314,8 +330,10 @@ the CLOSE, which is the link's last record.
 **An unlinked window has no link.** Its HELLO (with the `noopener` bit) and
 first NAVIGATE are written into a pipe of which the opener keeps no end,
 and the window is started on it with `/dev/null` in slots 1 and 2. It holds no
-slot; it holds one of the eight places of § 4's limit until it is reaped,
-as a linked window does.
+slot once started; it holds one of the eight places of § 4's limit until it
+is reaped, as a linked window does. One that is asked about holds a slot in
+ASKING, its start records kept there, until the answer: Yes starts it from
+them and frees the slot, No frees the slot (`links_answer`).
 
 A handle names a link by slot and generation. **A free slot is taken
 again with the next generation**, so a page that opens and closes windows
@@ -547,8 +565,14 @@ frame no page at all, so no sandboxed context calls `open`.
   detached at the sender, as a transfer is.
 - `sessionStorage` copied into the opened window, as the standard copies it.
 - A `storage` event in one window for a change made in another.
-- A link or form whose `target` names a window: it opens a new unlinked
-  window, as `_blank` does.
+- A link or form whose `target` names a window: it is followed in the
+  document it is in, as before windows existed.
+- A POST form aimed at `_blank`: it is sent in this window, since a
+  window's start carries no body.
+- A frame's script's `click()` on a link, or submission of a form, aimed
+  at `_blank`: a frame's navigation is not built (IFRAME_TRACKER.csv,
+  F.10.3), and neither is this door; a person's press in a frame opens the
+  window.
 - A message sent by a FRAME of the opened window arrives with `source` the
   window's handle, not the frame's.
 - "Always allow this site": the setting is one answer for every site.
@@ -1613,7 +1637,10 @@ needs more, and there is no DEBTS row for it.
 from a server, not from file:. On the host, `tools/window_open_serve.py`
 (add `--https` for the https pages below); in the guest, `/home/hosts` naming
 `a.test`, `b.test` and `example.test` at 10.0.2.2, and `yonder.conf`
-with `scripts = on`, `popups = allow` and `cookies = on`. Then, in yonder:
+with `scripts = on`, `popups = allow` and `cookies = on`. Each page's
+first window opens at its Open button (§ WO.5, as built; under `popups =
+ask` the bar asks first, and the coop pages, which open eight at a time,
+want `allow`). Then, in yonder:
 `http://a.test:8741/login.html` (every line `pass`, and the server's
 `/api sid=present js=present`), `login.html?p` (`p=new`),
 `three.html` (`k3=present`), and `coop.html?opener=same-origin` on
@@ -1810,10 +1837,10 @@ the opener sees end-of-file and counts nothing.
 127.0.0.1) serves `http://a.test:8741/login-port.html?way=1` (the opener
 hands the sign-in window a port, the completion comes back on it) and
 `?way=2` (the window hands the opener a port, the opener answers on it,
-the completion comes back on it). Each prints eight lines, `the
-completion came on the port: pass` and `the request carried both
-cookies: pass` among them, or `FAIL: no completion on the port within
-15 s`. `/tests/pages/window-open.html` from `file:` sends its child a
+the completion comes back on it). After the page's Open button (§ WO.5,
+as built) each prints eight lines, `the completion came on the port:
+pass` and `the request carried both cookies: pass` among them, or `FAIL:
+no completion on the port within 30 s`. `/tests/pages/window-open.html` from `file:` sends its child a
 port and takes one back: `window.open: 7 of 7`. Restart yonder after
 installing this: a yonder already running is the previous version.
 
@@ -1844,3 +1871,137 @@ to its deadline, with no bell, and breaks a link with
 `LINKS_RULE_NO_MEMORY` when the page answers that a close back was lost. Mutants written and checked to apply once
 and build under `-Werror`, not run: owl 93, links 156, clone pack 78,
 window.open 82.
+
+## WO.5, as built (2026-12-12, Opus)
+
+**What it is.** Admission in full (§ 4): `popups = ask`, the default; the
+question bar; Settings' windows row; the status lines; and the doors that
+reach it besides `window.open`: a link or a GET form aimed at `_blank`.
+No kernel, ABI, libos64 or owl change: `OWL_VERSION` stays 2.
+
+**Admission** is `links_open`, read from what `windows_ask` gathers the
+moment a document asks (yonder.c): the setting, the asking context and its
+cluster, the document's address and origin, the referrer (none for
+`noreferrer`), the person's activation (`pressed`, or the host's transient
+activation), whether the top document has been used (`touched`, its sticky
+activation) and whether it was told No (`said_no`), and whether any
+question is up or owed. In order:
+
+| Step | Refused with | Counted | The status line |
+|---|---|---|---|
+| a `javascript:` address | null | `refused_javascript` | — |
+| a name of an open child link in this context | the found window, navigated | `found` | — |
+| `off` | null | `refused_popups` | "A page asked to open a window; Settings has windows off." |
+| 8 processes live, an asked slot counting as one | null | `refused_limit` | "A page asked for more windows than eight; the ninth was refused." |
+| a name over 255 bytes | null | `refused_name` | "... by a name over 255 bytes; it was refused." |
+| not pressed, the top document told No, no transient activation | null | `refused_after_no` | "A window this page asked for was refused after a No; press its button to be asked again." |
+| not pressed, asked (`ask`, or `allow` on a page nobody has used), and a question up | null | `refused_busy` | "A page asked for a window while a question was up; it was refused." |
+| not asked | a handle (linked) or null (unlinked); the window starts | `opened`, `unlinked` | — |
+| asked | a handle at once (linked) or null (unlinked); the bar asks | `asked` | — |
+
+An open that is asked, or that starts a window, consumes the asking
+host's transient activation (`windows_ask`), so one press asks one
+question and a second open in the same handler is a page asking on its
+own.
+
+**The doors** (each reaches `windows_ask`; `pressed` is never asked):
+
+| Door | Where | `pressed` | Linked |
+|---|---|---|---|
+| `window.open` | `windows_open`, the seam | no | unless `noopener` / `noreferrer` |
+| a link aimed at `_blank` (its `target`, else `<base target>`), the person's press or Enter | `follow_link_asked`, `link_door` | yes | `rel=opener` without `noopener` / `noreferrer`, on a page with scripts |
+| the same link, a script's `click()` (`user_activated` false) | the same | no | the same |
+| a GET form aimed at `_blank` (the submitter's `formtarget`, else the form's `target`, else `<base target>`; Enter takes the form's first submitting control's) sent by the person | `form_send_as`, `form_door` | yes | as a link |
+| the same form, a script's `submit()` or `requestSubmit()` | the same | no | as a link |
+| a link aimed at `_blank` pressed in a frame | `frame_click_record` | yes | as a link |
+
+A POST aimed at `_blank` is sent in this window, and a `target` naming a
+window is followed where the element is (§ 9). A `javascript:` link aimed
+at `_blank` runs in the page (DIVERGENCES.md). Under `off` a link or a
+GET form aimed at `_blank` is followed in this window, counted
+`target=_blank read in place`. `<base target>` is libpage's
+`os64_page_base_target`, read from the first `base` with a `target` as
+the model is built, in the walk that finds the base URL.
+
+**The question's lifecycle** (yonder.c § the bar; the slot's own states
+are § 6's ASKING row):
+
+| State | Enters | The bar | `w.closed` | Leaves |
+|---|---|---|---|---|
+| OWED | asked by a page not yet on screen (`window_question_ask`) | down | false | the page shown: UP (`window_question_raise`). The page dropped, or an UP state's withdrawals: gone, withdrawn |
+| UP | asked by the page on screen, or OWED raised | "*origin* wants to open a window at *host*. Open it?" (`admit_words`) | false | Yes (the button): the window starts, the bar down. No (the button, or Esc): the slot freed, `w.closed` true, the top document marked (`yonder_scripts_say_no`). Withdrawn, the slot freed and nothing marked: the asking context ends, `w.close()`, the page navigates away, a worker's or a request's question takes the bar, Settings turns windows off, the policy severs, the window leaves |
+| gone | above | down | true, unless Yes started it | — |
+
+The bar is a row of the window and freezes nothing: the page runs, its
+timers fire, and its handle reads not closed until the answer. The mark
+is the top document's, so a navigation clears it, and a press asks again
+on a marked page.
+
+**The setting.** `popups = allow | ask | off` in `yonder.conf`, read at
+start; a value that is none of them, or a file that cannot be read, is
+`ask`, and the status line says so. Settings' row is two switches, "Let
+pages open windows" and "Ask before each one" (the second means nothing
+while the first is off), saved to `yonder.conf` with the other rows and
+applied to the window Settings is open in (DEBTS.md). Turned off with a
+question up, the question is withdrawn and the status line says so.
+
+**The record.** The page record's `windows:` line names the setting, and
+a `questions:` line follows: `asked N: yes N, no N, withdrawn N; refused:
+off N, a question up N, after a No N, the limit N; target=_blank read in
+place N`.
+
+**What a page that never asks pays.** Nothing at a turn: the table is
+still made at the first open. Following a link reads its `target` (one
+attribute lookup) and the model's base target, at the follow; a form's
+send reads its submitter's `formtarget` and its own `target` the same
+way.
+
+**Trying it.** `/tests/pages/window-ask.html` from `file:`, with
+`scripts = on` in `yonder.conf`. Its seven doors, each a button or a
+link: A `window.open` at a press (under `ask`, the bar asks and the page
+reads its handle not closed; Yes opens the window, which says hello); B
+`window.open` six seconds after a press (asked under `ask`, refused after
+a No); C a link aimed at `_blank` (never asked; its window has no
+opener); D the same with `rel=opener` (its window says hello); E a script
+clicking C (asked under `ask`); F eight opens at one press (under `allow`
+seven open and the eighth is refused, and C is refused as a ninth); G a
+page that asks as it loads (asked under `ask` and `allow`; Back withdraws
+the question). Its "What to see" says what each setting does to each
+door. The forms are the window-open fixture's (a `file:` page sends no
+form): `http://a.test:8741/forms.html` (a GET aimed at `_blank`, a
+`formtarget`, a script's `requestSubmit`, a POST that is sent in place,
+and a link to `/based.html`, whose `<base target="_blank">` aims its
+links at new windows). The fixture's other pages open their first window
+at an Open button.
+
+**Proof.** QEMU (headless, the fixture on 127.0.0.1), each setting booted
+on its own: under `ask`, A asked with its handle not closed, Yes opened
+the window and its hello was heard; C opened unasked with no opener; D
+said hello; E asked, Esc's No; B after the No refused with its status
+line; G asked at load, Back withdrew it; the forms 1 and 2 opened
+unasked, 3 asked and Yes opened it, 4 was sent in place, 5's link opened
+a window; `login.html`'s Open, then Yes, passed every line with the
+server's `/api sid=present js=present`. Under `allow`, A and E opened
+unasked; F opened seven and refused the eighth; C refused as a ninth (the
+record: `opened 8`, `unlinked 1`, `the limit 3`, `asked 0`); G asked at
+load, and a press on No answered it; `login.html`'s Open passed every
+line unasked. Under `off`, A was refused with its status line and C was
+followed in place; `window-open.html` under `ask`, asked as "A page
+wants to open a window" (a `file:` page's origin is opaque), then Yes:
+`7 of 7`. Each Yes and No was a press on the bar's button (QMP's relative
+mouse, then a button down and up), each Esc a key. Host suites: links
+3,607 (44 s, its cases for every admission step, each answer, every way
+a question is withdrawn, an asked unlinked window, the limit counting
+asked slots, a post made while asked arriving after Yes); admit 52 (the
+doors and the words, under ASan and UBSan); libpage 254,983 (19 s, the
+base target among them); the scripts suite in full, 26,174 checks with
+frames off and 54,413 on (6 min 20 s), and its window cases alone, 387
+and 410 (51 s), which drive the question end to end over forked windows:
+under `ask` a handle at once and nothing started before Yes, a second ask
+refused while the bar is up, Yes starting the window; No, the after-No
+refusal and its status line, a press asking again, the page going
+withdrawing it, the record's `questions:` line; an untouched page asked
+under `allow`; a script's `click()` on a `_blank` link asked and the
+person's press not; and with frames on, the asking frame's removal
+withdrawing its question. Mutants written and checked to apply once and
+build under `-Werror`, not run: links 185 (29 of them new), admit 32.

@@ -750,7 +750,8 @@ own (ackprobe.c says why) and its verdict is the counters'.
   `window.open` then starts a second yonder joined by a pipe, once the
   person says Yes on the question bar (`popups = ask`, the default;
   `allow` asks only for a page not yet used, `off` opens none),
-  WINDOW_OPEN.md, tried with `/tests/pages/window-open.html`, and each
+  WINDOW_OPEN.md, tried with `/tests/pages/window-open.html` and, for the
+  question, `window-ask.html`, and each
   page record's `windows:` block is what to read when a window's messages
   go nowhere).
   AUDIO_YONDER.md §§ As built (Y.2.1 to Y.3) are the record,

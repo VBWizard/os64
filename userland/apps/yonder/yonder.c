@@ -18813,8 +18813,8 @@ static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, N
     os64_page_verdict_t verdict = validated ? os64_page_activate_validated(page_model(p), what, &request)
                                             : os64_page_activate(page_model(p), what, &request);
     // A GET aimed at _blank opens a new window at its address, the root's
-    // or a frame's (WINDOW_OPEN.md § 9); under `popups = off`, and for a
-    // POST, whose body no window's start can carry, it is sent here.
+    // or a frame's (WINDOW_OPEN.md § 4); under `popups = off` it is sent
+    // here, and so is a POST, whose body no window's start can carry (§ 9).
     if (verdict == OS64_PAGE_NAVIGATE && request.method == OS64_PAGE_METHOD_GET &&
         !os64_streq(request.scheme, "javascript")) {
         admit_t door = form_door(p, how, control);
@@ -33093,8 +33093,9 @@ static bool blank_address(const char *url, const char *fragment, bool has_fragme
 // judged by libway with `ask`. A person pressing it is never asked about
 // (WAY_ASK_NEVER); a script's click() is judged as the page's own choice
 // (WAY_ASK_GO), and `by` says which of the two it was. A link aimed at
-// _blank opens a new window instead, wherever it points but a script
-// (WINDOW_OPEN.md § 9), and is followed here under `popups = off`.
+// _blank opens a new window instead, wherever it points, a place in this
+// page included (WINDOW_OPEN.md § 4); a `javascript:` one runs here
+// (DIVERGENCES.md), and every one is followed here under `popups = off`.
 static void follow_link_asked(int32_t link, way_ask_t ask, way_initiator_t by)
 {
     os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, link, 0, 0};

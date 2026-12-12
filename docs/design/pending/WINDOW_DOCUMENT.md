@@ -679,7 +679,8 @@ The lean for each is stated. All of them are Chris's.
    (a blocked popup) for any target but the page's own. A real new window
    needs a WindowProxy for a second browsing context, which is the iframe
    design's territory (Tier 1). WINDOW_OPEN.md answers it: a second
-   yonder joined by a pipe, under `popups = allow`.
+   yonder joined by a pipe, once the person says Yes (`popups = ask`, the
+   default), or at once under `popups = allow` on a page they have used.
 4. **Fullscreen's honest refusal before real fullscreen.** The lean is no:
    absence and refusal read the same to most pages. Without a reason to
    prefer the refusal, it waits for the real thing.
