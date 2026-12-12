@@ -26,7 +26,7 @@ if (window.opener === null) {
         line('heard back');
         window.opener.postMessage('heard', '*');
         // Long enough for a person to see this window before it goes.
-        setTimeout(function () { window.close(); }, 1500);
+        setTimeout(function () { window.close(); }, 2000);
     });
     line('saying hello');
     window.opener.postMessage('hello', '*');

@@ -168,9 +168,10 @@ with no heartbeat. Two things would break it, and both are closed:
   gives every child `/dev/null` for slots 0 to 2. The host suite fails on
   an `os64_spawn*` or `os64_launch_file` call in yonder outside that door.
 - *yonder's own prints.* A yonder started with `--opened` writes nothing
-  but records to slot 1 (the builder audits every print; its diagnostics
-  go to the serial log, and slot 2, a read end, takes no write) and reads
-  nothing but records from slot 0.
+  but records to slot 1 and reads nothing but records from slot 0: its own
+  lines go to the kernel log (`say`), its pages' `console.log` to
+  `/dev/null`, and slot 2, a read end, takes no write. Two of libos64's
+  prints still reach slot 1 (DEBTS.md; § WO.3b, as built, has the table).
 
 A yonder started with `--opened` by hand at a terminal gets no HELLO, and
 runs as an ordinary window with no opener.
@@ -394,8 +395,9 @@ the sender's, `source` the handle and `data` the unpacked clone (a pack
 the unpacker refuses, or whose read throws a catchable error, fires
 `messageerror` instead: § WO.1, as built). So a
 frame that opened a window gets the reply in the frame, checked against
-the frame's origin. A mismatch drops it and the record counts it with both
-origins: this is the line that says why a sign-in went nowhere.
+the frame's origin. A mismatch drops it and the record counts it on the
+link's line, beside the origin at the other end: this is the line that
+says why a sign-in went nowhere.
 
 ## 7. What libdom gains
 
@@ -510,11 +512,16 @@ frame no page at all, so no sandboxed context calls `open`.
   the check, and SEVER.
 - **Admission, the question, the status lines** (§ 4), and
   `target=_blank`.
-- **The record.** Each side's page record gains a `windows:` block: each
-  link's name, state and why it left the last one, the context it belongs
-  to, the mirror's address, records and bytes each way, cookies told and
-  heard (counts, never values), messages delivered, and messages dropped
-  with both origins. Read it first when a sign-in goes nowhere.
+- **The record.** Each side's page record gains a `windows:` block: the
+  window's role, the setting, the opens and the refusals by cause, and a
+  line a link: its generation and state, why it ended, whether it is filed
+  under the window or a frame, the origin of the document at its other end
+  (its opener's, on the parent link, and whether the window disowned it),
+  records and bytes each way, the sends answered FULL, and messages by how
+  they arrived (delivered,
+  `messageerror`, origin mismatch, unheard, no document, failed). Never an
+  address, a name, a message's contents or a cookie; cookies told and heard
+  are WO.4's counts. Read it first when a sign-in goes nowhere.
 
 ## 9. Not built, each a DEBTS.md row
 
@@ -1072,3 +1079,181 @@ reads are counted by whose copy it is, and the thread handles still open
 at the end of every case (a join leaves its handle open, as libos64's
 does). `tools/test_yonder_links_mutants.py`, 79 mutants, the two left out
 named in its docstring.
+
+## WO.3b, as built (2026-12-12, Opus)
+
+The second half of WO.3: `links.c` wired into yonder's loop, the opened
+role, the provider on every binding, and the record's `windows:` block.
+With `popups = allow` in `yonder.conf` a page's `window.open` starts a
+second yonder joined by a pipe. Everything lives in `yonder.c` § WINDOWS A
+SCRIPT OPENS.
+
+- **The provider** (`kWindows`, `dom/windows.h`) is on every binding, a
+  frame's included, with the `opened` and `retiring` hooks
+  (`scripts.h`). `windows_open` reads the initiator's origin, the
+  referrer (none under `noreferrer`) and the transient activation the
+  moment the script calls. An open that starts a window, linked or not,
+  consumes the activation. A found name does not.
+- **The table is NULL until it is first needed**: an open, or an opened
+  window's start. Every hook into the loop (`windows_turn`, `windows_due`,
+  the queued task's message, the record, the leave) answers nothing for a
+  NULL table, so a window that never opens one runs the checks and
+  nothing else.
+- **The page's turn** (`windows_turn`) runs once a pass, after relayout
+  and before the stream and every task: the document's STATE when the
+  page's address or serial moved (`links_document`), `links_turn`, each
+  mirror's origin parsed when its serial moved (so `state` allocates
+  nothing), and the head messages no document will take, counted as
+  `no document`. `windows_due` offers a closing child's deadline to the
+  loop's sleep.
+- **A link MESSAGE is a queued task** of the document now filed under its
+  context: the page on screen's for the window's own links, the frame's
+  member for a frame's. `ordinary_task` compares the earliest one's
+  arrival with the realm's other tasks (`windows_message_at`), and
+  `windows_message_fire` runs it as one task. A message the engine refused
+  waits for a later turn. Every other arrival is taken, and counted by how
+  it arrived.
+- **The opened role.** `--opened` is found before anything prints. The
+  start is read off slot 0 without waiting (`links_start_read`), every
+  program the window starts holds `/dev/null` in slots 0 to 2
+  (`s_spawn_slot`), and so does its scripts' console. The window takes
+  the size HELLO carried, clamped to the screen and at least 200 by 150,
+  at 100,80, and neither reads nor saves the person's yonder placement.
+  `windows_start` makes the parent link on slots 0 to 2
+  (`links_make_opened`) and performs the first NAVIGATE as its
+  initiator's navigation. A start that is not whole is logged, and the
+  window carries on with no opener and no first address, still printing
+  to the kernel log and `/dev/null`.
+- **NAVIGATE** goes through `windows_navigate` as a navigation its
+  initiator asked: Referer, fetch metadata and a downgrade are judged from
+  `from` and the initiator, as a script's own navigation is, and a
+  frame-filed link navigates its frame. A handle's navigation to
+  `javascript:` is refused and the status line says so.
+- **Severing.** A browsing context ending (`windows_context_ended`) and a
+  root's cluster retiring (`windows_retiring`) sever the links filed with
+  them. `opener = null` is `links_disown`, and a later document of the
+  window reads `opener` null and `OS64_DOM_OPENED_DISOWNED`.
+- **`window.close()` in an opened window** ends the loop ("the page
+  closed its window (window.close)"). CLOSE from the opener ends it too.
+- **Leaving.** `windows_leave` runs after every page's unload has queued
+  what it said, so CLOSING follows the page's last messages.
+  `windows_flushed` runs after the window is destroyed: it gives the
+  writers up to 2 s (`LINKS_FLUSH_MS`) and polls `links_flushed` every
+  5 ms, because there is no GUI bell to wait on once the window is gone.
+  A peer that reads nothing holds a writer only that long, and the exit
+  ends it. Finished children are collected at the next turn
+  (`children_turn`), never waited for. A window's pid frees its row in the
+  table, and any other pid is one of `g.children`.
+- **`popups`** (`settings.c`): `allow` or `off`, and `off` when the key is
+  absent. `ask`, another value or an unreadable file are read as `off`,
+  and the status line says so at start-up, among the other settings that
+  could not be had. A refused open puts its cause in the status line
+  (`windows_refused_said`): that sentence, or for a plain `off` the line
+  naming `popups = allow`, the limit, a long name, or no memory.
+- **The record.** `diag_windows` writes the block of § 8 at each write of
+  the record: arrival, pictures in, leaving, and the reading chord. A live
+  page's file therefore holds the state at its last write. For example, an
+  opener's link reads `starting` at arrival and `closed` when the page is
+  left. The block's lines are the role and setting (`an opener`, `opened
+  by a script`, popups, live links of 8, opens found and unlinked); the
+  refusals by cause; one line a child link (generation, state, close
+  asked, the slot's last link, filed under the window or a frame, the
+  mirror's origin, records and bytes each way, the sends answered FULL,
+  arrivals by kind, why it ended); and one parent line (the same
+  counts, the opener's origin and whether it was disowned). No address,
+  name, message contents or cookie is recorded. A window with no table
+  writes no block.
+
+**Where yonder prints, in an opened window** (§ 5's print rule):
+
+| What | Where |
+|---|---|
+| yonder's own lines (`say`) | the kernel log |
+| the pages' `console.log` | `/dev/null` (DEBTS) |
+| programs the window starts | `/dev/null` in slots 0 to 2 |
+| slot 2 | nothing writes it |
+| `ui_theme.c`'s "libui: unusable startup theme", `fmt.c`'s tripwire | slot 1, the link (DEBTS) |
+
+The last row breaks the link if it ever prints: the opener's handle reads
+closed and its posts go nowhere, while the window stays on screen with
+`opener` null. libos64 is outside this slice, so it is booked.
+
+**Decided here.**
+
+- **An opened window's slot 1 is never written by yonder**, and the
+  framing has no resynchronizing record, so one stray line ends the link.
+  That is why `say` was found before anything else in `main`.
+- **The window's own link messages are tasks of the page on screen**, in
+  `ordinary_task` beside its other tasks, so they arrive with frames off
+  as well as on; a frame's are its member's tasks.
+- **A closing window's link outlives its window on screen** for at most
+  2 s: the window is gone from the screen at once and the process follows
+  once its writers are done.
+
+**The proof.** `tools/test_yonder_scripts_host.sh` gains the loopback
+link (`test_yonder_windows.inc`, `test_yonder_windows_os.inc`). The window
+a page opens is a forked copy of the suite, so both ends of each link are
+`yonder.c` and libdom over `links.c` on real pipes. The cases: an open
+refused with `popups` off; the exchange (a handle, `closed false`, hello
+and the answer each way with `source` and `origin` right, the name the
+window was given); the window disowning its opener, then going to a
+second document that reads `opener` null and closes itself; the opener
+sending the window elsewhere (`w.location`) and the window sending the
+opener elsewhere (`opener.location`), each landing with its initiator's
+Referer and origin; `w.close()` and `w.closed`; a frame's link filed
+under its context, the frame removed severing it at once, and a retired
+cluster severing a frame's link. Every link ends and every window is
+reaped before the table goes. Frames off: 26,083 checks; frames on:
+54,316; 0 failed, 339 s for both. `tools/test_yonder_host.sh` (the spawn
+door among its checks): 2,742 checks, 0 failed, 15 s.
+`tools/test_yonder_links_host.sh`: 2,909 checks under ASan, UBSan and
+ThreadSanitizer, ten runs of 27 s, every run identical, after its shim's
+condition variables were moved to the monotonic clock the links read.
+
+**QEMU** (headless, frames on unless said, `popups = allow`):
+
+1. *Each side closed with a write pending in the other.* An opener posting
+   a 1 MiB string every 50 ms to a window that closes itself after 3 s: the
+   opener reads `closed true` with 14 of its posts refused FULL, still
+   takes typed input, and follows a link (its record: out 16 records,
+   13,632,139 bytes, full 14, ended `closing`). A window posting to its
+   opener every 50 ms while the opener is closed by Alt+F4: the window
+   reads `opener null`, keeps ticking and follows a link (its record:
+   `orphaned`, ended `end of file`). No window was killed in either run.
+2. *Roam.* A popup saves a picture, opens its Downloads panel and picks
+   "Show in Roam", then is closed: the opener reads `closed true` at its
+   next 200 ms poll and Roam stays open. An opener does the same and is
+   closed: its popup reads `opener null` right after the last of the 619
+   records the opener heard, keeps ticking, and Roam stays open.
+3. *Two origins* (`tools/window_open_serve.py`, 127.0.0.1). The server's
+   log: the first load of `b.test/child.html` carries `Referer:
+   http://a.test:8741/`; `w.location` to `b.test/child2.html` carries the
+   opener's `http://a.test:8741/`; `opener.location` to `a.test/after.html`
+   carries the window's `http://b.test:8742/`. The same pages in headless
+   Chrome 159 send the same Referers. Neither sends `Sec-Fetch-*` to
+   these plain-`http` hosts, since Fetch Metadata goes only to a
+   potentially trustworthy URL (`way_origin_trustworthy`). The headers on
+   an `https` hop are left to WO.4's fixture.
+4. *The page a person opens*, `tools/pages/window-open.html` from `file:`:
+   its button opens the child beside it, which shows "saying hello" and
+   "heard back". Once the child closes itself the page shows four `pass`
+   lines and `window.open: 4 of 4`. With `popups = off` its first line
+   is the failure naming `popups = allow`, then `window.open: 0 of 4`.
+
+**A window that makes no link is what it was.** The yonder of d93ddc6cc
+(before this half) was built out of tree with the build's own compile and
+link lines. Only yonder's own files differ between the two, so it runs on
+the same libraries. It ran beside the new one, `--exit-when-loaded`, on
+four pages with no `open` call (`frames-scripts`, `frames-layout`,
+`dom-classic`, `canvas-pixels`): frames on, then frames off on a boot
+with `popups = off`. Each pair of records was diffed verbatim and with
+every number masked. No new record has a `windows:` line. The census,
+holders and element lines are identical in all sixteen records. Every
+other line that differs is the binary's path, the record's random claim,
+or a time: timings, a timeline line present only past its threshold,
+which task was longest, a timer already past when handed over. The heap
+pools taken moved both ways, one more for the new build on one page and
+two fewer on another, with the live count equal each time. Each run
+printed the same line on the terminal. Beside that, the scripts host
+suite's checks on pages with no `open` (most of its 26,083 frames-off
+and 54,316 frames-on) pass unchanged.

@@ -113,7 +113,9 @@ is frames, then Workers. Delivery is one PR a slice into the
 9. **Out of this design, each with its row:** `window.open` to a new
    window and `opener` (P3a answers `null`, the blocked popup, and the
    status line says a popup was blocked; a second GUI window is the
-   window model's design, not the frame's); `frameset` and `frame` (a
+   window model's design, not the frame's: WINDOW_OPEN.md is that design,
+   and with `popups = allow` in `yonder.conf` the open makes a second
+   yonder and `opener` is the opener's handle); `frameset` and `frame` (a
    layout mode of their own); a `MessagePort` sent to a worker (a port
    between windows moves since F.18, § postMessage's As built (F.18); the
    worker half, across threads, is Workers W3);
@@ -204,7 +206,8 @@ otherwise stated; function names are search anchors.
   transfer list moves to the receiving realm, entangled still (§
   postMessage's As built (F.18)). `contentWindow`, `contentDocument`,
   `frameElement` (null), `opener` (null) and `window.open` (absent:
-  DEBTS.md's frames row) are where 10/23 left them.
+  DEBTS.md's frames row) are where 10/23 left them; `opener` and
+  `window.open` are WINDOW_OPEN.md's since.
 - **Still open from 0e:** P3a (`window.name`, `open` with a target,
   `stop`) and P3c (window named access) have not landed; their DEBTS
   rows stand ("`window.name` and `Node.baseURI` are absent"; "Window
@@ -2265,7 +2268,9 @@ the row reopens and this section says why.
 2. **`window.open` stays a blocked popup** through this design, with the
    status line saying so. The lean is yes; the alternative is a second
    GUI window per `open`, which is the honey-do's "new window before
-   tabs" and a design about windows, not frames.
+   tabs" and a design about windows, not frames. WINDOW_OPEN.md is that
+   design and replaces this ruling: a second yonder per `open`, under
+   `popups = allow`.
 
 The 2026-12-04 workflow ruling (IFRAME_TRACKER.csv Q1) replaces the
 2026-11-09 one of short-lived cuts landing on `userland`: the cuts gather

@@ -678,7 +678,8 @@ The lean for each is stated. All of them are Chris's.
 3. **`window.open` to a new window.** The lean is that P3a answers `null`
    (a blocked popup) for any target but the page's own. A real new window
    needs a WindowProxy for a second browsing context, which is the iframe
-   design's territory (Tier 1).
+   design's territory (Tier 1). WINDOW_OPEN.md answers it: a second
+   yonder joined by a pipe, under `popups = allow`.
 4. **Fullscreen's honest refusal before real fullscreen.** The lean is no:
    absence and refusal read the same to most pages. Without a reason to
    prefer the refusal, it waits for the real thing.
