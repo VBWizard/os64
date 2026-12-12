@@ -189,6 +189,8 @@ struct os64_page {
     // document's own, else another document libhtml keeps beside it (one a
     // script made: os64_page_base_url_in).
     const os64_html_node_t *base_root;
+    // The first `<base target>`'s value, NULL for none (os64_page_base_target).
+    const char *base_target;
     os64_url_t document, base;
     bool document_hierarchical, base_hierarchical;
     char document_scheme[OS64_URL_SCHEME_MAX];
