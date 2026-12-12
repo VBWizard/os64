@@ -19,6 +19,7 @@
 
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "net_record.h"
 #include "os64/date.h"
 #include "os64/mem.h"
 #include "os64/str.h"
@@ -162,14 +163,18 @@ typedef struct {
     way_cache_mode_t cache_mode;        // how the request uses http_cache
     bool module;                        // a module script's fetch
     bool style;                         // native stylesheet response, never script delivery
+    yonder_net_tap_t *tap;              // the record's tap, the job's to let go; NULL for none
 } Ask;
 
 static yonder_fetch_job_t *job_of(const Ask *a)
 {
     yonder_fetch_job_t *j = os64_calloc(1, sizeof(*j));
-    if (j == NULL)
+    if (j == NULL) {
+        yonder_net_tap_done(a->tap);
         return NULL;
+    }
     j->kind = YONDER_JOB_FETCH;
+    j->tap = a->tap;
     j->agent = "yonder-test";
     j->identity = a->identity;
     j->url = os64_malloc(strlen(a->url) + 1);
@@ -439,6 +444,120 @@ static void preflights(void)
     g = run(&(Ask){"https://a.test/page", "https://b.test/api", .flag = true});
     expect("preflight: the flag", g != NULL && g->ok && nfake_requests == 2 && !strcmp(fake_requests[0].method, "OPTIONS"), g ? g->why : NULL);
     yonder_fetched_free(g);
+}
+
+// ── The network record: what the job's tap hears ────────────────────────
+
+#define NET_FILES 8
+static struct {
+    uint32_t number;
+    char text[24 * 1024];
+} net_files[NET_FILES];
+static int nnet_files;
+static char net_index[8192];
+
+static int64_t net_message(void *ctx, uint32_t number, const char *text, size_t len)
+{
+    (void)ctx;
+    int at = 0;
+    while (at < nnet_files && net_files[at].number != number)
+        at++;
+    if (at == NET_FILES)
+        return -1;
+    if (at == nnet_files)
+        nnet_files++;
+    net_files[at].number = number;
+    snprintf(net_files[at].text, sizeof(net_files[at].text), "%.*s", (int)len, text);
+    return 0;
+}
+
+static int64_t net_index_write(void *ctx, const char *text, size_t len)
+{
+    (void)ctx;
+    snprintf(net_index, sizeof(net_index), "%.*s", (int)len, text);
+    return 0;
+}
+
+static const char *net_file(uint32_t number)
+{
+    for (int i = 0; i < nnet_files; i++)
+        if (net_files[i].number == number)
+            return net_files[i].text;
+    return "";
+}
+
+// The page cancels once the first piece is read.
+static void net_cancel_after_first(size_t at)
+{
+    if (at > 0)
+        cancel_now = true;
+}
+
+// A preflighted PUT is two messages, the preflight's first, marked for the
+// request it was asked for; a redirected GET is a message a hop, each its
+// own request and answer; a cancelled request is one message, cancelled.
+static void net_record_messages(void)
+{
+    memset(net_files, 0, sizeof(net_files));
+    nnet_files = 0;
+    net_index[0] = '\0';
+    yonder_net_t *net = yonder_net_new(os64_micros(), os64_micros);
+    expect("net: made", net != NULL, NULL);
+    if (net == NULL)
+        return;
+
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/api", 204,
+                "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Methods: PUT\r\n"
+                "Access-Control-Allow-Headers: content-type\r\n", NULL);
+    fake_answer("PUT", "https://b.test/api", 200,
+                "Access-Control-Allow-Origin: https://a.test\r\nSet-Cookie: sid=...\r\n", "{\"done\":1}");
+    yonder_net_tap_t *put_tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    yonder_fetched_t *g = run(&(Ask){"https://a.test/page", "https://b.test/api", "PUT",
+                                     "Content-Type: application/json\r\n", "{\"a\":1}", .tap = put_tap});
+    expect("net: the PUT went", g != NULL && g->ok && nfake_requests == 2, g ? g->why : NULL);
+    yonder_fetched_free(g);
+
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 302, "Location: https://a.test/final\r\n", NULL);
+    fake_answer(NULL, "https://a.test/final", 200, "Content-Type: text/plain\r\n", "end");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r", .tap = yonder_net_tap(net, YONDER_NET_XHR, NULL)});
+    expect("net: the redirect went", g != NULL && g->ok && g->redirected, g ? g->why : NULL);
+    yonder_fetched_free(g);
+
+    fresh();
+    fake_answer(NULL, "https://a.test/gone", 200, "", "abcdefgh")->piece = 4;
+    fake_read_hook = net_cancel_after_first;
+    g = run(&(Ask){"https://a.test/page", "https://a.test/gone", .tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL)});
+    expect("net: the cancelled one failed", g != NULL && !g->ok, NULL);
+    yonder_fetched_free(g);
+    cancel_now = false;
+
+    yonder_net_writer_t writer = {net_message, net_index_write, NULL};
+    yonder_net_flush(net, &writer, true);
+    yonder_net_counts_t counts;
+    yonder_net_counts(net, &counts);
+    expect("net: five messages asked and kept", counts.asked == 5 && counts.kept == 5, NULL);
+
+    const char *pre = net_file(1), *put = net_file(2), *hop1 = net_file(3), *hop2 = net_file(4), *gone = net_file(5);
+    expect("net: 1 is the preflight, for a fetch", strstr(pre, "asked by: preflight, for a fetch\n") != NULL, pre);
+    expect("net: its OPTIONS", strstr(pre, "method: OPTIONS\n") != NULL, pre);
+    expect("net: its Access-Control-Request-Method went",
+           strstr(pre, "> Access-Control-Request-Method: PUT\n") != NULL, pre);
+    expect("net: 2 is the PUT, after its preflight",
+           strstr(put, "asked by: fetch\n") != NULL && strstr(put, "after: the preflight in message 1\n") != NULL, put);
+    expect("net: its body went whole", strstr(put, ">| {\"a\":1}\n") != NULL, put);
+    expect("net: its Set-Cookie came", strstr(put, "< Set-Cookie: sid=...\n") != NULL, put);
+    expect("net: and its answer's body", strstr(put, "<| {\"done\":1}\n") != NULL, put);
+    expect("net: 3 is the first hop, redirected", strstr(hop1, "asked by: xhr\n") != NULL &&
+           strstr(hop1, "< status: 302") != NULL &&
+           strstr(hop1, " ms, a redirect, handed back to its asker to follow or refuse\n") != NULL, hop1);
+    expect("net: 4 is the hop it led to", strstr(hop2, "address: https://a.test/final\n") != NULL &&
+           strstr(hop2, "after: message 3, which redirected it (redirect 1)\n") != NULL && strstr(hop2, "<| end\n") != NULL, hop2);
+    expect("net: 5 was cancelled", strstr(gone, "cancelled") != NULL, gone);
+    expect("net: the index rows", strstr(net_index, "1\tpreflight fetch\tOPTIONS\thttps://b.test/api\t") != NULL &&
+           strstr(net_index, "\n# kept 5 of 5;") != NULL, net_index);
+    yonder_net_drop(net);
 }
 
 static void redirects(void)
@@ -2118,6 +2237,7 @@ int main(void)
     preflights();
     preflight_cleared_across_a_taint();
     redirects();
+    net_record_messages();
     opaque_and_refusals();
     native_images();
     data_and_limits();

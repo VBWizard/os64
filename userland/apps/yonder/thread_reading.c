@@ -30,6 +30,7 @@ static const struct {
     [YONDER_TR_STORAGE] = {YONDER_LT_UPKEEP, "storage"},
     [YONDER_TR_COOKIES] = {YONDER_LT_UPKEEP, "the cookie file"},
     [YONDER_TR_CENSUS] = {YONDER_LT_UPKEEP, "the census"},
+    [YONDER_TR_MESSAGES] = {YONDER_LT_UPKEEP, "the record's messages"},
     [YONDER_TR_CHILDREN] = {YONDER_LT_UPKEEP, "children collected"},
     [YONDER_TR_DOWNLOADS] = {YONDER_LT_UPKEEP, "downloads"},
     [YONDER_TR_HOLD] = {YONDER_LT_UPKEEP, "a held step's list"},

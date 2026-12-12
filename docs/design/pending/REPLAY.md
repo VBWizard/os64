@@ -71,11 +71,14 @@ Under the diagnostics directory, for a page claimed as `<host>-<nnnn>`:
 | `<name>.txt` | yonder, through the claim | claimed at load start (the placeholder), replaced whole at arrival and at departure | the page record (§ 2) |
 | `<name>.html` | yonder, through the claim | a temporary during the stream, renamed at `stream_finish` | the bytes the parser was fed, after transfer decoding, before character decoding |
 | `<name>.d/index` and `<name>.d/<n>.{js,css,...}` | yonder, through the claim | each product as it reached the window; the index rewritten whole after each | the sub-resources the page fetched, as the window received them (§ 4) |
+| `<name>.net/index.txt` and `<name>.net/<nnnn>.txt` | yonder, through the claim, with `diagnostics_network` on | made at the first message kept; a message's file rewritten whole while it changes, and once more when it ends or the page leaves; the index after them | each message the page's requests sent and what came back (YONDER_DIAGNOSTICS.md § The network record). No replay reads it |
 
 The claim (`yonder_diag_claim`) is the only way any of these names is
 written: `<name>.txt` is created exclusively (os64's `"x"` open) holding
-`verdict: unwritten <nonce>`, and `.html` and `.d` must not exist by that
-name, with `keep_pages` on or off; a name that cannot be claimed is
+`verdict: unwritten <nonce>`, and `.html`, `.d` and `.net` must not exist
+by that name, with `keep_pages` and `diagnostics_network` on or off (a
+`.net` folder there when its first message comes is another's: `mkdir`
+refuses it, and the record keeps no messages); a name that cannot be claimed is
 passed over, and a placeholder not known to be whole on disk (no
 memory for it, a write or close that failed) is no claim, since its
 name is not known to be this claim's: the file is removed, or, when the
@@ -153,10 +156,14 @@ plain fact, its value any text:
 | `agent`, `tz` | text, not empty |
 | `final address`, `content-type`, `charset`, `TLS`, `cookies` | text, maybe empty |
 
-yonder writes them in a room of their own (24 lines, counted apart from
+yonder writes them in a room of their own (28 lines, counted apart from
 the 512 the plain lines may take), except `bytes`, which it writes in
 the plain room: a record that ran out of plain room may lose it, and says
-it lost lines.
+it lost lines. The room holds two plain facts as well, so that no number
+of plain lines can push them out: `frames`, and `network`, which a
+record keeping messages carries (`<n> messages kept in <name>.net, <n>
+not kept; it holds what was sent and answered: cookies, session keys and
+whatever was typed into a form`); both readers take them as plain.
 
 - The SECOND line is the verdict for a page record and the state for a
   replay record; nothing else may stand there.

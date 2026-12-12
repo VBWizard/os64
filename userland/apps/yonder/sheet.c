@@ -3,6 +3,7 @@
 #include "sheet.h"
 #include "dom/dom.h"
 #include "fetch_job.h"
+#include "net_record.h"
 #include "os64/mem.h"
 #include "os64/slurp.h"
 #include "os64/str.h"
@@ -69,6 +70,7 @@ int64_t yonder_sheet_run(void *job, bool (*cancelled)(void *ctx), void *ctx, voi
     fetch->max_body = GARB_SHEET_MAX;
     fetch->jar = j->hooks.jar;
     fetch->cache = j->hooks.cache;
+    fetch->tap = j->tap;
     os64_strcopy(fetch->referrer, sizeof(fetch->referrer), j->hooks.referrer);
     void *product = NULL;
     yonder_fetch_style_run(fetch, cancelled, ctx, &product);
@@ -127,6 +129,7 @@ void yonder_sheet_release(void *job, void *product)
     if (j != NULL) {
         os64_free(j->input);
         os64_dom_blob_release(j->blob);
+        yonder_net_tap_done(j->tap);
     }
     os64_free(j);
 }

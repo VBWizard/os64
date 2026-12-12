@@ -199,6 +199,7 @@ struct os64_fetch {
     bool wire_unread;
     bool over;                      // read has given its final answer
     int64_t final_answer;           // ...and this is it (0 or -1)
+    bool tap_open;                  // the tap has heard this hop begin and not yet end (tap_end)
 
     // The store an https hop is verified under: the caller's, or the
     // system's the library shares (fetch_pool_trust). Never this fetch's to
@@ -235,6 +236,50 @@ static bool sends_body(const os64_fetch_t *f)
     if (f->method_name[0] != '\0')
         return !os64_streq(f->method_name, "GET") && !os64_streq(f->method_name, "HEAD");
     return f->method == OS64_FETCH_METHOD_POST;
+}
+
+// ── The tap (fetch.h, os64_fetch_tap_t) ─────────────────────────────────
+
+// A hop begins. Its address is spelled into the head's own field, which
+// nobody reads before head_fill writes it for this hop's head (os64_fetch_head
+// answers NULL until then): a fetch's stack is not the library's to spend.
+static void tap_begin(os64_fetch_t *f)
+{
+    const os64_fetch_tap_t *t = f->opt.tap;
+    if (t == NULL)
+        return;
+    if (!http_url_render(&f->current, f->head.url_text, sizeof(f->head.url_text)))
+        f->head.url_text[0] = '\0';
+    const char *method = f->method_name[0] != '\0'              ? f->method_name
+                         : f->method == OS64_FETCH_METHOD_POST ? "POST"
+                                                               : "GET";
+    f->tap_open = true;
+    if (t->begin != NULL)
+        t->begin(t->ctx, f->head.url_text, method, f->head.hops);
+}
+
+static void tap_sent(os64_fetch_t *f, const char *text, const http_field_t *fields, size_t count)
+{
+    const os64_fetch_tap_t *t = f->opt.tap;
+    if (t == NULL || t->sent == NULL)
+        return;
+    os64_fetch_sent_t sent = {
+        .http2 = fields != NULL, .text = text, .text_len = text != NULL ? os64_strlen(text) : 0,
+        .fields = fields, .count = count,
+        .body = sends_body(f) ? f->opt.body : NULL, .body_len = sends_body(f) ? f->opt.body_len : 0,
+    };
+    t->sent(t->ctx, &sent);
+}
+
+// The hop's end, said once: tap_open is set only by tap_begin, so with no
+// tap this is a test of a flag.
+static void tap_end(os64_fetch_t *f, os64_fetch_status_t status, bool redirected, const char *why)
+{
+    if (!f->tap_open)
+        return;
+    f->tap_open = false;
+    if (f->opt.tap->end != NULL)
+        f->opt.tap->end(f->opt.tap->ctx, status, redirected, why);
 }
 
 static void proxy_facts(const fetch_proxy_t *p, bool *via, char *host, size_t cap, uint16_t *port)
@@ -623,6 +668,8 @@ static void response_header(void *ctx, const char *name, size_t name_len,
         return;
     if (f->opt.on_header != NULL)
         f->opt.on_header(f->opt.ctx, name, name_len, value, value_len);
+    if (f->opt.tap != NULL && f->opt.tap->field != NULL)
+        f->opt.tap->field(f->opt.tap->ctx, name, name_len, value, value_len);
     os64_fetch_keep_t *k = &f->head.keep;
     static const struct { const char *name; size_t at; } kKept[] = {
         {"cache-control", offsetof(os64_fetch_keep_t, cache_control)},
@@ -1011,6 +1058,7 @@ static os64_fetch_status_t ask(os64_fetch_t *f)
     for (;;) {
         if (cancelled(f))
             return OS64_FETCH_INTERRUPTED;
+        tap_begin(f);
 
         bool encrypted = os64_streq(f->current.scheme, "https") && !f->proxy.inUse;
         f->hop_encrypted = encrypted;
@@ -1078,6 +1126,8 @@ static os64_fetch_status_t ask(os64_fetch_t *f)
             return asked;
 
         head_fill(f);
+        if (f->opt.tap != NULL && f->opt.tap->headed != NULL)
+            f->opt.tap->headed(f->opt.tap->ctx, f->reply.status, f->reply.reason, f->detail.h2);
         if (!redirect_is_followed(f->reply.status))
             return OS64_FETCH_OK;
 
@@ -1096,6 +1146,7 @@ static os64_fetch_status_t ask(os64_fetch_t *f)
         // display, and nobody reads it here: the connection is kept for the
         // next hop's key only when that body is empty, and closed otherwise
         // whatever is left unread on it.
+        tap_end(f, OS64_FETCH_OK, true, "redirected; its body was not read");
         release_connection(f, false);
         f->have_head = false;
         if (hop.kind == OS64_FETCH_HOP_WHOLE)
@@ -1198,6 +1249,7 @@ static os64_fetch_status_t exchange(os64_fetch_t *f, const char *request, bool e
                 if (!head_counted && head_sent == os64_strlen(request)) {
                     head_counted = true;
                     counted(&s_counts.requests_h1, 1);
+                    tap_sent(f, request, NULL, 0);
                 }
             }
             if (written == FETCH_WRITE_DONE && !body_done) {
@@ -1429,6 +1481,7 @@ static os64_fetch_status_t exchange_h2(os64_fetch_t *f, bool *again, bool *no_ro
     if (r != H2_OK)
         return h2_before_head(f, r, again);
     counted(&s_counts.requests_h2, 1);
+    tap_sent(f, NULL, f->h2_request, count);
 
     // The upload. A server that answered and wants no more of it (H2_STOP)
     // has not failed the request: what it said is read below.
@@ -1633,6 +1686,8 @@ static int64_t finish(os64_fetch_t *f, os64_fetch_status_t status, int64_t answe
     f->over = true;
     f->status = status;
     f->final_answer = answer;
+    if (f->tap_open)
+        tap_end(f, status, false, status == OS64_FETCH_OK ? NULL : os64_fetch_reason(f));
     return answer;
 }
 
@@ -2079,6 +2134,10 @@ os64_fetch_t *os64_fetch_open(const char *url, const os64_fetch_options_t *opt)
             f->final_answer = -1;
         }
     }
+    // The tap hears the hop end here when there is no body to read: no
+    // head, a body that cannot be read, or one that is empty by its head.
+    if (f->tap_open && (!f->have_head || f->over || (f->head.has_length && f->head.length == 0)))
+        tap_end(f, f->status, false, f->status == OS64_FETCH_OK ? NULL : os64_fetch_reason(f));
     return f;
 }
 
@@ -2103,8 +2162,11 @@ int64_t os64_fetch_read(os64_fetch_t *f, void *buf, size_t cap)
         return -1;
     if (cancelled(f))
         return finish(f, OS64_FETCH_INTERRUPTED, -1);
-    return f->gzip ? read_gzip(f, (uint8_t *)buf, cap)
-                   : read_identity(f, (uint8_t *)buf, cap);
+    int64_t n = f->gzip ? read_gzip(f, (uint8_t *)buf, cap)
+                        : read_identity(f, (uint8_t *)buf, cap);
+    if (n > 0 && f->opt.tap != NULL && f->opt.tap->piece != NULL)
+        f->opt.tap->piece(f->opt.tap->ctx, buf, (size_t)n);
+    return n;
 }
 
 const char *os64_fetch_status_name(os64_fetch_status_t status)
@@ -2325,6 +2387,10 @@ void os64_fetch_close(os64_fetch_t *f)
 {
     if (f == NULL)
         return;
+    // A hop still open here had a body its caller did not read to the end.
+    if (f->tap_open)
+        tap_end(f, cancelled(f) ? OS64_FETCH_INTERRUPTED : f->status, false,
+                "closed by its caller before the body's end");
     // Kept for the next fetch when the exchange allows it (connection_reusable),
     // and otherwise closed: with a bounded TLS closure only for a body that
     // ended whole, since a fetch that stopped anywhere else does not wait on

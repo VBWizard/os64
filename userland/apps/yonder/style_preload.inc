@@ -56,6 +56,9 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_STYLE);
     job->keep = s_diag.keep;
+    char words[160];
+    yonder_diag_t *diag = frames_diag(p);
+    job->tap = net_tap(diag, YONDER_NET_SHEET, net_body_in_d(diag, "a sheet", words, sizeof(words)));
 }
 
 static bool style_rel(const os64_html_node_t *node, const char *wanted)

@@ -529,7 +529,87 @@ static void request_stream_case(void) {
     request_drop();
 }
 
+/* THE NETWORK RECORD (diagnostics_network): with it on, a page's fetch()
+ * and XMLHttpRequest are each a message in the record's <name>.net folder,
+ * the request as sent and the answer as it came, the record's request lines
+ * name them, and its head says what the folder holds; with it off, or with
+ * no directory, there is no folder and no head fact. */
+static void request_network_case(void) {
+    for(int on=0;on<2;on++) {
+        snprintf(saved_diagnostics_network,sizeof(saved_diagnostics_network),"%s",on ? "on" : "off");
+        keep_begin(false);
+        check(s_diag.net==(on==1),"network: diagnostics_network is read with the diagnostics directory");
+        fake_fetch_reset();
+        fake_answer("POST","http://fixture.test/api",200,"Content-Type: text/plain\r\nSet-Cookie: sid=...\r\n","posted");
+        fake_answer("GET","http://fixture.test/x",200,"Content-Type: text/plain\r\n","xhr");
+        loop_page("<p id=out>-</p><script>"
+            "fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:'{\"a\":1}'})"
+            ".then(r=>r.text()).then(t=>{document.getElementById('out').textContent=t});"
+            "var q=new XMLHttpRequest();q.open('GET','/x');q.send();</script>");
+        check(loop_settle() && nrequest_jobs==2,"network: the page's fetch and XHR are out");
+        check(request_land("/api") && request_land("/x") && loop_settle() && script_rebuild() &&
+              probe_text_is("out","posted"),"network: both answered");
+        char name[64], txt[96], net[96], file[128];
+        yonder_diag_file_name(g.page.diag,name,sizeof(name));
+        snprintf(txt,sizeof(txt),"/tmp/kept/%s",name);
+        snprintf(net,sizeof(net),"/tmp/kept/%.*s.net",(int)strlen(name)-4,name);
+        /* A request after the page settled, as a page that polls makes: its
+         * message is written by the messages' turn, with no record written,
+         * and its storage freed there. */
+        fake_answer("GET","http://fixture.test/poll",200,"Content-Type: text/plain\r\n","polled");
+        check(yonder_scripts_address(g.page.scripts,"javascript:void(fetch('/poll'))",NULL) && script_turn() &&
+              request_land("/poll") && loop_settle(),"network: the page polls after it settled");
+        snprintf(file,sizeof(file),"%s/0003.txt",net);
+        bool before=fake_text(file)!=NULL;
+        now_ms+=NET_TURN_MS;
+        net_turn();
+        const char *poll=fake_text(file);
+        if(on) {
+            check(!before && yonder_net_owed(yonder_diag_net(g.page.diag))==false && poll!=NULL &&
+                  has(poll,"<| polled\n") && has(poll,"answered whole\n"),
+                  "network: the messages' turn writes what ended after the record was written");
+        } else {
+            check(!before && poll==NULL,"network off: the messages' turn writes nothing");
+        }
+        request_drop();
+        const char *record=fake_text(txt);
+        if(!on) {
+            check(record!=NULL && !fake_is_dir(net) && !has(record,"\nnetwork: ") && !has(record,", message "),
+                  "network off: no folder, no head fact, no message numbers");
+        } else {
+            check(fake_is_dir(net),"network: the folder is beside the record");
+            snprintf(file,sizeof(file),"%s/0001.txt",net);
+            const char *post=fake_text(file);
+            check(post!=NULL && has(post,"asked by: fetch\n") && has(post,"method: POST\n") &&
+                  has(post,"> POST http://fixture.test/api HTTP/1.1\n") && has(post,"> Content-Type: application/json\n") &&
+                  has(post,">| {\"a\":1}\n") && has(post,"< Set-Cookie: sid=...\n") && has(post,"<| posted\n") &&
+                  has(post,"answered whole\n"),
+                  "network: the fetch's message holds what was sent and what came");
+            snprintf(file,sizeof(file),"%s/0002.txt",net);
+            const char *xhr=fake_text(file);
+            check(xhr!=NULL && has(xhr,"asked by: xhr\n") && has(xhr,"<| xhr\n"),"network: the XHR's message is its own");
+            snprintf(file,sizeof(file),"%s/index.txt",net);
+            const char *index=fake_text(file);
+            check(index!=NULL && has(index,"\n1\tfetch\tPOST\thttp://fixture.test/api\t200\t") &&
+                  has(index,"\n2\txhr\tGET\thttp://fixture.test/x\t200\t") && has(index,"\n3\tfetch\tGET\thttp://fixture.test/poll\t200\t") &&
+                  has(index,"# kept 3 of 3;"),
+                  "network: the index has a row for each");
+            check(record!=NULL && has(record,"request POST http://fixture.test/api: 200 basic, 0 hops, 6 bytes") &&
+                  has(record,", message 1\n") && has(record,", message 2\n"),
+                  "network: the record's request lines name their messages");
+            char fact[200];
+            snprintf(fact,sizeof(fact),"\nnetwork: 3 messages kept in %.*s.net, 0 not kept; it holds what was sent "
+                     "and answered: cookies, session keys and whatever was typed into a form\n",(int)strlen(name)-4,name);
+            check(record!=NULL && has(record,fact),"network: the head says what the folder holds");
+            if(record!=NULL && !has(record,fact)) fprintf(stderr,"%s\n",record);
+        }
+        keep_end();
+    }
+    saved_diagnostics_network[0]='\0';
+}
+
 static void request_cases(void) {
+    request_network_case();
     request_long_address_case();
     navigation_cases();
     request_redirected_page_case();

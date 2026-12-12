@@ -247,7 +247,7 @@ void yonder_diag_fact(yonder_diag_t *d, const char *key, const char *value);
 // apart from the ordinary facts' YONDER_DIAG_FACTS_MAX, so a page with
 // more plain lines than that never loses one of these, and neither room
 // takes a place in the other.
-#define YONDER_DIAG_HEAD_FACTS 24
+#define YONDER_DIAG_HEAD_FACTS 28
 void yonder_diag_head_fact(yonder_diag_t *d, const char *key, const char *value);
 // The same line, for a reading the reading chord keeps (its paint, its
 // script ledger, where the thread went, what its layouts needed): a reading
@@ -369,7 +369,7 @@ typedef struct yonder_diag_claim yonder_diag_claim_t;
 // had no memory, is not known to be whole on disk, so its name is not
 // known to be this claim's: it is removed, or left as a file no reader
 // takes for a page when it cannot be, and its number passed over) and
-// no `<name>.html` or `<name>.d` is there, kept or not; with
+// no `<name>.html`, `<name>.d` or `<name>.net` is there, kept or not; with
 // `keep`, `<name>.d/` is then made. The number it ends on is
 // yonder_diag_seq's. A fresh name whose folder cannot be made is claimed
 // and nothing of its page is kept. A record that finds no fresh name in
@@ -468,5 +468,23 @@ static inline uint32_t yonder_diag_sheet_identity(int32_t index, bool preload)
 int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept_t kind, uint32_t job,
                                   const char *url, const char *final, const char *label,
                                   const void *bytes, size_t n);
+
+// ── Keeping the messages (diagnostics_network, net_record.h) ──
+//
+// `file`, a plain name, written whole in `<name>.net/`, which the first
+// call makes. The claim found that name fresh, so a folder there when the
+// first call comes is another's: that call fails, and so does every call
+// after one that failed. 0, or negative; no claim writes nothing and
+// answers 0.
+int64_t yonder_diag_keep_net(const yonder_diag_claim_t *c, const char *file, const void *bytes, size_t n);
+// The folder's name, `<name>.net`, for the record's own words. False when
+// it does not fit `cap`.
+bool yonder_diag_net_name(const yonder_diag_t *d, char *out, size_t cap);
+// The record's messages (net_record.h), NULL for none: held beside the
+// record and never let go by it, so whoever sets it drops it before the
+// record is freed.
+struct yonder_net;
+void yonder_diag_net_set(yonder_diag_t *d, struct yonder_net *net);
+struct yonder_net *yonder_diag_net(const yonder_diag_t *d);
 
 #endif

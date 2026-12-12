@@ -3,6 +3,7 @@
 
 #include "webfont.h"
 #include "dom/dom.h"
+#include "net_record.h"
 #include "os64/fmt.h"
 #include "os64/mem.h"
 #include "os64/slurp.h"
@@ -106,7 +107,9 @@ void yonder_webfont_release(void *job, void *product)
         os64_free(f->sfnt);
         os64_free(f);
     }
-    if (job != NULL)
+    if (job != NULL) {
         os64_dom_blob_release(((yonder_webfont_job_t *)job)->blob);
+        yonder_net_tap_done(((yonder_webfont_job_t *)job)->tap);
+    }
     os64_free(job);
 }

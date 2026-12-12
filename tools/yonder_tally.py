@@ -23,7 +23,7 @@ answers three questions:
 after a `--`.)
 
 A directory is read for its `*.txt` files, not below it: a kept page's
-`.html` and `.d/` beside its record are not records. Every record is read
+`.html`, `.d/` and `.net/` beside its record are not records. Every record is read
 through tools/yonder_records.py, the one reader of page files, which
 judges it whole and says its State. A CENSUS IS NOT A DIFF: it counts
 every page yonder recorded, a record marked unjudged included (lines

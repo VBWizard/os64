@@ -291,6 +291,10 @@ typedef struct {
     // asked); and the leg's metadata must be way_metadata_frame's, which
     // way_open checks.
     way_frame_load_t *frame;
+    // What hears the load's requests as sent and their answers (fetch.h's
+    // tap), NULL for nothing: the face's, living through way_open and the
+    // body's reads.
+    const os64_fetch_tap_t *tap;
 } way_leg_t;
 
 // A leg for `session`, with the session's own face, an empty sentence, and
@@ -443,7 +447,7 @@ bool way_load(way_leg_t *leg, const char *url, const os64_page_request_t *reques
 // headers_for, on_set_cookie, cancelled and ctx, sets its order and
 // keep_alive from the preset (way_identity_order, way_identity_keep_alive),
 // and its accept when the preset names one for the hooks' destination
-// (way_identity_accept): the caller's own
+// (way_identity_accept), and its tap from the hooks' `tap`: the caller's own
 // cancellation goes in the hooks instead, and the hooks must live until the
 // fetch is closed.
 typedef struct {
@@ -464,6 +468,9 @@ typedef struct {
     // The cookies the fetch's hops left out for want of room (jar.h), for
     // the face's record of the page that asked.
     way_cookies_short_t cookies_short;
+    // What hears the request as sent and its answer (fetch.h's tap), NULL
+    // for nothing: the face's, living as long as the hooks.
+    const os64_fetch_tap_t *tap;
 } way_hooks_t;
 
 void way_fetch_hooks(way_hooks_t *hooks, os64_fetch_options_t *opt);

@@ -73,6 +73,7 @@
 #include "settings.h"
 #include "scripts.h"
 #include "diag.h"
+#include "net_record.h"
 #include "script_job.h"
 #include "fetch_job.h"
 #include "fetch_pipe.h"
@@ -803,12 +804,14 @@ static uint64_t s_exit_started, s_exit_quiet_from;
 // (diag.h), read with the directory; a page that could not be kept is said
 // once a run too. `on`: the setting names a directory, usable or not, read
 // once at the start; the status row's diagnostic texts are said only then
-// (status_set).
+// (status_set). `net`: yonder.conf's `diagnostics_network`, which keeps each
+// page's messages beside its file (net_record.h), read with the directory.
 static struct {
     char dir[OS64_PATH_MAX];
     uint32_t next;
     bool write_said, claim_said;
     bool keep, keep_said;
+    bool net;
     bool on;
 } s_diag = {.next = 1};
 
@@ -5648,6 +5651,8 @@ static void frame_load_stops(Page *c, const char *why)
 // the document that asked as its initiator and its referrer (one showing
 // about:blank gives none, where other browsers give its creator's
 // address: DEBTS).
+static yonder_net_tap_t *net_tap(yonder_diag_t *d, yonder_net_asker_t asker, const char *body);
+
 static void frame_load_start(Page *c)
 {
     FrameLoad *l = c->load;
@@ -5710,6 +5715,8 @@ static void frame_load_start(Page *c)
     os64_strcopy(trip->url, sizeof(trip->url), l->url);
     os64_strcopy(trip->referrer, sizeof(trip->referrer), l->referrer);
     trip->frame = frame;
+    // Its messages are its root's record's, its document shown to the cap.
+    trip->tap = net_tap(frames_diag(c), YONDER_NET_FRAME_DOCUMENT, NULL);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -8336,7 +8343,8 @@ static void say_way(void)
 static void layout(void);
 
 // yonder.conf's `diagnostics` directory, made if it is missing and its
-// parent is not, and whether pages are kept in it (`keep_pages`). The
+// parent is not, and whether pages and their messages are kept in it
+// (`keep_pages`, `diagnostics_network`). The
 // sentence to say once when it names one that cannot be used (it is also
 // logged), NULL otherwise. A run's sequence continues from the highest the
 // directory already holds, so a kept census is never written over by the
@@ -8350,6 +8358,9 @@ static const char *diag_dir_open(void)
     if (!s_diag.on) {
         if (keep)
             os64_debug_log("yonder: yonder.conf's keep_pages keeps pages beside their page files, "
+                           "and there is no diagnostics directory; nothing is kept");
+        if (yonder_settings_saved_diagnostics_network())
+            os64_debug_log("yonder: yonder.conf's diagnostics_network keeps messages beside page files, "
                            "and there is no diagnostics directory; nothing is kept");
         return NULL;
     }
@@ -8367,6 +8378,7 @@ static const char *diag_dir_open(void)
     os64_strcopy(s_diag.dir, sizeof(s_diag.dir), dir);
     s_diag.next = yonder_diag_next_seq(dir);
     s_diag.keep = keep;
+    s_diag.net = yonder_settings_saved_diagnostics_network();
     return NULL;
 }
 
@@ -8686,9 +8698,109 @@ static yonder_diag_t *diag_begin(const char *url)
         int64_t claimed = yonder_diag_claim(d, s_diag.dir, s_diag.keep);
         if (claimed != YONDER_DIAG_UNCLAIMED)
             diag_kept(claimed);
+        // Its messages, measured from where the record begins, for a record
+        // with a name to keep them beside. No memory keeps none.
+        if (s_diag.net && yonder_diag_claimed(d) != NULL)
+            yonder_diag_net_set(d, yonder_net_new(yonder_diag_began(d), os64_micros));
     }
     s_diag.next = (d != NULL ? yonder_diag_seq(d) : s_diag.next) + 1;
     return d;
+}
+
+// ── The record's messages (diagnostics_network, net_record.h) ───────────
+
+static int64_t net_wrote_message(void *ctx, uint32_t number, const char *text, size_t len)
+{
+    char name[16];
+    os64_snprintf(name, sizeof(name), "%04lu.txt", (unsigned long)number);
+    return yonder_diag_keep_net(yonder_diag_claimed(ctx), name, text, len);
+}
+
+static int64_t net_wrote_index(void *ctx, const char *text, size_t len)
+{
+    return yonder_diag_keep_net(yonder_diag_claimed(ctx), "index.txt", text, len);
+}
+
+// What moved among the record's messages written into its folder, and the
+// head fact that says what the folder holds, present once a message is
+// kept. `leaving`: the record's last write, after which nothing more is
+// kept.
+static void diag_net(yonder_diag_t *d, bool leaving)
+{
+    yonder_net_t *net = yonder_diag_net(d);
+    if (net == NULL)
+        return;
+    yonder_net_writer_t writer = {net_wrote_message, net_wrote_index, d};
+    yonder_net_flush(net, &writer, leaving);
+    yonder_net_counts_t n;
+    yonder_net_counts(net, &n);
+    char folder[112], line[320];
+    if (n.kept == 0 || !yonder_diag_net_name(d, folder, sizeof(folder)))
+        return;
+    uint32_t not_kept = n.past_count + n.past_bytes + n.lost;
+    os64_snprintf(line, sizeof(line), "%lu messages kept in %s, %lu not kept; it holds what was sent and answered: "
+                  "cookies, session keys and whatever was typed into a form", (unsigned long)n.kept, folder,
+                  (unsigned long)not_kept);
+    yonder_diag_head_fact(d, "network", line);
+}
+
+// THE MESSAGES' TURN: a message keeps its storage until a flush writes it
+// after it ended, and the index counts the requests not kept, while the
+// record is written only at its milestones; so a page that goes on asking
+// after them (one that polls) has what the NET owes (yonder_net_owed)
+// written here, at most once in NET_TURN_MS, by the shown page's record
+// and the one arriving.
+#define NET_TURN_MS 1000
+static uint64_t s_net_turn_ms;
+static void net_turn(void)
+{
+    if (!s_diag.net)
+        return;
+    uint64_t now = yonder_now_ms();
+    if (now - s_net_turn_ms < NET_TURN_MS)
+        return;
+    s_net_turn_ms = now;
+    if (yonder_net_owed(yonder_diag_net(g.page.diag)))
+        diag_net(g.page.diag, false);
+    if (g.stream.diag != g.page.diag && yonder_net_owed(yonder_diag_net(g.stream.diag)))
+        diag_net(g.stream.diag, false);
+}
+
+// The record let go, its messages' hold with it: a request still out keeps
+// nothing more.
+static void diag_release(yonder_diag_t *d)
+{
+    yonder_net_drop(yonder_diag_net(d));
+    yonder_diag_net_set(d, NULL);
+    yonder_diag_free(d);
+}
+
+// A request's tap for the messages of the record `d` (net_record.h), from
+// `asker`; NULL when the record keeps none. `body`, the words said of the
+// answer's body in place of showing it, NULL to show it to the cap.
+static yonder_net_tap_t *net_tap(yonder_diag_t *d, yonder_net_asker_t asker, const char *body)
+{
+    return yonder_net_tap(yonder_diag_net(d), asker, body);
+}
+
+// The words for an answer's body kept in the page's folder when keep_pages
+// keeps them, into `out`: a script's, a sheet's or a module's. NULL when
+// the record keeps no messages, which has no use for them.
+static const char *net_body_in_d(yonder_diag_t *d, const char *what, char *out, size_t cap)
+{
+    char name[96];
+    if (yonder_diag_net(d) == NULL)
+        return NULL;
+    if (!yonder_diag_file_name(d, name, sizeof(name)))
+        name[0] = '\0';
+    size_t n = os64_strlen(name);
+    if (n > 4)
+        name[n - 4] = '\0';
+    if (s_diag.keep)
+        os64_snprintf(out, cap, "%s's bytes are kept in %s.d", what, name);
+    else
+        os64_snprintf(out, cap, "%s's bytes are kept in %s.d when keep_pages is on", what, name);
+    return out;
 }
 
 // The record as it stands, written under the name its load claimed when
@@ -8701,6 +8813,7 @@ static bool diag_write(yonder_diag_t *d)
     if (d == NULL || s_diag.dir[0] == '\0')
         return false;
     diag_timeline(d);
+    diag_net(d, false);
     // A record is of one window: a setting that is not what the claim
     // wrote makes it a record no replay can read the page again by. (The
     // view is compared once, at arrival, against the claim's: after it,
@@ -8808,8 +8921,9 @@ static void say_failed(yonder_diag_t *d, const char *what, const char *line)
 static void diag_abandon(yonder_diag_t *d, const char *line)
 {
     yonder_diag_failed(d, "page", line);
+    diag_net(d, true);
     diag_write(d);
-    yonder_diag_free(d);
+    diag_release(d);
     status_rest(line);
 }
 
@@ -10468,12 +10582,13 @@ static void diag_leave(Page *p)
     if (p->diag == NULL)
         return;
     diag_observe(p, "when the page was left");
+    diag_net(p->diag, true);
     diag_write(p->diag);
     if (s_arriving.staged && s_arriving.seq == yonder_diag_seq(p->diag)) {
         webfonts_families_free(&s_arriving.families);
         os64_memset(&s_arriving, 0, sizeof(s_arriving));
     }
-    yonder_diag_free(p->diag);
+    diag_release(p->diag);
     p->diag = NULL;
 }
 
@@ -11818,8 +11933,9 @@ static void stream_drop(void)
     // got as far as; one that did took its record with it (stream_finish).
     // The host borrows the record (its storage's last commit writes
     // there), so the record goes after it.
+    diag_net(g.stream.diag, true);
     diag_write(g.stream.diag);
-    yonder_diag_free(g.stream.diag);
+    diag_release(g.stream.diag);
     g.stream.diag = NULL;
     yonder_scripts_document_free(doc, g.stream.state);
     os64_free(g.stream.local);
@@ -12085,6 +12201,17 @@ static void trip_send(const char *url, os64_page_request_t *request, const char 
         os64_memset(request, 0, sizeof(*request));
         request->control = -1;
     }
+    // Its messages: the answer's body is not shown where the record keeps
+    // the page's own bytes beside it.
+    char words[160] = "";
+    char name[96];
+    if (s_diag.keep && yonder_diag_net(diag) != NULL && yonder_diag_file_name(diag, name, sizeof(name)) &&
+        os64_strlen(name) > 4) {
+        name[os64_strlen(name) - 4] = '\0';
+        os64_snprintf(words, sizeof(words), "the page's bytes, as its parser was fed them, are kept in %s.html", name);
+    }
+    trip->tap = net_tap(diag, trip->has_request ? YONDER_NET_FORM : YONDER_NET_DOCUMENT,
+                        words[0] != '\0' ? words : NULL);
     os64_work_t work = {yonder_trip_run, yonder_trip_release, trip, TRIP_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -12402,6 +12529,8 @@ static os64_work_id_t picture_submit(Page *p, int32_t index, uint32_t cover_w, u
     way_origin_t from;
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_IMAGE);
+    job->tap = net_tap(frames_diag(p), YONDER_NET_PICTURE, "a picture's bytes are not kept");
+    job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_picture_run, yonder_picture_release, job, PICTURE_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0) {
@@ -14923,6 +15052,8 @@ static void webfonts_request(Page *p, WebFonts *t, yonder_webfont_job_t *job, co
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
     os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
+    job->tap = net_tap(t == &s_web ? g.page.diag : frames_diag(p), YONDER_NET_FONT, "a font's bytes are not kept");
+    job->hooks.tap = yonder_net_tap_calls(job->tap);
     // A blob: address's entry, taken at the face's first use: later
     // than the standard parses it, booked in DEBTS (BLOB_URLS.md § 1.3).
     if (t == &s_web) {
@@ -23270,6 +23401,10 @@ static uint64_t script_fetch(void *opaque, uint64_t serial, uint32_t token, cons
     way_origin_t from;
     (void)script_requester(host, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_SCRIPT);
+    char words[160];
+    yonder_diag_t *diag = yonder_scripts_diag(host);
+    job->tap = net_tap(diag, YONDER_NET_SCRIPT, net_body_in_d(diag, "a script", words, sizeof(words)));
+    job->hooks.tap = yonder_net_tap_calls(job->tap);
     os64_work_t work = {yonder_script_run, yonder_script_release, job, SCRIPT_RESERVE};
     os64_work_id_t id = os64_work_submit(g.pool, &work);
     if (id == 0)
@@ -23541,10 +23676,13 @@ static void *media_open(void *opaque, const os64_html_node_t *node, const char *
     bool picture = is_video_node(node);
     char element[32], name[128];
     media_element_name(node, element, sizeof(element));
+    yonder_net_tap_t *tap = host != NULL ? net_tap(yonder_scripts_diag(host), YONDER_NET_MEDIA,
+                                                   "a sound's or a video's bytes are not kept") : NULL;
     yonder_media_request_t r = {url,   page,    serial,  cors, g.way.agent, g.way.identity, blob, picture,
-                                element, picture_name(url, name, sizeof(name)), false};
+                                element, picture_name(url, name, sizeof(name)), false, tap};
     yonder_media_t *session = yonder_media_open(&r);
     os64_dom_blob_release(blob);
+    yonder_net_tap_done(tap);
     if (session == NULL)
         media_refused(node, "it could not begin: no memory, no thread or no sound output");
     if (session != NULL && picture)
@@ -23628,7 +23766,7 @@ static void *fed_open(void *opaque, const os64_html_node_t *node)
     char element[32];
     media_element_name(node, element, sizeof(element));
     yonder_media_request_t r = {"mediasource:", page, serial, OS64_DOM_MEDIA_NO_CORS, g.way.agent, g.way.identity,
-                                NULL, picture, element, "a MediaSource", true};
+                                NULL, picture, element, "a MediaSource", true, NULL};
     yonder_media_t *session = yonder_media_open(&r);
     if (session == NULL)
         media_refused(node, "a MediaSource could not begin: no memory, no thread or no sound output");
@@ -24189,6 +24327,13 @@ static yonder_fetch_job_t *request_job(uint64_t serial, uint32_t token, const os
     // The entry the binding took where it parsed the URL (BLOB_URLS.md
     // § 1.3), held for the run.
     job->blob = os64_dom_blob_hold(q->blob);
+    // What it sends and what comes back, for the record's messages. The
+    // tap hears only what goes to libfetch: an answer from the cache, a
+    // data: and a blob: address make no message.
+    char words[160];
+    yonder_diag_t *diag = yonder_scripts_diag(host);
+    job->tap = job->module ? net_tap(diag, YONDER_NET_MODULE, net_body_in_d(diag, "a module", words, sizeof(words)))
+               : net_tap(diag, q->initiator == OS64_DOM_BY_XHR ? YONDER_NET_XHR : YONDER_NET_FETCH, NULL);
     return job;
 }
 
@@ -24546,7 +24691,7 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
         return;
     }
     char key[OS64_FETCH_URL_MAX + 48];
-    char value[160];
+    char value[192];
     char took[96] = "";
     if (got->elapsed_us >= 0)
         os64_snprintf(took, sizeof(took), " in %ld ms", (long)(got->elapsed_us / 1000));
@@ -24564,9 +24709,14 @@ static void request_record(yonder_scripts_t *host, const yonder_fetch_job_t *job
     const char *from = got->served == WAY_SERVED_KEPT        ? ", kept"
                        : got->served == WAY_SERVED_CONFIRMED ? ", confirmed"
                                                              : "";
-    os64_snprintf(value, sizeof(value), "%d %s, %u hops, %lu bytes%s%s%s", (int)got->status,
+    // The message whose answer the page got, when the record keeps them.
+    char message[24] = "";
+    uint32_t number = got->served != WAY_SERVED_KEPT ? yonder_net_tap_last(job->tap) : 0;
+    if (number != 0)
+        os64_snprintf(message, sizeof(message), ", message %lu", (unsigned long)number);
+    os64_snprintf(value, sizeof(value), "%d %s, %u hops, %lu bytes%s%s%s%s", (int)got->status,
                   way_type_name(got->type), (unsigned)got->hops, (unsigned long)got->body_len, took, from,
-                  sync ? ", synchronous" : "");
+                  sync ? ", synchronous" : "", message);
     yonder_diag_fact(diag, key, value);
 }
 
@@ -37515,6 +37665,8 @@ int main(int argc, char **argv)
         cookies_turn();
         tr_call(YONDER_TR_CENSUS);
         census_turn();
+        tr_call(YONDER_TR_MESSAGES);
+        net_turn();
         tr_call(YONDER_TR_CHILDREN);
         children_turn();
         tr_call(YONDER_TR_DOWNLOADS);

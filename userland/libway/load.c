@@ -174,6 +174,7 @@ void way_fetch_hooks(way_hooks_t *hooks, os64_fetch_options_t *opt)
     opt->on_set_cookie = hooks_cookie;
     opt->cancelled = hooks_cancelled;
     opt->ctx = hooks;
+    opt->tap = hooks->tap;
     opt->order = way_identity_order(hooks->identity, &hooks->metadata);
     opt->keep_alive = way_identity_keep_alive(hooks->identity);
     way_identity_h2(hooks->identity, hooks->metadata.dest, &opt->h2, &opt->h2_weight, &opt->h2_priority, &opt->http1);
@@ -578,6 +579,7 @@ bool way_open(way_leg_t *s, const char *url, const os64_page_request_t *request,
     opt.on_set_cookie = leg_cookie;
     opt.on_header = leg_header;
     opt.ctx = s;
+    opt.tap = s->tap;
     if (posting) {
         opt.method = OS64_FETCH_METHOD_POST;
         opt.body = request->body;

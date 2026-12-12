@@ -844,7 +844,7 @@ file `<name>.txt`:
 
 **Each name is claimed as the load begins** (`yonder_diag_claim`): the
 record's file is made where nothing is (os64_open's `x`), no
-`<name>.html` and no `<name>.d` may be there already, kept or not, and
+`<name>.html`, no `<name>.d` and no `<name>.net` may be there already, kept or not, and
 with `keep_pages` the folder is then made; a number that fails any of
 these is passed over for the next. So two yonders writing one directory,
 a directory whose `.txt` was deleted and whose kept files were not, or a
@@ -942,7 +942,7 @@ again at arrival with ` in <n> ms`), `zoom` (per mille), `appearance`
 animations run),
 `scripts` (`on`/`off`) and
 `script seconds`. These, `TLS`, `kept` and `kept lines` have room of their
-own (24 lines, counted apart from the 512 the other plain lines may take:
+own (28 lines, counted apart from the 512 the other plain lines may take:
 `yonder_diag_head_fact`), so
 a page with more plain lines than that never loses one of these; it does
 lose the others, and is unjudged. A replay requires every one of them its
@@ -995,6 +995,121 @@ in, its record not owed, no script waiting) and no job has come back for
 way out. Leaving is the ordinary way out, so the page's record is written
 whole. Started over ssh it opens its window on the machine's desktop as any
 yonder does, and the shell has its prompt back when the record is written.
+
+### The network record (NR, 2026-12-12)
+
+**`diagnostics_network = on`** in yonder.conf, beside `diagnostics =` (it
+keeps nothing without it, and says so in the log; off by default), keeps
+each message a page's requests sent and what came back in `<name>.net/`
+beside its record. **The folder holds what went over the wire as it went:
+the Cookie a request carried, every Set-Cookie of an answer, a session's
+keys, whatever was typed into a form.** Nothing of it is written anywhere
+else: not the log, the status line or the record, which says only how
+many messages were kept and where.
+
+**What a message is.** Each request libfetch makes for the page, its
+frames and their scripts: a document's and a frame document's (a form's
+when it carries a body), a `fetch()`, an XHR, a module, a classic script,
+a sheet, a picture, a font, and a sound's or a video's bytes. Each hop of
+a redirect is a message, and so is each CORS preflight; a request sent
+again on a fresh connection, because the one it was sent on had closed,
+is the same message, and its file says `twice`. An answer from the HTTP
+cache, a `data:` and a `blob:` address send nothing and make none. The
+tap is libfetch's (`os64_fetch_tap_t`, libfetch's fetch.h): it hears each
+hop's request as libfetch wrote it, every field of the answer as read,
+the decoded body's pieces, and how the hop ended, on the job's thread.
+
+**The files.** `<nnnn>.txt` a message, numbered in the order the requests
+began:
+
+```
+message: 2
+asked by: fetch
+asked: 412 ms after the navigation began
+method: POST
+address: https://a.test/api
+sent: 415 ms, HTTP/1.1
+answered: 470 ms, 55 ms after it was sent
+ended: 471 ms, answered whole
+> POST /api HTTP/1.1
+> Host: a.test
+> Cookie: sid=...
+> Content-Type: application/json
+> body: 12 bytes, shown whole
+>| {"name":"x"}
+< status: 200 OK
+< Set-Cookie: sid=...; HttpOnly
+< Content-Type: application/json
+< body: 11 bytes, shown whole
+<| {"ok":true}
+end
+```
+
+An `after:` line ties a message to its request: `which redirected it
+(redirect <n>)` for a hop after a redirect, `the same request asked
+again` for a second one under one job (a validation, say), `which
+redirected the request it is for` on a preflight of a redirected
+request, and `the preflight in message <n>`. A head over HTTP/2 is its
+fields, pseudo-fields first. A byte that is not text is `\xHH`, a
+backslash `\\`. The answer's body is the decoded one, shown for a
+`fetch()`, an XHR and a frame's document, and for the page's own document
+unless `keep_pages` keeps it in `<name>.html`; any other is counted and
+not shown, with the reason: a script's, a module's and a sheet's are kept
+in `<name>.d` with `keep_pages`, and a picture's, a font's and a sound's
+are not kept. The outcome is one of `answered whole`,
+`redirected; its body was not read`, `a redirect, handed back to its
+asker to follow or refuse` (a job that follows its own redirects, whose
+next hop is the next message), `cancelled`, `ended early: <why>`,
+`failed: <why>`, and, for one still out when the record is written,
+`still under way when the record was written` or `the page left first`.
+
+`index.txt` is `# yonder network record 1`, a line naming the columns,
+then one line a message kept, tab-separated: its number, who asked
+(`preflight ` before it for a preflight), the method, the address, the
+outcome in short (`200`, `302 redirect`, `failed: <why>`), the bytes
+sent and the bytes answered; and a last line, `# kept <n> of <m>; not
+kept: ...`, counting what was not kept and why.
+
+**The caps**, each counted when passed: 16 KiB shown of each body and 32
+KiB of each head, the whole length said; 2,000 messages and 16 MiB a
+folder, the index's 1 MiB room inside it (a message past them is not
+written, and the index's last line counts it); a message's storage is
+made when it begins and never grown, so no memory for it is counted too.
+
+**The record's side.** A record keeping messages carries the head fact
+`network: <n> messages kept in <name>.net, <n> not kept; it holds what
+was sent and answered: cookies, session keys and whatever was typed into
+a form` (in the head facts' room, so plain lines cannot push it out; a
+plain fact to both readers), and each `request` line of a script's
+request ends `, message <n>`, the message whose answer the page got.
+
+**When it is written.** The window writes the folder each time it writes
+the record, and between those, at most once a second, whenever a message
+has ended or one more was not kept since it last wrote (the messages'
+turn, `net_turn`, which a page that goes on asking after it arrived
+needs: an ended message's storage waits for the write, and the index
+counts what was not kept). A message whose file changed since it was
+written is written again, whole, and a message that ended, or one still
+out when the page leaves, is written a last time and its storage freed.
+A message's index row is made with its file, from the same copy, so the
+two agree; one whose write failed keeps the row of its last
+good write. The index is written again whenever a row or a number on
+its last line moved. The messages are
+one NET object (`net_record.c`) shared by the window and the job threads
+under one lock: a tap's call takes it to number a message and publish it
+in the same hold and to copy what it heard into the message's storage,
+the window takes it to copy a message out and writes the file after
+letting it go; nothing but copying runs under it. Nothing is numbered
+once the record's last write begins, so that write finds every message
+there is, and a request still out keeps nothing more. A request's tap
+outlives the request only while one of its messages is kept, so what the
+NET holds is bounded by the caps; the NET is freed by the last of the
+record and the requests to let it go.
+`tools/test_yonder_net_record_host.sh` proves the object under
+ThreadSanitizer and ASan, `test_yonder_fetch_job_host.sh` the taps through
+a job, `test_yonder_scripts_host.sh` a page's, and
+`tools/test_yonder_net_record_mutants.py` breaks each rule. A replay reads
+none of it (REPLAY.md § 1).
 
 ## Batch 1: what the first census taught the instrument
 

@@ -3,6 +3,7 @@
 
 #include "script_job.h"
 #include "dom/dom.h"
+#include "net_record.h"
 #include "os64/mem.h"
 #include "os64/slurp.h"
 #include "os64/str.h"
@@ -90,7 +91,9 @@ void yonder_script_release(void *job, void *product)
         yonder_bytecode_free(s->bytecode);
         os64_free(s);
     }
-    if (job != NULL)
+    if (job != NULL) {
         os64_dom_blob_release(((yonder_script_job_t *)job)->blob);
+        yonder_net_tap_done(((yonder_script_job_t *)job)->tap);
+    }
     os64_free(job);
 }
