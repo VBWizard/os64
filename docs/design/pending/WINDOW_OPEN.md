@@ -176,7 +176,7 @@ runs as an ordinary window with no opener.
 |---|---|---|---|
 | HELLO | both, first | version; from the opener also the name, the size, the cookie mode, and `noopener` | the link is up |
 | JAR | both | cookie changes (§ 8) | sent before any record below that the other side might act on |
-| STATE | both | the document's address | sent at HELLO and at every commit: the mirror's address |
+| STATE | both | the document's address and its origin, serialized | sent at HELLO and at every commit: the mirror. An address does not always say its document's origin (a popup's first `about:blank` is its opener's; a `data:` document's is opaque), so the origin travels too; before HELLO the mirror is `about:blank` of the opener document's origin (§ WO.2, as built) |
 | NAVIGATE | both | an address, replace or not, and **the initiator**: the asking document's address and origin, the referrer to send or none, whether the ask had the person's activation, and (on the first, from the opener) the opener policy the first document starts from (§ 6) | the first load; `w.location = ...`; `opener.location = ...` |
 | MESSAGE | both | sender's origin, target origin, a packed clone | `postMessage` |
 | FOCUS | both | none | `focus()` |
@@ -217,7 +217,7 @@ and a mutant harness.
   wakes a reader that is waiting for room.
 - *Writing.* Writes go to a send queue of at most 16 MiB a link, drained by
   a writer thread. A `postMessage` that would overflow it throws
-  `DataCloneError` and the record counts it.
+  `QuotaExceededError` (the link's answer FULL) and the record counts it.
 - *A write to a pipe nobody reads.* A writer can be the first to learn the
   other side is gone, and os64 raises SIGPIPE for that, whose default ends
   the whole program: the surviving browser would die of its popup closing.
@@ -354,16 +354,17 @@ origin shows and that every other get, set, define and delete throws a
 SecurityError. A handle is that same behaviour over a target that is not a
 binding. It is made for a browsing context, the one that opened the window
 or, in the opened window, the top one, and it is the same object each time
-that context's documents ask for it, so `event.source === w` holds. What
-its keys answer:
+that context's documents ask for it while a script holds it, so
+`event.source === w` holds (one nobody holds is collected, and the next is
+one no script can tell apart). What its keys answer:
 
 | Key | Answer |
 |---|---|
-| `closed` | the mirror |
+| `closed` | the host's `state` for the link, asked at each read |
 | `close()` | the host's `close` for a child link; for the parent link nothing (a window does not close its opener) |
 | `focus()` | the host's `focus`; `blur()` nothing |
 | `postMessage()` | § 6 |
-| `location` | a guarded Location: setting it, or its `href`, and `replace()`, are the host's `navigate`, with the caller's snapshot. Reading `href` and its parts answers from the mirror WHEN the mirror's origin is the reader's, and throws SecurityError otherwise |
+| `location` | a guarded Location: setting it, or its `href`, and `replace()`, are the host's `navigate`, with the caller's snapshot. Reading `href` and its parts, `toString()` and `assign()` answer from the mirror WHEN the mirror's origin is the reader's, and throw SecurityError otherwise. The part setters, `reload()` and every other key throw SecurityError for every reader (DEBTS.md) |
 | `window`, `self`, `frames`, `top`, `parent` | the handle |
 | `length` | 0 |
 | `opener` | on a child's handle, the opener context's own window; on the parent's, `null` |
@@ -375,26 +376,28 @@ result out of the address, works. It reads a value one record old at most.
 **`window.opener`'s setter** is HTML's: `null` tells the host the link is
 DISOWNED; any other value defines an own property, as today.
 
-**The seam** (dom.h; the builder's design state settles the spelling):
-`options.window_open(opaque, context, address, name, features, snapshot) →
-link or 0`, where the snapshot is the navigation snapshot libdom already
-takes at an ask; `options.window_link(opaque, link, verb, ...)` for post,
-close, focus, navigate and disown; `os64_dom_window_arrived(dom, context,
-link, origin, bytes, length)` for a MESSAGE; `os64_dom_window_mirror(dom,
-link, closed, address)`; `os64_dom_window_opener(dom, link)` at a top
-document's birth, which the host does not call for a severed, disowned or
-`noopener` link. libdom keeps no link's state but the mirror the host gave
-it; the host owns the table and tells libdom when a context that owns
-links has ended.
+**The seam** is `dom/windows.h`, a provider the host sets on each binding
+(§ WO.2, as built has its calls). libdom keeps no link's state: it asks
+the host's `state` for a link's mirror at each read, rather than holding a
+mirror the host pushes, so a STATE that arrives while no handle is held
+needs no store in libdom. The host's take of a MESSAGE is the task that
+delivers it (`os64_dom_window_message`), so there is one bounded queue,
+not two. A context's end happens inside libdom (a frame's element
+removed, a discard), so libdom tells the host (`context_ended`). The birth
+call (`os64_dom_window_opened`) is made at every top document of an opened
+window, severed, disowned and unlinked ones too: `window.close()` needs to
+know a script opened the window, and a message on a disowned link still
+needs the parent's handle as its source.
 
 **Also:** `window.open(address, "_self" | "_parent" | "_top")` is a
-navigation of that context, which exists, and returns its proxy.
-`window.close()` ends a window that `--opened` started, and stays nothing
-for any other. `document.open(address, name, features)` with three
-arguments is `window.open` (DEBTS.md's row for it is paid). A nested
-frame's read of `top.opener` answers the top document's handle. yonder
-gives a sandboxed frame no page at all, so no sandboxed context calls
-`open`.
+navigation of that context, which exists, and returns its proxy, with
+`noopener` too (Chrome and Firefox agree). A frame of this window found by
+name is navigated and returned. `window.close()` and `top.close()` from
+one of its frames end a window a script opened, and stay nothing for any
+other. `document.open(address, name, features)` with three arguments is
+`window.open` (DEBTS.md's row for it is paid). A nested frame's read of
+`top.opener` answers the top document's handle. yonder gives a sandboxed
+frame no page at all, so no sandboxed context calls `open`.
 
 ## 8. What yonder gains
 
@@ -619,3 +622,189 @@ for a string that is not one piece of ASCII; views a getter left past
 their buffer's bytes mid-clone, ending past 16 MiB - 64 KiB together,
 which pack and arrive as `messageerror`; the item and digit bounds as `DataCloneError`s
 `structuredClone` does not give; a long BigInt's decimal text.
+
+## WO.2, as built (2026-12-11, Opus)
+
+`userland/libdom/include/dom/windows.h` is the seam;
+`userland/libdom/window_open.inc` (included by `window.c`) holds
+`window.open`, the handle, the mirror Location, the opened window's own
+members and the arrival; `message.c`'s `d_link_post` is the post through
+a handle; `browsing_context.inc`'s `context_end_windows` tells the host a
+frame that asked has ended. No caller sets a provider yet: with none,
+`window.open` answers `null` for a new window, as it did.
+
+**The seam.** The host sets `os64_dom_windows_t` on each binding with
+`os64_dom_set_windows`:
+
+| Call | When | |
+|---|---|---|
+| `open(opaque, source, context, address, name, name_length, &features)` | a new window, or a name not found among this window's own frames | answers a link, or `OS64_DOM_NO_LINK` for a refusal and for an unlinked window |
+| `link(opaque, link, &ask)` | POST, CLOSE, FOCUS, NAVIGATE, DISOWN | OK, CLOSED, or FULL for a POST |
+| `state(opaque, link, &out)` | each read of `closed`, `location`, `opener` and each post | closed, a serial, the address, the origin |
+| `context_ended(opaque, context)` | a frame context that asked for a window has ended | once a context, after the commit, never for a root |
+| `close_self(opaque)` | `window.close()` in a window a script opened | |
+
+The host calls in with `os64_dom_window_opened(top, parent_link, flags)`
+before any author script of an opened window's top document (flags
+`BY_SCRIPT`, `POPUP`, `DISOWNED`), and `os64_dom_window_message(dom,
+link, &message, &refusal)` for each MESSAGE, freeing the pack with
+`os64_dom_pack_free` after. libdom calls the provider on the page's
+thread, under a provider loan; a call into this header from inside a
+task or a loan is refused (`BUSY`, `REFUSED`).
+
+**`window.open`'s steps.** The address is resolved against the entry
+document (SyntaxError when it cannot be); the entry or this window's
+document inactive is InvalidStateError. An empty target is `_blank`.
+HTML's features tokenizer and popup check: `width`/`innerwidth`,
+`height`/`innerheight`, `popup`, `noopener`, `noreferrer` (which sets
+`noopener`), and the bar features for the popup check alone. The target
+is chosen among THIS window's contexts (the one whose `open` was called;
+the entry only resolves and is the host's `source`):
+
+- `_self`, `_parent`, `_top`, any case: that context is navigated when an
+  address was given and its proxy returned, with `noopener` too (Chrome
+  159 and Firefox 161 agree).
+- a name: the asking context first, then the cluster's contexts in
+  registry order (DEBTS.md), each taken only when the asker is familiar
+  with it (HTML: its own top, or the found context or an ancestor of it
+  whose document is of the asker's origin). It is navigated when an
+  address was given and returned; with `noopener` it is navigated and
+  `null` returned. That is Chrome's answer; **Firefox 161 skips the name
+  search under `noopener` and opens a new top window**.
+- anything else is the host's `open`, filed under the asking frame's
+  context, or none for the top. A frame that called `open` is marked
+  whatever the host answered, so a window it started unlinked still ends
+  with it. `null` for no provider, a refusal and `noopener`; otherwise the
+  handle for the link.
+
+`document.open` with three arguments is `window.open` on the document's
+window; on a document with no window or an inactive one,
+InvalidAccessError.
+
+**The handle** is a `Window` with a null prototype and window_cross_names'
+seventeen keys, whatever the two origins: the other window is another
+program. Its methods and accessors are functions made in each reader's
+realm and kept, so `w.close === w.close` in one realm and not across two.
+It is listed weakly where its link is filed (the context, or the binding
+with none); the finalizer unlists it, a drain clears every listed one's
+link (it then reads closed), and what it holds it traces. `closed` asks
+`state`; `close()` asks CLOSE on a child's handle and nothing on the
+parent's; `opener` is the holder's window on a child's handle and `null`
+on the parent's; setting `location` navigates.
+
+**The mirror Location** shows a reader of another origin the six keys a
+cross-origin Location shows (`href`'s setter, `replace`, `then` and three
+symbols), and a reader of the mirror's origin also `href`, the parts,
+`toString` and `assign`. Its `origin` is the state's origin, so a popup's
+first `about:blank` reads as its opener's. Every other key throws
+SecurityError for every reader (DEBTS.md). A navigation through it is
+resolved against the entry document and asked as NAVIGATE with the
+incumbent as `source`. A poll costs no allocation: `closed` is one call,
+`href` one call, an origin check kept for the serial when it costs a parse,
+and the string kept from the last read while the serial stands.
+
+**The post** (`d_link_post`): the overloads converted as
+`d_window_post_message` converts them; the target origin parsed (`*`,
+`/`, or an absolute URL's origin; SyntaxError) and carried as `*`, a
+serialized origin, or `null` for one no document has; a `MessagePort` in
+the transfer list is DataCloneError before the value is read; a link not
+live answers `undefined` with nothing read; then write, pack, POST. OK:
+the transfer list's buffers are detached and the pack is the host's.
+CLOSED (a getter may close the link mid-write): the pack freed, nothing
+detached, `undefined`. FULL: the pack freed, nothing detached,
+QuotaExceededError.
+
+**The arrival** (`os64_dom_window_message`), in order: NO_DOCUMENT (no
+binding, closed, not delivering, no provider); REFUSED (inside a task or
+a loan, or a field missing); MISMATCH unless the target origin is `*` or
+the origin of the document now in the binding; UNHEARD when nothing
+listens to `message` or `messageerror`, the engine untouched; then one
+task. In it the source is the handle for the link (the parent's for the
+opened window's parent link), the pack is unpacked and read in the
+target's realm. A pack the unpacker refuses is `messageerror` with no data
+and ERROR with its rule and offset; a read that throws a catchable error
+is the same with rule 0; the engine failing is FAILED and no event.
+Otherwise MESSAGE.
+
+**The opened window's own members.** `window.opener` is the parent link's
+handle while the link is live and the window not disowned, `null`
+otherwise and in every frame. Setting it to `null` marks the window
+disowned and asks DISOWN once; any other value defines an own property.
+`window.close()`, and `top.close()` from a frame of either origin, call
+`close_self` once in a window opened `BY_SCRIPT`. A `POPUP` window's
+`locationbar` and the other bars read `visible` false. A message on a
+disowned link still arrives with a source.
+
+**A context's end.** A frame context marked as having asked is ended
+when its element leaves the page (inside the removal) or when the commit
+that discards it is done (after `context_change`'s commit and
+`os64_dom_context_replace`'s), once, the mark cleared as it is told. A
+root is never marked.
+
+**Decided here.**
+
+- **`window.name`** needs no libdom change. A root context's name is
+  already `os64_dom_context_create`'s argument; WO.3's opened window
+  passes the name the opener asked for. With frames off there is no
+  context and the window has no `name`, and a name a script sets does not
+  carry across the window's navigations (DEBTS.md). A root context whose
+  document has a parent link it has not disowned keeps its name when it
+  commits a document of another origin, as HTML keeps an auxiliary
+  window's ("finalize a cross-document navigation", step 4); any other
+  root's name is cleared there, as before.
+- **The host's `state` is a plain read of its table on the page's
+  thread**: no lock, no allocation, no clock, since a page polls it.
+- **The host's take of a MESSAGE is the task**: libdom does not queue
+  arrivals; § 5's bounds are the only queue.
+- REFUSED covers a call from inside a loan and a message with a field
+  missing alike; nothing else in this slice needed a separate answer.
+
+**What WO.3 must do.**
+
+- STATE carries the origin (§ 5's record); before HELLO, `state` answers
+  `about:blank` with the opener document's origin.
+- Set the provider on every binding of the window, the root and each
+  frame's, before any author script; call `os64_dom_window_opened` in
+  `ensure_runtime` beside `frames_root` for an opened window, for every
+  top document, severed, disowned and unlinked ones included.
+- Pass the opened name as the root context's name.
+- Resolve an arrival's binding at the arrival: the page's binding for a
+  window-filed link, `os64_dom_context_active(context, generation)` for a
+  frame-filed one; count NO_DOCUMENT.
+- Count the arrival's verdicts in the `windows:` block, with both origins
+  for MISMATCH.
+- `open`'s name lookup and origin check; a token that is never 0; CLOSE of
+  an ASKING link closing it at once.
+- Sever a retired cluster's frame-filed links without being told (a
+  cluster freed whole tells nothing).
+- Consume the source's transient activation when it starts a window (not
+  captured: § 4's question).
+
+**The proof** (`tools/test_dom_host.sh --window-open`,
+`tools/test_dom_window_open.inc`): a fake host that keeps the links as
+slot and generation, carries each POST as the pack's bytes into another
+binding's runtime through `os64_dom_window_message`, and answers `state`
+from its table. Three standalone windows (a.test, b.test, a.test again):
+the handle's shape and every refusal, the features table, the keywords,
+`_self` navigating, three-argument `document.open`, no provider, a link
+named again, a slot taken again with an old handle kept, collection; a
+post and its reply with `event.source === w`, MISMATCH, UNHEARD, a refused
+pack, a forged RegExp, NO_DOCUMENT, REFUSED inside a loan, FULL, transfers
+and a port, a link closed by a getter; the mirror cross-origin and
+same-origin, its navigations, and a poll of 1,000 reads of each with no
+allocation; the opened window's opener, disown and close. A window with
+two frames: the keywords, names and familiarity, a named frame with
+`noopener`, a cross-realm function, `top.close()` from either frame,
+`context_ended` on removal and after a replace's commit, never for the
+root, and the opened top's name kept across an origin change. Every
+allocation refused in turn across an open, a post, a location read and an
+arrival. `tools/test_window_open_mutants.py`, one mutant for each rule.
+
+TIMES_LINE
+
+**Booked** (DEBTS.md § Classic browser scripting): the mirror's other
+keys; `noreferrer` on an existing context; HTML's termination nesting
+level; `w.opener` after the opened window disowned; the name search's
+reach and order; `window.name` with frames off and across navigations; a
+`MessagePort` across a link; `window.open` with the Modern Web switch off.
+The row "`open()` with three arguments opens nothing" is paid.

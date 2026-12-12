@@ -519,9 +519,13 @@ static void context_change_commit(DBrowsingContext *context, os64_dom_t *candida
         context->discarded = true;
         context->ended_owed = context->asked_window;
     } else {
-        /* Private roots have no opener. HTML clears a top-level target name
-         * on an origin-changing document commit; nested names persist. */
-        if (!context->parent && !way_origin_same(context->window->binding_origin, candidate->binding_origin)) {
+        /* HTML clears a top-level target name on an origin-changing
+         * document commit, except in a window a script opened whose opener
+         * it still has (its window's parent link, not disowned); nested
+         * names persist. */
+        const os64_dom_t *was = context->window;
+        bool opened = was->parent_link != OS64_DOM_NO_LINK && !was->disowned;
+        if (!context->parent && !opened && !way_origin_same(was->binding_origin, candidate->binding_origin)) {
             context->name_length = 0;
             context->name[0] = 0;
         }

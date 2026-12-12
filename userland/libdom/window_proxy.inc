@@ -279,7 +279,7 @@ static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
         d_window_close(dom);
         return JS_UNDEFINED;
     case 5: case 6: return JS_UNDEFINED; /* No focus policy. */
-    case 4: return JS_NewBool(ctx, !context);
+    case 4: return JS_NewBool(ctx, dom->closing || !context);
     case 8: {
         size_t count;
         if (d_frame_count(context, ctx, &count) < 0) return JS_EXCEPTION;

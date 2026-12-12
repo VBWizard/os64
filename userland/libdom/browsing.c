@@ -3,22 +3,29 @@
 
 /* THE WINDOW AS A BROWSING CONTEXT (HTML's Window object, and CSSOM View's
  * members of it): P1-W's members of window (WINDOW_DOCUMENT.md § P1-W),
- * rows of the Modern Web table. Every yonder page is the one document of a
- * top-level window that the person opened, never a frame and never a
- * window a script opened, and each answer below is what HTML gives such a
- * window. Private proxy-bearing contexts instead answer length/top/parent
- * and closed from their retained native context record (closed: discarded,
- * replaced, or a frame whose iframe left its document):
+ * rows of the Modern Web table. Each answer below is what HTML gives a
+ * top-level window; a window a script opened (os64_dom_window_opened,
+ * window_open.inc) answers differently where a row says. Private
+ * proxy-bearing contexts instead answer length/top/parent and closed from
+ * their retained native context record (closed: discarded, replaced, or a
+ * frame whose iframe left its document):
  *
- *   - opener reads null (no script opened it); assigning null keeps it
- *     null, and assigning anything else makes it window's own data
- *     property, as HTML's setter defines one;
- *   - closed is false, and close() does nothing: HTML lets a script close
- *     a top-level window whose session history holds one entry, and this
+ *   - open() is window_open.inc's d_window_open;
+ *   - opener is the opened window's handle for its opener
+ *     (d_window_opener), null in a frame, in a window no script opened,
+ *     and once disowned; assigning null disowns it, and assigning anything
+ *     else makes it window's own data property, as HTML's setter defines
+ *     one;
+ *   - closed is false, and close() does nothing, except in a window a
+ *     script opened, where close() asks the host to close it and closed
+ *     then reads true (d_window_close): HTML lets a script close a
+ *     top-level window whose session history holds one entry, and this
  *     browser lets no page close the person's window (DIVERGENCES.md);
  *   - moveTo, moveBy, resizeTo and resizeBy do nothing, as CSSOM View
- *     makes them for any window a script did not open; their arguments
- *     are still converted, as WebIDL converts them before any step;
+ *     makes them for any window a script did not open, and in a window a
+ *     script opened too (yonder takes no feature but the size at the open:
+ *     WINDOW_OPEN.md § 9); their arguments are still converted, as WebIDL
+ *     converts them before any step;
  *   - frameElement, length, top, parent, origin, isSecureContext and
  *     originAgentCluster are what the window's browsing context answers,
  *     asked of one function (context_answer, below) and none installed as
@@ -36,8 +43,9 @@
  *   - captureEvents() and releaseEvents() do nothing, as HTML defines them;
  *   - clientInformation is the navigator object again;
  *   - the six BarProps (locationbar, menubar, personalbar, scrollbars,
- *     statusbar, toolbar) are six objects whose `visible` is true: the
- *     window is not a popup;
+ *     statusbar, toolbar) are six objects whose `visible` is true, and
+ *     false in a window the host says was opened as a popup
+ *     (d_window_popup);
  *   - external's AddSearchProvider() and IsSearchProviderInstalled() do
  *     nothing, as HTML's obsolete section defines them;
  *   - ononline, onoffline and onlanguagechange are window's handler slots

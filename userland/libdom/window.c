@@ -216,9 +216,9 @@ static JSValue document_write(os64_dom_t *dom, JSContext *ctx, int argc, JSValue
     return JS_UNDEFINED;
 }
 
-/* The page's address taken apart for location's readers. The parser drops
- * a fragment and keeps the query in the path; location splits them. */
-/* One of Location's parts of `url`: L_HREF to L_ORIGIN. */
+/* An address taken apart for a Location's readers (the page's, or a
+ * handle's mirror): one part, L_HREF to L_ORIGIN. The parser drops a
+ * fragment and keeps the query in the path; location splits them. */
 static JSValue url_part(JSContext *ctx, const char *url, int part)
 {
     const char *hash = url;

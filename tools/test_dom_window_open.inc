@@ -49,6 +49,9 @@ typedef struct {
     char navigated[OS64_DOM_URL_MAX];
     bool navigate_replace, nested;
     os64_dom_arrival_t nested_arrival;
+    os64_dom_context_t *watch_root;
+    os64_dom_t *watch_next;
+    bool ended_after_commit;
 } WoHost;
 static WoHost wo;
 
@@ -147,7 +150,17 @@ static void wo_state(void *opaque, os64_dom_link_t token, os64_dom_window_state_
                                      .origin = wo.windows[other].origin};
 }
 
-static void wo_ended(void *opaque, os64_dom_context_t *context) { (void)opaque; wo.ended++; wo.ended_context = context; }
+/* With a root watched, whether its commit was done when the end was told:
+ * its document is the one the host committed. */
+static void wo_ended(void *opaque, os64_dom_context_t *context)
+{
+    (void)opaque;
+    wo.ended++;
+    wo.ended_context = context;
+    if (wo.watch_root)
+        wo.ended_after_commit =
+            os64_dom_context_active(wo.watch_root, os64_dom_context_generation(wo.watch_root)) == wo.watch_next;
+}
 static void wo_close_self(void *opaque) { (void)opaque; wo.close_selfs++; }
 
 static void wo_provide(os64_dom_t *dom, unsigned k)
@@ -635,7 +648,7 @@ static void wo_frames_cases(void)
         os64_html_document_free(document);
     }
     os64_dom_t *top = admission.binding;
-    os64_dom_context_t *root = top ? os64_dom_context_create(cluster, NULL, top, NULL, "", &out).context : NULL;
+    os64_dom_context_t *root = top ? os64_dom_context_create(cluster, NULL, top, NULL, "the-top", &out).context : NULL;
     os64_dom_child_t first = wo_child(cluster, &a, "https://a.test/first");
     os64_dom_child_t second = wo_child(cluster, &b, "https://b.test/second");
     const os64_html_node_t *one = native_id(document->document, "one"), *two = native_id(document->document, "two");
@@ -679,9 +692,11 @@ static void wo_frames_cases(void)
     wo.open_to = -1;
     check(os64_dom_window_opened(first.binding, OS64_DOM_NO_LINK, 0, &out) == OS64_JS_BAD_ARGUMENT,
           "window.open frames: a frame is no opened window");
-    check(os64_dom_window_opened(top, OS64_DOM_NO_LINK, OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
+    /* A parent link the host holds nothing for: closed if asked. */
+    check(os64_dom_window_opened(top, (os64_dom_link_t)(WO_SLOTS + 1), OS64_DOM_OPENED_BY_SCRIPT, &out) == OS64_JS_OK,
           "window.open frames: the top is one");
-    wo_realm_run(second.realm, "top.close();", "window.open frames: a cross-origin frame closes the top");
+    wo_realm_run(second.realm, "top.close();assert(top.closed===true,'closing, read across origins');",
+                 "window.open frames: a cross-origin frame closes the top");
     check(wo.close_selfs == 1, "window.open frames: through the cross-origin close");
     wo_realm_run(first.realm, "close();top.close();", "window.open frames: a same-origin frame closes the top");
     wo_realm_run(realm, "assert(closed===true,'the top is closing');", "window.open frames: closing");
@@ -698,10 +713,16 @@ static void wo_frames_cases(void)
      * replacement ends after the commit. */
     wo_realm_run(first.realm, "open('/v');", "window.open frames: the same-origin frame asks");
     wo_realm_run(realm, "open('/v');", "window.open frames: the top asks");
-    os64_dom_child_t next = wo_child(cluster, &a, "https://a.test/next");
+    /* To another origin: a window a script opened keeps its name. */
+    os64_dom_child_t next = wo_child(cluster, &b, "https://b.test/next");
+    wo.watch_root = root;
+    wo.watch_next = next.binding;
     check(os64_dom_context_replace(root, os64_dom_context_generation(root), next.binding, &out) == OS64_JS_OK,
           "window.open frames: the top navigates");
-    check(wo.ended == 2 && wo.ended_context == c1, "window.open frames: the frame it discarded ended, the top did not");
+    check(wo.ended == 2 && wo.ended_context == c1 && wo.ended_after_commit,
+          "window.open frames: the frame it discarded ended after the commit, the top did not");
+    wo_realm_run(next.realm, "assert(window.name==='the-top','an opened window keeps its name');",
+                 "window.open frames: the name across origins");
     os64_dom_cluster_drain(cluster);
     os64_js_destroy(runtime);
     os64_dom_cluster_free(cluster);
