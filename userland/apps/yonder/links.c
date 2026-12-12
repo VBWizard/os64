@@ -548,8 +548,9 @@ static bool threads_start(LinkSlot *s)
     os64_snprintf(name, sizeof(name), "link-write-%u", (unsigned)s->index);
     s->writer = os64_thread_named(writer_main, s, name);
     if (s->writer < 0) {
-        // The reader runs alone: its end comes from the peer, and the page
-        // retires the link with no writer to wait for.
+        // The reader runs alone. The page ends the link as a failed write
+        // at its next turn; the peer reads this end-of-file and closes its
+        // own, which is the reader's end.
         s->writer = -1;
         os64_close(s->out);
         s->out = -1;
