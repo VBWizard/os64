@@ -18445,6 +18445,50 @@ static void frames_script_cases(void) {
     frames_load_drop();
 }
 
+/* A FRAME'S REQUEST AND ITS FRAME'S DEPARTURE: the frame asks, and then
+ * the frame is removed or navigated, before or after its answer is reaped.
+ * In no order is the record told the request failed, and in none does the
+ * frame's callback run: a frame that leaves first lets its job go, so the
+ * answer never arrives, and an answer reaped first waits for a task the
+ * frame's departure drops. A frame with the frames switch off runs no
+ * script and asks nothing. */
+static void frames_left_request_cases(void) {
+    if (!s_frames_switch) return;
+    const char *html_type="Content-Type: text/html\r\n";
+    static const char *const kHow[]={"removed, then answered","answered, then removed","navigated, then answered",
+                                     "answered, then navigated"};
+    for (int xhr=0;xhr<2;xhr++) for (int how=0;how<4;how++) {
+        bool navigate=how>=2, answer_first=how==1 || how==3;
+        fake_answer(NULL,"https://fixture.test/late",200,"Content-Type: text/plain\r\n","late");
+        fake_answer(NULL,"https://fixture.test/g.html",200,html_type,"<p>g</p>");
+        fake_answer(NULL,"https://fixture.test/f.html",200,html_type,xhr
+            ? "<script>var q=new XMLHttpRequest();q.open('GET','/late');q.onload=function(){parent.heard=1};q.send()</script>"
+            : "<script>fetch('/late').then(function(r){parent.heard=1})</script>");
+        frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+        frames_scripts_settle();
+        char what[160];
+        snprintf(what,sizeof(what),"frame left (%s, %s)",xhr ? "xhr" : "fetch",kHow[how]);
+        int out_before=nrequest_jobs;
+        bool landed=false;
+        if (answer_first) landed=request_land("fixture.test/late");
+        bool left=frames_js(navigate ? "document.getElementById('a').src='g.html'" : "document.getElementById('a').remove()");
+        frames_scripts_settle();
+        if (!answer_first) landed=request_land("fixture.test/late");
+        frames_answers_settle();
+        const char *text=request_record_text();
+        bool loud=strstr(text,"FAILED script request: ")!=NULL;
+        bool heard=frames_js("document.getElementById('out').textContent=window.heard?'heard':'quiet'") &&
+                   probe_text_is("out","heard");
+        printf("  %s: %d out, the frame %s, the answer %s, its callback %s; FAILED script request line: %s\n",what,
+               out_before,left ? "left" : "did not leave", landed ? "arrived" : "never arrived (the job was let go)",
+               heard ? "ran" : "did not run",loud ? "yes" : "no");
+        if (loud) fprintf(stderr,"%s\n",text);
+        check(out_before==1 && left,what);
+        check(!loud && !heard,what);
+        frames_load_drop();
+    }
+}
+
 /* A FRAME'S LOAD (C3a; IFRAME.md § A frame's load). The page arrives on
  * the stream (loop_page), so its own `load` is the one arrive_now fires or
  * waits with; `note` keeps a log in #out. */
@@ -22107,7 +22151,8 @@ int main(void)
          * frame takes alone; =nav a frame's navigations alone; =modules a
          * frame's modules and import maps alone; =motion a frame's
          * animations alone; =fonts a frame's web fonts alone, and
-         * =fonts-cost what page_fonts and a text measure cost. */
+         * =fonts-cost what page_fonts and a text measure cost, and =left a
+         * frame's request answered after its realm retired. */
         const char *only = getenv("YONDER_FRAMES_ONLY");
         if (os64_streq(only,"input")) {
             frames_input_cases();
@@ -22118,6 +22163,8 @@ int main(void)
             frames_navigation_fairness_cases();
             frames_navigation_asker_cases();
             frames_navigation_review_cases();
+        } else if (os64_streq(only,"left")) {
+            frames_left_request_cases();
         } else if (os64_streq(only,"motion")) {
             frames_motion_cases();
         } else if (os64_streq(only,"fonts")) {
@@ -22135,6 +22182,7 @@ int main(void)
             frames_member_cases();
         } else if (os64_streq(only,"scripts")) {
             frames_script_cases();
+            frames_left_request_cases();
             frames_inside_cases();
             frames_module_cases();
             frames_load_event_cases();
@@ -22481,6 +22529,7 @@ int main(void)
     frames_geometry_cases();
     frames_member_cases();
     frames_script_cases();
+    frames_left_request_cases();
     frames_inside_cases();
     frames_module_cases();
     frames_load_event_cases();
