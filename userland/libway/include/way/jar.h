@@ -226,9 +226,11 @@ uint64_t way_jar_tells(const way_jar_t *jar);
 // so a set that let a cookie go past a limit arrives after that cookie's
 // removal and the other jar lets go of the same one, then the sets, each
 // in stamp order. `*through` is the stamp they cover through: what was
-// stamped after `after` up to it is in the bytes or was `skip`'s. A change
-// that does not fit ends the bytes before it, `*through` short of
-// way_jar_tells; one never fits in a `cap` under WAY_JAR_CHANGE_MAX. A jar
+// stamped after `after` up to it is in the bytes, was `skip`'s, or waits
+// no longer (a later change took its place, or the cookie expired before
+// its tell, which is untold). A change that does not fit ends the bytes
+// before it, `*through` short of way_jar_tells; one may not fit in a `cap`
+// under WAY_JAR_CHANGE_MAX. A jar
 // not watched tells nothing, `*through` at `after`; one refusing cookies
 // tells nothing, `*through` its latest stamp. Answers the length.
 size_t way_jar_tell(way_jar_t *jar, uint64_t after, uint8_t skip, uint8_t *out, size_t cap,

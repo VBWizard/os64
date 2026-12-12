@@ -133,6 +133,13 @@ purpose; ORIGIN.md carries each argument.
 | An `http` page's script follows an `https` to `http` redirect | Every `https` to `http` redirect of a script request is a network error | A 307 replays a body in the clear to an address the page never named; a page may still name an `http` address itself | ORIGIN.md § 8 (ruling 3), `fetch.h`'s house policy |
 | A header name repeated in a list takes its first spelling (§ 2.2.2 "append") | The request's header names go on the wire as written | No script-visible reader shows a spelling and HTTP folds case, while the rule costs a scan per append, quadratic over a list a page or a server hands over whole | LIBDOM.md § Slice 2's rows, `fetch.c` `list_take` |
 
+## Windows a page opens (yonder, WINDOW_OPEN.md, 2026-12-12)
+
+| The standard / browsers | yonder | Why | Recorded |
+|---|---|---|---|
+| `Cross-Origin-Opener-Policy: noopener-allow-popups` cuts a document from the windows that opened it (HTML, Chrome 159). Firefox 161 does not know the value and reads it as `unsafe-none`: of 64 captured cases, each read from both windows, it kept the link in 12 (24 of 128 readings) | Honoured, as HTML and Chrome do | The value exists so a page can refuse to be scripted by its opener; reading it as nothing keeps the link the page asked to cut | WINDOW_OPEN.md § WO.4a, as built; `tools/test_opener_policy_capture.inc` |
+| A Date parameter in the policy's value (`same-origin;x=@1`): Chrome 159 refuses the whole value (RFC 8941's items had no Dates), Firefox 161 takes it | Taken, as RFC 9651 reads an item | HTML's structured fields are RFC 9651's, and a parameter's kind changes nothing the policy says | WINDOW_OPEN.md § WO.4a, as built |
+
 ## The browser's identity (yonder, 2026-10-24)
 
 | The standard / browsers | yonder | Why | Recorded |

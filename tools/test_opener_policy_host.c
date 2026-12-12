@@ -5,8 +5,9 @@
 // row named for the rule it holds (RFC 9651 § 4.2's item, HTML's secure
 // context, two lines, an unread line), the rows marked "captured" being
 // header values Chrome 159 and Firefox 161 were each seen to read the same
-// way, and F15 the one they read differently. INITIAL: the first document's policy. CHECK: HTML § 7.1.3.2's steps,
-// a row each, the popup variant and the ordinary one. CAPTURE: what Chrome
+// way, and F15 the one they read differently. INITIAL: the first
+// document's policy. CHECK: HTML § 7.1.3.2's steps, a row each, the popup
+// variant and the ordinary one. CAPTURE: what Chrome
 // 159.0.8154.59 and Firefox 161.0 did, as data: an opener of each policy
 // opened a popup to a page of each policy on its own origin and on another
 // ("first"), and to a page with no policy that then went to such a page
