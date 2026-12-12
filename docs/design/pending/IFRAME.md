@@ -114,8 +114,9 @@ is frames, then Workers. Delivery is one PR a slice into the
    window and `opener` (P3a answers `null`, the blocked popup, and the
    status line says a popup was blocked; a second GUI window is the
    window model's design, not the frame's: WINDOW_OPEN.md is that design,
-   and with `popups = allow` in `yonder.conf` the open makes a second
-   yonder and `opener` is the opener's handle); `frameset` and `frame` (a
+   and the open makes a second yonder once the person says Yes, or at
+   once under `popups = allow` on a page they have used, and `opener` is
+   the opener's handle); `frameset` and `frame` (a
    layout mode of their own); a `MessagePort` sent to a worker (a port
    between windows moves since F.18, § postMessage's As built (F.18); the
    worker half, across threads, is Workers W3);
@@ -1487,8 +1488,9 @@ frame-only steps once the head arrives:
   an allowed top-navigation path a `_top` target or `top.location`
   assignment from inside is refused. `allow-top-navigation-by-user-activation`
   requires a real transient user-activation check; it must not grant
-  unconditional navigation. Without `allow-popups` nothing changes, since
-  popups are blocked anyway. Flags the slice cannot mean (`allow-modals`,
+  unconditional navigation. `allow-popups` is not read: a sandboxed
+  frame's window is admitted as any frame's is (WINDOW_OPEN.md § 4;
+  DEBTS.md). Flags the slice cannot mean (`allow-modals`,
   `allow-pointer-lock`, `allow-presentation`, `allow-orientation-lock`)
   cannot grant an unimplemented capability. Inherited restrictions and
   the element's restrictions determine the new document's active flags;
@@ -1604,7 +1606,8 @@ kept.
 `_top` navigates that ancestor (subject to the sandbox); `_self` and no
 target navigate the frame; a name that matches a frame's `name` in the
 tree (nearest first, then the whole tree) navigates that frame;
-`_blank` and an unknown name do what they do today. `window.open` with
+`_blank` opens a new window (WINDOW_OPEN.md § 4) and an unknown name
+navigates the document the link is in. `window.open` with
 `_self`, `_parent`, `_top` or a frame's name is the same navigation ask
 (P3a already leans this way); anything else answers `null`.
 
@@ -2269,8 +2272,8 @@ the row reopens and this section says why.
    status line saying so. The lean is yes; the alternative is a second
    GUI window per `open`, which is the honey-do's "new window before
    tabs" and a design about windows, not frames. WINDOW_OPEN.md is that
-   design and replaces this ruling: a second yonder per `open`, under
-   `popups = allow`.
+   design and replaces this ruling: a second yonder per `open`, asked
+   about under `popups = ask`, its default.
 
 The 2026-12-04 workflow ruling (IFRAME_TRACKER.csv Q1) replaces the
 2026-11-09 one of short-lived cuts landing on `userland`: the cuts gather

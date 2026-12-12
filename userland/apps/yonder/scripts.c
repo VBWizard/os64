@@ -173,6 +173,9 @@ struct yonder_scripts {
     // activation the Fullscreen API uses up and a navigation reads; -1 for
     // none since the last use.
     int64_t activated_us;
+    // A root's: the person said No to a window it asked for
+    // (yonder_scripts_say_no).
+    bool said_no;
     // A root's: its navigation policy accepted an ask since the frames'
     // turn last took them (yonder_scripts_navigations_owed).
     bool navs_owed;
@@ -1723,6 +1726,17 @@ static yonder_scripts_t *host_of_binding(yonder_scripts_t *s, const os64_dom_t *
 bool yonder_scripts_activation_transient(const yonder_scripts_t *s)
 {
     return s != NULL && s->activated_us >= 0 && yonder_now_us() - s->activated_us <= YONDER_ACTIVATION_US;
+}
+
+void yonder_scripts_say_no(yonder_scripts_t *s)
+{
+    if (s != NULL)
+        s->said_no = true;
+}
+
+bool yonder_scripts_said_no(const yonder_scripts_t *s)
+{
+    return s != NULL && s->said_no;
 }
 
 typedef enum { NAV_ALLOWED, NAV_NOT_FAMILIAR, NAV_TOP_UNACTIVATED, NAV_WINDOWLESS } NavVerdict;

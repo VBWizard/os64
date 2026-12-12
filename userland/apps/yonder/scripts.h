@@ -92,6 +92,11 @@ bool yonder_scripts_activation_consume(yonder_scripts_t *scripts, int64_t now_us
 // the page within YONDER_ACTIVATION_US. The clock is read only when an
 // input has reached it since the last use.
 bool yonder_scripts_activation_transient(const yonder_scripts_t *scripts);
+// The person answered No to a window this top document asked for
+// (WINDOW_OPEN.md § 4): from then on it gets one only for a press. The
+// mark is the document's, so it goes with the host.
+void yonder_scripts_say_no(yonder_scripts_t *scripts);
+bool yonder_scripts_said_no(const yonder_scripts_t *scripts);
 // The Fullscreen API's host answers (dom/fullscreen.h), and its element.
 void yonder_scripts_fullscreen_settled(yonder_scripts_t *scripts, bool entered);
 void yonder_scripts_fullscreen_exit(yonder_scripts_t *scripts);

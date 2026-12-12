@@ -446,6 +446,10 @@ const char *os64_page_document_url(const os64_page_t *page);
 int32_t os64_page_nlinks(const os64_page_t *page);
 const os64_page_link_t *os64_page_link(const os64_page_t *page, int32_t i);
 int32_t os64_page_link_for(const os64_page_t *page, const os64_html_node_t *node);
+// The first `<base target>`'s value as the model was built, "" when it is
+// empty, NULL when no `base` has a target: what a link or a form with no
+// target of its own is aimed at.
+const char *os64_page_base_target(const os64_page_t *page);
 
 int32_t os64_page_nforms(const os64_page_t *page);
 const os64_page_form_t *os64_page_form(const os64_page_t *page, int32_t i);

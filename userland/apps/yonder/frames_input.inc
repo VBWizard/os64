@@ -550,9 +550,12 @@ static void frames_touch(Page *c)
 // click in the root opens its source): the frame's own navigation,
 // which needs a frame to navigate by address (IFRAME_TRACKER.csv, F.10.3;
 // DEBTS.md). The window's address and the frame's stay where they are, and
-// the root's record says what was clicked. A submit control's click goes
-// through the frame's door (form_send_as), which records it only when the
-// model would send its form. `bound`: the frame's binding has run the
+// the root's record says what was clicked, but for a link aimed at _blank
+// while windows are allowed: that opens a new window, which needs no
+// frame navigation (windows_blank). A submit control's click goes
+// through the frame's door (form_send_as), which opens a new window for a
+// GET aimed at _blank and records the rest only when the model would send
+// its form. `bound`: the frame's binding has run the
 // click's activation first (its validation, which it reported, a submit
 // control's `submit`, which the page may cancel, and a navigation its
 // context refuses), so the door says no refusal of its own; the record's
@@ -573,7 +576,20 @@ static void frame_click_record(Page *c, const os64_html_node_t *node, bool bound
     const os64_page_t *model = frame_model(c) ? page_model(c) : NULL;
     const os64_html_document_t *doc = page_doc(c);
     for (const os64_html_node_t *n = node; n != NULL && model != NULL; n = os64_html_flat_parent(doc, n)) {
-        if (os64_page_link_for(model, n) >= 0) {
+        int32_t link = os64_page_link_for(model, n);
+        if (link >= 0) {
+            // A link aimed at _blank needs no frame navigation: its new
+            // window is opened as the root's is (windows_blank).
+            const os64_page_link_t *l = os64_page_link(model, link);
+            admit_t door = link_door(model, l->node);
+            char address[OS64_FETCH_URL_MAX];
+            if ((door.door == ADMIT_BLANK_UNLINKED || door.door == ADMIT_BLANK_LINKED) &&
+                s_popups != LINKS_POPUPS_OFF && l->href.refused == OS64_PAGE_REASON_OK && l->href.url != NULL &&
+                !(os64_strlen(l->href.url) >= 11 && os64_memcmp(l->href.url, "javascript:", 11) == 0) &&
+                blank_address(l->href.url, l->href.fragment, l->href.has_fragment, address, sizeof(address))) {
+                windows_blank(c, address, door, true);
+                return;
+            }
             yonder_diag_missing(frames_diag(c), "frame", "link in a frame", 1);
             return;
         }

@@ -1,0 +1,40 @@
+#ifndef YONDER_ADMIT_H
+#define YONDER_ADMIT_H
+
+// What a link or a form asks of the window, and the words the question bar
+// puts to the person (WINDOW_OPEN.md § 4 and § 9). Pure: no state, no
+// allocation; tools/test_yonder_admit_host.sh drives it on the host.
+
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef enum {
+    ADMIT_IN_PLACE,        // no target, "", _self, _parent or _top: the page's own navigation
+    ADMIT_BLANK_UNLINKED,  // _blank: a new window with no link to this one
+    ADMIT_BLANK_LINKED,    // _blank with rel=opener: a new window whose opener is this page
+    ADMIT_NAMED,           // any other name
+} admit_door_t;
+
+typedef struct {
+    admit_door_t door;
+    bool noreferrer;       // rel=noreferrer: the new window is sent no Referer
+} admit_t;
+
+// The door a follow or a submit takes. Each target is NULL where the
+// attribute is absent: the submitter's `formtarget` wins over the element's
+// own `target`, which wins over the document's `<base target>`. `rel` is
+// the element's rel attribute, NULL when absent.
+admit_t admit_door(const char *formtarget, const char *target, const char *base_target, const char *rel);
+
+// The longest host the question shows whole; a longer one loses its left.
+#define ADMIT_HOST_SHOWN 48
+
+// The question for a window `origin` asks for at `address`: "<origin>
+// wants to open a window at <host>. Open it?", or with no host to name
+// (no address, about:blank, file:, data:) "<origin> wants to open a
+// window. Open it?". An opaque origin ("null") reads "A page". Every byte
+// outside printable ASCII is written as '?', so the words are Latin-1.
+// Cut to `cap` - 1 bytes and terminated; `cap` must be at least 1.
+void admit_words(char *out, size_t cap, const char *origin, const char *address);
+
+#endif

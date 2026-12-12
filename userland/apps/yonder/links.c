@@ -96,6 +96,14 @@ typedef struct LinkSlot {
     uint8_t term_bytes[SEND_INLINE];
     bool term_queued;
     uint8_t start_policy;   // the start NAVIGATE's opener_policy, kept while ASKING may rewrite it
+    // A question (LINKS_ASKED, LINKS_ASKED_UNLINKED): nothing starts until
+    // links_answer. `unlinked`: the window has no link (noopener), its
+    // start bytes held here while asked; its token is never a page's.
+    // `hello`: HELLO as composed without the jar's bit, and its length,
+    // so start() can put it again in place once the watch is decided.
+    bool question, unlinked;
+    owl_hello_t hello;
+    size_t hello_length;
 
     // The jar (the page's own). `jar_on`: the link is told the jar's
     // changes; `told_through` is its cursor, `told_us` the clock of the
@@ -292,6 +300,8 @@ static void slot_free(LinkSlot *s)
 {
     links_t *t = s->t;
     uint32_t i = s->index;
+    // A question freed before its answer was withdrawn.
+    if (s->question) t->counts.withdrawn++;
     info_of(s, &t->last[i]);
     copy_text(t->last_origin[i], sizeof(t->last_origin[i]), s->mirror_origin);
     t->last[i].origin = t->last_origin[i];
@@ -683,15 +693,26 @@ static owl_navigate_t navigate_fields(const char *address, bool replace, const c
 // HELLO, STATE (when linked) and NAVIGATE: what an opener writes into an
 // empty pipe before its child runs. 0 when a field breaks owl's rules.
 // `jar`: the opener's first tell follows them.
-static size_t compose_start(uint8_t *out, const links_open_ask_t *ask, bool jar, size_t *navigate_at)
+// HELLO for `ask`, without the jar's bit: start() adds it when the link
+// watches the jar.
+static owl_hello_t hello_of(const links_open_ask_t *ask)
 {
     uint8_t bits = (uint8_t)((ask->popup ? OWL_HELLO_POPUP : 0) | (ask->noopener ? OWL_HELLO_NOOPENER : 0) |
-                             (ask->noreferrer ? OWL_HELLO_NOREFERRER : 0) | (jar ? OWL_HELLO_JAR : 0));
-    owl_hello_t hello = {.version = OWL_VERSION, .role = OWL_ROLE_OPENER, .bits = bits, .cookies = ask->cookies,
+                             (ask->noreferrer ? OWL_HELLO_NOREFERRER : 0));
+    return (owl_hello_t){.version = OWL_VERSION, .role = OWL_ROLE_OPENER, .bits = bits, .cookies = ask->cookies,
                          .width = ask->width, .height = ask->height,
                          .name = {(const uint8_t *)ask->name, (uint32_t)ask->name_length}};
+}
+
+// HELLO, STATE (a linked window's) and NAVIGATE into `out`: the length, 0
+// when they do not fit. `hello_length` and `navigate_at` say where HELLO
+// ends and NAVIGATE begins.
+static size_t compose_start(uint8_t *out, const links_open_ask_t *ask, size_t *hello_length, size_t *navigate_at)
+{
+    owl_hello_t hello = hello_of(ask);
     size_t at = owl_put_hello(out, OWL_START_MAX, &hello);
     if (at == 0) return 0;
+    *hello_length = at;
     if (!ask->noopener) {
         owl_state_t state = {text_span(or_blank(ask->document_address)), text_span(or_null(ask->document_origin))};
         size_t n = owl_put_state(out + at, OWL_START_MAX - at, &state);
@@ -726,17 +747,11 @@ static void reap_now(links_t *t)
         if (!links_reaped(t, pid)) t->env.reaped_other(t->env.opaque, pid);
 }
 
-// A window started with no link: HELLO and NAVIGATE in its slot 0, and no
-// end of any pipe left here.
-static links_open_answer_t open_unlinked(links_t *t, const links_open_ask_t *ask)
+// A window started with no link from its start bytes (HELLO and NAVIGATE,
+// in its slot 0), no end of any pipe left here: false, counted, when the
+// pipe or the spawn fails.
+static bool spawn_unlinked(links_t *t, const uint8_t *start, size_t length)
 {
-    uint8_t *start = os64_malloc(OWL_START_MAX);
-    if (!start) {
-        t->counts.refused_memory++;
-        return LINKS_REFUSED;
-    }
-    size_t navigate_at;
-    size_t length = compose_start(start, ask, false, &navigate_at);
     int32_t down[2];
     int64_t pid = -1;
     if (length != 0 && os64_pipe(down) >= 0) {
@@ -745,21 +760,35 @@ static links_open_answer_t open_unlinked(links_t *t, const links_open_ask_t *ask
         if (written) pid = t->env.spawn(t->env.opaque, down[0], -1, -1);
         os64_close(down[0]);
     }
-    os64_free(start);
     if (pid <= 0) {
         t->counts.spawn_failed++;
-        return LINKS_REFUSED;
+        return false;
     }
     row_take(t, pid);
     t->counts.unlinked++;
-    return LINKS_UNLINKED;
+    return true;
+}
+
+static links_open_answer_t open_unlinked(links_t *t, const links_open_ask_t *ask)
+{
+    uint8_t *start = os64_malloc(OWL_START_MAX);
+    if (!start) {
+        t->counts.refused_memory++;
+        return LINKS_REFUSED;
+    }
+    size_t hello_length, navigate_at;
+    size_t length = compose_start(start, ask, &hello_length, &navigate_at);
+    bool started = spawn_unlinked(t, start, length);
+    os64_free(start);
+    return started ? LINKS_UNLINKED : LINKS_REFUSED;
 }
 
 static LinkSlot *find_named(const links_t *t, const links_open_ask_t *ask)
 {
     for (uint32_t i = 1; i < LINKS_SLOTS; i++) {
         LinkSlot *s = t->slots[i];
-        if (!s || !live(s) || s->context != ask->context || s->name_length != ask->name_length) continue;
+        if (!s || !live(s) || s->unlinked || s->context != ask->context || s->name_length != ask->name_length)
+            continue;
         if (ask->name_length && os64_memcmp(s->name, ask->name, ask->name_length) != 0) continue;
         if (!os64_streq(s->asked_origin, or_null(ask->document_origin))) continue;
         return s;
@@ -788,7 +817,7 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
             return LINKS_FOUND;
         }
     }
-    if (!ask->popups) {
+    if (ask->popups == LINKS_POPUPS_OFF) {
         t->counts.refused_popups++;
         return LINKS_REFUSED;
     }
@@ -801,7 +830,22 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
         t->counts.refused_name++;
         return LINKS_REFUSED;
     }
-    if (ask->noopener) return open_unlinked(t, ask);
+    // The person's own press is never asked about, even with a question
+    // up: a page's question must not be a way to stop links working.
+    bool asked = false;
+    if (!ask->pressed) {
+        // After a No, only a press brings this top document a window.
+        if (ask->said_no && !ask->activation) {
+            t->counts.refused_after_no++;
+            return LINKS_REFUSED;
+        }
+        asked = ask->popups == LINKS_POPUPS_ASK || !ask->touched;
+        if (asked && ask->question_up) {
+            t->counts.refused_busy++;
+            return LINKS_REFUSED;
+        }
+    }
+    if (ask->noopener && !asked) return open_unlinked(t, ask);
     uint32_t index = 0;
     for (uint32_t i = 1; i < LINKS_SLOTS && index == 0; i++)
         if (!t->slots[i]) index = i;
@@ -814,19 +858,20 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
         t->counts.refused_memory++;
         return LINKS_REFUSED;
     }
-    // The first link watches the jar. HELLO says a tell follows whenever
-    // the link is told the jar, stamped or not yet: a cookie set before the
-    // start is written goes in that tell, ahead of the window's first
-    // request. A jar with nothing costs one empty END and a turn of hold.
-    s->jar_on = jar_begin(t);
-    s->jar_end_owed = s->jar_on;
+    // The jar is watched from start(), not from here: a question can stay
+    // up for minutes, and a watching link's cursor would hold back what the
+    // jar forgets all that time.
     s->start_policy = ask->opener_policy;
-    s->start_length = compose_start(s->start, ask, s->jar_end_owed, &s->navigate_at);
+    s->start_length = compose_start(s->start, ask, &s->hello_length, &s->navigate_at);
     if (s->start_length == 0) {
         slot_free(s);
         t->counts.spawn_failed++;
         return LINKS_REFUSED;
     }
+    s->hello = hello_of(ask);
+    s->hello.name = (owl_span_t){s->name, (uint32_t)ask->name_length};
+    s->question = asked;
+    s->unlinked = ask->noopener;
     s->child = true;
     s->state = LINKS_ASKING;
     s->context = ask->context;
@@ -837,10 +882,47 @@ links_open_answer_t links_open(links_t *t, const links_open_ask_t *ask, links_to
     copy_text(s->mirror_address, sizeof(s->mirror_address), "about:blank");
     copy_text(s->mirror_origin, sizeof(s->mirror_origin), s->asked_origin);
     s->state_sent = t->doc_serial;
-    t->counts.opened++;
     *token = token_of(s);
+    if (asked) {
+        t->counts.asked++;
+        if (!s->unlinked) t->counts.opened++;
+        return s->unlinked ? LINKS_ASKED_UNLINKED : LINKS_ASKED;
+    }
+    t->counts.opened++;
     t->env.ring(t->env.opaque);
     return LINKS_OPENED;
+}
+
+links_answer_kind_t links_answer(links_t *t, links_token_t token, links_say_t say)
+{
+    LinkSlot *s = t ? slot_of(t, token) : NULL;
+    if (!s || s->state != LINKS_ASKING || !s->question) return LINKS_ANSWER_NONE;
+    if (say != LINKS_SAY_YES) {
+        if (say == LINKS_SAY_NO) {
+            t->counts.answered_no++;
+            s->question = false;
+        }
+        // A withdrawn question is counted where its slot is freed.
+        s->state = LINKS_CLOSED;
+        slot_free(s);
+        return LINKS_ANSWER_CLOSED;
+    }
+    t->counts.answered_yes++;
+    s->question = false;
+    if (!s->unlinked) {
+        t->env.ring(t->env.opaque);
+        return LINKS_ANSWER_STARTING;
+    }
+    bool started = spawn_unlinked(t, s->start, s->start_length);
+    s->state = LINKS_CLOSED;
+    slot_free(s);
+    return started ? LINKS_ANSWER_STARTED : LINKS_ANSWER_FAILED;
+}
+
+bool links_asking(const links_t *t, links_token_t token)
+{
+    const LinkSlot *s = t ? slot_of((links_t *)t, token) : NULL;
+    return s && s->state == LINKS_ASKING && s->question;
 }
 
 // ── The threads ──────────────────────────────────────────────────────────
@@ -889,6 +971,21 @@ static void start_failed(LinkSlot *s, links_end_t end)
 static void start(LinkSlot *s)
 {
     links_t *t = s->t;
+    // The first link watches the jar. HELLO says a tell follows whenever
+    // the link is told the jar, stamped or not yet: a cookie set before the
+    // start is written goes in that tell, ahead of the window's first
+    // request. A jar with nothing costs one empty END and a turn of hold.
+    // HELLO's length does not change with its bits, so it is put again in
+    // place, ahead of the STATE and NAVIGATE composed at the open.
+    s->jar_on = jar_begin(t);
+    s->jar_end_owed = s->jar_on;
+    if (s->jar_on) {
+        s->hello.bits |= OWL_HELLO_JAR;
+        if (owl_put_hello(s->start, s->hello_length, &s->hello) != s->hello_length) {
+            start_failed(s, LINKS_END_SPAWN_FAILED);
+            return;
+        }
+    }
     int32_t down[2], up[2];
     if (os64_pipe(down) < 0) {
         start_failed(s, LINKS_END_SPAWN_FAILED);
@@ -1943,6 +2040,8 @@ void links_turn(links_t *t, uint64_t now_us)
         LinkSlot *s = t->slots[i];
         if (!s) continue;
         if (s->state == LINKS_ASKING) {
+            // A question waits for links_answer: nothing of it runs.
+            if (s->question) continue;
             start(s);
             s = t->slots[i];
             if (!s) continue;
@@ -2100,6 +2199,8 @@ static void info_of(const LinkSlot *s, links_info_t *out)
     out->generation = s->generation;
     out->token = token_of(s);
     out->closing = s->closing;
+    out->question = s->question;
+    out->unlinked = s->unlinked;
     out->context = s->context;
     out->origin = s->mirror_origin;
     out->in_records = s->in_records;

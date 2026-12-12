@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>window-ask - a window asked for at load</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:920px;margin:24px auto;padding:0 24px}
+</style>
+<main>
+<h1>A window asked for as this page loads</h1>
+<p>This page's script calls <code>window.open</code> as it loads, before
+anyone has pressed or typed anything here, so yonder asks about it under
+both <code>popups = ask</code> and <code>popups = allow</code>, and opens
+nothing under <code>popups = off</code>. The line below says what the open
+answered. <a href="window-ask.html">Back to window-ask.html</a>.</p>
+<p id="said"></p>
+<script>
+var w = window.open('window-ask-child.html', '', 'width=520,height=360');
+document.getElementById('said').textContent = w === null
+    ? 'The open answered null.' : 'The open answered a handle, closed: ' + w.closed + '.';
+</script>
+</main>

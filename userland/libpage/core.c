@@ -1458,6 +1458,11 @@ int32_t os64_page_link_for(const os64_page_t *page, const os64_html_node_t *node
     return page != NULL ? p_ptrmap_get(&page->link_map, node) : -1;
 }
 
+const char *os64_page_base_target(const os64_page_t *page)
+{
+    return page != NULL ? page->base_target : NULL;
+}
+
 int32_t os64_page_nforms(const os64_page_t *page)
 {
     return page != NULL ? page->nforms : 0;
