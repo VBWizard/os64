@@ -193,7 +193,14 @@ int64_t os64_bell_make(os64_bell_t *bell)
             s_bells[i].used = true;
             s_bells[i].rung = s_bells[i].closed = false;
             pthread_mutex_init(&s_bells[i].mutex, NULL);
-            pthread_cond_init(&s_bells[i].cond, NULL);
+            // The wait's deadline is CLOCK_MONOTONIC's, so the condition
+            // must be: under the default clock every deadline is long past,
+            // and each wait answers at once (shim_bell_cases).
+            pthread_condattr_t attr;
+            pthread_condattr_init(&attr);
+            pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+            pthread_cond_init(&s_bells[i].cond, &attr);
+            pthread_condattr_destroy(&attr);
             bell->handle = i;
             break;
         }
@@ -776,6 +783,39 @@ static bool until_ended(Page *p, void *arg)
     links_token_t token = *(links_token_t *)arg;
     links_info_t info = info_of(p->t, token);
     return info.token != token || info.end != LINKS_END_NONE;
+}
+
+// THE SHIM'S OWN BELL: a wait nobody rings blocks until its timeout, and a
+// ring from another thread ends a FOREVER wait. A bell whose waits answer
+// at once turns every parked thread into a poller, and the suite would
+// pass a thread that nobody wakes.
+static int64_t shim_ring_later(void *arg)
+{
+    nap_ms(30);
+    os64_bell_ring(arg);
+    return 0;
+}
+
+static void shim_bell_cases(void)
+{
+    os64_bell_t bell;
+    check(os64_bell_make(&bell) == 0, "shim: a bell is made");
+    int64_t began = now_us();
+    int64_t answer = os64_bell_wait(&bell, 50);
+    int64_t waited = now_us() - began;
+    check(answer == OS64_ERR_TIMEOUT && waited >= 45000,
+          "shim: a wait nobody rings blocks for its timeout and answers TIMEOUT");
+    int64_t ringer = os64_thread_named(shim_ring_later, &bell, "shim-ringer");
+    check(ringer >= 0, "shim: the ringer starts");
+    began = now_us();
+    answer = os64_bell_wait(&bell, OS64_WAIT_FOREVER);
+    waited = now_us() - began;
+    check(answer == 1 && waited >= 20000, "shim: a ring from another thread ends a FOREVER wait, and only the ring");
+    if (ringer >= 0) {
+        os64_thread_join((int32_t)ringer, NULL);
+        os64_close((int32_t)ringer);
+    }
+    os64_bell_close(&bell);
 }
 
 static void loopback_case(void)
@@ -1882,11 +1922,20 @@ static bool until_navigated_and_ended(Page *p, void *arg)
     return p->navigates == 1 && (info.token != token || info.end != LINKS_END_NONE);
 }
 
+static bool until_navigated(Page *p, void *arg)
+{
+    (void)arg;
+    return p->navigates == 1;
+}
+
 // A window writes a MESSAGE, then a NAVIGATE (or nothing), then closes its
-// end, all before the page's first pass. The turn stops at the MESSAGE and
-// the page takes it; with no further ring from the threads, what was behind
-// it is applied and the link ends.
-static void message_taken_case(bool navigate_behind)
+// end (or, with `stays_open`, writes nothing more), all before the page's
+// first pass. The turn stops at the MESSAGE and the page takes it; with no
+// further ring from the threads, what was behind it is applied, and the
+// link ends when its end has come. A window that stays open is what tells
+// the take's own ring for the record behind from the ring the stream's end
+// would give anyway.
+static void message_taken_case(bool navigate_behind, bool stays_open)
 {
     Page p;
     page_init(&p, "opener");
@@ -1908,6 +1957,11 @@ static void message_taken_case(bool navigate_behind)
         n += owl_put_navigate(bytes + n, sizeof(bytes) - n, &nv);
     }
     fake_write(w, bytes, n);
+    if (stays_open) {
+        rings_settle(&p);
+        check(ring_pump(&p, until_navigated, NULL), "taken: the NAVIGATE behind the MESSAGE, the window still open");
+        check(p.messages == 1, "taken: the MESSAGE, the window still open");
+    }
     window_close_ends(w);
     w->exited = true;
     rings_settle(&p);
@@ -2524,6 +2578,7 @@ static void handles_closed(const char *which)
 int main(void)
 {
     // SIGPIPE keeps its default: a write that finds no reader ends the suite.
+    shim_bell_cases();
     loopback_case(), handles_closed("loopback");
     sever_case(false), handles_closed("sever by context");
     sever_case(true), handles_closed("sever by cluster");
@@ -2543,8 +2598,9 @@ int main(void)
     reaped_row_case(), handles_closed("reaped row");
     killed_mid_write_case(), handles_closed("killed mid-write");
     drain_close_case(), handles_closed("drain");
-    message_taken_case(true), handles_closed("taken, a NAVIGATE behind");
-    message_taken_case(false), handles_closed("taken, the end behind");
+    message_taken_case(true, false), handles_closed("taken, a NAVIGATE behind");
+    message_taken_case(true, true), handles_closed("taken, a NAVIGATE behind, the window open");
+    message_taken_case(false, false), handles_closed("taken, the end behind");
     state_release_case(), handles_closed("state release");
     send_bound_case(false), handles_closed("send bound, CLOSE");
     send_bound_case(true), handles_closed("send bound, SEVER");
