@@ -54,11 +54,15 @@ static size_t s_sizes[FILES];
 static int s_writes[FILES];
 static char *s_index;
 static bool s_fail_writes;
+static uint32_t s_fail_number;                    // this message's writes fail
+static void (*s_during_write)(uint32_t number);   // run inside a message's write
 
 static int64_t wrote_message(void *ctx, uint32_t number, const char *text, size_t len)
 {
     (void)ctx;
-    if (s_fail_writes || number == 0 || number >= FILES)
+    if (s_during_write != NULL)
+        s_during_write(number);
+    if (s_fail_writes || number == s_fail_number || number == 0 || number >= FILES)
         return -1;
     free(s_files[number]);
     s_files[number] = strndup(text, len);
@@ -88,6 +92,8 @@ static void forget_files(void)
     free(s_index);
     s_index = NULL;
     s_fail_writes = false;
+    s_fail_number = 0;
+    s_during_write = NULL;
 }
 
 static bool has(uint32_t number, const char *text)
@@ -473,6 +479,86 @@ static void case_threads(void)
     yonder_net_drop(net);
 }
 
+// The index's last line follows its numbers when no message's file moves:
+// a page past its 2,000 messages goes on being counted, and that is owed.
+static void case_index_counts(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    for (uint32_t i = 1; i <= YONDER_NET_MESSAGES_MAX; i++) {
+        c->begin(c->ctx, "https://b.test/poll", "GET", 0);
+        c->headed(c->ctx, 200, "OK", false);
+        c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+        yonder_net_flush(net, &kWriter, false);
+    }
+    CHECK(!yonder_net_owed(net));
+    CHECK(s_index != NULL && strstr(s_index, "# kept 2000 of 2000; not kept: 0 past 2000 messages"));
+    c->begin(c->ctx, "https://b.test/poll", "GET", 0);
+    CHECK(yonder_net_owed(net));
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(!yonder_net_owed(net));
+    CHECK(s_index != NULL && strstr(s_index, "# kept 2000 of 2001; not kept: 1 past 2000 messages"));
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+}
+
+// A row says what its message's file says, whatever the request does
+// between the file's write and the index's: its end heard inside the
+// departure's write of its file, and its end heard after a write that
+// failed and made it final.
+static const os64_fetch_tap_t *s_ends;
+static void end_it(uint32_t number)
+{
+    if (number == 1 && s_ends != NULL) {
+        s_ends->end(s_ends->ctx, OS64_FETCH_OK, false, NULL);
+        s_ends = NULL;
+    }
+}
+
+static void case_row_agrees(void)
+{
+    forget_files();
+    yonder_net_t *net = yonder_net_new(0, fake_now);
+    yonder_net_tap_t *tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    const os64_fetch_tap_t *c = yonder_net_tap_calls(tap);
+    c->begin(c->ctx, "https://b.test/x", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    s_ends = c;
+    s_during_write = end_it;
+    yonder_net_flush(net, &kWriter, true);
+    CHECK(has(1, "the page left first\n"));
+    CHECK(s_index != NULL && strstr(s_index, "\n1\tfetch\tGET\thttps://b.test/x\tpage left\t"));
+    yonder_net_tap_done(tap);
+    yonder_net_drop(net);
+
+    forget_files();
+    net = yonder_net_new(0, fake_now);
+    tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    yonder_net_tap_t *other = yonder_net_tap(net, YONDER_NET_XHR, NULL);
+    c = yonder_net_tap_calls(tap);
+    const os64_fetch_tap_t *o = yonder_net_tap_calls(other);
+    c->begin(c->ctx, "https://b.test/x", "GET", 0);
+    c->headed(c->ctx, 200, "OK", false);
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(has(1, "still under way when the record was written\n"));
+    c->piece(c->ctx, "y", 1);
+    s_fail_number = 1;
+    yonder_net_flush(net, &kWriter, false);
+    c->end(c->ctx, OS64_FETCH_OK, false, NULL);
+    o->begin(o->ctx, "https://b.test/z", "GET", 0);
+    o->headed(o->ctx, 200, "OK", false);
+    o->end(o->ctx, OS64_FETCH_OK, false, NULL);
+    yonder_net_flush(net, &kWriter, false);
+    CHECK(has(2, "answered whole\n") && has(1, "still under way when the record was written\n"));
+    CHECK(s_index != NULL && strstr(s_index, "\n1\tfetch\tGET\thttps://b.test/x\tunder way\t0\t0\n") &&
+          strstr(s_index, "\n2\txhr\tGET\thttps://b.test/z\t200\t"));
+    yonder_net_tap_done(tap);
+    yonder_net_tap_done(other);
+    yonder_net_drop(net);
+}
+
 int main(void)
 {
     case_lifecycle();
@@ -482,6 +568,8 @@ int main(void)
     case_page_left();
     case_caps();
     case_failed_write();
+    case_index_counts();
+    case_row_agrees();
     case_escape();
     case_threads();
     forget_files();

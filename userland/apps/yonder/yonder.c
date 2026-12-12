@@ -8745,8 +8745,9 @@ static void diag_net(yonder_diag_t *d, bool leaving)
 }
 
 // THE MESSAGES' TURN: a message keeps its storage until a flush writes it
-// after it ended, and the record is written only at its milestones, so a
-// page that goes on asking after them (one that polls) has what ended
+// after it ended, and the index counts the requests not kept, while the
+// record is written only at its milestones; so a page that goes on asking
+// after them (one that polls) has what the NET owes (yonder_net_owed)
 // written here, at most once in NET_TURN_MS, by the shown page's record
 // and the one arriving.
 #define NET_TURN_MS 1000

@@ -93,21 +93,26 @@ uint32_t yonder_net_tap_last(yonder_net_tap_t *tap);
 void yonder_net_tap_done(yonder_net_tap_t *tap);
 
 // The window writing what moved: each message whose state changed since its
-// last write, as its file's whole text, and the index whole when any did.
-// `leaving` is the record's last write: a message not ended is written as
-// "the page left first", and is not written again. A writer answering
-// nonzero has failed: the message is counted not kept, or the index is
-// tried again at the next flush. Window thread.
+// last write, as its file's whole text, and the index whole when a
+// message's file was written or a number on its last line moved, once a
+// message is kept. A message's index row is made with its file, from the
+// same copy, so the two agree. `leaving` is the record's last write: a
+// message not ended is written as "the page left first", and is not
+// written again. A writer answering nonzero has failed: the message is
+// counted not kept, or the index is tried again at the next flush. Window
+// thread.
 typedef struct {
     int64_t (*message)(void *ctx, uint32_t number, const char *text, size_t len);
     int64_t (*index)(void *ctx, const char *text, size_t len);
     void *ctx;
 } yonder_net_writer_t;
 void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool leaving);
-// Whether a message has ended since the last flush began: its storage is
-// freed at the flush that writes it, so the window flushes when this says
-// so and not only when the record is written. False for NULL. Window
-// thread.
+// Whether a message has ended since the last flush began, or one more was
+// not kept (past the count, or for want of memory or a write): an ended
+// message's storage is freed at the flush that writes it, and the index
+// counts the ones not kept, so the window flushes when this says so and
+// not only when the record is written. A request merely asked is not
+// owed. False for NULL. Window thread.
 bool yonder_net_owed(yonder_net_t *net);
 
 // What the record says of its folder: messages numbered, kept (written

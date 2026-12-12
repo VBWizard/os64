@@ -116,8 +116,8 @@ mutants = [
      '    if (m != NULL) {\n        if (tap->note == NULL)\n            put(m, ANS_BODY, YONDER_NET_BODY_SHOWN, &m->ans_body, bytes, n);\n'
      '        else\n            m->ans_body += n;\n        m->stamp++;\n    }\n'),
     ('the-window-copies-without-the-lock',
-     '        os64_lock_acquire(&net->lock);\n        Message *m = net->messages[i];\n        bool due = ',
-     '        Message *m = net->messages[i];\n        os64_lock_acquire(&net->lock);\n        bool due = '),
+     '        os64_lock_acquire(&net->lock);\n        Message *m = net->messages[i];\n        net->seen[i] = m;\n',
+     '        Message *m = net->messages[i];\n        os64_lock_acquire(&net->lock);\n        net->seen[i] = m;\n'),
     # What is written when.
     ('a-message-is-written-unchanged',
      '(!m->written || m->written_stamp != m->stamp || leaving)',
@@ -131,6 +131,14 @@ mutants = [
     ('the-byte-cap-leaves-the-index-no-room',
      'YONDER_NET_BYTES_MAX - YONDER_NET_INDEX_ROOM) {',
      'YONDER_NET_BYTES_MAX) {'),
+    ('a-moved-count-is-not-owed',
+     '    bool moved = n.asked != net->index_counts.asked || n.past_count != net->index_counts.past_count ||\n'
+     '                 n.lost != net->index_counts.lost || n.past_bytes != net->index_counts.past_bytes ||\n'
+     '                 n.kept != net->index_counts.kept;\n',
+     '    bool moved = n.kept != net->index_counts.kept;\n'),
+    ('a-count-past-the-messages-is-not-owed',
+     ' || net->past_count + net->lost != net->omitted_flushed;',
+     ';'),
     ('an-end-is-not-owed',
      '        tap->net->ended++;\n',
      ''),
@@ -152,9 +160,13 @@ mutants = [
     ('the-index-is-not-owed',
      '            net->index_owed = true;\n',
      ''),
-    ('the-index-lists-what-was-not-kept',
-     'bool kept = m != NULL && m->written;',
-     'bool kept = m != NULL;'),
+    ('a-written-file-keeps-its-old-row',
+     '            os64_free(m->row);\n            m->row = kept_row;\n            kept_row = NULL;\n',
+     ''),
+    ('a-failed-write-takes-the-row',
+     '        os64_free(kept_row);\n        text.short_of_memory = row.short_of_memory = false;\n',
+     '        if (kept_row != NULL) {\n            os64_free(m->row);\n            m->row = kept_row;\n        }\n'
+     '        text.short_of_memory = row.short_of_memory = false;\n'),
     # The text.
     ('a-backslash-is-plain',
      "p[i] < 0x7F && p[i] != '\\\\') ||",

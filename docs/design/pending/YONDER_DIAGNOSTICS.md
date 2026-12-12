@@ -1085,12 +1085,16 @@ request ends `, message <n>`, the message whose answer the page got.
 
 **When it is written.** The window writes the folder each time it writes
 the record, and between those, at most once a second, whenever a message
-has ended since it last wrote (the messages' turn, `net_turn`, which a
-page that goes on asking after it arrived needs: an ended message's
-storage waits for the write). A message whose file changed since it was
+has ended or one more was not kept since it last wrote (the messages'
+turn, `net_turn`, which a page that goes on asking after it arrived
+needs: an ended message's storage waits for the write, and the index
+counts what was not kept). A message whose file changed since it was
 written is written again, whole, and a message that ended, or one still
 out when the page leaves, is written a last time and its storage freed.
-The messages are
+A message's index row is made with its file, from the same copy, so the
+two agree; one whose write failed keeps the row of its last
+good write. The index is written again whenever a row or a number on
+its last line moved. The messages are
 one NET object (`net_record.c`) shared by the window and the job threads
 under one lock: a tap's call takes it to copy what it heard into the
 message's storage, the window takes it to copy a message out and writes

@@ -45,7 +45,16 @@ typedef struct {
     uint32_t written_stamp;
     bool written, final;
     uint64_t written_size;
+    // Its index row, made from the same copy as its file at the write that
+    // kept it, so the row says what the file says; a write that fails
+    // leaves the row of the last that did not.
+    char *row;
 } Message;
+
+// The numbers the index's last line says.
+typedef struct {
+    uint32_t asked, past_count, lost, past_bytes, kept;
+} IndexCounts;
 
 struct yonder_net_tap {
     yonder_net_t *net;
@@ -76,9 +85,12 @@ struct yonder_net {
     yonder_net_tap_t *taps;
     // The window's alone.
     uint32_t ended_flushed;             // `ended` as the last flush began
+    uint32_t omitted_flushed;           // `past_count + lost` as the last flush began
     uint32_t kept, past_bytes;
     uint64_t bytes, index_bytes;
-    bool index_owed;
+    bool index_owed;                    // a row changed since the index was written
+    IndexCounts index_counts;           // what the written index's last line says
+    Message *seen[YONDER_NET_MESSAGES_MAX]; // each message as a flush found it
     Message copy;
     uint8_t *copy_store;
 };
@@ -118,6 +130,7 @@ static void net_free(yonder_net_t *net)
         if (m != NULL) {
             os64_free(m->store);
             os64_free((void *)m->url);
+            os64_free(m->row);
             os64_free(m);
         }
     }
@@ -676,40 +689,37 @@ static void render(Text *t, const yonder_net_t *net, const Message *m, const uin
     adds(t, "end\n");
 }
 
-// The index: a line a message kept, in number order, and a last line that
-// counts what was not.
-static void render_index(Text *t, yonder_net_t *net, bool leaving)
+// A message's index row, from the copy its file is rendered from.
+static void render_row(Text *t, const Message *c, bool leaving)
+{
+    t->at = 0;
+    addf(t, "%u\t%s%s\t", (unsigned)c->number, c->preflight ? "preflight " : "", yonder_net_asker_name(c->tap->asker));
+    escaped(t, (const uint8_t *)c->method, os64_strlen(c->method), false);
+    adds(t, "\t");
+    escaped(t, (const uint8_t *)c->url, os64_strlen(c->url), false);
+    adds(t, "\t");
+    outcome(t, c, leaving, true);
+    addf(t, "\t%lu\t%lu\n", (unsigned long)c->req_body, (unsigned long)c->ans_body);
+}
+
+// The index: the rows of the messages kept, in number order, and a last
+// line that counts what was not, as `n` says.
+static void render_index(Text *t, yonder_net_t *net, const IndexCounts *n)
 {
     t->at = 0;
     adds(t, "# yonder network record 1\n"
             "# number, asked by, method, address, outcome, bytes sent, bytes answered (tab-separated)\n");
-    os64_lock_acquire(&net->lock);
-    uint32_t asked = net->asked, past_count = net->past_count, lost = net->lost;
-    os64_lock_release(&net->lock);
     uint32_t unlisted = 0;
-    for (uint32_t i = 0; i < asked && i < YONDER_NET_MESSAGES_MAX; i++) {
-        Message row;
-        os64_lock_acquire(&net->lock);
-        Message *m = net->messages[i];
-        bool kept = m != NULL && m->written;
-        if (kept)
-            row = *m;
-        os64_lock_release(&net->lock);
-        if (!kept)
+    for (uint32_t i = 0; i < YONDER_NET_MESSAGES_MAX; i++) {
+        const Message *m = net->seen[i];
+        if (m == NULL || m->row == NULL)
             continue;
         if (unlisted != 0) {
             unlisted++;
             continue;
         }
         size_t at = t->at;
-        addf(t, "%u\t%s%s\t", (unsigned)row.number, row.preflight ? "preflight " : "",
-             yonder_net_asker_name(row.tap->asker));
-        escaped(t, (const uint8_t *)row.method, os64_strlen(row.method), false);
-        adds(t, "\t");
-        escaped(t, (const uint8_t *)row.url, os64_strlen(row.url), false);
-        adds(t, "\t");
-        outcome(t, &row, leaving, true);
-        addf(t, "\t%lu\t%lu\n", (unsigned long)row.req_body, (unsigned long)row.ans_body);
+        adds(t, m->row);
         if (t->at + 256 > YONDER_NET_INDEX_ROOM && !t->short_of_memory) {
             t->at = at;
             t->p[at] = '\0';
@@ -720,8 +730,8 @@ static void render_index(Text *t, yonder_net_t *net, bool leaving)
         addf(t, "# %u messages kept and not listed: the index is past its %lu KiB\n", (unsigned)unlisted,
              (unsigned long)(YONDER_NET_INDEX_ROOM >> 10));
     addf(t, "# kept %u of %u; not kept: %u past %u messages, %u past %lu MiB, %u for want of memory or a write\n",
-         (unsigned)net->kept, (unsigned)asked, (unsigned)past_count, (unsigned)YONDER_NET_MESSAGES_MAX,
-         (unsigned)net->past_bytes, (unsigned long)(YONDER_NET_BYTES_MAX >> 20), (unsigned)lost);
+         (unsigned)n->kept, (unsigned)n->asked, (unsigned)n->past_count, (unsigned)YONDER_NET_MESSAGES_MAX,
+         (unsigned)n->past_bytes, (unsigned long)(YONDER_NET_BYTES_MAX >> 20), (unsigned)n->lost);
 }
 
 // ── Writing (window thread) ─────────────────────────────────────────────
@@ -732,15 +742,17 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
         return;
     if (net->copy_store == NULL && (net->copy_store = os64_malloc(STORE_SIZE)) == NULL)
         return;
-    Text text = {0};
+    Text text = {0}, row = {0};
     os64_lock_acquire(&net->lock);
     uint32_t asked = net->asked;
     net->ended_flushed = net->ended;
+    net->omitted_flushed = net->past_count + net->lost;
     os64_lock_release(&net->lock);
     for (uint32_t i = 0; i < asked && i < YONDER_NET_MESSAGES_MAX; i++) {
         // Copied out under the lock; rendered and written after it.
         os64_lock_acquire(&net->lock);
         Message *m = net->messages[i];
+        net->seen[i] = m;
         bool due = m != NULL && !m->final && (!m->written || m->written_stamp != m->stamp || leaving);
         if (due) {
             net->copy = *m;
@@ -755,8 +767,12 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
         const Message *c = &net->copy;
         bool last = c->ended || leaving;
         render(&text, net, c, net->copy_store, leaving);
+        render_row(&row, c, leaving);
+        char *kept_row = NULL;
+        if (!row.short_of_memory && (kept_row = os64_malloc(row.at + 1)) != NULL)
+            os64_memcpy(kept_row, row.p, row.at + 1);
         bool written = false;
-        if (text.short_of_memory) {
+        if (text.short_of_memory || kept_row == NULL) {
             // Not written; counted below as lost when it never was.
         } else if (net->bytes - net->index_bytes - m->written_size + text.at >
                    YONDER_NET_BYTES_MAX - YONDER_NET_INDEX_ROOM) {
@@ -773,6 +789,9 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
             m->written = true;
             m->written_size = text.at;
             m->written_stamp = c->stamp;
+            os64_free(m->row);
+            m->row = kept_row;
+            kept_row = NULL;
             net->index_owed = true;
         } else if (!m->final) {
             // A write that failed is not tried again: the folder is not
@@ -784,7 +803,8 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
             }
             m->final = true;
         }
-        text.short_of_memory = false;
+        os64_free(kept_row);
+        text.short_of_memory = row.short_of_memory = false;
         if (last)
             m->final = true;
         if (m->final) {
@@ -797,15 +817,28 @@ void yonder_net_flush(yonder_net_t *net, const yonder_net_writer_t *writer, bool
             os64_free(store);
         }
     }
-    if (net->index_owed || (leaving && net->kept != 0)) {
-        render_index(&text, net, leaving);
+    // The index is owed when a row changed or a number on its last line
+    // moved, and written once a message is kept.
+    IndexCounts n = {.past_bytes = net->past_bytes, .kept = net->kept};
+    os64_lock_acquire(&net->lock);
+    n.asked = net->asked;
+    n.past_count = net->past_count;
+    n.lost = net->lost;
+    os64_lock_release(&net->lock);
+    bool moved = n.asked != net->index_counts.asked || n.past_count != net->index_counts.past_count ||
+                 n.lost != net->index_counts.lost || n.past_bytes != net->index_counts.past_bytes ||
+                 n.kept != net->index_counts.kept;
+    if (n.kept != 0 && (net->index_owed || moved)) {
+        render_index(&text, net, &n);
         if (!text.short_of_memory && writer->index(writer->ctx, text.p, text.at) == 0) {
             net->bytes = net->bytes - net->index_bytes + text.at;
             net->index_bytes = text.at;
             net->index_owed = false;
+            net->index_counts = n;
         }
     }
     os64_free(text.p);
+    os64_free(row.p);
 }
 
 bool yonder_net_owed(yonder_net_t *net)
@@ -813,7 +846,7 @@ bool yonder_net_owed(yonder_net_t *net)
     if (net == NULL)
         return false;
     os64_lock_acquire(&net->lock);
-    bool owed = net->ended != net->ended_flushed;
+    bool owed = net->ended != net->ended_flushed || net->past_count + net->lost != net->omitted_flushed;
     os64_lock_release(&net->lock);
     return owed;
 }
