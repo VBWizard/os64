@@ -940,6 +940,68 @@ static void basic_cases(void)
     CHECK(atomic_load(&tls_released) == 1);
 }
 
+// ── The tap over HTTP/2 ─────────────────────────────────────────────────
+
+// What the tap hears of a stream: the request as its HEADERS' fields,
+// pseudo-headers first, the body beside them, the head said to be HTTP/2's,
+// the decoded bytes, and one end.
+typedef struct { char log[2048]; size_t bytes; int ends; } h2_tap_t;
+static void h2_tap_begin(void *ctx, const char *url, const char *method, uint32_t hop)
+{
+    h2_tap_t *t = ctx;
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "begin %s %s %u;", method, url, (unsigned)hop);
+}
+static void h2_tap_sent(void *ctx, const os64_fetch_sent_t *s)
+{
+    h2_tap_t *t = ctx;
+    size_t at = strlen(t->log);
+    at += (size_t)snprintf(t->log + at, sizeof(t->log) - at, "sent %s", s->http2 && s->text == NULL ? "h2" : "h1");
+    for (size_t i = 0; i < s->count && i < 4; i++)
+        at += (size_t)snprintf(t->log + at, sizeof(t->log) - at, " %.*s=%.*s", (int)s->fields[i].name_len,
+                               s->fields[i].name, (int)s->fields[i].value_len, s->fields[i].value);
+    snprintf(t->log + at, sizeof(t->log) - at, " body %.*s;", (int)s->body_len, (const char *)s->body);
+}
+static void h2_tap_headed(void *ctx, int32_t status, const char *reason, bool http2)
+{
+    h2_tap_t *t = ctx;
+    (void)reason;
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "headed %d%s;", (int)status, http2 ? " h2" : "");
+}
+static void h2_tap_piece(void *ctx, const void *bytes, size_t n)
+{
+    (void)bytes;
+    ((h2_tap_t *)ctx)->bytes += n;
+}
+static void h2_tap_end(void *ctx, os64_fetch_status_t status, bool redirected, const char *why)
+{
+    h2_tap_t *t = ctx;
+    (void)why;
+    t->ends++;
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "end %s%s %zu;", os64_fetch_status_name(status),
+             redirected ? " redirected" : "", t->bytes);
+}
+
+static void tap_cases(void)
+{
+    begin();
+    host_says("h2.tap.test", "h2", 0);
+    route("/post", R_ECHO, "200", NULL);
+    static h2_tap_t t;
+    memset(&t, 0, sizeof(t));
+    os64_fetch_tap_t tap = {h2_tap_begin, h2_tap_sent, NULL, h2_tap_headed, h2_tap_piece, h2_tap_end, &t};
+    static job_t posted;
+    memset(&posted, 0, sizeof(posted));
+    posted.opt = (os64_fetch_options_t){.method_name = "POST", .body = "name=value", .body_len = 10, .tap = &tap};
+    job_go(&posted, "https://h2.tap.test/post");
+    CHECK(posted.ended == OS64_FETCH_OK);
+    if (strcmp(t.log, "begin POST https://h2.tap.test/post 0;sent h2 :method=POST :authority=h2.tap.test "
+                      ":scheme=https :path=/post body name=value;headed 200 h2;end ok 10;") != 0 || t.ends != 1) {
+        fprintf(stderr, "the tap heard: %s\n", t.log);
+        CHECK(false);
+    }
+    settle();
+}
+
 // ── A body that drips ───────────────────────────────────────────────────
 
 // A body over HTTP/2 comes out of os64_fetch_read as its DATA frames
@@ -2298,6 +2360,7 @@ int main(void)
         switch_off_cases();
     else {
         basic_cases();
+        tap_cases();
         sharing_cases();
         drip_cases();
         retry_cases();

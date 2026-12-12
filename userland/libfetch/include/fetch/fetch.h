@@ -253,6 +253,50 @@ typedef struct {
 // differs from one browser to the next, so a caller that asks as a browser
 // asks says it as that browser does (HTTP2.md § 2.9, and § 4 H2.5 for the
 // captures the browser presets' values come from).
+// ── The tap: a record of what went and what came back ───────────────────
+//
+// For a caller that keeps a record of a fetch's conversation (yonder's
+// network record): each request as it went on the wire, and its answer as
+// it came, hop by hop. Every call runs inside the fetch, on the thread
+// calling open, read or close; everything it is handed is borrowed for
+// the call. With no tap, each place tests a pointer and does nothing else.
+//
+// A HOP is one request and its answer: the typed address's, and each
+// redirect's the library follows. For each, in order: `begin` before
+// anything is dialled; `sent` once the request's head has gone whole (a
+// request the retry rule sends again is sent again, and `sent` comes
+// again: the same hop); `field` for each field of the FINAL head, as
+// on_header hears them; `headed` once that head is read; `piece` for each
+// read's decoded bytes; and `end`, once, however the hop ended: a hop
+// whose redirect is followed ends `redirected`, its body unread; one that
+// failed before its head ends with the failure; the last ends with read's
+// final word, or at close when its body was not read to the end.
+typedef struct {
+    bool http2;
+    // HTTP/1.1: the head as written, request line first, CRLF line ends,
+    // and the blank line that ends it.
+    const char *text;
+    size_t text_len;
+    // HTTP/2: the fields of its HEADERS, pseudo-headers first, as encoded.
+    const http_field_t *fields;
+    size_t count;
+    // The body that follows it (NULL for none), whole.
+    const void *body;
+    size_t body_len;
+} os64_fetch_sent_t;
+typedef struct os64_fetch_tap {
+    void (*begin)(void *ctx, const char *url, const char *method, uint32_t hop);
+    void (*sent)(void *ctx, const os64_fetch_sent_t *sent);
+    void (*field)(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len);
+    void (*headed)(void *ctx, int32_t status, const char *reason, bool http2);
+    void (*piece)(void *ctx, const void *bytes, size_t n);
+    // `status` is the fetch's word for the hop (OK for one that ended
+    // whole, or that was redirected); `why` the sentence os64_fetch_reason
+    // would give.
+    void (*end)(void *ctx, os64_fetch_status_t status, bool redirected, const char *why);
+    void *ctx;
+} os64_fetch_tap_t;
+
 #define OS64_FETCH_H2_SETTINGS_MAX 8
 #define OS64_FETCH_H2_PRIORITY_MAX 32
 typedef enum {
@@ -421,6 +465,9 @@ typedef struct {
     // connection is taken. For a caller that stands for a client which
     // never spoke it.
     bool http1;
+    // The record's tap (os64_fetch_tap_t), NULL for none. Borrowed: it and
+    // its ctx live until close.
+    const os64_fetch_tap_t *tap;
 } os64_fetch_options_t;
 
 // Close the connections kept for later fetches. For a caller whose identity

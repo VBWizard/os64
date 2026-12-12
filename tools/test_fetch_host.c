@@ -2707,6 +2707,128 @@ static void case_keepalive_paths(void)
     CHECK(conns[0].reqlen < 300 && fetch_pool_idle() == 0 && closes == 1);
 }
 
+// THE TAP (fetch.h): what a record hears, as one line of events.
+typedef struct { char log[4096]; size_t bytes; } tap_test_t;
+static void tap_log(tap_test_t *t, const char *fmt, ...)
+{
+    size_t at = strlen(t->log);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t->log + at, sizeof(t->log) - at, fmt, ap);
+    va_end(ap);
+}
+static void tap_heard_begin(void *ctx, const char *url, const char *method, uint32_t hop)
+{
+    tap_log(ctx, "begin %s %s %u;", method, url, (unsigned)hop);
+}
+static void tap_heard_sent(void *ctx, const os64_fetch_sent_t *s)
+{
+    const char *eol = s->text != NULL ? strstr(s->text, "\r\n") : NULL;
+    tap_log(ctx, "sent %.*s %s body %.*s;", eol != NULL ? (int)(eol - s->text) : 0, s->text != NULL ? s->text : "",
+            s->text != NULL && s->text_len >= 4 && strcmp(s->text + s->text_len - 4, "\r\n\r\n") == 0 ? "whole" : "cut",
+            (int)s->body_len, s->body != NULL ? (const char *)s->body : "");
+}
+static void tap_heard_field(void *ctx, const char *name, size_t nlen, const char *value, size_t vlen)
+{
+    if (nlen == 3 && strncmp(name, "X-A", 3) == 0)
+        tap_log(ctx, "field %.*s=%.*s;", (int)nlen, name, (int)vlen, value);
+}
+static void tap_heard_headed(void *ctx, int32_t status, const char *reason, bool http2)
+{
+    tap_log(ctx, "headed %d %s%s;", (int)status, reason, http2 ? " h2" : "");
+}
+static void tap_heard_piece(void *ctx, const void *bytes, size_t n)
+{
+    (void)bytes;
+    ((tap_test_t *)ctx)->bytes += n;
+}
+static void tap_heard_end(void *ctx, os64_fetch_status_t status, bool redirected, const char *why)
+{
+    tap_test_t *t = ctx;
+    tap_log(t, "end %s%s %zu (%s);", os64_fetch_status_name(status), redirected ? " redirected" : "", t->bytes, why);
+    t->bytes = 0;
+}
+
+static bool tap_starts(const char *log, const char *prefix)
+{
+    return strncmp(log, prefix, strlen(prefix)) == 0;
+}
+
+static void case_tap(void)
+{
+    tap_test_t t;
+    os64_fetch_tap_t tap = { tap_heard_begin, tap_heard_sent, tap_heard_field, tap_heard_headed, tap_heard_piece,
+                             tap_heard_end, &t };
+    char out[64], why[256];
+
+    // A POST answered whole: the request as written, its body, the final
+    // head's fields, every decoded byte, and its end.
+    memset(&t, 0, sizeof(t));
+    reset();
+    peer_add("a.test", 80, reply_len("200 OK", "X-A: 1\r\n", "hello"));
+    os64_fetch_options_t opt = { .method_name = "POST", .body = "x=1", .body_len = 3, .tap = &tap };
+    CHECK(fetch_all("http://a.test/p", &opt, out, sizeof(out), why, sizeof(why)) == OS64_FETCH_OK);
+    CHECK(strcmp(t.log, "begin POST http://a.test/p 0;sent POST /p HTTP/1.1 whole body x=1;field X-A=1;"
+                        "headed 200 OK;end ok 5 (no problem);") == 0);
+
+    // A redirect libfetch follows is two hops; the first ends redirected,
+    // its body unread.
+    memset(&t, 0, sizeof(t));
+    reset();
+    peer_add("a.test", 80, reply_len("302 Found", "Location: http://b.test/n\r\n", "moved"));
+    peer_add("b.test", 80, reply_len("200 OK", "", "ok"));
+    opt = (os64_fetch_options_t){ .tap = &tap };
+    CHECK(fetch_all("http://a.test/o", &opt, out, sizeof(out), NULL, 0) == OS64_FETCH_OK);
+    CHECK(tap_starts(t.log, "begin GET http://a.test/o 0;sent GET /o HTTP/1.1 whole body ;headed 302 Found;"
+                         "end ok redirected 0 ("));
+    CHECK(strstr(t.log, ");begin GET http://b.test/n 1;sent GET /n HTTP/1.1 whole body ;headed 200 OK;end ok 2 (no problem);"));
+
+    // A hop that fails before anything is sent ends with the failure, heard once.
+    memset(&t, 0, sizeof(t));
+    reset();
+    peer_t *p = peer_add("down.test", 80, "");
+    p->refuse = true;
+    opt = (os64_fetch_options_t){ .tap = &tap };
+    CHECK(fetch_all("http://down.test/", &opt, out, sizeof(out), NULL, 0) == OS64_FETCH_DIAL_FAILED);
+    CHECK(tap_starts(t.log, "begin GET http://down.test/ 0;end dial-failed 0 (") &&
+          strstr(t.log, "connection refused") && strstr(t.log, "sent") == NULL && strstr(t.log + 1, "begin") == NULL);
+
+    // A body its caller stops reading ends at close, and says so.
+    memset(&t, 0, sizeof(t));
+    reset();
+    peer_add("a.test", 80, reply_len("200 OK", "", "a longer body"));
+    opt = (os64_fetch_options_t){ .tap = &tap };
+    os64_fetch_t *f = os64_fetch_open("http://a.test/", &opt);
+    uint8_t two[2];
+    CHECK(os64_fetch_read(f, two, sizeof(two)) == 2);
+    os64_fetch_close(f);
+    CHECK(strstr(t.log, "headed 200 OK;end ok 2 (closed by its caller before the body's end);") != NULL);
+
+    // An answer with no body ends at open, for a caller that never reads it.
+    memset(&t, 0, sizeof(t));
+    reset();
+    peer_add("a.test", 80, "HTTP/1.1 204 No Content\r\n\r\n");
+    opt = (os64_fetch_options_t){ .method_name = "OPTIONS", .tap = &tap };
+    f = os64_fetch_open("http://a.test/", &opt);
+    CHECK(strstr(t.log, "headed 204 No Content;end ok 0 (") != NULL);
+    os64_fetch_close(f);
+    CHECK(strstr(strstr(t.log, "end ok") + 1, "end") == NULL);
+
+    // A request the retry rule sends again is the same hop, sent twice.
+    memset(&t, 0, sizeof(t));
+    reset();
+    const char *answers[] = { kFirst, kSecond, NULL };
+    p = peer_answers("again.test", 80, answers);
+    p->drop_request = 2;
+    p->drop_unseen = 1;
+    fetch_all("http://again.test/", NULL, out, sizeof(out), NULL, 0);
+    opt = (os64_fetch_options_t){ .tap = &tap };
+    CHECK(fetch_all("http://again.test/", &opt, out, sizeof(out), why, sizeof(why)) == OS64_FETCH_OK);
+    CHECK(strstr(why, "retried") != NULL);
+    CHECK(tap_starts(t.log, "begin GET http://again.test/ 0;sent GET / HTTP/1.1 whole body ;"
+                         "sent GET / HTTP/1.1 whole body ;headed 200 OK;end ok 5 ("));
+}
+
 // The rule itself, clause by clause.
 static void case_reusable_rule(void)
 {
@@ -2892,6 +3014,7 @@ int main(int argc, char **argv)
     case_keepalive_retry();
     case_keepalive_once();
     case_keepalive_paths();
+    case_tap();
     // Nothing is left kept at exit: the sanitizer's leak check is the proof
     // that what the pool holds it also lets go.
     fetch_pool_drain();
